@@ -46,8 +46,8 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 
 - `turn.submit` takes `queue: true`: while a turn runs, the message waits and runs when the turn ends, as in the
   terminal. `queue.recall` gives the newest waiting message back, or the one at `index` with the words `text` (both
-  or neither), to edit or drop. A `queue.updated` event lists what waits. A turn the owner stops leaves the queue waiting;
-  `queue.send` (1.18) runs the message at `index` with the words `text`.
+  or neither), to edit or drop. A `queue.updated` event lists what waits. A turn the owner stops leaves the queue waiting
+  (see `queue.send`, protocol 1.20).
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
@@ -304,3 +304,10 @@ started: `{ type: "tool_draft", name, label? }`. `name` is the tool. `label` is 
 second event, once the arguments name it, so a call sends at most two. A client shows it as its live line ("Writing
 src/store.js…") and forgets it when the call starts, the request is retried or the turn ends. It is never saved or
 replayed.
+
+## Protocol 1.20
+
+1.20 adds one method and changes no earlier shape. `queue.send` runs a queued message now, named as `queue.recall`
+names one: its place (`index`) and its words (`text`), both required. A turn the owner stops leaves the queue waiting
+and starts nothing, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or `{ "turnId": null }`
+when that message is no longer queued and nothing starts. While a turn runs it is refused as `busy`.

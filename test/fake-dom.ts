@@ -35,9 +35,17 @@ export class FakeEvent {
   button = 0;
   buttons = 0;
   relatedTarget: FakeNode | null = null;
+  isComposing = false;
+  repeat = false;
+  keyCode = 0;
   constructor(
     readonly type: string,
-    init: Partial<Pick<FakeEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'relatedTarget'>> & {
+    init: Partial<
+      Pick<
+        FakeEvent,
+        'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'relatedTarget' | 'isComposing' | 'repeat' | 'keyCode'
+      >
+    > & {
       bubbles?: boolean;
     } = {},
   ) {

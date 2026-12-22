@@ -32,6 +32,7 @@ import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
+import { forgetUnsentOnSignOut } from './unsent';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
@@ -71,6 +72,7 @@ function makeConnection(): Connection {
 
 const connection = makeConnection();
 const conversations = new Conversations(connection);
+forgetUnsentOnSignOut(connection);
 const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);

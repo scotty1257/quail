@@ -41,7 +41,9 @@ export function deleteQuestion(message: Extract<Block, { kind: 'user' }>, blocks
 
 /** The numbered messages after `message`, in words ("the 7 messages after it"), or undefined when it is the newest. */
 function messagesAfter(message: { turn?: number }, blocks: Block[]): string | undefined {
-  const later = Math.max(0, (lastNumbered(blocks)?.turn ?? 0) - (message.turn ?? 0));
+  // The newest that has a number: a `!` run or a message a hook blocked can be the newest of all, and has none.
+  const newest = blocks.findLast((b) => b.kind === 'user' && b.turn !== undefined) as { turn?: number } | undefined;
+  const later = Math.max(0, (newest?.turn ?? 0) - (message.turn ?? 0));
   if (later === 0) return undefined;
   return later === 1 ? 'the message after it' : `the ${later} messages after it`;
 }

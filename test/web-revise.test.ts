@@ -197,5 +197,17 @@ describe('an edit in the composer', () => {
       answer('a4', 't4', 'Four.'),
     ];
     expect(deleteQuestion(at(four, 'u1'), four)).toBe('Delete this message, its answer and the 3 messages after it?');
+    // A `!` run, or a message a hook blocked, is the newest and has no number: what goes is still counted.
+    const thenRun = [...four, user('u5', 't5', '! npm test')];
+    expect(deleteQuestion(at(thenRun, 'u1'), thenRun)).toBe(
+      'Delete this message, its answer and the 3 messages after it?',
+    );
+    expect(editingLine(at(thenRun, 'u1'), thenRun)).toContain('Send replaces it and the 3 messages after it;');
+    expect(deleteQuestion(at(thenRun, 'u4'), thenRun)).toBe('Delete this message and its answer?');
+    // Retry is as it was: it names the newest message of all, so an unnumbered one leaves nothing to retry.
+    const idle = { busy: false, pending: false };
+    const a4 = thenRun.find((b) => b.id === 'a4') as Parameters<typeof revisionsFor>[0];
+    expect(revisionsFor(a4, four, idle).map((o) => o.action)).toEqual(['retry']);
+    expect(revisionsFor(a4, thenRun, idle)).toEqual([]);
   });
 });

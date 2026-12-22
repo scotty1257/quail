@@ -211,7 +211,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - In quail web and the Quail app, a long answer no longer freezes the page while it is written. The work done for each word grew with the conversation, so the page fell seconds behind the model.
-- In quail web and the Quail app, what you typed but did not send is kept when you open another conversation and come back.
+- In quail web and the Quail app, what you typed but did not send is kept when you open another conversation and come back. A message that fails to send after you have moved on goes back in its own message box, and the error says so.
 - In quail web and the Quail app, a command's output (`/diff turn`, `/context`) stays where you ran it instead of sitting under every later message, and an answered card keeps its place among the steps.
 - In quail web and the Quail app, Esc in an approval's More menu closes the menu. It used to decline the call.
 - In quail web and the Quail app, the transcript stays at its end when the message box grows or a queued message appears, and Edit no longer jumps to the end: it marks the message and says what sending will replace.

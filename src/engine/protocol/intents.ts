@@ -114,7 +114,7 @@ export const methodSchemas = {
     z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
   ]),
   /**
-   * 1.18: runs a queued message now, named as `queue.recall` names one. Stop keeps the queue and starts nothing, so
+   * 1.20: runs a queued message now, named as `queue.recall` names one. Stop keeps the queue and starts nothing, so
    * this is how the owner sends what a stopped turn left waiting. Refused as busy while a turn runs.
    */
   'queue.send': z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),

@@ -15,6 +15,7 @@ import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
 import { useErrorLine } from '../errorline';
+import { pageTakesEscape } from '../escape';
 import { type FollowHandle, followEnd } from '../follow';
 import { GitCompare, Terminal as TerminalIcon } from '../icons';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
@@ -414,13 +415,12 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 sessionId={sessionId}
                 busy={state.status.busy}
                 approvalWaiting={approvalWaiting}
-                escapeTaken={
-                  speaking ||
-                  talk.phase === 'speaking' ||
-                  revisions.editing !== undefined ||
-                  state.prompt !== undefined ||
-                  comparing !== undefined
-                }
+                escapeTaken={pageTakesEscape({
+                  speaking: speaking || talk.phase === 'speaking',
+                  editing: revisions.editing !== undefined,
+                  prompt: state.prompt !== undefined,
+                  comparing: comparing !== undefined,
+                })}
                 // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
                 onCycleMode={cycleStep && !approvalWaiting ? () => takeStep(cycleStep) : undefined}
                 queue={state.queue}
@@ -616,7 +616,7 @@ function useEditedInSight(editing: string | undefined, show: (el: Element) => vo
   useLayoutEffect(() => {
     if (editing === undefined) return;
     const reveal = () => {
-      const message = document.querySelector('.chat-messages [data-editing]');
+      const message = document.querySelector('li[data-editing]');
       if (message) show(message);
     };
     reveal();

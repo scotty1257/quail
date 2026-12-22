@@ -1,12 +1,11 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Attachment } from '../web/src/attachment';
 import { createComposer } from '../web/src/composing';
 import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
 import { leave } from '../web/src/foot';
-import { forgetUnsent, unsentStore } from '../web/src/unsent';
+import { forgetUnsent, forgetUnsentOnSignOut, MAX_UNSENT_CHARS, unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -25,15 +24,29 @@ vi.stubGlobal(
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-beforeEach(() => forgetUnsent());
+/** How each composer a test drew leaves the page, so none is still on it for the next test. */
+const drawn: (() => void)[] = [];
+beforeEach(() => {
+  for (const leave of drawn.splice(0)) leave();
+  forgetUnsent();
+});
 
 /** A composer as the page makes one, writing to `sessionId` (none on home), with the page's own store. */
-function composer(sessionId?: string, o: { request?: Request; draft?: Draft; onError?: (m: string) => void } = {}) {
+function composer(
+  sessionId?: string,
+  o: {
+    request?: Request;
+    draft?: Draft;
+    onError?: (m: string) => void;
+    readFile?: (file: File) => Promise<string>;
+  } = {},
+) {
   let draft = o.draft;
   const c = createComposer({
     connection: { request: o.request ?? (async () => ({})) } as never,
     onError: o.onError ?? (() => {}),
     unsent: unsentStore,
+    ...(o.readFile ? { readFile: o.readFile } : {}),
     drafts: {
       take: () => {
         const taken = draft;
@@ -45,14 +58,16 @@ function composer(sessionId?: string, o: { request?: Request; draft?: Draft; onE
   });
   c.setContext({ sessionId, busy: false, held: false, queue: ['first', 'second'] });
   const disconnect = c.connect({ focus: () => {} });
+  const leave = () => {
+    disconnect();
+    c.dispose();
+  };
+  drawn.push(leave);
   return {
     c,
     text: () => c.getSnapshot().text,
     images: () => c.getSnapshot().images,
-    leave: () => {
-      disconnect();
-      c.dispose();
-    },
+    leave,
   };
 }
 
@@ -120,9 +135,160 @@ describe('an unsent message', () => {
   });
 
   it('goes when the owner signs out', async () => {
-    unsentStore.keep('a', { text: 'private', attached: [] as Attachment[] });
+    const a = composer('a');
+    a.c.type('private');
+    expect(unsentStore.get('a')?.text).toBe('private');
     await leave({ post: async () => new Response('{}'), close: () => {}, replace: () => {} });
     expect(unsentStore.get('a')).toBeUndefined();
+  });
+
+  it('goes when the server ends the sign-in, and a send that this cuts off does not bring its message back', async () => {
+    const hear: ((state: string) => void)[] = [];
+    const stop = forgetUnsentOnSignOut({
+      onState: (fn) => {
+        hear.push(fn);
+        return () => {};
+      },
+    });
+    let refuse: (e: Error) => void = () => {};
+    const b = composer('b');
+    b.c.type('private');
+    const a = composer('a', { request: () => new Promise((_, reject) => (refuse = reject)) });
+    a.c.type('cut off');
+    const sending = a.c.submit();
+    for (const fn of hear) fn('offline');
+    expect(unsentStore.get('b')?.text).toBe('private');
+    for (const fn of hear) fn('signedOut');
+    refuse(new Error('The connection dropped.'));
+    await sending;
+    a.leave();
+    b.leave();
+    expect([unsentStore.get('a'), unsentStore.get('b')]).toEqual([undefined, undefined]);
+    // After the next sign-in, drafts are kept again.
+    composer('c').c.type('new');
+    expect(unsentStore.get('c')?.text).toBe('new');
+    stop();
+  });
+
+  it('keeps the words of every draft, and lets the oldest images go past the cap', () => {
+    const half = 'A'.repeat(MAX_UNSENT_CHARS / 2);
+    for (const id of ['a', 'b', 'c']) {
+      const box = composer(id);
+      box.c.fill({ text: `draft ${id}`, images: [half] });
+      box.leave();
+    }
+    const kept = ['a', 'b', 'c'].map((id) => unsentStore.get(id));
+    expect(kept.map((k) => k?.text)).toEqual(['draft a', 'draft b', 'draft c']);
+    expect(kept.map((k) => k?.attached.length)).toEqual([0, 1, 1]);
+  });
+});
+
+describe('a composer the owner has left', () => {
+  /** Conversation a with a send that is out, and the way to make it fail. */
+  function sendingFromA(errors: string[] = []) {
+    let refuse: (e: Error) => void = () => {};
+    const a = composer('a', {
+      request: () => new Promise((_, reject) => (refuse = reject)),
+      onError: (m) => errors.push(`dead: ${m}`),
+    });
+    a.c.type('first try');
+    const sending = a.c.submit();
+    a.leave();
+    return async () => {
+      refuse(new Error('offline'));
+      await sending;
+    };
+  }
+
+  it('gives a failed send to the box now on the page, ahead of what is typed there, and says why there', async () => {
+    const errors: string[] = [];
+    const fail = sendingFromA(errors);
+    composer('b').leave();
+    const back = composer('a', { onError: (m) => errors.push(m) });
+    back.c.type('typed since');
+    await fail();
+    expect(back.text()).toBe('first try\n\ntyped since');
+    back.c.type(`${back.text()}!`);
+    expect(unsentStore.get('a')?.text).toBe('first try\n\ntyped since!');
+    expect(errors).toEqual(['offline']);
+  });
+
+  it('says it in the conversation the owner is in, naming what failed', async () => {
+    const errors: string[] = [];
+    const fail = sendingFromA(errors);
+    const b = composer('b', { onError: (m) => errors.push(m) });
+    await fail();
+    expect(b.text()).toBe('');
+    expect(errors).toEqual([
+      'A message in another conversation was not sent. It is back in that conversation’s message box. offline',
+    ]);
+    b.leave();
+    expect(composer('a').text()).toBe('first try');
+  });
+
+  it('says it once the conversation is opened again when no box is on the page', async () => {
+    const errors: string[] = [];
+    await sendingFromA()();
+    const back = composer('a', { onError: (m) => errors.push(m) });
+    back.leave();
+    composer('a', { onError: (m) => errors.push(m) });
+    expect(errors).toEqual(['offline']);
+  });
+
+  it('adds an image that was still being read, and never replaces newer words', async () => {
+    let read: (data: string) => void = () => {};
+    const a = composer('a', { readFile: () => new Promise((resolve) => (read = resolve)) });
+    a.c.type('look at this');
+    const attaching = a.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+    a.leave();
+    const now = composer('a');
+    now.c.type('look at this one');
+    now.leave();
+    read('PNG');
+    await attaching;
+    const back = composer('a');
+    expect(back.text()).toBe('look at this one');
+    expect(back.images()).toEqual(['PNG']);
+  });
+
+  it('keeps a queued message that was taken back as the owner left', async () => {
+    let answer: (reply: unknown) => void = () => {};
+    const a = composer('a', { request: () => new Promise((resolve) => (answer = resolve)) });
+    a.c.type('my draft');
+    const taking = a.c.takeQueued(0);
+    a.leave();
+    answer({ text: 'first', images: [] });
+    await taking;
+    expect(composer('a').text()).toBe('my draft\n\nfirst');
+  });
+
+  it('writes nothing over the newer draft when its edit ends after the owner has left', () => {
+    const a = composer('a');
+    a.c.type('old draft');
+    a.leave();
+    const now = composer('a');
+    now.c.type('newer draft');
+    now.leave();
+    a.c.fill({ text: 'old draft', images: [] }, { replace: true });
+    a.c.type('');
+    expect(composer('a').text()).toBe('newer draft');
+  });
+
+  it('does not turn an edit that failed into a draft', async () => {
+    const errors: string[] = [];
+    let refuse: (e: Error) => void = () => {};
+    const a = composer('a');
+    a.c.divert(() => new Promise((_, reject) => (refuse = reject)));
+    a.c.type('the edit');
+    const sending = a.c.submit();
+    a.leave();
+    const b = composer('b', { onError: (m) => errors.push(m) });
+    refuse(new Error('busy'));
+    await sending;
+    expect(b.text()).toBe('');
+    expect(errors).toEqual(['An edit in another conversation was not sent, so the message there is as it was. busy']);
+    b.leave();
+    expect(composer('a').text()).toBe('');
   });
 });
 
@@ -142,6 +308,19 @@ describe('a queued message that a stopped turn left waiting', () => {
     expect(calls).toEqual([['queue.send', { sessionId: 'a', index: 1, text: 'second' }]]);
     await a.c.sendQueued(0);
     expect(errors).toEqual(['Quail is working.']);
+  });
+
+  it('goes once when Send is pressed twice, and can be pressed again after an answer', async () => {
+    let answer: (reply: unknown) => void = () => {};
+    const request = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    const a = composer('a', { request });
+    const sending = a.c.sendQueued(0);
+    await a.c.sendQueued(0);
+    expect(request).toHaveBeenCalledTimes(1);
+    answer({ turnId: 't1' });
+    await sending;
+    void a.c.sendQueued(1);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -252,6 +431,36 @@ describe('the message box on the page', () => {
     const p = await mount({ busy: true, ...props });
     await p.pressEscape();
     expect(p.stops()).toBe(0);
+  });
+
+  it('leaves Escape alone while a menu is open, wherever the focus is', async () => {
+    const p = await mount({ busy: true });
+    const box = p.node.querySelector('.composer-text') as FakeNode;
+    await act(async () => {
+      box.focus();
+      box.value = '/';
+      box.setSelectionRange(1, 1);
+      box.dispatchEvent(new FakeEvent('input'));
+    });
+    expect(p.node.querySelector('[role="listbox"]')).not.toBeNull();
+    await p.pressEscape();
+    expect(p.stops()).toBe(0);
+  });
+
+  it('leaves the first Escape in an open ``` block to free Tab; the next one stops', async () => {
+    const p = await mount({ busy: true });
+    const box = p.node.querySelector('.composer-text') as FakeNode;
+    const code = '```\nlet x';
+    await act(async () => {
+      box.focus();
+      box.value = code;
+      box.setSelectionRange(code.length, code.length);
+      box.dispatchEvent(new FakeEvent('input'));
+    });
+    await p.pressEscape(box);
+    expect(p.stops()).toBe(0);
+    await p.pressEscape(box);
+    expect(p.stops()).toBe(1);
   });
 
   it('leaves Escape to whatever claimed it, and to another field', async () => {

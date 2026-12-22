@@ -17,6 +17,7 @@ import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { Draft, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
+import { layerOpen } from '../escape';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
@@ -171,7 +172,9 @@ export function Transcript({
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
-  useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
+  const markedNow = useRef(marked);
+  markedNow.current = marked;
+  useEffect(() => (list.current ? markOnClick(list.current, markedNow, setMarked) : undefined), []);
   const arrivals = useArrived(session, caughtUp, blocks);
   const fromDock = useOnceDocked(session, docked);
   const all = transcriptRows({
@@ -740,10 +743,16 @@ export function markAfterClick(
 /**
  * Makes a click or tap on a message offer Copy: the message is marked, and the stylesheet lights the Copy button of a
  * marked message. Focus stays where it was: a button that took focus could be off screen, and Space would then copy
- * when the owner meant to scroll. A click elsewhere or Escape clears the mark. The listeners are on the document, so
- * one pair serves every message and "elsewhere" includes the rest of the page. Returns the undo.
+ * when the owner meant to scroll. A click elsewhere or Escape clears the mark; that Escape is claimed, so it does not
+ * also stop the turn, and one that something else claimed or that a menu over the page will close leaves the mark. The
+ * listeners are on the document, so one pair serves every message and "elsewhere" includes the rest of the page.
+ * Returns the undo.
  */
-function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | undefined) => string | undefined) => void) {
+function markOnClick(
+  list: HTMLElement,
+  marked: { readonly current: string | undefined },
+  setMarked: (next: (marked: string | undefined) => string | undefined) => void,
+) {
   const onClick = (event: MouseEvent) => {
     const target = event.target instanceof Element ? event.target : undefined;
     const row = target && list.contains(target) ? target.closest<HTMLElement>('[data-message]') : null;
@@ -756,7 +765,10 @@ function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | unde
     setMarked((marked) => markAfterClick(marked, click));
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') setMarked(() => undefined);
+    if (event.key !== 'Escape' || marked.current === undefined) return;
+    if (event.defaultPrevented || layerOpen(document)) return;
+    event.preventDefault();
+    setMarked(() => undefined);
   };
   document.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey);

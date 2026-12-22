@@ -3,10 +3,10 @@ import { routeInput } from '../../src/interaction/input';
 import { type Attachment, attachmentFrom, type Picture } from './attachment';
 import { type CommandEntry, completeMention, mentionAt, queuedRecall, recalledFrom, sendLine } from './composer';
 import type { Connection } from './connection';
-import { type Draft, failedText, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
+import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
-import { type UnsentStore, unsentStore } from './unsent';
+import { type Late, mergeLate, type Unsent, type UnsentStore, unsentStore } from './unsent';
 
 /*
  * The composer's state and everything that changes it, as a plain object the page draws from: what is in the box,
@@ -198,6 +198,12 @@ const EMPTY: ComposerSnapshot = {
 /** Images that came as bare base64 (a draft, a failed send coming back), named by their place among `now`. */
 const made = (data: readonly string[], first: number) => data.map((d, i) => attachmentFrom(d, first + i));
 
+/** What failed, for the error line of another conversation than the one it was for. */
+const MESSAGE_UNSENT = 'A message in another conversation was not sent. It is back in that conversation’s message box.';
+const HOME_UNSENT = 'Your message from New was not sent. It is back in the message box there.';
+const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
+const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
+
 /** A composer with an empty box. */
 export function createComposer(deps: ComposerDeps): ComposerController {
   const { connection, onError } = deps;
@@ -213,8 +219,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let focusedNow = false;
   /** The view is gone: another composer may be drawn for this conversation now. */
   let disposed = false;
-  /** What was kept unsent here has been looked for. */
+  /** What was kept unsent here has been looked for, and what was found. */
   let restored = false;
+  let restoredAs: Unsent | undefined;
+  let connected = false;
+  /** A queued message's Send is unanswered: pressed again, it would name a message already on its way. */
+  let sendingQueued = false;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -236,7 +246,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (snap.text !== told.text || snap.attached !== told.attached) {
       told = { text: snap.text, attached: snap.attached };
       // While a message is edited the box holds that message, not a draft: what the owner had written stays kept.
-      if (!diverted) deps.unsent?.keep(ctx.sessionId, told);
+      // A composer that is gone keeps nothing: the box it wrote to may be another's now.
+      if (!diverted && !disposed) deps.unsent?.keep(ctx.sessionId, told);
       deps.onDraftChange?.(snap.text, snap.images);
     }
     for (const fn of [...listeners]) fn();
@@ -307,17 +318,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     set({ menu: paths.length ? 'files' : 'none', sections: [{ rows }], selected: 0 });
   }
 
-  /**
-   * A failed send comes back: its words ahead of anything typed since, its images ahead of any attached since. When
-   * the owner has left this composer, it is kept for the next one here.
-   */
-  function putBack(text: string, images: readonly string[]) {
-    if (disposed && !diverted) {
-      const kept = deps.unsent?.get(ctx.sessionId) ?? { text: '', attached: [] };
-      const attached = [...made(images, 0), ...kept.attached];
-      return deps.unsent?.keep(ctx.sessionId, { text: failedText(text, kept.text), attached });
-    }
-    setText(failedText(text, snap.text), { attached: [...made(images, 0), ...snap.attached] });
+  /** Adds what comes late to the box: this one's, or the conversation's own once the owner has left this composer. */
+  function join(late: Late) {
+    if (disposed && deps.unsent) return deps.unsent.arrive(ctx.sessionId, late);
+    const { text, attached } = mergeLate(snap, late);
+    setText(text, { attached });
+  }
+
+  /** Says what went wrong where the owner is; `what` names what failed, for a page that shows something else. */
+  function complain(message: string, what: string) {
+    if (disposed && deps.unsent) deps.unsent.fail(ctx.sessionId, message, `${what} ${message}`);
+    else onError(message);
   }
 
   /**
@@ -330,6 +341,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    */
   async function deliver(line: string, images: string[], queue: boolean) {
     const { sessionId } = ctx;
+    const editing = diverted !== undefined;
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
     const remembers = sessionId && !to && images.length > 0 && routeInput(line).kind === 'message';
@@ -344,8 +356,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       reply = await sendLine(connection, sessionId, line, { images, queue });
     } catch (e) {
       remembered?.failed();
-      putBack(line, images);
-      onError((e as Error).message);
+      // An edit whose page has gone is not a draft: sent from the box, it would be a new message.
+      if (!(editing && disposed)) join({ text: line, attached: made(images, 0) });
+      complain((e as Error).message, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
     }
     remembered?.answered(reply);
@@ -399,7 +412,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (!sessionId || ctx.held) return;
       const back = await recalled({ sessionId });
       if (!back) return;
-      setText(failedText(back.text, snap.text), { attached: [...made(back.images, 0), ...snap.attached] });
+      join({ text: back.text, attached: made(back.images, 0) });
     },
 
     async takeQueued(index, o = {}) {
@@ -410,16 +423,14 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // The pressed row leaves the page, so the keyboard goes on in the box.
       view?.focus();
       if (!back || o.drop) return;
-      const attached = back.images.length
-        ? [...snap.attached, ...made(back.images, snap.attached.length)]
-        : snap.attached;
-      setText(filledText(snap.text, { text: back.text, append: true }), { attached });
+      join({ text: back.text, attached: made(back.images, snap.attached.length), after: true });
     },
 
     async sendQueued(index) {
       const { sessionId } = ctx;
       const params = sessionId ? queuedRecall(sessionId, ctx.queue, index) : undefined;
-      if (!params) return;
+      if (!params || sendingQueued) return;
+      sendingQueued = true;
       const taken = deps.onSending?.();
       // The pressed row leaves the page, so the keyboard goes on in the box.
       view?.focus();
@@ -427,7 +438,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         await connection.request('queue.send', params);
         taken?.();
       } catch (e) {
-        onError((e as Error).message);
+        complain((e as Error).message, QUEUED_UNSENT);
+      } finally {
+        sendingQueued = false;
       }
     },
 
@@ -435,13 +448,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const pictures = [...files].filter((f) => f.type.startsWith('image/'));
       if (!pictures.length || ctx.held) return;
       const read = await Promise.all(pictures.map(readFile));
-      const now = snap.attached;
-      set({
-        attached: [
-          ...now,
-          ...read.map((data, i) => attachmentFrom(data, now.length + i, pictures[i].name, pictures[i].type)),
-        ],
-      });
+      const first = snap.attached.length;
+      const attached = read.map((data, i) => attachmentFrom(data, first + i, pictures[i].name, pictures[i].type));
+      join({ text: '', attached, after: true });
     },
 
     detach(id) {
@@ -495,13 +504,18 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       ctx = next;
       if (restored) return;
       restored = true;
-      const kept = deps.unsent?.get(next.sessionId);
-      if (kept && snap.text === '' && snap.attached.length === 0) change(kept);
+      restoredAs = deps.unsent?.get(next.sessionId);
+      if (restoredAs && snap.text === '' && snap.attached.length === 0) change(restoredAs);
     },
 
     connect(shown) {
       view = shown;
       disposed = false;
+      // A send can fail between the first draw, which put back what was kept, and now.
+      const kept = connected ? undefined : deps.unsent?.get(ctx.sessionId);
+      if (kept && kept !== restoredAs && kept !== told) change(kept);
+      connected = true;
+      const gone = deps.unsent?.live(ctx.sessionId, { add: join, error: onError });
       // What was put back as the composer was first drawn is news to the page.
       if (snap.text !== told.text || snap.attached !== told.attached) notify();
       // A suggested prompt shows in the box, unsent; the first message home handed this conversation is sent, by the
@@ -521,6 +535,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const stop = drafts.subscribe(take);
       return () => {
         stop();
+        gone?.();
         if (view === shown) view = undefined;
       };
     },

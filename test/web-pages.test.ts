@@ -8,6 +8,7 @@ import { GREETINGS, greeting } from '../web/src/greeting';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { savedStore } from '../web/src/saved';
 import { dayGroups, NO_FILTER, pageState, type SessionRow, timeOfDay } from '../web/src/sessions';
+import { unsentStore } from '../web/src/unsent';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { ExtensionsPage, ExtensionsView } from '../web/src/views/Extensions';
@@ -438,6 +439,23 @@ describe('starting a conversation from home', () => {
       { text: 'fix the test', images: ['aGk='], send: true },
     );
     expect(log).toEqual(['open code in /srv/p', 'show s1 with {"text":"fix the test","images":["aGk="],"send":true}']);
+  });
+
+  it("drops what home's box kept once it went with the conversation, and keeps it when the opening fails", async () => {
+    const box = unsentStore.live(undefined, { add: () => {}, error: () => {} });
+    const start = (open: () => Promise<string>) =>
+      startConversation(
+        { open, show: () => {} },
+        { cwd: '/srv/p', mode: 'chat' },
+        { text: 'half', images: [], send: false },
+      );
+    unsentStore.keep(undefined, { text: 'half', attached: [] });
+    await expect(start(() => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    expect(unsentStore.get()?.text).toBe('half');
+    await start(async () => 's9');
+    expect(unsentStore.get()).toBeUndefined();
+    takeDraft('s9');
+    box();
   });
 
   it('is not done until home has left the screen, so its composer stays held', async () => {

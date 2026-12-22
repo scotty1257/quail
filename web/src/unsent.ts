@@ -1,4 +1,5 @@
 import type { Attachment } from './attachment';
+import { failedText, filledText } from './draft';
 
 /**
  * What each conversation's message box holds unsent, and home's, so opening another page and coming back finds it.
@@ -12,22 +13,108 @@ export interface Unsent {
   attached: Attachment[];
 }
 
+/**
+ * Words and images that reach a box later than the owner's typing: a send that failed, a queued message taken back,
+ * an image that took a while to read. They go ahead of what the box holds, or after it.
+ */
+export interface Late extends Unsent {
+  after?: boolean;
+}
+
+/** What a box holds once something late has joined it: neither side loses anything. */
+export function mergeLate(box: Unsent, late: Late): Unsent {
+  if (late.after) {
+    const text = late.text ? filledText(box.text, { text: late.text, append: true }) : box.text;
+    return { text, attached: [...box.attached, ...late.attached] };
+  }
+  return {
+    text: late.text ? failedText(late.text, box.text) : box.text,
+    attached: [...late.attached, ...box.attached],
+  };
+}
+
+/** A box on the page now, as the store reaches it. */
+export interface LiveBox {
+  add(late: Late): void;
+  error(message: string): void;
+}
+
 /** Where a composer keeps what is unsent; no conversation is home. */
 export interface UnsentStore {
   get(sessionId?: string): Unsent | undefined;
-  /** Keeps `unsent`, or drops what was kept when it holds nothing. */
+  /** Keeps `unsent`, or drops what was kept when it holds nothing. Only the box on the page may: it replaces. */
   keep(sessionId: string | undefined, unsent: Unsent): void;
+  /** The box for this conversation is on the page, until the returned function is called. */
+  live(sessionId: string | undefined, box: LiveBox): () => void;
+  /** Something late for a box whose composer has gone: joins the box now on the page, or what is kept for the next. */
+  arrive(sessionId: string | undefined, late: Late): void;
+  /**
+   * Something failed for a composer that has gone. Its conversation's box says `message` when it is on the page;
+   * another conversation's box says `elsewhere`, which names what failed; with no box on the page, `message` waits
+   * for the conversation to be opened again.
+   */
+  fail(sessionId: string | undefined, message: string, elsewhere: string): void;
 }
 
+/** The most base64 the drafts keep together, as sent.ts caps a conversation's sent images: 8 MiB. */
+export const MAX_UNSENT_CHARS = 8 * 1024 * 1024;
+
 const HOME = '';
+/** Least recently changed first. */
 const kept = new Map<string, Unsent>();
+const live = new Map<string, LiveBox>();
+const failures = new Map<string, string>();
+/**
+ * The sign-in ended: the requests it cut off fail a moment later and would bring their messages back. Nothing is
+ * kept until a box is drawn again, which takes a new sign-in.
+ */
+let closed = false;
+
+/** Lets the images of the drafts changed longest ago go until the rest fit; their words stay. */
+function trim(): void {
+  const size = (u: Unsent) => u.attached.reduce((sum, a) => sum + a.data.length, 0);
+  let total = [...kept.values()].reduce((sum, u) => sum + size(u), 0);
+  for (const [key, unsent] of [...kept]) {
+    if (total <= MAX_UNSENT_CHARS) return;
+    total -= size(unsent);
+    if (unsent.text === '') kept.delete(key);
+    else if (unsent.attached.length) kept.set(key, { text: unsent.text, attached: [] });
+  }
+}
 
 /** The page's own store, which every composer it draws uses. */
 export const unsentStore: UnsentStore = {
   get: (sessionId = HOME) => kept.get(sessionId),
   keep: (sessionId = HOME, unsent) => {
-    if (unsent.text === '' && unsent.attached.length === 0) kept.delete(sessionId);
-    else kept.set(sessionId, unsent);
+    if (closed) return;
+    kept.delete(sessionId);
+    if (unsent.text === '' && unsent.attached.length === 0) return;
+    kept.set(sessionId, unsent);
+    trim();
+  },
+  live: (sessionId = HOME, box) => {
+    closed = false;
+    live.set(sessionId, box);
+    const failure = failures.get(sessionId);
+    failures.delete(sessionId);
+    if (failure !== undefined) box.error(failure);
+    return () => {
+      if (live.get(sessionId) === box) live.delete(sessionId);
+    };
+  },
+  arrive: (sessionId = HOME, late) => {
+    if (closed) return;
+    const box = live.get(sessionId);
+    if (box) box.add(late);
+    else unsentStore.keep(sessionId, mergeLate(kept.get(sessionId) ?? { text: '', attached: [] }, late));
+  },
+  fail: (sessionId = HOME, message, elsewhere) => {
+    if (closed) return;
+    const own = live.get(sessionId);
+    const other = [...live.values()].at(-1);
+    if (own) own.error(message);
+    else if (other) other.error(elsewhere);
+    else failures.set(sessionId, message);
   },
 };
 
@@ -36,7 +123,24 @@ export function forgetHomeUnsent(): void {
   kept.delete(HOME);
 }
 
-/** Drops every unsent message: the owner signed out. */
+/** Drops a conversation's unsent message: the conversation was deleted. One that only closed can be opened again. */
+export function forgetUnsentIn(sessionId: string): void {
+  kept.delete(sessionId);
+  failures.delete(sessionId);
+}
+
+/** Drops every unsent message: the sign-in ended. */
 export function forgetUnsent(): void {
   kept.clear();
+  failures.clear();
+  closed = true;
+}
+
+/** Drops every unsent message whenever the sign-in ends, by the owner or by the server. Returns what stops it. */
+export function forgetUnsentOnSignOut(connection: {
+  onState: (fn: (state: string) => void) => () => void;
+}): () => void {
+  return connection.onState((state) => {
+    if (state === 'signedOut') forgetUnsent();
+  });
 }

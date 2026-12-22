@@ -6,6 +6,7 @@ import type { SessionGlance, SessionRow } from '../../src/engine/protocol/result
 import type { Connection } from './connection';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
+import { forgetUnsentIn } from './unsent';
 
 type Request = Connection['request'];
 
@@ -659,7 +660,7 @@ export interface DeleteOutcome {
 /**
  * Deletes conversations one at a time, each with the request a row's Delete sends. A list is not sent in one
  * request: the engine refuses a whole request when one conversation in it is open, and the rest should still go.
- * A refusal is kept with its reason and the next one is tried.
+ * A refusal is kept with its reason and the next one is tried. What was left unsent in one that is gone goes too.
  */
 export async function deleteEach(
   request: Request,
@@ -671,10 +672,13 @@ export async function deleteEach(
     try {
       await request('sessions.delete', { sessionIds: [id] });
       outcome.deleted.push(id);
+      forgetUnsentIn(id);
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
-      if (code === 'notFound') outcome.gone.push(id);
-      else {
+      if (code === 'notFound') {
+        outcome.gone.push(id);
+        forgetUnsentIn(id);
+      } else {
         const reason = e instanceof Error ? e.message : String(e);
         outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
       }

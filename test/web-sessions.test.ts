@@ -54,6 +54,7 @@ import {
   writeGroupBy,
 } from '../web/src/sessions';
 import { messageTime } from '../web/src/time';
+import { unsentStore } from '../web/src/unsent';
 import { Page } from '../web/src/views/page';
 import {
   rowMenu,
@@ -66,6 +67,7 @@ import {
   SessionsPage,
   sessionActions,
 } from '../web/src/views/Sessions';
+
 import { declared, lengthPx, THEMES, token, toOklab } from './css';
 
 /** A local time, so the day boundaries are the browser's own wherever the test runs. */
@@ -407,11 +409,20 @@ describe('deleting', () => {
       if (id === 'open') throw refuse('busy', BUSY);
       return { deleted: 1 };
     };
+    const box = unsentStore.live('elsewhere', { add: () => {}, error: () => {} });
+    for (const id of ['a', 'gone', 'open']) unsentStore.keep(id, { text: `draft in ${id}`, attached: [] });
     expect(await deleteEach(request as never, ['a', 'gone', 'open'])).toEqual({
       deleted: ['a'],
       gone: ['gone'],
       failed: [{ id: 'open', reason: BUSY, code: 'busy' }],
     });
+    // What was left unsent goes with its conversation, and stays in one that could not be deleted.
+    expect(['a', 'gone', 'open'].map((id) => unsentStore.get(id)?.text)).toEqual([
+      undefined,
+      undefined,
+      'draft in open',
+    ]);
+    box();
   });
 
   describe('the line afterwards', () => {

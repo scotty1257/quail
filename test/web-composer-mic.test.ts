@@ -109,4 +109,22 @@ describe("a conversation composer's mic button", () => {
     expect(errors).toEqual([]);
     expect(connection.methods[0]).toBe('voice.transcribe.start');
   });
+
+  it('keeps Escape from stopping the turn while it records, wherever the focus is', async () => {
+    const connection = new MethodConnection();
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    mounted.push({ root, node: container });
+    const props = { connection: connection as never, sessionId: 's1', voice: true, busy: true, onError: () => {} };
+    await act(async () => root.render(createElement(Composer, props)));
+    const pressEscape = () =>
+      act(async () => void win.document.body.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' })));
+    await act(async () => {
+      container.querySelector('[aria-label="Record a message"]')?.dispatchEvent(new FakeEvent('click', {}));
+    });
+    expect(container.querySelector('.mic-recording')).not.toBeNull();
+    await pressEscape();
+    expect(connection.methods).not.toContain('turn.interrupt');
+  });
 });
