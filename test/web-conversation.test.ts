@@ -141,8 +141,8 @@ describe('the fade under the top bar', () => {
 
 describe('a pending approval', () => {
   /** A conversation whose turn asked for approval of each command given, the first `answered` answered. */
-  const asking = (commands: string[], answered = 0) => {
-    let state = asked({ mode: 'code', cwd: '/src/quail' });
+  const asking = (commands: string[], answered = 0, over: { auto?: boolean; reason?: string } = {}) => {
+    let state = asked({ mode: 'code', cwd: '/src/quail', auto: over.auto ?? false });
     commands.forEach((command, i) => {
       state = applyFrame(
         state,
@@ -154,6 +154,7 @@ describe('a pending approval', () => {
             label: command,
             command,
             risk: 'exec',
+            reason: over.reason,
             choices: ['yes', 'edit', 'feedback', 'no'],
           },
         }),
@@ -190,6 +191,12 @@ describe('a pending approval', () => {
     expect(commands(transcript(out))).toEqual(['npm test']);
     expect(transcript(out)).toContain('Allowed');
     expect(dock(out)).not.toContain('approval');
+  });
+
+  it('says it asks even in auto mode while the conversation has auto on, and only then', () => {
+    const reason = 'deletes files';
+    expect(dock(asking(['rm x'], 0, { auto: true, reason }))).toContain('Needs your OK even in auto mode: deletes');
+    expect(dock(asking(['rm x'], 0, { auto: false, reason }))).toContain('Needs your OK: deletes files.');
   });
 
   it('docks every one waiting in order, the newest nearest the composer, which alone names the keys', () => {

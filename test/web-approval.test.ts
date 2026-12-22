@@ -331,59 +331,26 @@ describe('the approval card', () => {
     expect(approvalKey(allow, block)).toBe('yes');
   });
 
-  it('leaves the first Escape to an open tooltip, which closes on it, wherever the focus is', () => {
-    // Astryx's tooltip is a popover with the tooltip role; the copy it fades out as it closes is inert.
-    const block = approval();
-    const page = (query: (selector: string) => unknown) => ({ querySelector: query });
-    const tipOpen = page((selector) =>
-      selector.includes(':popover-open') && selector.includes(':not([inert])') ? {} : null,
-    );
-    const on = (doc: unknown) => ({ tagName: 'BODY', value: '', closest: () => null, ownerDocument: doc });
-    const press = (key: string, doc: unknown, mods: { ctrlKey?: boolean } = {}) =>
-      approvalKey({ key, ctrlKey: false, metaKey: false, ...mods, target: on(doc) }, block);
-    expect(press('Escape', tipOpen)).toBeUndefined();
-    expect(
-      press(
-        'Escape',
-        page(() => null),
-      ),
-    ).toBe('no');
-    // A browser that can't ask for an open popover shows no tooltip as one: Escape declines there as before.
-    const noPopovers = page(() => {
-      throw new SyntaxError('unknown pseudo-class');
+  it('declines on Escape where the browser has no popovers to ask about, and not when the asking itself is broken', () => {
+    const page = (error: Error) => ({
+      querySelector: (selector: string) => {
+        if (selector.includes('popover')) throw error;
+        return null;
+      },
+      querySelectorAll: () => [],
     });
-    expect(press('Escape', noPopovers)).toBe('no');
-    // An open tooltip leaves Ctrl+Enter alone.
-    expect(press('Enter', tipOpen, { ctrlKey: true })).toBe('yes');
-  });
-
-  it('leaves Escape to a menu, a popover or a dialog open anywhere on the page, though the focus stayed outside it', () => {
-    // Opened with the pointer, the card's More leaves the focus in the message box: Escape there closed nothing and
-    // declined the edit.
-    const block = approval();
-    const press = (key: string, open: string, mods: { ctrlKey?: boolean; repeat?: boolean } = {}) =>
+    const press = (error: Error) =>
       approvalKey(
         {
-          key,
+          key: 'Escape',
           ctrlKey: false,
           metaKey: false,
-          ...mods,
-          target: {
-            tagName: 'TEXTAREA',
-            value: '',
-            closest: () => null,
-            ownerDocument: { querySelector: (s: string) => (open && s.includes(open) ? {} : null) },
-          },
+          target: { tagName: 'BODY', value: '', closest: () => null, ownerDocument: page(error) },
         },
-        block,
+        approval(),
       );
-    for (const open of [':popover-open', 'dialog[open]', '[role="dialog"]']) {
-      expect(press('Escape', open), open).toBeUndefined();
-      expect(press('Enter', open, { ctrlKey: true }), open).toBe('yes');
-    }
-    expect(press('Escape', '')).toBe('no');
-    // Held down, the key that closed the menu repeats: that is still the menu's press, not a second one.
-    expect(press('Escape', '', { repeat: true })).toBeUndefined();
+    expect(press(new SyntaxError('unknown pseudo-class'))).toBe('no');
+    expect(() => press(new TypeError('not a selector'))).toThrow('not a selector');
   });
 
   it('marks an answered card’s outcome, and marks it answered only once the answer shows', () => {
@@ -589,11 +556,37 @@ describe('the approval card’s reason', () => {
     expect(card({ ...block, answer: 'yes' }, { auto: true })).toContain(plain);
   });
 
-  it('names the app Quail, and leaves a folder of that name as it is', () => {
-    expect(reasonSentence("quail can't tell where /src/quail leads", true)).toBe(
-      "Needs your OK even in auto mode: Quail can't tell where /src/quail leads.",
-    );
-    expect(reasonSentence('writes into quail/.git', false)).toBe('Needs your OK: writes into quail/.git.');
+  it('names the app Quail wherever a reason speaks of it', () => {
+    for (const [reason, said] of [
+      ["quail can't tell where src/x leads", "Quail can't tell where src/x leads"],
+      ['ran a command quail could not read', 'ran a command Quail could not read'],
+      ["read x through the skill tool, which quail can't check now", "which Quail can't check now"],
+      ["changes quail's project settings (.quail/settings.toml)", "changes Quail's project settings (.quail/"],
+      [
+        "~/.config/quail/credentials.json holds quail's saved API keys",
+        "~/.config/quail/credentials.json holds Quail's",
+      ],
+      ['was summarized before quail kept track of what it read', 'before Quail kept track'],
+      ["quail found this project's build command", "Quail found this project's build command"],
+      ['Run quail in a project folder (cd into it first)', 'Run Quail in a project folder'],
+    ]) {
+      expect(reasonSentence(reason, false), reason).toContain(said);
+    }
+  });
+
+  it('leaves a folder, a file and a command of that name as they are', () => {
+    for (const reason of [
+      'writes outside the project: quail leads to /tmp/x through a symlink',
+      'writes outside the project (/src/quail)',
+      'quail/.env is an environment file outside the project',
+      'changes .quail/settings.toml',
+      "quail runs the project's code",
+      'runs quail web enroll',
+      "reads '/src/quail can'",
+      '~/quail holds your SSH keys',
+    ]) {
+      expect(reasonSentence(reason, false), reason).toBe(`Needs your OK: ${reason}.`);
+    }
   });
 
   it('says why it asks even in auto mode in the terminal’s words, the reason as given, whatever its grammar', () => {

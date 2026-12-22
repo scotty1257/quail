@@ -93,33 +93,42 @@ export function questionButtons(block: Approval): QuestionButton[] {
 const ESCAPE_OWNERS = 'dialog, [role="dialog"], [role="menu"], [aria-modal="true"], [data-keeps-escape]';
 
 /**
- * What is open over the page, wherever the focus is: an Astryx popover (a menu such as the card's More, the model
- * picker, the context's breakdown, a tooltip), a dialog element, and a dialog drawn in the page (a command's
- * question, Compare). The copy a popover fades out as it closes is inert, and takes no key; a popover's own dialog
- * role stays in the page while it is shut, so only `:popover-open` speaks for it.
+ * What the browser itself knows to be open, wherever the focus is: a popover (a menu such as the card's More, the
+ * model picker, the context's breakdown, a tooltip) and a dialog element. The copy a popover fades out as it closes is
+ * inert, and takes no key.
  */
-const OPEN_LAYERS = [
-  ':popover-open:not([inert])',
-  'dialog[open]:not([inert])',
-  '[role="dialog"]:not([popover], [popover] *, dialog, dialog *, [inert], [inert] *)',
-];
+const OPEN_LAYERS = [':popover-open:not([inert])', 'dialog[open]:not([inert])'];
 
 /**
- * Whether anything is open over the page of `el` (OPEN_LAYERS). It need not be around what has the focus: a tooltip
- * opens on a hover, and a menu opened with the pointer can leave the focus in the message box. Each selector is asked
- * alone, so a browser that can't match `:popover-open` (it has no Popover API, so nothing open is one) still sees the
- * dialogs.
+ * A dialog drawn in the page (a command's question, Compare), which is there only while it is open. One in a popover
+ * or a dialog element stays in the page while that is shut, so OPEN_LAYERS speaks for it.
  */
-function layerOpen(el: { ownerDocument?: { querySelector?: (selector: string) => unknown } | null }): boolean {
-  const query = el.ownerDocument?.querySelector;
-  if (typeof query !== 'function') return false;
-  return OPEN_LAYERS.some((selector) => {
-    try {
-      return query.call(el.ownerDocument, selector) != null;
-    } catch {
-      return false;
-    }
-  });
+const PAGE_DIALOG = '[role="dialog"]';
+const SPOKEN_FOR = '[popover], dialog, [inert]';
+
+/** The part of a document the card asks what is open. */
+interface AskedPage {
+  querySelector(selector: string): unknown;
+  querySelectorAll(selector: string): Iterable<{ closest(selector: string): unknown }>;
+}
+
+/** Whether `page` has a match. A browser that can't read `:popover-open` has no Popover API, so nothing is open so. */
+function finds(page: AskedPage, selector: string): boolean {
+  try {
+    return page.querySelector(selector) !== null;
+  } catch (e) {
+    if ((e as Error).name === 'SyntaxError') return false;
+    throw e;
+  }
+}
+
+/**
+ * Whether anything is open over the page. It need not be around what has the focus: a tooltip opens on a hover, and a
+ * menu opened with the pointer can leave the focus in the message box.
+ */
+function layerOpen(page: AskedPage): boolean {
+  if (OPEN_LAYERS.some((selector) => finds(page, selector))) return true;
+  return [...page.querySelectorAll(PAGE_DIALOG)].some((dialog) => dialog.closest(SPOKEN_FOR) === null);
 }
 
 /**
@@ -134,19 +143,19 @@ function escapeIsTaken(target: unknown): boolean {
     tagName?: string;
     value?: unknown;
     closest?: (selector: string) => unknown;
-    ownerDocument?: { querySelector?: (selector: string) => unknown } | null;
+    ownerDocument?: AskedPage | null;
   };
   if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && el.value) return true;
   if (typeof el.closest === 'function' && el.closest(ESCAPE_OWNERS) != null) return true;
-  return layerOpen(el);
+  return el.ownerDocument != null && layerOpen(el.ownerDocument);
 }
 
 /**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
  * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
- * (escapeIsTaken) or is only repeating while held: the press that closed a menu must not go on to decline. With the Edit or the note form `open` no key answers: the owner has chosen to change the command
- * or to decline with words, so Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined
- * when the key does nothing.
+ * (escapeIsTaken) or is only repeating while held: the press that closed a menu must not go on to decline. With the
+ * Edit or the note form `open` no key answers: the owner has chosen to change the command or to decline with words, so
+ * Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined when the key does nothing.
  *
  * No key answers a question: a key meant for an approval, or for something else on the page, must not pick an option
  * or skip it, so only a press on one of the card's own buttons does. A question is told by what it carries, never by
@@ -273,8 +282,13 @@ export function approvalPreview(block: Pick<Approval, 'tool' | 'label' | 'previe
   return { kind: DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };
 }
 
-/** The app's name where a reason speaks of it ("so quail cannot see …"), never a folder or a file of that name. */
-const NAMED_IN_REASON = /(?<![\w/.~-])quail(?= can(?:not|'t)\b)/g;
+/**
+ * The app's name where a reason speaks of it: what quail can or could not do, did, keeps or has ("quail's project
+ * settings"). A reason can also name a folder, a file or a program called quail ("quail leads to …", "quail runs the
+ * project's code", "quail/.git"), which must show as it is, so the name is told by the words after it.
+ */
+const NAMED_IN_REASON =
+  /(?<![\w/.~@:=$'"`-])quail(?='s\b| (?:can(?:not|'t)?|could(?:n't)?|did(?:n't)?|does(?:n't)?|will|won't|would(?:n't)?|never|itself|kept|keeps|found|left|stopped|waited|in a project folder)\b)/g;
 
 /**
  * Why quail asks, as one sentence in the terminal's words, which names auto mode only while it is on (`auto`): off,

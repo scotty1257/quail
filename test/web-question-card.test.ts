@@ -167,7 +167,14 @@ async function dock(blocks: Approval[]) {
   };
   await act(async () =>
     root.render(
-      createElement(ApprovalDock, { approvals: blocks, onAnswer, onKeep: () => {}, session: 's', caughtUp: true }),
+      createElement(ApprovalDock, {
+        approvals: blocks,
+        onAnswer,
+        onKeep: () => {},
+        auto: false,
+        session: 's',
+        caughtUp: true,
+      }),
     ),
   );
   return {

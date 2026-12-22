@@ -68,9 +68,10 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
 
 /**
  * An approval the agent waits on, in a faint box: the question, what would run (or the diff, or the plan), why quail
- * asks, and a row of buttons holding exactly the answers the engine offered, the rarer ones under More. Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest
- * waiting card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the
- * focus). Only a form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box. A card
+ * asks, and a row of buttons holding exactly the answers the engine offered, the rarer ones under More.
+ * Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting
+ * card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the focus). Only a
+ * form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box. A card
  * sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
  * how the decision was answered, never before. Answered in another tab or on the Mac, the buttons give way to the
  * answer at once.
@@ -390,9 +391,10 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
  * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips (`aria-keyshortcuts` says it) and a
  * touch screen hides (the stylesheet's `pointer: coarse`): a phone's keyboard has no ⌘ or Esc.
  *
- * Under the row, a line says what Always allow (or the project's rule, in the row) grants, in the tooltip's words. Only a touch screen shows it (the
- * stylesheet's `pointer: coarse`): there a tap acts at once, and Astryx opens no tooltip on a tap that acts, so the
- * grant would otherwise go unread. A screen reader skips it, having the same words as the button's description.
+ * Under the row, a line says what Always allow (or the project's rule, in the row) grants, in the tooltip's words.
+ * Only a touch screen shows it (the stylesheet's `pointer: coarse`): there a tap acts at once, and
+ * Astryx opens no tooltip on a tap that acts, so the grant would otherwise go unread. A screen reader skips it, having
+ * the same words as the button's description.
  */
 function Actions({
   actions,
@@ -509,7 +511,8 @@ export function ApprovalDock({
   onAnswer: SendAnswer;
   onKeep: KeepCard;
   folder?: string;
-  auto?: boolean;
+  /** Whether auto mode is on, which a card's reason names: required, since left out it would read as off. */
+  auto: boolean;
   session: string;
   caughtUp: boolean;
 }): ReactNode {

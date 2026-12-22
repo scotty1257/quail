@@ -5109,21 +5109,43 @@ button.row-title:disabled {
 }
 
 /*
- * A waiting plan is read before it is answered, so it may take most of the window: the composer's column stops
- * short of its top by the top bar (two on a phone) and a line or two of the transcript, or, in a window too low for
- * that, takes half of it and a composer. The dock alone gives way in the column, so a long draft or a queue takes
- * from the plan and pushes nothing off the window. The plan has no scroll of its own there: the dock scrolls the card,
- * from the question down (showNewest), under the buttons held on its edge. With
- * a phone's keyboard up the card stays the small one below.
+ * A waiting plan is read before it is answered, so it may take most of the window. The composer's column stops short
+ * of the window's top by the top bar (two on a phone) and a line or two of the transcript; in a low window it goes up
+ * to the bar. The plan has no scroll of its own there: the dock scrolls the card, from the question down (showNewest),
+ * under the buttons held on its edge.
+ *
+ * In the column the dock gives way first, but never past the question, two rows of buttons and a line of the plan (in
+ * the lowest windows, one row of buttons). What the least dock and the composer's own rows leave over is the queue's
+ * and the draft's (their rules follow the keyboard's), and each scrolls inside its share. The queue takes three
+ * eighths, never less than its label, but in the lowest windows it steps aside until the plan is answered. The draft
+ * takes the rest, never less than a line. With a phone's keyboard up the card stays the small one below.
  */
 :root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) {
-  max-block-size: max(
+  --plan-column: max(
     calc(var(--viewport-height, 100dvh) - var(--spacing-10) * 4),
-    calc(var(--viewport-height, 100dvh) / 2 + var(--spacing-10) * 3)
+    min(
+      calc(var(--viewport-height, 100dvh) - var(--spacing-10) * 2),
+      calc(var(--viewport-height, 100dvh) / 2 + var(--spacing-10) * 3)
+    )
+  );
+  --plan-dock-least: max(
+    calc(var(--spacing-1) * 27),
+    min(calc(var(--spacing-1) * 48), calc(var(--plan-column) - var(--spacing-1) * 36))
+  );
+  --plan-composing: calc(var(--plan-column) - var(--plan-dock-least) - var(--spacing-1) * 20);
+  --plan-queue: var(--spacing-0);
+  max-block-size: var(--plan-column);
+}
+
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan):has(> .composer > .queued) {
+  --plan-queue: min(
+    max(var(--spacing-6), calc(var(--plan-composing) * 0.375)),
+    max(var(--spacing-0), calc((var(--plan-column) - var(--spacing-1) * 61) * 4))
   );
 }
 
 :root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) > .approval-dock {
+  min-block-size: var(--plan-dock-least);
   max-block-size: none;
 }
 
@@ -6782,6 +6804,19 @@ button.row-title:disabled {
 :root[data-keyboard-up] .dock .composer-text:placeholder-shown {
   field-sizing: fixed;
   overflow: hidden;
+}
+
+/*
+ * While a plan waits on the box, the queue and the draft scroll inside what the dock leaves them (--plan-column, with
+ * the approval dock's rules).
+ */
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) .queued {
+  max-block-size: var(--plan-queue);
+  overflow-y: auto;
+}
+
+:root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan) .composer-text {
+  max-height: max(var(--spacing-10), min(calc(var(--spacing-8) * 5), calc(var(--plan-composing) - var(--plan-queue))));
 }
 
 :root[data-keyboard-up] .dock .astryx-chat-composer > :has(.composer-text) > :has(.astryx-chat-send-button) {

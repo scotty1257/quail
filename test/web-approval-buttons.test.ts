@@ -338,6 +338,62 @@ describe('the window’s keys', () => {
     expect(p.answers).toEqual(['no']);
   });
 
+  it('leave Escape to whatever is open over the page, with the focus left in the message box, and decline on the next', async () => {
+    // Opened with the pointer, More leaves the focus in the message box: Escape there declined the edit.
+    const open: [name: string, tag: string, attrs: Record<string, string>][] = [
+      ['a menu, the model picker or a tooltip', 'div', { popover: 'auto', popoverOpen: '' }],
+      ['a dialog element', 'dialog', { open: '' }],
+      ['a command’s question', 'div', { role: 'dialog' }],
+    ];
+    for (const [name, tag, attrs] of open) {
+      const p = await page(approval());
+      const layer = win.document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs)) layer.setAttribute(key, value);
+      win.document.body.appendChild(layer);
+      const first = await p.key('Escape');
+      expect(first.defaultPrevented, name).toBe(false);
+      expect(p.answers, name).toEqual([]);
+      win.document.body.removeChild(layer);
+      await p.key('Escape');
+      expect(p.answers, name).toEqual(['no']);
+    }
+  });
+
+  it('decline on Escape past what is only shut, or fading out', async () => {
+    const shut: [name: string, tag: string, attrs: Record<string, string>][] = [
+      ['a shut popover', 'div', { popover: 'auto', role: 'dialog' }],
+      ['a shut dialog element', 'dialog', { role: 'dialog' }],
+      ['the copy a popover fades out as', 'div', { popover: 'manual', popoverOpen: '', inert: '', role: 'dialog' }],
+    ];
+    for (const [name, tag, attrs] of shut) {
+      const p = await page(approval());
+      const layer = win.document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs)) layer.setAttribute(key, value);
+      const inside = win.document.createElement('div');
+      inside.setAttribute('role', 'dialog');
+      layer.appendChild(inside);
+      win.document.body.appendChild(layer);
+      await p.key('Escape');
+      win.document.body.removeChild(layer);
+      expect(p.answers, name).toEqual(['no']);
+    }
+  });
+
+  it('still allow once on Ctrl+Enter with a menu open, and ignore an Escape that only repeats while held', async () => {
+    const p = await page(approval());
+    const layer = win.document.createElement('div');
+    layer.setAttribute('popoverOpen', '');
+    win.document.body.appendChild(layer);
+    await p.key('Enter', { ctrlKey: true });
+    win.document.body.removeChild(layer);
+    expect(p.answers).toEqual(['yes']);
+    const held = await page(approval());
+    const e = new FakeEvent('keydown', { key: 'Escape' });
+    Object.assign(e, { repeat: true });
+    await act(async () => void held.composer.dispatchEvent(e));
+    expect(held.answers).toEqual([]);
+  });
+
   it('leave the window’s keys alone once this card has sent its answer, until it is lost', async () => {
     const link = pending();
     const p = await page(approval(), { send: link.send });

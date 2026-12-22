@@ -286,8 +286,9 @@ export class FakeNode {
    * `[attr="value"]`, and `:not(…)` of one such compound (Astryx asks `[contenteditable]:not([contenteditable="false"])`
    * of the target of every key), `:focus-visible` alone, which the focused element matches: the fake's focus is
    * a keyboard's (Astryx asks it of a button as it takes the focus), and `:disabled` as a compound of its own, a form
-   * control with the attribute (Astryx asks it of what a pointer presses). Any other combinator or pseudo-class is an
-   * error, so a test never passes on a selector it misread.
+   * control with the attribute (Astryx asks it of what a pointer presses). `:popover-open`, first in its compound,
+   * matches an element a test gave a `popoverOpen` attribute: the fake has no top layer. Any other
+   * combinator or pseudo-class is an error, so a test never passes on a selector it misread.
    */
   matches(selectors: string): boolean {
     if (this.nodeType !== ELEMENT_NODE) return false;
@@ -300,7 +301,8 @@ export class FakeNode {
         return '';
       });
       if (negated.some((inner) => this.matches(inner))) return false;
-      const parts = positive.match(/^([a-zA-Z*][\w-]*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/);
+      const shown = positive.replace(/^:popover-open/, '[popoverOpen]');
+      const parts = shown.match(/^([a-zA-Z*][\w-]*)?((?:\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/);
       if (!parts) throw new Error(`the fake document cannot match the selector: ${compound}`);
       const [, tag, rest] = parts;
       if (tag && tag !== '*' && tag.toUpperCase() !== this.nodeName.toUpperCase()) return false;

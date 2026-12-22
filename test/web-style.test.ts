@@ -545,24 +545,62 @@ describe('the browser stylesheet', () => {
     }
   });
 
-  it('gives a waiting plan most of the window, the buttons held in view, and never less than another card gets', () => {
-    // The composer's column is held under the top bar and the dock alone gives way in it, so a tall composer (a long
-    // draft, a queue) takes from the plan and pushes nothing off the window.
+  describe('a waiting plan', () => {
     const column = ':root:not([data-keyboard-up]) .dock:has(> .approval-dock > .approval > .approval-plan)';
-    const height = (vh: number) => lengthPx(declared(column, 'max-block-size') ?? '', { 'viewport-height': `${vh}px` });
-    // Measured in Chromium: the composer with its status row, and the seam over it.
-    const COMPOSER = 108;
-    for (const vh of [760, 900, 1200]) expect((height(vh) - COMPOSER) / vh, `${vh} tall`).toBeGreaterThan(0.6);
-    for (const vh of [300, 360, 390, 560, 760]) {
-      expect(height(vh) - COMPOSER, `${vh} tall`).toBeGreaterThanOrEqual(vh / 2 - 1);
-      expect(height(vh), `${vh} tall`).toBeLessThan(vh);
-    }
-    expect(declared(`${column} > .approval-dock`, 'max-block-size')).toBe('none');
-    // It gives way because it scrolls: a box that does may shrink under its content.
-    expect(declared('.approval-dock', 'overflow-y')).toBe('auto');
-    expect(declared(`${column} > :not(.approval-dock)`, 'flex-shrink')).toBe('0');
-    // The plan has no scroll of its own there: the dock scrolls it, under the buttons held on its edge.
-    expect(declared(`${column} .approval-plan`, 'max-height')).toBe('none');
+    const queued = `${column}:has(> .composer > .queued)`;
+    /** The heights the rules give in a window `vh` tall, with messages queued or none. */
+    const room = (vh: number, queue: boolean) => {
+      const vars: Record<string, string> = { 'viewport-height': `${vh}px` };
+      for (const name of ['plan-column', 'plan-dock-least', 'plan-composing', 'plan-queue'])
+        vars[name] = declared(column, `--${name}`) ?? '';
+      if (queue) vars['plan-queue'] = declared(queued, '--plan-queue') ?? '';
+      const px = (selector: string, property: string) => lengthPx(declared(selector, property) ?? '', vars);
+      return {
+        column: px(column, 'max-block-size'),
+        dockLeast: px(`${column} > .approval-dock`, 'min-block-size'),
+        queue: queue ? px(`${column} .queued`, 'max-block-size') : 0,
+        draft: px(`${column} .composer-text`, 'max-height'),
+      };
+    };
+    // Measured in Chromium. The composer without its draft and queue; the gap over it, and the one under the queue.
+    const COMPOSER_ROWS = 64;
+    const GAP = 8;
+    // The transcript's scroller starts under the top bar and the dock floats over its foot.
+    const TOP_BAR = 52;
+    const FOOT = 28;
+    // A card with a plan, less the plan: the edge, the paddings and gaps, the question, and one or two button rows.
+    const ONE_ROW = 1 + 16 + 20 + 12 + 12 + 32 + 16;
+    const TWO_ROWS = ONE_ROW + 40;
+
+    it('may take most of the window, and never less than another card gets', () => {
+      for (const vh of [760, 900, 1200]) expect((room(vh, false).column - 100) / vh, `${vh} tall`).toBeGreaterThan(0.6);
+      for (const vh of [420, 560, 760])
+        expect(room(vh, false).column - 100, `${vh} tall`).toBeGreaterThanOrEqual(vh / 2);
+      expect(declared(`${column} > .approval-dock`, 'max-block-size')).toBe('none');
+      expect(declared(`${column} > :not(.approval-dock)`, 'flex-shrink')).toBe('0');
+      // The plan has no scroll of its own there: the dock scrolls it, under the buttons held on its edge.
+      expect(declared(`${column} .approval-plan`, 'max-height')).toBe('none');
+    });
+
+    it('keeps its question and buttons in view under a long draft and a queue, which scroll in what is left', () => {
+      for (const vh of [320, 360, 400, 480, 560, 660, 760, 1100]) {
+        for (const queue of [false, true]) {
+          const at = `${vh} tall, ${queue ? 'queued' : 'no queue'}`;
+          const r = room(vh, queue);
+          // The least dock holds the question and two rows of buttons, or in the lowest windows one.
+          expect(r.dockLeast, at).toBeGreaterThanOrEqual(vh >= 400 ? TWO_ROWS : ONE_ROW - 1);
+          // All of it fits the column, and the column the scroller under the top bar.
+          const composer = COMPOSER_ROWS + r.draft + (queue ? r.queue + GAP : 0);
+          expect(r.dockLeast + GAP + composer, at).toBeLessThanOrEqual(r.column + 1);
+          expect(r.column, at).toBeLessThanOrEqual(vh - TOP_BAR - FOOT);
+          // A line of the draft, and the queue's label at the least.
+          expect(r.draft, at).toBeGreaterThanOrEqual(36);
+          // In the lowest windows the queue steps aside until the plan is answered.
+          if (queue && vh >= 360) expect(r.queue, at).toBeGreaterThanOrEqual(24);
+        }
+      }
+      expect(declared(`${column} .queued`, 'overflow-y')).toBe('auto');
+    });
   });
 
   describe("a docked card with a phone's keyboard up", () => {
@@ -656,7 +694,8 @@ describe('the browser stylesheet', () => {
       // may shrink below its content: each keeps its automatic minimum, at most the dock's height.
       const squashing = rulesOf(CSS).filter(
         (r) =>
-          r.selectors.some((sel) => /\.approval-dock\s*>\s*\.approval\b/.test(sel)) &&
+          // What a selector asks with :has() is not what it styles.
+          r.selectors.some((sel) => /\.approval-dock\s*>\s*\.approval\b/.test(sel.replace(/:has\([^)]*\)/g, ''))) &&
           decls(r.body).some(([p, v]) => /^min-(block-size|height)$/.test(p) && lengthPx(v) === 0),
       );
       expect(squashing.map((r) => r.selectors.join(', '))).toEqual([]);

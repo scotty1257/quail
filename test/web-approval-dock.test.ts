@@ -110,7 +110,13 @@ function Page({
     createElement(
       'div',
       { className: 'dock', onKeyDown: (e: { key: string }) => onDockKey(e.key) },
-      createElement(card.ApprovalDock, { approvals: dock.approvals, onAnswer, onKeep: dock.keep, ...seen }),
+      createElement(card.ApprovalDock, {
+        approvals: dock.approvals,
+        onAnswer,
+        onKeep: dock.keep,
+        auto: false,
+        ...seen,
+      }),
     ),
   );
 }
