@@ -616,8 +616,8 @@ function openDocument(path: string): void {
 }
 
 /**
- * Links in a window go through linkAction: http, https and mailto open in the default browser, the app's own pages
- * load in place, and nothing else goes anywhere. A folder dropped on the window (droppedFolder) opens there, as ⌘O
+ * Links in a window go through linkAction: http, https, mailto and phone numbers open in the default app, the app's own
+ * pages load in place, and nothing else goes anywhere. A folder dropped on the window (droppedFolder) opens there, as ⌘O
  * would. No page opens a window of its own.
  */
 function guardNavigation(contents: WebContents): void {

@@ -164,7 +164,7 @@ describe('places', () => {
     }
   });
 
-  it('numbers the places as its text does, measured from the owner, with the text unchanged', async () => {
+  it('numbers the places as its text does, measured from the owner, with what it knows about each', async () => {
     const result = await run('places', { what: 'coffee' });
     expect(result.output).toBe(
       [
@@ -186,19 +186,69 @@ describe('places', () => {
         '5. Barista — 1.0 km · cafe',
         '   address: Northwest 13th Avenue, Portland',
         '   map: https://www.openstreetmap.org/?mlat=45.52620&mlon=-122.68430#map=18/45.52620/-122.68430',
+        'Recommend the one or two that fit the request best and say why. Do not recite the whole list unless the user asked for one.',
       ].join('\n'),
     );
     expect(result.map).toEqual({
       kind: 'map',
       origin: YOU,
       points: [
-        { lat: 45.5223, lon: -122.6734, label: 'Stumptown Coffee' },
-        { lat: 45.5194, lon: -122.6815, label: 'Case Study Coffee' },
-        { lat: 45.5221, lon: -122.6822, label: 'Courier Coffee' },
-        { lat: 45.5229, lon: -122.6836, label: 'Heart Coffee' },
-        { lat: 45.5262, lon: -122.6843, label: 'Barista' },
+        {
+          lat: 45.5223,
+          lon: -122.6734,
+          label: 'Stumptown Coffee',
+          details: { kind: 'cafe', address: 'Southwest 3rd Avenue, Portland', hours: 'Mo-Su 07:00-17:00' },
+        },
+        {
+          lat: 45.5194,
+          lon: -122.6815,
+          label: 'Case Study Coffee',
+          details: { kind: 'cafe', address: 'Southwest 10th Avenue, Portland' },
+        },
+        {
+          lat: 45.5221,
+          lon: -122.6822,
+          label: 'Courier Coffee',
+          details: {
+            kind: 'cafe',
+            address: 'Southwest Oak Street, Portland',
+            website: 'https://couriercoffee.example/',
+          },
+        },
+        {
+          lat: 45.5229,
+          lon: -122.6836,
+          label: 'Heart Coffee',
+          details: { kind: 'cafe', address: 'Southwest 12th Avenue, Portland' },
+        },
+        {
+          lat: 45.5262,
+          lon: -122.6843,
+          label: 'Barista',
+          details: { kind: 'cafe', address: 'Northwest 13th Avenue, Portland' },
+        },
       ],
     });
+  });
+
+  it('carries a phone under either tag, and drops a website that is no plain link', async () => {
+    cafes = [
+      cafe('One', '45.5223', '-122.6734', 'Oak', {
+        'contact:phone': '+1 503 555 0142',
+        website: 'javascript:alert(1)',
+      }),
+    ];
+    const map = (await run('places', { what: 'coffee' })).map as MapDisplay;
+    expect(map.points[0].details).toEqual({ kind: 'cafe', address: 'Oak, Portland', phone: '+1 503 555 0142' });
+  });
+
+  it("says a restaurant's first cuisines, and not a café's", async () => {
+    cafes = [
+      cafe('Bean', '45.5223', '-122.6734', 'Oak', { cuisine: 'coffee_shop;sandwich' }),
+      { ...cafe('Wok', '45.5194', '-122.6815', 'Oak', { cuisine: 'thai;vegan;noodle' }), type: 'restaurant' },
+    ];
+    const map = (await run('places', { what: 'coffee' })).map as MapDisplay;
+    expect(map.points.map((p) => p.details?.kind)).toEqual(['cafe', 'thai, vegan restaurant']);
   });
 
   it('measures from a named place without calling it the owner', async () => {

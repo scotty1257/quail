@@ -5586,6 +5586,8 @@ button.row-title:disabled {
   min-block-size: var(--size-element-sm);
   padding-inline: var(--spacing-1);
   border-radius: var(--radius-inner);
+  /* A row a pin scrolls to clears the top bar and the message box, which lie over the transcript. */
+  scroll-margin-block: calc(var(--spacing-8) * 3) calc(var(--spacing-8) * 6);
 }
 
 .map-legend-row[data-active] {
@@ -5631,6 +5633,51 @@ button.row-title:disabled {
   margin-inline-start: auto;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* What a search knows about a place, in lines under its name. */
+.map-legend-row:has(.place-facts) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-content: start;
+  padding-block: var(--spacing-1);
+}
+
+/* The owner's row has no details, so it takes a line of its own above the places that do. */
+.map-legend:has(.place-facts) > [data-row="origin"] {
+  grid-column: 1 / -1;
+}
+
+.place-facts {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: var(--spacing-0-5);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.place-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-3);
+}
+
+.place-hours summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.place-week {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--spacing-3);
+  margin: var(--spacing-0-5) 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.place-week dd {
+  margin: 0;
 }
 
 /* "Show all 50 places", under the first rows of a long legend. */

@@ -23,13 +23,19 @@ private let latitude: Rule = .numberIn(-90...90)
 private let longitude: Rule = .numberIn(-180...180)
 private let mapPoint: [Field] = [req("lat", latitude), req("lon", longitude), req("label", .plainText(max: 80))]
 
+/// What is known about a numbered place (src/interaction/placedetails.ts PlaceDetails).
+private let placeDetails: [Field] = [
+    opt("kind", .plainText(max: 80)), opt("address", .plainText(max: 120)), opt("hours", .plainText(max: 255)),
+    opt("phone", .plainText(max: 40)), opt("website", .plainText(max: 2048)),
+]
+
 /// A route's length in metres or its time in seconds: from nothing to past any road.
 private let measure: Rule = .numberIn(0...100_000_000)
 
 /// The map a place or route result carries (src/interaction/map.ts MapDisplay). Strict all the way down, unlike the
 /// rest of a tool result: at most 50 points and 500 route vertices, every coordinate in range.
 private let mapFields: [Field] = [
-    req("kind", .literal("map")), req("points", .arrayOf(.strict(mapPoint), min: 0, max: 50)),
+    req("kind", .literal("map")), req("points", .arrayOf(.strict(mapPoint + [opt("details", .strict(placeDetails))]), min: 0, max: 50)),
     opt("origin", .strict(mapPoint + [req("you", .bool)])),
     opt("route", .arrayOf(.tuple([latitude, longitude]), min: 2, max: 500)),
     opt("travel", .oneOf(["car", "bike", "foot"])),

@@ -9,13 +9,22 @@ import {
   mapsLinkText,
   mapsTarget,
   placeLink,
-  plainLabel,
   readMapDisplay,
   simplifyRoute,
 } from '../src/interaction/map';
+import { buildPlaceDetails, telLink } from '../src/interaction/placedetails';
+import { plainLabel } from '../src/interaction/plainline';
 
 const cafe = { lat: 45.5231, lon: -122.6765, label: 'Case Study Coffee' };
 const you = { lat: 45.5202, lon: -122.6742, label: 'Portland, Oregon', you: true };
+
+const DETAILS = {
+  kind: 'cafe',
+  address: '2211 East Burnside Street, Portland',
+  hours: 'Mo-Fr 07:00-18:00',
+  phone: '+1 503 555 0142',
+  website: 'https://heartroasters.example/',
+};
 
 /** A tool_end event carrying `map`, as the hub would frame it. */
 const toolEnd = (map: unknown) => ({
@@ -56,6 +65,8 @@ describe('reading a map value', () => {
     // 40 emoji are 80 UTF-16 units: the longest label there is, measured the way every reader measures it.
     'a label of 40 emoji': { kind: 'map', points: [{ ...cafe, label: '😀'.repeat(40) }] },
     'a name written right to left': { kind: 'map', points: [{ ...cafe, label: 'مقهى القدس קפה' }] },
+    'a place with every detail': { kind: 'map', points: [{ ...cafe, details: DETAILS }] },
+    'a place with only its hours': { kind: 'map', points: [{ ...cafe, details: { hours: '24/7' } }] },
     'the poles and the date line': { kind: 'map', points: [{ lat: -90, lon: 180, label: '' }] },
   };
 
@@ -111,6 +122,18 @@ describe('reading a map value', () => {
     'a label with a bidi embedding': { kind: 'map', points: [{ ...cafe, label: '\u202aCaf\u202c' }] },
     'a label with a bidi isolate': { kind: 'map', points: [{ ...cafe, label: '\u2066Caf\u2069' }] },
     'an origin whose label has a bidi override': { kind: 'map', points: [], origin: { ...you, label: 'a\u202db' } },
+    'details with nothing in them': { kind: 'map', points: [{ ...cafe, details: {} }] },
+    'details that are not an object': { kind: 'map', points: [{ ...cafe, details: 'open' }] },
+    'details with an unknown key': { kind: 'map', points: [{ ...cafe, details: { ...DETAILS, rating: '5' } }] },
+    'an empty phone': { kind: 'map', points: [{ ...cafe, details: { phone: '' } }] },
+    'hours over the cap': { kind: 'map', points: [{ ...cafe, details: { hours: 'x'.repeat(256) } }] },
+    'an address with a line break': { kind: 'map', points: [{ ...cafe, details: { address: 'a\nb' } }] },
+    'a website that is a script': { kind: 'map', points: [{ ...cafe, details: { website: 'javascript:alert(1)' } }] },
+    'a website with a user name': {
+      kind: 'map',
+      points: [{ ...cafe, details: { website: 'https://bank.example@evil.example/' } }],
+    },
+    'an origin with details': { kind: 'map', points: [cafe], origin: { ...you, details: DETAILS } },
     'a negative distance': { kind: 'map', points: [cafe], distance: -1 },
     'a distance round the planet many times': { kind: 'map', points: [cafe], distance: 1e9 },
     'a distance that is not a number': { kind: 'map', points: [cafe], distance: '16 km' },
@@ -177,17 +200,17 @@ describe('building a map value from what a tool found', () => {
   });
 
   it('makes a label plain text of one line, cut with an ellipsis', () => {
-    expect(plainLabel('  Café\n\tdu   Monde\u0007 ')).toBe('Café du Monde');
-    expect(plainLabel('\u001b[31mred\u001b[0m')).toBe('[31mred [0m');
-    const long = plainLabel('a'.repeat(300));
+    expect(plainLabel('  Café\n\tdu   Monde\u0007 ', MAP_MAX_LABEL)).toBe('Café du Monde');
+    expect(plainLabel('\u001b[31mred\u001b[0m', MAP_MAX_LABEL)).toBe('[31mred [0m');
+    const long = plainLabel('a'.repeat(300), MAP_MAX_LABEL);
     expect(long).toHaveLength(MAP_MAX_LABEL);
     expect(long.endsWith('…')).toBe(true);
     // The marks that turn the reading direction round are taken out: a name must read as it is written.
-    expect(plainLabel('Caf\u202egnp.exe')).toBe('Cafgnp.exe');
-    expect(plainLabel('\u2066a\u2069\u200e\u200f\u061c\u202a\u202b\u202c\u202d b')).toBe('a b');
-    expect(plainLabel('مقهى القدس')).toBe('مقهى القدس');
+    expect(plainLabel('Caf\u202egnp.exe', MAP_MAX_LABEL)).toBe('Cafgnp.exe');
+    expect(plainLabel('\u2066a\u2069\u200e\u200f\u061c\u202a\u202b\u202c\u202d b', MAP_MAX_LABEL)).toBe('a b');
+    expect(plainLabel('مقهى القدس', MAP_MAX_LABEL)).toBe('مقهى القدس');
     // Cut by code point, so an emoji is never left as half a pair.
-    expect(plainLabel('😀'.repeat(200))).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+    expect(plainLabel('😀'.repeat(200), MAP_MAX_LABEL)).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
     const map = buildMapDisplay({ points: [{ ...cafe, label: `Powell's\r\nBooks ${'x'.repeat(200)}` }] });
     expect(map?.points[0].label.startsWith("Powell's Books x")).toBe(true);
     expect(readMapDisplay(map)).toEqual(map);
@@ -351,6 +374,42 @@ describe('building a map value from what a tool found', () => {
         ],
       }),
     ).toEqual({ kind: 'map', points: [cafe] });
+  });
+});
+
+describe('what a search knows about a place', () => {
+  it('takes the first of several phones and websites, and fills in a missing scheme', () => {
+    expect(
+      buildPlaceDetails({ phone: '+1 503 555 0142; +1 503 555 0143', website: 'www.a.example;b.example' }),
+    ).toEqual({
+      phone: '+1 503 555 0142',
+      website: 'https://www.a.example/',
+    });
+  });
+
+  it('leaves out what it cannot show, and gives nothing when that is everything', () => {
+    expect(buildPlaceDetails({ kind: 'cafe', website: 'javascript:alert(1)' })).toEqual({ kind: 'cafe' });
+    expect(buildPlaceDetails({ website: 'https://bank.example@evil.example/' })).toBeUndefined();
+    expect(buildPlaceDetails({ kind: '', address: ' ', hours: undefined, website: 'on request' })).toBeUndefined();
+    // Cut hours could read as other hours.
+    expect(buildPlaceDetails({ hours: 'Mo 09:00-10:00; '.repeat(30) })).toBeUndefined();
+  });
+
+  it('makes its text plain, so a map never drops for one odd tag', () => {
+    const map = buildMapDisplay({
+      points: [{ ...cafe, details: { address: '1\nMain \u202eSt', kind: 'x'.repeat(200) } }],
+    });
+    expect(map?.points[0].details?.address).toBe('1 Main St');
+    expect(map?.points[0].details?.kind).toHaveLength(80);
+  });
+
+  it('dials one plain number, and nothing that would dial another', () => {
+    expect(telLink('+1 (503) 555-0142')).toBe('tel:+15035550142');
+    expect(telLink('+44 (0)20 7946 0123')).toBe('tel:+442079460123');
+    expect(telLink('503.555.0142')).toBe('tel:5035550142');
+    for (const phone of ['+1 503 555 0142 x12', '1-800-FLOWERS', '*21*555#', '555,,9', '12', 'call us']) {
+      expect(telLink(phone), phone).toBeUndefined();
+    }
   });
 });
 

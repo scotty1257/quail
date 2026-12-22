@@ -9,7 +9,7 @@
  *
  * This follower moves to the end in the ResizeObserver callback, after layout and before paint, so nothing is drawn
  * behind. Only the reader stops it: a wheel or key up, or an upward scroll while a finger or the scrollbar holds the
- * transcript. A move the browser makes on its own is never taken for the reader. Reaching the end follows again.
+ * transcript, or a jump they asked for (showToReader). A move the browser makes on its own is never taken for the reader. Reaching the end follows again.
  */
 
 /** The scroller as the follower reads and moves it. */
@@ -60,6 +60,12 @@ export class EndFollower {
   readerUp(): void {
     if (this.view.scrollHeight <= this.view.clientHeight) return;
     this.following = false;
+    this.report();
+  }
+
+  /** The page went to something the reader asked for: the end is followed only if that is where it still is. */
+  jumped(): void {
+    this.following = this.distance() <= AT_END_PX;
     this.report();
   }
 
@@ -137,6 +143,18 @@ function wheelStaysInPart(target: EventTarget | null): boolean {
   return false;
 }
 
+/**
+ * A part of the transcript that has scrolled to something the reader asked for (a map's row, from its pin) sends this
+ * at once, before the follower hears of any growth that came with it and pulls the page back to the end.
+ */
+const READER_JUMP = 'quail-reader-jump';
+
+/** Scrolls `el` into view as the reader's own move: unless the page is still at its end, it stops following it. */
+export function showToReader(el: Element): void {
+  el.scrollIntoView({ block: 'nearest' });
+  el.dispatchEvent(new CustomEvent(READER_JUMP, { bubbles: true }));
+}
+
 /** What followEnd hands back: the jump-to-latest action and the way to stop. */
 export interface FollowHandle {
   follow(): void;
@@ -174,11 +192,13 @@ export function followEnd(
     if (e.target === scroller) follower.grab();
   };
   const onLetGo = () => follower.release();
+  const onJump = () => follower.jumped();
 
   scroller.addEventListener('scroll', onScroll, { passive: true });
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('touchstart', onTouch, { passive: true });
   scroller.addEventListener('pointerdown', onPress);
+  scroller.addEventListener(READER_JUMP, onJump);
   doc.addEventListener('keydown', onKey);
   doc.addEventListener('touchend', onLetGo);
   doc.addEventListener('touchcancel', onLetGo);
@@ -191,6 +211,7 @@ export function followEnd(
       scroller.removeEventListener('wheel', onWheel);
       scroller.removeEventListener('touchstart', onTouch);
       scroller.removeEventListener('pointerdown', onPress);
+      scroller.removeEventListener(READER_JUMP, onJump);
       doc.removeEventListener('keydown', onKey);
       doc.removeEventListener('touchend', onLetGo);
       doc.removeEventListener('touchcancel', onLetGo);

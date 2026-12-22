@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EndFollower, focusAfterJump, followEnd } from '../web/src/follow';
+import { EndFollower, focusAfterJump, followEnd, showToReader } from '../web/src/follow';
 
 /** A transcript's scroller as the follower sees it: a column of content in a window, clamped as a browser clamps. */
 class View {
@@ -202,6 +202,27 @@ describe('followEnd on the page', () => {
     p.handle.follow();
     expect(p.view.behindBy).toBe(0);
     expect(p.behind).toEqual([true, false]);
+  });
+
+  it('stays at a row a map pin opened, though the list grew, and follows on when the end is still in view', () => {
+    const p = page();
+    p.resize();
+    // The part of a row the page uses: it scrolls the transcript, and its event reaches the scroller.
+    const row = (by: number) =>
+      ({
+        scrollIntoView: () => {
+          p.view.scrollTop -= by;
+        },
+        dispatchEvent: (e: Event) => p.listeners.get(e.type)?.(e),
+      }) as unknown as Element;
+    showToReader(row(0));
+    p.view.setHeight(2200);
+    p.resize();
+    expect(p.view.behindBy).toBe(0);
+    p.view.setHeight(2600);
+    showToReader(row(100));
+    p.resize();
+    expect(p.view.behindBy).toBe(500);
   });
 
   it('keeps following through a wheel up that the approval dock takes, and stops for one it passes on', () => {

@@ -15,7 +15,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { type MapDisplay, mapsTarget, shortLabel } from '../../../src/interaction/map';
+import { showToReader } from '../follow';
 import { Minus, Plus, Restart } from '../icons';
 import {
   cachedMeasure,
@@ -48,6 +50,7 @@ import {
   usesMiles,
 } from '../map';
 import { canReset, claim, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
+import { PlaceFacts } from './PlaceFacts';
 
 /** The credit OpenStreetMap's tile policy requires wherever its tiles are shown. */
 export const OSM_CREDIT = '© OpenStreetMap contributors';
@@ -222,8 +225,8 @@ const markerOf = (event: { target: EventTarget }) =>
 
 /**
  * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a street map, a scale
- * bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and opens
- * each in Apple Maps.
+ * bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and what a
+ * search knows about it (PlaceFacts), and opens each in Apple Maps.
  *
  * The street map is OpenStreetMap's tiles, asked of the engine at /tiles/ (src/web/tiles.ts fetches and keeps them),
  * so the page talks to no other site and its Content-Security-Policy stays `img-src 'self'`. Until a tile draws, and
@@ -234,7 +237,7 @@ const markerOf = (event: { target: EventTarget }) =>
  * Ctrl or ⌘ held (a plain wheel scrolls the page, as it should over anything in a transcript) and two fingers (one
  * finger scrolls the page). Escape hands the keyboard back. Nothing animates, so there is nothing for reduced motion
  * to turn off. The drawing is one tab stop; the markers are not, since the legend's links name and open the same
- * places, and focusing one lights its marker.
+ * places, and focusing one lights its marker. Clicking a marker scrolls its row into view.
  *
  * `locale` picks miles or kilometres and `size` the drawing's first size; both are the browser's own when left out
  * (the tests pass them).
@@ -246,6 +249,7 @@ export function MapView({
   picked,
   open: firstOpen = false,
   tilesFailed = false,
+  now,
 }: {
   map: MapDisplay;
   locale?: string;
@@ -256,16 +260,21 @@ export function MapView({
   open?: boolean;
   /** Whether the street map starts out failed, as a tile's error event would make it (the tests pass it). */
   tilesFailed?: boolean;
+  /** The time that picks today's opening hours (the tests pass one). */
+  now?: Date;
 }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGSVGElement>(null);
   const probe = useRef<SVGTextElement>(null);
+  const legendList = useRef<HTMLUListElement>(null);
   const size = useFrameSize(frame, firstSize ?? DEFAULT_SIZE);
   const { state, view, send } = useGestures(map, size, picked);
   useNativeGestures(drawing, send);
   const measure = useMeasure(probe);
   /** The place pointed at or focused: its marker and its legend row are lit together, as the pinned one's are. */
   const [pointed, setPointed] = useState<string>();
+  /** Where the mouse was when a pin's click scrolled the page to its row. */
+  const clickedAt = useRef<Pixel>(undefined);
   const [open, setOpen] = useState(firstOpen);
   const [street, setStreet] = useState<StreetMap>(tilesFailed ? 'failed' : 'waiting');
   const keysId = useId();
@@ -292,8 +301,27 @@ export function MapView({
     if (!was && out.state.drag?.moving) event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onPointerUp = () => send({ kind: 'up' });
-  const onClick = (event: MouseEvent<SVGSVGElement>) => send({ kind: 'click', marker: markerOf(event) });
+  const onClick = (event: MouseEvent<SVGSVGElement>) => {
+    const { pinned } = send({ kind: 'click', marker: markerOf(event) }).state;
+    if (!pinned || pinned === state.pinned) return;
+    // The row may be in the fold, so the list is opened first and the row found once it is drawn.
+    if (!rows.some((row) => row.key === pinned)) flushSync(() => setOpen(true));
+    const shown = legendList.current?.querySelector(`[data-row="${pinned}"]`);
+    if (!shown) return;
+    clickedAt.current = { x: event.clientX, y: event.clientY };
+    setPointed(undefined);
+    showToReader(shown);
+  };
+  /**
+   * Whether the page moved under a mouse that has stayed where it clicked a pin: that is not pointing at anything. A
+   * click's place is whole pixels and a pointer's is not, so within a pixel is the same place.
+   */
+  const still = (event: PointerEvent) => {
+    const at = clickedAt.current;
+    return at !== undefined && Math.abs(event.clientX - at.x) <= 1 && Math.abs(event.clientY - at.y) <= 1;
+  };
   const onPointerOver = (event: PointerEvent<SVGSVGElement>) => {
+    if (still(event)) return;
     const key = markerOf(event);
     if (key !== pointed) setPointed(key);
   };
@@ -528,7 +556,7 @@ export function MapView({
       </div>
       {legend.trip && <p className="map-caption">{legend.trip}</p>}
       {legend.from && <p className="map-caption">Distances are straight lines from {legend.from}.</p>}
-      <ul className="map-legend" id={legendId}>
+      <ul className="map-legend" id={legendId} ref={legendList}>
         {rows.map((row) => {
           const numbered = row.key !== 'origin';
           return (
@@ -536,7 +564,8 @@ export function MapView({
               key={row.key}
               className="map-legend-row"
               data-active={lit === row.key ? '' : undefined}
-              onPointerEnter={point(row.key)}
+              data-row={row.key}
+              onPointerEnter={(event) => !still(event) && setPointed(row.key)}
               onPointerLeave={point(undefined)}
               onFocus={point(row.key)}
               onBlur={point(undefined)}
@@ -558,6 +587,13 @@ export function MapView({
                 {row.name}
               </a>
               {row.detail && <span className="map-legend-detail">{row.detail}</span>}
+              {row.details && (
+                <PlaceFacts
+                  name={row.name}
+                  details={row.details}
+                  hours={{ now: now ?? new Date(), today: map.origin?.you === true, locale: locale ?? browserLocale() }}
+                />
+              )}
             </li>
           );
         })}

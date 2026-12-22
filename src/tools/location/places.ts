@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { buildMapDisplay } from '../../interaction/map';
+import type { PlaceDetails } from '../../interaction/placedetails';
 import { defineTool, traitsFor } from '../registry';
 import { type Nominatim, type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
@@ -153,6 +154,32 @@ function kindOf(t: Record<string, string>): string {
 /** A place's name as the list and the map show it: its name, its brand, or what kind of place it is. */
 const nameOf = (t: Record<string, string>) => t.name ?? t.brand ?? `(unnamed ${kindOf(t)})`;
 
+/**
+ * The kind of place in few enough words for a line: a restaurant with its first two cuisines ("thai, vegan
+ * restaurant"). A café's cuisines say "coffee shop" or list its menu, so other kinds leave them out.
+ */
+function shortKind(t: Record<string, string>): string {
+  const eatery = t.amenity === 'restaurant' || t.amenity === 'fast_food';
+  const cuisine = eatery ? t.cuisine?.split(';').slice(0, 2).join(';') : undefined;
+  return kindOf({ ...t, cuisine: cuisine ?? '' });
+}
+
+/** What the list under the map shows for a place, from its tags as they are; buildMapDisplay makes them safe to show. */
+const detailsOf = (t: Record<string, string>): PlaceDetails => ({
+  kind: shortKind(t),
+  address: address(t),
+  hours: t.opening_hours,
+  phone: t.phone ?? t['contact:phone'],
+  website: t.website ?? t['contact:website'],
+});
+
+/**
+ * The text's last line, for the model. The page lists every place under the map, so reciting them says it all twice;
+ * it does not claim the user sees that list, because the terminal has none.
+ */
+const RECOMMEND =
+  'Recommend the one or two that fit the request best and say why. Do not recite the whole list unless the user asked for one.';
+
 /** A search box around a point, as Nominatim's viewbox (lon1,lat1,lon2,lat2). */
 export function viewbox(c: { lat: number; lon: number }, meters: number): string {
   const dLat = meters / 111320;
@@ -292,11 +319,11 @@ export const placesTool = defineTool({
       return bits.filter(Boolean).join('\n');
     });
     return {
-      output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}`,
+      output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}\n${RECOMMEND}`,
       summary: `${found.length} found`,
       // Numbered in the order of the text. The centre is the owner unless the model named a place to search around.
       map: buildMapDisplay({
-        points: found.map((x) => ({ ...x.pos, label: nameOf(x.tags) })),
+        points: found.map((x) => ({ ...x.pos, label: nameOf(x.tags), details: detailsOf(x.tags) })),
         origin: { lat: center.lat, lon: center.lon, label: center.label, you: center.source !== 'geocoded' },
       }),
     };

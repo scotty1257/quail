@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Where a link may go from one of the app's windows. The windows run a page with a port to an engine that has shell and
- * screen access, so the rule is an allow-list: the app's own pages stay in the window, the web and mail go to the
- * default browser, and nothing else (file:, javascript:, data:, another quail:// host) navigates anything.
+ * screen access, so the rule is an allow-list: the app's own pages stay in the window, the web, mail and
+ * phone numbers go to the default app, and nothing else (file:, javascript:, data:, another quail:// host) navigates anything.
  */
 
 /** The app's scheme and the one host it serves. electron/scheme.ts serves it; links.ts decides what stays inside. */
@@ -14,7 +14,14 @@ export const APP_HOST = 'app';
 const EXTERNAL = new Set(['http:', 'https:', 'mailto:']);
 
 /**
- * `internal` for a page of the app (quail://app/…), `external` for http, https and mailto, `deny` for everything
+ * A phone link the app hands to macOS, which asks before it calls: digits with an optional +, as telLink writes them
+ * (src/interaction/placedetails.ts). No pause, extension or service code (`*`, `#`), so a page can't dial more than a
+ * plain number.
+ */
+const PHONE = /^tel:\+?\d{3,15}$/;
+
+/**
+ * `internal` for a page of the app (quail://app/…), `external` for http, https, mailto and a plain phone number, `deny` for everything
  * else, including an address that doesn't parse and quail://app with a user name in it.
  */
 export function linkAction(url: string): 'internal' | 'external' | 'deny' {
@@ -28,6 +35,7 @@ export function linkAction(url: string): 'internal' | 'external' | 'deny' {
     const plainHost = parsed.host === APP_HOST && parsed.username === '' && parsed.password === '';
     return plainHost ? 'internal' : 'deny';
   }
+  if (parsed.protocol === 'tel:') return PHONE.test(url) ? 'external' : 'deny';
   return EXTERNAL.has(parsed.protocol) ? 'external' : 'deny';
 }
 

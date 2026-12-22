@@ -3,6 +3,7 @@ import type { AgentEvent } from '../../agent/events';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
 import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
+import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedetails';
 import { QUESTION_LIMITS } from '../../interaction/question';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
@@ -94,6 +95,8 @@ const mapLabel = z
 /** A route's length in metres or its time in seconds. */
 const mapMeasure = z.number().min(0).max(MAP_MAX_MEASURE);
 const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
+/** What is known about a numbered place, by the reader the page uses, so the two never disagree. */
+const placeDetails = z.custom<PlaceDetails>((v) => readPlaceDetails(v) !== undefined);
 
 /**
  * The map a place or route result carries for the clients (src/interaction/map.ts MapDisplay, whose readMapDisplay
@@ -103,7 +106,7 @@ const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
 const mapDisplaySchema = z
   .strictObject({
     kind: z.literal('map'),
-    points: z.array(z.strictObject(mapPoint)).max(MAP_MAX_POINTS),
+    points: z.array(z.strictObject({ ...mapPoint, details: placeDetails.optional() })).max(MAP_MAX_POINTS),
     origin: z.strictObject({ ...mapPoint, you: z.boolean() }).optional(),
     route: z
       .array(z.tuple([latitude, longitude]))

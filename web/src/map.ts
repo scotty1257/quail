@@ -1,4 +1,5 @@
 import { type MapDisplay, type MapPoint, placeLink, shortLabel } from '../../src/interaction/map';
+import type { PlaceDetails } from '../../src/interaction/placedetails';
 
 /**
  * The geometry of the page's map, apart from the drawing so a test can call it: the Web Mercator projection every
@@ -642,6 +643,8 @@ export interface LegendRow {
   /** How far and which way from the legend's reference: "240 m NE". */
   detail?: string;
   href: string;
+  /** What a search knows about the place, shown under its name. */
+  details?: PlaceDetails;
 }
 
 /** A place's name as the legend writes it: its label, or its coordinates when it has none. */
@@ -711,6 +714,7 @@ export function legendRows(map: MapDisplay, miles: boolean): { from?: string; tr
       name: nameOf(point),
       ...(measured ? { detail: distanceText(reference, point, miles) } : {}),
       href: placeLink(point),
+      ...(point.details ? { details: point.details } : {}),
     });
   });
   const measures = rows.some((row) => row.detail !== undefined);

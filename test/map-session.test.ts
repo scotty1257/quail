@@ -22,7 +22,7 @@ import { FakeOllama } from './fake-ollama';
 
 /**
  * A place result through the whole engine: a chat session on the fake model calls `places` against canned
- * OpenStreetMap replies. The model must read exactly what it read before results carried a map; the map must reach
+ * OpenStreetMap replies. The model must read the tool's text and nothing of the map; the map must reach
  * the transcript, the hub frame, the saved conversation and the conversation reopened from its save.
  */
 const fake = new FakeOllama();
@@ -36,8 +36,8 @@ const CAFES = [
 const MAP: MapDisplay = {
   kind: 'map',
   points: [
-    { lat: 45.5223, lon: -122.6734, label: 'Stumptown Coffee' },
-    { lat: 45.5194, lon: -122.6815, label: 'Case Study Coffee' },
+    { lat: 45.5223, lon: -122.6734, label: 'Stumptown Coffee', details: { kind: 'cafe' } },
+    { lat: 45.5194, lon: -122.6815, label: 'Case Study Coffee', details: { kind: 'cafe' } },
   ],
   origin: { lat: 45.520247, lon: -122.674194, label: 'Portland, Oregon', you: true },
 };
@@ -82,6 +82,7 @@ const PLACES_TEXT = [
   '   map: https://www.openstreetmap.org/?mlat=45.52230&mlon=-122.67340#map=18/45.52230/-122.67340',
   '2. Case Study Coffee — 577 m · cafe',
   '   map: https://www.openstreetmap.org/?mlat=45.51940&mlon=-122.68150#map=18/45.51940/-122.68150',
+  'Recommend the one or two that fit the request best and say why. Do not recite the whole list unless the user asked for one.',
 ].join('\n');
 
 async function askForCoffee() {
@@ -109,7 +110,7 @@ const blocksOf = (messages: Message[], tools: Session['tools']): Block[] =>
     .reduce(reduce, EMPTY_TRANSCRIPT).blocks;
 
 describe('a place result in a conversation', () => {
-  it('reaches the model as the same bytes as before: the text, the tool name and nothing else', async () => {
+  it('reaches the model as its text and the tool name, and nothing of the map', async () => {
     const { s } = await askForCoffee();
     const sent = fake.requests[1].messages.at(-1);
     expect(sent).toEqual({ role: 'tool', content: PLACES_TEXT, tool_name: 'places' });

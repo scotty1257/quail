@@ -1,5 +1,5 @@
 import type { Block } from './blocks';
-import { isPlainLine, plainLabel } from './map';
+import { isPlainLine, plainLabel } from './plainline';
 
 /**
  * One source a search found, for the clients to link an answer's `[n]` to. A list of them is numbered by position,

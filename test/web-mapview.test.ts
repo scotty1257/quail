@@ -191,7 +191,7 @@ describe('the map of five cafés near the owner', () => {
     expect(out).not.toContain('class="map-marker-lit"');
     const picked = draw(CAFES, { picked: 'p2' });
     expect(picked).toMatch(/class="map-marker" data-key="p2" data-active=""/);
-    expect(picked).toMatch(/<li class="map-legend-row" data-active="">.*?Courier Coffee<\/a>/);
+    expect(picked).toMatch(/<li class="map-legend-row" data-active=""[^>]*>.*?Courier Coffee<\/a>/);
     expect(count(picked, 'data-active=""')).toBe(2);
     const lit = picked.slice(picked.indexOf('class="map-marker-lit"'));
     expect(lit).toMatch(/^class="map-marker-lit" transform="translate\([\d. ]+\)">/);
@@ -239,6 +239,68 @@ describe('the map of five cafés near the owner', () => {
     const us = draw(CAFES, { locale: 'en-US' });
     expect(us).toMatch(/Stumptown Coffee<\/a><span class="map-legend-detail">0\.1 mi N<\/span>/);
     expect(us).toMatch(/class="map-scale-label"[^>]*>\d+ (ft|mi)</);
+  });
+});
+
+describe('what a search knows about each place', () => {
+  const [first, second, ...rest] = CAFES.points;
+  const KNOWN: MapDisplay = {
+    ...CAFES,
+    points: [
+      {
+        ...first,
+        details: {
+          kind: 'cafe',
+          address: '128 Southwest 3rd Avenue',
+          hours: 'Mo-Fr 07:00-18:00',
+          phone: '(503) 555-0142',
+          website: 'https://www.stumptown.example/portland',
+        },
+      },
+      { ...second, details: { phone: '+1 503 555 0143 x2', hours: 'by appointment <b>' } },
+      ...rest,
+    ],
+  };
+  const now = new Date(2026, 11, 21, 12);
+  const out = draw(KNOWN, { now });
+  const row = (key: string, from = out) => from.slice(from.indexOf(`data-row="${key}"`)).split('</li>')[0];
+
+  it('says its kind, address and hours, and links its phone and website, in its own row', () => {
+    const facts = row('p0');
+    expect(facts).toContain('Cafe · 128 Southwest 3rd Avenue');
+    expect(facts).toContain('<summary>Today 07:00 – 18:00</summary>');
+    expect(facts).toContain('<dt>Sat – Sun</dt><dd>Closed</dd>');
+    expect(facts).toContain('href="tel:5035550142" aria-label="Call Stumptown Coffee, (503) 555-0142"');
+    expect(facts).toMatch(/href="https:\/\/www.stumptown.example\/portland" target="_blank" rel="noreferrer noopener"/);
+    expect(facts).toContain('>stumptown.example</a>');
+  });
+
+  it('shows a number it cannot dial and hours it cannot read as text', () => {
+    const facts = row('p1');
+    expect(facts).toContain('<span>+1 503 555 0143 x2</span>');
+    expect(facts).toContain('by appointment &lt;b&gt;');
+    expect(facts).not.toContain('tel:');
+    expect(facts).not.toContain('<details');
+  });
+
+  it('adds nothing to a place it knows nothing about', () => {
+    expect(row('p2')).not.toContain('place-facts');
+    expect(draw(CAFES)).not.toContain('place-facts');
+  });
+
+  it("names the weekday round a named place, whose day may not be the reader's", () => {
+    const there = draw({ ...KNOWN, origin: { ...YOU, you: false } }, { now });
+    expect(row('p0', there)).toContain('<summary>Mon 07:00 – 18:00</summary>');
+  });
+
+  it('is not lost to a route or another map with the same places', () => {
+    const found = tool('places', {
+      map: { kind: 'map', points: [{ ...ROUTE.points[1], details: { hours: '24/7' } }] },
+    });
+    const route = tool('route', { map: ROUTE });
+    expect(turnMaps([found, route] as Step[]).map((m) => m.id)).toEqual([found.id, route.id]);
+    const known = tool('places', { map: KNOWN });
+    expect(turnMaps([known, tool('location', { map: CAFES })] as Step[]).map((m) => m.id)).toEqual([known.id]);
   });
 });
 

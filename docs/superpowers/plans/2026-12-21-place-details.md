@@ -9,14 +9,14 @@ Hours are parsed on the page, so the engine sends OpenStreetMap's text as it is.
 
 ## Tasks
 
-- [ ] **1. Data.** `src/interaction/plainline.ts` takes `isPlainLine` and `plainLabel` out of map.ts (no import cycle).
+- [x] **1. Data.** `src/interaction/plainline.ts` takes `isPlainLine` and `plainLabel` out of map.ts (no import cycle).
   `src/interaction/placedetails.ts`: `PlaceDetails`, `readPlaceDetails(v)`, `buildPlaceDetails(raw)`, `telLink(phone)`.
   map.ts and events.ts read `details` on points, not on the origin. Tests: map-display, map-validators (corpus).
-- [ ] **2. Tool.** `places` passes the tags' details and adds the closing line. Tests: location-map.
-- [ ] **3. Hours.** `web/src/hours.ts`: `parseHours(text)` and `hoursText(text, options)`. Tests: web-hours.
-- [ ] **4. Page.** `web/src/views/PlaceFacts.tsx`, MapView's rows, CSS, scroll on pin, `turnMaps`. Tests: web-mapview.
-- [ ] **5. Desktop.** `linkAction` lets out strict `tel:`. Tests: desktop-electron.
-- [ ] **6. Verify.** `npm run check`, then the page and the desktop app; README and CHANGELOG.
+- [x] **2. Tool.** `places` passes the tags' details and adds the closing line. Tests: location-map.
+- [x] **3. Hours.** `web/src/hours.ts`: `parseHours(text)` and `hoursText(text, options)`. Tests: web-hours.
+- [x] **4. Page.** `web/src/views/PlaceFacts.tsx`, MapView's rows, CSS, scroll on pin, `turnMaps`. Tests: web-mapview.
+- [x] **5. Desktop.** `linkAction` lets out strict `tel:`. Tests: desktop-electron.
+- [x] **6. Verify.** `npm run check`, then the page and the desktop app; README and CHANGELOG.
 
 ## Review Focus
 

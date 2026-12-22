@@ -10,6 +10,9 @@
  * (src/web/tiles.ts); nothing here names a tile server, and no client asks one directly.
  */
 
+import { buildPlaceDetails, type PlaceDetails, readPlaceDetails } from './placedetails';
+import { isPlainLine, plainLabel } from './plainline';
+
 /** The most numbered places one map shows. `places` returns 20 at most; past 50 the legend is no longer a glance. */
 export const MAP_MAX_POINTS = 50;
 /** The most vertices a route keeps. A cross-country drive has tens of thousands; 500 still follows every bend drawn. */
@@ -27,10 +30,12 @@ export interface MapPoint {
   lat: number;
   lon: number;
   label: string;
+  /** What a search knows about a numbered place, for the list under the map; never on an origin. */
+  details?: PlaceDetails;
 }
 
 /** Where the tool measured from. `you` says it is where the owner is, not a place the model named. */
-export interface MapOrigin extends MapPoint {
+export interface MapOrigin extends Omit<MapPoint, 'details'> {
   you: boolean;
 }
 
@@ -62,22 +67,6 @@ const inRange = (v: unknown, limit: number): v is number =>
 const isLat = (v: unknown): v is number => inRange(v, 90);
 const isLon = (v: unknown): v is number => inRange(v, 180);
 
-/** A control character, a line break included: none may sit in a label. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-/**
- * The marks that turn the reading direction round (the Arabic letter mark, the left-to-right and right-to-left
- * marks, the embeddings and overrides, the isolates). A name holding one can display as other than it is written,
- * "gnp.exe" after an override reading "exe.png", on the map, in the legend and in the terminal's line. Text that is
- * itself written right to left needs none of them.
- */
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-
-/**
- * Whether text is one line of plain text of at most `max` UTF-16 units: no control character, line break or mark
- * that turns the reading direction round. A map label and a source's title are both held to it.
- */
-export const isPlainLine = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.length <= max && !CONTROL.test(v) && !BIDI.test(v);
 const isLabel = (v: unknown): v is string => isPlainLine(v, MAP_MAX_LABEL);
 const isMeasure = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAP_MAX_MEASURE;
@@ -85,6 +74,14 @@ const isMeasure = (v: unknown): v is number =>
 function readPoint(v: unknown, keys: readonly string[]): MapPoint | undefined {
   if (!isRecord(v) || !onlyKeys(v, keys)) return undefined;
   return isLat(v.lat) && isLon(v.lon) && isLabel(v.label) ? { lat: v.lat, lon: v.lon, label: v.label } : undefined;
+}
+
+/** A numbered point: a place, and what is known about it when the tool said. */
+function readNumbered(v: unknown): MapPoint | undefined {
+  const point = readPoint(v, ['lat', 'lon', 'label', 'details']);
+  if (!point || !isRecord(v) || v.details === undefined) return point;
+  const details = readPlaceDetails(v.details);
+  return details && { ...point, details };
 }
 
 function readOrigin(v: unknown): MapOrigin | undefined {
@@ -118,7 +115,7 @@ function readList<T>(v: unknown, max: number, read: (item: unknown) => T | undef
 export function readMapDisplay(value: unknown): MapDisplay | undefined {
   if (!isRecord(value) || value.kind !== 'map') return undefined;
   if (!onlyKeys(value, ['kind', 'points', 'origin', 'route', 'travel', 'distance', 'duration'])) return undefined;
-  const points = readList(value.points, MAP_MAX_POINTS, (p) => readPoint(p, ['lat', 'lon', 'label']));
+  const points = readList(value.points, MAP_MAX_POINTS, readNumbered);
   if (!points) return undefined;
   const map: MapDisplay = { kind: 'map', points };
   if (value.origin !== undefined) {
@@ -142,26 +139,6 @@ export function readMapDisplay(value: unknown): MapDisplay | undefined {
     map[key] = measure;
   }
   return points.length > 0 || map.origin ? map : undefined;
-}
-
-/**
- * A name as a label: control characters and line breaks become spaces, the marks that turn the reading direction
- * round are taken out, runs of space collapse, and anything past `max` (MAP_MAX_LABEL for a map) is cut with an
- * ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
- */
-export function plainLabel(text: string, max = MAP_MAX_LABEL): string {
-  const flat = text
-    .replace(new RegExp(BIDI.source, 'g'), '')
-    .replace(new RegExp(CONTROL.source, 'g'), ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (flat.length <= max) return flat;
-  let cut = '';
-  for (const char of flat) {
-    if (cut.length + char.length > max - 1) break;
-    cut += char;
-  }
-  return `${cut.trimEnd()}…`;
 }
 
 /**
@@ -295,7 +272,16 @@ export interface MapInput {
 }
 
 const placed = (p: { lat: number; lon: number }) => isLat(p.lat) && isLon(p.lon);
-const tidy = (p: MapPoint): MapPoint => ({ lat: round(p.lat), lon: round(p.lon), label: plainLabel(p.label) });
+const tidy = (p: MapPoint): MapPoint => ({
+  lat: round(p.lat),
+  lon: round(p.lon),
+  label: plainLabel(p.label, MAP_MAX_LABEL),
+});
+/** A numbered point made tidy, with whatever of its details can be shown. */
+const tidyNumbered = (p: MapPoint): MapPoint => {
+  const details = p.details && buildPlaceDetails(p.details);
+  return { ...tidy(p), ...(details ? { details } : {}) };
+};
 
 /**
  * The map for a tool result, from what the tool found: points it cannot place are dropped, coordinates are rounded
@@ -304,7 +290,10 @@ const tidy = (p: MapPoint): MapPoint => ({ lat: round(p.lat), lon: round(p.lon),
  * when there is nothing to show, so a tool can attach the result as it is.
  */
 export function buildMapDisplay(input: MapInput): MapDisplay | undefined {
-  const map: MapDisplay = { kind: 'map', points: input.points.filter(placed).slice(0, MAP_MAX_POINTS).map(tidy) };
+  const map: MapDisplay = {
+    kind: 'map',
+    points: input.points.filter(placed).slice(0, MAP_MAX_POINTS).map(tidyNumbered),
+  };
   if (input.origin && placed(input.origin)) map.origin = { ...tidy(input.origin), you: input.origin.you };
   const route = (input.route ?? []).filter((v) => isLat(v[0]) && isLon(v[1]));
   if (route.length >= 2 && route.length === (input.route ?? []).length) {

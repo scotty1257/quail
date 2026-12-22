@@ -51,6 +51,20 @@ describe('linkAction', () => {
     expect(linkAction('mailto:a@b.c')).toBe('external');
   });
 
+  it('hands a plain phone number to macOS, and refuses one that dials anything more', () => {
+    expect(linkAction('tel:+15035550142')).toBe('external');
+    expect(linkAction('tel:5035550142')).toBe('external');
+    for (const url of [
+      'tel:',
+      'tel:*21*5035550142#',
+      'tel:5035550142,,9',
+      'tel:5035550142;ext=9',
+      'tel://5035550142',
+    ]) {
+      expect(linkAction(url), url).toBe('deny');
+    }
+  });
+
   it("keeps the app's own pages inside the window", () => {
     expect(linkAction('quail://app/c/x')).toBe('internal');
     expect(linkAction(`${APP_ORIGIN}/`)).toBe('internal');

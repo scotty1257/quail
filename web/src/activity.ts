@@ -1,5 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
-import type { MapDisplay } from '../../src/interaction/map';
+import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 
 /**
@@ -392,11 +392,14 @@ export interface TurnMap {
 }
 
 /** Every place a map marks: its points and where it measured from. */
-const placesOf = (map: MapDisplay) => [...map.points, ...(map.origin ? [map.origin] : [])];
+const placesOf = (map: MapDisplay): MapPoint[] => [...map.points, ...(map.origin ? [map.origin] : [])];
 
 /** Two places within about a metre of each other are one place. */
 const samePlace = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
   Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
+
+/** Whether showing `kept` in place of `dropped` would lose the hours and phone a search found for it. */
+const losesDetails = (dropped: MapPoint, kept: MapPoint) => dropped.details !== undefined && kept.details === undefined;
 
 /**
  * The maps a folded turn shows under its activity line, in the order the tools returned them. A map is never hidden
@@ -412,7 +415,7 @@ export function turnMaps(steps: Step[]): TurnMap[] {
   );
   /** Whether every place of `inner` is on `outer`. */
   const covers = (outer: MapDisplay, inner: MapDisplay) =>
-    placesOf(inner).every((p) => placesOf(outer).some((q) => samePlace(p, q)));
+    placesOf(inner).every((p) => placesOf(outer).some((q) => samePlace(p, q) && !losesDetails(p, q)));
   return found.filter(({ map }, i) => {
     if (map.route) return true;
     const more = (other: MapDisplay, j: number) => j > i || other.route !== undefined || !covers(map, other);

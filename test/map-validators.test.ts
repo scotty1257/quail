@@ -93,12 +93,31 @@ const JUNK = [
   '[null]',
 ];
 
+const SITES = [
+  'https://a.example/',
+  'https://a.example',
+  'http://u@a.example/',
+  'javascript:alert(1)',
+  '',
+  'a.example',
+];
+
 const number = () => (random() < 0.85 ? pick(NUMBERS) : pick(JUNK));
 const label = () => (random() < 0.92 ? JSON.stringify(pick(LABELS)) : pick(JUNK));
 const extra = () =>
   maybe(0.04, () => `${JSON.stringify(pick(['tiles', 'url', 'bounds', '__proto__', 'kind']))}:${pick(JUNK)}`);
 const object = (parts: string[]) => `{${parts.sort(() => random() - 0.5).join(',')}}`;
 const list = (length: number, item: () => string) => `[${Array.from({ length }, item).join(',')}]`;
+const details = () =>
+  random() < 0.05
+    ? pick(JUNK)
+    : object([
+        ...maybe(0.5, () => `"kind":${label()}`),
+        ...maybe(0.5, () => `"hours":${label()}`),
+        ...maybe(0.3, () => `"phone":${label()}`),
+        ...maybe(0.3, () => `"website":${JSON.stringify(pick(SITES))}`),
+        ...extra(),
+      ]);
 const goodPoint = () => `{"lat":${pick(['45.5', '-12', '90'])},"lon":${pick(['-122.6', '180', '0'])},"label":"ok"}`;
 const anyPoint = () =>
   random() < 0.03
@@ -107,6 +126,7 @@ const anyPoint = () =>
         ...maybe(0.97, () => `"lat":${number()}`),
         ...maybe(0.97, () => `"lon":${number()}`),
         ...maybe(0.97, () => `"label":${label()}`),
+        ...maybe(0.3, () => `"details":${details()}`),
         ...extra(),
       ]);
 const anyVertex = () => (random() < 0.05 ? pick(JUNK) : `[${number()},${number()}${random() < 0.03 ? ',1' : ''}]`);
