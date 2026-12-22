@@ -315,6 +315,8 @@ export function TextInput({
         }
         if (!up && !onLast) return setCursorTo(verticalMove(s, c, 1) ?? c);
         if (!history.length) return;
+        // Down with no older message showing has nowhere to go: what is typed stays.
+        if (!up && histIdx.current === -1) return;
         if (histIdx.current === -1) draft.current = s;
         const next = up ? Math.min(histIdx.current + 1, history.length - 1) : histIdx.current - 1;
         histIdx.current = next;

@@ -218,6 +218,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - In quail web and the Quail app, a turn you stopped says so instead of "1 step failed", a turn shows one time instead of two that disagree, and an error under the message box goes when the next message is sent.
 - A reopened or shared conversation no longer shows quail's own note to the model ("[Interrupted by the user — stop here…]") at the end of a reply you stopped. It says "Interrupted" there, as it did when you stopped it.
 - A plan's checklist shows `code` in its steps as code instead of between backticks, in the terminal too.
+- Pressing Down in the terminal's message box while no older message shows keeps what you typed. It used to raise an error.
 - Summaries say "1 line" instead of "1 lines", and an edit that only adds shows "+4" instead of "+4 −0".
 - In quail web and the Quail app, a long command in a step is cut with an ellipsis instead of running past the edge, and diffs and commands show `!=` and `=>` as typed, not as ligatures.
 - The Quail app's terminal pane no longer hides the last three columns under its scrollbar.
