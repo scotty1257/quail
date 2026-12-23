@@ -1,0 +1,7 @@
+// Copy this file to Local.xcconfig, which git ignores, and fill in your own values.
+
+// Your team's ID: Xcode, Settings, Apple Accounts; or the certificate's "Organizational Unit" in Keychain Access.
+DEVELOPMENT_TEAM =
+
+// Only when your team can't register fly.quail.app: remove the slashes and pick an id nobody else uses.
+// PRODUCT_BUNDLE_IDENTIFIER = fly.quail.app.yourname

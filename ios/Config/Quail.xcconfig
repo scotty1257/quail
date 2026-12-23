@@ -1,0 +1,30 @@
+// The app's build settings. The project file holds none of its own beyond the SDK and the debug/release split, so
+// this is the one place to change them.
+
+PRODUCT_NAME = $(TARGET_NAME)
+PRODUCT_BUNDLE_IDENTIFIER = fly.quail.app
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+TARGETED_DEVICE_FAMILY = 1
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO
+SWIFT_VERSION = 6.0
+ALWAYS_SEARCH_USER_PATHS = NO
+
+CODE_SIGN_STYLE = Automatic
+
+// Xcode writes the keys every app needs; Quail/Info.plist adds the ones it has no setting for.
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Quail/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = Quail
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait
+
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+
+// Last, so the author's team and bundle id win. Copy Local.example.xcconfig to make it.
+#include? "Local.xcconfig"
