@@ -7,6 +7,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useS
 import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
 import { greetingLine, readGreetingName, writeGreetingName } from '../greeting';
+import { useHomeBackground } from '../homebackground';
 import { readHomeStart, rememberedFolder } from '../homestart';
 import { Terminal as TerminalIcon } from '../icons';
 import {
@@ -29,6 +30,7 @@ import { SuggestionChips } from './Brand';
 import { Composer } from './Composer';
 import { FolderPath } from './FolderPath';
 import { HomeBird } from './HomeBird';
+import { HomeMeadow } from './HomeMeadow';
 import { ModelPicker, useModels } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 import { SideRow } from './SideRow';
@@ -158,7 +160,8 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
  * owner's name, is another each visit and holds while the page is open (useGreeting); the bird chirps when it is pointed at (HomeBird).
  * The first line sent opens a conversation (on the model picked last, and in the mode picked in the composer's footer, and for
  * Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and the
- * prompts follow the Mode picker; today's briefing opens a chat of its own.
+ * prompts follow the Mode picker; today's briefing opens a chat of its own. Behind it all is the meadow (HomeMeadow),
+ * unless Settings has the home background off.
  */
 export function HomePage({
   request,
@@ -229,6 +232,7 @@ export function HomePage({
     if (picked.project !== project) setProject(picked.project);
   };
   const [starting, run] = usePending();
+  const hasMeadow = useHomeBackground();
   const connection = useMemo(() => ({ request }), [request]);
   const folder = (chosen: string) =>
     chosen && chosen === unchecked
@@ -367,41 +371,44 @@ export function HomePage({
   );
 
   const page = (
-    <div className="home" data-mode={shownMode(mode)}>
-      <h1 className="sr-only">New conversation</h1>
-      <HomeBird />
-      <Text as="p" type="display-3" className="home-greeting">
-        {greetingLine(opening, name)}
-      </Text>
-      <div className="home-compose">
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-        <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-        <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
-        <ModelPicker
-          open={pickingModel}
-          onClose={() => setPickingModel(false)}
-          onOpen={() => setPickingModel(true)}
-          anchorRef={modelButton}
-          loaded={models}
-          current={model}
-          onPick={(id) => {
-            writePickedModel(browserStorage(), id);
-            setRemembered(id);
-            setPickingModel(false);
-          }}
-        />
-        <Composer
-          connection={connection}
-          onSend={send}
-          onError={setError}
-          footer={pickers}
-          held={starting}
-          onDraftChange={onDraftChange}
-          voice={voice}
-          talk={<TalkButton on={false} onToggle={talk} />}
-        />
+    <div className="home-stage">
+      {hasMeadow && <HomeMeadow sending={starting} />}
+      <div className="home" data-mode={shownMode(mode)}>
+        <h1 className="sr-only">New conversation</h1>
+        <HomeBird />
+        <Text as="p" type="display-3" className="home-greeting">
+          {greetingLine(opening, name)}
+        </Text>
+        <div className="home-compose">
+          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
+          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+          <ModelPicker
+            open={pickingModel}
+            onClose={() => setPickingModel(false)}
+            onOpen={() => setPickingModel(true)}
+            anchorRef={modelButton}
+            loaded={models}
+            current={model}
+            onPick={(id) => {
+              writePickedModel(browserStorage(), id);
+              setRemembered(id);
+              setPickingModel(false);
+            }}
+          />
+          <Composer
+            connection={connection}
+            onSend={send}
+            onError={setError}
+            footer={pickers}
+            held={starting}
+            onDraftChange={onDraftChange}
+            voice={voice}
+            talk={<TalkButton on={false} onToggle={talk} />}
+          />
+        </div>
+        <SuggestionChips mode={mode} disabled={!data || starting} onPick={suggest} onBriefing={briefing} />
       </div>
-      <SuggestionChips mode={mode} disabled={!data || starting} onPick={suggest} onBriefing={briefing} />
     </div>
   );
   if (!shell) return page;

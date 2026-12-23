@@ -227,7 +227,9 @@ describe('the home page and the terminal', () => {
     setTerminalOpen(HOME_TERMINAL, true);
     const open = page();
     expect(open).toContain('aria-label="Hide the terminal"');
-    expect(open).toMatch(/<div class="conversation-row"><div class="home" data-mode="chat">/);
+    expect(open).toMatch(
+      /<div class="conversation-row"><div class="home-stage"><canvas[^>]*><\/canvas><div class="home" data-mode="chat">/,
+    );
     expect(open).toMatch(/<div class="conversation-side"[^>]*><section class="terminal-pane" aria-label="Terminal">/);
     // The request never answers, so home doesn't know its folder yet.
     expect(open).toMatch(/still loading/);

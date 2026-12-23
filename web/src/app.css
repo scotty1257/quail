@@ -2812,6 +2812,38 @@ button.row-title:disabled {
 /* == Home == */
 
 /*
+ * What home stands on: the whole main area, out through its 16px padding (Shell's contentPadding), so the meadow runs
+ * to the window's edges. The stage pads itself by what its margin took, so the column in it stays where the main area
+ * would have put it. The canvas is rounded up to whole art pixels, and what is past the edge is clipped rather than
+ * scrolled to. The stage stacks on its own, so the canvas can lie behind home and still over the main area's fill.
+ */
+.home-stage {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-block-size: calc(100% + var(--spacing-4) * 2);
+  margin: calc(-1 * var(--spacing-4));
+  padding: var(--spacing-4);
+  overflow: clip;
+}
+
+/* The meadow (HomeMeadow.tsx), 3px an art pixel: MEADOW_PX in pixel/meadow.ts. It is scenery, so presses go through. */
+.home-meadow {
+  --quail-pixel: calc(var(--spacing-0-5) * 1.5);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  z-index: -1;
+  inline-size: calc(var(--quail-pixel) * var(--meadow-w));
+  block-size: calc(var(--quail-pixel) * var(--meadow-h));
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/*
  * The start pane: the bird, the greeting, the composer and the suggestions in one column, centred across and
  * down the main area, with everything in it on the column's left edge. It is at least the main area's height so it
  * can centre, and grows past it in a short window, where the main area scrolls instead of clipping the top.
@@ -2824,10 +2856,10 @@ button.row-title:disabled {
   align-items: flex-start;
   justify-content: center;
   gap: var(--spacing-4);
+  flex: 1 0 auto;
   width: 100%;
   max-width: var(--quail-page-width);
   min-width: 0;
-  min-block-size: 100%;
   margin-inline: auto;
   /* The speech bubble measures the room beside the bird from the column's width. */
   container-type: inline-size;
@@ -3065,17 +3097,6 @@ button.row-title:disabled {
   }
 }
 
-/* Beside the terminal (the Quail app), home takes the row's width the column leaves, and stays centred in it. */
-.conversation-row > .home {
-  flex: 1 1 0;
-}
-
-/* Over the terminal in a narrow window, home shares the height with it rather than pushing it off the row. */
-.conversation-row.stacked > .home {
-  min-block-size: 0;
-  overflow-y: auto;
-}
-
 /*
  * Beside the sidebar, home stays centred but never comes closer than 48px to the sidebar's edge (the main area's 16px
  * padding and 32px more): in a narrow window the column gives up width instead. On a phone the sidebar is a top bar
@@ -3083,6 +3104,38 @@ button.row-title:disabled {
  */
 .astryx-app-shell:has(.astryx-app-shell-sidenav) .home {
   max-width: min(var(--quail-page-width), 100% - var(--spacing-8) * 2);
+}
+
+/*
+ * Beside the terminal (the Quail app), home takes the row's width the column leaves, and stays centred in it. The
+ * stage reaches under the handle, whose strip is clear, and grows past the row in a short window, so the main area
+ * scrolls to all of it.
+ */
+.conversation-row > .home-stage {
+  flex: 1 1 0;
+  align-self: flex-start;
+}
+
+/*
+ * Over the terminal in a narrow window, home shares the height with it rather than pushing it off the row, and
+ * scrolls over a meadow that stays put. The stage ends where the terminal begins.
+ */
+.conversation-row.stacked > .home-stage {
+  align-self: stretch;
+  min-block-size: 0;
+  margin-block-end: 0;
+  padding-block-end: 0;
+}
+
+.conversation-row.stacked > .home-stage > .home {
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+/* Beside the terminal the column takes all the room between the two: the terminal's pane is what keeps it narrow. */
+.conversation-row:not(.stacked) > .home-stage > .home {
+  max-width: var(--quail-page-width);
 }
 
 /* The composer and the error lines above it take the column's full width. */

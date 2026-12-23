@@ -192,7 +192,7 @@ describe('the home page', () => {
   it('keeps the large quail over the greeting, with no egg in the top right corner: the column is all there is', () => {
     const { html } = home();
     // In a conversation the egg sits beside the context meter and Share; on home it was alone in an empty corner.
-    expect(html).toMatch(/^<div class="home" data-mode="chat">/);
+    expect(html).toMatch(/^<div class="home-stage"><canvas[^>]*><\/canvas><div class="home" data-mode="chat">/);
     expect(html).not.toContain('pixel-egg');
     expect(html).not.toContain('chat-corner');
     expect(html).toMatch(/<svg class="pixel-art pixel-quail quail-lg"/);
