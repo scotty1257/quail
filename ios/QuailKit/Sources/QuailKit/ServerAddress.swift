@@ -42,13 +42,10 @@ public struct ServerAddress: Equatable, Sendable {
             let own = URLComponents(url: origin, resolvingAgainstBaseURL: false),
             other.user == nil, other.password == nil,
             let scheme = other.scheme?.lowercased(), scheme == own.scheme,
-            let host = other.percentEncodedHost?.lowercased(), host == own.percentEncodedHost
+            let host = other.percentEncodedHost?.lowercased(), host == own.percentEncodedHost,
+            let port = effectivePort(other)
         else { return false }
-        return (other.port ?? Self.defaultPort(scheme)) == (own.port ?? Self.defaultPort(scheme))
-    }
-
-    private static func defaultPort(_ scheme: String) -> Int {
-        scheme == "http" ? 80 : 443
+        return port == effectivePort(own)
     }
 
     /// The origin `typed` names, or nil when it is anything else. The host is held to letters, digits, dots and hyphens
@@ -59,16 +56,27 @@ public struct ServerAddress: Equatable, Sendable {
             let host = parts.percentEncodedHost?.lowercased(), host.wholeMatch(of: /[a-z0-9.\-]+/) != nil,
             scheme == "https" || host == "localhost",
             parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-            parts.path.isEmpty || parts.path == "/"
+            parts.path.isEmpty || parts.path == "/",
+            let port = effectivePort(parts), (1...65_535).contains(port)
         else { return nil }
-        if let port = parts.port, !(1...65_535).contains(port) { return nil }
 
         var origin = URLComponents()
         origin.scheme = scheme
         origin.host = host
-        origin.port = parts.port == defaultPort(scheme) ? nil : parts.port
+        origin.port = port == defaultPort(scheme) ? nil : port
         return origin.url
     }
+}
+
+/// The port an http or https address reaches, or nil when one is written but can't be read. Foundation reports a number
+/// too big for an Int as no port at all, which would pass for the default one. A bare trailing colon is no port.
+func effectivePort(_ parts: URLComponents) -> Int? {
+    if let port = parts.port { return port }
+    return parts.rangeOfPort?.isEmpty == false ? nil : defaultPort(parts.scheme?.lowercased())
+}
+
+private func defaultPort(_ scheme: String?) -> Int {
+    scheme == "http" ? 80 : 443
 }
 
 /// Why a server address was refused, as a sentence the app can show.

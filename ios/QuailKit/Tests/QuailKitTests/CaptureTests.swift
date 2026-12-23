@@ -19,6 +19,8 @@ struct CaptureTests {
         #expect(!grantsCapture(.microphone, frameURL: page, isMainFrame: false, server: server))
         let elsewhere = URL(string: "https://example.com")
         #expect(!grantsCapture(.microphone, frameURL: elsewhere, isMainFrame: true, server: server))
+        let unreadablePort = URL(string: "https://quail.fly:18446744073709552059/")
+        #expect(!grantsCapture(.microphone, frameURL: unreadablePort, isMainFrame: true, server: server))
         #expect(!grantsCapture(.microphone, frameURL: nil, isMainFrame: true, server: server))
     }
 }

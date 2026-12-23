@@ -19,6 +19,8 @@ struct ServerAddressTests {
         "", "quail.fly", "http://quail.fly", "http://127.0.0.1:4318", "https://quail.fly/app", "https://user@quail.fly",
         "https://quail.fly?x=1", "ftp://quail.fly", "https://", "https://@quail.fly", "https://quail.fly#x",
         "https://quail fly", "https://quail.fly:0", "https://quail.fly:70000", "http://localhost.evil.example",
+        "https://quail.fly:99999999999999999999/", "https://quail.fly:18446744073709552059/",
+        "http://localhost:99999999999999999999",
     ])
     func anythingElseIsRefusedNamingTheSetting(text: String) {
         let error = #expect(throws: AddressError.self) { try ServerAddress(text) }
@@ -44,6 +46,17 @@ struct ServerAddressTests {
         #expect(!a.isSameOrigin(URL(string: "https://user@quail.fly/")!))
         #expect(!a.isSameOrigin(URL(string: "https://quail.fly@evil.example/")!))
         #expect(!a.isSameOrigin(URL(string: "/c/1")!))
+    }
+
+    // Foundation reports a port too big for an Int as no port at all, which must not read as the default one.
+    @Test(arguments: ["https://quail.fly:99999999999999999999/", "https://quail.fly:18446744073709552059/"])
+    func anUnreadablePortIsNotTheDefaultPort(address: String) throws {
+        #expect(!(try ServerAddress("https://quail.fly")).isSameOrigin(URL(string: address)!))
+    }
+
+    @Test func anEmptyPortIsTheDefaultPort() throws {
+        #expect(try ServerAddress("https://quail.fly:").origin.absoluteString == "https://quail.fly")
+        #expect(try ServerAddress("https://quail.fly").isSameOrigin(URL(string: "https://quail.fly:/c/1")!))
     }
 
     @Test func aLocalServerKeepsItsPort() throws {

@@ -29,7 +29,7 @@ public func verdict(for request: NavigationRequest, server: ServerAddress) -> Na
     switch scheme {
     case "http", "https":
         if server.isSameOrigin(url) { return .load }
-        return tappedInPage && url.host()?.isEmpty == false ? .openOutside(url) : .refuse
+        return tappedInPage && isReadableWebAddress(url) ? .openOutside(url) : .refuse
     case "about", "blob":
         return !request.isMainFrame && isFrameContent(url, server: server) ? .load : .refuse
     case "tel":
@@ -39,6 +39,14 @@ public func verdict(for request: NavigationRequest, server: ServerAddress) -> Na
     default:
         return .refuse
     }
+}
+
+/// A host and a port that can be read: an address that won't parse is not handed to iOS either.
+private func isReadableWebAddress(_ url: URL) -> Bool {
+    guard url.host()?.isEmpty == false, let parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+        return false
+    }
+    return effectivePort(parts) != nil
 }
 
 /// The addresses a frame of the page fills itself from: an empty or inline document, or a blob the server's page made.

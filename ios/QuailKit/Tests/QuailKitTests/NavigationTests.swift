@@ -61,6 +61,14 @@ struct NavigationTests {
         #expect(decide(address, main: false, tap: true) == .refuse)
     }
 
+    @Test(arguments: ["https://quail.fly:99999999999999999999/", "https://quail.fly:18446744073709552059/"])
+    func anUnreadablePortIsRefused(address: String) {
+        for tap in [true, false] {
+            #expect(decide(address, main: true, tap: tap) == .refuse)
+            #expect(decide(address, main: false, tap: tap) == .refuse)
+        }
+    }
+
     @Test func noAddressIsRefused() {
         #expect(decide(nil, main: true, tap: true) == .refuse)
         #expect(decide(nil, main: false, tap: false) == .refuse)
