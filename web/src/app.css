@@ -5779,6 +5779,18 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+.weather-facts > li {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.weather-fact-icon {
+  flex: none;
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+}
+
 .weather-wet,
 .weather-facts > .weather-wet {
   color: var(--quail-weather-rain);
@@ -5798,7 +5810,7 @@ button.row-title:disabled {
   text-align: end;
 }
 
-/* A range on the card's scale: the fill from low to high in the warm colour, and the accent dot for now. */
+/* A range on the card's scale: the fill from low to high, whose gradient the view sets (temperatureFill), and the dot for now. */
 .weather-bar {
   position: relative;
   block-size: var(--spacing-1-5);
@@ -5810,7 +5822,6 @@ button.row-title:disabled {
   position: absolute;
   inset-block: 0;
   border-radius: var(--radius-inner);
-  background-color: var(--color-warning);
 }
 
 .weather-now-dot {

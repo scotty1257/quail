@@ -57,6 +57,8 @@ export const conditionWord = (code: number): string => CONDITION[code] ?? 'Cloud
 export interface WeatherFact {
   text: string;
   wet?: boolean;
+  /** Drawn before the text in place of its name: "12 mph" beside a gust of wind. */
+  icon?: 'wind' | 'sunrise' | 'sunset';
 }
 
 /**
@@ -67,6 +69,8 @@ export interface RangeBar {
   left: number;
   right: number;
   now?: number;
+  /** The fill's colours, a CSS gradient (temperatureFill). */
+  fill: string;
 }
 
 /** One row of a forecast of two days or more. `rain` is shown only from 20%. */
@@ -93,6 +97,108 @@ export interface WeatherCardView {
   age?: string;
   /** The card in one paragraph, for a screen reader: the drawing and the rows are hidden from it. */
   summary: string;
+}
+
+/** The US states and their postal abbreviations, by the names the geocoders write. */
+const STATES: Record<string, string> = {
+  Alabama: 'AL',
+  Alaska: 'AK',
+  Arizona: 'AZ',
+  Arkansas: 'AR',
+  California: 'CA',
+  Colorado: 'CO',
+  Connecticut: 'CT',
+  Delaware: 'DE',
+  'District of Columbia': 'DC',
+  Florida: 'FL',
+  Georgia: 'GA',
+  Hawaii: 'HI',
+  Idaho: 'ID',
+  Illinois: 'IL',
+  Indiana: 'IN',
+  Iowa: 'IA',
+  Kansas: 'KS',
+  Kentucky: 'KY',
+  Louisiana: 'LA',
+  Maine: 'ME',
+  Maryland: 'MD',
+  Massachusetts: 'MA',
+  Michigan: 'MI',
+  Minnesota: 'MN',
+  Mississippi: 'MS',
+  Missouri: 'MO',
+  Montana: 'MT',
+  Nebraska: 'NE',
+  Nevada: 'NV',
+  'New Hampshire': 'NH',
+  'New Jersey': 'NJ',
+  'New Mexico': 'NM',
+  'New York': 'NY',
+  'North Carolina': 'NC',
+  'North Dakota': 'ND',
+  Ohio: 'OH',
+  Oklahoma: 'OK',
+  Oregon: 'OR',
+  Pennsylvania: 'PA',
+  'Rhode Island': 'RI',
+  'South Carolina': 'SC',
+  'South Dakota': 'SD',
+  Tennessee: 'TN',
+  Texas: 'TX',
+  Utah: 'UT',
+  Vermont: 'VT',
+  Virginia: 'VA',
+  Washington: 'WA',
+  'West Virginia': 'WV',
+  Wisconsin: 'WI',
+  Wyoming: 'WY',
+};
+const STATE_CODES = new Set(Object.values(STATES));
+const UNITED_STATES = /^(United States( of America)?|USA?)$/;
+
+/**
+ * A place as the card names it: the town and its state's abbreviation in the United States ("Waltham, MA"), the town
+ * and the country anywhere else ("Paris, France"). "Georgia" at the end is the country, as the geocoders always write
+ * "United States" after the state. A name cut short at the label's cap keeps its town alone.
+ */
+export function placeLabel(place: string): string {
+  const parts = place.split(', ');
+  const [town] = parts;
+  if (parts.length === 1 || place.endsWith('…')) return town;
+  const last = parts[parts.length - 1];
+  const american = UNITED_STATES.test(last);
+  const state = parts
+    .slice(1)
+    .reverse()
+    .find((part) => STATE_CODES.has(part) || (part in STATES && (american || part !== 'Georgia')));
+  if (state) return `${town}, ${STATES[state] ?? state}`;
+  return american ? town : `${town}, ${last}`;
+}
+
+/** The colour of a temperature in °C, by its token in astryx.css; a temperature between two is a mix of theirs. */
+const TEMPERATURE_COLORS: readonly (readonly [celsius: number, color: string])[] = [
+  [-12, 'var(--quail-temp-freezing)'],
+  [0, 'var(--quail-temp-cold)'],
+  [8, 'var(--quail-temp-cool)'],
+  [15, 'var(--quail-temp-mild)'],
+  [22, 'var(--quail-temp-warm)'],
+  [29, 'var(--quail-temp-hot)'],
+  [36, 'var(--quail-temp-scorching)'],
+];
+
+/**
+ * The gradient of a bar that runs from `lo` to `hi`. The colours belong to temperatures, not to the bar's ends, so a
+ * cold day is blue from end to end and the same degree is the same colour on every row. A stop outside the range has a
+ * place below 0% or past 100%, which CSS allows, so the ends are mixed as the middle is.
+ */
+export function temperatureFill(lo: number, hi: number, imperial: boolean): string {
+  const celsius = (v: number) => (imperial ? ((v - 32) * 5) / 9 : v);
+  const [from, to] = [celsius(lo), celsius(hi)];
+  const stops = TEMPERATURE_COLORS.map(([at, color]) => {
+    const percent = Math.round(((at - from) / (to - from || 1)) * 10_000) / 100;
+    return `${color} ${percent}%`;
+  });
+  return `linear-gradient(to right in oklab, ${stops.join(', ')})`;
 }
 
 /** The reader's clock, locale and (for a test) time zone the card's times are written in. */
@@ -126,8 +232,8 @@ export function dayName(date: string, index: number, locale?: string, stale = fa
   return index === 0 && !stale ? `Today, ${day}` : day;
 }
 
-/** A sunset of HH:MM in the place's own time, written as the reader's locale writes a time (16:30, 4:30 PM). */
-export function sunsetTime(hhmm: string, locale?: string): string {
+/** A sunrise or sunset of HH:MM in the place's own time, written as the reader's locale writes a time (16:30, 4:30 PM). */
+export function sunTime(hhmm: string, locale?: string): string {
   const [h, m] = hhmm.split(':').map(Number);
   return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
     Date.UTC(2000, 0, 1, h, m),
@@ -161,6 +267,7 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   const bar = (lo: number, hi: number, first: boolean): RangeBar => ({
     left: at(lo),
     right: 100 - at(hi),
+    fill: temperatureFill(lo, hi, w.imperial),
     ...(first && w.now ? { now: at(w.now.temp) } : {}),
   });
 
@@ -169,8 +276,9 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
     ? [
         ...(w.now ? [{ text: `Feels like ${degrees(w.now.feels)}` }] : []),
         { text: chance(today), wet: true },
-        ...(w.now ? [{ text: `Wind ${w.now.wind} ${speed}` }] : []),
-        { text: `Sunset ${sunsetTime(today.sunset, clock.locale)}` },
+        ...(w.now ? [{ text: `${w.now.wind} ${speed}`, icon: 'wind' as const }] : []),
+        ...(today.sunrise ? [{ text: sunTime(today.sunrise, clock.locale), icon: 'sunrise' as const }] : []),
+        { text: sunTime(today.sunset, clock.locale), icon: 'sunset' },
       ]
     : [];
   const range = one
@@ -193,7 +301,8 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   if (w.now) said.push(`Feels like ${degrees(w.now.feels)}.`);
   if (one) said.push(`Low ${degrees(today.lo)}, high ${degrees(today.hi)}, ${chance(today)}.`);
   if (w.now) said.push(`Wind ${w.now.wind} ${speed}.`);
-  if (one) said.push(`Sunset ${sunsetTime(today.sunset, clock.locale)}.`);
+  if (one && today.sunrise) said.push(`Sunrise ${sunTime(today.sunrise, clock.locale)}.`);
+  if (one) said.push(`Sunset ${sunTime(today.sunset, clock.locale)}.`);
   w.days.forEach((d, i) => {
     if (one) return;
     const name = days[i].name;
@@ -207,7 +316,7 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
     scene,
     temp: degrees(temp),
     condition,
-    place: w.place,
+    place: placeLabel(w.place),
     facts,
     range,
     days,

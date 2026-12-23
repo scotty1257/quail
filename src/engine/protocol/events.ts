@@ -7,7 +7,7 @@ import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedeta
 import { QUESTION_LIMITS } from '../../interaction/question';
 import {
   isWeatherDate,
-  SUNSET_PATTERN,
+  SUN_TIME_PATTERN,
   WEATHER_MAX_CODE,
   WEATHER_MAX_DAYS,
   WEATHER_MAX_LABEL,
@@ -134,7 +134,7 @@ const weatherTemp = z.number().min(-WEATHER_MAX_TEMP).max(WEATHER_MAX_TEMP);
 const weatherCode = z.number().int().min(0).max(WEATHER_MAX_CODE);
 
 /**
- * The forecast a weather result carries for the clients' weather card (1.18; src/interaction/weather.ts
+ * The forecast a weather result carries for the clients' weather card (1.18, `sunrise` 1.21; src/interaction/weather.ts
  * WeatherDisplay, whose readWeatherDisplay applies the same rules by hand for the page). Strict like the map: a client
  * draws this, so an unknown key, a number out of range or a date that is not a real day refuses the frame.
  */
@@ -160,7 +160,8 @@ const weatherDisplaySchema = z.strictObject({
         hi: weatherTemp,
         lo: weatherTemp,
         rain: z.number().min(0).max(100),
-        sunset: z.string().regex(SUNSET_PATTERN),
+        sunrise: z.string().regex(SUN_TIME_PATTERN).optional(),
+        sunset: z.string().regex(SUN_TIME_PATTERN),
       }),
     )
     .min(1)

@@ -33,8 +33,8 @@ export interface WeatherNow {
 }
 
 /**
- * One day of the forecast. `date` is YYYY-MM-DD and `sunset` HH:MM, both in the place's own time, as Open-Meteo gives
- * them with `timezone=auto`. `rain` is the day's highest chance of rain or snow, in percent.
+ * One day of the forecast. `date` is YYYY-MM-DD, `sunrise` and `sunset` HH:MM, all in the place's own time, as
+ * Open-Meteo gives them with `timezone=auto`. A forecast saved before 1.21 has no `sunrise`. `rain` is the day's highest chance of rain or snow, in percent.
  */
 export interface WeatherDay {
   date: string;
@@ -42,6 +42,7 @@ export interface WeatherDay {
   hi: number;
   lo: number;
   rain: number;
+  sunrise?: string;
   sunset: string;
 }
 
@@ -83,8 +84,8 @@ const isTemp = (v: unknown): v is number => inRange(v, -WEATHER_MAX_TEMP, WEATHE
 const isCode = (v: unknown): v is number => Number.isInteger(v) && inRange(v, 0, WEATHER_MAX_CODE);
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-/** HH:MM on a 24-hour clock, 00:00 to 23:59. */
-export const SUNSET_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** A sunrise or sunset: HH:MM on a 24-hour clock, 00:00 to 23:59. */
+export const SUN_TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 /** Whether text is a real calendar day written YYYY-MM-DD: 2026-02-30 and 2026-13-01 are not. */
 export function isWeatherDate(v: unknown): v is string {
@@ -96,7 +97,9 @@ export function isWeatherDate(v: unknown): v is string {
 }
 
 const NOW_KEYS = ['temp', 'feels', 'code', 'wind', 'day'] as const;
-const DAY_KEYS = ['date', 'code', 'hi', 'lo', 'rain', 'sunset'] as const;
+const DAY_KEYS = ['date', 'code', 'hi', 'lo', 'rain', 'sunrise', 'sunset'] as const;
+
+const isSunTime = (v: unknown): v is string => typeof v === 'string' && SUN_TIME_PATTERN.test(v);
 
 function readNow(v: unknown): WeatherNow | undefined {
   if (!isRecord(v) || !onlyKeys(v, NOW_KEYS)) return undefined;
@@ -107,9 +110,10 @@ function readNow(v: unknown): WeatherNow | undefined {
 
 function readDay(v: unknown): WeatherDay | undefined {
   if (!isRecord(v) || !onlyKeys(v, DAY_KEYS)) return undefined;
-  const { date, code, hi, lo, rain, sunset } = v;
+  const { date, code, hi, lo, rain, sunrise, sunset } = v;
   if (!isWeatherDate(date) || !isCode(code) || !isTemp(hi) || !isTemp(lo) || !inRange(rain, 0, 100)) return undefined;
-  return typeof sunset === 'string' && SUNSET_PATTERN.test(sunset) ? { date, code, hi, lo, rain, sunset } : undefined;
+  if (!isSunTime(sunset) || (sunrise !== undefined && !isSunTime(sunrise))) return undefined;
+  return { date, code, hi, lo, rain, ...(sunrise === undefined ? {} : { sunrise }), sunset };
 }
 
 /**
@@ -159,6 +163,7 @@ export interface WeatherReply {
     temperature_2m_min: number[];
     /** Open-Meteo sends null for a day it has no chance for. */
     precipitation_probability_max: (number | null)[];
+    sunrise?: string[];
     sunset: string[];
   };
 }
@@ -175,9 +180,12 @@ export interface WeatherInput {
 /** A number rounded to a whole one, or the value itself when it is not a number, so the reader refuses it. */
 const whole = (v: unknown) => (typeof v === 'number' ? Math.round(v) : v);
 
+/** The HH:MM of Open-Meteo's YYYY-MM-DDTHH:MM, or the value itself when it is not text, so the reader refuses it. */
+const timeOf = (v: unknown) => (typeof v === 'string' ? v.slice(11) : v);
+
 /**
- * The card for a weather result: temperatures and wind in whole numbers, the place as a plain label, each day's sunset
- * as HH:MM. Undefined when the reply is incomplete (no daily block, lists of different lengths, a value that is not a
+ * The card for a weather result: temperatures and wind in whole numbers, the place as a plain label, each day's sunrise
+ * and sunset as HH:MM. Undefined when the reply is incomplete (no daily block, lists of different lengths, a value that is not a
  * number), never a repaired forecast, so the card shows what the model read or nothing. A reply without a current
  * block gives a forecast with no `now`.
  */
@@ -192,7 +200,8 @@ export function buildWeatherDisplay(input: WeatherInput): WeatherDisplay | undef
     hi: whole(d.temperature_2m_max[i]),
     lo: whole(d.temperature_2m_min[i]),
     rain: whole(d.precipitation_probability_max[i] ?? 0),
-    sunset: typeof d.sunset[i] === 'string' ? d.sunset[i].slice(11) : d.sunset[i],
+    sunrise: timeOf(d.sunrise?.[i]),
+    sunset: timeOf(d.sunset[i]),
   }));
   const c = input.reply.current;
   const now = c && {

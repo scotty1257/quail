@@ -1,11 +1,12 @@
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { WEATHER_ICON_DARK, WEATHER_ICON_LIGHT, weatherIcon } from '../../../src/art/weather';
 import type { WeatherDisplay, WeatherKind } from '../../../src/interaction/weather';
+import { type AppIcon, Sunrise, Sunset, Wind } from '../icons';
 import { PixelArt } from '../pixel/Art';
 import { useFrame } from '../pixel/frame';
 import { SCENE_H, weatherScene } from '../pixel/weatherscene';
 import { type Theme, useTheme } from '../theme';
-import { artPixel, artWidth, type RangeBar, type WeatherDayRow, weatherCard } from '../weather';
+import { artPixel, artWidth, type RangeBar, type WeatherDayRow, type WeatherFact, weatherCard } from '../weather';
 
 /** One frame of the scene and the icons: the mockup's 90 ms, slow enough that whole-pixel steps read as weather. */
 export const WEATHER_TICK_MS = 90;
@@ -86,11 +87,32 @@ function SceneCanvas({
   );
 }
 
-/** A range bar: the fill on the card's scale, and the dot for now when it has one. */
+/** The icons that stand for a fact's name, and the name a pointer resting on one shows. */
+const FACT_ICONS: Record<NonNullable<WeatherFact['icon']>, { Glyph: AppIcon; name: string }> = {
+  wind: { Glyph: Wind, name: 'Wind' },
+  sunrise: { Glyph: Sunrise, name: 'Sunrise' },
+  sunset: { Glyph: Sunset, name: 'Sunset' },
+};
+
+/** One fact of a one-day forecast: its words, or an icon and a number. */
+function Fact({ fact }: { fact: WeatherFact }): ReactNode {
+  const icon = fact.icon && FACT_ICONS[fact.icon];
+  return (
+    <li className={fact.wet ? 'weather-wet' : undefined} title={icon?.name}>
+      {icon && <icon.Glyph className="weather-fact-icon" />}
+      {fact.text}
+    </li>
+  );
+}
+
+/** A range bar: the fill on the card's scale in its temperatures' colours, and the dot for now when it has one. */
 function Bar({ bar }: { bar: RangeBar }): ReactNode {
   return (
     <span className="weather-bar">
-      <span className="weather-bar-fill" style={{ left: `${bar.left}%`, right: `${bar.right}%` }} />
+      <span
+        className="weather-bar-fill"
+        style={{ left: `${bar.left}%`, right: `${bar.right}%`, backgroundImage: bar.fill }}
+      />
       {bar.now !== undefined && <span className="weather-now-dot" style={{ left: `${bar.now}%` }} />}
     </span>
   );
@@ -156,9 +178,7 @@ export function WeatherView({
           <>
             <ul className="weather-facts">
               {view.facts.map((f) => (
-                <li key={f.text} className={f.wet ? 'weather-wet' : undefined}>
-                  {f.text}
-                </li>
+                <Fact key={f.icon ?? f.text} fact={f} />
               ))}
             </ul>
             <p className="weather-range">

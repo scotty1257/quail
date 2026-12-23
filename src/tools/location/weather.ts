@@ -138,7 +138,7 @@ export const weatherTool = defineTool({
           `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}, rain chance ${d.precipitation_probability_max[i] ?? 0}%, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
         );
       }
-    const weather = buildWeatherDisplay({ place: p.label, reply: m, imperial: imp, at: Date.now() });
+    const weather = buildWeatherDisplay({ place: p.town ?? p.label, reply: m, imperial: imp, at: Date.now() });
     if (weather) lines.push(WEATHER_CARD_LINE);
     return {
       output: lines.join('\n'),

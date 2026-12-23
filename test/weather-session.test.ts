@@ -59,7 +59,7 @@ const WEATHER: WeatherDisplay = {
   imperial: false,
   at: AT,
   now: { temp: 7, feels: 5, code: 61, wind: 14, day: true },
-  days: [{ date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunset: '16:31' }],
+  days: [{ date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunrise: '07:50', sunset: '16:31' }],
 };
 
 beforeAll(async () => {

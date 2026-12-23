@@ -400,12 +400,12 @@ const METEO = {
 let meteoAsked: URL[] = [];
 
 /** Answers Open-Meteo with `body` and the geocoder with Portland, for one test. */
-function meteoReplies(body: unknown) {
+function meteoReplies(body: unknown, hit: unknown = PORTLAND) {
   meteoAsked = [];
   vi.stubGlobal('fetch', async (input: string | URL) => {
     const url = new URL(String(input));
     if (url.host === 'api.open-meteo.com') meteoAsked.push(url);
-    return new Response(JSON.stringify(url.host === 'api.open-meteo.com' ? body : [PORTLAND]), { status: 200 });
+    return new Response(JSON.stringify(url.host === 'api.open-meteo.com' ? body : [hit]), { status: 200 });
   });
 }
 
@@ -426,12 +426,28 @@ describe('weather', () => {
       at: expect.any(Number),
       now: { temp: 7, feels: 5, code: 61, wind: 14, day: true },
       days: [
-        { date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunset: '16:31' },
-        { date: '2026-12-22', code: 2, hi: 12, lo: 3, rain: 20, sunset: '16:32' },
+        { date: '2026-12-21', code: 61, hi: 9, lo: 6, rain: 80, sunrise: '07:50', sunset: '16:31' },
+        { date: '2026-12-22', code: 2, hi: 12, lo: 3, rain: 20, sunrise: '07:51', sunset: '16:32' },
       ],
     });
     expect(result.weather?.at).toBeGreaterThanOrEqual(before);
     expect(result.weather?.at).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('names the town, state and country on the card, not the street address the geocoder gives', async () => {
+    const address = {
+      road: 'Moody Street',
+      town: 'Waltham',
+      county: 'Middlesex County',
+      state: 'Massachusetts',
+      country: 'United States',
+    };
+    const display_name = 'Moody Street, Waltham, Middlesex County, Massachusetts, 02453, United States';
+    meteoReplies(METEO, { ...PORTLAND, display_name, address });
+    const result = await run('weather', { place: 'Moody Street, Waltham' });
+    expect(result.weather?.place).toBe('Waltham, Massachusetts, United States');
+    // The model still reads the whole address, so it can tell a wrong match.
+    expect(result.output).toContain(`Weather for ${display_name}`);
   });
 
   it('asks for is_day and one day by default', async () => {

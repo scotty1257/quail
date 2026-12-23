@@ -6,6 +6,8 @@ export interface Place {
   lat: number;
   lon: number;
   label: string;
+  /** The town the point is in with its state and country, when the geocoder names one: what a weather card shows. */
+  town?: string;
   /** How we know: the config, an IP lookup (approximate) or a geocoded name. */
   source: 'config' | 'ip' | 'geocoded';
 }
@@ -20,6 +22,12 @@ export type Nominatim = {
   address?: Record<string, string>;
 };
 
+/** The town, state and country of a Nominatim address, or undefined for a place in no town (a county, a park). */
+function townOf(address: Record<string, string> = {}): string | undefined {
+  const town = address.city ?? address.town ?? address.village ?? address.hamlet ?? address.municipality;
+  return town && [town, address.state, address.country].filter(Boolean).join(', ');
+}
+
 /** The best Nominatim match for `query`, preferring ones around `near`. Throws when nothing matches. */
 export async function geocode(query: string, signal: AbortSignal, near?: Place): Promise<Place & { kind?: string }> {
   const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1' });
@@ -28,10 +36,12 @@ export async function geocode(query: string, signal: AbortSignal, near?: Place):
   const hits = await getJson<Nominatim[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);
   if (!hits.length) throw new Error(`Couldn't find "${query}" on the map. Try adding the city or country.`);
   const h = hits[0];
+  const town = townOf(h.address);
   return {
     lat: +h.lat,
     lon: +h.lon,
     label: h.display_name,
+    ...(town ? { town } : {}),
     source: 'geocoded',
     kind: h.type && h.type !== 'yes' ? h.type : h.class,
   };

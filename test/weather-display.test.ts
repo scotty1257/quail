@@ -9,7 +9,7 @@ import {
   weatherKind,
 } from '../src/interaction/weather';
 
-const day = { date: '2026-12-21', code: 61, hi: 49, lo: 42, rain: 80, sunset: '16:31' };
+const day = { date: '2026-12-21', code: 61, hi: 49, lo: 42, rain: 80, sunrise: '07:50', sunset: '16:31' };
 const now = { temp: 45, feels: 41, code: 61, wind: 9, day: true };
 const AT = Date.UTC(2026, 11, 21, 17, 14);
 const one: WeatherDisplay = { kind: 'weather', place: 'Portland, Oregon', imperial: true, at: AT, now, days: [day] };
@@ -39,6 +39,7 @@ describe('reading a weather value', () => {
     },
     'a fraction of a degree and a percent': { ...one, days: [{ ...day, hi: 48.5, rain: 12.5 }] },
     'midnight and the last minute': { ...one, days: [{ ...day, sunset: '23:59' }] },
+    'a forecast saved without its sunrise': { ...one, days: [{ ...day, sunrise: undefined }] },
     'a leap day': { ...one, days: [{ ...day, date: '2028-02-29' }] },
     'an empty place': { ...one, place: '' },
     'a place of 40 emoji': { ...one, place: '😀'.repeat(40) },
@@ -53,7 +54,7 @@ describe('reading a weather value', () => {
     'no kind': { ...one, kind: undefined },
     'an unknown key': { ...one, icon: 'https://example.com/rain.png' },
     'an unknown key in now': { ...one, now: { ...now, humidity: 80 } },
-    'an unknown key in a day': { ...one, days: [{ ...day, sunrise: '07:50' }] },
+    'an unknown key in a day': { ...one, days: [{ ...day, moonrise: '07:50' }] },
     'no days': { ...one, days: [] },
     'more than a week': { ...one, days: [...week, { ...day, date: '2026-12-28' }] },
     'days that are not a list': { ...one, days: day },
@@ -84,6 +85,7 @@ describe('reading a weather value', () => {
     'a date with a time': { ...one, days: [{ ...day, date: '2026-12-21T00:00' }] },
     'a date that is not a day': { ...one, days: [{ ...day, date: '2026-02-30' }] },
     'a thirteenth month': { ...one, days: [{ ...day, date: '2026-13-01' }] },
+    'a sunrise with seconds': { ...one, days: [{ ...day, sunrise: '07:50:00' }] },
     'a sunset with seconds': { ...one, days: [{ ...day, sunset: '16:31:00' }] },
     'a sunset at 24:00': { ...one, days: [{ ...day, sunset: '24:00' }] },
     'a sunset at minute 60': { ...one, days: [{ ...day, sunset: '16:60' }] },
@@ -131,12 +133,13 @@ const REPLY: WeatherReply = {
     temperature_2m_max: [49.2, 52.5],
     temperature_2m_min: [41.6, 38.4],
     precipitation_probability_max: [80, 20],
+    sunrise: ['2026-12-21T07:50', '2026-12-22T07:51'],
     sunset: ['2026-12-21T16:31', '2026-12-22T16:32'],
   },
 };
 
 describe('building a weather value from an Open-Meteo reply', () => {
-  it('rounds to whole degrees, reads day or night, and keeps the sunset as HH:MM', () => {
+  it('rounds to whole degrees, reads day or night, and keeps the sunrise and sunset as HH:MM', () => {
     expect(buildWeatherDisplay({ place: 'Portland, Oregon', reply: REPLY, imperial: true, at: AT })).toEqual({
       kind: 'weather',
       place: 'Portland, Oregon',
@@ -144,8 +147,8 @@ describe('building a weather value from an Open-Meteo reply', () => {
       at: AT,
       now: { temp: 45, feels: 41, code: 61, wind: 9, day: true },
       days: [
-        { date: '2026-12-21', code: 61, hi: 49, lo: 42, rain: 80, sunset: '16:31' },
-        { date: '2026-12-22', code: 2, hi: 53, lo: 38, rain: 20, sunset: '16:32' },
+        { date: '2026-12-21', code: 61, hi: 49, lo: 42, rain: 80, sunrise: '07:50', sunset: '16:31' },
+        { date: '2026-12-22', code: 2, hi: 53, lo: 38, rain: 20, sunrise: '07:51', sunset: '16:32' },
       ],
     });
   });

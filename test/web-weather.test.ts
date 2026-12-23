@@ -6,7 +6,15 @@ import { WEATHER_KINDS, type WeatherDisplay } from '../src/interaction/weather';
 import { PixelArt } from '../web/src/pixel/Art';
 import { QUAIL_ROOM, SCENE_H, type SceneRect, SKY, sceneShelter, weatherScene } from '../web/src/pixel/weatherscene';
 import { WeatherView } from '../web/src/views/WeatherView';
-import { artPixel, artWidth, dayName, forecastFrom, weatherCard } from '../web/src/weather';
+import {
+  artPixel,
+  artWidth,
+  dayName,
+  forecastFrom,
+  placeLabel,
+  temperatureFill,
+  weatherCard,
+} from '../web/src/weather';
 import { contrast, declared, lengthPx, token } from './css';
 
 /** Sunday 20 December 2026, 17:14 UTC. */
@@ -19,7 +27,7 @@ const ONE: WeatherDisplay = {
   imperial: true,
   at: AT,
   now: { temp: 46, feels: 43, code: 63, wind: 12, day: true },
-  days: [{ date: '2026-12-20', code: 63, hi: 49, lo: 42, rain: 85, sunset: '16:30' }],
+  days: [{ date: '2026-12-20', code: 63, hi: 49, lo: 42, rain: 85, sunrise: '07:49', sunset: '16:30' }],
 };
 
 const day = (date: string, code: number, hi: number, lo: number, rain: number) => ({
@@ -52,15 +60,16 @@ describe('the card for one day', () => {
   const view = card(ONE);
 
   it('leads with the temperature now, the condition in words and the place', () => {
-    expect(view).toMatchObject({ temp: '46°', condition: 'Rain', place: 'Portland, Oregon', scene: 'rain' });
+    expect(view).toMatchObject({ temp: '46°', condition: 'Rain', place: 'Portland, OR', scene: 'rain' });
   });
 
-  it('lists feels like, the chance of rain, the wind and the sunset, then a range from low to high', () => {
-    expect(view.facts.map((f) => f.text)).toEqual([
-      'Feels like 43°',
-      '85% chance of rain',
-      'Wind 12 mph',
-      'Sunset 16:30',
+  it('lists feels like, the chance of rain, the wind, the sunrise and the sunset, then a range from low to high', () => {
+    expect(view.facts).toEqual([
+      { text: 'Feels like 43°' },
+      { text: '85% chance of rain', wet: true },
+      { text: '12 mph', icon: 'wind' },
+      { text: '7:49', icon: 'sunrise' },
+      { text: '16:30', icon: 'sunset' },
     ]);
     expect(view.facts.find((f) => f.wet)?.text).toBe('85% chance of rain');
     expect(view.range).toMatchObject({ low: 'Low 42°', high: 'High 49°', left: 0, right: 0 });
@@ -72,11 +81,28 @@ describe('the card for one day', () => {
   it('says snow for a snowy day, and gives the wind in km/h when the units are metric', () => {
     const snowy = { ...ONE, imperial: false, days: [{ ...ONE.days[0], code: 73 }] };
     expect(card(snowy).facts.map((f) => f.text)).toContain('85% chance of snow');
-    expect(card(snowy).facts.map((f) => f.text)).toContain('Wind 12 km/h');
+    expect(card(snowy).facts.map((f) => f.text)).toContain('12 km/h');
   });
 
   it('formats the sunset in the place’s own time, in the reader’s locale', () => {
-    expect(card(ONE, SOON, 'en-US').facts.at(-1)?.text).toMatch(/^Sunset 4:30\sPM$/u);
+    expect(card(ONE, SOON, 'en-US').facts.at(-1)?.text).toMatch(/^4:30\sPM$/u);
+  });
+
+  it('leaves the sunrise out of a forecast saved before the card had one', () => {
+    const { sunrise: _, ...before } = ONE.days[0];
+    const old = card({ ...ONE, days: [before] });
+    expect(old.facts.map((f) => f.icon)).toEqual([undefined, undefined, 'wind', 'sunset']);
+    expect(old.summary).toContain('Wind 12 mph. Sunset 16:30.');
+  });
+
+  it('draws the wind, the sunrise and the sunset as an icon and a number, named on hover', () => {
+    const out = draw(ONE);
+    for (const [name, title, text] of [
+      ['wind', 'Wind', '12 mph'],
+      ['sunrise', 'Sunrise', '7:49'],
+      ['sunset', 'Sunset', '16:30'],
+    ])
+      expect(out).toMatch(new RegExp(`<li title="${title}"><svg[^>]*iconoir-${name}[^>]*>.*?</svg>${text}</li>`));
   });
 
   it('draws the facts and the range under the scene, with no day rows', () => {
@@ -95,8 +121,69 @@ describe('the card for one day', () => {
     const view = card(later);
     expect(view.temp).toBe('49°');
     expect(view.range?.now).toBeUndefined();
-    expect(view.facts.map((f) => f.text)).toEqual(['85% chance of rain', 'Sunset 16:30']);
+    expect(view.facts.map((f) => f.text)).toEqual(['85% chance of rain', '7:49', '16:30']);
     expect(count(draw(later), 'class="weather-now-dot"')).toBe(0);
+  });
+});
+
+describe('the place on the card', () => {
+  it.each([
+    ['Waltham, Middlesex County, Massachusetts, United States', 'Waltham, MA'],
+    ['Waltham, Middlesex County, Massachusetts, 02451, United States', 'Waltham, MA'],
+    ['Waltham, Massachusetts', 'Waltham, MA'],
+    ['Waltham, MA', 'Waltham, MA'],
+    ['Waltham, MA, USA', 'Waltham, MA'],
+    ['New York, New York, United States', 'New York, NY'],
+    ['Washington, District of Columbia, United States', 'Washington, DC'],
+    ['Massachusetts, United States', 'Massachusetts'],
+    ['Paris, Île-de-France, France métropolitaine, France', 'Paris, France'],
+    ['Leeds', 'Leeds'],
+    ['', ''],
+  ])('writes %s as %s', (place, label) => {
+    expect(placeLabel(place)).toBe(label);
+  });
+
+  it('does not take the country of Georgia for the state', () => {
+    expect(placeLabel('Tbilisi, Georgia')).toBe('Tbilisi, Georgia');
+    expect(placeLabel('Atlanta, Fulton County, Georgia, United States')).toBe('Atlanta, GA');
+  });
+
+  it('keeps only the town of a place that was cut short', () => {
+    expect(placeLabel('Llanfair, A Very Long Comm…')).toBe('Llanfair');
+  });
+});
+
+describe('the colours of a range', () => {
+  /** Where a colour sits along the fill, in percent. */
+  const at = (fill: string, name: string) =>
+    Number(fill.match(new RegExp(`var\\(--quail-temp-${name}\\) (-?[\\d.]+)%`))?.[1]);
+
+  it('gives each temperature one colour, wherever it falls in the range', () => {
+    // 0 °C is a third of the way from -5 to 10, and at the start of 0 to 10.
+    expect(at(temperatureFill(-5, 10, false), 'cold')).toBeCloseTo(100 / 3, 1);
+    expect(at(temperatureFill(0, 10, false), 'cold')).toBe(0);
+  });
+
+  it('reads the same temperatures the same in Fahrenheit', () => {
+    expect(temperatureFill(32, 50, true)).toBe(temperatureFill(0, 10, false));
+  });
+
+  it('colours each bar by its own temperatures', () => {
+    expect(card(ONE).range?.fill).toBe(temperatureFill(42, 49, true));
+    expect(card(WEEK).days.map((d) => d.fill)).toEqual(WEEK.days.map((d) => temperatureFill(d.lo, d.hi, true)));
+    expect(draw(ONE)).toContain(temperatureFill(42, 49, true));
+  });
+
+  it('gives a day of one temperature finite stops', () => {
+    expect(temperatureFill(10, 10, false)).not.toMatch(/NaN|Infinity/);
+  });
+
+  it('uses only colours the theme sets, each clear of the card at 3:1 in both themes', () => {
+    const names = [...temperatureFill(0, 10, false).matchAll(/var\(--(quail-temp-[a-z]+)\)/g)].map((m) => m[1]);
+    expect(names.length).toBeGreaterThan(4);
+    for (const name of names)
+      for (const theme of ['light', 'dark'] as const)
+        expect(contrast(token(name)[theme], token('color-background-surface')[theme]), name).toBeGreaterThan(3);
   });
 });
 
@@ -189,7 +276,7 @@ describe('what a screen reader hears', () => {
 
   it('reads the facts of a one-day card', () => {
     expect(card(ONE).summary).toBe(
-      'Portland, Oregon: 46°, rain. Feels like 43°. Low 42°, high 49°, 85% chance of rain. Wind 12 mph. Sunset 16:30.',
+      'Portland, Oregon: 46°, rain. Feels like 43°. Low 42°, high 49°, 85% chance of rain. Wind 12 mph. Sunrise 7:49. Sunset 16:30.',
     );
   });
 });
@@ -320,9 +407,9 @@ describe('the words over the sky', () => {
       expect(declared(selector, 'overflow'), selector).toBe('hidden');
       expect(declared(selector, 'text-overflow'), selector).toBe('ellipsis');
     }
-    const long = { ...ONE, place: 'San Francisco, California, United States of America, North America' };
+    const long = { ...ONE, place: 'Waltham, Middlesex County, Massachusetts, United States' };
     const out = draw(long);
-    expect(out).toContain(`<span class="weather-place">${long.place}</span>`);
+    expect(out).toContain('<span class="weather-place">Waltham, MA</span>');
     expect(out).toContain('<span class="weather-condition">Rain</span>');
     // The summary keeps the whole name, for a screen reader.
     expect(out).toContain(`<figcaption class="sr-only">${long.place}: 46°`);

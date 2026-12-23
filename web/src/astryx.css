@@ -443,6 +443,14 @@
   --quail-weather-temp-narrow: 2.75rem;
   --quail-weather-size: 0.8125rem;
   --quail-weather-rain: var(--quail-kind-search);
+  /* The colours of a temperature, coldest first, which a range bar's gradient runs through (web/src/weather.ts). */
+  --quail-temp-freezing: light-dark(#6a4fb0, #a99af0);
+  --quail-temp-cold: light-dark(#2f68c0, #6ea6f2);
+  --quail-temp-cool: light-dark(#0f7f8c, #52c3cc);
+  --quail-temp-mild: light-dark(#3f8038, #8fcb74);
+  --quail-temp-warm: light-dark(#a87400, #ecc04f);
+  --quail-temp-hot: light-dark(#c4560f, #f0924a);
+  --quail-temp-scorching: light-dark(#b8292f, #ec6a62);
   /* The brand and the phone bar's conversation title: 21px on a 1.25 line, tracking -0.01em. */
   --quail-brand-size: 1.3125rem;
   --quail-brand-leading: 1.25;

@@ -311,3 +311,9 @@ replayed.
 names one: its place (`index`) and its words (`text`), both required. A turn the owner stops leaves the queue waiting
 and starts nothing, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or `{ "turnId": null }`
 when that message is no longer queued and nothing starts. While a turn runs it is refused as `busy`.
+
+## Protocol 1.21
+
+1.21 adds one optional field and changes no earlier shape. A day of a `tool_end` result's `weather` (1.18) carries an
+optional `sunrise`, `HH:MM` on a 24-hour clock in the place's own time, as `sunset` is. A forecast saved before 1.21 has
+none.

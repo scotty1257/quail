@@ -54,6 +54,7 @@ import {
   Undo as UndoGlyph,
   User as UserGlyph,
   Voice as VoiceGlyph,
+  Wind as WindGlyph,
   Xmark as XmarkGlyph,
   ZoomIn as ZoomInGlyph,
   ZoomOut as ZoomOutGlyph,
@@ -139,6 +140,7 @@ export const Trash = iconoir(TrashGlyph, 'trash');
 export const Undo = iconoir(UndoGlyph, 'undo');
 export const User = iconoir(UserGlyph, 'user');
 export const Voice = iconoir(VoiceGlyph, 'voice');
+export const Wind = iconoir(WindGlyph, 'wind');
 export const Xmark = iconoir(XmarkGlyph, 'xmark');
 export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');
 export const ZoomOut = iconoir(ZoomOutGlyph, 'zoom-out');
@@ -160,6 +162,30 @@ function SidebarGlyph(props: SVGProps<SVGSVGElement>) {
 }
 
 export const Sidebar = iconoir(SidebarGlyph, 'sidebar');
+
+/**
+ * Half a sun on the horizon under an arrow: up for sunrise, down for sunset. Iconoir has neither, so they are drawn
+ * here, in its 24px grid and 1.5 stroke.
+ */
+const sunGlyph = (arrowhead: string) => (props: SVGProps<SVGSVGElement>) =>
+  createElement(
+    'svg',
+    {
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round' as const,
+      strokeLinejoin: 'round' as const,
+      ...props,
+    },
+    createElement('path', { d: 'M2 19h20M7 19a5 5 0 0 1 10 0' }),
+    createElement('path', { d: 'M4.2 11.2l1.4 1.4M19.8 11.2l-1.4 1.4' }),
+    createElement('path', { d: `M12 3v7${arrowhead}` }),
+  );
+
+export const Sunrise = iconoir(sunGlyph('M9 6l3-3 3 3'), 'sunrise');
+export const Sunset = iconoir(sunGlyph('M9 7l3 3 3-3'), 'sunset');
 
 /** An icon with nothing in it: the room a tick takes, for a menu's rows without one, so every label starts on one edge. */
 function BlankGlyph(props: SVGProps<SVGSVGElement>) {
