@@ -700,10 +700,10 @@ describe('the settings page', () => {
     const page = (props: object) =>
       renderToStaticMarkup(createElement(SettingsPage, { request: never, voice: true, ...props }));
     const app = page({ desktop });
-    expect(app.match(/Kept in this app/g)).toHaveLength(2);
+    expect(app.match(/Kept in this app/g)).toHaveLength(3);
     expect(app).not.toContain('this browser');
     const browser = page({});
-    expect(browser.match(/Kept in this browser/g)).toHaveLength(2);
+    expect(browser.match(/Kept in this browser/g)).toHaveLength(3);
     expect(browser).not.toContain('Kept in this app');
   });
 

@@ -15,6 +15,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, 
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
+import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
 import {
@@ -741,6 +742,26 @@ export function ThemeSelector({ theme, setting }: { theme: ThemeChoice; setting:
   );
 }
 
+/** What a search reads of the Home background switch. It has no config key: the page keeps the choice, as the theme. */
+export const homeBackgroundSetting = (inApp: boolean): Searchable => ({
+  label: 'Home background',
+  key: '',
+  help: `An animated meadow behind the new conversation page. ${keptIn(inApp)}.`,
+});
+
+/** The Home background switch, showing `on`; a change is stored by the page. */
+export function HomeBackgroundSwitch({ on, setting }: { on: boolean; setting: Searchable }): ReactNode {
+  return (
+    <Switch
+      label={setting.label}
+      description={setting.help}
+      size="sm"
+      value={on}
+      onChange={(checked) => setHomeBackground(checked)}
+    />
+  );
+}
+
 /** What a search reads of the Read answers aloud switch. It has no config key: the choice is kept on this device. */
 export const readAloudSetting = (inApp: boolean): Searchable => ({
   label: 'Read answers aloud',
@@ -1125,6 +1146,7 @@ export function SettingsPage({
 }): ReactNode {
   const [error, setError] = useState<string>();
   const theme = useThemeChoice();
+  const homeBackground = useHomeBackground();
   const readAloud = useReadAloud();
   const fields = useLoad(async () => (await request('config.fields', {})).fields, []);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
@@ -1148,14 +1170,20 @@ export function SettingsPage({
     );
   const inApp = desktop !== undefined;
   const themeItem = themeSetting(inApp);
+  const homeBackgroundItem = homeBackgroundSetting(inApp);
   const readAloudItem = readAloudSetting(inApp);
   const appearance: PageSection = {
     title: 'Appearance',
-    items: [themeItem],
-    body: () => (
-      <div className="field-row field-block">
-        <ThemeSelector theme={theme} setting={themeItem} />
-      </div>
+    items: [themeItem, homeBackgroundItem],
+    body: (matches) => (
+      <>
+        <div className="field-row field-block" hidden={!matches(themeItem)}>
+          <ThemeSelector theme={theme} setting={themeItem} />
+        </div>
+        <div className="field-row field-block" hidden={!matches(homeBackgroundItem)}>
+          <HomeBackgroundSwitch on={homeBackground} setting={homeBackgroundItem} />
+        </div>
+      </>
     ),
   };
   const voiceSection: PageSection = {
