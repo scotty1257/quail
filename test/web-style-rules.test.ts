@@ -7,6 +7,7 @@ import {
   CSS,
   contrast,
   declared,
+  declaredAtTop,
   decls,
   filesUnder,
   lengthPx,
@@ -1001,5 +1002,27 @@ describe('what a rule after :has() is for', () => {
       unkeyedAfterHas('.a > :has(.b) {} .a:has(.b) > .c:hover {} .a:has(.b) > :where(div):first-child {}'),
     ).toEqual([]);
     expect(unkeyedAfterHas(CSS)).toEqual([]);
+  });
+});
+
+/**
+ * The page draws under a phone's status bar and home indicator (viewport-fit=cover, in web/index.html). Astryx keeps
+ * its top bar and main area clear of them, and an anchored menu; a layer of the window's whole height is quail's to
+ * keep clear.
+ */
+describe('full-height layers clear the status bar and the home indicator', () => {
+  const INSETS = 'env(safe-area-inset-top) env(safe-area-inset-bottom)';
+
+  it('pads the phone drawer by both insets, and by nothing else', () => {
+    expect(declaredAtTop('.astryx-mobile-nav-drawer', 'padding-block')).toBe(INSETS);
+  });
+
+  it('centres the image viewer between the insets, and takes both off its height', () => {
+    expect(declaredAtTop('.image-viewer', 'inset-block')).toBe(INSETS);
+    const source = readFileSync(join(ROOT, 'web', 'src', 'views', 'ImageViewer.tsx'), 'utf8');
+    expect(source).toContain('className="image-viewer"');
+    expect(source).toContain(
+      "'calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--spacing-8))'",
+    );
   });
 });

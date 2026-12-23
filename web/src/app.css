@@ -433,6 +433,15 @@
 }
 
 /*
+ * The page draws under a phone's status bar and home indicator (viewport-fit=cover). Astryx keeps the top bar and the
+ * main area clear of both, but not the drawer, which is as tall as the window: its logo and X stood behind the clock,
+ * and its foot in the home indicator. The drawer's own fill still runs edge to edge. Both insets are 0 elsewhere.
+ */
+.astryx-mobile-nav-drawer {
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+
+/*
  * The phone drawer's header is 48px tall with no padding of its own, so the logo would touch its top edge and the line
  * under it. This gives it 8px above and below: the drawer's header is a bar, and the logo stands centred in it.
  */
@@ -7408,6 +7417,15 @@ button.row-title:disabled {
   justify-content: flex-end;
   gap: var(--spacing-2);
   margin-block-start: var(--spacing-2);
+}
+
+/*
+ * The browser centres a dialog in the whole window, a phone's status bar and home indicator included. The viewer is
+ * nearly as tall as the window (VIEWER_MAX_HEIGHT), so its title and X stood behind the clock; it centres between the
+ * two insets instead. Both are 0 elsewhere, which is the browser's own rule.
+ */
+.image-viewer {
+  inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
 }
 
 /* A long file name cuts with an ellipsis instead of pushing the close button out of the dialog. The header insets

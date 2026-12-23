@@ -1059,6 +1059,7 @@ export function ImageViewer({
   };
   return (
     <Dialog
+      className="image-viewer"
       isOpen={image !== undefined}
       onOpenChange={onOpenChange}
       purpose="info"
@@ -1073,5 +1074,8 @@ export function ImageViewer({
 
 /** As wide as a large image needs; Astryx keeps the dialog inside a narrow window with its own gutters. */
 const VIEWER_WIDTH = 1200;
-/** Nearly the whole window: the image is what the dialog is for. */
-const VIEWER_MAX_HEIGHT = 'calc(100dvh - var(--spacing-8))';
+/**
+ * Nearly the whole window: the image is what the dialog is for. A phone's status bar and home indicator are taken off
+ * it, and .image-viewer (app.css) centres the dialog in what is left.
+ */
+const VIEWER_MAX_HEIGHT = 'calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--spacing-8))';
