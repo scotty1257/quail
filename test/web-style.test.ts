@@ -2718,6 +2718,23 @@ describe("the transcript's tail", () => {
     expect(declaredAtTop('[data-astryx-theme]', '--quail-tail-gap', ASTRYX)).toBe('var(--spacing-6)');
   });
 
+  it("keeps a turn's last line the height and type of a tool call's, so the turn never changes size between them", () => {
+    const tool = '.activity > .astryx-collapsible-trigger';
+    const height = lengthPx(declaredAtTop(tool, 'min-block-size') ?? '');
+    for (const line of ['.busy-line', '.draft-line', '.done-line']) {
+      expect(declaredAtTop(`.turn-tail ${line}`, 'min-block-size'), line).toBe(declaredAtTop(tool, 'min-block-size'));
+      expect(declaredAtTop(line, 'font-size'), line).toBe(declaredAtTop(tool, 'font-size'));
+    }
+    // The art fits inside that height, so it can't push the line taller.
+    for (const [egg, box] of [
+      ['.egg-busy', '.pixel-egg'],
+      ['.hatch-egg', '.hatch-egg'],
+    ]) {
+      const vars = { 'quail-pixel': declaredAtTop(egg, '--quail-pixel') ?? '' };
+      expect(lengthPx(declaredAtTop(box, 'height') ?? '', vars), egg).toBeLessThanOrEqual(height);
+    }
+  });
+
   it("stands the egg on a turn's timeline: centred on the rings' column, its word where the steps' words start", () => {
     // The rows' grid: a mark slot as wide as a ring, the gap, then the words.
     const slot = lengthPx(declaredAtTop('.mark-slot', 'width') ?? '');
@@ -2730,9 +2747,8 @@ describe("the transcript's tail", () => {
     ]) {
       const vars = { 'quail-pixel': declaredAtTop(egg, '--quail-pixel') ?? '' };
       const width = lengthPx(declaredAtTop(box, 'width') ?? '', vars);
-      // In a turn the egg's margins take its overhang off both sides, so it takes up the slot's width and no more.
+      // In a turn the egg's margins make up the difference on both sides, so it takes up exactly the slot's width.
       const margin = lengthPx(declaredAtTop(`.turn-tail ${egg}`, 'margin-inline') ?? '', vars);
-      expect(margin, egg).toBeLessThan(0);
       expect(width + 2 * margin, egg).toBe(slot);
       // Its centre is the ring's, and its word follows at the rows' gap.
       expect(margin + width / 2, egg).toBe(slot / 2);

@@ -320,11 +320,16 @@
 
 /*
  * The art's sizes, always a whole multiple of its grid: the small bird (Talk's) is 2x, an art pixel being
- * --spacing-0-5 (2px), as is the busy line's egg.
+ * --spacing-0-5 (2px). The busy line's egg, and the hatch that takes its place, are 1x (14 by 16 CSS pixels), which
+ * fits the rows' mark slot and a tool call's line, so the turn keeps its height from one to the other.
  */
-.bird-sm,
-.egg-busy {
+.bird-sm {
   --quail-pixel: var(--spacing-0-5);
+}
+
+.egg-busy,
+.hatch-egg {
+  --quail-pixel: 1px;
 }
 
 /*
@@ -4751,6 +4756,7 @@ button.row-title:disabled {
   align-items: center;
   gap: var(--spacing-2);
   margin: var(--quail-tail-gap) 0 0;
+  font-size: var(--quail-activity-size);
   font-style: italic;
   font-weight: var(--font-weight-medium);
 }
@@ -4814,12 +4820,21 @@ button.row-title:disabled {
   align-items: center;
   gap: var(--spacing-2);
   margin: 0;
+  font-size: var(--quail-activity-size);
   font-weight: var(--font-weight-medium);
 }
 
-.hatch-egg {
-  --quail-pixel: var(--spacing-0-5);
+/*
+ * A turn's last line is as tall as a tool call's (.activity's trigger), whichever of them is showing, so the turn's
+ * box doesn't change size as quail goes from one to the other.
+ */
+.turn-tail .busy-line,
+.turn-tail .draft-line,
+.turn-tail .done-line {
+  min-block-size: var(--size-element-sm);
+}
 
+.hatch-egg {
   position: relative;
   flex: none;
   width: calc(var(--quail-pixel) * 14);
@@ -4827,7 +4842,7 @@ button.row-title:disabled {
 }
 
 /*
- * In a turn the egg stands on the timeline's column: centred on the marks' slot, which it overhangs by an equal part
+ * In a turn the egg stands on the timeline's column: centred on the marks' slot, with an equal part of the slot spare
  * on each side, so its word starts at the grid's gap after the slot, where the steps' words do. It was 6px right of
  * the rings and its word 12px right of the steps'.
  */
