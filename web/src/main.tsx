@@ -1,8 +1,11 @@
+import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Text } from '@astryxdesign/core/Text';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { allowHeld, subscribeAllowHeld } from './approval';
+import { challengeFrom } from './appsignin';
 import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
@@ -22,6 +25,7 @@ import { sendWaitingFor } from './draft';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
+import { appBridge, tellAppSignedOut } from './iosapp';
 import { liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
@@ -35,6 +39,7 @@ import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
+import { AppSignInPage } from './views/AppSignIn';
 import { Conversation } from './views/Conversation';
 import { DocumentPage } from './views/Document';
 import { ExtensionsPage } from './views/Extensions';
@@ -143,6 +148,9 @@ function App() {
   const [route, setRoute] = useState<Route>(routeFor(location.pathname + location.search));
   const [error, setError] = useState<string>();
   useEffect(() => connection.onState(setState), []);
+  // The iPhone app's challenge, kept from the address the page opened on: signing in replaces it, fragment and all.
+  const appChallenge = useRef(route.page === 'app-signin' ? challengeFrom(location.hash) : undefined);
+  const appTold = useAppToldSignedOut(state === 'signedOut');
   const stoppedWhy = useEngineFailure(state);
 
   // The rail's list. The open conversation's live title is read from the store so a rename shows at once.
@@ -270,7 +278,7 @@ function App() {
   useDesktopWindow(route, go, open, setError);
   const signedIn = () => {
     connection.connect();
-    go({ page: 'home' });
+    go(appChallenge.current ? { page: 'app-signin' } : { page: 'home' });
   };
 
   // The server ends the session and clears the cookie; then the socket goes and the document is replaced, so the
@@ -283,7 +291,17 @@ function App() {
     }).catch((e: Error) => setError(e.message));
 
   if (route.page === 'enroll') return <Enroll onSignedIn={signedIn} />;
-  if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
+  if (state === 'signedOut') {
+    if (!appTold) return <SignIn onSignedIn={signedIn} />;
+    return (
+      <main className="sign-in">
+        {/* The card's margin is what centres the line. */}
+        <Card className="sign-in-card" padding={6}>
+          <Text>Signed out. Sign in from the Quail app.</Text>
+        </Card>
+      </main>
+    );
+  }
 
   return (
     <Shell
@@ -304,10 +322,20 @@ function App() {
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
-      <Body route={route} open={open} go={go} search={search} />
+      <Body route={route} open={open} go={go} search={search} appChallenge={appChallenge.current} />
       {recentMenu.dialogs}
     </Shell>
   );
+}
+
+/**
+ * Tells the iPhone app, once each time the page is signed out, and says whether it heard. A layout effect, so the
+ * app never shows a frame of the passkey button.
+ */
+function useAppToldSignedOut(signedOut: boolean): boolean {
+  const [told, setTold] = useState(false);
+  useLayoutEffect(() => setTold(signedOut && tellAppSignedOut(appBridge())), [signedOut]);
+  return told;
 }
 
 /** Why the app stopped the engine, asked whenever the connection goes offline in the app; never asked in a browser. */
@@ -387,11 +415,13 @@ function Body({
   open,
   go,
   search,
+  appChallenge,
 }: {
   route: Route;
   open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
+  appChallenge: string | undefined;
 }) {
   const voice = useVoiceAvailable(connection);
   switch (route.page) {
@@ -422,6 +452,8 @@ function Body({
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':
       return <ApprovePage />;
+    case 'app-signin':
+      return <AppSignInPage challenge={appChallenge} />;
     // A document opens only as its own window's first page (the root render), never inside the app's shell.
     case 'document':
     case 'notFound':

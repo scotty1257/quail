@@ -11,6 +11,7 @@ export type Route =
   | { page: 'signin' }
   | { page: 'enroll' }
   | { page: 'approve' }
+  | { page: 'app-signin' }
   | { page: 'document'; path: string }
   | { page: 'notFound' };
 
@@ -24,6 +25,7 @@ const PAGES = [
   'signin',
   'enroll',
   'approve',
+  'app-signin',
 ] as const;
 
 /** The pages with a search box whose query lives in the address as ?q=. */
@@ -89,8 +91,8 @@ export function scrollKey(route: Route): string {
 /** The pages only the desktop app has: quail web can't open a file on the server's disk. */
 const DESKTOP_ONLY = new Set<Route['page']>(['document']);
 
-/** The pages only quail web has: the app has no sign-in, enrolment or device approval. */
-const WEB_ONLY = new Set<Route['page']>(['signin', 'enroll', 'approve']);
+/** The pages only quail web has: the desktop app has no sign-in, enrolment or device approval, and signs no app in. */
+const WEB_ONLY = new Set<Route['page']>(['signin', 'enroll', 'approve', 'app-signin']);
 
 /** The route in the desktop app, where the web's sign-in pages are not pages. */
 export function desktopRoute(route: Route): Route {

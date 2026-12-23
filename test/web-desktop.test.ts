@@ -123,7 +123,7 @@ describe('portSocket senders', () => {
 
 describe('desktopRoute', () => {
   it('turns the sign-in pages into notFound and leaves the others', () => {
-    for (const page of ['signin', 'enroll', 'approve'] as const) {
+    for (const page of ['signin', 'enroll', 'approve', 'app-signin'] as const) {
       expect(desktopRoute({ page })).toEqual({ page: 'notFound' });
     }
     expect(desktopRoute({ page: 'home' })).toEqual({ page: 'home' });

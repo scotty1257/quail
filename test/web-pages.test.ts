@@ -95,6 +95,7 @@ describe('the router', () => {
       ['/signin', { page: 'signin' }],
       ['/enroll', { page: 'enroll' }],
       ['/approve', { page: 'approve' }],
+      ['/app-signin', { page: 'app-signin' }],
     ];
     for (const [path, route] of cases) {
       expect(parseRoute(path)).toEqual(route);
