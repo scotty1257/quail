@@ -212,6 +212,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- quail web no longer signs you out, or drops a message you hadn't sent, when its server restarts and a proxy answers with an error for a moment.
+- quail web on an iPhone: the menu drawer and the image viewer no longer run under the clock and the home indicator.
 - **The Quail app's shortcuts work while the terminal has focus.** ⌃` closes the terminal again, instead of typing `[96;5u` into the shell, and ⌃⇧G and the ⌘ shortcuts (⌘N, ⌘F, ⌘, and the rest) reach the menu, instead of typing their letter.
 - **quail web and the desktop app: a turn shows one map, and a smaller one.** When quail searched twice, or searched and then worked out a route, the maps stacked up over the answer. Now only the newest is drawn, at a little over half the height.
 - quail web and the desktop app: opening a row in the context menu no longer flashes a horizontal scrollbar under the rows.

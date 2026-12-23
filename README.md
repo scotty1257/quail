@@ -1139,15 +1139,18 @@ buildable until it is removed.
 
 ## iPhone app
 
-A native Swift app in `ios/` that shows quail web's own page full screen, so the interface is the one you know and a
-deploy updates it. It talks to the cloud engine at https://quail.fly, not to the Mac's. You build it with Xcode and
-install it on your own phone; a free Apple account is enough.
+A native Swift app in `ios/` that shows quail web's own page full screen, so the interface is the one you know. A
+deploy updates it the next time the page loads; swipe the app away and open it again to get it at once. It talks to
+the cloud engine at https://quail.fly, not to the Mac's. You build it with Xcode and install it on your own phone, which
+needs iOS 26; a free Apple account is enough.
 
-1. Copy `ios/Config/Local.example.xcconfig` to `ios/Config/Local.xcconfig` (git ignores it) and fill in your team's
-   ID. If Apple refuses the bundle id `fly.quail.app`, set your own in the same file.
-2. Open `ios/Quail.xcodeproj`, pick your iPhone and press Run. The first time, turn on Developer Mode on the phone
+1. In Xcode › Settings › Apple Accounts, add your account; under Manage Certificates, add an Apple Development
+   certificate if there is none. Its Organizational Unit in Keychain Access is your team's ID.
+2. Copy `ios/Config/Local.example.xcconfig` to `ios/Config/Local.xcconfig` (git ignores it) and fill in that ID. If
+   Apple refuses the bundle id `fly.quail.app`, set your own in the same file.
+3. Open `ios/Quail.xcodeproj`, pick your iPhone and press Run. The first time, turn on Developer Mode on the phone
    and trust your certificate under Settings › General › VPN & Device Management.
-3. In the app, press **Sign in with Safari**, use your passkey in the sheet and press **Sign in the app**.
+4. In the app, press **Sign in with Safari**, use your passkey in the sheet and press **Sign in the app**.
 
 A free account's build stops opening after about a week: press Run in Xcode again, and you stay signed in. The app
 appears as "iPhone app" under Signed-in devices in quail web's Settings, where you can sign it out.
