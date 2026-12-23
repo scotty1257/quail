@@ -1137,6 +1137,29 @@ queued behind it then has a Send button. Home opens in the mode and folder you l
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.
 
+## iPhone app
+
+A native Swift app in `ios/` that shows quail web's own page full screen, so the interface is the one you know and a
+deploy updates it. It talks to the cloud engine at https://quail.fly, not to the Mac's. You build it with Xcode and
+install it on your own phone; a free Apple account is enough.
+
+1. Copy `ios/Config/Local.example.xcconfig` to `ios/Config/Local.xcconfig` (git ignores it) and fill in your team's
+   ID. If Apple refuses the bundle id `fly.quail.app`, set your own in the same file.
+2. Open `ios/Quail.xcodeproj`, pick your iPhone and press Run. The first time, turn on Developer Mode on the phone
+   and trust your certificate under Settings › General › VPN & Device Management.
+3. In the app, press **Sign in with Safari**, use your passkey in the sheet and press **Sign in the app**.
+
+A free account's build stops opening after about a week: press Run in Xcode again, and you stay signed in. The app
+appears as "iPhone app" under Signed-in devices in quail web's Settings, where you can sign it out.
+
+- **Server address.** iOS Settings › Apps › Quail. It must be `https://` and a host, or `http://localhost:port` for the
+  simulator.
+- **Links** to other sites, phone numbers and email addresses open in Safari, Phone and Mail when you tap them. The
+  app itself never leaves quail's address.
+- **When the server doesn't answer** the app says "Can't reach quail" and keeps your sign-in; press Try again.
+- **Left out for now:** notifications and an icon badge (they need Apple's paid program), the share sheet, widgets,
+  saving files from the page, and iPad.
+
 ## Develop
 
 ```sh
@@ -1145,6 +1168,8 @@ npm run build:all  # every artifact: the CLI, the web client and, on a Mac, the 
                    #   --check runs `npm run check` first, --no-mac skips the app, --swift adds the SwiftUI app
 npm run web        # quail web at http://localhost:4318
 npm run check      # Biome, tsc and the full test suite
+npm run ios:test   # the iPhone app's rules (Swift, not part of check)
+npm run ios:build  # build the iPhone app for the simulator
 npm run deploy     # check, then deploy quail web to Fly.io
 ```
 

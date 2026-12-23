@@ -15,6 +15,7 @@ records where each attaches and which layers they share.
 | Terminal UI | `src/ui` | Ink and React |
 | Mac app | `macos/` | SwiftUI; talks only to the desktop helper. Replaced by the desktop app |
 | Desktop app | `electron/` | Electron's main process (windows, menus, the Dock, notifications, the `quail://` scheme) and the engine it runs in a utility process (`engine.ts`, one hub for every window). Nothing in `src/` imports it |
+| iPhone app | `ios/` | SwiftUI and WebKit. Shows the browser client from the server's address in one web view; its rules are the pure Swift package `ios/QuailKit`. Speaks no protocol of its own |
 | Web server | `src/web` | passkeys, sessions and device tokens (`auth.ts`, `passkeys.ts`), the socket (`wschannel.ts`), memory sync and device links (`api.ts`) |
 | Browser client | `web/` | React; imports only `src/interaction` and `src/engine/protocol` (`test/web-build.test.ts`) |
 
@@ -50,6 +51,16 @@ notifications and Quit's question even for conversations no window shows.
 Every client is also told, in a `live` frame, when any conversation starts or stops running or waiting for its owner,
 so the sidebar marks the ones no window shows. The frame holds the conversation's id and those two facts, which
 `session.live` already tells any client; a conversation's events still go only to the clients that follow it.
+
+## How the iPhone app attaches
+
+The app loads the browser client from quail web itself, so to the server it is one more browser: the same page, cookie,
+socket and Origin check. Only signing in differs. A web view can't use passkeys without Apple's paid program, so the app
+opens `/app-signin` in Safari's sign-in sheet with a PKCE challenge; the owner confirms there with their passkey, the
+page gets a one-time code (`POST /api/app/code`) and hands it to the app, and the app trades it, with the verifier only
+it holds, for a session of its own (`POST /api/app/redeem`, `src/web/applink.ts`). The session belongs to the passkey
+that approved it, so removing that passkey signs the app out. When the page finds itself signed out inside the app it
+says so through `web/src/iosapp.ts`, and the app shows its own signed-out screen.
 
 ## Signing in to quail web
 

@@ -550,6 +550,15 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   2. [ ] Tried for real on Ornith-35B in the terminal and in Quail.app (the model asks when a preference is open, and
      does not ask about what the project answers), and `quail bench verify` in code, work and chat mode.
 
+- [ ] **An iPhone app** (2026-12-23, owner request, outside the 1.0 list below). A SwiftUI shell in `ios/` around quail
+  web's page, installed from Xcode with a free Apple account: the browser client's third home, not a fourth front end.
+  Sign-in goes through Safari's sheet and a one-time code, because a free account can't give a web view passkeys.
+  Spec and plan: docs/superpowers/specs/2026-12-23-iphone-app-design.md, docs/superpowers/plans/2026-12-23-iphone-app.md.
+  1. [x] The server's sign-in code, the page that asks for it, QuailKit's rules, the app and its sign-in.
+  2. [ ] Tried for real on the author's phone, after a deploy: sign in through the sheet, send a message, answer an
+     approval, tap an outside link (also with VoiceOver), leave the app during a turn and come back.
+  3. [ ] Later, if wanted: push and a badge (the paid program), the share sheet, saving files from the page.
+
 **v1.0: finish, don't add** (planned 2026-12-13). quail has one user and breaking changes are fine, so 1.0 is not a
 compatibility promise. It means every surface is fit for daily use: no known way to lose data or run something
 unasked, the part on the open internet hardened, a measured coding baseline on the default model, and docs that
