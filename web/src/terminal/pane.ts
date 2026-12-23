@@ -37,24 +37,32 @@ export function subscribeTerminal(fn: () => void): () => void {
   return () => void listeners.delete(fn);
 }
 
-/** What a key pressed in the pane does, when it is the pane's and not the shell's. */
-export type TerminalKeyAction = 'copy' | 'clear' | 'attach';
+/** What a key pressed in the pane does, when it isn't the shell's: an action of the pane's, or left to the app's menu. */
+export type TerminalKeyAction = 'copy' | 'clear' | 'attach' | 'app';
 
 /** The parts of a KeyboardEvent the pane reads. */
 type Key = Pick<KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
 
 /**
- * The pane's own action for a key, or undefined to give it to the shell. ⌘C copies only with a selection (without
- * one it does nothing, as in Terminal.app); ⌘V is left to the Edit menu's paste, which the emulator takes as a paste.
+ * What a key does, or undefined to give it to the shell. ⌘C copies only with a selection. Every other ⌘ key is the
+ * app's, as in Terminal.app (⌘V is the Edit menu's paste, which the emulator takes as a paste), and so are the
+ * menu's two ⌃ shortcuts: the emulator would type them into the shell, and the menu would never see them.
  */
 export function terminalKeyAction(e: Key, hasSelection: boolean): TerminalKeyAction | undefined {
-  if (e.type !== 'keydown' || !e.metaKey || e.ctrlKey || e.altKey) return undefined;
+  if (e.type !== 'keydown') return undefined;
+  if (!e.metaKey) return isMenuCtrlKey(e) ? 'app' : undefined;
+  if (e.ctrlKey || e.altKey) return 'app';
   const key = e.key.toLowerCase();
-  if (key === 'a' && e.shiftKey) return 'attach';
-  if (e.shiftKey) return undefined;
+  if (e.shiftKey) return key === 'a' ? 'attach' : 'app';
   if (key === 'c' && hasSelection) return 'copy';
   if (key === 'k') return 'clear';
-  return undefined;
+  return 'app';
+}
+
+/** View ▸ Terminal (⌃`) and View ▸ Changes (⌃⇧G), the menu's shortcuts without ⌘ (viewMenu in electron/menu.ts). */
+function isMenuCtrlKey(e: Key): boolean {
+  if (!e.ctrlKey || e.altKey) return false;
+  return e.shiftKey ? e.key.toLowerCase() === 'g' : e.key === '`';
 }
 
 /** The side panes a conversation shows, in the order they stack in their column. */

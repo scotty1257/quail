@@ -151,7 +151,7 @@ describe("the terminal pane's logic", () => {
     stop();
   });
 
-  it('takes ⌘C with a selection, ⌘K and ⌘⇧A for itself, and leaves the rest to the shell', () => {
+  it('takes ⌘C with a selection, ⌘K and ⌘⇧A for itself, leaves the menu its shortcuts and the shell the rest', () => {
     const key = (k: string, mods: Partial<KeyboardEvent> = {}) =>
       ({
         type: 'keydown',
@@ -163,13 +163,21 @@ describe("the terminal pane's logic", () => {
         ...mods,
       }) as KeyboardEvent;
     expect(terminalKeyAction(key('c'), true)).toBe('copy');
-    expect(terminalKeyAction(key('c'), false)).toBeUndefined();
+    // Without a selection ⌘C is the Edit menu's, which has nothing to copy.
+    expect(terminalKeyAction(key('c'), false)).toBe('app');
     expect(terminalKeyAction(key('k'), false)).toBe('clear');
     expect(terminalKeyAction(key('A', { shiftKey: true }), false)).toBe('attach');
-    expect(terminalKeyAction(key('v'), false)).toBeUndefined();
+    for (const k of ['v', 'n', 'f', ',', '.', 'Enter']) expect(terminalKeyAction(key(k), false)).toBe('app');
+    expect(terminalKeyAction(key('f', { ctrlKey: true }), false)).toBe('app');
+    const ctrl = { metaKey: false, ctrlKey: true };
+    // View ▸ Terminal and View ▸ Changes (electron/menu.ts).
+    expect(terminalKeyAction(key('`', ctrl), false)).toBe('app');
+    expect(terminalKeyAction(key('G', { ...ctrl, shiftKey: true }), false)).toBe('app');
+    expect(terminalKeyAction(key('g', ctrl), false)).toBeUndefined();
+    expect(terminalKeyAction(key('`', { metaKey: false }), false)).toBeUndefined();
     expect(terminalKeyAction(key('c', { metaKey: false, ctrlKey: true }), true)).toBeUndefined();
     expect(terminalKeyAction(key('k', { type: 'keyup' }), false)).toBeUndefined();
-    expect(terminalKeyAction(key('k', { shiftKey: true }), false)).toBeUndefined();
+    expect(terminalKeyAction(key('k', { shiftKey: true }), false)).toBe('app');
   });
 
   it('stacks the 3D viewer above the terminal when both are open', () => {

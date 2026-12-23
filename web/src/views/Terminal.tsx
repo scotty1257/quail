@@ -128,7 +128,8 @@ function startTerminal(
       if (action === 'copy') void navigator.clipboard?.writeText(emu.getSelection());
       else if (action === 'clear') emu.clear();
       else if (action === 'attach') live.onAttach();
-      return action !== undefined;
+      if (action === undefined) return 'shell';
+      return action === 'app' ? 'app' : 'pane';
     });
     // The emulator refits every frame the box changes size (dragging the side column's handle, or moving to another
     // page's column); the shell hears of it at most every RESIZE_WAIT_MS, and always of the last size.

@@ -160,4 +160,23 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     `);
     expect(got.lines).toEqual([got.words, 'y'.repeat(got.cols), 'next']);
   }, 60_000);
+
+  it("sends the shell its own keys only, and leaves the app's to the menu", async () => {
+    const got = await inTerminal(`
+      const sent = [];
+      emu.onData((d) => sent.push(d));
+      emu.onKey((e) => ({ p: 'pane', a: 'app' })[e.key] ?? 'shell');
+      const press = (key, code) => {
+        sent.length = 0;
+        const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true });
+        document.getElementById('t').dispatchEvent(e);
+        return { sent: sent.join(''), prevented: e.defaultPrevented };
+      };
+      return { pane: press('p', 'KeyP'), app: press('a', 'KeyA'), shell: press('c', 'KeyC') };
+    `);
+    expect(got.pane).toEqual({ sent: '', prevented: true });
+    // Electron offers a key to the menu only when the page left its default alone.
+    expect(got.app).toEqual({ sent: '', prevented: false });
+    expect(got.shell).toEqual({ sent: '\x03', prevented: true });
+  }, 60_000);
 });

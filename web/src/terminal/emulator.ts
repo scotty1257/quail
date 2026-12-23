@@ -34,12 +34,13 @@ export interface Emulator {
   clear(): void;
   focus(): void;
   setColors(colors: TerminalColors): void;
-  /**
-   * Gives each keydown to `fn` before the emulator: true means the pane took it, and the shell doesn't see it.
-   */
-  onKey(fn: (e: KeyboardEvent) => boolean): void;
+  /** Asks `fn` whose each keydown is, before the emulator sees it; only the shell's reach the shell. */
+  onKey(fn: (e: KeyboardEvent) => KeyOwner): void;
   dispose(): void;
 }
+
+/** Whose a key is: the pane took it, the app's menu should have it, or it is typed into the shell. */
+export type KeyOwner = 'pane' | 'app' | 'shell';
 
 export interface EmulatorOptions {
   colors: TerminalColors;
@@ -146,7 +147,17 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       // Changing options.theme after open() isn't supported yet; the renderer takes a new palette.
       term.renderer?.setTheme(colors);
     },
-    onKey: (fn) => term.attachCustomKeyEventHandler(fn),
+    onKey(fn) {
+      // ghostty-web's own hook (attachCustomKeyEventHandler) prevents the default of every key it is told to skip, and
+      // Electron gives the menu only keys whose default was left alone. So keys are sorted ahead of its listener.
+      const sort = (e: KeyboardEvent) => {
+        const owner = fn(e);
+        if (owner === 'shell') return;
+        e.stopImmediatePropagation();
+        if (owner === 'pane') e.preventDefault();
+      };
+      parent.addEventListener('keydown', sort, { capture: true });
+    },
     dispose() {
       scrollbar.dispose();
       term.dispose();
