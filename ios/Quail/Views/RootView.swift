@@ -29,7 +29,9 @@ struct RootView: View {
                     .ignoresSafeArea()
             }
         case .signedOut(let message):
-            SignedOutView(message: message, host: model.server?.display, signIn: { await model.signIn() })
+            SignedOutView(
+                message: message, host: model.server?.display, isSigningIn: model.isSigningIn,
+                signIn: { await model.signIn() })
         case .unreachable(let message):
             UnreachableView(
                 title: "Can't reach quail", message: message, host: model.server?.display,

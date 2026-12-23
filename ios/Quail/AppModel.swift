@@ -11,8 +11,9 @@ final class AppModel {
     /// The server in Settings, or nil while the address there can't be used.
     private(set) var server: ServerAddress?
 
-    /// Opens the sign-in sheet. Does nothing until sign-in is built.
-    @ObservationIgnored var signIn: () async -> Void = {}
+    /// The server a sign-in is running at, or nil when none is.
+    private var signingInTo: ServerAddress?
+    var isSigningIn: Bool { signingInTo != nil }
 
     @ObservationIgnored private let store: any SessionStoring
     /// Counts the checks, so that a slow reply can tell it is no longer the latest.
@@ -38,6 +39,61 @@ final class AppModel {
         await checkSession()
     }
 
+    /// Signs in through Safari's sheet. Nothing is saved for, or shown from, a server that Settings no longer names
+    /// when the answer comes.
+    func signIn() async {
+        guard signingInTo == nil, let server else { return }
+        // A check still waiting asked about the session this sign-in replaces.
+        latestCheck += 1
+        signingInTo = server
+        let finding = await signInFinding(at: server)
+        signingInTo = nil
+
+        let isCurrent = isConfigured(server)
+        if isCurrent { found(finding) }
+        // Checks were held back meanwhile, so without a new session the screen may be out of date.
+        if !isCurrent || finding != .signedIn { await checkSession() }
+    }
+
+    /// Runs one sign-in up to the saved session. The verifier never leaves this call but in the redeem request.
+    private func signInFinding(at server: ServerAddress) async -> Finding {
+        let attempt = SignInAttempt()
+        let callback: URL?
+        do {
+            callback = try await SignInSheet.overKeyWindow()?.callback(for: attempt.signInURL(server: server))
+        } catch is CancellationError {
+            return .sheetCancelled
+        } catch {
+            callback = nil
+        }
+        guard let callback, let code = attempt.code(fromCallback: callback) else {
+            return .signInRefused(SignInRefusal.unfinished.message)
+        }
+
+        // For another address, `signIn` drops whatever is returned: stop before the code is sent or a session saved.
+        guard isConfigured(server) else { return .sheetCancelled }
+        guard let answer = await redeem(code, verifier: attempt.verifier, at: server) else {
+            return .signInRefused("\(server.noAnswerMessage) Try again.")
+        }
+        guard isConfigured(server) else { return .sheetCancelled }
+
+        switch answer {
+        case .success(let session):
+            guard await store.save(session, for: server, now: .now) else {
+                return .signInRefused("This iPhone would not keep the sign-in. Try again.")
+            }
+            return .signedIn
+        case .failure(let refusal):
+            return .signInRefused(refusal.message)
+        }
+    }
+
+    /// Whether Settings still names `server`, read again because the owner may have been there meanwhile.
+    private func isConfigured(_ server: ServerAddress) -> Bool {
+        useConfiguredServer()
+        return self.server == server
+    }
+
     func found(_ finding: Finding) {
         if endsPage(finding) { latestCheck += 1 }
         screen = nextScreen(screen, finding)
@@ -54,15 +110,17 @@ final class AppModel {
     }
 
     /// Reads the address from Settings. A different one starts over from `.checking`, which takes the old server's page
-    /// off the screen.
+    /// off the screen, and drops a check still waiting on the old server.
     private func useConfiguredServer() {
         let typed = UserDefaults.standard.string(forKey: "server_address") ?? ServerAddress.fallback
         do {
             let configured = try ServerAddress(typed)
             guard configured != server else { return }
+            latestCheck += 1
             server = configured
             screen = .checking
         } catch {
+            latestCheck += 1
             server = nil
             screen = .badAddress((error as? AddressError)?.message ?? error.localizedDescription)
         }
@@ -73,7 +131,9 @@ final class AppModel {
     private func checkSession() async {
         latestCheck += 1
         let check = latestCheck
-        guard let server else { return }
+        // A sign-in at this server is about to replace the stored session, so nothing else may write it or judge it.
+        // Closing the sheet brings the app to the front, which would otherwise start a check at that very moment.
+        guard let server, server != signingInTo else { return }
 
         let session = await store.session(for: server)
         guard check == latestCheck else { return }
@@ -110,22 +170,37 @@ extension ServerAddress {
 
 /// The server's word on `session`, or nil when it could not be reached.
 private func askServer(about session: String, at server: ServerAddress) async -> MeAnswer? {
-    let request = meRequest(server: server, session: session)
-    guard let (body, response) = try? await probe.data(for: request, delegate: RedirectRefuser()),
+    guard let (status, body) = await send(meRequest(server: server, session: session)) else { return nil }
+    return readMe(status: status, body: body)
+}
+
+/// Trades the sheet's code for a session, or nil when the server could not be reached.
+private func redeem(
+    _ code: String, verifier: String, at server: ServerAddress
+) async -> Result<AppSession, SignInRefusal>? {
+    guard let (status, body) = await send(redeemRequest(server: server, code: code, verifier: verifier)) else {
+        return nil
+    }
+    return readRedeem(status: status, body: body)
+}
+
+/// The reply to `request`, whatever its status, or nil when none came.
+private func send(_ request: URLRequest) async -> (status: Int, body: Data)? {
+    guard let (body, response) = try? await requests.data(for: request, delegate: RedirectRefuser()),
         let reply = response as? HTTPURLResponse
     else { return nil }
-    return readMe(status: reply.statusCode, body: body)
+    return (reply.statusCode, body)
 }
 
 /// Keeps nothing between requests: no cache to answer for the server, no cookies beside the one the request carries.
-private let probe: URLSession = {
+private let requests: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
     return URLSession(configuration: configuration)
 }()
 
-/// Hands back a redirect as the reply instead of following it, so the session cookie goes to the server's own origin
-/// and nowhere else, and a page elsewhere can't answer for it.
+/// Hands back a redirect as the reply instead of following it, so the session cookie, the code and the verifier go to
+/// the server's own origin and nowhere else, and a page elsewhere can't answer for it.
 private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

@@ -10,12 +10,13 @@ public struct AppSession: Equatable, Sendable {
 /// Why sign-in did not happen, as a sentence the signed-out screen can show.
 public struct SignInRefusal: Error, Equatable {
     public let message: String
+
+    /// Nothing usable came back, and there is no better sentence for why.
+    public static let unfinished = SignInRefusal(message: "Sign-in did not finish. Try again.")
 }
 
 /// Long enough for a machine that Fly has to wake, short enough that the owner is not left watching a spinner.
 private let requestTimeout: TimeInterval = 15
-
-private let unfinished = SignInRefusal(message: "Sign-in did not finish. Try again.")
 
 /// Trades the sheet's code for a session. It carries no cookie and no Origin: the code and verifier are the proof.
 public func redeemRequest(server: ServerAddress, code: String, verifier: String) -> URLRequest {
@@ -30,12 +31,12 @@ public func redeemRequest(server: ServerAddress, code: String, verifier: String)
 public func readRedeem(status: Int, body: Data) -> Result<AppSession, SignInRefusal> {
     if status == 200 {
         guard let reply = decode(RedeemReply.self, from: body), isSecretShaped(reply.session), reply.maxAge > 0 else {
-            return .failure(unfinished)
+            return .failure(.unfinished)
         }
         return .success(AppSession(session: reply.session, maxAge: reply.maxAge))
     }
     guard let sentence = decode(ErrorReply.self, from: body)?.error, !sentence.isEmpty else {
-        return .failure(unfinished)
+        return .failure(.unfinished)
     }
     return .failure(SignInRefusal(message: sentence))
 }
