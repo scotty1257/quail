@@ -710,7 +710,7 @@ describe('thoughts, plans and system lines', () => {
   });
 });
 
-describe('the maps a turn found', () => {
+describe('the map a turn found', () => {
   const CAFES: MapDisplay = {
     kind: 'map',
     points: [
@@ -727,37 +727,45 @@ describe('the maps a turn found', () => {
   it('goes under its tool row where every step is a row (code and work)', () => {
     const list = rows([user, places('p1'), reply]);
     expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
-    expect(ofKind(list, 'tools')[0].pieces[0].maps).toEqual([{ id: 'p1', map: CAFES }]);
+    expect(ofKind(list, 'tools')[0].pieces[0].map).toEqual({ id: 'p1', map: CAFES });
   });
 
   it('is a row of its own in chat, after the activity line and above the answer, never in the fold', () => {
     const list = chat([user, places('p1'), reply]);
     expect(kinds(list)).toEqual(['user', 'activity', 'map', 'assistant']);
     expect(ofKind(list, 'map')[0]).toMatchObject({ id: 'map-p1', map: CAFES });
-    expect(ofKind(activity(list).steps, 'tools')[0].pieces[0].maps).toEqual([]);
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces[0].map).toBeUndefined();
   });
 
-  it('shows the maps while the turn still runs, each a row of its own in the order found', () => {
+  it('shows one map while the turn still runs, the newest found', () => {
     const route = places('r1', { name: 'route', map: { kind: 'map', points: CAFES.points, route: [] } });
     const list = chat([user, places('p1'), route, places('n', { name: 'now', map: undefined, state: 'running' })], {
       live: true,
     });
-    expect(kinds(list)).toEqual(['user', 'activity', 'map', 'map']);
-    expect(ofKind(list, 'map').map((r) => r.id)).toEqual(['map-p1', 'map-r1']);
+    expect(kinds(list)).toEqual(['user', 'activity', 'map']);
+    expect(ofKind(list, 'map').map((r) => r.id)).toEqual(['map-r1']);
   });
 
   it('draws where the owner is once, on the map that has more, folded or not', () => {
     const steps = [places('h', { name: 'location', map: HERE }), places('p1')];
     expect(ofKind(chat([user, ...steps, reply]), 'map').map((r) => r.id)).toEqual(['map-p1']);
-    expect(ofKind(rows([user, ...steps, reply]), 'tools')[0].pieces.flatMap((p) => p.maps.map((m) => m.id))).toEqual([
-      'p1',
-    ]);
+    expect(ofKind(rows([user, ...steps, reply]), 'tools')[0].pieces.flatMap((p) => p.map?.id ?? [])).toEqual(['p1']);
+  });
+
+  it('draws one map for a turn whose steps are parted, and one for each turn', () => {
+    const paris: MapDisplay = { kind: 'map', points: [{ lat: 48.8584, lon: 2.2945, label: 'Tour Eiffel' }] };
+    const parted = [user, places('p1'), words('m', 'Now the tower.'), notice, places('p2', { map: paris }), reply];
+    const next = [{ ...user, id: 'u2', turnId: 't2' }, places('p3', { turnId: 't2' })] as Block[];
+    const blocks = [...parted, ...next];
+    expect(ofKind(chat(blocks), 'map').map((r) => r.id)).toEqual(['map-p2', 'map-p3']);
+    const drawn = ofKind(rows(blocks), 'tools').flatMap((r) => r.pieces.flatMap((p) => p.map?.id ?? []));
+    expect(drawn).toEqual(['p2', 'p3']);
   });
 
   it('draws none for a failed call or one still running', () => {
     const blocks = [user, places('p1', { state: 'error' }), places('p2', { state: 'running' }), reply];
     expect(ofKind(chat(blocks), 'map')).toEqual([]);
-    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.maps)).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.map ?? [])).toEqual([]);
   });
 });
 

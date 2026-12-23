@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { type MapDisplay, placeLink } from '../src/interaction/map';
-import { type Step, turnMaps } from '../web/src/activity';
+import { type Step, turnMap } from '../web/src/activity';
 import { estimateWidth, fittedView, furniture, mapTitle, tilesFor } from '../web/src/map';
 import {
   LEGEND_FIRST,
@@ -293,14 +293,9 @@ describe('what a search knows about each place', () => {
     expect(row('p0', there)).toContain('<summary>Mon 07:00 – 18:00</summary>');
   });
 
-  it('is not lost to a route or another map with the same places', () => {
-    const found = tool('places', {
-      map: { kind: 'map', points: [{ ...ROUTE.points[1], details: { hours: '24/7' } }] },
-    });
-    const route = tool('route', { map: ROUTE });
-    expect(turnMaps([found, route] as Step[]).map((m) => m.id)).toEqual([found.id, route.id]);
+  it('is not lost to a later map with the same places and less about them', () => {
     const known = tool('places', { map: KNOWN });
-    expect(turnMaps([known, tool('location', { map: CAFES })] as Step[]).map((m) => m.id)).toEqual([known.id]);
+    expect(turnMap([known, tool('location', { map: CAFES })] as Step[])?.id).toBe(known.id);
   });
 });
 
@@ -542,52 +537,39 @@ const answer: Block = {
 const transcript = (blocks: Block[], fold: boolean) =>
   renderToStaticMarkup(createElement(Transcript, { blocks, mode: fold ? 'chat' : 'code', onAnswer: async () => true }));
 
-describe('which maps a folded turn shows', () => {
+describe('which map a turn shows', () => {
   const HERE: MapDisplay = { kind: 'map', points: [], origin: YOU };
+  const PARIS: MapDisplay = { kind: 'map', points: [{ lat: 48.8584, lon: 2.2945, label: 'Tour Eiffel' }] };
+  const here = tool('location', { map: HERE });
+  const places = tool('places', { map: CAFES });
+  const route = tool('route', { map: ROUTE });
+  const shown = (...steps: unknown[]) => turnMap(steps as Step[])?.id;
 
-  it('shows none for a turn that found no place', () => {
-    expect(turnMaps([tool('web_search'), tool('places', { summary: 'none found' })])).toEqual([]);
+  it('is none for a turn that found no place', () => {
+    expect(shown(tool('web_search'), tool('places', { summary: 'none found' }))).toBeUndefined();
   });
 
-  it('shows each place result as its own map, in order', () => {
-    const places = tool('places', { map: CAFES });
-    const route = tool('route', { map: ROUTE });
-    expect(turnMaps([places, tool('now'), route] as Step[])).toEqual([
-      { id: places.id, map: CAFES },
-      { id: route.id, map: ROUTE },
-    ]);
-  });
-
-  it('leaves out a map whose every place is on another map of the turn: where the owner is, and what is near', () => {
-    const here = tool('location', { map: HERE });
-    const places = tool('places', { map: CAFES });
-    expect(turnMaps([here, places] as Step[])).toEqual([{ id: places.id, map: CAFES }]);
-    const route = tool('route', { map: ROUTE });
-    expect(turnMaps([here, route] as Step[]).map((m) => m.id)).toEqual([route.id]);
-    // The same search made twice is one map, the later one.
+  it('is the newest of several results, since a later search or route is what the answer is about', () => {
+    expect(shown(places, tool('now'), route)).toBe(route.id);
+    const elsewhere = tool('places', { map: PARIS });
+    expect(shown(places, elsewhere)).toBe(elsewhere.id);
     const again = tool('places', { map: CAFES });
-    expect(turnMaps([places, again] as Step[]).map((m) => m.id)).toEqual([again.id]);
+    expect(shown(places, again)).toBe(again.id);
   });
 
-  it('leaves it out whichever came first, and keeps a route and any map with a place the others lack', () => {
-    const places = tool('places', { map: CAFES });
-    expect(turnMaps([places, tool('location', { map: HERE })] as Step[]).map((m) => m.id)).toEqual([places.id]);
-    // The route's far end, looked up afterwards, is already a stop on the route's map.
-    const route = tool('route', { map: ROUTE });
-    expect(turnMaps([route, tool('location', { map: PLACE })] as Step[]).map((m) => m.id)).toEqual([route.id]);
-    // A route is never left out: its line is on no other map.
-    const stops: MapDisplay = { kind: 'map', points: ROUTE.points };
-    const listed = tool('places', { map: stops });
-    expect(turnMaps([route, listed] as Step[]).map((m) => m.id)).toEqual([route.id]);
-    expect(turnMaps([tool('route', { map: ROUTE }), route] as Step[])).toHaveLength(2);
-    const elsewhere = tool('location', {
-      map: { kind: 'map', points: [{ lat: 48.8584, lon: 2.2945, label: 'Tour Eiffel' }] },
-    });
-    expect(turnMaps([places, elsewhere, route] as Step[]).map((m) => m.id)).toEqual([
-      places.id,
-      elsewhere.id,
-      route.id,
-    ]);
+  it('is never only where the owner is when places were found, whichever came first', () => {
+    expect(shown(here)).toBe(here.id);
+    expect(shown(here, places)).toBe(places.id);
+    expect(shown(places, here)).toBe(places.id);
+    // A second fix of the owner's position is a few metres off the first.
+    const drifted = tool('location', { map: { ...HERE, origin: { ...YOU, lat: YOU.lat + 0.001 } } });
+    expect(shown(places, drifted)).toBe(places.id);
+  });
+
+  it('is the route when its stops are looked up afterwards, also with their hours', () => {
+    expect(shown(route, tool('location', { map: PLACE }))).toBe(route.id);
+    const open = { ...ROUTE.points[1], details: { hours: '24/7' } };
+    expect(shown(route, tool('places', { map: { kind: 'map', points: [open] } }))).toBe(route.id);
   });
 });
 

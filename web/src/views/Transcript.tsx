@@ -500,23 +500,23 @@ export function rowClass(row: TranscriptRow, arrived: Arrivals['arrived']): stri
   return move && arrived.has(id) ? `${base} ${move}` : base;
 }
 
-/** The maps of a piece of a tool group, drawn after it: a map is part of the answer, and a folded run is closed. */
-const pieceMaps = (maps: readonly TurnMap[], drawing: Drawing) =>
-  maps.map(({ id, map }) => <MapView key={`map-${id}`} map={map} locale={drawing.row.locale} />);
+/** The map of a piece of a tool group, drawn after it: a map is part of the answer, and a folded run is closed. */
+const pieceMap = (shown: TurnMap | undefined, drawing: Drawing) =>
+  shown && <MapView key={`map-${shown.id}`} map={shown.map} locale={drawing.row.locale} />;
 
-/** The weather cards of a piece of a tool group, drawn after its maps: a forecast is part of the answer too. */
+/** The weather cards of a piece of a tool group, drawn after its map: a forecast is part of the answer too. */
 const pieceWeathers = (weathers: readonly TurnWeather[], drawing: Drawing) =>
   weathers.map(({ id, weather }) => (
     <WeatherView key={`weather-${id}`} weather={weather} now={drawing.row.now} locale={drawing.row.locale} />
   ));
 
-/** The pictures of a piece of a tool group, drawn after it like its maps. */
+/** The pictures of a piece of a tool group, drawn after it like its map. */
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
 
 /**
- * A run of tool calls, drawn as a timeline: each call's row, or a run folded into one line, each followed by the maps
- * it found, then, under a turn's last steps, the files the turn changed.
+ * A run of tool calls, drawn as a timeline: each call's row, or a run folded into one line, each followed by the
+ * turn's map when it found it, then, under a turn's last steps, the files the turn changed.
  */
 function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): ReactNode {
   return (
@@ -524,7 +524,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
       {row.pieces.map((p: ToolPiece) => (
         <Fragment key={p.kind === 'run' ? p.id : p.call.id}>
           {p.kind === 'run' ? <ToolRun piece={p} drawing={drawing} /> : <ToolCall call={p.call} drawing={drawing} />}
-          {pieceMaps(p.maps, drawing)}
+          {pieceMap(p.map, drawing)}
           {pieceWeathers(p.weathers, drawing)}
           {pieceImages(p.images, drawing)}
         </Fragment>

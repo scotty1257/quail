@@ -5635,8 +5635,8 @@ button.row-title:disabled {
  * fill, as a tool's other output has, with a little of the theme's green), so the frame reads as a map and not as a
  * chart.
  *
- * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (the
- * reading column would make it taller than a laptop's window has room for under an answer).
+ * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (in
+ * the reading column it is a glance beside the answer, about as tall as the weather card, not a page of its own).
  */
 .map {
   /* A hairline, from the spacing scale as every length in the conversation is. */
@@ -5883,8 +5883,8 @@ button.row-title:disabled {
   position: relative;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  min-block-size: calc(var(--spacing-8) * 7);
-  max-block-size: calc(var(--spacing-8) * 12);
+  min-block-size: calc(var(--spacing-8) * 6);
+  max-block-size: calc(var(--spacing-8) * 7);
   border: var(--map-hairline) solid var(--color-border);
   border-radius: var(--radius-container);
 }

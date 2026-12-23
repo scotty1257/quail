@@ -182,11 +182,12 @@ export function fitView(bounds: Bounds, size: Size, padding: number | Padding): 
 
 /**
  * The room kept clear round what is fitted: a marker and the start of its name, less on a narrow drawing, and at the
- * top enough to keep a marker clear of the zoom buttons over that corner.
+ * top enough to keep a marker clear of the zoom buttons over that corner. The foot keeps only a marker's height clear:
+ * a name stands beside its marker, and the drawing is too short to give more away.
  */
 export function paddingFor(size: Size): Padding {
   const side = Math.round(Math.min(56, size.width * 0.12));
-  return { top: Math.max(side, CONTROLS.height + 16), right: side, bottom: side, left: side };
+  return { top: Math.max(side, CONTROLS.height + 16), right: side, bottom: Math.min(side, 32), left: side };
 }
 
 /** The view that shows the whole of a map on a drawing of `size`. */

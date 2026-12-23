@@ -484,26 +484,28 @@ const samePlace = (a: { lat: number; lon: number }, b: { lat: number; lon: numbe
 /** Whether showing `kept` in place of `dropped` would lose the hours and phone a search found for it. */
 const losesDetails = (dropped: MapPoint, kept: MapPoint) => dropped.details !== undefined && kept.details === undefined;
 
+/** Whether every place of `inner` is on `outer`. A route covers its stops even when `inner` knows more about them. */
+const covers = (outer: MapDisplay, inner: MapDisplay) =>
+  placesOf(inner).every((p) =>
+    placesOf(outer).some((q) => samePlace(p, q) && (outer.route !== undefined || !losesDetails(p, q))),
+  );
+
 /**
- * The maps a folded turn shows under its activity line, in the order the tools returned them. A map is never hidden
- * in the fold: the line is closed, and a map is part of the answer. Each place or route result is a map of its own,
- * stacked, because their numbers follow each tool's own list and two searches can be a continent apart. The one
- * thing left out is a map with no route whose every place is on another map of the same turn: "where am I" beside
- * "cafés near me" would be the same drawing twice, once with less on it. Of two maps with the same places the one
- * with the route is kept, else the later.
+ * The one map a turn shows, or none when it found no place. A model often searches twice, or searches and then asks
+ * for a route, and a map for each stacked drawings of nearly the same streets over the answer. The newest is the one
+ * the answer is about, unless it only repeats places an earlier map has with more beside them (a route's stop looked
+ * up afterwards, "where am I" after "cafés near me"). A map of nothing but where the owner is gives way to any other.
  */
-export function turnMaps(steps: Step[]): TurnMap[] {
+export function turnMap(steps: Step[]): TurnMap | undefined {
   const found = steps.flatMap((step) =>
     step.kind === 'tool' && step.state === 'done' && step.map ? [{ id: step.id, map: step.map }] : [],
   );
-  /** Whether every place of `inner` is on `outer`. */
-  const covers = (outer: MapDisplay, inner: MapDisplay) =>
-    placesOf(inner).every((p) => placesOf(outer).some((q) => samePlace(p, q) && !losesDetails(p, q)));
-  return found.filter(({ map }, i) => {
+  const own = found.filter(({ map }, i) => {
     if (map.route) return true;
     const more = (other: MapDisplay, j: number) => j > i || other.route !== undefined || !covers(map, other);
     return !found.some((other, j) => j !== i && covers(other.map, map) && more(other.map, j));
   });
+  return own.findLast(({ map }) => map.points.length > 0) ?? own.at(-1);
 }
 
 /** A forecast one weather call fetched, keyed by its row like a map. */
@@ -513,8 +515,8 @@ export interface TurnWeather {
 }
 
 /**
- * The weather cards a turn shows, one per finished weather call, in the order the calls returned, as `turnMaps` does
- * for maps: the card is part of the answer, and a closed fold would hide it. A failed or running call has none.
+ * The weather cards a turn shows, one per finished weather call, in the order the calls returned. Like
+ * the map (turnMap), the card is part of the answer, and a closed fold would hide it. A failed or running call has none.
  */
 export function turnWeathers(steps: Step[]): TurnWeather[] {
   return steps.flatMap((step) =>
@@ -532,8 +534,8 @@ export interface TurnImage {
 }
 
 /**
- * The pictures a folded turn shows after its activity line, in the order the tools returned them, as `turnMaps` does
- * for maps: a picture is part of the answer, and a closed fold would hide it. Only finished calls count. A path
+ * The pictures a folded turn shows after its activity line, in the order the tools returned them. Like
+ * the map (turnMap), a picture is part of the answer, and a closed fold would hide it. Only finished calls count. A path
  * already shown by an earlier call is left out, so a tool that lists the same file again does not draw it twice.
  */
 export function turnImages(steps: Step[]): TurnImage[] {

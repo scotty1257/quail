@@ -26,7 +26,7 @@ import {
   thoughtWords,
   toolRowVerb,
   turnImages,
-  turnMaps,
+  turnMap,
   turnWeathers,
   verbHidesName,
   wasStopped,
@@ -173,11 +173,11 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
 /**
  * A piece of a run of tool calls: one call, or (work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
- * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the maps of its
+ * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the map of its
  * calls, their weather cards and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
-  | { kind: 'call'; call: ToolCallRow; maps: TurnMap[]; weathers: TurnWeather[]; images: TurnImage[] }
+  | { kind: 'call'; call: ToolCallRow; map?: TurnMap; weathers: TurnWeather[]; images: TurnImage[] }
   | {
       kind: 'run';
       id: string;
@@ -185,7 +185,7 @@ export type ToolPiece =
       words: string;
       time: string;
       steps: RunStepRow[];
-      maps: TurnMap[];
+      map?: TurnMap;
       weathers: TurnWeather[];
       images: TurnImage[];
     };
@@ -240,7 +240,7 @@ export interface MapRow {
 }
 
 /**
- * A forecast a folded turn fetched, on a row of its own after its maps and so above the answer. `toolId` is the call's
+ * A forecast a folded turn fetched, on a row of its own after its map and so above the answer. `toolId` is the call's
  * block, which says whether the card arrived live.
  */
 export interface WeatherRow {
@@ -341,13 +341,15 @@ interface Context {
   /** Each answer's sources, by the answer's id; an answer with none is absent. */
   sources: ReadonlyMap<string, Source[]>;
   declined: ReadonlySet<string>;
+  /** The one map each turn shows (turnMap), by the turn's id; a turn that found no place is absent. */
+  maps: ReadonlyMap<string, TurnMap>;
   firstTurn?: string;
   input: RowsInput;
 }
 
 /**
- * The transcript's rows, in order. In chat, ask and code each turn's steps fold into an activity line, with the maps the
- * turn found as rows after it; in work every step is a row, and a long run of tool calls, with the asides
+ * The transcript's rows, in order. In chat, ask and code each turn's steps fold into an activity line, with the map the
+ * turn found as a row after it; in work every step is a row, and a long run of tool calls, with the asides
  * said between them, folds into one line. A finished turn's stats go in its answer's row, or on a line of their own
  * when it has none. In code and work, which have a Changes pane, a turn's activity line (code) or last group of steps (work) carries the files the
  * turn changed (withChanges).
@@ -365,6 +367,7 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     statsAnswers: statsAnswers(blocks, asides),
     sources: answerSources(blocks),
     declined: declinedTurns(blocks),
+    maps: turnMapsOf(blocks),
     // The first message's turn: a notice can come before it, on a turn of its own.
     firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
     input,
@@ -405,6 +408,16 @@ function withChanges(rows: TranscriptRow[], blocks: readonly Block[]): Transcrip
     if (files.length === 0) return row;
     return { ...row, changes: { files, scope: row.turnId === newest ? 'turn' : 'session' } };
   });
+}
+
+/** The map each turn shows. It is picked from the whole turn, which an approval or a notice can part into groups. */
+function turnMapsOf(blocks: readonly Block[]): Map<string, TurnMap> {
+  const out = new Map<string, TurnMap>();
+  for (const [turnId, calls] of callsByTurn(blocks)) {
+    const map = turnMap(calls);
+    if (map) out.set(turnId, map);
+  }
+  return out;
 }
 
 /** Each turn's tool calls, in order, from one pass over the blocks: this runs on every render of a long transcript. */
@@ -581,9 +594,9 @@ function lineAnchors(groups: readonly Group[]): Set<number> {
 
 /**
  * The rows for a run of blocks and activity lines. `top` is the transcript's own rows, not the steps inside an
- * activity line: only there does a long run of tool calls fold into one line with its asides, do maps get drawn (the
- * steps inside an opened line would draw them a second time) and does a finished turn with no answer get its stats
- * line.
+ * activity line: only there does a long run of tool calls fold into one line with its asides, does a turn's map get
+ * drawn (the steps inside an opened line would draw it a second time) and does a finished turn with no answer get its
+ * stats line.
  */
 function rowsOf(rows: (Block | Activity)[], ctx: Context, top: boolean): TranscriptRow[] {
   const groups = groupRows(rows, top ? ctx.asides : new Set());
@@ -615,10 +628,10 @@ function heldRun(groups: readonly Group[], ctx: Context): number {
   return turnOf(groups[i]) === turnNow && !asideAfter ? i : -1;
 }
 
-/** The rows one group becomes: a run's rows, an activity line with its maps, weather and pictures, or a block. */
+/** The rows one group becomes: a run's rows, an activity line with its map, weather and pictures, or a block. */
 function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   if (Array.isArray(g)) return runRows(g, ctx, top, held);
-  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g), ...weatherRows(g), ...imageRows(g)];
+  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g, ctx), ...weatherRows(g), ...imageRows(g)];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
@@ -626,15 +639,15 @@ function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): Tran
 
 /**
  * The rows of a run of tool calls and the asides between them. At the top, a long run folds into one line
- * (foldRun), and each piece carries the maps of its calls; turnMaps chooses, so a map whose places are all on another
- * map beside it is drawn once. The calls and the line are drawn as groups of tools, and an aside left on its own row
- * (in a run too short to fold, or held out while the turn runs) is the row it would be with no run around it, so a
- * run that does not fold draws exactly as its blocks would one by one.
+ * (foldRun), and the piece with the call that found the turn's one map (ctx.maps) carries it. The calls and the line
+ * are drawn as groups of tools, and an aside left on its own row (in a run too short to fold, or held out while the
+ * turn runs) is the row it would be with no run around it, so a run that does not fold draws exactly as its blocks
+ * would one by one.
  */
 function runRows(run: Run, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   const calls = run.filter((b) => b.kind === 'tool');
-  const shown = new Map(top ? turnMaps(calls).map((m) => [m.id, m]) : []);
-  const mapsOf = (of: readonly RunStep[]) => of.flatMap((b) => shown.get(b.id) ?? []);
+  const shown = top ? ctx.maps.get(turnOf(run)) : undefined;
+  const mapOf = (of: readonly RunStep[]) => (of.some((b) => b.id === shown?.id) ? shown : undefined);
   const forecasts = new Map(top ? turnWeathers(calls).map((w) => [w.id, w]) : []);
   const weathersOf = (of: readonly RunStep[]) => of.flatMap((b) => forecasts.get(b.id) ?? []);
   const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
@@ -649,14 +662,14 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const callPiece = (call: ToolBlock): ToolPiece => ({
     kind: 'call',
     call: toolCallRow(call, ctx),
-    maps: mapsOf([call]),
+    map: mapOf([call]),
     weathers: weathersOf([call]),
     images: imagesOf([call]),
   });
   for (const p of all) {
     if (p.kind === 'fold')
       pieces.push(
-        foldPiece(p.steps, ctx, { maps: mapsOf(p.steps), weathers: weathersOf(p.steps), images: imagesOf(p.steps) }),
+        foldPiece(p.steps, ctx, { map: mapOf(p.steps), weathers: weathersOf(p.steps), images: imagesOf(p.steps) }),
       );
     else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
     else {
@@ -684,7 +697,7 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
 function foldPiece(
   steps: RunStep[],
   ctx: Context,
-  shown: { maps: TurnMap[]; weathers: TurnWeather[]; images: TurnImage[] },
+  shown: { map?: TurnMap; weathers: TurnWeather[]; images: TurnImage[] },
 ): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
@@ -763,19 +776,16 @@ function activityRow(activity: Activity, ctx: Context): ActivityRow {
 }
 
 /**
- * The maps a folded turn found, each a row after its activity line and so directly above the answer: the line is
- * closed, and a map hidden in it would never be seen.
+ * The turn's map, a row after the activity line whose steps found it and so above the answer: the line is closed, and
+ * a map hidden in it would never be seen.
  */
-function mapRows(activity: Activity): MapRow[] {
-  return turnMaps(activity.steps).map(({ id, map }) => ({
-    kind: 'map',
-    id: `map-${id}`,
-    turnId: activity.turnId,
-    map,
-  }));
+function mapRows(activity: Activity, ctx: Context): MapRow[] {
+  const shown = ctx.maps.get(activity.turnId);
+  if (!shown || !activity.steps.some((step) => step.id === shown.id)) return [];
+  return [{ kind: 'map', id: `map-${shown.id}`, turnId: activity.turnId, map: shown.map }];
 }
 
-/** The forecasts a folded turn fetched, a card each, after its maps and so above the answer, as maps are. */
+/** The forecasts a folded turn fetched, a card each, after its map and so above the answer, as the map is. */
 function weatherRows(activity: Activity): WeatherRow[] {
   return turnWeathers(activity.steps).map(({ id, weather }) => ({
     kind: 'weather',
@@ -786,7 +796,7 @@ function weatherRows(activity: Activity): WeatherRow[] {
   }));
 }
 
-/** The pictures a folded turn showed, one row per call that showed any, after the maps and so above the answer. */
+/** The pictures a folded turn showed, one row per call that showed any, after the map and so above the answer. */
 function imageRows(activity: Activity): ImagesRow[] {
   return turnImages(activity.steps).map(({ id, images }) => ({
     kind: 'images',
