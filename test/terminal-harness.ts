@@ -9,7 +9,7 @@ import { type BuildOptions, build } from 'esbuild';
 
 /** A page to run a script in: the code it bundles as `T`, its body and styles, and the script. */
 interface PageRun {
-  entry: Pick<BuildOptions, 'entryPoints' | 'stdin'>;
+  entry: Pick<BuildOptions, 'entryPoints' | 'stdin' | 'external'>;
   body: string;
   css?: string;
   /** Runs in the page with `T` and `wait()`; returns a JSON value. A throw fails the test with its message. */

@@ -1471,9 +1471,11 @@ button.context-meter[aria-expanded="true"] {
   border: 1px solid var(--color-text-secondary);
 }
 
+/* Down only: a row's chevron reaches past the edge as it turns, which would flash a scrollbar along the foot. */
 .context-rows {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 

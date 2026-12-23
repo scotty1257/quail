@@ -210,6 +210,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
+- quail web and the desktop app: opening a row in the context menu no longer flashes a horizontal scrollbar under the rows.
 - **quail web and the desktop app: a turn no longer changes size between thinking and a tool call.** The busy line's egg is half the size, and its words are set as a tool call's are, so the turn's box keeps one height; the hatch at the end of a long turn matches.
 - **quail web and the desktop app: an opened line of steps is left aligned.** The steps, and the output, map or pictures each one shows, start on the same edge as the line above them and the answer below, instead of stepping in twice.
 - In quail web and the Quail app, a long answer no longer freezes the page while it is written. The work done for each word grew with the conversation, so the page fell seconds behind the model.
