@@ -77,7 +77,9 @@ describe('the app sign-in page', () => {
   it('asks whether to sign the app in', () => {
     const out = view();
     expect(out).toContain('Sign in the Quail app');
-    expect(out).toContain('Sign the Quail app on this iPhone in? It will be able to do everything you can here.');
+    expect(out).toContain(
+      'Sign the Quail app on this iPhone in? It will be able to do everything you can here. Only continue if you just pressed Sign in with Safari in the Quail app.',
+    );
     expect(out).toContain('Sign in the app');
     expect(out).toContain('To sign it out later, use Signed-in devices in Settings.');
     expect(out).not.toMatch(/<button[^>]* (?:aria-)?disabled/);

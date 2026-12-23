@@ -27,7 +27,10 @@ export function AppSignInView({
           <Text>Done. Go back to the Quail app if it didn't open by itself.</Text>
         ) : (
           <>
-            <Text>Sign the Quail app on this iPhone in? It will be able to do everything you can here.</Text>
+            <Text>
+              Sign the Quail app on this iPhone in? It will be able to do everything you can here. Only continue if you
+              just pressed Sign in with Safari in the Quail app.
+            </Text>
             <Button variant="primary" label="Sign in the app" isDisabled={waiting} onClick={onConfirm} />
           </>
         )}
