@@ -311,7 +311,11 @@ export class SessionHub {
           kind: 'reply',
           requestId: frame.requestId,
           ok: true,
-          result: { sessions: this.live(), roots: this.roots } satisfies MethodResult<'session.live'>,
+          result: {
+            sessions: this.live(),
+            roots: this.roots,
+            ...(this.config.userName.trim() ? { userName: this.config.userName.trim() } : {}),
+          } satisfies MethodResult<'session.live'>,
         });
       case 'command.list': {
         // A conversation's project commands only for a client that follows it; any other id is refused, never home's.

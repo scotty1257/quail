@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecentFolder } from '../web/src/desktop';
+import { readGreetingName, writeGreetingName } from '../web/src/greeting';
 import { HOME_START_KEY, readHomeStart, rememberHomeStart } from '../web/src/homestart';
 import type { Request } from '../web/src/views/page';
 import { type FakeNode, installFakeWindow } from './fake-dom';
@@ -52,6 +53,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   saved.clear();
+  live = {};
   seen.pickers = {};
   vi.stubGlobal('localStorage', storage);
 });
@@ -67,8 +69,11 @@ afterAll(() => {
 
 const picker = (label: string) => seen.pickers[label] as Picker | undefined;
 
+/** What session.live adds for one test: the owner's name. */
+let live: { userName?: string } = {};
+
 const request = ((method: string) => {
-  if (method === 'session.live') return Promise.resolve({ roots: ['/work'], sessions: [] });
+  if (method === 'session.live') return Promise.resolve({ roots: ['/work'], sessions: [], ...live });
   if (method === 'projects.list') return Promise.resolve({ projects: [{ name: 'site', path: '/srv/site' }] });
   return new Promise(() => {});
 }) as Request;
@@ -136,6 +141,26 @@ describe('home opens where the last conversation was started', () => {
     expect(picker('Project')?.value).toBe('');
     await home({ startMode: 'chat' });
     expect(picker('Mode')?.value).toBe('chat');
+  });
+});
+
+describe('the large greeting', () => {
+  const text = () => mounted.at(-1)?.node.textContent ?? '';
+
+  it('is a greeting and the name from config.toml, which this browser remembers for the next visit', async () => {
+    live = { userName: 'Scotty' };
+    await home();
+    expect(text()).toMatch(
+      /(Hello|Hi|Hello again|Welcome back|Good to see you|[Mm]orning|[Aa]fternoon|[Ee]vening), Scotty/,
+    );
+    expect(readGreetingName(storage)).toBe('Scotty');
+  });
+
+  it('drops a remembered name once the engine says none is set', async () => {
+    writeGreetingName('Scotty', storage);
+    await home();
+    expect(text()).not.toContain('Scotty');
+    expect(readGreetingName(storage)).toBeUndefined();
   });
 });
 

@@ -307,7 +307,8 @@ export type MethodResults = {
   /** `turn` when the command became a turn (a custom command, a skill, an MCP prompt). */
   'command.invoke': { ran: true; turn?: true };
   'session.attach': AttachResult;
-  'session.live': { sessions: LiveSession[]; roots: string[] };
+  /** `userName` (1.22) is what the owner's config says to call them; left out when it is not set. */
+  'session.live': { sessions: LiveSession[]; roots: string[]; userName?: string };
   'prompt.answer': { accepted: true };
   'sessions.list': { sessions: SessionRow[] };
   'sessions.inspect': SessionGlance;

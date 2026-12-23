@@ -388,12 +388,13 @@ describe('the home page', () => {
     const asked: string[] = [];
     const request = async (method: string) => {
       asked.push(method);
-      if (method === 'session.live') return { roots: ['/srv/p'], sessions: [{ sessionId: 'old' }] };
+      if (method === 'session.live') return { roots: ['/srv/p'], sessions: [{ sessionId: 'old' }], userName: 'Scotty' };
       return { projects: [{ name: 'site', path: '/srv/p/site' }] };
     };
     expect(await loadHome(request as never)).toEqual({
       roots: ['/srv/p'],
       projects: [{ name: 'site', path: '/srv/p/site' }],
+      userName: 'Scotty',
     });
     expect(asked.sort()).toEqual(['projects.list', 'session.live']);
   });

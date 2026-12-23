@@ -11,54 +11,40 @@ export function dayPart(hour: number): DayPart {
   return 'late';
 }
 
-/** A line home can open with. `when` keeps it to one part of the day, and `before` to the hours before that one. */
+/** A greeting home can open with. `when` keeps it to one part of the day. */
 export interface Greeting {
   text: string;
   when?: DayPart;
-  before?: number;
 }
 
 /**
- * The lines home greets the owner with, in quail's voice: plain, warm, sentence case, no exclamation marks, and a
- * few that remember it is a bird. Each is short enough for one line of the display serif on a wide window, each is a
- * different thought, and no closing question ends more than two of them. The apostrophes are typographic: the serif
- * has them. The order is kept (a line's index is what this browser remembers), so add new lines at the end.
+ * The greetings home opens with: a greeting and nothing after it, since the owner's name follows (greetingLine). Late
+ * at night has none of its own, so the ones for any hour serve. The order is kept (a greeting's index is what this
+ * browser remembers), so add new ones at the end.
  */
 export const GREETINGS: readonly Greeting[] = [
-  { text: 'What are we working on?' },
-  { text: 'Where shall we start?' },
-  { text: 'What’s on your mind?' },
-  { text: 'Ready when you are.' },
-  { text: 'What needs doing?' },
-  { text: 'Pick a thread and we’ll pull it.' },
-  { text: 'Hello again. What’s first?' },
-  { text: 'One thing at a time. Where to begin?' },
-  { text: 'What are you curious about?' },
-  { text: 'A clean page. What’s next?' },
-  { text: 'Bring me the hard part.' },
-  { text: 'Start anywhere. We’ll tidy up after.' },
-  { text: 'Good morning. What are we working on?', when: 'morning' },
-  { text: 'Morning. What’s first today?', when: 'morning' },
-  { text: 'Up with the birds. Where shall we start?', when: 'morning', before: 9 },
-  { text: 'New day. What’s the plan?', when: 'morning' },
-  { text: 'Good afternoon. What’s next?', when: 'afternoon' },
-  { text: 'Afternoon. What needs finishing?', when: 'afternoon' },
-  { text: 'Afternoon already. What’s left?', when: 'afternoon' },
-  { text: 'The afternoon is yours. What shall we do?', when: 'afternoon' },
-  { text: 'Good evening. What’s on the list?', when: 'evening' },
-  { text: 'Evening. What are we picking up?', when: 'evening' },
-  { text: 'The day is winding down. What’s left?', when: 'evening' },
-  { text: 'Home to roost. What needs wrapping up?', when: 'evening' },
-  { text: 'Working late? Let’s get into it.', when: 'late' },
-  { text: 'Still up. What can’t wait?', when: 'late' },
-  { text: 'A quiet hour. What shall we think through?', when: 'late' },
-  { text: 'Owl hours. What do you need?', when: 'late' },
+  { text: 'Hello' },
+  { text: 'Hi' },
+  { text: 'Hello again' },
+  { text: 'Welcome back' },
+  { text: 'Good to see you' },
+  { text: 'Good morning', when: 'morning' },
+  { text: 'Morning', when: 'morning' },
+  { text: 'Good afternoon', when: 'afternoon' },
+  { text: 'Afternoon', when: 'afternoon' },
+  { text: 'Good evening', when: 'evening' },
+  { text: 'Evening', when: 'evening' },
 ];
 
-/** Whether a line can be said at an hour (0 to 23): any line for any hour, a keyed one only in its part of the day. */
+/** Whether a greeting can be said at an hour (0 to 23): any for any hour, a keyed one only in its part of the day. */
 export function fitsHour(line: Greeting, hour: number): boolean {
-  if (line.when && line.when !== dayPart(hour)) return false;
-  return line.before === undefined || hour < line.before;
+  return !line.when || line.when === dayPart(hour);
+}
+
+/** The large text on home: the greeting and the owner's name ("Good morning, Scotty"), or the greeting alone. */
+export function greetingLine(text: string, name?: string): string {
+  const called = name?.trim();
+  return called ? `${text}, ${called}` : text;
 }
 
 /**
@@ -75,7 +61,7 @@ export function greeting(now: Date, last?: number): { index: number; text: strin
 
 /**
  * The line home should show when it is looked at again at `now`, having shown `shown`. Home can stay open for days:
- * a line keyed to a part of the day ("Owl hours", left open overnight) is picked again once it no longer fits the
+ * a line keyed to a part of the day ("Good evening", left open overnight) is picked again once it no longer fits the
  * hour. A line for any hour stays, and so does a keyed one that still fits, so nothing changes under the reader
  * without a reason; then `shown` itself is returned, and nothing redraws.
  */
@@ -106,5 +92,26 @@ export function writeLastGreeting(index: number, storage?: Pick<Storage, 'setIte
     storage?.setItem(GREETING_KEY, String(index));
   } catch {
     // Not remembered; the greeting is still shown.
+  }
+}
+
+/** The localStorage key for the owner's name, so home can greet by it before the engine has answered. */
+export const GREETING_NAME_KEY = 'quail.greeting.name';
+
+/** The name home greeted last in this browser, or none when there is none or the storage is blocked. */
+export function readGreetingName(storage?: Pick<Storage, 'getItem'>): string | undefined {
+  try {
+    return storage?.getItem(GREETING_NAME_KEY) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Remembers the name the engine gave; none clears it. A storage that refuses only means the name appears later. */
+export function writeGreetingName(name: string | undefined, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    storage?.setItem(GREETING_NAME_KEY, name ?? '');
+  } catch {
+    // Not remembered; the name shows once the engine answers.
   }
 }

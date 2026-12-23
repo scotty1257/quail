@@ -108,13 +108,13 @@ describe('useGreeting', () => {
   });
 
   it('greets the new part of the day when home is come back to, and remembers that line too', async () => {
-    const night = momentWith(23, true);
-    const home = mount(night);
+    const evening = momentWith(21, true);
+    const home = mount(evening);
     await wait();
     const late = home.latest();
-    expect(GREETINGS.find((g) => g.text === late)?.when).toBe('late');
-    // Back at the window a minute later: still night, same line, nothing written again.
-    home.state.now = new Date(night.getTime() + 60_000);
+    expect(GREETINGS.find((g) => g.text === late)?.when).toBe('evening');
+    // Back at the window a minute later: still evening, same line, nothing written again.
+    home.state.now = new Date(evening.getTime() + 60_000);
     home.state.wake?.();
     await wait();
     expect(home.latest()).toBe(late);

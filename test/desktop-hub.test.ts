@@ -332,6 +332,12 @@ describe('the session hub', () => {
     expect(live).toEqual([expect.objectContaining({ sessionId, mode: 'chat', cwd, busy: false, clients: 1 })]);
   });
 
+  it("gives the owner's name with session.live, and leaves it out when none is set", async () => {
+    expect(await client().result('session.live', {})).not.toHaveProperty('userName');
+    hub = new SessionHub({ config: { ...testConfig(), userName: ' Scotty ' }, roots: [root] });
+    expect((await client().result('session.live', {})).userName).toBe('Scotty');
+  });
+
   describe('says which conversations run or wait, to every client (protocol 1.19)', () => {
     type LiveFrame = Extract<Frame, { kind: 'live' }>;
     const marks = (frames: Frame[]) =>

@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
+import { greetingLine, readGreetingName, writeGreetingName } from '../greeting';
 import { readHomeStart, rememberedFolder } from '../homestart';
 import { Terminal as TerminalIcon } from '../icons';
 import {
@@ -73,6 +74,8 @@ export function leftover(text: string, images: string[]): Handover | undefined {
 interface HomeData {
   roots: string[];
   projects: { name: string; path: string }[];
+  /** What to call the owner, for the greeting; none when config.toml has no userName. */
+  userName?: string;
 }
 
 /**
@@ -81,7 +84,7 @@ interface HomeData {
  */
 export async function loadHome(request: Request): Promise<HomeData> {
   const [live, projects] = await Promise.all([request('session.live', {}), request('projects.list', {})]);
-  return { roots: live.roots, projects: projects.projects };
+  return { roots: live.roots, projects: projects.projects, userName: live.userName };
 }
 
 /**
@@ -151,8 +154,8 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge. The top right corner is empty: the egg that
- * stands there in a conversation, beside the context meter and Share, would be alone here. The greeting is another
- * line each visit and holds while the page is open (useGreeting); the bird chirps when it is pointed at (HomeBird).
+ * stands there in a conversation, beside the context meter and Share, would be alone here. The greeting, with the
+ * owner's name, is another each visit and holds while the page is open (useGreeting); the bird chirps when it is pointed at (HomeBird).
  * The first line sent opens a conversation (on the model picked last, and in the mode picked in the composer's footer, and for
  * Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and the
  * prompts follow the Mode picker; today's briefing opens a chat of its own.
@@ -190,6 +193,12 @@ export function HomePage({
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
   const data = loaded.data;
+  // The name greeted last holds until the engine answers, so the greeting doesn't change as home loads.
+  const [lastName] = useState(() => readGreetingName(browserStorage()));
+  const name = data ? data.userName : lastName;
+  useEffect(() => {
+    if (data) writeGreetingName(data.userName, browserStorage());
+  }, [data]);
   const recent = useLoad(async () => (desktop ? await desktop.recentFolders() : []), []);
   // Folders picked in the dialog that are not in the recent list yet, newest first.
   const [picked, setPicked] = useState<string[]>([]);
@@ -362,7 +371,7 @@ export function HomePage({
       <h1 className="sr-only">New conversation</h1>
       <HomeBird />
       <Text as="p" type="display-3" className="home-greeting">
-        {opening}
+        {greetingLine(opening, name)}
       </Text>
       <div className="home-compose">
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />

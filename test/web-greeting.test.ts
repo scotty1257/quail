@@ -4,10 +4,14 @@ import {
   dayPart,
   fitsHour,
   GREETING_KEY,
+  GREETING_NAME_KEY,
   GREETINGS,
   greeting,
+  greetingLine,
+  readGreetingName,
   readLastGreeting,
   refreshedGreeting,
+  writeGreetingName,
   writeLastGreeting,
 } from '../web/src/greeting';
 import { pickOther } from '../web/src/pick';
@@ -57,39 +61,41 @@ describe('pickOther', () => {
 });
 
 describe('the home greeting', () => {
-  it('has at least twenty short lines in a plain voice: no exclamation marks, no emoji, sentence case', () => {
-    expect(GREETINGS.length).toBeGreaterThanOrEqual(20);
+  it('is only a greeting: no question, no second sentence, no punctuation before the name', () => {
     expect(new Set(GREETINGS.map((g) => g.text)).size).toBe(GREETINGS.length);
-    for (const { text } of GREETINGS) {
-      expect(voiceFaults(text), text).toEqual([]);
-      // One line of the display serif on a wide window, two on a phone.
-      expect(text.length, text).toBeLessThanOrEqual(46);
-    }
+    for (const { text } of GREETINGS) expect(text).toMatch(/^[A-Z][a-z]*( [a-z]+)*$/);
   });
 
-  it('does not lean on one question: no closing sentence ends more than two lines', () => {
-    const endings = new Map<string, number>();
-    for (const { text } of GREETINGS) {
-      const ending = text.split(/(?<=[.?]) /).at(-1) ?? text;
-      endings.set(ending, (endings.get(ending) ?? 0) + 1);
-    }
-    expect([...endings].filter(([, count]) => count > 2)).toEqual([]);
-    expect(GREETINGS.length).toBeGreaterThanOrEqual(28);
+  it("is followed by the owner's name, and stands alone when there is none", () => {
+    expect(greetingLine('Good morning', 'Scotty')).toBe('Good morning, Scotty');
+    expect(greetingLine('Good morning', ' Scotty ')).toBe('Good morning, Scotty');
+    for (const none of [undefined, '', '  ']) expect(greetingLine('Good morning', none)).toBe('Good morning');
   });
 
-  it('keeps an early line to the early morning', () => {
-    const early = GREETINGS.find((g) => g.text.startsWith('Up with the birds'));
-    expect(early).toMatchObject({ when: 'morning', before: 9 });
-    for (let hour = 0; hour < 24; hour++)
-      expect(fitsHour(early as never, hour), `${hour}h`).toBe(hour >= 5 && hour < 9);
-    for (let ms = 0; ms < 400; ms++) expect(greeting(at(10, 0, ms)).text).not.toMatch(/^Up with the birds/);
+  it('remembers the name in this browser, forgets one that was unset, and survives blocked storage', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    };
+    expect(readGreetingName(storage)).toBeUndefined();
+    writeGreetingName('Scotty', storage);
+    expect(store.get(GREETING_NAME_KEY)).toBe('Scotty');
+    expect(readGreetingName(storage)).toBe('Scotty');
+    writeGreetingName(undefined, storage);
+    expect(readGreetingName(storage)).toBeUndefined();
+    const blocked = () => {
+      throw new Error('blocked');
+    };
+    expect(readGreetingName({ getItem: blocked })).toBeUndefined();
+    expect(() => writeGreetingName('Scotty', { setItem: blocked })).not.toThrow();
   });
 
-  it('keys some lines to each part of the day and leaves others for any hour', () => {
-    for (const part of ['morning', 'afternoon', 'evening', 'late'] as const) {
-      expect(GREETINGS.filter((g) => g.when === part).length, part).toBeGreaterThanOrEqual(3);
+  it('keys some greetings to the morning, afternoon and evening and leaves others for any hour', () => {
+    for (const part of ['morning', 'afternoon', 'evening'] as const) {
+      expect(GREETINGS.filter((g) => g.when === part).length, part).toBeGreaterThanOrEqual(2);
     }
-    expect(GREETINGS.filter((g) => g.when === undefined).length).toBeGreaterThanOrEqual(8);
+    expect(GREETINGS.filter((g) => g.when === undefined).length).toBeGreaterThanOrEqual(3);
   });
 
   it('calls 5 to 11 the morning, 12 to 16 the afternoon, 17 to 21 the evening and the rest a late night', () => {
@@ -104,9 +110,7 @@ describe('the home greeting', () => {
 
   it('only says a line that fits the hour, and says every line that does', () => {
     for (let hour = 0; hour < 24; hour++) {
-      const fits = GREETINGS.map((g, i) => ({ ...g, i })).filter(
-        (g) => (!g.when || g.when === dayPart(hour)) && (g.before === undefined || hour < g.before),
-      );
+      const fits = GREETINGS.map((g, i) => ({ ...g, i })).filter((g) => !g.when || g.when === dayPart(hour));
       const said = new Set<number>();
       for (let ms = 0; ms < 600; ms++) {
         const line = greeting(at(hour, ms % 60, ms));
@@ -119,10 +123,8 @@ describe('the home greeting', () => {
       }
       expect(said.size, `${hour}h`).toBe(fits.length);
     }
-    expect(greeting(at(9)).text).not.toMatch(/afternoon|evening|late/i);
-    expect(GREETINGS.filter((g) => g.when === 'morning').map((g) => g.text)).toContain(
-      'Good morning. What are we working on?',
-    );
+    expect(greeting(at(9)).text).not.toMatch(/afternoon|evening/i);
+    expect(GREETINGS.filter((g) => g.when === 'morning').map((g) => g.text)).toContain('Good morning');
   });
 
   it('never repeats the line shown last time, whatever the moment', () => {
@@ -140,29 +142,24 @@ describe('the home greeting', () => {
       run.push(line.index);
       last = line.index;
     }
-    expect(new Set(run).size).toBeGreaterThanOrEqual(10);
+    expect(new Set(run).size).toBe(GREETINGS.filter((g) => fitsHour(g, 14)).length);
   });
 
   it('picks again when home is come back to in another part of the day, and only then', () => {
     const indexOf = (text: string) => GREETINGS.findIndex((g) => g.text === text);
-    const owl = { index: indexOf('Owl hours. What do you need?'), text: 'Owl hours. What do you need?' };
-    expect(owl.index).toBeGreaterThan(-1);
-    // Left open at 23:00 and looked at again at 08:00: a late-night line no longer fits.
-    const morning = refreshedGreeting(owl, at(8));
-    expect(morning.index).not.toBe(owl.index);
+    const evening = { index: indexOf('Good evening'), text: 'Good evening' };
+    expect(evening.index).toBeGreaterThan(-1);
+    // Left open at 21:00 and looked at again at 08:00: an evening greeting no longer fits.
+    const morning = refreshedGreeting(evening, at(8));
+    expect(morning.index).not.toBe(evening.index);
     expect([undefined, 'morning']).toContain(GREETINGS[morning.index].when);
-    // Still night: the same line, and the same object, so nothing redraws.
-    expect(refreshedGreeting(owl, at(23, 30))).toBe(owl);
-    expect(refreshedGreeting(owl, at(2))).toBe(owl);
+    // Still evening: the same line, and the same object, so nothing redraws.
+    expect(refreshedGreeting(evening, at(21, 30))).toBe(evening);
+    expect(refreshedGreeting(evening, at(17))).toBe(evening);
     // A line for any hour never changes under the reader.
     const any = { index: 1, text: GREETINGS[1].text };
     expect(GREETINGS[1].when).toBeUndefined();
     for (let hour = 0; hour < 24; hour++) expect(refreshedGreeting(any, at(hour))).toBe(any);
-    // The early line gives way once the early morning is over, though it is still morning.
-    const early = GREETINGS.findIndex((g) => g.before !== undefined);
-    const birds = { index: early, text: GREETINGS[early].text };
-    expect(refreshedGreeting(birds, at(7))).toBe(birds);
-    expect(refreshedGreeting(birds, at(10)).index).not.toBe(early);
     // An index from an older pool is left alone rather than guessed at.
     const stale = { index: 999, text: 'gone' };
     expect(refreshedGreeting(stale, at(8))).toBe(stale);
