@@ -17,6 +17,8 @@ struct PageView: UIViewRepresentable {
         // Persistent: it holds the session cookie between launches.
         configuration.websiteDataStore = .default()
         configuration.allowsInlineMediaPlayback = true
+        // Already the default on iOS. Written down because a new window without a touch must stay impossible.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.add(context.coordinator, name: PageCoordinator.messageHandler)
 
         let webView = WKWebView(frame: .zero, configuration: configuration)

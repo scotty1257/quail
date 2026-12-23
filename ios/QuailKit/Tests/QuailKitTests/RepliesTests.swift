@@ -60,19 +60,33 @@ struct RepliesTests {
         #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
     }
 
-    @Test func onlyAClearYesIsSignedIn() {
-        #expect(readSignedIn(status: 200, body: Data(#"{"signedIn":true,"device":"iPhone app"}"#.utf8)))
+    @Test func aClearYesIsSignedIn() {
+        let body = Data(#"{"signedIn":true,"device":"iPhone app"}"#.utf8)
+        #expect(readMe(status: 200, body: body) == .signedIn)
+    }
+
+    @Test func aClearNoIsSignedOut() {
+        #expect(readMe(status: 200, body: Data(#"{"signedIn":false}"#.utf8)) == .signedOut)
     }
 
     @Test(arguments: [
-        (200, #"{"signedIn":false}"#),
         (200, #"{"signedIn":"true"}"#),
+        (200, #"{"signedIn":"false"}"#),
         (200, #"{"signedIn":1}"#),
+        (200, #"{"signedIn":0}"#),
+        (200, #"{"signedIn":null}"#),
+        (200, "{}"),
         (200, "<html>"),
         (200, ""),
+        (201, #"{"signedIn":true}"#),
+        (302, ""),
+        (302, #"{"signedIn":false}"#),
         (401, #"{"signedIn":true}"#),
+        (401, #"{"signedIn":false}"#),
+        (502, "<html>"),
+        (502, #"{"signedIn":false}"#),
     ])
-    func everythingElseIsSignedOut(status: Int, body: String) {
-        #expect(!readSignedIn(status: status, body: Data(body.utf8)))
+    func anyOtherAnswerIsNotReadable(status: Int, body: String) {
+        #expect(readMe(status: status, body: Data(body.utf8)) == .unreadable)
     }
 }

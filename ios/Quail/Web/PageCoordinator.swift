@@ -11,6 +11,8 @@ final class PageCoordinator: NSObject {
 
     private let model: AppModel
     private let server: ServerAddress
+    /// Set once the server's error is reported. Cancelling that reply also fails the load, which is not news.
+    private var reportedServerError = false
 
     init(model: AppModel, server: ServerAddress) {
         self.model = model
@@ -18,7 +20,7 @@ final class PageCoordinator: NSObject {
     }
 
     private func loadFailed(_ error: Error, in webView: WKWebView) {
-        guard !leavesPageAsItWas(error, in: webView) else { return }
+        guard !reportedServerError, !leavesPageAsItWas(error, in: webView) else { return }
         model.found(.pageFailedToLoad(server.noAnswerMessage))
     }
 
@@ -29,6 +31,11 @@ final class PageCoordinator: NSObject {
         if error.domain == NSURLErrorDomain { return error.code == NSURLErrorCancelled }
         return error.domain == "WebKitErrorDomain" && error.code == frameLoadInterrupted
             && webView.backForwardList.currentItem != nil
+    }
+
+    /// Hands the address to iOS without waiting for the other app, which would hold up the page's own answer.
+    private func openOutside(_ url: URL) {
+        UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
 }
 
@@ -43,17 +50,30 @@ extension PageCoordinator: WKNavigationDelegate {
             url: navigationAction.request.url,
             // No target frame means a new window, which would be a page of its own.
             isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
-            fromTap: navigationAction.navigationType == .linkActivated
+            fromTap: navigationAction.isFromTap
         )
         switch verdict(for: request, server: server) {
         case .load:
             return .allow
         case .openOutside(let url):
-            await UIApplication.shared.open(url)
+            openOutside(url)
             return .cancel
         case .refuse:
             return .cancel
         }
+    }
+
+    /// A proxy's error page is not quail, so it is never shown as if it were. The rest is WebKit's own default.
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+        if navigationResponse.isForMainFrame,
+            let reply = navigationResponse.response as? HTTPURLResponse, reply.statusCode >= 500 {
+            reportedServerError = true
+            model.found(.pageFailedToLoad(server.strangeAnswerMessage))
+            return .cancel
+        }
+        return navigationResponse.canShowMIMEType ? .allow : .cancel
     }
 
     func webView(
@@ -78,12 +98,13 @@ extension PageCoordinator: WKUIDelegate {
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        let request = NavigationRequest(url: navigationAction.request.url, isMainFrame: true, fromTap: true)
+        let request = NavigationRequest(
+            url: navigationAction.request.url, isMainFrame: true, fromTap: navigationAction.isFromTap)
         switch verdict(for: request, server: server) {
         case .load:
             webView.load(navigationAction.request)
         case .openOutside(let url):
-            UIApplication.shared.open(url)
+            openOutside(url)
         case .refuse:
             break
         }
@@ -109,6 +130,15 @@ extension PageCoordinator: WKScriptMessageHandler {
             message.body as? [String: String] == ["kind": "signedOut"]
         else { return }
         model.found(.pageSaidSignedOut)
+    }
+}
+
+extension WKNavigationAction {
+    /// Whether a finger on a link started this. `.linkActivated` alone is also true for a click made by script, but
+    /// only a real touch carries a button: measured on iOS 27.3, a tap has `.primary`, while `element.click()` and
+    /// dispatched mouse and pointer events have none.
+    fileprivate var isFromTap: Bool {
+        navigationType == .linkActivated && buttonNumber == .primary
     }
 }
 

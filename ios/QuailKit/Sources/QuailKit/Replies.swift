@@ -50,9 +50,20 @@ public func meRequest(server: ServerAddress, session: String) -> URLRequest {
     return request
 }
 
-/// Reads the `/auth/me` reply. Anything but a 200 saying `signedIn: true` is signed out.
-public func readSignedIn(status: Int, body: Data) -> Bool {
-    status == 200 && decode(MeReply.self, from: body)?.signedIn == true
+/// What an `/auth/me` reply says about the session.
+public enum MeAnswer: Equatable, Sendable {
+    case signedIn
+    case signedOut
+    /// Not quail's answer: a proxy's error, a captive portal, a redirect. It says nothing about the session, so it must
+    /// neither open the page nor cost the owner their sign-in.
+    case unreadable
+}
+
+/// Reads the `/auth/me` reply. The server says yes and no alike with a 200 holding a JSON true or false, so everything
+/// else came from something in between.
+public func readMe(status: Int, body: Data) -> MeAnswer {
+    guard status == 200, let reply = decode(MeReply.self, from: body) else { return .unreadable }
+    return reply.signedIn ? .signedIn : .signedOut
 }
 
 /// A request that leaves the shared cookie store alone: the app sends and stores the session itself.

@@ -11,7 +11,8 @@ protocol SessionStoring {
     /// Gives a session the server still accepts another `sessionMaxAge`: the server slides its own copy but sends the
     /// cookie only at sign-in. False when the store did not take it.
     func renew(_ session: String, for server: ServerAddress, now: Date) async -> Bool
-    func clear(for server: ServerAddress) async
+    /// Forgets `session`, and only that one: a newer session saved meanwhile stays.
+    func clear(_ session: String, for server: ServerAddress) async
 }
 
 /// The session as the web view's own `__Host-quail` cookie, in the persistent store every web view here shares.
@@ -30,8 +31,8 @@ struct WebSessionStore: SessionStoring {
         await write(session, maxAge: sessionMaxAge, for: server, now: now)
     }
 
-    func clear(for server: ServerAddress) async {
-        for cookie in await storedCookies(for: server) {
+    func clear(_ session: String, for server: ServerAddress) async {
+        for cookie in await storedCookies(for: server) where cookie.value == session {
             await cookies.deleteCookie(cookie)
         }
     }

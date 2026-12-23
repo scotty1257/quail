@@ -39,7 +39,18 @@ final class AppModel {
     }
 
     func found(_ finding: Finding) {
+        if endsPage(finding) { latestCheck += 1 }
         screen = nextScreen(screen, finding)
+    }
+
+    /// Whether the page on screen just reported its own end. A check still waiting asked before that, so its
+    /// "signed in" must not put the page back. With no page showing, the report is a leftover and cancels nothing.
+    private func endsPage(_ finding: Finding) -> Bool {
+        guard screen == .page else { return false }
+        switch finding {
+        case .pageSaidSignedOut, .pageFailedToLoad: return true
+        default: return false
+        }
     }
 
     /// Reads the address from Settings. A different one starts over from `.checking`, which takes the old server's page
@@ -68,21 +79,23 @@ final class AppModel {
         guard check == latestCheck else { return }
         guard let session else { return found(.notSignedIn) }
 
-        let signedIn = await isSignedIn(session, at: server)
+        let answer = await askServer(about: session, at: server)
         let stored = await store.session(for: server)
         guard check == latestCheck else { return }
         // The owner signed in or out while the server was answering, so the answer is about a session that is gone.
         guard stored == session else { return await checkSession() }
 
-        switch signedIn {
+        switch answer {
         case nil:
             found(.noAnswer(server.noAnswerMessage))
-        case true?:
+        case .unreadable:
+            found(.noAnswer(server.strangeAnswerMessage))
+        case .signedIn:
             _ = await store.renew(session, for: server, now: .now)
             guard check == latestCheck else { return }
             found(.signedIn)
-        case false?:
-            await store.clear(for: server)
+        case .signedOut:
+            await store.clear(session, for: server)
             guard check == latestCheck else { return }
             found(.notSignedIn)
         }
@@ -91,19 +104,25 @@ final class AppModel {
 
 extension ServerAddress {
     var noAnswerMessage: String { "\(display) did not answer." }
+    /// Something answered in quail's place, such as a proxy while the server restarts.
+    var strangeAnswerMessage: String { "\(display) answered, but not as quail does. Try again in a minute." }
 }
 
 /// The server's word on `session`, or nil when it could not be reached.
-private func isSignedIn(_ session: String, at server: ServerAddress) async -> Bool? {
+private func askServer(about session: String, at server: ServerAddress) async -> MeAnswer? {
     let request = meRequest(server: server, session: session)
     guard let (body, response) = try? await probe.data(for: request, delegate: RedirectRefuser()),
         let reply = response as? HTTPURLResponse
     else { return nil }
-    return readSignedIn(status: reply.statusCode, body: body)
+    return readMe(status: reply.statusCode, body: body)
 }
 
 /// Keeps nothing between requests: no cache to answer for the server, no cookies beside the one the request carries.
-private let probe = URLSession(configuration: .ephemeral)
+private let probe: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    return URLSession(configuration: configuration)
+}()
 
 /// Hands back a redirect as the reply instead of following it, so the session cookie goes to the server's own origin
 /// and nowhere else, and a page elsewhere can't answer for it.
