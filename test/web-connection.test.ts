@@ -466,13 +466,85 @@ describe('signing in before the socket opens', () => {
     await waitFor(() => (sockets === 1 ? 1 : undefined), 'a socket');
   });
 
-  it("reads /auth/me's answer, and anything it can't read as signed out", async () => {
+  /** What a proxy in front of a restarting server says in its place. */
+  const badGateway = () => new Response('<h1>502 Bad Gateway</h1>', { status: 502 });
+  const me = (signedIn: boolean) => new Response(JSON.stringify({ signedIn }));
+
+  /**
+   * A connection whose probe reads these /auth/me replies in turn, and whose sockets open (`true`) or are refused
+   * before opening (`false`) in turn; past the end of a list, its last entry repeats.
+   */
+  const visit = (replies: (() => Response)[], opens: boolean[]) => {
+    const states: ConnectionState[] = [];
+    const sockets: FakeSocket[] = [];
+    let asked = 0;
+    let tried = 0;
+    const next = <T>(list: T[], n: number) => list[Math.min(n, list.length - 1)];
+    const refused = (): WebSocketLike => {
+      const s: WebSocketLike = { onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} };
+      setTimeout(() => s.onclose?.({ code: 1006 }), 0);
+      return s;
+    };
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        if (!next(opens, tried++)) return refused();
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      probeSignedIn: async () => readSignedIn(next(replies, asked++)()),
+      schedule: (_ms, fn) => setTimeout(fn, 0),
+    });
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    return { states, sockets, asked: () => asked };
+  };
+
+  it("stays signed in through a proxy's 502 while the server restarts, and connects again", async () => {
+    const { states, sockets, asked } = visit([() => me(true), badGateway], [true, false, true]);
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    sockets[0].drop();
+    await waitFor(() => (states.at(-1) === 'signedOut' || sockets.length === 2 ? 1 : undefined), 'the next socket');
+    await waitFor(() => (/^(ready|signedOut)$/.test(states.at(-1) ?? '') ? 1 : undefined), 'an outcome');
+    expect(asked()).toBe(2);
+    expect(states).not.toContain('signedOut');
+    expect(states.at(-1)).toBe('ready');
+  });
+
+  it('signs out when /auth/me says the session is over', async () => {
+    const { states, sockets } = visit([() => me(true), () => me(false)], [true, false]);
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    sockets[0].drop();
+    await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
+  });
+
+  it("lets the first socket of a visit try when /auth/me can't be read", async () => {
+    const { states } = visit([badGateway], [true]);
+    await waitFor(() => (/^(ready|signedOut)$/.test(states.at(-1) ?? '') ? 1 : undefined), 'an outcome');
+    expect(states).toEqual(['offline', 'connecting', 'ready']);
+  });
+
+  it('still reaches the sign-in page when a signed-out visit first met a 502', async () => {
+    const { states, asked } = visit([badGateway, () => me(false)], [false]);
+    await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
+    expect(asked()).toBe(2);
+  });
+
+  it("reads /auth/me's yes or no, and throws at a reply that is neither", async () => {
     const reply = (body: string, status = 200) => new Response(body, { status });
     expect(await readSignedIn(reply('{"signedIn":true,"device":"phone"}'))).toBe(true);
     expect(await readSignedIn(reply('{"signedIn":false}'))).toBe(false);
-    expect(await readSignedIn(reply('{"signedIn":"yes"}'))).toBe(false);
-    expect(await readSignedIn(reply('not json'))).toBe(false);
-    expect(await readSignedIn(reply('{"signedIn":true}', 500))).toBe(false);
+    for (const unreadable of [
+      reply('{"signedIn":"yes"}'),
+      reply('{}'),
+      reply('null'),
+      reply('not json'),
+      reply('{"signedIn":true}', 500),
+      reply('{"signedIn":false}', 502),
+      reply('{"signedIn":false}', 203),
+    ])
+      await expect(readSignedIn(unreadable)).rejects.toThrow();
   });
 });
 

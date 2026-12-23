@@ -42,7 +42,8 @@ export interface ConnectionOptions {
   /**
    * Whether the sign-in holds (GET /auth/me). Asked before the first socket, so a signed-out visit never opens one the
    * server refuses (the browser logs that refusal as an error), and again after a socket closed without ever opening,
-   * since a browser can't read the upgrade's 401. False means signed out, and connecting stops.
+   * since a browser can't read the upgrade's 401. False means signed out, and connecting stops; a probe that throws has
+   * no answer, and the socket is tried.
    */
   probeSignedIn?: () => Promise<boolean>;
   /** setTimeout by default; the tests run the retries at once and record the delays. */
@@ -395,11 +396,16 @@ export class Connection {
   }
 }
 
-/** /auth/me's answer: signed in only when the server said so in a reply it could read. */
+/**
+ * /auth/me's answer. The server says yes and no alike with a 200 holding a boolean, so any other reply is not its word:
+ * a proxy's 502 while the server restarts must not end a session that still holds. Those throw, and the connection
+ * lets the socket try.
+ */
 export async function readSignedIn(res: Response): Promise<boolean> {
-  if (!res.ok) return false;
-  const body = (await res.json().catch(() => ({}))) as { signedIn?: unknown };
-  return body.signedIn === true;
+  if (res.status !== 200) throw new Error(`/auth/me answered ${res.status}.`);
+  const body = (await res.json()) as { signedIn?: unknown } | null;
+  if (typeof body?.signedIn !== 'boolean') throw new Error('/auth/me did not say whether this browser is signed in.');
+  return body.signedIn;
 }
 
 /** The browser's WebSocket, taking binary messages as ArrayBuffers (not Blobs) so the part decodes at once. */
