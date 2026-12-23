@@ -2937,7 +2937,7 @@ describe("a turn's timeline", () => {
     const pieces = rulesOf(CSS).filter((r) =>
       r.selectors.some((s) => s.startsWith('.tools >') && /::(?:before|after)$/.test(s)),
     );
-    expect(pieces.length).toBeGreaterThanOrEqual(4);
+    expect(pieces.length).toBeGreaterThanOrEqual(3);
     for (const rule of pieces) {
       const set = Object.fromEntries(decls(rule.body));
       expect(lengthPx(set.width ?? ''), rule.selectors[0]).toBe(2);
@@ -2950,6 +2950,15 @@ describe("a turn's timeline", () => {
     for (const selector of pieces.flatMap((r) => r.selectors)) {
       expect(selector, selector).toMatch(/:has\(~ \.tool\)|:not\(:first-child\)/);
     }
+  });
+
+  it("stands an opened line's steps, and what each shows, on the chat edge with the line's words", () => {
+    expect(declaredAtTop('.activity-steps', 'padding')).toBe('var(--spacing-1) 0');
+    const indented = rulesOf(CSS)
+      .filter((r) => decls(r.body).some(([property]) => /^(?:margin|padding)-inline-start$/.test(property)))
+      .flatMap((r) => r.selectors)
+      .filter((s) => /\.tools\b.*(?:\.tool-more|\.map|\.tool-images)/.test(s));
+    expect(indented).toEqual([]);
   });
 
   it("keeps a wide window's step on one line: its call and its result draw nothing of their own", () => {

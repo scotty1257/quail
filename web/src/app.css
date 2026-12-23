@@ -3797,13 +3797,13 @@ button.row-title:disabled {
   font-weight: var(--font-weight-normal);
 }
 
-/* The opened steps: the transcript's own rows, stood in under the line's words so they read as belonging to it. */
+/* The opened steps: the transcript's own rows, their marks on the chat edge under the line's words. */
 .activity-steps {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-1);
   margin: 0;
-  padding: var(--spacing-1) 0 var(--spacing-1) var(--spacing-6);
+  padding: var(--spacing-1) 0;
   list-style: none;
 }
 
@@ -4145,8 +4145,9 @@ button.row-title:disabled {
  * The line that joins a group's steps: a 2px rule down the marks' column, in pieces, so it stops at each ring's edge
  * instead of being painted over (the turn's tint is see-through, so a ring filled to hide it would show). Each step's
  * mark slot stretches over its row and draws the piece above its ring (not on the first step) and the piece below it
- * (not on the last); what stands between two steps (a step's opened output, a map, pictures) draws the piece beside
- * it. Nothing after the last step has one, so the line ends at the last ring.
+ * (not on the last). What a step shows (its opened output, a map, pictures) stands on the marks' own edge, so the line
+ * breaks off for it and goes on under it; only an opened fold, whose calls stand in under its words, has the piece
+ * beside it. Nothing after the last step has one, so the line ends at the last ring.
  */
 .tools {
   /* Where the line runs, down the middle of the marks' column; its colour is the theme's --quail-line. */
@@ -4179,33 +4180,15 @@ button.row-title:disabled {
   background-color: var(--quail-line);
 }
 
-.tools > .tool:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content {
+.tools > .tool[data-kind="tool-run"]:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content {
   position: relative;
 }
 
-.tools > .tool:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content::before {
+.tools > .tool[data-kind="tool-run"]:has(~ .tool) > .astryx-collapsible > .astryx-collapsible-content::before {
   content: "";
   position: absolute;
   inset-block: 0;
   inset-inline-start: var(--quail-line-at);
-  width: var(--spacing-0-5);
-  background-color: var(--quail-line);
-}
-
-/*
- * A map or pictures stand in under the words, so the line runs beside them; between two steps, the piece beside one
- * reaches over its margins to the rows above and below.
- */
-.tools > :is(.map, .tool-images) {
-  position: relative;
-  margin-inline-start: var(--spacing-6);
-}
-
-.tools > :is(.map, .tool-images):has(~ .tool)::before {
-  content: "";
-  position: absolute;
-  inset-block: calc(var(--spacing-2) * -1);
-  inset-inline-start: calc(var(--quail-line-at) - var(--spacing-6));
   width: var(--spacing-0-5);
   background-color: var(--quail-line);
 }
@@ -4404,8 +4387,8 @@ button.row-title:disabled {
 
 /*
  * A run of three or more calls folded into one line (code and work): what they did, in the verbs' face and weight, then
- * their time at the far edge. Opened, the calls' rows and the asides said between them stand in under the words, as an
- * activity line's steps do.
+ * their time at the far edge. Opened, the calls' rows and the asides said between them stand in under the words,
+ * so they read as the fold's and not as the steps after it.
  */
 .tool-run-words {
   flex: 0 1 auto;
@@ -4433,11 +4416,6 @@ button.row-title:disabled {
   line-height: var(--quail-code-leading);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-/* A step's opened output stands in under its words, so the timeline's line runs beside it. */
-.tools > [data-kind="tool"] > .astryx-collapsible > .astryx-collapsible-content .tool-more {
-  margin-inline-start: var(--spacing-6);
 }
 
 /*
