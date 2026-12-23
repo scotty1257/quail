@@ -15,6 +15,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Added
 - **An iPhone app.** A native app you build from Xcode and install on your own phone, with a free Apple account. It shows quail web's page full screen, signs in with your passkey through Safari, opens outside links in Safari and says so when it can't reach the server. See "iPhone app" in the README.
+- **A meadow behind the new conversation page.** In quail web and the Quail app, grass moves in the wind, a quail leads her chicks across and small birds fly over, under a sun in the light theme and a moon in the dark. The grass parts around your pointer, and the birds take off when you send. Reduce Motion holds it still, and Settings, Appearance, Home background turns it off.
 - **Find in the Quail app.** Edit ▸ Find… (⌘F) searches the window, marks every match and counts them; Find Next (⌘G) and Find Previous (⇧⌘G) step through. It works in document windows too, and Esc closes it.
 - **The sidebar shows what each conversation is doing.** In quail web and the Quail app, a turning ring marks one that is running and a diamond one that waits for your answer, including conversations no window shows. A new conversation has its title as soon as you send the first message.
 - **Send a queued message yourself.** After you stop a turn, a message that was waiting has a Send button, instead of waiting for a turn that will not come.

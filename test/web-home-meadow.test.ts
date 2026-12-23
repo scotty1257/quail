@@ -408,7 +408,12 @@ describe("the meadow's place on the page", () => {
     // What the margin takes from the main area's padding (Shell's contentPadding, 4) the padding gives back.
     expect(lengthPx(top('.home-stage', 'padding') ?? '')).toBe(lengthPx(tokenValue('spacing-4') ?? ''));
     expect(top('.home-stage', 'margin')).toBe('calc(-1 * var(--spacing-4))');
-    expect(top('.home-stage', 'min-block-size')).toBe('calc(100% + var(--spacing-4) * 2)');
+    // On an iPhone the main area also pads its foot by the home indicator, which the stage reaches under too.
+    const foot = 'calc(var(--spacing-4) + env(safe-area-inset-bottom))';
+    expect(top('.home-stage', '--home-stage-foot')).toBe(foot);
+    expect(top('.home-stage', 'margin-block-end')).toBe('calc(-1 * var(--home-stage-foot))');
+    expect(top('.home-stage', 'padding-block-end')).toBe('var(--home-stage-foot)');
+    expect(top('.home-stage', 'min-block-size')).toBe('calc(100% + var(--spacing-4) + var(--home-stage-foot))');
     // The canvas is up to two pixels past the edge, rounded up to whole art pixels.
     expect(top('.home-stage', 'overflow')).toBe('clip');
   });

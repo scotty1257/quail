@@ -51,8 +51,11 @@ const FLOCK_REACH = 73;
 /** The rows under the words the quail needs to walk clear of them, and the chicks. */
 const QUAIL_ROWS = 54;
 const CHICK_ROWS = 26;
-/** The rows under the words the grass needs for its full height; with fewer it is shorter in proportion. */
-const GRASS_ROWS = 34;
+/**
+ * The rows under the words the grass needs for its full height; with fewer it is shorter in proportion. The tallest
+ * blade is 45 and a flower stands 3 over it: any fewer here cuts the tallest off in a line.
+ */
+const GRASS_ROWS = 48;
 /** The air kept round the words, in art pixels. */
 const WORDS_AIR = 2;
 

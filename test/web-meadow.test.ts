@@ -155,6 +155,17 @@ describe('the meadow scene', () => {
     expect(has(rects({ words: { ...WORDS, bottom: 240 } }), 'grass')).toBe(true);
   });
 
+  it('shortens the grass in proportion on a short page, rather than cutting its tops off in a line', () => {
+    for (const room of [44, 32, 20]) {
+      const tops = new Map<number, number>();
+      for (const r of of(rects({ words: { ...WORDS, bottom: 270 - room } }), 'grass')) {
+        tops.set(r.x, Math.min(tops.get(r.x) ?? Infinity, r.y));
+      }
+      const cut = [...tops.values()].filter((y) => y <= 270 - room + 1);
+      expect(cut.length, `${room} rows`).toBeLessThan(10);
+    }
+  });
+
   it('parts the grass near the pointer and leaves the rest alone', () => {
     const still = rects();
     const parted = rects({ pointer: { x: 100, y: 255, strength: 1 } });

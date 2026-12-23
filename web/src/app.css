@@ -2816,17 +2816,21 @@ button.row-title:disabled {
  * to the window's edges. The stage pads itself by what its margin took, so the column in it stays where the main area
  * would have put it. The canvas is rounded up to whole art pixels, and what is past the edge is clipped rather than
  * scrolled to. The stage stacks on its own, so the canvas can lie behind home and still over the main area's fill.
+ * Its foot also undoes the iPhone's home indicator, which Astryx's shell adds to the main area's bottom padding.
  */
 .home-stage {
+  --home-stage-foot: calc(var(--spacing-4) + env(safe-area-inset-bottom));
   position: relative;
   isolation: isolate;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   min-width: 0;
-  min-block-size: calc(100% + var(--spacing-4) * 2);
+  min-block-size: calc(100% + var(--spacing-4) + var(--home-stage-foot));
   margin: calc(-1 * var(--spacing-4));
+  margin-block-end: calc(-1 * var(--home-stage-foot));
   padding: var(--spacing-4);
+  padding-block-end: var(--home-stage-foot);
   overflow: clip;
 }
 
