@@ -148,8 +148,10 @@ Rules, all failing closed:
   to an app on the owner's own phone, and is useless without the verifier that never left it.
 
 **Knowing it is signed out.** Before showing the web view, and each time the app comes to the front, the app asks
-`GET /auth/me` with the web view's cookie. Not signed in, or a reply it can't read, shows the signed-out screen. If
-the session ends while the page is open, the page's own signed-out view would offer a passkey button that can't
+`GET /auth/me` with the web view's cookie. A readable "not signed in" clears the cookie and shows the signed-out
+screen. A reply it can't read (a proxy's error during a deploy, a captive portal) keeps the cookie and counts as no
+answer: the page never loads on it, and a page already showing stays (changed during the build: one such reply would
+otherwise have signed the app out for good). If the session ends while the page is open, the page's own signed-out view would offer a passkey button that can't
 work; so the browser client gains a tiny bridge (`web/src/iosapp.ts`, shaped like `desktopBridge()`): when
 `window.webkit.messageHandlers.quailApp` exists, the signed-out view posts `signedOut` to it instead, and the app
 swaps to its native screen. The app treats any message from a frame that isn't the server's main frame as nothing.
@@ -163,7 +165,7 @@ One pure function decides every navigation, `window.open` and redirect; the web 
 | The server's origin (scheme, host and port all equal), main frame | Load in the web view |
 | The server's origin, in a subframe (the mockup frame) | Load |
 | `about:blank`, `about:srcdoc`, `blob:` of the server's origin, in a subframe | Load |
-| Another `http(s)` address, from a tap | Open in Safari |
+| Another `http(s)` address, from a finger's tap (a click made by script is not one) | Open in Safari |
 | `tel:` (the same digits rule as Quail.app's `linkAction`), `mailto:` | Hand to iOS |
 | Anything else: `file:`, `javascript:`, `data:` in the main frame, other schemes, an address that won't parse, a cross-origin move that no tap started | Refuse |
 
