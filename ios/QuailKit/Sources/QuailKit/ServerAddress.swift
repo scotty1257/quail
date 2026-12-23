@@ -21,7 +21,7 @@ public struct ServerAddress: Equatable, Sendable {
         guard let origin = Self.origin(of: typed) else {
             throw AddressError(
                 message: "Server address must be https://host with no path, or http://localhost:port "
-                    + "(it is \(text)). Change it in Settings, Quail, Server address."
+                    + "(it is \(text)). Change it in Settings, Apps, Quail, Server address."
             )
         }
         self.origin = origin

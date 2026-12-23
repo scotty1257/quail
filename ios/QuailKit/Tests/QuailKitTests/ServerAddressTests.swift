@@ -24,7 +24,7 @@ struct ServerAddressTests {
     ])
     func anythingElseIsRefusedNamingTheSetting(text: String) {
         let error = #expect(throws: AddressError.self) { try ServerAddress(text) }
-        #expect(error?.message.contains("Settings, Quail, Server address") == true)
+        #expect(error?.message.contains("Settings, Apps, Quail, Server address") == true)
     }
 
     @Test func theRefusalSaysWhatWasTyped() {
@@ -32,7 +32,7 @@ struct ServerAddressTests {
         #expect(
             error?.message
                 == "Server address must be https://host with no path, or http://localhost:port (it is quail.fly). "
-                + "Change it in Settings, Quail, Server address."
+                + "Change it in Settings, Apps, Quail, Server address."
         )
     }
 
