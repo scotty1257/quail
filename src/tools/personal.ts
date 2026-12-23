@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseWhen } from '../apple';
+import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
 import { nowString } from '../clock';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
@@ -7,7 +7,7 @@ import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { countOf } from '../util/count';
-import { defineTool, traitsFor } from './registry';
+import { defineTool, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -82,6 +82,24 @@ export const memoryTool = defineTool({
   },
 });
 
+const NOTE_ID = z.number().optional();
+
+/** Finds saved notes, the recent ones when there is no text. */
+function findNotes(text = ''): ToolResult {
+  const hits = store.searchNotes(text);
+  return {
+    output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
+    summary: countOf(hits.length, 'note'),
+  };
+}
+
+/** Deletes a saved note and answers with `done`. */
+function removeNote(id: number | undefined, done: (id: number) => string): ToolResult {
+  if (id === undefined) return { output: 'id is required.', isError: true };
+  return store.deleteNote(id) ? { output: done(id), summary: 'deleted' } : { output: `No note #${id}.`, isError: true };
+}
+
+/** Notes kept in quail's own store, for an engine that isn't on a Mac. */
 export const notesTool = defineTool({
   name: 'notes',
   description:
@@ -89,7 +107,7 @@ export const notesTool = defineTool({
   schema: z.object({
     action: z.enum(['add', 'search', 'delete']),
     text: z.string().optional().describe('Note text, or search query'),
-    id: z.number().optional(),
+    id: NOTE_ID,
   }),
   risk: 'safe',
   traits: traitsFor({}),
@@ -100,16 +118,48 @@ export const notesTool = defineTool({
       if (!text) return { output: 'text is required.', isError: true };
       return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
     }
+    if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
+    return findNotes(text);
+  },
+});
+
+/**
+ * Notes on the Mac: a new note goes to Apple's Notes app, and quail keeps a copy so search works without reading the
+ * user's other notes. It has the same name as notesTool because a session only ever has one of them.
+ */
+export const macNotesTool = defineTool({
+  name: 'notes',
+  description:
+    "The user's notes. action=add makes a note in Apple's Notes app (text, optional short title). action=search finds notes added this way (empty text lists recent ones). action=delete removes quail's copy by id, not the note in the Notes app.",
+  schema: z.object({
+    action: z.enum(['add', 'search', 'delete']),
+    title: z.string().optional().describe('Short title for add'),
+    text: z.string().optional().describe('Note text, or search query'),
+    id: NOTE_ID,
+  }),
+  risk: (a) => (a.action === 'add' ? 'write' : 'safe'),
+  traits: traitsFor({}),
+  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  label: (a) => {
+    const named = a.title || a.text;
+    return `${a.action}${named ? ` "${named.slice(0, 40)}"` : ''}`;
+  },
+  preview: async (a) => (a.action === 'add' && a.text ? noteText(a.text, a.title) : undefined),
+  async run({ action, title, text, id }) {
     if (action === 'delete') {
-      if (id === undefined) return { output: 'id is required.', isError: true };
-      return store.deleteNote(id)
-        ? { output: `Deleted note #${id}.`, summary: 'deleted' }
-        : { output: `No note #${id}.`, isError: true };
+      return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
     }
-    const hits = store.searchNotes(text ?? '');
+    if (action === 'search') return findNotes(text);
+    if (!text?.trim()) return { output: 'text is required.', isError: true };
+    const note = noteText(text, title);
+    try {
+      await addAppleNote(note);
+    } catch (e) {
+      return { output: appleProblem('Notes', e), isError: true };
+    }
     return {
-      output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
-      summary: countOf(hits.length, 'note'),
+      output: `Added to the Notes app (quail's copy is note #${store.addNote(note)}).`,
+      summary: 'added to Notes',
     };
   },
 });

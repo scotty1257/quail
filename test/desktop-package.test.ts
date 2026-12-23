@@ -63,7 +63,9 @@ describe('packagerOptions', () => {
 
   it('carries the Reminders and microphone usage strings, and no camera or speech-recognition string', () => {
     const info = options(LOCAL_IDENTITY).extendInfo;
-    expect(info.NSAppleEventsUsageDescription).toBe('Quail uses Reminders when you ask it to add or read one.');
+    expect(info.NSAppleEventsUsageDescription).toBe(
+      'Quail uses Reminders and Notes when you ask it to add a reminder or note, or read your reminders.',
+    );
     expect(info.NSMicrophoneUsageDescription).toBe(
       'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
     );

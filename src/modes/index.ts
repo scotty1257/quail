@@ -31,7 +31,7 @@ import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { imageGenTool } from '../tools/imagegen';
 import { locationTools } from '../tools/location';
 import { MOCKUP_TOOL, mockupTool } from '../tools/mockup';
-import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
+import { macNotesTool, memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenTool } from '../tools/screen';
@@ -75,7 +75,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
       const builtins = [
         nowTool,
         memoryTool,
-        notesTool,
+        process.platform === 'darwin' ? macNotesTool : notesTool,
         todosTool,
         ...(process.platform === 'darwin' ? [remindersTool] : []),
         ...webTools(c),
@@ -295,7 +295,9 @@ function chatPrompt(s: Session): string {
     persona && `## Persona and preferences\n${persona}`,
     '## Tools',
     `- memory: save only something lasting the user tells you about themselves: ${WORTH_SAVING} ("I'm vegetarian", "call me Sam"), or what they ask you to remember ("remember that…"), as one short third-person sentence. Never save ${NEVER_SAVED}: "what's the weather in Leeds?" and "help me write this email" save nothing. Never save technical work: code, files, bugs, tools, configuration or where keys are kept.`,
-    "- notes / todos: manage the user's notes and todo list when asked.",
+    process.platform === 'darwin'
+      ? "- notes / todos: manage the user's notes and todo list when asked. A new note goes to Apple's Notes app."
+      : "- notes / todos: manage the user's notes and todo list when asked.",
     process.platform === 'darwin'
       ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.'
       : '',

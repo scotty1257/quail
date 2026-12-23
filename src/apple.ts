@@ -89,6 +89,57 @@ return out`,
   return out.split('\n').filter(Boolean).slice(0, 50);
 }
 
+/** How long Notes gets: the first note waits while the user answers macOS's permission question. */
+const NOTES_TIMEOUT_MS = 60_000;
+
+/** The note is an argument, never part of the script, so nothing in it can run. */
+const ADD_NOTE_SCRIPT = `on run argv
+  tell application "Notes" to make new note at default folder of default account with properties {body:item 1 of argv}
+end run`;
+
+/** A note as plain text, the title on its first line, where Notes reads a note's name. A repeated title is dropped. */
+export function noteText(text: string, title?: string): string {
+  const body = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .trimEnd();
+  const heading = title?.replace(/\s+/g, ' ').trim();
+  if (!heading) return body.trimStart();
+  return body.split('\n')[0].trim() === heading ? body.trimStart() : `${heading}\n${body}`;
+}
+
+const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/** The HTML that Notes takes as a note's body, reading exactly as the plain text does. */
+export function noteHtml(note: string): string {
+  return note
+    .split('\n')
+    .map((line) => line.replace(/[&<>"]/g, (c) => HTML_ENTITIES[c]))
+    .map((line) => line.replace(/^[ \t]+/, (indent) => '&nbsp;'.repeat(indent.replace(/\t/g, '    ').length)))
+    .map((line) => `<div>${line || '<br>'}</div>`)
+    .join('');
+}
+
+/** Makes a note in the default folder of the Notes app. Throws when Notes refuses; appleProblem words the reason. */
+export async function addAppleNote(note: string): Promise<void> {
+  await run('osascript', ['-e', ADD_NOTE_SCRIPT, noteHtml(note)], { timeout: NOTES_TIMEOUT_MS });
+}
+
+/**
+ * Why a call to an Apple app failed, worded for the model to pass on. Reads osascript's own answer (stderr) and not
+ * the error's message, which is the command line and so holds the user's text.
+ */
+export function appleProblem(app: string, e: unknown): string {
+  const { stderr, killed, message } = e as Error & { stderr?: string; killed?: boolean };
+  if (killed || stderr?.includes('-1712'))
+    return `${app} didn't answer in time. Ask the user to check the ${app} app before trying again.`;
+  const answer = stderr?.trim() || message.split('\n')[0];
+  if (/not allowed|-1743|not authori/i.test(answer)) {
+    return `macOS blocked access to ${app}. The user needs to allow it in System Settings → Privacy & Security → Automation.`;
+  }
+  return `${app} error: ${answer.split('\n')[0].replace(/^.*?execution error: /, '')}`;
+}
+
 /** Today's events from Calendar.app (may be slow on big calendars; time-boxed). */
 export async function todaysEvents(): Promise<string[]> {
   const out = await osascript(
@@ -153,13 +204,7 @@ export const remindersTool = defineTool({
       const items = await listReminders();
       return { output: items.join('\n') || 'No open reminders.', summary: `${items.length} open` };
     } catch (e) {
-      const msg = (e as Error).message;
-      return {
-        output: /not allowed|-1743|not authori/i.test(msg)
-          ? 'macOS blocked access to Reminders. The user needs to allow it in System Settings → Privacy & Security → Automation.'
-          : `Reminders error: ${msg.split('\n')[0]}`,
-        isError: true,
-      };
+      return { output: appleProblem('Reminders', e), isError: true };
     }
   },
 });

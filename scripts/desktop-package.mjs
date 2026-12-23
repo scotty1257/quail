@@ -61,7 +61,8 @@ const APP_FILES = [
  * declaring it still files .md under it.
  */
 const INFO = {
-  NSAppleEventsUsageDescription: 'Quail uses Reminders when you ask it to add or read one.',
+  NSAppleEventsUsageDescription:
+    'Quail uses Reminders and Notes when you ask it to add a reminder or note, or read your reminders.',
   NSMicrophoneUsageDescription:
     'Quail listens when you press the mic button or turn on Talk, and turns your speech into text on your Mac.',
   CFBundleDocumentTypes: [
