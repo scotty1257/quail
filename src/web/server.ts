@@ -6,7 +6,7 @@ import type { Config } from '../config';
 import type { SessionHub } from '../engine/hub';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { handleApi } from './api';
-import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
+import { type AuthOptions, handleAuth, overLimitFor, passkeyPrincipal } from './auth';
 import { MOCKUP_FRAME_PATH, mockupFrameHeaders, resolveStatic, SECURITY_HEADERS } from './static';
 import { parseTilePath, TILE_HEADERS, TileSource } from './tiles';
 import { serveSocket } from './wschannel';
@@ -94,7 +94,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { host, auth, st
     return json(res, 403, { error: `This server answers only at ${host}.` });
   }
   if (await handleAuth(req, res, auth)) return;
-  if (await handleApi(req, res, { origin: auth.origin })) return;
+  if (await handleApi(req, res, { origin: auth.origin, overLimit: (r) => overLimitFor(r, auth) })) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Use GET.' });
   if (path.startsWith('/tiles/')) return serveTile(req, res, path, auth, tiles);
   serveStatic(req, res, path, staticRoot, auth.origin);

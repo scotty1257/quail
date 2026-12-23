@@ -128,6 +128,19 @@ export function sessionDevice(id: string, now: number): string | undefined {
   return row.device;
 }
 
+/**
+ * The passkey a live session was signed in with, so a session started on its behalf can be recorded under the same
+ * one. Undefined when the session is unknown or expired, or was saved before passkeys were recorded. Only a lookup: it
+ * doesn't slide the expiry.
+ */
+export function sessionPasskey(id: string, now: number): string | undefined {
+  const row = db().prepare('SELECT passkey, expires FROM web_sessions WHERE hash = ?').get(hashSecret(id)) as
+    | { passkey: string | null; expires: number }
+    | undefined;
+  if (!row || row.expires <= now) return undefined;
+  return row.passkey ?? undefined;
+}
+
 export function endSession(id: string): void {
   db().prepare('DELETE FROM web_sessions WHERE hash = ?').run(hashSecret(id));
 }

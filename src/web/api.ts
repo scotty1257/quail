@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type Episode, episodesSince, storeEpisode } from '../memory/episodes';
 import { storedProfile } from '../memory/profile';
 import { applyEvent, eventsAfter, MAX_SYNCED_TEXT, MEMORY_KINDS, type MemoryEvent } from '../store/memory';
+import { issueAppCode, redeemAppCode, refuseAppCode } from './applink';
 import { COOKIE, cookieValue, passkeyPrincipal, principalOf, readJson, SECRET_SHAPE } from './auth';
 import { hashSecret, issueDeviceToken, newSecret } from './passkeys';
 
@@ -17,11 +18,16 @@ export interface ApiOptions {
   inDb?: <T>(fn: () => T) => T;
   /** The tests move the clock. */
   now?: () => number;
+  /**
+   * Counts a request against its address; true when the address has used up its minute. Without it the iPhone app's
+   * redeem is refused: that route needs no sign-in, so it is never served unlimited.
+   */
+  overLimit?: (req: IncomingMessage) => boolean;
 }
 
 /** A push larger than this is refused unread: 500 events of a few hundred bytes each fit easily. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
-/** The body of a POST that needs no sign-in is `{device}` or `{secret}`, so anyone at all is read no further. */
+/** The body of a POST that needs no sign-in is a name or a secret or two, so anyone at all is read no further. */
 const MAX_OPEN_BODY_BYTES = 1024;
 /** The most events or episodes one request moves, each way. The Mac pushes and pulls in pages this size. */
 export const SYNC_PAGE = 500;
@@ -80,14 +86,18 @@ interface DeviceLink {
 
 const links = new Map<string, DeviceLink>();
 
-/** The POSTs anyone may send: the first and last steps of a device link, from a command line with no token yet. */
-const OPEN_POSTS = new Set(['/api/device/start', '/api/device/poll']);
+/**
+ * The POSTs anyone may send: the first and last steps of a device link, from a command line with no token yet, and the
+ * iPhone app trading its one-time code for a session.
+ */
+const OPEN_POSTS = new Set(['/api/device/start', '/api/device/poll', '/api/app/redeem']);
 
 /**
- * Serves /api/*: the memory the Mac syncs with (events, episodes, profile) and the device link that gives the Mac its
- * token. True when the request was an /api route and has been answered. Memory routes need a device bearer token or a
- * session cookie, asked for before the body is read; a POST carrying a cookie must also come from the page's own
- * origin. Every refusal is a status and a sentence; a malformed body is refused whole, never applied in part.
+ * Serves /api/*: the memory the Mac syncs with (events, episodes, profile), the device link that gives the Mac its
+ * token, and the iPhone app's sign-in (applink.ts). True when the request was an /api route and has been answered.
+ * Memory routes need a device bearer token or a session cookie, asked for before the body is read; a POST carrying a
+ * cookie must also come from the page's own origin. Every refusal is a status and a sentence; a malformed body is
+ * refused whole, never applied in part.
  */
 export async function handleApi(req: IncomingMessage, res: ServerResponse, o: ApiOptions): Promise<boolean> {
   const path = (req.url ?? '').split('?')[0];
@@ -117,6 +127,7 @@ function route(
   // The device link's first and last steps come from a command line that has no token yet.
   if (path === '/api/device/start' && req.method === 'POST') return startLink(res, o, body, now);
   if (path === '/api/device/poll' && req.method === 'POST') return pollLink(res, body, now);
+  if (path === '/api/app/redeem' && req.method === 'POST') return redeem(req, res, o, body, now);
   // Asked again: the sign-in may have been ended while the body was arriving.
   if (!principalOf(req, o)) return notSignedIn(res);
   const route = `${req.method} ${path}`;
@@ -142,9 +153,28 @@ function route(
       if (!passkeyPrincipal(req, o))
         return answer(res, 401, { error: 'Sign in with your passkey to approve a device.' });
       return approveLink(res, body, now);
+    case 'POST /api/app/code':
+      if (!passkeyPrincipal(req, o))
+        return answer(res, 401, { error: 'Sign in with your passkey to sign the app in.' });
+      return issueAppCode(req, res, o, body, now);
     default:
       return answer(res, 404, { error: 'No such route.' });
   }
+}
+
+/** The iPhone app's redeem, behind the sign-in rate limit; refused outright when there is no limiter to count with. */
+function redeem(
+  req: IncomingMessage,
+  res: ServerResponse,
+  o: ApiOptions,
+  body: Record<string, unknown>,
+  now: number,
+): true {
+  if (!o.overLimit) return refuseAppCode(res);
+  if (o.overLimit(req)) {
+    return answer(res, 429, { error: 'Too many sign-in attempts. Wait a minute and try again.' });
+  }
+  return redeemAppCode(res, body, now);
 }
 
 function notSignedIn(res: ServerResponse): true {

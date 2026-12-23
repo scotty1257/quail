@@ -317,6 +317,12 @@ describe('quail web', () => {
     expect(JSON.parse(signedIn.body)).toEqual({ events: [], next: 0 });
   });
 
+  it('counts the iPhone app redeeming its code against the sign-in limit', async () => {
+    const redeem = () => fetchBytes('/api/app/redeem', {}, 'POST');
+    for (let i = 0; i < 10; i++) expect((await redeem()).status).toBe(401);
+    expect((await redeem()).status).toBe(429);
+  });
+
   it('refuses a request for another Host name', async () => {
     expect((await get('/', { host: 'evil.example' })).status).toBe(403);
     expect((await get('/health', { host: 'evil.example' })).status).toBe(403);

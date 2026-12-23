@@ -96,7 +96,7 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
   }
   if (req.method !== 'POST') return answer(res, 405, { error: 'Use POST.' });
   if (req.headers.origin !== o.origin) return answer(res, 403, { error: 'This request came from another site.' });
-  if (overLimit(o, addressOf(req, o))) {
+  if (overLimitFor(req, o)) {
     return answer(res, 429, { error: 'Too many sign-in attempts. Wait a minute and try again.' });
   }
   const body = await readJson(req);
@@ -285,6 +285,14 @@ function consume(challenge: string, kind: Challenge['kind'], o: AuthOptions): Ch
   return found;
 }
 
+/**
+ * Counts a request against its address, sharing the /auth/* allowance; true when the address has used up its minute.
+ * For the sign-in step that lives under /api (the iPhone app's redeem), so it can't be used to guess without limit.
+ */
+export function overLimitFor(req: IncomingMessage, o: AuthOptions): boolean {
+  return overLimit(o, addressOf(req, o));
+}
+
 /** Counts this request against its address; true when the address has used up its minute. */
 function overLimit(o: AuthOptions, address: string): boolean {
   let byAddress = attempts.get(o);
@@ -366,7 +374,8 @@ function clock(o: AuthOptions): number {
   return o.now?.() ?? Date.now();
 }
 
-function answer(res: ServerResponse, status: number, body: Record<string, unknown>): true {
+/** Answers with JSON that nothing may cache, since it can hold a secret. */
+export function answer(res: ServerResponse, status: number, body: Record<string, unknown>): true {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(body));
   return true;
 }
