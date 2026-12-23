@@ -3,6 +3,7 @@
 node_modules
 dist
 macos
+ios
 docs
 test
 .superpowers
