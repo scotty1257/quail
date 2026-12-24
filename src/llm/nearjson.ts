@@ -114,6 +114,23 @@ interface Reading {
   doubt?: Doubt;
 }
 
+/**
+ * What a JSON value that its text's end cut short was going to say, `scan` having read it to there: its open string and
+ * brackets are closed, and an entry that had only begun is left out. Undefined when it can't be read. To tell what it
+ * was, never to run it: the last value in it is a part of one.
+ */
+export function parseCut(text: string, scan: JsonScan): unknown {
+  const close = missing(scan);
+  const whole = scan.inString ? `${text.replace(/(?<!\\)((?:\\\\)*)\\(?:u[\da-f]{0,3})?$/i, '$1')}"` : text;
+  const upToLastEntry = /^[\s\S]*[,{[]/.exec(text)?.[0].replace(/,$/, '');
+  for (const read of [whole, upToLastEntry ?? '']) {
+    try {
+      return parseNearJson(read + close);
+    } catch {}
+  }
+  return undefined;
+}
+
 /** JSON.parse, or, when that fails, JSON.parse of the repaired text (see repairJson). Throws when both fail. */
 export const parseNearJson = (text: string): unknown => readNearJson(text).value;
 

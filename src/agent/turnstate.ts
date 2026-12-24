@@ -81,6 +81,8 @@ export class TurnState {
   announceNudges = 0;
   /** The calls in the last reply's text that weren't run because the model may only have thought of them. */
   thoughtOf: ToolCall[] = [];
+  /** A call was left out of the last reply, which was cut short (Stats.leftOutCall): one with no words isn't empty. */
+  leftOutCall = false;
   /** The model was told so already this turn; it is told once. */
   toldThoughtOf = false;
   /**

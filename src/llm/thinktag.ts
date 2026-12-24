@@ -108,7 +108,7 @@ export function blockGoesOn(fence: string, after: string): boolean {
 }
 
 /** A part of a text. */
-interface Span {
+export interface Span {
   start: number;
   end: number;
 }

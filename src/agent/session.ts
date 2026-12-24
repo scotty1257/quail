@@ -1621,9 +1621,9 @@ export class Session {
           if ((yield* this.finishStep(assistant, state, opts)) === 'done') {
             // An event, not a history message: the stored answer is what the model wrote, and the prefix stays put.
             const { hitLimit, stoppedBy } = answered;
-            if (hitLimit && assistant?.content.trim())
+            if (hitLimit && (assistant?.content.trim() || state.leftOutCall))
               yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
-            if (stoppedBy && assistant?.content.trim())
+            if (stoppedBy && (assistant?.content.trim() || state.leftOutCall))
               yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy));
             return;
           }
@@ -1863,12 +1863,14 @@ export class Session {
           state.thoughtOf = ev.stats.thoughtOf ?? [];
           // Here, since the model can hear of the reply in more ways than one: a plan in it approved, a check, a hook.
           for (const call of state.thoughtOf) state.textNotRun(toolAsked(call, state.byName));
+          state.leftOutCall = !!ev.stats.leftOutCall;
           for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
           // Out of tokens while still thinking: nothing usable came back.
-          if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
+          const { doneReason } = ev.stats.metrics;
+          if (doneReason === 'length' && !m.tool_calls?.length && !m.content.trim() && !state.leftOutCall) {
             watch.tripped = 'decode_cap';
             this.recorder.record(
               req.messages,
@@ -2199,13 +2201,16 @@ export class Session {
     state: TurnState,
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
-    const empty = !assistant?.content.trim();
-    // An empty reply is a failure mode of small models: it is retried once on the heavy model. A heavy model that has
-    // the turn and sends one gives the turn back, once. Otherwise the empty message is dropped.
-    if (empty) {
-      // The reply was never sent: taking it back changes nothing the server has cached.
+    const isBlank = !assistant?.content.trim();
+    // The reply was never sent: taking it back changes nothing the server has cached.
+    if (isBlank) {
       this.conversation.apply({ kind: 'dropLast' });
       this.counted.messages = this.conversation.view.messages.length;
+    }
+    const empty = isBlank && !state.leftOutCall;
+    // An empty reply is a failure mode of small models: it is retried once on the heavy model. A heavy model that has
+    // the turn and sends one gives the turn back, once.
+    if (empty) {
       if (!state.escalated) {
         state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
         const before = this.model;
@@ -2309,7 +2314,8 @@ export class Session {
    */
   private continueApplies(state: TurnState, assistant: Message | undefined): boolean {
     const on = this.settings.checks.continueOnAnnounce && this.mode === 'code' && !this.planMode;
-    if (!on || state.announceNudges >= 2) return false;
+    // One cut short in the call it announced ends the turn, as any cut reply does: the call would only be cut again.
+    if (!on || state.leftOutCall || state.announceNudges >= 2) return false;
     return announcesNextStep(assistant?.content ?? '');
   }
 

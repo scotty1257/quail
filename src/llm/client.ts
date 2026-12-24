@@ -19,7 +19,7 @@ import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
 import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
-import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
+import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from './toolparse';
 
 export type { Message, RequestMetrics, Think, Tool, ToolCall };
 export { BackendError, OllamaUnavailable };
@@ -35,6 +35,8 @@ export interface Stats {
   recoveredCalls: number;
   /** The calls that weren't offered, since a `</think>` after them says the model may only have thought of them. */
   thoughtOf?: ToolCall[];
+  /** The reply was cut short, and a call it held as text was left out of the message: it may be empty for that. */
+  leftOutCall?: true;
   /** The last tool call's raw, unfinished arguments, when the reply ended for length (see BackendEvent 'done'). */
   cutOffArguments?: string;
   /** The raw argument text of each call that could not be read, by its place in the message (see BackendEvent 'done'). */
@@ -177,14 +179,12 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       const m = ev.metrics;
       // A reply the length limit or the provider cut may lack more of a call than its last bracket.
       const ended = !wasCut(m.doneReason);
-      // What the provider stopped is no finished step: as for a native call, none in its text runs, even a whole one.
-      const readable = providerStop(m.doneReason) ? new Map() : known;
-      const { message, recovered, thoughtOf } = assistantMessage(
+      const { message, recovered, thoughtOf, leftOutCall } = assistantMessage(
         ev.content,
         ev.thinking,
         ev.toolCalls,
-        readable,
-        ended,
+        known,
+        { ended, stopped: !!providerStop(m.doneReason) },
       );
       const tail = filter?.finish(recovered > 0, ended, !ev.thinking);
       if (tail) yield { type: 'text', text: tail };
@@ -200,13 +200,19 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
           metrics: m,
           recoveredCalls: recovered,
           ...(thoughtOf?.length ? { thoughtOf } : {}),
+          ...(leftOutCall ? { leftOutCall } : {}),
           ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
           ...(ev.unreadArguments ? { unreadArguments: ev.unreadArguments } : {}),
         },
       };
     }
   } catch (e) {
-    if (isAbort(e, o.signal)) throw abortError();
+    if (isAbort(e, o.signal)) {
+      // What was held back is the answer's too, but for a call in it.
+      const tail = filter?.finish(false, false, true);
+      if (tail) yield { type: 'text', text: tail };
+      throw abortError();
+    }
     // Retry without a feature the model rejected — only if nothing was streamed yet.
     if (!emitted && e instanceof BackendError) {
       if (e.kind === 'no_think' && useThink !== undefined) {
@@ -252,13 +258,14 @@ function assistantMessage(
   thinking: string,
   toolCalls: ToolCall[],
   known: Map<string, ToolParameters | undefined>,
-  ended: boolean,
-): { message: Message; recovered: number; thoughtOf?: ToolCall[] } {
+  { ended, stopped }: { ended: boolean; stopped: boolean },
+): { message: Message; recovered: number } & Pick<Stats, 'thoughtOf' | 'leftOutCall'> {
   toolCalls = toolCalls.map((call) => underDeclaredName(call, known));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
   let thoughtOf: ToolCall[] | undefined;
-  if (!toolCalls.length && known.size) {
+  // What the provider stopped is no finished step: as for a native call, none in its text runs, even a whole one.
+  if (!toolCalls.length && known.size && !stopped) {
     const found = writtenCalls(content, known, { ended, mayReason: !thinking });
     if (found.calls.length) {
       toolCalls = found.calls;
@@ -266,10 +273,11 @@ function assistantMessage(
       recovered = found.calls.length;
     } else if (!thinking && content.includes(THINK_CLOSE)) thoughtOf = writtenCalls(content, known, { ended }).calls;
   }
-  const message: Message = { role: 'assistant', content };
+  const left = ended || recovered || !known.size ? content : withoutCalls(content, known, { mayReason: !thinking });
+  const message: Message = { role: 'assistant', content: left };
   if (thinking) message.thinking = thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
-  return { message, recovered, thoughtOf };
+  return { message, recovered, thoughtOf, leftOutCall: left === content ? undefined : true };
 }
 
 /**

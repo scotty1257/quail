@@ -300,6 +300,6 @@ describe('such a call through chatStream (#353)', () => {
 
   it('runs when the model ended the reply, not when the length limit did', async () => {
     expect(await reply(unfinished)).toEqual({ shown: '', calls: [{ path: 'a.txt' }] });
-    expect(await reply(unfinished, 'length')).toEqual({ shown: unfinished, calls: undefined });
+    expect(await reply(unfinished, 'length')).toEqual({ shown: '', calls: undefined });
   });
 });

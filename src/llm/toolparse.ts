@@ -6,11 +6,12 @@ import {
   markDoubt,
   missing,
   nextNonSpace,
+  parseCut,
   parseNearJson,
   scanFrom,
   scanJson,
 } from './nearjson';
-import { finder, lastPossibleClose, taggedReasoning } from './thinktag';
+import { finder, lastPossibleClose, type Span, taggedReasoning } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, valueEnds, xmlCall } from './xmlcall';
 
@@ -23,7 +24,8 @@ import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, va
  * Only a name that stands for a tool in `known` is accepted (resolveToolName, as for a native call), and the call gets
  * that tool's name. An answer can hold JSON with such a name that is no call (a package.json, an example): see
  * `isMade`. `before` is the reply up to `text`, when `text` is only its end. `ended` says the model ended the reply
- * itself: a call at its very end that lacks a last bracket or end tag is then whole, and otherwise it was cut short.
+ * itself: a call at its very end that lacks a last bracket or end tag is then whole, and otherwise it was cut short
+ * and is in neither the calls nor the rest (see cutCall).
  * `mayReason` says that `text` may hold the model's reasoning, since none was found apart from it (see notReasoned).
  */
 export function extractToolCalls(
@@ -33,31 +35,164 @@ export function extractToolCalls(
 ): { calls: ToolCall[]; rest: string } {
   const before = o.before ?? '';
   const reply = new ReplyText(before + text);
-  let made: MadeCalls[] = [];
-  let from = before.length;
-  // One pass over both shapes, so what one holds in a string or a parameter is never taken for a call in the other.
-  for (const { index } of reply.text.matchAll(CALL_START)) {
-    if (index < from) continue;
-    if (reply.isHopeless) break;
-    const read =
-      reply.text[index] === '<'
-        ? readXml(reply, index, known, o.ended)
-        : readJson(reply, index, known, { ended: o.ended });
-    from = read.end;
-    if (!read.calls.length) continue;
-    made.push({ ...read, start: index });
-  }
-  made = notReasoned(made, reply.text, o.mayReason);
+  const made = wholeCalls(reply, before.length, known, o);
+  const calls = made.flatMap((m) => m.calls);
+  const cut = calls.length && !o.ended ? cutCall(reply.text, before.length, made.at(-1)!.end, known) : undefined;
 
   let rest = '';
   let kept = before.length;
-  for (const { start, end } of made) {
+  for (const { start, end } of cut ? [...made, cut] : made) {
     rest += reply.text.slice(kept, start);
     kept = end;
   }
   rest += reply.text.slice(kept);
-  const calls = made.flatMap((m) => m.calls);
   return { calls, rest: calls.length ? stripWrappers(rest) : rest };
+}
+
+/**
+ * The end of a reply that was cut short and whose calls don't run, without those calls: the whole ones, and one that
+ * was cut short itself. `before` and `mayReason` are as for extractToolCalls. Nobody knows what would have come after
+ * the cut, so a call that words after it could make an example, as in a code block, stays, as does all else that may be
+ * the answer's own.
+ */
+export function withoutCalls(
+  text: string,
+  known: KnownTools,
+  o: { before?: string; mayReason?: boolean } = {},
+): string {
+  const before = o.before ?? '';
+  const reply = new ReplyText(before + text);
+  const s = reply.text;
+  const whole = wholeCalls(reply, before.length, known, { ...o, wordsFollow: true });
+  const taken = whole.map((call) => withWrapper(s, call));
+  const cut = cutCall(s, before.length, taken.at(-1)?.end ?? 0, known);
+  if (cut) taken.push(cut);
+  if (!taken.length) return text;
+
+  let left = '';
+  let kept = before.length;
+  for (const { start, end } of taken) {
+    left = joined(left, s.slice(kept, Math.max(kept, start)));
+    kept = Math.max(kept, end);
+  }
+  return joined(left, s.slice(kept)).trimEnd();
+}
+
+/** Two pieces of an answer that a call stood between. One that is blank keeps its line breaks: words may stand before. */
+const joined = (a: string, b: string) => (a.trim() && b.trim() ? `${a.trimEnd()}\n\n${b.trimStart()}` : a + b);
+
+/** The calls from `from` on that a reply makes. One pass over both shapes: see readJson for `wordsFollow`. */
+function wholeCalls(
+  reply: ReplyText,
+  from: number,
+  known: KnownTools,
+  o: { ended?: boolean; mayReason?: boolean; wordsFollow?: boolean },
+): MadeCalls[] {
+  const made: MadeCalls[] = [];
+  // Both shapes at once, so what one holds in a string or a parameter is never taken for a call in the other.
+  for (const { index } of reply.text.matchAll(CALL_START)) {
+    if (index < from) continue;
+    if (reply.isHopeless) break;
+    const read = reply.text[index] === '<' ? readXml(reply, index, known, o) : readJson(reply, index, known, o);
+    from = read.end;
+    if (read.calls.length) made.push({ ...read, start: index });
+  }
+  return notReasoned(made, reply.text, o.mayReason);
+}
+
+/** The end marker of a call, or the end of its code block, that a cut reply has only begun. */
+const CUT_AFTER = /\s*(?:<\/?\|?[^>\s]{0,80}|\[\/\w{0,80}|`{1,2}|~{1,2})$/y;
+/** The fence of a code block that is labelled as a call, right before the call. */
+const CALL_BLOCK = /(?:`{3,}|~{3,})(?:tool_calls?|tool_code)[ \t]*\n\s*$/i;
+/** A marker that a cut reply has only begun, on a line of its own, as far as it can be nothing else. */
+const CUT_MARKER = /(?:^|\n)[ \t]*((?:<\|?tool_c|\[TOOL_|<function_c)[\w|]{0,20})$/;
+
+/** What says that a call before it had ended, or was only thought of: what follows is the answer's own. */
+const CALL_ENDED =
+  /<\/(?:function|tool_calls?|function_calls?|think)>|<\|\/tool_call|<\|tool_call_end|\[\/TOOL_CALLS\]/g;
+
+/** A call with the markers around it, or the code block that is labelled as a call. */
+function withWrapper(s: string, call: Span): Span {
+  const start = wrapperStart(s, call.start);
+  let end = call.end + (matchAt(MARKER_AFTER, s, call.end)?.[0].length ?? 0);
+  const fence = nextNonSpace(s, end);
+  if (CALL_BLOCK.test(s.slice(start, call.start))) end = fence + (matchAt(CLOSING_FENCE, s, fence)?.[0].length ?? 0);
+  return { start, end: end + (matchAt(CUT_AFTER, s, end)?.[0].length ?? 0) };
+}
+
+/** Where the markers before a call that starts at `at` start, or the code block that is labelled as a call. */
+function wrapperStart(s: string, at: number): number {
+  for (const wrapper of [MARKER_BEFORE, CALL_BLOCK])
+    at -= wrapper.exec(s.slice(Math.max(0, at - MARKER_LENGTH), at))?.[0].length ?? 0;
+  return at;
+}
+
+/**
+ * The call that the end of a reply cut short, with its markers: from `from` on, `passed` being where the last whole
+ * call ends. Undefined when there is none, or when it isn't clear that it is one: a call that can't be read, with its
+ * end after it, may have the rest of the answer behind it.
+ */
+function cutCall(text: string, from: number, passed: number, known: KnownTools): Span | undefined {
+  const reply = new ReplyText(text);
+  const { length } = text;
+  const cutAt = (at: number) => ({ start: Math.max(from, wrapperStart(text, at)), end: length });
+  const lastEnded = [...text.matchAll(CALL_ENDED)].at(-1)?.index ?? -1;
+  let next = Math.max(from, passed);
+  for (const { index } of text.matchAll(CALL_START)) {
+    if (index < next) continue;
+    if (reply.isHopeless) return;
+    if (text[index] === '<') {
+      if (index > lastEnded && isCutXml(reply, index, known)) return cutAt(index);
+      continue;
+    }
+    if (reply.leftOpen(index) !== undefined && !reply.isMarked(index)) continue;
+    const scan = scanFrom(index);
+    const end = reply.scan(scan);
+    if (end >= 0) next = end;
+    else if (index > lastEnded && isCutJson(reply, scan, index, known)) return cutAt(index);
+  }
+  // Only the marker had come, or a part of it.
+  const begun = CUT_MARKER.exec(text.slice(-MARKER_LENGTH))?.[1].length ?? 0;
+  const isMarker = begun ? reply.placeOf(length - begun, length).within === 'own line' : reply.isMarked(length);
+  return isMarker && opensLine(reply, length - begun) ? cutAt(length - begun) : undefined;
+}
+
+/** Whether a call at `at`, or its marker, starts a line of the answer, in no code: where a model makes its calls. */
+function opensLine(reply: ReplyText, at: number): boolean {
+  const { within } = reply.placeOf(at, reply.text.length);
+  return within === 'own line' && /(?:^|\n)[ \t]*$/.test(reply.text.slice(0, wrapperStart(reply.text, at)));
+}
+
+/** The name in the JSON of a call. */
+const CALL_NAME = /"(?:name|tool|tool_name|function)"\s*:\s*"([^"]*)"/;
+
+/** Whether the JSON at `start`, which `scan` found open at the reply's end, is a call. */
+function isCutJson(reply: ReplyText, scan: JsonScan, start: number, known: KnownTools): boolean {
+  const json = reply.text.slice(start);
+  const place = { ...reply.placeOf(start, reply.text.length), wordsFollow: true };
+  if (place.marked) {
+    const written = CALL_NAME.exec(json)?.[1];
+    if (written === undefined) return opensLine(reply, start);
+    const { name, calledAs } = resolveToolName(written, known);
+    return known.has(name) && !isQuoted(place, !!calledAs);
+  }
+  const calls = callsIn(parseCut(json, scan), known, () => place);
+  // Of a definition, no more than the names of the arguments may have come.
+  const mayDefine = /"(?:parameters|input_schema)"\s*:/.test(json);
+  return calls.some((call) => !mayDefine || !Object.values(call.function.arguments).every(isObject));
+}
+
+/** Whether the block in the XML shape at `start`, which has no end, is a call. */
+function isCutXml(reply: ReplyText, start: number, known: KnownTools): boolean {
+  const s = reply.text;
+  const tag = functionTag(s, start);
+  if (!tag) return !/[<>\s]/.test(s.slice(start + FUNCTION_TAG.length)) && opensLine(reply, start);
+  const { name, calledAs } = resolveToolName(tag.name, known);
+  const body = s.slice(nextNonSpace(s, tag.end));
+  if (!known.has(name) || !BODY_STARTS.some((b) => body.startsWith(b) || b.startsWith(body))) return false;
+  if (isQuoted({ ...reply.placeOf(start, s.length), wordsFollow: true }, !!calledAs)) return false;
+  const showsTags = isMention(s, tag.end) ?? /^<parameter=[^<>\s]+>(?:[ \t]+[^\s<]|[,.;:!?)])/.test(body);
+  return !showsTags && (body.includes('>') || opensLine(reply, start));
 }
 
 /** Calls and where in the reply they are written. */
@@ -159,16 +294,22 @@ function isDefinition(entry: unknown): boolean {
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The call the XML at `start` makes (see xmlcall.ts). */
-function readXml(reply: ReplyText, start: number, known: KnownTools, ended: boolean | undefined): Read {
+function readXml(
+  reply: ReplyText,
+  start: number,
+  known: KnownTools,
+  o: { ended?: boolean; wordsFollow?: boolean } = {},
+): Read {
   const s = reply.text;
   const written = functionTag(s, start);
   if (!written) return { calls: [], end: start + 1 };
   const { name, calledAs } = resolveToolName(written.name, known);
-  const call = xmlCall(s, start, { ends: reply.valueEnds, takes: known.get?.(name), ended });
+  const call = xmlCall(s, start, { ends: reply.valueEnds, takes: known.get?.(name), ended: o.ended });
   // Only the tag, in an answer about it. With parameters it is a call cut short, and the rest of the reply is its text.
   if (!call)
     return { calls: [], end: s.startsWith('<parameter=', nextNonSpace(s, written.end)) ? s.length : written.end };
-  const made = known.has(name) && !isQuoted(reply.placeOf(start, call.end), !!calledAs);
+  const place = reply.placeOf(start, call.end);
+  const made = known.has(name) && !isQuoted(o.wordsFollow ? { ...place, wordsFollow: true } : place, !!calledAs);
   return { calls: made ? [{ function: { name, arguments: call.args } }] : [], end: call.end };
 }
 
@@ -614,8 +755,8 @@ export class ToolCallFilter {
 
   /**
    * The reply ended; `recovered` says whether calls were recovered from its text, and `ended` and `mayReason` are as for
-   * extractToolCalls. Returns what is left to show: the held text as it was, or, after a recovered call, the held
-   * part's text without the call and its wrapper.
+   * extractToolCalls. Returns what is left to show: the held text as it was, or, after a recovered call or when the
+   * reply was cut short, the held part's text without the calls and their wrappers.
    */
   finish(recovered: boolean, ended = false, mayReason = false): string {
     this.lookAgainAt = 0;
@@ -624,7 +765,7 @@ export class ToolCallFilter {
     const before = this.dropped + text.slice(0, this.shown);
     const unshown = text.slice(this.shown);
     this.shown = text.length;
-    if (!recovered) return last + unshown;
+    if (!recovered) return last + (ended ? unshown : withoutCalls(unshown, this.known, { before, mayReason }));
     const r = extractToolCalls(unshown, this.known, { before, ended, mayReason });
     return last + (r.calls.length ? r.rest : unshown);
   }

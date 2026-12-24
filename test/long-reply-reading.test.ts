@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ThinkSplitter } from '../src/llm/openai';
 import type { ToolParameters } from '../src/llm/toolnames';
-import { extractEditBlocks, extractToolCalls, ToolCallFilter } from '../src/llm/toolparse';
+import { extractEditBlocks, extractToolCalls, ToolCallFilter, withoutCalls } from '../src/llm/toolparse';
 
 /**
  * A small model that gets stuck repeats itself up to the length limit. Reading such a reply must take time in line with
@@ -71,6 +71,8 @@ const BEFORE = {
 /** Every way a reply is read, whole or as it streams in. */
 const READERS: Record<string, (reply: string) => unknown> = {
   extractToolCalls: (reply) => extractToolCalls(reply, tools, { ended: true, mayReason: true }),
+  'extractToolCalls, cut short': (reply) => extractToolCalls(reply, tools, { mayReason: true }),
+  withoutCalls: (reply) => withoutCalls(reply, tools, { mayReason: true }),
   extractEditBlocks: (reply) => extractEditBlocks(reply),
   ToolCallFilter: (reply) => new ToolCallFilter(tools).push(reply),
   'ToolCallFilter in pieces': (reply) => {
