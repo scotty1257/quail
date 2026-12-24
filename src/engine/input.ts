@@ -35,7 +35,7 @@ export interface Input {
   notAttached?: string;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
-  /** What the transcript and the title show in place of `text`: a command as typed, a briefing's name (StoredMessage). */
+  /** Shown for `text` in the transcript and the title: a command as typed, a briefing's name (StoredMessage). */
   label?: string;
   /** The model and thinking a custom command names for this turn alone. */
   pins?: TurnPins;

@@ -615,8 +615,8 @@ export class SessionHost {
 
   /**
    * Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. Returns the
-   * turn's id, or undefined when the message waits, or when the conversation closed while a command got it ready: a turn
-   * there would change files with nobody to see it.
+   * turn's id, or undefined when the message waits, or when the conversation closed while a command got it ready: a
+   * turn there would change files with nobody to see it.
    */
   private startTurn(live: Live, input: Input): string | undefined {
     if (live.closing) return;

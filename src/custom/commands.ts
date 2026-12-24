@@ -32,8 +32,8 @@ import { onOneLine, parseFrontmatter, scanSkills, withoutComment } from './skill
  * command is used.
  *
  * A cloned repo can ship commands, so until the user trusts the project (/trust) a project command's !`cmd` doesn't
- * run, the model it names isn't used (that would send the whole conversation there), and it doesn't replace a command or
- * a skill of the user's. A plugin's shell runs like a user command's: turning the plugin on was the user's choice.
+ * run, the model it names isn't used (that would send the whole conversation there), and it doesn't replace a command
+ * or a skill of the user's. A plugin's shell runs like a user command's: turning the plugin on was the user's choice.
  */
 /**
  * A typed slash command split into its name and arguments. Only the one space (or newline) after the name is

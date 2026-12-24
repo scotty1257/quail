@@ -842,7 +842,7 @@ export function Select<T>({
 
 // ── memory review (end of chat) ─────────────────────────────────────────────
 
-/** Asks which facts to keep. As in a Select, an Enter typed ahead saves nothing: `facts` must be one array throughout. */
+/** Asks which facts to keep. As in a Select, an Enter typed ahead saves nothing: `facts` must stay the same array. */
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
   const shownFor = useShownFor(facts);
   const [i, setI] = useState(0);

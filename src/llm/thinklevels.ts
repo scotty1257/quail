@@ -94,7 +94,7 @@ export function onLevel(config: Config, model: string, mode: Mode): ThinkLevel {
   return clampLevel(start === 'off' ? 'high' : start, offeredLevels(config, model));
 }
 
-/** The words a `think:` line in a command's or an agent's file may hold: the levels, and YAML's ways to write on and off. */
+/** What a `think:` line in a command's or an agent's file may say: the levels, and YAML's words for on and off. */
 const ASKED: Record<string, Think> = {
   low: 'low',
   medium: 'medium',

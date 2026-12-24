@@ -2014,8 +2014,8 @@ export class Session {
   }
 
   /**
-   * The provider a custom command's turn sends this conversation to for the first time, or undefined: its file named the
-   * model, and nobody chose it as /model does. Not the provider of the conversation's own model, nor one an earlier
+   * The provider a custom command's turn sends this conversation to for the first time, or undefined: its file named
+   * the model, and nobody chose it as /model does. Not the provider of the conversation's own model, nor one an earlier
    * command here named (its message is stored with the model, so a reopened conversation knows too).
    */
   private newToProvider(): string | undefined {

@@ -105,8 +105,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * Today's briefing by its name, a custom command, skill or MCP prompt as the line that was typed. The prompt itself,
  * shown as a message, read as one the owner had sent.
  *
- * `pins` are the model and thinking a custom command's file named for the turn the message started: a retry runs on them
- * again (readPins).
+ * `pins` are the model and thinking a custom command's file named for the turn the message started: a retry runs on
+ * them again (readPins).
  *
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.

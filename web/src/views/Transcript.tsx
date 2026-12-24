@@ -1030,8 +1030,9 @@ function AnswerMessage({ row, drawing }: { row: AnswerRow; drawing: Drawing }): 
 }
 
 /**
- * Each tone's mark, the terminal's own (src/ui/components.tsx) but for the accent's. The accent is news about the conversation itself (it was reopened from its last save), so it gets a
- * clock turning back rather than the info dot, which read as a stray full stop before the words.
+ * Each tone's mark, the terminal's own (src/ui/components.tsx) but for the accent's. The accent is news about the
+ * conversation itself (it was reopened from its last save), so it gets a clock turning back rather than the info dot,
+ * which read as a stray full stop before the words.
  */
 const LINE_MARK: Record<LineTone, ReactNode> = {
   warn: '▲',
@@ -1041,7 +1042,7 @@ const LINE_MARK: Record<LineTone, ReactNode> = {
   error: '✗',
 };
 
-/** What a screen reader hears before a line's words, since the mark and the colour are for the eye: plain news has none. */
+/** What a screen reader hears before a line's words, as mark and colour are for the eye: plain news has none. */
 const LINE_WORD: Partial<Record<LineTone, string>> = { warn: 'Warning', ok: 'Done', error: 'Error' };
 
 /** The icon a notice's topic draws in place of its tone's mark. */

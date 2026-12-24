@@ -129,10 +129,10 @@ export interface CommandHost {
   diff(patch: string): void;
   /**
    * Mark the front end busy while `run` works (/compact, /rewind and /retry putting files back), and pick up the
-   * messages queued meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. `next` gets
-   * what `run` resolved with once the conversation is free again: a turn it starts goes ahead of what was queued. The
-   * signal is aborted when the owner stops it (Esc in the terminal, Stop on a page) or the conversation closes, as a
-   * turn's is; files that have begun to go back all go back.
+   * messages queued meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. `next`
+   * gets what `run` resolved with once the conversation is free again: a turn it starts goes ahead of what was queued.
+   * The signal is aborted when the owner stops it (Esc in the terminal, Stop on a page) or the conversation closes, as
+   * a turn's is; files that have begun to go back all go back.
    */
   working<T>(
     phase: 'compacting' | 'rewinding',

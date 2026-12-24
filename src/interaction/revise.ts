@@ -54,8 +54,8 @@ const STOPPED_RETRY =
  *
  * Step 1 waits on other things (a hook), and another client or command can change the conversation meanwhile. So before
  * step 2 and again before step 3 the conversation must be the one the revision was planned against: the same session,
- * and no change since (its generation). Otherwise it is refused as `changed`. A retry holds the conversation from step 2
- * on (host.working): files must not go back under a turn that has just started, and a message sent meanwhile waits
+ * and no change since (its generation). Otherwise it is refused as `changed`. A retry holds the conversation from step
+ * 2 on (host.working): files must not go back under a turn that has just started, and a message sent meanwhile waits
  * behind the retried one.
  */
 export async function reviseConversation(

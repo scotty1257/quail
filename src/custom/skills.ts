@@ -138,7 +138,10 @@ function scalarValue(first: string, more: string[]): string {
   return value;
 }
 
-/** Text without the YAML comment that ends it, for a value that never holds a ` #` of its own (a model, a tool, a `think:` word). */
+/**
+ * Text without the YAML comment that ends it, for a value that never holds a ` #` of its own (a model, a tool, a
+ * `think:` word).
+ */
 export const withoutComment = (text: string) => text.replace(/(^|\s)#.*$/, '').trim();
 
 /**
