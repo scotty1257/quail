@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":4,"turnId":"t2","at":1797170760000,"controller":{"kind":"turn.started","turnId":"t2","input":"What is this?","images":["c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2"],"imagesGone":1}}

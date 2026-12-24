@@ -187,7 +187,7 @@ export const methodSchemas = {
    * Hub (1.11): the bytes of a picture a tool saved for the owner (a tool result's `shownImages`), by its absolute
    * path. The hub serves only a png, jpeg, webp or gif file below the conversation's `.quail/images`, and answers with
    * a reply and then one binary message to that client alone, as viewer.mesh does.
-   * 1.25: or of an image sent with one of the conversation's messages (`sent`, an id from a replayed turn.started).
+   * 1.25: or of an image sent with one of the conversation's messages (`sent`, an id from its turn.started).
    */
   'image.read': z.union([
     z.strictObject({ sessionId, path: absolutePath.max(4096) }),

@@ -96,9 +96,9 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   shows it beside the message and makes none up.
 - `status.changed`, and the replies to `session.open`, `session.snapshot` and `session.attach`, carry how full the
   context is: `contextUsed` (the tokens the conversation holds as the engine counts them: what the server measured
-  for the last prompt and its reply, the number the terminal's status line is drawn from; 0 until the first reply of
-  a new or resumed conversation is measured, and after `/clear`, `/retry`, `/edit`, `/delete` (or `session.revise`)
-  and a `/rewind` that trims the conversation), `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and
+  for the last prompt and its reply, the number the terminal's status line is drawn from; a resumed conversation starts
+  with the count it was saved with; 0 until the first reply of a new conversation is measured, and after `/clear`,
+  `/retry`, `/edit`, `/delete` (or `session.revise`) and a `/rewind` that trims the conversation), `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and
   `contextCompactAt` (the count past which it summarises before the next request). These are a client's only source
   for its meter: a `status.changed` follows every change, so during a turn one comes after each `assistant` event
   and each `compacted` event, when a turn moves to the heavy model and back, and after a command that changes the
@@ -616,3 +616,21 @@ for what one could not do. A command's plain information has `info`. A notice wi
 A `status.changed` event, and the `session.snapshot` and `session.attach` replies, may say `canStop: false` beside a true
 `busy`: files are going back (`/rewind`, `/retry`), which `turn.interrupt` does not end. A client then offers no Stop.
 Where `busy` comes without it, Stop works.
+
+1.25 names the images that went with the owner's messages. A `turn.started` event has an optional `images`: the ids
+of the images its message was sent with, live and when a saved conversation is replayed. `imagesGone` is how many more
+it had that could not be read back from the save; the model is told of them too, and a message sent again (`/retry`,
+`session.revise`) keeps both. The hub serves them through `image.read`, which since 1.11 gives the bytes of a picture a
+tool saved for the owner. That request names the picture in one of two ways:
+
+- `path`: a picture in a `tool_end` result's `shownImages`, by its absolute path. Only a png, jpeg, webp or gif file in
+  the conversation's own `.quail/images` folder is served.
+- `sent`: an image sent with one of the conversation's messages, by an id from `turn.started`. It is never read as a
+  path. A picture a tool took for the model alone, such as a screenshot, has no id a client is told and is not served.
+
+Either way the reply is `{ imageId, bytes, mime }`, with one binary message after it for that client alone, as for
+`viewer.mesh`. An image nothing holds is `notFound`, and one too big for the connection is `tooLarge`. The stdio helper,
+which sends no binary, serves neither.
+
+The reply to `config.set` has an optional `note`: what else the change does, or what it does not reach in a conversation
+that is already open, in sentences to show after "Saved.".
