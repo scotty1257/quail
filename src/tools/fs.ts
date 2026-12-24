@@ -9,7 +9,7 @@ import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
-import { rgGlobs, splitGlobs, writtenOut } from './globs';
+import { matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -346,26 +346,34 @@ export const grepTool = defineTool({
     const folder = info.isDirectory() ? target : dirname(target);
     const root = within(ctx.cwd, folder) ? ctx.cwd : folder;
     const { flags: skips, note: nothingNote } = await leftOut(target, root, ctx.signal);
-    const which = [...rgGlobs(glob ?? '', root, folder).map((g) => `--glob=${g}`), ...skips];
+    const globs = rgGlobs(glob ?? '', root, folder);
+    const which = [...globs.map((g) => `--glob=${g}`), ...skips];
     const args = ['--json', '-m', String(PER_FILE_CAP + 1), ...which];
-    const search = (flags: string[]) =>
-      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, root, ctx, blocked, nothingNote);
-    // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
-    // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
-    const withCaseRetry = async (flags: string[]) => {
-      const r = await search(flags);
-      if (r.summary !== 'no matches' || !hasCasedLetters(pattern)) return r;
-      const loose = await search([...flags, '--ignore-case']);
-      return loose.summary === 'no matches' ? r : { ...loose, output: `${CASE_NOTE}\n${loose.output}` };
+    const searchFor = async (regex: string): Promise<GrepResult> => {
+      const search = (flags: string[]) =>
+        searchWithRg([...args, ...flags, '--regexp', regex, '--', target], target, root, ctx, blocked, nothingNote);
+      // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
+      // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
+      const withCaseRetry = async (flags: string[]) => {
+        const r = await search(flags);
+        if (r.summary !== 'no matches' || !hasCasedLetters(regex)) return r;
+        const loose = await search([...flags, '--ignore-case']);
+        return loose.summary === 'no matches' ? r : { ...loose, output: `${CASE_NOTE}\n${loose.output}` };
+      };
+      const found = await searchAsMeant(withCaseRetry);
+      if (found !== 'no rg') return found;
+      return (await grepFallback(regex, { target, root, globs, cwd: ctx.cwd, blocked })) ?? noFileMatches(glob);
     };
-    const found = await searchAsMeant(withCaseRetry);
-    if (found === 'no rg') return grepFallback(pattern, target, ctx.cwd, blocked);
-    if (!glob || found.summary !== 'no matches' || (await hasFile([...which, '--', target], root, ctx.signal)))
-      return found;
-    return {
-      output: `No file matches the glob "${glob}", so nothing was searched. Write it like "*.ts" or "src/**/*.ts"; to search one folder, give it as path.\n${nothingNote}`,
-      summary: 'no file matches the glob',
-    };
+    const found = await searchFor(pattern);
+    if (found.summary !== 'no matches') return found;
+    if (glob && !(await hasFile([...which, '--', target], root, ctx.signal)))
+      return noFileMatches(glob, `\n${nothingNote}`);
+    // The pattern may be written for another tool: `/needle/i`, `"needle"`, `a\|b`.
+    const meant = patternMeant(pattern);
+    const other = meant === undefined ? found : await searchFor(meant);
+    if (other.isError || other.summary === 'no matches') return found;
+    const note = `Nothing matches ${pattern} as it is written. Write ${meant} instead. Its matches:`;
+    return { ...other, output: `${note}\n${other.output}` };
   },
 });
 
@@ -378,6 +386,12 @@ const canRead = (abs: string, isFolder: boolean): Promise<boolean> =>
     () => true,
     () => false,
   );
+
+/** The answer when the glob, not the pattern, is why nothing was found. */
+const noFileMatches = (glob = '', note = ''): GrepResult => ({
+  output: `No file matches the glob "${glob}", so nothing was searched. Write it like "*.ts" or "src/**/*.ts"; to search one folder, give it as path.${note}`,
+  summary: 'no file matches the glob',
+});
 
 type GrepResult = { output: string; summary?: string; isError?: boolean };
 
@@ -795,16 +809,30 @@ export function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) =>
  */
 export function literalPattern(pattern: string): { re: RegExp; literal: boolean } {
   try {
-    return { re: new RegExp(pattern), literal: false };
+    // rg takes "(?i)" at the start for ignoring case; JavaScript has a flag for that.
+    const [, inline, rest] = /^(\(\?i\))?(.*)$/s.exec(pattern)!;
+    return { re: new RegExp(rest, inline ? 'i' : ''), literal: false };
   } catch {
     return { re: new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), literal: true };
   }
 }
 
-async function grepFallback(pattern: string, target: string, cwd: string, blocked = blockedFiles({})) {
+/** What the search without ripgrep needs: `globs` are read from `root`, and files are named from `cwd`. */
+type WalkedSearch = {
+  target: string;
+  root: string;
+  globs: string[];
+  cwd: string;
+  blocked: ReturnType<typeof blockedFiles>;
+};
+
+/** The search where ripgrep isn't installed. Undefined when no file in the folder matches the globs. */
+async function grepFallback(pattern: string, search: WalkedSearch): Promise<GrepResult | undefined> {
+  const { target, root, globs, cwd, blocked } = search;
   const { re, literal } = literalPattern(pattern);
+  let searched = 0;
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
-  async function findHits(search: RegExp) {
+  async function findHits(regex: RegExp) {
     const hits: string[] = [];
     async function walk(p: string, top = false) {
       if (hits.length > TOTAL_CAP) return;
@@ -812,10 +840,12 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (!s || s.isSymbolicLink()) return;
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-      } else if (s.isFile() && s.size < 2_000_000 && !blocked.test(p)) {
+      } else if (s.isFile() && (top || matchesGlobs(globs, relative(root, p)))) {
+        searched++;
+        if (s.size >= 2_000_000 || blocked.test(p)) return;
         const text = await readPlainFile(p).then(decodeText, () => '');
         for (const [i, l] of text.split('\n').entries()) {
-          const m = hits.length <= TOTAL_CAP ? search.exec(l) : null;
+          const m = hits.length <= TOTAL_CAP ? regex.exec(l) : null;
           if (m) hits.push(`${relative(cwd, p)}:${i + 1}:${aroundMatch(l, m.index, m[0].length)}`);
         }
       }
@@ -824,6 +854,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
     return hits;
   }
   const exact = await findHits(re);
+  if (globs.length && !searched) return undefined;
   // Same retry as the rg path: only when nothing matched, and only if the pattern has letters whose case can change.
   const loose = exact.length || !hasCasedLetters(pattern) ? [] : await findHits(new RegExp(re.source, 'i'));
   const hits = exact.length ? exact : loose;

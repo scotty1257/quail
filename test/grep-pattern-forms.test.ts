@@ -1,0 +1,116 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { grepTool } from '../src/tools/fs';
+import { matchesGlobs, patternMeant } from '../src/tools/globs';
+import type { ToolResult } from '../src/tools/registry';
+import { realTempDir, toolCtx } from './helpers';
+
+const hasRg = spawnSync('rg', ['--version']).status === 0;
+
+/** A git project with these files. */
+function project(files: Record<string, string>) {
+  const dir = realTempDir('forms');
+  mkdirSync(join(dir, '.git'));
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+  return dir;
+}
+
+const grep = async (dir: string, args: Record<string, unknown>) =>
+  (await grepTool.run(args as never, toolCtx(dir) as never)) as ToolResult;
+
+describe('patternMeant', () => {
+  it.each([
+    ['/needle/', 'needle'],
+    ['/needle/i', '(?i)needle'],
+    ['/a\\/b/g', 'a/b'],
+    ['"needle"', 'needle'],
+    ["'two words'", 'two words'],
+    ['`needle`', 'needle'],
+    ['a\\|b', 'a|b'],
+    ['"/a\\|b/i"', '(?i)a|b'],
+  ])('reads %s as the pattern another tool would', (pattern, meant) => {
+    expect(patternMeant(pattern)).toEqual(meant);
+  });
+
+  it.each(['needle', 'a|b', '/usr/local/bin', '/usr/lib/', '/', '""', '"a" + "b"', 'a \\|\\| b', '\\|', 'a\\\\|b'])(
+    'leaves %s alone',
+    (pattern) => {
+      expect(patternMeant(pattern)).toBeUndefined();
+    },
+  );
+});
+
+describe('matchesGlobs', () => {
+  it.each([
+    [[], 'src/a.ts', true],
+    [['*.ts'], 'src/a.ts', true],
+    [['*.ts'], 'src/a.js', false],
+    [['src/*.ts'], 'src/a.ts', true],
+    [['src/*.ts'], 'lib/src/a.ts', false],
+    [['/src/**/*.ts'], 'src/x/y/a.ts', true],
+    [['*.ts', '!*.test.ts'], 'a.test.ts', false],
+    [['!*.test.ts'], 'a.ts', true],
+    [['!gen'], 'src/gen/a.ts', false],
+    [['!gen/'], 'src/gen/a.ts', false],
+    [['!src/gen/**'], 'src/gen/a.ts', false],
+    [['*.{ts,tsx}'], 'a.tsx', true],
+  ])('%j and %s: %s', (globs, path, expected) => {
+    expect(matchesGlobs(globs, path)).toBe(expected);
+  });
+});
+
+// The same with ripgrep and with quail's own walk, which runs where ripgrep isn't installed.
+describe.each([
+  ['with ripgrep', hasRg],
+  ['without ripgrep', false],
+])('grep %s', (name, withRg) => {
+  const skip = name === 'with ripgrep' && !hasRg;
+  const run = (dir: string, args: Record<string, unknown>) => {
+    if (!withRg) vi.stubEnv('PATH', '/nonexistent');
+    return grep(dir, args);
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.skipIf(skip).each([
+    ['/needle/i', '(?i)needle', 'a.ts:1:const NEEDLE = 1;'],
+    ['"NEEDLE"', 'NEEDLE', 'a.ts:1:const NEEDLE = 1;'],
+    ['absent\\|NEEDLE', 'absent|NEEDLE', 'a.ts:1:const NEEDLE = 1;'],
+  ])('finds what %s means elsewhere, and says what to write (#445)', async (pattern, meant, line) => {
+    const r = await run(project({ 'a.ts': 'const NEEDLE = 1;\n' }), { pattern });
+    expect(r.output).toBe(`Nothing matches ${pattern} as it is written. Write ${meant} instead. Its matches:\n${line}`);
+  });
+
+  it.skipIf(skip).each([
+    ['/api/i', "get('/api/items')"],
+    ['"needle"', 'say("needle")'],
+    ['a\\|b', 'grep "a|b"'],
+  ])('still finds the text %s where it is there with its marks', async (pattern, text) => {
+    const r = await run(project({ 'a.ts': `${text}\nneedle a b api\n` }), { pattern });
+    expect(r.output).toBe(`a.ts:1:${text}`);
+  });
+
+  it.skipIf(skip)('says "No matches" once when neither is there', async () => {
+    const r = await run(project({ 'a.ts': 'x\n' }), { pattern: '/needle/i' });
+    expect(r.output).toMatch(/^No matches\./);
+    expect(r.output).not.toContain('as it is written');
+  });
+
+  it.skipIf(skip)('searches only the files the glob matches', async () => {
+    const files = { 'src/utils/a.ts': 'needle\n', 'src/a.test.ts': 'needle\n', 'c.py': 'needle\n' };
+    const dir = project(files);
+    const found = async (args: Record<string, unknown>) => {
+      const lines = (await run(dir, { pattern: 'needle', ...args })).output.split('\n');
+      return lines.map((l) => l.replace(/:1:needle$/, '')).sort();
+    };
+    expect(await found({ glob: '*.ts' })).toEqual(['src/a.test.ts', 'src/utils/a.ts']);
+    expect(await found({ glob: '!*.test.ts,*.ts' })).toEqual(['src/utils/a.ts']);
+    expect(await found({ glob: 'utils/*.ts', path: 'src' })).toEqual(['src/utils/a.ts']);
+    const none = await run(dir, { pattern: 'needle', glob: '*.rs' });
+    expect(none.output).toMatch(/^No file matches the glob "\*\.rs", so nothing was searched\./);
+  });
+});

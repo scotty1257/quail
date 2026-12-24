@@ -1,8 +1,9 @@
-import { relative } from 'node:path';
+import { basename, matchesGlob, relative } from 'node:path';
 
 /**
- * Reading the globs a model writes for grep and list_dir. A small model writes a list where one glob is meant, or a
- * glob from the wrong folder, and ripgrep then searches nothing and says only that nothing matched (#366).
+ * Reading the globs and patterns a model writes for grep and list_dir. A small model writes a list where one glob is
+ * meant, a glob from the wrong folder, or a pattern as another tool takes it, and ripgrep then finds nothing and says
+ * only that (#366, #445).
  */
 
 /** The pieces of `text` between its commas and bars; one inside brackets belongs to the glob ("*.{ts,tsx}"). */
@@ -77,4 +78,40 @@ export function rgGlobs(glob: string, root: string, folder: string): string[] {
   });
   const leavesOut = (g: string) => g.startsWith('!');
   return [...globs.filter((g) => !leavesOut(g)), ...globs.filter(leavesOut)];
+}
+
+/**
+ * Whether ripgrep would search the file at `path`, from where it runs, with these --glob values: the last one that
+ * matches decides, and a file that none matches is searched only when all of them say what to leave out. For the search
+ * without ripgrep. As in .gitignore, a glob without a folder in it is a name at any depth, and one that leaves out a
+ * folder leaves out all that is in it.
+ */
+export function matchesGlobs(globs: string[], path: string): boolean {
+  const parts = path.split('/');
+  const folders = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
+  const isAt = (glob: string, at: string) =>
+    glob.includes('/') ? matchesGlob(at, glob.replace(/^\//, '')) : matchesGlob(basename(at), glob);
+  const decides = globs.findLast((g) => {
+    if (!g.startsWith('!')) return isAt(g, path);
+    const glob = g.slice(1).replace(/\/$/, '');
+    return folders.some((f) => isAt(glob, f)) || (!g.endsWith('/') && isAt(glob, path));
+  });
+  return decides === undefined ? globs.every((g) => g.startsWith('!')) : !decides.startsWith('!');
+}
+
+/**
+ * The regex a pattern stands for when it is written as another tool takes it, or undefined for an ordinary one: in
+ * quotes as in a shell, between slashes as in JavaScript (`/x/i`), or with grep's `\|` for "or", which is a plain bar
+ * to ripgrep. Each of these is a valid regex too, for that very text, so it is only worth trying when that isn't there.
+ */
+export function patternMeant(pattern: string): string | undefined {
+  let meant = /^(["'`])((?:(?!\1).)+)\1$/s.exec(pattern)?.[2] ?? pattern;
+  // A slash inside is escaped in JavaScript, so "/usr/lib/" is a path.
+  const [, body, flags = ''] = /^\/((?:[^/\\]|\\.)+)\/([gim]*)$/s.exec(meant) ?? [];
+  if (body) meant = body.replaceAll('\\/', '/');
+  const choices = meant.split(/(?<=(?:^|[^\\])(?:\\\\)*)\\\|/);
+  // An empty choice matches every line: "a \|\| b" is a search for two bars.
+  if (choices.every((c) => c.trim())) meant = choices.join('|');
+  if (meant === pattern) return undefined;
+  return flags.includes('i') ? `(?i)${meant}` : meant;
 }
