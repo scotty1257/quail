@@ -55,7 +55,10 @@ describe('on/off arguments of /say and /web', () => {
   });
 
   it('/web sets a named mode and bare /web cycles', async () => {
-    const s: Record<string, unknown> = { config: config(false), grounding: 'off' };
+    const chooseWeb = (choice: string) => {
+      s.grounding = choice;
+    };
+    const s: Record<string, unknown> = { config: config(false), grounding: 'off', chooseWeb };
     await typed('/web always', s);
     expect(s.grounding).toBe('always');
     await typed('/web', s);

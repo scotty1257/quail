@@ -245,13 +245,17 @@ function sectionHeadingBefore(rows: PageRow[], at: number): number {
 
 /**
  * Apply a saved value to the running session, for the settings that the session reads each time it uses them. Other
- * fields need nothing: saveField has already updated the shared config object.
+ * fields need nothing: saveField has already updated the shared config object. The conversation then follows the config
+ * again, whatever /web had set in it.
  */
 export function applyLive(
-  session: { grounding: unknown; escalateAfter: number },
+  session: { grounding: unknown; webChoice?: unknown; escalateAfter: number },
   field: ConfigField,
   value: TomlScalar,
 ): void {
-  if (field.key === 'grounding') session.grounding = value;
+  if (field.key === 'grounding') {
+    session.grounding = value;
+    session.webChoice = undefined;
+  }
   if (field.key === 'escalateAfter') session.escalateAfter = value as number;
 }

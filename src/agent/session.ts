@@ -236,6 +236,8 @@ export interface SessionInit {
    * reopened conversation is compacted when it would have been, and not only after a first request that is too big.
    */
   promptTokens?: number;
+  /** What /web had set in the conversation (Session.webChoice); absent when it followed the config. */
+  webChoice?: Config['grounding'];
   /** A live conversation another Session handed over (a mode switch); the saved fields above are then not read. */
   conversation?: Conversation;
   /**
@@ -477,6 +479,8 @@ export class Session {
    * goes back to chat.
    */
   grounding: Config['grounding'];
+  /** What /web set in this conversation, saved with it; undefined while `grounding` follows the config. */
+  webChoice?: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
   escalateAfter: number;
   /**
@@ -607,7 +611,9 @@ export class Session {
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     this.textHeldBack = this.placedHeldBack(o.textHeldBack);
-    this.grounding = o.config.grounding;
+    this.webChoice = o.webChoice;
+    // A config that is off now wins over a choice to search: it may have been turned off since.
+    this.grounding = o.config.grounding === 'off' ? 'off' : (o.webChoice ?? o.config.grounding);
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
   }
@@ -652,6 +658,13 @@ export class Session {
       this.prefixDate = todayString();
     }
     return this.prefix;
+  }
+
+  /** /web: how this conversation searches the web from now on, also when it is opened again. */
+  chooseWeb(choice: Config['grounding']) {
+    this.grounding = choice;
+    this.webChoice = choice;
+    this.savedCopy.chooseWeb(choice);
   }
 
   /** Whether `/web off`, or the config, keeps this conversation from searching the web: only ask and chat have it. */
@@ -892,6 +905,7 @@ export class Session {
         view3d: this.viewer3d?.saved,
         mockups: this.mockups?.saved,
         textHeldBack: this.textHeldBack,
+        grounding: this.webChoice,
       },
       cwd: this.cwd,
     };
@@ -921,6 +935,11 @@ export class Session {
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
     this.title = newer.title;
     this.textHeldBack = this.placedHeldBack(newer.textHeldBack);
+    // Only a choice made elsewhere: /resume in a run that turned search off has kept it off here whatever was saved.
+    if (newer.grounding && newer.grounding !== this.webChoice) {
+      this.webChoice = newer.grounding;
+      this.grounding = this.config.grounding === 'off' ? 'off' : newer.grounding;
+    }
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer.egress);

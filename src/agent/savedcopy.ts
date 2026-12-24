@@ -5,6 +5,7 @@ import {
   aboutColumns,
   emptyConversation,
   endSending,
+  keepWebChoice,
   type LoadedSession,
   loadSessionById,
   renameSession,
@@ -207,6 +208,19 @@ export class SavedCopy {
   rename(title: string): void {
     const { id } = this;
     if (this.seen && id && renameSession(id, title)) this.seen.about.title = title;
+  }
+
+  /**
+   * Keeps what /web set with the saved conversation now: nothing may be said after it before the conversation is
+   * closed. When the database refuses, the next save writes it, or says why it can't.
+   */
+  chooseWeb(choice: SavedAbout['grounding'] & string): void {
+    try {
+      const { id } = this;
+      if (this.seen && id && keepWebChoice(id, choice)) this.seen.about.grounding = choice;
+    } catch (e) {
+      this.failure = e instanceof Error ? e.message : String(e);
+    }
   }
 
   /** Nothing was said or cut here since the row was last read or written. */

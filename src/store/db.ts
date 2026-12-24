@@ -175,6 +175,8 @@ function initSchema(handle: DB): void {
     forgetStoppedEngines(handle);
     // The size of the conversation as the model's server last counted it (Session.lastPromptTokens); NULL or 0: unknown.
     addColumn(handle, 'sessions', 'prompt_tokens', 'INTEGER');
+    // What /web set in the conversation (Session.webChoice); NULL when it follows the config.
+    addColumn(handle, 'sessions', 'grounding', 'TEXT');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -342,9 +344,21 @@ export interface SavedAbout {
   mockups?: MockupStore | null;
   /** Where it holds a call written as text that didn't run (Session.textHeldBack); undefined clears it, as a yes does. */
   textHeldBack?: number;
+  /** What /web set in the conversation (Session.webChoice); undefined, when it follows the config, keeps the saved one. */
+  grounding?: WebChoice;
 }
 
-const ABOUT = ['mode', 'model', 'title', 'egress', 'checkpoints', 'view3d', 'mockups', 'text_held_back'] as const;
+const ABOUT = [
+  'mode',
+  'model',
+  'title',
+  'egress',
+  'checkpoints',
+  'view3d',
+  'mockups',
+  'text_held_back',
+  'grounding',
+] as const;
 
 /** SavedAbout as the row's text; null leaves a column as it is. */
 export type AboutColumns = Record<(typeof ABOUT)[number], string | null>;
@@ -361,6 +375,7 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
     view3d: json(a.view3d),
     mockups: json(a.mockups),
     text_held_back: a.textHeldBack === undefined ? '' : String(a.textHeldBack),
+    grounding: a.grounding ?? null,
   };
 }
 
@@ -407,7 +422,7 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
     .prepare(
       `INSERT INTO sessions
        (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
   saveImages(getDb(), at.id, words.messages);
@@ -769,6 +784,7 @@ type StoredSession = SessionRow & {
   uid: string | null;
   rev: string | null;
   prompt_tokens?: number | null;
+  grounding?: string | null;
 };
 
 /**
@@ -874,6 +890,12 @@ function readMessages(raw: string): Message[] | undefined {
   return Array.isArray(stored) && stored.every(isMessage) ? stored : undefined;
 }
 
+/** A saved /web choice; undefined when there is none. One that can't be read is off: it may have been. */
+function parseWebChoice(stored: string | null | undefined): WebChoice | undefined {
+  if (stored == null) return undefined;
+  return stored === 'auto' || stored === 'always' ? stored : 'off';
+}
+
 /**
  * A stored row with its messages read, or DamagedSession thrown when they cannot be. `which` goes in front of the
  * error's sentence, for a row the caller did not ask for by its id.
@@ -894,6 +916,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
+    grounding: parseWebChoice(row.grounding),
     ...(row.uid && row.rev ? { uid: row.uid, rev: row.rev } : named(row.id)),
   };
 }
@@ -942,7 +965,10 @@ export function sessionImages(id: string, messages: Message[]): Message[] {
   return restoreImages(getDb(), id, messages);
 }
 
-/** What compaction carried forward, as a saved session has it. */
+/** How a conversation searches the web when /web said so (Session.webChoice). */
+type WebChoice = 'off' | 'auto' | 'always';
+
+/** What a session keeps besides its messages: what compaction carried forward, its size and its /web choice. */
 interface SavedKept {
   pinned?: PinnedFacts;
   summary?: string;
@@ -955,6 +981,8 @@ interface SavedKept {
   compacted?: CompactedCount | null;
   /** The size of the conversation as the model's server last counted it, images included; 0 or absent when unknown. */
   promptTokens?: number;
+  /** What /web set in the conversation; absent when it follows the config. */
+  grounding?: WebChoice;
 }
 
 /** Messages and owner's messages compaction has removed from the front of a conversation (Conversation, View.position). */
@@ -1012,6 +1040,16 @@ export function repairTitles(titleOf: (messages: Message[]) => string | null): n
 
 export function renameSession(id: string, title: string): boolean {
   return getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id).changes > 0;
+}
+
+/**
+ * Keeps what /web set with the session saved under exactly this id, without waiting for its next save, which may never
+ * come: nothing may be sent after it before the conversation is closed. Like pinSession it leaves the session's place
+ * in the lists alone. One that isn't saved yet gets it with its first save. No later save changes it, only another
+ * /web: a second program with the conversation open would put back the choice it opened it with.
+ */
+export function keepWebChoice(id: string, choice: WebChoice): boolean {
+  return getDb().prepare('UPDATE sessions SET grounding = ? WHERE id = ?').run(choice, id).changes > 0;
 }
 
 /** A saved conversation pinned to the top of the pages' lists, with when it was pinned (ms since the epoch). */

@@ -40,6 +40,8 @@ export interface SavedSession extends SavedAt {
   textHeldBack?: number;
   /** The conversation's size as the model's server last counted it; 0 or absent when unknown. */
   promptTokens?: number;
+  /** What /web had set in it; absent when it followed the config. */
+  grounding?: Session['grounding'];
 }
 
 /**
@@ -60,6 +62,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     compacted: saved.compacted,
     textHeldBack: saved.textHeldBack,
     promptTokens: saved.promptTokens,
+    webChoice: saved.grounding,
     view3d: saved.view3d,
     savedMockups: saved.mockups,
     savedAt: { id: saved.id, uid: saved.uid, rev: saved.rev },
@@ -79,8 +82,9 @@ export function waitingNotice({ savedId }: Pick<Session, 'savedId'>): string | u
 
 /**
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
- * rules, auto mode, /web and plan mode (code mode only) were picked for this run, not for the session on disk, so
- * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink).
+ * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so
+ * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink). /web belongs
+ * to each conversation, but a run that turned search off doesn't get it back by going to another one.
  */
 export function resumeSession(current: Session, saved: SavedSession): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
@@ -94,7 +98,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     drawsCards: current.drawsCards,
   });
   next.auto = current.auto;
-  next.grounding = current.grounding;
+  if (current.grounding === 'off') next.grounding = 'off';
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
@@ -142,6 +146,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   });
   next.auto = current.auto;
   next.grounding = current.grounding;
+  next.webChoice = current.webChoice;
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;

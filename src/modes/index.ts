@@ -790,6 +790,8 @@ export function createSession(o: {
   textHeldBack?: number;
   /** The size of a resumed session when it was saved (see SessionInit.promptTokens). */
   promptTokens?: number;
+  /** What /web had set in a resumed session (see SessionInit.webChoice). */
+  webChoice?: Config['grounding'];
   /** A live conversation another session handed over (a mode switch; see SessionInit.conversation). */
   conversation?: Conversation;
   /**
@@ -998,6 +1000,7 @@ export function createSession(o: {
     compacted: o.compacted,
     textHeldBack: o.textHeldBack,
     promptTokens: o.promptTokens,
+    webChoice: o.webChoice,
     conversation: o.conversation,
     savedCopy: o.savedCopy,
     history,

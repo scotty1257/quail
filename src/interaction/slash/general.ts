@@ -304,7 +304,7 @@ export function cmdWeb(ctx: CommandContext) {
     const now = provider ? 'the model searches when it needs to' : 'no search provider is configured; see /config';
     return notice(`/web is only for ask and chat, so nothing changed. In ${s.mode} mode ${now}.`, 'warn');
   }
-  s.grounding = arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
+  s.chooseWeb(arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3]);
   host.refresh();
   if (provider && s.grounding === 'auto' && s.offersSearch === false)
     return notice(
