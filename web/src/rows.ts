@@ -1,5 +1,6 @@
 import type { Block } from '../../src/interaction/blocks';
 import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
+import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay } from '../../src/interaction/map';
 import type { ModelChoice } from '../../src/interaction/models';
 import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats';
@@ -20,11 +21,13 @@ import {
   foldsActivity,
   type RunStep,
   type ShownImage,
+  type TurnFinance,
   type TurnImage,
   type TurnMap,
   type TurnWeather,
   thoughtWords,
   toolRowVerb,
+  turnFinances,
   turnImages,
   turnMap,
   turnWeathers,
@@ -174,10 +177,17 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
  * A piece of a run of tool calls: one call, or (work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
  * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the map of its
- * calls, their weather cards and the pictures they showed, drawn after it.
+ * calls, their weather and finance cards and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
-  | { kind: 'call'; call: ToolCallRow; map?: TurnMap; weathers: TurnWeather[]; images: TurnImage[] }
+  | {
+      kind: 'call';
+      call: ToolCallRow;
+      map?: TurnMap;
+      weathers: TurnWeather[];
+      finances: TurnFinance[];
+      images: TurnImage[];
+    }
   | {
       kind: 'run';
       id: string;
@@ -187,6 +197,7 @@ export type ToolPiece =
       steps: RunStepRow[];
       map?: TurnMap;
       weathers: TurnWeather[];
+      finances: TurnFinance[];
       images: TurnImage[];
     };
 
@@ -251,6 +262,16 @@ export interface WeatherRow {
   weather: WeatherDisplay;
 }
 
+/** The prices or the company a folded turn looked up, on a row of its own after its weather and so above the answer. */
+export interface FinanceRow {
+  kind: 'finance';
+  id: string;
+  turnId: string;
+  /** The call's block, which says whether the card arrived live. */
+  toolId: string;
+  finance: FinanceDisplay;
+}
+
 /** The pictures a folded turn's tools showed, on a row of their own after its activity line and so above the answer. */
 export interface ImagesRow {
   kind: 'images';
@@ -280,6 +301,7 @@ export type TranscriptRow =
   | ActivityRow
   | MapRow
   | WeatherRow
+  | FinanceRow
   | ImagesRow
   | TurnStatsRow;
 
@@ -628,10 +650,11 @@ function heldRun(groups: readonly Group[], ctx: Context): number {
   return turnOf(groups[i]) === turnNow && !asideAfter ? i : -1;
 }
 
-/** The rows one group becomes: a run's rows, an activity line with its map, weather and pictures, or a block. */
+/** The rows one group becomes: a run's rows, an activity line with its map, weather, finance cards and pictures, or a block. */
 function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   if (Array.isArray(g)) return runRows(g, ctx, top, held);
-  if (g.kind === 'activity') return [activityRow(g, ctx), ...mapRows(g, ctx), ...weatherRows(g), ...imageRows(g)];
+  if (g.kind === 'activity')
+    return [activityRow(g, ctx), ...mapRows(g, ctx), ...weatherRows(g), ...financeRows(g), ...imageRows(g)];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
@@ -650,6 +673,8 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const mapOf = (of: readonly RunStep[]) => (of.some((b) => b.id === shown?.id) ? shown : undefined);
   const forecasts = new Map(top ? turnWeathers(calls).map((w) => [w.id, w]) : []);
   const weathersOf = (of: readonly RunStep[]) => of.flatMap((b) => forecasts.get(b.id) ?? []);
+  const prices = new Map(top ? turnFinances(calls).map((f) => [f.id, f]) : []);
+  const financesOf = (of: readonly RunStep[]) => of.flatMap((b) => prices.get(b.id) ?? []);
   const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
   const imagesOf = (of: readonly RunStep[]) => of.flatMap((b) => pictures.get(b.id) ?? []);
   const out: TranscriptRow[] = [];
@@ -664,12 +689,18 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
     call: toolCallRow(call, ctx),
     map: mapOf([call]),
     weathers: weathersOf([call]),
+    finances: financesOf([call]),
     images: imagesOf([call]),
   });
   for (const p of all) {
     if (p.kind === 'fold')
       pieces.push(
-        foldPiece(p.steps, ctx, { map: mapOf(p.steps), weathers: weathersOf(p.steps), images: imagesOf(p.steps) }),
+        foldPiece(p.steps, ctx, {
+          map: mapOf(p.steps),
+          weathers: weathersOf(p.steps),
+          finances: financesOf(p.steps),
+          images: imagesOf(p.steps),
+        }),
       );
     else if (p.step.kind === 'tool') pieces.push(callPiece(p.step));
     else {
@@ -697,7 +728,7 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
 function foldPiece(
   steps: RunStep[],
   ctx: Context,
-  shown: { map?: TurnMap; weathers: TurnWeather[]; images: TurnImage[] },
+  shown: { map?: TurnMap; weathers: TurnWeather[]; finances: TurnFinance[]; images: TurnImage[] },
 ): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
@@ -793,6 +824,17 @@ function weatherRows(activity: Activity): WeatherRow[] {
     turnId: activity.turnId,
     toolId: id,
     weather,
+  }));
+}
+
+/** The finance cards of a folded turn, one per call, after its weather and so above the answer. */
+function financeRows(activity: Activity): FinanceRow[] {
+  return turnFinances(activity.steps).map(({ id, finance }) => ({
+    kind: 'finance',
+    id: `finance-${id}`,
+    turnId: activity.turnId,
+    toolId: id,
+    finance,
   }));
 }
 

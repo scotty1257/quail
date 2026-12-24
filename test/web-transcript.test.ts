@@ -1399,6 +1399,40 @@ describe('row markup', () => {
     expect(draw('work')).toMatch(/<li class="tools">.*<figure class="weather"/);
   });
 
+  it('draws a finance row as its own list item, in chat and under the tool row in work', () => {
+    const at = Date.UTC(2026, 11, 23, 21);
+    const quoted = {
+      symbol: 'AAPL',
+      name: 'Apple Inc.',
+      exchange: 'NasdaqGS',
+      asset: 'stock',
+      currency: 'USD',
+      decimals: 2,
+      price: 342.43,
+      previousClose: 341.54,
+      marketTime: at,
+      state: 'closed',
+      series: [],
+    };
+    const { asset, decimals, marketTime, state, series, ...listed } = quoted;
+    const cards = [
+      { kind: 'quote', at, range: '1d', quotes: [quoted] },
+      { ...listed, kind: 'company', at, facts: {}, years: [], quarters: [] },
+    ];
+    for (const finance of cards) {
+      const draw = (mode: string) =>
+        renderToStaticMarkup(
+          createElement(Transcript, {
+            blocks: [FIXTURES.user, tool({ name: finance.kind, finance }), FIXTURES.assistant],
+            onAnswer: async () => true,
+            mode,
+          }),
+        );
+      expect(draw('chat')).toMatch(/<li class="row-finance" data-kind="finance"><figure class="finance"/);
+      expect(draw('work')).toMatch(/<li class="tools">.*<figure class="finance"/);
+    }
+  });
+
   describe('tool images', () => {
     const shown = (n: number) =>
       Array.from({ length: n }, (_, i) => ({

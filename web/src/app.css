@@ -5945,6 +5945,714 @@ button.row-title:disabled {
   column-gap: var(--spacing-2);
 }
 
+/*
+ * The finance cards (QuoteView, CompanyView): one symbol's price and facts beside its chart, two to four symbols on one
+ * percent scale, or a company's figures and bars. The view marks a card in a phone's column [data-narrow], where a
+ * quote stacks. Charts are SVG drawn to the card's own width, so a unit in them is a CSS pixel; every colour is set
+ * here from a token, and up and down always come with an arrow.
+ */
+.finance {
+  --finance-hairline: 1px solid var(--color-border);
+  --finance-inset: var(--spacing-5);
+
+  min-width: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.finance[data-narrow] {
+  --finance-inset: var(--spacing-3);
+}
+
+/* Under a tool row (code and work) the card stands a little clear of the rows above and below it, as a map does. */
+.tools > .finance {
+  margin-block: var(--spacing-2);
+}
+
+.row-finance {
+  min-width: 0;
+}
+
+.finance-card {
+  overflow: hidden;
+  border: var(--finance-hairline);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-size: var(--quail-weather-size);
+  line-height: 1.5;
+}
+
+.finance-card :is(p, dl, dd, h3) {
+  margin: 0;
+}
+
+/* Astryx's reset gives every paragraph the body's size and ink; here one takes the card's, unless a class sets it. */
+.finance-card :where(p) {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.finance-card :is(b, h3) {
+  font-weight: var(--quail-weight-title);
+}
+
+.finance-card small {
+  color: var(--color-text-secondary);
+  font-size: inherit;
+}
+
+.finance-card dt {
+  color: var(--color-text-secondary);
+}
+
+/* A quote's one header row: what it is, then the ranges. */
+.finance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  min-block-size: var(--spacing-11);
+  padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--finance-inset);
+  border-block-end: var(--finance-hairline);
+}
+
+.finance[data-narrow] .finance-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--finance-inset) var(--spacing-2);
+}
+
+/* The name gives way first, so the symbol and the market's state always show. */
+.finance-id {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-1-5);
+  min-width: 0;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.finance-id > b {
+  overflow: hidden;
+  color: var(--color-text-primary);
+  font-size: var(--quail-message-size);
+  text-overflow: ellipsis;
+}
+
+.finance-id > span::before {
+  margin-inline-end: var(--spacing-1-5);
+  content: "·";
+}
+
+.finance-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--spacing-0-5);
+}
+
+.finance-tab-button {
+  min-inline-size: var(--spacing-10);
+  block-size: var(--spacing-7);
+  padding: 0 var(--spacing-2);
+  border: 0;
+  border-radius: var(--radius-element);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--quail-switch) var(--quail-ease);
+}
+
+.finance-tab-button:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.finance-tab-button[aria-pressed="true"] {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+  font-weight: var(--quail-weight-title);
+}
+
+.finance[data-narrow] .finance-tab-button {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: var(--spacing-9);
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .finance-tab-button,
+  .finance[data-narrow] .finance-tab-button {
+    block-size: var(--spacing-11);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finance-tab-button {
+    transition: none;
+  }
+}
+
+/* Under it, the price over its facts in one column and the chart in the other; one under the other on a phone. */
+.finance-ledger {
+  display: grid;
+  grid-template: "now plot" auto "side plot" 1fr / calc(var(--spacing-11) * 6) minmax(0, 1fr);
+}
+
+.finance-ledger[data-bare] {
+  grid-template: "now side" auto / calc(var(--spacing-11) * 6) minmax(0, 1fr);
+}
+
+.finance[data-narrow] .finance-ledger {
+  grid-template: "now" auto "plot" auto "side" auto / minmax(0, 1fr);
+}
+
+.finance-now {
+  grid-area: now;
+  padding: var(--spacing-4) var(--finance-inset) 0;
+}
+
+.finance-ledger[data-bare] .finance-now {
+  padding-block-end: var(--spacing-4);
+}
+
+.finance[data-narrow] .finance-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-3);
+  padding-block: var(--spacing-3) var(--spacing-2);
+}
+
+.finance-price {
+  font-family: var(--font-family-display);
+  font-size: var(--quail-finance-price);
+  font-weight: var(--quail-weight-title);
+  line-height: 1;
+  letter-spacing: var(--quail-tracking-display);
+  white-space: nowrap;
+}
+
+.finance[data-narrow] .finance-price {
+  font-size: var(--quail-finance-price-narrow);
+}
+
+.finance-price > small {
+  font-family: var(--font-family-interface);
+  font-size: var(--quail-weather-size);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: 0;
+}
+
+.finance-change {
+  color: var(--color-text-secondary);
+  font-size: var(--quail-message-size);
+}
+
+.finance-now > .finance-change {
+  margin-block-start: var(--spacing-2);
+}
+
+.finance[data-narrow] .finance-now > .finance-change {
+  margin-block-start: 0;
+}
+
+.finance-move[data-tone="up"] {
+  color: var(--quail-up);
+}
+
+.finance-move[data-tone="down"] {
+  color: var(--quail-down);
+}
+
+.finance-plot {
+  grid-area: plot;
+  min-width: 0;
+  padding-block: var(--spacing-2) var(--spacing-1);
+  border-inline-start: var(--finance-hairline);
+}
+
+.finance[data-narrow] .finance-plot {
+  padding-block-start: 0;
+  border-inline-start: 0;
+}
+
+.finance-side {
+  grid-area: side;
+  align-self: end;
+  padding: var(--spacing-4) var(--finance-inset) var(--spacing-3);
+}
+
+.finance[data-narrow] .finance-side {
+  padding-block-start: var(--spacing-1);
+}
+
+.finance-none {
+  padding-block-end: var(--spacing-2);
+  color: var(--color-text-secondary);
+}
+
+.finance-side dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding-block: var(--spacing-1);
+  border-block-start: var(--finance-hairline);
+}
+
+.finance-side dl > .finance-year {
+  display: block;
+}
+
+.finance-ends {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* The 52 weeks: a rail a step over the borders, inset so the dot stays on it at either end. */
+.finance-rail {
+  position: relative;
+  display: block;
+  block-size: var(--spacing-1-5);
+  margin: var(--spacing-2) var(--spacing-1-5) var(--spacing-1-5);
+  border-radius: var(--radius-inner);
+  background-color: color-mix(in oklab, var(--color-border), var(--color-text-secondary) 20%);
+}
+
+.finance-now-dot {
+  position: absolute;
+  top: 50%;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background-color: var(--color-accent);
+  box-shadow: 0 0 0 var(--spacing-0-5) var(--color-background-surface);
+}
+
+.finance-age {
+  padding: 0 var(--finance-inset) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.finance-age-prices {
+  display: block;
+}
+
+.finance-side > .finance-age {
+  padding: var(--spacing-1-5) 0 0;
+  border-block-start: var(--finance-hairline);
+}
+
+/* The charts. A vertical swipe over one still scrolls the page; a sideways one moves the crosshair. */
+.finance-chart {
+  position: relative;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.finance-chart:focus-visible {
+  border-radius: var(--radius-element);
+  outline: var(--spacing-0-5) solid var(--color-accent);
+  outline-offset: calc(var(--spacing-0-5) * -1);
+}
+
+.finance-chart > svg,
+.finance-bars > svg {
+  display: block;
+  inline-size: 100%;
+}
+
+.finance-chart text,
+.finance-bars text {
+  fill: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.finance-rule,
+.finance-base,
+.finance-zero,
+.finance-crosshair {
+  fill: none;
+  stroke: var(--color-border);
+}
+
+.finance-base,
+.finance-zero,
+.finance-crosshair {
+  stroke: var(--color-text-secondary);
+}
+
+.finance-above {
+  fill: var(--quail-up);
+  fill-opacity: 0.18;
+}
+
+.finance-below {
+  fill: var(--quail-down);
+  fill-opacity: 0.18;
+}
+
+.finance-line {
+  fill: none;
+  stroke: var(--color-text-primary);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+
+.finance-point {
+  fill: var(--color-text-primary);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.finance-chart .finance-base-price {
+  fill: var(--color-text-primary);
+}
+
+/* The baseline's name, over the shading: a line of the card's own colour round the letters keeps them clear of it. */
+.finance-halo {
+  paint-order: stroke;
+  stroke: var(--color-background-surface);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.finance-chart .finance-end {
+  fill: var(--color-text-primary);
+  font-size: var(--quail-activity-size);
+}
+
+.finance [data-look="0"] {
+  --finance-look: var(--quail-compare-1);
+}
+
+.finance [data-look="1"] {
+  --finance-look: var(--quail-compare-2);
+}
+
+.finance [data-look="2"] {
+  --finance-look: var(--quail-compare-3);
+}
+
+.finance [data-look="3"] {
+  --finance-look: var(--quail-compare-4);
+}
+
+.finance-compare-line {
+  fill: none;
+  stroke: var(--finance-look);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.finance-mark {
+  fill: var(--finance-look);
+  paint-order: stroke;
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+/* The words by the crosshair, drawn as a tooltip is. The view places it (LineChart). */
+.finance-tip {
+  position: absolute;
+  inset-block-start: var(--spacing-1);
+  inset-inline-start: 0;
+  padding: var(--spacing-0-5) var(--spacing-2);
+  border: 1px solid var(--quail-tip-line);
+  border-radius: var(--radius-inner);
+  background-color: var(--quail-tip-fill);
+  box-shadow: var(--quail-tip-shadow);
+  color: var(--quail-tip-ink);
+  font-size: var(--quail-activity-size);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.finance-tip-row {
+  display: grid;
+  grid-template-columns: var(--spacing-3) auto auto;
+  align-items: center;
+  gap: var(--spacing-1-5);
+}
+
+.finance-tip-row > b {
+  text-align: end;
+}
+
+/* A comparison. */
+.finance-title {
+  padding: var(--spacing-4) var(--finance-inset) 0;
+}
+
+.finance[data-narrow] .finance-title {
+  padding-block-start: var(--spacing-3);
+}
+
+.finance-heading {
+  font-family: var(--font-family-display);
+  font-size: var(--quail-brand-size);
+  line-height: var(--quail-brand-leading);
+  letter-spacing: var(--quail-tracking-brand);
+}
+
+.finance-subtitle {
+  color: var(--color-text-secondary);
+}
+
+.finance-compare-chart {
+  margin-block-start: var(--spacing-2);
+}
+
+/* A row a symbol, on one grid so the prices and changes line up. A phone has no room for the names. */
+.finance-legend {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  column-gap: var(--spacing-3);
+  margin: 0;
+  padding: var(--spacing-2) var(--finance-inset);
+  border-block-start: var(--finance-hairline);
+  list-style: none;
+}
+
+.finance[data-narrow] .finance-legend {
+  column-gap: var(--spacing-2);
+}
+
+.finance-legend[data-bare] {
+  margin-block-start: var(--spacing-3);
+}
+
+.finance-legend-row {
+  display: grid;
+  white-space: nowrap;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding-block: var(--spacing-0-5);
+}
+
+.finance-swatch {
+  display: block;
+  inline-size: var(--spacing-9);
+  block-size: var(--spacing-3);
+}
+
+.finance-uncharted,
+.finance-legend-name {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.finance-legend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finance[data-narrow] .finance-legend-name {
+  visibility: hidden;
+}
+
+.finance-figure {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* A company: its name and price, what it does, its figures, its bars, then its next date and website. */
+.finance-company-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-5);
+}
+
+.finance-company-name {
+  min-width: 0;
+}
+
+.finance-company-price {
+  flex: none;
+  padding: var(--spacing-4) var(--finance-inset) 0;
+  color: var(--color-text-secondary);
+  text-align: end;
+}
+
+.finance-company-price > p:first-child > b {
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-size: var(--quail-brand-size);
+  line-height: var(--quail-brand-leading);
+  letter-spacing: var(--quail-tracking-brand);
+}
+
+.finance[data-narrow] .finance-company-head {
+  flex-direction: column;
+}
+
+.finance[data-narrow] .finance-company-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--spacing-2);
+  padding-block-start: 0;
+}
+
+.finance-about {
+  max-inline-size: calc(var(--spacing-12) * 12);
+  padding: var(--spacing-2) var(--finance-inset) 0;
+  line-height: 1.6;
+}
+
+.finance-about-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.finance-about-text[data-open] {
+  display: block;
+}
+
+.finance-more-button {
+  min-block-size: var(--spacing-7);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .finance-more-button {
+    min-block-size: var(--spacing-11);
+  }
+}
+
+.finance-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: var(--spacing-6);
+  padding: var(--spacing-2) var(--finance-inset) 0;
+}
+
+.finance[data-narrow] .finance-facts {
+  grid-template-columns: auto auto;
+  column-gap: var(--spacing-3);
+}
+
+.finance-fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-1);
+  padding-block: var(--spacing-1-5);
+  border-block-start: var(--finance-hairline);
+  white-space: nowrap;
+}
+
+/* The last figure, the 52 weeks, is two prices: too wide for half a phone's column. */
+.finance[data-narrow] .finance-fact:last-child {
+  grid-column: 1 / -1;
+}
+
+.finance-periods {
+  margin-block-start: var(--spacing-1-5);
+  padding: var(--spacing-2) var(--finance-inset) 0;
+  border-block-start: var(--finance-hairline);
+}
+
+.finance-periods-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-1) var(--spacing-4);
+}
+
+.finance[data-narrow] .finance-periods-head > .finance-tabs {
+  flex: 1 1 100%;
+}
+
+.finance-key {
+  display: flex;
+  gap: var(--spacing-3);
+  color: var(--color-text-secondary);
+}
+
+.finance-key > [data-kind]::before {
+  display: inline-block;
+  inline-size: var(--spacing-2);
+  block-size: var(--spacing-2);
+  margin-inline-end: var(--spacing-1-5);
+  border-radius: var(--spacing-0-5);
+  background-color: var(--quail-line);
+  content: "";
+}
+
+.finance-key > [data-kind="earnings"]::before {
+  background-color: var(--color-accent);
+}
+
+.finance-bars {
+  margin-block-start: var(--spacing-1-5);
+}
+
+.finance-bars text {
+  fill: var(--color-text-primary);
+  text-anchor: middle;
+}
+
+.finance-bars .finance-period {
+  fill: var(--color-text-secondary);
+}
+
+.finance-bars [data-loss="true"] {
+  stroke: var(--quail-down);
+}
+
+.finance-bars text[data-loss="true"] {
+  fill: var(--quail-down);
+  stroke: none;
+}
+
+.finance-bar[data-loss="false"][data-kind="revenue"] {
+  fill: var(--quail-line);
+}
+
+.finance-bar[data-loss="false"][data-kind="earnings"] {
+  fill: var(--color-accent);
+}
+
+/* A loss is hatched as well as red and under the line. */
+.finance-hatch-ground {
+  fill: var(--quail-down);
+  fill-opacity: 0.22;
+}
+
+.finance-hatch {
+  stroke: var(--quail-down);
+  stroke-width: 2.5;
+}
+
+.finance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-0-5) var(--spacing-5);
+  padding: var(--spacing-2) var(--finance-inset) var(--spacing-1);
+}
+
+.finance-card > .finance-age:last-child {
+  padding-block-start: var(--spacing-1);
+}
+
 .map-frame {
   position: relative;
   overflow: hidden;

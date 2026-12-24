@@ -452,6 +452,20 @@
   --quail-temp-warm: light-dark(#a87400, #ecc04f);
   --quail-temp-hot: light-dark(#c4560f, #f0924a);
   --quail-temp-scorching: light-dark(#b8292f, #ec6a62);
+  /*
+   * The finance cards: a quote's price in Literata at 40px, 34px on a phone's column. Up and down are the success and
+   * error text colours, which read at 4.5:1 on the surface in both themes, always beside an arrow. A comparison's four
+   * lines are each 3:1 on the surface and differ in lightness or hue to a colour-blind reader; the second is its own
+   * blue, since the dark theme's --quail-temp-cold sits too near the plum. Each has a dash and a mark of its own too.
+   */
+  --quail-finance-price: 2.5rem;
+  --quail-finance-price-narrow: 2.125rem;
+  --quail-up: var(--color-text-success);
+  --quail-down: var(--color-text-error);
+  --quail-compare-1: var(--color-accent);
+  --quail-compare-2: light-dark(#2f68c0, #2f8fd0);
+  --quail-compare-3: var(--quail-mode-code);
+  --quail-compare-4: var(--color-text-primary);
   /* The brand and the phone bar's conversation title: 21px on a 1.25 line, tracking -0.01em. */
   --quail-brand-size: 1.3125rem;
   --quail-brand-leading: 1.25;

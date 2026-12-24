@@ -6,29 +6,11 @@ import { PixelArt } from '../pixel/Art';
 import { useFrame } from '../pixel/frame';
 import { SCENE_H, weatherScene } from '../pixel/weatherscene';
 import { type Theme, useTheme } from '../theme';
+import { useWidth } from '../usewidth';
 import { artPixel, artWidth, type RangeBar, type WeatherDayRow, type WeatherFact, weatherCard } from '../weather';
 
 /** One frame of the scene and the icons: the mockup's 90 ms, slow enough that whole-pixel steps read as weather. */
 export const WEATHER_TICK_MS = 90;
-
-/** The card's width before the page has measured it, and in a server render: a desktop column. */
-const UNMEASURED_PX = 640;
-
-/** The card's width in CSS pixels, following it as the column resizes. */
-function useWidth(ref: RefObject<HTMLElement | null>): number {
-  const [width, setWidth] = useState(UNMEASURED_PX);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver !== 'function') return;
-    const watch = new ResizeObserver(([entry]) => {
-      const next = Math.round(entry.contentRect.width);
-      if (next > 0) setWidth(next);
-    });
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [ref]);
-  return width;
-}
 
 /**
  * Whether the card is on screen, so it moves only then: a card scrolled away, or one in a conversation the owner

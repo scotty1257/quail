@@ -339,6 +339,12 @@ describe("the line's summary, once the answer has arrived", () => {
     });
   });
 
+  it('counts the quotes and companies a turn looked up', () => {
+    const steps = [tool('quote', 'gold'), tool('quote', 'NVDA, AMD'), tool('company', 'apple')];
+    expect(activitySummary(steps)).toEqual({ text: 'Looked up 2 quotes, looked up 1 company' });
+    expect(currentStep([tool('quote', 'gold', { state: 'running' })])).toBe('Looking up gold…');
+  });
+
   it('names another tool, with how many times it ran', () => {
     expect(activitySummary([tool('calculate', '2 + 2')])).toEqual({ text: 'Used calculate' });
     expect(activitySummary([search('a'), tool('memory', 'save'), tool('memory', 'save')])).toEqual({

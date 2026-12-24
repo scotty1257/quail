@@ -15,8 +15,9 @@ import {
 import type { Block } from '../../../src/interaction/blocks';
 import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
+import type { FinanceDisplay } from '../../../src/interaction/finance';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
-import type { Draft, TurnImage, TurnMap, TurnWeather } from '../activity';
+import type { Draft, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { inFolder, showDiffFile } from '../diffpane';
 import { layerOpen } from '../escape';
@@ -59,9 +60,11 @@ import {
 } from '../turnfoot';
 import { AnsweredCard } from './AnsweredCard';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
+import { CompanyView } from './CompanyView';
 import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
+import { QuoteView } from './QuoteView';
 import { SentImages } from './SentImages';
 import { ToolImages } from './ToolImages';
 import { WeatherView } from './WeatherView';
@@ -362,7 +365,7 @@ interface RowProps {
 /** Every block a row draws, by id: its own, and those of the steps folded into it. */
 function drawnIds(row: TranscriptRow): string[] {
   if (row.kind === 'activity') return [row.id, row.firstStep, ...row.steps.flatMap(drawnIds)];
-  if (row.kind === 'weather') return [row.id, row.toolId];
+  if (row.kind === 'weather' || row.kind === 'finance') return [row.id, row.toolId];
   if (row.kind !== 'tools') return [row.id];
   return row.pieces.flatMap((p) =>
     p.kind === 'call' ? [p.call.id] : p.steps.map((s) => (s.kind === 'call' ? s.call.id : s.answer.id)),
@@ -415,6 +418,12 @@ const RowItem = memo(function RowItem({ row, drawing }: RowProps): ReactNode {
           <WeatherView weather={row.weather} now={drawing.row.now} locale={drawing.row.locale} />
         </li>
       );
+    case 'finance':
+      return (
+        <li className={drawing.arrived.has(row.toolId) ? 'row-finance rise-card' : 'row-finance'} data-kind="finance">
+          <FinanceView finance={row.finance} drawing={drawing} />
+        </li>
+      );
     case 'images':
       return (
         <li className="row-images" data-kind="images">
@@ -449,7 +458,7 @@ function RowBody({
   row,
   drawing,
 }: {
-  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'images' | 'turn-stats' }>;
+  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'finance' | 'images' | 'turn-stats' }>;
   drawing: Drawing;
 }): ReactNode {
   switch (row.kind) {
@@ -510,6 +519,17 @@ const pieceWeathers = (weathers: readonly TurnWeather[], drawing: Drawing) =>
     <WeatherView key={`weather-${id}`} weather={weather} now={drawing.row.now} locale={drawing.row.locale} />
   ));
 
+/** A finance result's card: a company's, or the quotes'. */
+function FinanceView({ finance, drawing }: { finance: FinanceDisplay; drawing: Drawing }): ReactNode {
+  const { now, locale } = drawing.row;
+  if (finance.kind === 'company') return <CompanyView company={finance} now={now} locale={locale} />;
+  return <QuoteView quote={finance} now={now} locale={locale} />;
+}
+
+/** The finance cards of a piece of a tool group, drawn after its weather. */
+const pieceFinances = (finances: readonly TurnFinance[], drawing: Drawing) =>
+  finances.map(({ id, finance }) => <FinanceView key={`finance-${id}`} finance={finance} drawing={drawing} />);
+
 /** The pictures of a piece of a tool group, drawn after it like its map. */
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
@@ -526,6 +546,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
           {p.kind === 'run' ? <ToolRun piece={p} drawing={drawing} /> : <ToolCall call={p.call} drawing={drawing} />}
           {pieceMap(p.map, drawing)}
           {pieceWeathers(p.weathers, drawing)}
+          {pieceFinances(p.finances, drawing)}
           {pieceImages(p.images, drawing)}
         </Fragment>
       ))}

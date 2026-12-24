@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
+import type { FinanceDisplay } from '../src/interaction/finance';
 import type { MapDisplay } from '../src/interaction/map';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
 import type { WeatherDisplay } from '../src/interaction/weather';
@@ -822,6 +823,50 @@ describe('the weather a turn fetched', () => {
     const blocks = [user, weather('k1', { state: 'error' }), weather('k2', { state: 'running' }), reply];
     expect(ofKind(chat(blocks), 'weather')).toEqual([]);
     expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.weathers)).toEqual([]);
+  });
+});
+
+describe('the prices a turn fetched', () => {
+  const FINANCE: FinanceDisplay = {
+    kind: 'company',
+    at: Date.UTC(2026, 11, 23, 21),
+    symbol: 'AAPL',
+    name: 'Apple Inc.',
+    exchange: 'NasdaqGS',
+    currency: 'USD',
+    price: 342.43,
+    previousClose: 341.54,
+    facts: {},
+    years: [],
+    quarters: [],
+  };
+  const company = (id: string, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name: 'company', label: 'apple', finance: FINANCE, ...over });
+  const reply = words('w', 'Apple is steady.');
+
+  it('go under their tool row where every step is a row (code and work)', () => {
+    const list = rows([user, company('q1'), reply]);
+    expect(kinds(list)).toEqual(['user', 'tools', 'assistant']);
+    expect(ofKind(list, 'tools')[0].pieces[0].finances).toEqual([{ id: 'q1', finance: FINANCE }]);
+  });
+
+  it('are a row each in chat, after the weather and above the answer, never in the fold', () => {
+    const weather = tool({
+      id: 'k1',
+      callId: 'k1',
+      name: 'weather',
+      weather: { kind: 'weather', place: 'Here', imperial: true, at: 0, days: [] },
+    });
+    const list = chat([user, company('q1'), weather, company('q2'), reply]);
+    expect(kinds(list)).toEqual(['user', 'activity', 'weather', 'finance', 'finance', 'assistant']);
+    expect(ofKind(list, 'finance')[0]).toMatchObject({ id: 'finance-q1', turnId: t, toolId: 'q1', finance: FINANCE });
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces.flatMap((p) => p.finances)).toEqual([]);
+  });
+
+  it('have no card for a failed call or one still running', () => {
+    const blocks = [user, company('q1', { state: 'error' }), company('q2', { state: 'running' }), reply];
+    expect(ofKind(chat(blocks), 'finance')).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.finances)).toEqual([]);
   });
 });
 

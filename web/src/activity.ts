@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 import type { WeatherDisplay } from '../../src/interaction/weather';
@@ -305,6 +306,8 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   code_nav: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   api_docs: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   calculate: { running: 'Calculating', done: 'Calculated', unrun: 'Calculate' },
+  quote: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
+  company: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   location: { running: 'Finding', done: 'Found', unrun: 'Find' },
   now: { running: 'Checking the time', done: 'Checked the time', unrun: 'Check the time' },
   plan: { running: 'Planning', done: 'Planned', unrun: 'Plan' },
@@ -338,6 +341,8 @@ const DEEDS: readonly [name: string, said: (calls: ToolStep[]) => string][] = [
   ['web_search', (calls) => `searched the web${times(calls.length)}`],
   ['generate_image', (calls) => `made ${countOf(calls.length, 'picture', 'pictures')}`],
   ['fetch_url', (calls) => `read ${countOf(calls.length, 'page', 'pages')}`],
+  ['quote', (calls) => `looked up ${countOf(calls.length, 'quote', 'quotes')}`],
+  ['company', (calls) => `looked up ${countOf(calls.length, 'company', 'companies')}`],
   ['grep', (calls) => `searched ${often(calls.length)}`],
   ['read_file', (calls) => `read ${countOf(new Set(calls.map((c) => c.label)).size, 'file', 'files')}`],
   ['list_dir', (calls) => `listed ${countOf(calls.length, 'folder', 'folders')}`],
@@ -521,6 +526,19 @@ export interface TurnWeather {
 export function turnWeathers(steps: Step[]): TurnWeather[] {
   return steps.flatMap((step) =>
     step.kind === 'tool' && step.state === 'done' && step.weather ? [{ id: step.id, weather: step.weather }] : [],
+  );
+}
+
+/** The prices or the company one finance call fetched, keyed by its row like a map. */
+export interface TurnFinance {
+  id: string;
+  finance: FinanceDisplay;
+}
+
+/** The finance cards a turn shows, one per finished `quote` or `company` call, in the order they returned, as turnWeathers. */
+export function turnFinances(steps: Step[]): TurnFinance[] {
+  return steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.finance ? [{ id: step.id, finance: step.finance }] : [],
   );
 }
 

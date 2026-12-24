@@ -240,14 +240,17 @@ export function sunTime(hhmm: string, locale?: string): string {
   );
 }
 
-/** "Forecast from Sun 20 Dec, 17:14" for a forecast fetched more than an hour before `now`, else undefined. */
-export function forecastFrom(at: number, now: number, locale?: string, timeZone?: string): string | undefined {
-  if (now - at <= STALE_MS) return undefined;
+/** A moment as a card's age gives it: "Sun 20 Dec, 17:14". */
+export function dayAndTime(at: number, locale?: string, timeZone?: string): string {
   const day = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone }).format(
     at,
   );
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone }).format(at);
-  return `Forecast from ${day}, ${time}`;
+  return `${day}, ${new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone }).format(at)}`;
+}
+
+/** "Forecast from Sun 20 Dec, 17:14" for a forecast fetched more than an hour before `now`, else undefined. */
+export function forecastFrom(at: number, now: number, locale?: string, timeZone?: string): string | undefined {
+  return now - at > STALE_MS ? `Forecast from ${dayAndTime(at, locale, timeZone)}` : undefined;
 }
 
 /** The card a forecast draws, as words and places on a scale. */
