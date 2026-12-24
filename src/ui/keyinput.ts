@@ -70,6 +70,12 @@ function noteKey(name: string, told?: Told): void {
 }
 
 /**
+ * Notes the Enter that ran `fg`, before quail reads a key again. The shell took it, so held down it came here as its
+ * repeats, the first of them like a new press: it approved the call that was waiting, or sent a half-written message.
+ */
+export const noteShellEnter = (): void => noteKey('\r', 'new');
+
+/**
  * Ink's useInput for everything in quail that takes keys: a box has them from the moment its frame is on screen.
  *
  * On its own, useInput starts and stops listening in passive effects, which React runs a turn of the event loop after

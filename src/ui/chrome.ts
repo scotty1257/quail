@@ -6,7 +6,7 @@ import type { Config } from '../config';
 import { shutdown } from '../shutdown';
 import { duration, tildify } from '../util/format';
 import { notify, speakable } from '../voice';
-import { whileAway } from './keyinput';
+import { noteShellEnter, whileAway } from './keyinput';
 import { withoutMouse } from './mouse';
 import { toolVerb } from './theme';
 
@@ -188,6 +188,7 @@ export function useTerminalChrome({
             process.once('SIGCONT', () => resume());
             process.kill(process.pid, 'SIGTSTP');
           });
+          noteShellEnter();
           await stopReading(stdin as NodeJS.ReadStream);
         }),
       ),

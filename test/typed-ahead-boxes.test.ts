@@ -11,7 +11,7 @@ import { Approval } from '../src/ui/approval';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
 import { TextInput } from '../src/ui/input';
-import { setKeyPace } from '../src/ui/keyinput';
+import { noteShellEnter, setKeyPace, whileAway } from '../src/ui/keyinput';
 import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -281,6 +281,48 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     await hold(t, '1', undefined, 10);
     expect(answers).toEqual([]);
     await answersLater(t, answers);
+  });
+
+  /** ctrl+z, and an Enter that runs `fg` in the shell and stays down: quail only ever hears its repeats. */
+  async function fgHeld(t: ReturnType<typeof terminal>) {
+    await whileAway(async () => {
+      extra += 60_000;
+      noteShellEnter();
+      extra += 100;
+    });
+    await hold(t, '\r', undefined, 400);
+  }
+
+  it('that ran fg and is still down does not answer the command that was waiting', async () => {
+    const box = BOXES['a command'];
+    const t = terminal();
+    const answers: unknown[] = [];
+    mount(
+      t,
+      box.draw(1, (a) => answers.push(a)),
+    );
+    await until(() => t.shows(box.on(1)), 'the box');
+    await wait(20);
+    await fgHeld(t);
+    expect(answers).toEqual([]);
+    extra += LET_GO_MS;
+    t.stdin.push('\r');
+    await until(() => answers.length > 0, 'the answer');
+    expect(answers).toHaveLength(1);
+  });
+
+  it('that ran fg and is still down does not send a half-written message', async () => {
+    const t = terminal();
+    const sent: string[] = [];
+    mount(t, createElement(TextInput, { active: true, initialValue: 'half a mess', onSubmit: (m) => sent.push(m) }));
+    await until(() => t.shows('half a mess'), 'the message box');
+    await wait(20);
+    await fgHeld(t);
+    expect(sent).toEqual([]);
+    extra += LET_GO_MS;
+    t.stdin.push('\r');
+    await until(() => sent.length > 0, 'the message');
+    expect(sent).toEqual(['half a mess']);
   });
 
   it.each(['\r', 'y', '1', '\x1b'])(
