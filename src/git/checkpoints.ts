@@ -840,14 +840,12 @@ export class Checkpoints {
       try {
         if ((await this.git(['rev-parse', 'HEAD'])).stdout.trim() !== cp.sha) return;
         await this.git(['--literal-pathspecs', 'add', '-f', '--', rel]);
-        await this.git(['commit', '--quiet', '--amend', '--no-edit', '--allow-empty', '--no-verify']);
-        cp.sha = (await this.git(['rev-parse', 'HEAD'])).stdout.trim();
-        const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', cp.sha, '--', rel]);
-        const m = /^(\d+) \w+ ([0-9a-f]+)\t/.exec(stdout);
+        const { stdout } = await this.git(['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', rel]);
+        const m = /^(\d+) ([0-9a-f]+) 0\t/.exec(stdout);
         if (!m) return;
-        await this.git(['read-tree', base], 20000, env);
-        await this.git(['update-index', '--add', '--cacheinfo', `${m[1]},${m[2]},${rel}`], 20000, env);
-        const tree = (await this.git(['write-tree'], 20000, env)).stdout.trim();
+        const entry = `${m[1]},${m[2]},${rel}`;
+        cp.sha = await this.amended(cp.sha, await this.treeWith(cp.sha, entry, env));
+        const tree = await this.treeWith(base, entry, env);
         if (this.turnTree === base) this.turnTree = tree;
       } catch {
         // not held: this file stays out of the rewind, as ignored files always were
@@ -855,6 +853,27 @@ export class Checkpoints {
         await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
       }
     });
+  }
+
+  /** The tree of a commit or tree, with one file more (`mode,id,path`). `env` names the index file to make it in. */
+  private async treeWith(treeish: string, entry: string, env: NodeJS.ProcessEnv): Promise<string> {
+    await this.git(['read-tree', treeish], 20000, env);
+    await this.git(['update-index', '--add', '--cacheinfo', entry], 20000, env);
+    return (await this.git(['write-tree'], 20000, env)).stdout.trim();
+  }
+
+  /**
+   * Put a commit of `tree` in the place of the one HEAD is at, `sha`, with the same message and parents, and answer
+   * with its id. Not `git commit --amend`: that takes the project's index, which holds what changed since `sha` was
+   * committed, and would make those changes part of the checkpoint (#521).
+   */
+  private async amended(sha: string, tree: string): Promise<string> {
+    const [parents, ...message] = (await this.git(['log', '-1', '--format=%P%n%B', sha])).stdout.split('\n');
+    const onto = parents ? parents.split(' ').flatMap((parent) => ['-p', parent]) : [];
+    const args = ['commit-tree', tree, ...onto, '-m', message.join('\n').trim()];
+    const commit = (await this.git(args)).stdout.trim();
+    await this.git(['update-ref', 'HEAD', commit, sha]);
+    return commit;
   }
 
   /**
