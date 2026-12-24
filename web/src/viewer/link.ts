@@ -143,9 +143,10 @@ const HELD_SNAPSHOT_MS = 15_000;
 
 /**
  * A source that asks the pane again, once the part has arrived, for each snapshot it was asked for and has not
- * answered. The pane stays silent while it can't draw (the part still loading), which is right when other viewers
- * may answer; the terminal's viewer page is the only one, and it is told of a waiting snapshot the moment it
- * connects, before its part is in, so without this the snapshot would wait out its timeout.
+ * answered. The pane stays silent while it can't draw (no pane yet, or the part still loading), which is right when
+ * other viewers may answer, but the only one there is must not leave the snapshot to its timeout: the model often asks
+ * in the same message that opened the part, and the terminal's viewer page is told of a waiting one as it connects. A
+ * snapshot another viewer answered meanwhile is drawn here for nothing: the engine calls the second answer stale.
  */
 export function heldSnapshots<S extends ViewerSource>(source: S): S {
   const waiting = new Map<string, { numbers: Scene['numbers']; at: number }>();

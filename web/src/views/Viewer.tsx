@@ -11,7 +11,7 @@ import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { Connection } from '../connection';
 import type { Conversations } from '../store';
-import { sessionViewerSource, type ViewerSource } from '../viewer/link';
+import { heldSnapshots, sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
 import { snapshotAnswer } from '../viewer/snapshot';
@@ -34,23 +34,23 @@ const VIEWS = [
   ['iso', 'Iso'],
 ] as const;
 
-/** The viewer pane for one conversation of the app's connection; its source stops listening when the pane goes. */
-export function ViewerPane({
-  connection,
-  conversations,
-  sessionId,
-}: {
-  connection: Connection;
-  conversations: Conversations;
-  sessionId: string;
-}): ReactNode {
-  const [source, setSource] = useState<ReturnType<typeof sessionViewerSource>>();
+/**
+ * The viewer source for one conversation of the app's connection, closed when the conversation's view goes. It is made
+ * with the view, not with the pane: a model that opens a part and asks for a snapshot in one message asks before there
+ * is a pane to hear it, and the source holds the request until the pane has drawn the part (heldSnapshots).
+ */
+export function useViewerSource(
+  connection: Connection,
+  conversations: Conversations,
+  sessionId: string,
+): ViewerSource | undefined {
+  const [source, setSource] = useState<ViewerSource>();
   useEffect(() => {
-    const made = sessionViewerSource(connection, sessionId, conversations);
+    const made = heldSnapshots(sessionViewerSource(connection, sessionId, conversations));
     setSource(made);
     return () => made.close();
   }, [connection, conversations, sessionId]);
-  return source ? <Viewer key={sessionId} source={source} /> : null;
+  return source;
 }
 
 /**
@@ -61,7 +61,8 @@ export function ViewerPane({
  * last one (at once when the pointer comes up), so the next snapshot is the view on screen. The clip controls set the
  * engine's clip with viewer.clip, and the pane draws the scene's clip, so a snapshot shows the cut the owner sees. It
  * answers the engine's snapshot requests only while it can draw (see canDraw): with no WebGL, a lost context, no part
- * or another mesh than the scene's, it stays silent so another viewer can answer.
+ * or another mesh than the scene's, it stays silent so another viewer can answer. A source with heldSnapshots asks it
+ * again once a part has loaded.
  */
 export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);

@@ -74,7 +74,7 @@ import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
 import { type Answer, type MessageBlock, Transcript } from './Transcript';
-import { ViewerPane } from './Viewer';
+import { useViewerSource, Viewer } from './Viewer';
 import { ReadingAloud, TalkButton, TalkStatus, VoiceAnnouncer } from './Voice';
 
 /**
@@ -261,6 +261,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
   const { isMobile } = useAppShellMobile();
 
+  const viewerSource = useViewerSource(connection, conversations, sessionId);
   // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
   const mockupSource = useMockupSource(connection, conversations, sessionId);
   usePictureTaker(mockupSource);
@@ -563,14 +564,13 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // place as panes come and go, and gives the column its handle.
   const cwd = state.status.cwd;
   const panes = sidePanes({
-    viewer: !!state.viewer?.scene,
+    viewer: !!state.viewer?.scene && !!viewerSource,
     mockups: !!state.mockups?.sets.length && !!mockupSource,
     diff: offersChanges && diffShown,
     terminal: !!shell && terminalShown && !!cwd,
   });
   const paneFor = (pane: SidePane): ReactNode => {
-    if (pane === 'viewer')
-      return <ViewerPane key="viewer" connection={connection} conversations={conversations} sessionId={sessionId} />;
+    if (pane === 'viewer') return viewerSource && <Viewer key={`viewer:${sessionId}`} source={viewerSource} />;
     if (pane === 'mockups')
       return (
         mockupSource && <MockupsPane key={`mockups:${sessionId}`} source={mockupSource} onCompare={setComparing} />
