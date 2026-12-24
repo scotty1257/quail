@@ -20,6 +20,9 @@ const RESTART_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000];
  */
 export const SHUTDOWN_WAIT_MS = ENGINE_SHUTDOWN_GUARD_MS + 1_000;
 
+/** How long an engine told to exit at once has for it, before the app ends and takes it along. */
+export const EXIT_WAIT_MS = 2_000;
+
 /** How much of the engine's output the app keeps to show in Settings. */
 export const LOG_LINES = 200;
 
@@ -176,6 +179,27 @@ export class EngineSupervisor<P> {
       this.stopped = this.stop();
     }
     return this.stopped;
+  }
+
+  /**
+   * Ends an engine that is still saving, for a second signal. It exits by itself, which stops the MCP servers and the
+   * commands it started: they would outlive an engine that is killed, as the app's own end does.
+   */
+  exitNow(): Promise<void> {
+    const child = this.child;
+    if (!child) return Promise.resolve();
+    this.note('Asked again to quit, so Quail does not wait for the rest to be saved.');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        resolve();
+      }, EXIT_WAIT_MS);
+      child.onExit(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.postMessage({ type: 'exit' });
+    });
   }
 
   private stop(): Promise<void> {

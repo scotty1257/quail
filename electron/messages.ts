@@ -69,13 +69,15 @@ export function isDesktopKeyName(name: unknown): name is string {
 
 /**
  * What the main process tells the engine. A `connect` carries one MessagePort: a window's end of its channel. A
- * `resumed` says the Mac woke from sleep, which the engine writes to engine.log. An
- * `env` sets key variables in the engine's process.env (a null deletes one), after a key is set or removed in
- * Settings: quail reads keys from process.env when it needs them, so no restart is needed.
+ * `resumed` says the Mac woke from sleep, which the engine writes to engine.log. An `exit` ends an engine that is still
+ * saving after a `shutdown`: it leaves at once, but by itself, so that it stops what it started. An `env` sets key
+ * variables in the engine's process.env (a null deletes one), after a key is set or removed in Settings: quail reads
+ * keys from process.env when it needs them, so no restart is needed.
  */
 export type MainToEngine =
   | { type: 'connect' }
   | { type: 'shutdown' }
+  | { type: 'exit' }
   | { type: 'resumed' }
   | { type: 'env'; vars: Record<string, string | null> };
 
@@ -91,7 +93,7 @@ export function isAttentionKind(kind: unknown): kind is AttentionKind {
 export function asMainToEngine(data: unknown): MainToEngine | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const type = (data as { type?: unknown }).type;
-  if (type === 'connect' || type === 'shutdown' || type === 'resumed') return { type };
+  if (type === 'connect' || type === 'shutdown' || type === 'exit' || type === 'resumed') return { type };
   if (type !== 'env') return undefined;
   const vars = envVarsFrom((data as { vars?: unknown }).vars);
   return vars ? { type, vars } : undefined;

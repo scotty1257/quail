@@ -114,9 +114,9 @@ export interface EngineProcess {
 /**
  * Starts the engine in its own process and ties the process's life to it. A `shutdown` from the main process and a
  * signal take the same way out: save and close every conversation, post `closed`, then exit with 0, or exit anyway
- * after `guardMs` while a save hangs. Either way the process ends through `proc.exit` (process.exit), which runs
- * quail's exit handlers: they stop the background jobs run_command started, the MCP servers and the language servers.
- * A signal with no handler would end the engine without them, and they would outlive Quit.
+ * after `guardMs` while a save hangs. An `exit` doesn't wait for the save. Every way out goes through `proc.exit`
+ * (process.exit), which runs quail's exit handlers: they stop the background jobs run_command started, the MCP servers
+ * and the language servers. A signal with no handler would end the engine without them, and they would outlive Quit.
  */
 export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs = ENGINE_SHUTDOWN_GUARD_MS): Engine {
   let guarded = false;
@@ -137,6 +137,7 @@ export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs 
       },
       onMessage: (fn) =>
         o.parent.onMessage((msg, port) => {
+          if (msg.type === 'exit') return proc.exit(1);
           if (msg.type === 'shutdown') startGuard();
           fn(msg, port);
         }),

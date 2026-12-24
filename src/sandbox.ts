@@ -243,6 +243,12 @@ export function takePendingKills(): number[] {
   return groups;
 }
 
+/** Hands every process group still waiting for its SIGKILL to a reaper: for quail's exit, after the last stop. */
+export function reapPendingKills() {
+  const groups = takePendingKills();
+  if (groups.length) spawnReaper(groups);
+}
+
 // ── spawning ────────────────────────────────────────────────────────────────
 
 /** The longest delay a Node timer takes (about 24 days). Asked for more, setTimeout fires after 1 ms instead. */

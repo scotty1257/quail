@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorktree, finishWorktree } from '../src/git/worktree';
-import { Shutdown, signalExitCode, terminalRestoreSequence } from '../src/shutdown';
+import { SAME_SIGNAL_MS, Shutdown, signalExitCode, stopOnSignals, terminalRestoreSequence } from '../src/shutdown';
 
 function fakeTerminal() {
   const written: string[] = [];
@@ -180,5 +180,34 @@ describe('closeDb', () => {
     expect(existsSync(`${path}-wal`)).toBe(false);
     expect(store.getDb(path).prepare('SELECT count(*) AS n FROM t').get()).toEqual({ n: 1 });
     store.closeDb();
+  });
+});
+
+describe('stopOnSignals', () => {
+  it('saves and then exits', async () => {
+    let saved = () => {};
+    const proc = fakeProcess();
+    stopOnSignals(() => new Promise<void>((resolve) => (saved = resolve)), proc);
+    proc.emit('SIGTERM');
+    expect(proc.exit).not.toHaveBeenCalled();
+    saved();
+    await new Promise((r) => setImmediate(r));
+    expect(proc.exit).toHaveBeenCalledWith(0);
+  });
+
+  it('exits at once on a second signal, through process.exit, so the exit handlers stop what quail started', () => {
+    const stop = vi.fn(() => new Promise<void>(() => {}));
+    const proc = fakeProcess();
+    let now = 0;
+    stopOnSignals(stop, proc, () => now);
+    proc.emit('SIGINT');
+    // Two that come together are one request: a Ctrl-C can reach a process twice.
+    now = SAME_SIGNAL_MS - 1;
+    proc.emit('SIGINT');
+    expect(proc.exit).not.toHaveBeenCalled();
+    now += SAME_SIGNAL_MS;
+    proc.emit('SIGINT');
+    expect(proc.exit).toHaveBeenCalledWith(signalExitCode('SIGINT'));
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

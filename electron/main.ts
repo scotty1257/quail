@@ -336,7 +336,12 @@ function quitOnSignal(): void {
   const sinceLastMs = lastSignalAt === undefined ? undefined : Date.now() - lastSignalAt;
   const step = signalStep({ sinceLastMs, shuttingDown: quitting });
   lastSignalAt = Date.now();
-  if (step === 'exit') app.exit(1);
+  if (step === 'exit')
+    void engine.exitNow().finally(() => {
+      // app.exit skips will-quit, which does this for every other way out.
+      terminals.killRemaining();
+      app.exit(1);
+    });
   if (step !== 'quit') return;
   quitBySignal = true;
   app.quit();

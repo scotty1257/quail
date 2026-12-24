@@ -1,4 +1,5 @@
 import type { AttentionCounts } from '../src/interaction/attention';
+import { SAME_SIGNAL_MS } from '../src/shutdown';
 import type { WindowState } from '../web/src/desktop';
 import { parseRoute } from '../web/src/router';
 import type { EngineStopped } from './engineproc';
@@ -67,14 +68,9 @@ export function quitStep(s: {
 }
 
 /**
- * How soon after a signal another is part of the same request: Ctrl-C on `npm run desktop` sends two at once, the
- * terminal's to every process and the one Electron's launcher passes on.
- */
-export const SAME_SIGNAL_MS = 1_000;
-
-/**
- * What a SIGINT or SIGTERM does: quit, nothing (it belongs to the last one), or end the app at once, when one before it
- * has already asked and the engine is still saving. `sinceLastMs` is undefined for the first.
+ * What a SIGINT or SIGTERM does: quit, nothing (it belongs to the last one: Ctrl-C on `npm run desktop` sends two), or
+ * end the app at once, when one before it has already asked and the engine is still saving. `sinceLastMs` is undefined
+ * for the first.
  */
 export function signalStep(s: { sinceLastMs?: number; shuttingDown: boolean }): 'quit' | 'ignore' | 'exit' {
   if (s.sinceLastMs === undefined) return 'quit';

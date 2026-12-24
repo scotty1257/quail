@@ -36,6 +36,8 @@ const fake = await vi.hoisted(async () => {
     killed: [] as number[],
     /* Whether the engine answers `shutdown`; a hung one says nothing. */
     engineHangs: false,
+    /* Lets an engine that was told to exit do so. */
+    engineExit: undefined as (() => void) | undefined,
     /* A Quit from macOS itself is still inside its before-quit (see quitNatively). */
     inNativeQuit: false,
     /* How many listeners each quit signal had as Electron came up, and so lost to its own handler. */
@@ -156,6 +158,7 @@ const fake = await vi.hoisted(async () => {
     child.postMessage = (msg: any) => {
       posted.push(msg.type);
       if (msg.type === 'shutdown' && !hangs) queueMicrotask(() => child.emit('message', { type: 'closed' }));
+      if (msg.type === 'exit') state.engineExit = () => child.emit('exit', 1);
     };
     state.engine = child;
     queueMicrotask(() =>
@@ -282,6 +285,7 @@ beforeEach(() => {
     exited: false,
     killed: [],
     engineHangs: false,
+    engineExit: undefined,
     inNativeQuit: false,
     signalsLost: [],
     wakeLocks: [],
@@ -594,14 +598,26 @@ describe('SIGINT and SIGTERM', () => {
     expect(shutdowns()).toBe(0);
   });
 
-  it('exit at once the second time, when the engine is slow to save', async () => {
+  it('end the engine and then the app the second time, when the engine is slow to save', async () => {
     fake.state.engineHangs = true;
     await launchApp();
+    const { TerminalManager } = await import('../electron/terminal');
+    const killShells = vi.spyOn(TerminalManager.prototype, 'killRemaining');
+    const exit = vi.spyOn(fake.app, 'exit');
     vi.useFakeTimers({ toFake: ['Date'] });
     process.emit('SIGINT');
     vi.setSystemTime(Date.now() + 1_500);
     process.emit('SIGINT');
+    await settle();
+    // The engine first: its exit handlers stop the MCP servers and background commands, and the app's end kills it.
+    expect(fake.posted.at(-1)).toBe('exit');
+    expect(fake.state.killed).toEqual([]);
+    fake.state.engineExit?.();
+    await settle();
     expect(fake.state.killed).toEqual([1]);
+    // This exit skips will-quit, which kills the shells that ignore their terminal closing.
+    expect(killShells.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0]);
+    exit.mockRestore();
   });
 
   it('wait for a Quit already under way, the first time', async () => {

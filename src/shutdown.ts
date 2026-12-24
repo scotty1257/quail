@@ -57,6 +57,39 @@ export function signalExitCode(signal: NodeJS.Signals): number {
   return 128 + (constants.signals[signal] ?? 0);
 }
 
+/**
+ * How soon after a signal another is part of the same request: one Ctrl-C can reach a process twice, from the terminal
+ * and from the program that launched it (npm, Electron's launcher).
+ */
+export const SAME_SIGNAL_MS = 1_000;
+
+/**
+ * For a server: SIGINT or SIGTERM runs `stop`, which saves, and then exits. A second one while that goes on exits at
+ * once. Both leave through process.exit, whose exit handlers stop what quail started; a signal nobody listens to ends
+ * the process without them.
+ */
+export function stopOnSignals(
+  stop: () => Promise<void>,
+  proc: Pick<ShutdownProcess, 'on' | 'exit' | 'stderr'> = process,
+  now: () => number = Date.now,
+): void {
+  let last: number | undefined;
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    proc.on(signal, () => {
+      const since = last === undefined ? undefined : now() - last;
+      last = now();
+      if (since !== undefined && since >= SAME_SIGNAL_MS) proc.exit(signalExitCode(signal));
+      if (since !== undefined) return;
+      stop().then(
+        () => proc.exit(0),
+        (e: unknown) => {
+          proc.stderr.write(`quail could not save everything: ${e instanceof Error ? e.message : String(e)}\n`);
+          proc.exit(1);
+        },
+      );
+    });
+}
+
 export class Shutdown {
   private readonly modes: TerminalModes = {
     kitty: false,

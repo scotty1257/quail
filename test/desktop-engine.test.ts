@@ -411,15 +411,26 @@ describe("the engine's own process", () => {
     engine = undefined;
   });
 
+  it('exits at once when told to, even while a save hangs, so the exit handlers still run', async () => {
+    const r = run();
+    if (!engine) throw new Error('no engine');
+    engine.hub.closeAll = () => new Promise<void>(() => {});
+    r.send({ type: 'shutdown' });
+    r.send({ type: 'exit' });
+    expect(r.exits).toEqual([1]);
+    engine = undefined;
+  });
+
   it('gives a shutdown five seconds for saving, after the time a last memory capture may take', () => {
     expect(ENGINE_SHUTDOWN_GUARD_MS).toBe(CAPTURE_EXIT_MS + 5_000);
   });
 });
 
 describe("the engine's messages from the main process", () => {
-  it('reads connect, shutdown and resumed, and refuses anything else', () => {
+  it('reads connect, shutdown, exit and resumed, and refuses anything else', () => {
     expect(asMainToEngine({ type: 'connect' })).toEqual({ type: 'connect' });
     expect(asMainToEngine({ type: 'shutdown' })).toEqual({ type: 'shutdown' });
+    expect(asMainToEngine({ type: 'exit' })).toEqual({ type: 'exit' });
     expect(asMainToEngine({ type: 'resumed', extra: 1 })).toEqual({ type: 'resumed' });
     for (const bad of [undefined, null, 'connect', 42, [], {}, { type: 'quit' }, { type: 7 }]) {
       expect(asMainToEngine(bad)).toBeUndefined();

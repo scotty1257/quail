@@ -8,9 +8,17 @@
 // tools/list page is empty and names a fresh next page.
 // FAKE_MCP_CALL=hang: tools/call is never answered. FAKE_MCP_CALL=exit: tools/call makes the server exit.
 // FAKE_MCP_CALL=null: tools/call answers with a null result.
+// FAKE_MCP_STUBBORN=<file>: ignores SIGTERM and its input closing for 30 s, and writes its pid to the file.
 // FAKE_MCP_ABOUT=docstring: every description starts on a new line, as FastMCP sends a Python docstring.
 // FAKE_MCP_ABOUT=null: every description is null.
+import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+
+if (process.env.FAKE_MCP_STUBBORN) {
+  process.on('SIGTERM', () => {});
+  setTimeout(() => process.exit(), 30_000);
+  writeFileSync(process.env.FAKE_MCP_STUBBORN, String(process.pid));
+}
 
 /** A description as FAKE_MCP_ABOUT has the server write it. */
 const about = (text) => {

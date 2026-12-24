@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { projectsDir } from '../paths';
+import { stopOnSignals } from '../shutdown';
 import { type AuthOptions, enrolmentLink } from '../web/auth';
 import { issueDeviceToken } from '../web/passkeys';
 import type { CliArgs } from './args';
@@ -70,8 +71,9 @@ export async function webCommand(config: Config, { rest, values }: CliArgs) {
 }
 
 /**
- * Runs the server until SIGTERM or SIGINT, then saves every conversation and the database. Conversations run in the
- * projects folder (the clones, and chats at its top). The browser client is the bundle beside this file (dist/web).
+ * Runs the server until SIGTERM or SIGINT, then saves every conversation and the database; a second signal doesn't wait
+ * for that. Conversations run in the projects folder (the clones, and chats at its top). The browser client is the
+ * bundle beside this file (dist/web).
  */
 async function serveWeb(config: Config, values: CliArgs['values']) {
   const options = webServeOptions(config, values);
@@ -95,12 +97,9 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   // Said once at startup: a container without whisper.cpp or the Kokoro model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
   console.log(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');
-  const stop = async () => {
+  stopOnSignals(async () => {
     server.close();
     await hub.closeAll();
     closeDb();
-    process.exit(0);
-  };
-  process.once('SIGTERM', () => void stop());
-  process.once('SIGINT', () => void stop());
+  });
 }

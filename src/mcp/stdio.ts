@@ -1,12 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { stopProcessGroup } from '../sandbox';
 import { childEnv, expandEnvRefs, missingEnvRefs, serverEnv } from '../util/childenv';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
-
-/**
- * How long a stopped server gets to exit after SIGTERM before its group gets SIGKILL. Matches the grace period
- * for shell commands in src/sandbox.ts.
- */
-const KILL_GRACE_MS = 1000;
 
 /** MCP over a child process's stdin and stdout: one JSON message per line. */
 export class StdioTransport implements McpTransport {
@@ -75,7 +70,7 @@ export class StdioTransport implements McpTransport {
   /**
    * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS. The group is
    * killed even if the wrapper has already exited: the real server may still be running and ignore SIGTERM. The
-   * timer is unref'd so it never keeps quail open.
+   * timer never keeps quail open; when quail exits first, its exit hooks see to the SIGKILL (stopOnExit).
    */
   stop() {
     const child = this.child;
@@ -89,16 +84,7 @@ export class StdioTransport implements McpTransport {
       } catch {}
       return;
     }
-    const pgid = child.pid;
-    try {
-      process.kill(-pgid, 'SIGTERM');
-    } catch {}
-    const timer = setTimeout(() => {
-      try {
-        process.kill(-pgid, 'SIGKILL');
-      } catch {}
-    }, KILL_GRACE_MS);
-    timer.unref();
+    stopProcessGroup(child.pid);
   }
 
   private onData(d: string) {

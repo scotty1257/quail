@@ -13,12 +13,18 @@ import {
   PendingQuestion,
   quitQuestion,
   quitStep,
-  SAME_SIGNAL_MS,
   signalStep,
   windowShowing,
 } from '../electron/attention';
 import { documentPagePath } from '../electron/documents';
-import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs, SHUTDOWN_WAIT_MS } from '../electron/engineproc';
+import {
+  type EngineChild,
+  EngineSupervisor,
+  EXIT_WAIT_MS,
+  LogTail,
+  restartDelayMs,
+  SHUTDOWN_WAIT_MS,
+} from '../electron/engineproc';
 import { droppedFolder, linkAction } from '../electron/links';
 import { isForDocuments, type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
 import {
@@ -43,6 +49,7 @@ import {
   WINDOW_BUTTONS,
 } from '../electron/windows';
 import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
+import { SAME_SIGNAL_MS } from '../src/shutdown';
 import { SECURITY_HEADERS } from '../src/web/static';
 import { TileSource } from '../src/web/tiles';
 import {
@@ -726,6 +733,36 @@ describe('EngineSupervisor', () => {
     expect(s.last().killed).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await shutdown;
+    expect(s.last().killed).toBe(true);
+  });
+
+  it('ends an engine that is still saving through its own exit, so its exit handlers run', async () => {
+    const s = supervise();
+    s.supervisor.start();
+    s.last().ready();
+    void s.supervisor.shutdown();
+    let done = false;
+    const gone = s.supervisor.exitNow().then(() => {
+      done = true;
+    });
+    expect(s.last().posted.at(-1)).toEqual({ msg: { type: 'exit' }, ports: [] });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(done).toBe(false);
+    s.last().exit(1);
+    await gone;
+    expect(s.last().killed).toBe(false);
+    expect(s.children).toHaveLength(1);
+  });
+
+  it('kills an engine too stuck to exit, and has nothing to wait for without one', async () => {
+    const s = supervise();
+    await s.supervisor.exitNow();
+    s.supervisor.start();
+    s.last().ready();
+    void s.supervisor.shutdown();
+    const gone = s.supervisor.exitNow();
+    await vi.advanceTimersByTimeAsync(EXIT_WAIT_MS);
+    await gone;
     expect(s.last().killed).toBe(true);
   });
 
