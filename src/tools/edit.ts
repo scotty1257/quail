@@ -15,6 +15,7 @@ import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
+import { isStubBody } from './pystub';
 import { defineTool, type ToolContext, traitsFor } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
@@ -927,18 +928,30 @@ function isElisionText(body: string): boolean {
   );
 }
 
+/** A line that is only dots, which stands for code left out unless it is a Python body (isStubBody). */
+const DOTS = /^\s*(?:\.{3}|…)\s*$/;
+
 function isPlaceholderLine(line: string): boolean {
-  if (/^\s*(?:\.{3}|…)\s*$/.test(line)) return true;
+  if (DOTS.test(line)) return true;
   const comment = COMMENT.exec(line);
   return comment !== null && isElisionText(comment[1]);
 }
 
-/** A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). */
-export function lazyPlaceholder(newText: string, oldText = ''): string | undefined {
+/**
+ * A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). `path`
+ * says whether the text is Python, where `...` can be a whole body.
+ */
+export function lazyPlaceholder(newText: string, oldText = '', path = ''): string | undefined {
   const before = new Set(oldText.split('\n').map((l) => l.trim()));
+  const python = /\.pyi?$/i.test(path);
   return newText
     .split('\n')
-    .find((l) => isPlaceholderLine(l) && !before.has(l.trim()))
+    .find(
+      (l, i, lines) =>
+        isPlaceholderLine(l) &&
+        !before.has(l.trim()) &&
+        !(python && l.trim() === '...' && isStubBody(lines, i, oldText)),
+    )
     ?.trim();
 }
 
@@ -967,7 +980,7 @@ const editSchema = z.object({ old_string: z.string(), new_string: z.string(), re
 type Change = z.infer<typeof editSchema>;
 
 /** edit_file's arguments as they arrive: the advertised pair, or the unadvertised `edits` array. */
-type EditArgs = { old_string?: string; new_string?: string; replace_all?: boolean; edits?: unknown };
+type EditArgs = { path: string; old_string?: string; new_string?: string; replace_all?: boolean; edits?: unknown };
 
 /**
  * A string the schema shows as required but that validation lets through when it's missing or mistyped (it comes
@@ -1062,7 +1075,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
   let count = 0;
   for (const [i, e] of edits.entries()) {
     if (e.old_string !== '' && e.old_string === e.new_string) continue; // nothing to change, wherever it is
-    const lazy = lazyPlaceholder(e.new_string, e.old_string);
+    const lazy = lazyPlaceholder(e.new_string, e.old_string, a.path);
     if (lazy)
       return {
         ok: false,
@@ -1212,7 +1225,7 @@ export const writeFileTool = defineTool({
           summary: 'rewrite refused — use edit_file',
         };
     }
-    const lazy = lazyPlaceholder(a.content, before ?? '');
+    const lazy = lazyPlaceholder(a.content, before ?? '', a.path);
     if (lazy)
       return {
         output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
@@ -1261,15 +1274,15 @@ async function appendTo(
   file: Exclude<Loaded, { state: 'unusable' }>,
 ) {
   const before = file.state === 'text' ? file.text : '';
-  const lazy = lazyPlaceholder(content, before);
+  // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
+  const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
+  const lazy = lazyPlaceholder(after, before, path);
   if (lazy)
     return {
       output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
       isError: true,
       summary: 'placeholder rejected',
     };
-  // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
-  const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
   const old = file.state === 'text' ? file.bytes : null;
   const bytes = encode(after, file.state === 'text' && file.bom);
   if (old?.equals(bytes)) return sameContent(path);

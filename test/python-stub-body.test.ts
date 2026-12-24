@@ -1,0 +1,77 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
+import type { ToolResult } from '../src/tools/registry';
+import { tempDir, toolCtx } from './helpers';
+
+const PROTOCOL = 'class Reader(Protocol):\n    def read(self) -> str:\n        ...\n';
+
+describe('"..." as the body of a Python function or class (#369)', () => {
+  it.each([
+    ['a protocol method', PROTOCOL],
+    [
+      'overloads',
+      '@overload\ndef f(x: int) -> int:\n    ...\n@overload\ndef f(x: str) -> str:\n    ...\ndef f(x):\n    return x\n',
+    ],
+    ['a class', 'class E(Exception):\n    ...\n\nclass F(E):\n    ...'],
+    ['an async function with tabs', 'class A:\n\tasync def f(self):\n\t\t...\n\n\tx = 1\n'],
+    ['a signature on several lines', 'def f(\n    a: int,\n    b: str = "(",\n) -> int:  # noqa: E501\n    ...\n'],
+    ['a signature with a hanging indent', 'def f(a: int,\n      b: int) -> int:\n    ...\n'],
+    ['a docstring above it', 'def f(a):\n    """Read it.\n\n    All of it.\n    """\n    ...\n'],
+    [
+      'a first line that lost its indent',
+      'def read(self) -> str:\n        ...\n\n    def close(self) -> None:\n        ...',
+    ],
+  ])('is code, not a placeholder: %s', (_, text) => {
+    expect(lazyPlaceholder(text, '', 'a.py')).toBeUndefined();
+    expect(lazyPlaceholder(text, '', 'a.pyi')).toBeUndefined();
+    expect(lazyPlaceholder(text, '', 'a.txt')).toBe('...');
+  });
+
+  it.each([
+    ['after a statement', 'def f(x):\n    y = x\n    ...\n'],
+    ['before a statement', 'def f(x):\n    ...\n    return x\n'],
+    ['after a comment', 'def f(x):\n    # the parsing\n    ...\n'],
+    ['at the top of the file', '...\ndef f(x):\n    return x\n'],
+    ['at the level of the header', 'def f(x):\n...\n'],
+    ['after a whole function', 'class A:\n    def f(self):\n        return 1\n    ...\n'],
+    ['in an if', 'def f(x):\n    if x:\n        ...\n'],
+    ['as one character', 'def f(x):\n    …\n'],
+  ])('is still a placeholder %s', (_, text) => {
+    expect(lazyPlaceholder(text, '', 'a.py')).toBeDefined();
+  });
+
+  it('is a placeholder where the file has a real body', () => {
+    const old = 'def f(x):\n    y = x * 2\n    return y\n';
+    expect(lazyPlaceholder('def f(x):\n    ...\n\ndef g():\n    return 1\n', old, 'a.py')).toBe('...');
+  });
+
+  it('is code where another function with the same header keeps its body', async () => {
+    const real = 'class File:\n    def read(self) -> str:\n        return self.text\n';
+    expect(lazyPlaceholder(PROTOCOL + real, real, 'a.py')).toBeUndefined();
+    const dir = tempDir('stub-append');
+    writeFileSync(join(dir, 'a.py'), real.replaceAll('\n', '\r\n'));
+    const args = { path: 'a.py', content: PROTOCOL, append: true };
+    expect(((await writeFileTool.run(args as never, toolCtx(dir) as never)) as ToolResult).isError).toBeFalsy();
+  });
+
+  it.each(['pass', 'raise NotImplementedError', '"""Doc."""\n    pass'])('can take the place of %s', (body) => {
+    expect(lazyPlaceholder('def f(x):\n    ...\n', `def f(x):\n    ${body}\n`, 'a.py')).toBeUndefined();
+  });
+
+  it('is written by write_file and edit_file, and refused in JavaScript', async () => {
+    const dir = tempDir('stub-body');
+    const run = async (tool: { run(a: never, c: never): unknown }, args: Record<string, unknown>) =>
+      (await tool.run(args as never, toolCtx(dir) as never)) as ToolResult;
+    expect((await run(writeFileTool, { path: 'a.py', content: PROTOCOL })).isError).toBeFalsy();
+    const added = 'class E(Exception):\n    ...\n';
+    expect((await run(writeFileTool, { path: 'a.py', content: added, append: true })).isError).toBeFalsy();
+    writeFileSync(join(dir, 'b.py'), 'x = 1\n');
+    const r = await run(editFileTool, { path: 'b.py', old_string: 'x = 1', new_string: `x = 1\n\n${added}` });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(PROTOCOL + added);
+    const js = await run(writeFileTool, { path: 'a.js', content: 'function a() {\n  ...\n}\n' });
+    expect(js.summary).toBe('placeholder rejected');
+  });
+});
