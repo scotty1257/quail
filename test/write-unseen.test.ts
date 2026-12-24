@@ -245,6 +245,13 @@ describe('write_file over a file that is there', () => {
     expect(answers.length).toBeLessThan(12);
   });
 
+  it('shows every line of a file where a terminal title runs over a line end, and then lets it be replaced', async () => {
+    const { after, answers } = await followingEachAnswer(`${lines(1, 30)}\x1b]0;my\nown title\x07\n${lines(33, 38)}`);
+    expect(after).toBe('x\n');
+    expect(answers).toHaveLength(3);
+    expect(answers[1]).toContain('32│own title');
+  });
+
   it.each([
     [
       'that is too big for the context',

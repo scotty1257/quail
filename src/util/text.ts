@@ -3,9 +3,13 @@
  * bytes: the model server reuses its cache only for a byte-identical prefix (see src/agent/request.ts).
  */
 
-/** Line endings and control characters a tool can emit that would otherwise make equal results differ. */
+/**
+ * Line endings and control characters a tool can emit that would otherwise make equal results differ. A title or link
+ * (`ESC ] … BEL`) ends with its line: in a file, one without its end would take out every line up to the next BEL, and
+ * the model would not know that they are there.
+ */
 // eslint-disable-next-line no-control-regex
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
@@ -76,9 +80,9 @@ const BIDI_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
  */
 export function displayText(s: string): string {
   return s
+    .replace(/[\t\n\r]/g, ' ') // first, so that a title over several lines goes whole
     .replace(ANSI, '')
     .replace(C1_CSI, '')
-    .replace(/[\t\n\r]/g, ' ')
     .replace(ANY_CONTROL, '')
     .replace(BIDI_CONTROL, '');
 }

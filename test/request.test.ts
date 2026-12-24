@@ -122,6 +122,11 @@ describe('canonical serialization', () => {
     expect(normalizeText('tab\tkept\n')).toBe('tab\tkept\n');
   });
 
+  it('takes out a terminal title, but no lines with it when one runs over a line end', () => {
+    expect(normalizeText('a\x1b]0;title\x07b\n')).toBe('ab\n');
+    expect(normalizeText('  1│a\x1b]0;my\n  2│b\n  3│title\x07c\n')).toBe('  1│a0;my\n  2│b\n  3│titlec\n');
+  });
+
   it('stableStringify sorts keys', () => {
     expect(stableStringify({ b: 1, a: { d: 2, c: [3, { f: 1, e: 2 }] } })).toBe(
       '{"a":{"c":[3,{"e":2,"f":1}],"d":2},"b":1}',
