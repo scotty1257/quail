@@ -1,13 +1,16 @@
 import chalk from 'chalk';
 import { titleFrom } from '../agent/revise';
 import type { Config } from '../config';
+import { type Input, queueLabel, savedQueue } from '../engine/input';
+import { unsentNote } from '../interaction/followups';
 import * as store from '../store/db';
 import { theme } from '../style';
 import { truncateEnd } from '../ui/graphemes';
+import { countOf } from '../util/count';
 import { tildify } from '../util/format';
 import { wholeNumber } from '../util/number';
 import type { CliArgs } from './args';
-import { fail } from './fail';
+import { fail, failWhenPrinted } from './fail';
 
 /** Where a listed row's title starts: two spaces, the 8-character id, the mode, and the two spaces after each. */
 const TITLE_COLUMN = 18;
@@ -19,6 +22,26 @@ function pruneLine(deleted: number, keptPinned: number, days: number): string {
   if (!keptPinned) return went;
   const them = keptPinned === 1 ? 'it' : 'them';
   return `${went} Kept ${plural(keptPinned, 'pinned session')} that old: unpin ${them} to let prune delete ${them}.`;
+}
+
+/** A waiting message as typed, and how many images went with it: "What is this? (with 1 image)". */
+function waitingLine(message: Input): string {
+  const words = queueLabel(message);
+  if (!message.images?.length) return words;
+  const images = countOf(message.images.length, 'image');
+  return words ? `${words} (with ${images})` : `(${images})`;
+}
+
+/**
+ * After a delete: prints the messages that still waited in the conversations that are gone, out of `queues`
+ * (store.savedQueues, read before it). Neither `rm` nor `prune` asks first, so nothing else has the words now.
+ */
+function printUnsent(queues: Map<string, string>) {
+  const gone = [...queues].filter(([id]) => !store.hasSession(id));
+  const waiting = gone.flatMap(([, saved]) => savedQueue(saved)).map(waitingLine);
+  const note = unsentNote(waiting);
+  const were = waiting.length === 1 ? 'was' : 'were';
+  if (note) console.log(`${countOf(waiting.length, 'message')} ${were} still waiting there, ${note}`);
 }
 
 /** `quail sessions [list [n] | search <words> | rm <id…> | prune <days>]`. */
@@ -67,8 +90,10 @@ async function sessions(args: string[]) {
   }
   if (action === 'rm' || action === 'delete') {
     if (!rest.length) fail('Usage: quail sessions rm <id> [<id>…] (the first 8 characters are enough)');
+    const queues = store.savedQueues();
     const { deleted, ambiguous, missing } = store.deleteSessions(rest);
     if (deleted) console.log(`Deleted ${deleted} session${deleted === 1 ? '' : 's'}.`);
+    printUnsent(queues);
     const kept = [
       ...ambiguous.map(
         ({ prefix, ids }) =>
@@ -80,15 +105,17 @@ async function sessions(args: string[]) {
           : `No session matches ${prefix}. quail sessions lists them, and quail sessions search <words> finds one.`,
       ),
     ];
-    if (kept.length) fail(kept.join('\n'));
+    if (kept.length) failWhenPrinted(kept.join('\n'));
     return;
   }
   if (action === 'prune') {
     const days = wholeNumber(rest[0], 1);
     if (days === undefined)
       fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days, except pinned ones');
+    const queues = store.savedQueues();
     const { deleted, keptPinned } = store.pruneSessions(days);
-    return console.log(pruneLine(deleted, keptPinned, days));
+    console.log(pruneLine(deleted, keptPinned, days));
+    return printUnsent(queues);
   }
   fail('Usage: quail sessions [list [n] | search <words> | rm <id…> | prune <days>]');
 }

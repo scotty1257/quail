@@ -748,6 +748,16 @@ export function pruneSessions(days: number): { deleted: number; keptPinned: numb
   };
 }
 
+/**
+ * What is queued in the saved conversations, as saveQueue took it (JSON text, unchecked: savedQueue checks it), by
+ * conversation. One with nothing queued is not in it, nor is it read: SQLite finds the others by sessions_queued. Only
+ * `quail sessions rm` and `prune` ask, once each; a list that needs just how many asks queuedCounts.
+ */
+export function savedQueues(): Map<string, string> {
+  const rows = getDb().prepare('SELECT id, queued FROM sessions WHERE queued IS NOT NULL').all();
+  return new Map((rows as { id: string; queued: string }[]).map((row) => [row.id, row.queued]));
+}
+
 /** How many sessions there are, and the database size in bytes. */
 export function sessionStats(): { count: number } {
   return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions`).get() as { count: number };

@@ -19,6 +19,8 @@ async function run(command: Command, ...words: string[]) {
   let out = '';
   let err = '';
   let code = 0;
+  const before = process.exitCode;
+  process.exitCode = undefined;
   vi.spyOn(console, 'log').mockImplementation((s = '') => void (out += `${s}\n`));
   vi.spyOn(process.stdout, 'write').mockImplementation((s) => !!(out += s));
   vi.spyOn(process.stderr, 'write').mockImplementation((s) => !!(err += s));
@@ -28,9 +30,11 @@ async function run(command: Command, ...words: string[]) {
   });
   try {
     await command(DEFAULTS, parseCliArgs(words));
+    code = Number(process.exitCode ?? 0);
   } catch (e) {
     if (!(e instanceof Exit)) throw e;
   } finally {
+    process.exitCode = before;
     vi.restoreAllMocks();
   }
   return { out, err, code };
