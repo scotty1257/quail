@@ -5,6 +5,7 @@ import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
 import type { WeatherDisplay } from '../interaction/weather';
+import { renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
@@ -254,43 +255,6 @@ function jsonFromString(v: string, type: 'array' | 'object'): unknown {
   if (type === 'array') return Array.isArray(parsed) ? parsed : v;
   const isObject = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
   return isObject ? parsed : v;
-}
-
-/**
- * Other harnesses' names for a required argument, keyed by the name quail uses. Small models trained on those
- * harnesses send them, and resending the same shape rarely helps, so quail renames the synonym instead of failing.
- */
-const ARG_ALIASES: Record<string, string[]> = {
-  path: ['file_path', 'filepath', 'filename', 'file', 'file_name', 'target_file'],
-  old_string: ['old_str', 'old', 'old_text', 'search'],
-  new_string: ['new_str', 'new', 'new_text', 'replacement'],
-  command: ['cmd', 'shell_command', 'script'],
-  content: ['file_text', 'text', 'contents', 'file_content'],
-  pattern: ['query', 'regex', 'search_pattern'],
-};
-
-/**
- * Moves the value of a well-known synonym onto a required argument the call leaves out, e.g. file_path onto path.
- * Only one synonym may be present: two at once could mean either, so the call is left for zod to reject. Keys the
- * call already sends, and synonyms the schema defines itself (grep has both path and pattern), are never touched.
- * Each rename is also pushed onto `renamed` (as `file_path→path`), so telemetry can count the repairs.
- */
-export function renameAliases(
-  input: Record<string, unknown>,
-  shape: Record<string, unknown>,
-  required: ReadonlySet<string>,
-  renamed?: string[],
-): Record<string, unknown> {
-  const out = { ...input };
-  for (const key of required) {
-    if (key in out) continue;
-    const sent = (ARG_ALIASES[key] ?? []).filter((alias) => alias in input && !(alias in shape));
-    if (sent.length !== 1) continue;
-    out[key] = input[sent[0]];
-    delete out[sent[0]];
-    renamed?.push(`${sent[0]}→${key}`);
-  }
-  return out;
 }
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', '/bin/bash', '/bin/sh', '/bin/zsh']);

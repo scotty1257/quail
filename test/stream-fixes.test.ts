@@ -291,9 +291,11 @@ describe('AGENT-11: a tool call written as text', () => {
 
   it('leaves none of its wrapper in the answer text', () => {
     for (const [what, call] of Object.entries(wrapped)) {
-      const r = extractToolCalls(`Let me look.\n${call}\nThen I will fix it.`, known);
+      // In a plain code block with words after it, a call is an example the answer shows (#354).
+      const after = what === 'a json fence' ? '' : '\nThen I will fix it.';
+      const r = extractToolCalls(`Let me look.\n${call}${after}`, known);
       expect(r.calls, what).toHaveLength(1);
-      expect(r.rest, what).toBe('Let me look.\n\nThen I will fix it.');
+      expect(r.rest, what).toBe(after ? 'Let me look.\n\nThen I will fix it.' : 'Let me look.');
     }
   });
 
@@ -383,6 +385,30 @@ describe('AGENT-11: a tool call written as text', () => {
       `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as read_file.`,
     ])
       expect(stream(text).live, text).toBe(text);
+  });
+
+  it('keeps an example call and a package.json in the answer through chatStream, and streams on (#354)', async () => {
+    const parameters = { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] };
+    const tools = [{ type: 'function', function: { name: 'memory', description: 'remember', parameters } }];
+    for (const json of [
+      '{"name": "memory", "version": "1.0.0"}',
+      '{"name": "memory", "arguments": {"action": "search"}}',
+    ]) {
+      const answer = `Here it is:\n\`\`\`json\n${json}\n\`\`\`\nThen run npm install now.`;
+      ollama.script = [{ content: answer }];
+      const events: StreamEvent[] = [];
+      for await (const ev of chatStream(ollama.host, {
+        model: 'small',
+        messages: [{ role: 'user', content: 'x' }],
+        tools,
+      }))
+        events.push(ev);
+      const texts = events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
+      expect(texts.join('')).toBe(answer);
+      expect(texts.at(-1), 'the words after the block arrive one by one').toBe('now.');
+      const { message } = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
+      expect(message).toEqual({ role: 'assistant', content: answer });
+    }
   });
 
   it('streams the text after a JSON block that is not a call through chatStream, word by word', async () => {

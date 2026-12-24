@@ -1331,7 +1331,7 @@ export class Session {
         seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
         maxTokens: cap > 0 ? cap : undefined,
         replayThinking: reasoning === 'preserve',
-        extraToolNames: this.surface?.extras.map((t) => t.name),
+        extraTools: this.surface?.extras.map(toOllamaTool),
         signal: watch.signal,
       })) {
         // The server answered: from here on, one that can't be reached is a lost connection (restartNotice).

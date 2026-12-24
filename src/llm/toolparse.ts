@@ -1,5 +1,5 @@
 import type { ToolCall } from 'ollama';
-import { resolveToolName } from './toolnames';
+import { type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 
 /**
  * Recover tool calls that a small model wrote as plain text, e.g.
@@ -7,10 +7,10 @@ import { resolveToolName } from './toolnames';
  *   ```json\n{"name": "read_file", "arguments": {...}}\n```
  *   {"tool": "read_file", "parameters": {...}}
  * Only a name that stands for a tool in `known` is accepted (resolveToolName, as for a native call), and the call gets
- * that tool's name, so ordinary JSON in an answer is left alone. A name that is not exactly the tool's needs more to be
- * taken for a call: see `madeAsCall`. `before` is the reply up to `text`, when `text` is only its end.
+ * that tool's name. An answer can hold JSON with such a name that is no call (a package.json, an example): see
+ * `isMade`. `before` is the reply up to `text`, when `text` is only its end.
  */
-export function extractToolCalls(text: string, known: Set<string>, before = ''): { calls: ToolCall[]; rest: string } {
+export function extractToolCalls(text: string, known: KnownTools, before = ''): { calls: ToolCall[]; rest: string } {
   const xml = extractFunctionCalls(text, known, before);
   const calls: ToolCall[] = [...xml.calls];
   let rest = '';
@@ -33,7 +33,7 @@ export function extractToolCalls(text: string, known: Set<string>, before = ''):
 }
 
 /** The calls the JSON at `text[start, end)` makes; none when it is not a call. `place` is how it stands in the reply. */
-function callsAt(text: string, start: number, end: number, known: Set<string>, place: () => Place): ToolCall[] {
+function callsAt(text: string, start: number, end: number, known: KnownTools, place: () => Place): ToolCall[] {
   let obj: unknown;
   try {
     obj = parseNearJson(text.slice(start, end));
@@ -46,9 +46,10 @@ function callsAt(text: string, start: number, end: number, known: Set<string>, p
 }
 
 /**
- * How a possible call stands in the text around it. `marked`: a marker such as `<tool_call>` opens it. `reads`:
+ * How a possible call stands in the text around it. `marked`: a marker such as `<tool_call>` says it is a call.
+ * `reads`:
  * - 'quoted' when the answer only shows it: in inline code, or in a sentence or code block that words follow;
- * - 'open' when nothing follows it in its sentence or code block yet: a call, unless the reply goes on in words;
+ * - 'open' when no words follow it there yet: a call, unless the reply goes on in words;
  * - 'call' otherwise.
  */
 interface Place {
@@ -56,38 +57,84 @@ interface Place {
   reads: 'call' | 'open' | 'quoted';
 }
 
-/** A marker right before the call. */
+/** A marker right before the call, or one the call starts with. */
 const MARKER_BEFORE = /(?:<\|?tool_calls?(?:_start|_begin)?\|?>|\[TOOL_CALLS\]|<function_calls?>)\s*$/i;
-/** What closes a call: its end marker, and the fence of the code block it is in. */
-const CALL_END = /^\s*(?:<[/|][^>\n]*>\s*|\[\/TOOL_CALLS\]\s*)?(?:```\s*)?/;
-/** Another call, or a code block that may hold one, comes next. */
-const NEXT_CALL = /^(?:```|<\|?(?:tool_call|function)|\[TOOL_CALLS\]|\[?\s*\{)/;
-/** Too little of what comes next has arrived to tell: nothing, or the start of a fence or a marker. */
-const UNFINISHED = /^(?:`{0,2}|<[^>\s]*|\[\/?\w*)$/;
+const MARKER_WITHIN = '<function=';
+/** A code block labelled as holding a call, right before it. */
+const CALL_BLOCK_BEFORE = /^```(?:tool_calls?|tool_code)[ \t]*\n\s*$/i;
+/** The end marker of a call. */
+const MARKER_AFTER = /^\s*(?:<[/|][^>\n]*>|\[\/TOOL_CALLS\])/;
+/** A whole code block. */
+const CODE_BLOCK = /^\s*```[^\n]*\n(?:[\s\S]*?\n)?[ \t]*```[ \t]*(?=\n|$)/;
+/** Another call comes next, not in a code block. */
+const NEXT_CALL = /^(?:<\|?(?:tool_call|function)|\[TOOL_CALLS\]|\[?\s*\{)/;
+/** Too little of what comes next has arrived to tell: nothing, a code block still open, or the start of a marker. */
+const UNFINISHED = /^(?:`{0,2}$|```|<[^>\s]*$|\[\/?\w*$)/;
 
 /** How the possible call at `text[start, end)` stands in `text`. */
 function placeOf(text: string, start: number, end: number): Place {
   const before = text.slice(0, start);
   const lead = before.replace(MARKER_BEFORE, '');
-  const marked = lead !== before;
+  if (CALL_BLOCK_BEFORE.test(lead.slice(lead.lastIndexOf('```')))) return { marked: true, reads: 'call' };
+  const marked = lead !== before || text.startsWith(MARKER_WITHIN, start);
   if (/(?<!`)`$/.test(lead)) return { marked, reads: 'quoted' };
   const inBlock = (lead.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1;
   const inSentence = !marked && !/(?:^|\n)[ \t]*$/.test(lead);
   if (!inBlock && !inSentence) return { marked, reads: 'call' };
-  const next = text.slice(end).replace(CALL_END, '');
+  let next = text.slice(end).replace(MARKER_AFTER, '');
+  if (inBlock) next = next.replace(/^\s*```/, '');
+  // Blocks after it may be more calls, or more examples: the words after them all decide.
+  while (CODE_BLOCK.test(next)) next = next.replace(CODE_BLOCK, '');
+  next = next.trimStart();
   if (UNFINISHED.test(next)) return { marked, reads: 'open' };
   return { marked, reads: NEXT_CALL.test(next) ? 'call' : 'quoted' };
 }
 
+/** Where a call says its arguments: under a key of their own, or beside its name. */
+type Shape = 'stated' | 'flat';
+
 /**
- * Whether a call under a name that only stands for a tool (bash, Read, functions.grep) is being made. Such names are
- * common words, so a package.json, a menu or a tool's definition can hold one: it has to say its arguments, as an
- * object that is not a JSON Schema, unless a marker says it is a call. One the answer quotes is never made.
+ * Whether JSON that names a tool is a call being made, not data that shares the name or a call the answer shows. One
+ * that is quoted never is, and one behind a marker always is: if its arguments are wrong, the tool's answer says so.
+ * Otherwise they have to fit what the tool `takes`. A name that only stands for the tool (bash, Read) is a common
+ * word, so a menu or a task list can hold one: its arguments have to be stated.
  */
-function madeAsCall(place: Place, stated: boolean, args: object): boolean {
-  if (place.reads === 'quoted') return false;
-  const isSchema = 'properties' in args && (args as { type?: unknown }).type === 'object';
-  return place.marked || (stated && !Array.isArray(args) && !isSchema);
+function isMade(
+  args: object,
+  o: { place: Place; shape: Shape; exact: boolean; takes: ToolParameters | undefined },
+): boolean {
+  if (o.place.reads === 'quoted') return false;
+  if (o.place.marked) return true;
+  if (o.shape === 'flat' && !o.exact) return false;
+  return fits(args as Record<string, unknown>, o.shape, o.takes);
+}
+
+/** Arguments a call may carry that no tool takes: Claude Code's Bash wants a description of the command. */
+const EXTRA_ARGUMENTS = new Set(['description']);
+
+/**
+ * Whether `args` can be the arguments of a tool with these parameters, by their keys. Stated ones need one the tool
+ * takes, since a model may add others or forget one. Flat ones sit among whatever else the object holds, so they have
+ * to be the tool's, all the required ones among them. A tool's definition holds a schema where a call has its values.
+ */
+function fits(args: Record<string, unknown>, shape: Shape, takes: ToolParameters | undefined): boolean {
+  if (Array.isArray(args)) return false;
+  const properties = takes?.properties;
+  if (args.type === 'object' && 'properties' in args && !properties?.properties) return false;
+  if (!properties) return true;
+  const required = takes.required ?? [];
+  const sent = renameAliases(args, properties, new Set(required));
+  const keys = Object.keys(sent).filter((k) => !EXTRA_ARGUMENTS.has(k) || Object.hasOwn(properties, k));
+  const taken = keys.filter((k) => Object.hasOwn(properties, k));
+  if (taken.some((k) => isSchemaFor(properties[k], sent[k]))) return false;
+  if (shape === 'stated') return taken.length > 0 || !keys.length || !Object.keys(properties).length;
+  return taken.length > 0 && taken.length === keys.length && required.every((k) => k in sent);
+}
+
+/** Whether `value` describes an argument rather than being one: an object where the tool takes a string or a number. */
+function isSchemaFor(argument: { type?: string | string[] }, value: unknown): boolean {
+  const isObject = !!value && typeof value === 'object' && !Array.isArray(value);
+  return isObject && ['string', 'number', 'integer', 'boolean'].includes(String(argument.type));
 }
 
 const FUNCTION_BLOCK = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g;
@@ -95,15 +142,15 @@ const FUNCTION_BLOCK = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g;
 /**
  * Recover calls in the Qwen-style XML shape, `<function=name><parameter=key>value</parameter>…</function>`, with or
  * without a `<tool_call>` wrapper (which stripWrappers removes). Values stay strings: the markup carries no types.
- * A block that names no known tool is left in the text, and so is one the answer quotes under another name.
+ * A block that names no known tool is left in the text, and so is one the answer only quotes.
  */
-function extractFunctionCalls(text: string, known: Set<string>, before: string): { calls: ToolCall[]; rest: string } {
+function extractFunctionCalls(text: string, known: KnownTools, before: string): { calls: ToolCall[]; rest: string } {
   const calls: ToolCall[] = [];
   const rest = text.replace(FUNCTION_BLOCK, (block, written: string, body: string, at: number) => {
     const { name } = resolveToolName(written, known);
     if (!known.has(name)) return block;
     const start = before.length + at;
-    if (name !== written && placeOf(before + text, start, start + block.length).reads === 'quoted') return block;
+    if (placeOf(before + text, start, start + block.length).reads === 'quoted') return block;
     calls.push({ function: { name, arguments: parameters(body) } });
     return '';
   });
@@ -213,7 +260,7 @@ function verdictAt(s: string, i: number): Verdict {
     if (!s.startsWith('```', i)) return 'text';
     const nl = s.indexOf('\n', i);
     if (nl < 0) return s.length - i < 40 ? 'wait' : 'text';
-    if (!/^(?:json|tool_call|tool_code)?$/i.test(s.slice(i + 3, nl).trim())) return 'text';
+    if (!/^(?:json|tool_calls?|tool_code)?$/i.test(s.slice(i + 3, nl).trim())) return 'text';
     const j = nextNonSpace(s, nl + 1);
     if (j === s.length) return 'wait';
     return s[j] === '{' || s[j] === '[' ? verdictAt(s, j) : 'text';
@@ -256,7 +303,7 @@ export class ToolCallFilter {
   /** A call to a known tool was found: everything from `hold` on waits for the end of the reply. */
   private call = false;
 
-  constructor(private readonly known: Set<string>) {}
+  constructor(private readonly known: KnownTools) {}
 
   /** Add a streamed chunk; returns the text that can be shown now. */
   push(chunk: string): string {
@@ -317,10 +364,9 @@ export class ToolCallFilter {
     const { start, end } = this.json;
     if (end < 0) return 'wait';
     const place = placeOf(s, start, end);
-    const callsAs = (reads: Place['reads']) => callsAt(s, start, end, this.known, () => ({ ...place, reads })).length;
-    if (!callsAs(place.reads)) return end;
-    // Still open, and not a call if it turns out to be quoted: what the reply says next decides.
-    this.call = place.reads !== 'open' || callsAs('quoted') > 0;
+    if (!callsAt(s, start, end, this.known, () => place).length) return end;
+    // Still open, it is a call or a quoted one: what the reply says next decides.
+    this.call = place.reads !== 'open';
     return 'wait';
   }
 
@@ -397,7 +443,9 @@ function repairJson(text: string): string {
 }
 
 /** Keys that name a call or describe its wrapper, so they are not arguments when a call's arguments are written flat. */
-const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type']);
+const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function']);
+/** What `type` says of a call on the wire; any other type is a value, and tells a call from other JSON. */
+const WIRE_TYPES = new Set<unknown>(['function', 'function_call', 'tool_call', 'tool_use']);
 
 /**
  * The arguments of a call that has no arguments key and writes them beside its name, as `{"name":"grep","pattern":"x"}`.
@@ -405,13 +453,13 @@ const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'typ
  */
 function flatArguments(fn: Record<string, unknown>): Record<string, unknown> {
   // Tools that take an `id` (jobs, memory, flags) take a number; a wire-format call id is a string like "call_1".
-  return Object.fromEntries(
-    Object.entries(fn).filter(([key, v]) => !NON_ARGUMENT_KEYS.has(key) && (key !== 'id' || typeof v === 'number')),
-  );
+  const isWire = (key: string, v: unknown) =>
+    NON_ARGUMENT_KEYS.has(key) || (key === 'type' && WIRE_TYPES.has(v)) || (key === 'id' && typeof v !== 'number');
+  return Object.fromEntries(Object.entries(fn).filter(([key, v]) => !isWire(key, v)));
 }
 
 /** The call `o` makes, under the name of the tool it stands for; undefined when it is not a call. */
-function normalize(o: unknown, known: Set<string>, place: () => Place): ToolCall | undefined {
+function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall | undefined {
   if (!o || typeof o !== 'object') return;
   const r = o as Record<string, unknown>;
   const fn = (r.function && typeof r.function === 'object' ? r.function : r) as Record<string, unknown>;
@@ -420,6 +468,7 @@ function normalize(o: unknown, known: Set<string>, place: () => Place): ToolCall
   const { name } = resolveToolName(written, known);
   if (!known.has(name)) return;
   const stated = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? undefined;
+  const shape: Shape = stated === undefined ? 'flat' : 'stated';
   let args: unknown = stated ?? flatArguments(fn);
   if (typeof args === 'string') {
     try {
@@ -429,7 +478,7 @@ function normalize(o: unknown, known: Set<string>, place: () => Place): ToolCall
     }
   }
   if (typeof args !== 'object' || args === null) return;
-  if (name !== written && !madeAsCall(place(), stated !== undefined, args)) return;
+  if (!isMade(args, { place: place(), shape, exact: name === written, takes: known.get?.(name) })) return;
   return { function: { name, arguments: args as Record<string, unknown> } };
 }
 

@@ -56,6 +56,17 @@ export interface ToolNames {
   keys(): Iterable<string>;
 }
 
+/** The part of a tool's JSON Schema that says which arguments it takes. */
+export interface ToolParameters {
+  properties?: Record<string, { type?: string | string[] }>;
+  required?: string[];
+}
+
+/** The tools a reply may call. One with no parameters to look up is known by its name alone. */
+export interface KnownTools extends ToolNames {
+  get?(name: string): ToolParameters | undefined;
+}
+
 /**
  * The tool a call's name stands for: the name itself, the same name in another case, an alias from TOOL_ALIASES, or
  * any of these behind a namespace. An alias counts only when its target is in `known`, and `calledAs` (the name as the
@@ -76,4 +87,41 @@ export function resolveToolName(name: string, known: ToolNames): { name: string;
   const behind = resolveToolName(bare, known);
   if (!known.has(behind.name)) return { name };
   return behind.calledAs ? { name: behind.name, calledAs: name } : behind;
+}
+
+/**
+ * Other harnesses' names for a required argument, keyed by the name quail uses. Small models trained on those
+ * harnesses send them, and resending the same shape rarely helps, so quail renames the synonym instead of failing.
+ */
+const ARG_ALIASES: Record<string, string[]> = {
+  path: ['file_path', 'filepath', 'filename', 'file', 'file_name', 'target_file'],
+  old_string: ['old_str', 'old', 'old_text', 'search'],
+  new_string: ['new_str', 'new', 'new_text', 'replacement'],
+  command: ['cmd', 'shell_command', 'script'],
+  content: ['file_text', 'text', 'contents', 'file_content'],
+  pattern: ['query', 'regex', 'search_pattern'],
+};
+
+/**
+ * Moves the value of a well-known synonym onto a required argument the call leaves out, e.g. file_path onto path.
+ * Only one synonym may be present: two at once could mean either, so the call is left for zod to reject. Keys the
+ * call already sends, and synonyms the schema defines itself (grep has both path and pattern), are never touched.
+ * Each rename is also pushed onto `renamed` (as `file_path→path`), so telemetry can count the repairs.
+ */
+export function renameAliases(
+  input: Record<string, unknown>,
+  shape: Record<string, unknown>,
+  required: ReadonlySet<string>,
+  renamed?: string[],
+): Record<string, unknown> {
+  const out = { ...input };
+  for (const key of required) {
+    if (key in out) continue;
+    const sent = (ARG_ALIASES[key] ?? []).filter((alias) => alias in input && !(alias in shape));
+    if (sent.length !== 1) continue;
+    out[key] = input[sent[0]];
+    delete out[sent[0]];
+    renamed?.push(`${sent[0]}→${key}`);
+  }
+  return out;
 }

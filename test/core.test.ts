@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import type { ToolParameters } from '../src/llm/toolnames';
 import { extractToolCalls } from '../src/llm/toolparse';
 import { classifyCommand } from '../src/tools/classify';
 import { applyEdit } from '../src/tools/edit';
@@ -235,6 +236,82 @@ describe('extractToolCalls reads a tool name the way a native call is read (#317
       `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as run_command.`,
     ])
       expect(extractToolCalls(text, tools), text).toEqual({ calls: [], rest: text });
+  });
+});
+
+describe('extractToolCalls tells a call from JSON an answer shows (#354)', () => {
+  const object = (properties: ToolParameters['properties'], required: string[] = []) => ({ properties, required });
+  const text = { type: 'string' };
+  const tools = new Map([
+    ['memory', object({ action: text, text, id: { type: 'number' } }, ['action'])],
+    ['calculate', object({ expression: text }, ['expression'])],
+    ['grep', object({ pattern: text, path: text }, ['pattern'])],
+    ['run_command', object({ command: text }, ['command'])],
+    ['plan', object({ steps: { type: 'array' }, done: { type: 'number' } })],
+    ['list_dir', object({ path: text })],
+    ['now', object({})],
+  ]);
+  const sum = '{"name": "calculate", "arguments": {"expression": "2+2"}}';
+  const add = { function: { name: 'calculate', arguments: { expression: '2+2' } } };
+
+  it("leaves an object whose keys are not the tool's arguments, whatever its name", () => {
+    for (const json of [
+      '{\n  "name": "memory",\n  "version": "1.0.0",\n  "main": "index.js"\n}',
+      '{"name": "memory", "action": "save", "license": "MIT"}',
+      '{"name": "memory", "text": "no action"}',
+      '{"name": "memory", "parameters": {"size": "16GB"}}',
+      '{"name": "calculate", "arguments": ["2+2"]}',
+      '[{"name": "plan", "type": "string"}, {"name": "memory", "type": "string"}]',
+      '{"name": "list_dir"}',
+      '{"name": "now", "version": "2.0.0"}',
+    ]) {
+      for (const answer of [json, `Here it is:\n\n${json}\n\nThen run npm install.`, `\`\`\`json\n${json}\n\`\`\``])
+        expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    }
+  });
+
+  it("leaves a tool's own definition", () => {
+    for (const definition of [
+      '{"name": "calculate", "description": "Sums", "parameters": {"type": "object", "properties": {"expression": {"type": "string"}}}}',
+      '{"type": "function", "function": {"name": "calculate", "parameters": {"type": "object", "properties": {}}}}',
+      '{"name": "calculate", "parameters": {"expression": {"type": "string", "description": "A sum"}}}',
+      '{"name": "calculate", "description": "Sums", "input_schema": {"type": "object", "properties": {}}}',
+    ])
+      expect(extractToolCalls(definition, tools), definition).toEqual({ calls: [], rest: definition });
+  });
+
+  it("leaves a call the answer quotes, under quail's own name too", () => {
+    for (const answer of [
+      `A call looks like this:\n\n\`\`\`json\n${sum}\n\`\`\`\n\nThat asks for a sum.`,
+      `A call looks like this:\n\n\`\`\`\n<tool_call>\n${sum}\n</tool_call>\n\`\`\`\n\nThat asks for a sum.`,
+      `First this:\n\`\`\`json\n${sum}\n\`\`\`\n\`\`\`json\n${sum}\n\`\`\`\nBoth ask for a sum.`,
+      `I send \`${sum}\` for a sum.`,
+      `I send \`<tool_call>${sum}</tool_call>\` for a sum.`,
+      `I send ${sum} for a sum.`,
+      'I send `<function=calculate><parameter=expression>2+2</parameter></function>` for a sum.',
+    ])
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+  });
+
+  it('still recovers a call that fits, stated or flat, and one behind a marker whatever its keys', () => {
+    for (const [reply, call] of [
+      [sum, add],
+      [`Let me add.\n\`\`\`json\n${sum}\n\`\`\``, add],
+      [`Let me add.\n${sum}\nThen I will tell you.`, add],
+      ['{"name":"grep","pattern":"x"}', { function: { name: 'grep', arguments: { pattern: 'x' } } }],
+      ['{"name":"grep","query":"x"}', { function: { name: 'grep', arguments: { query: 'x' } } }],
+      ['{"name":"grep","arguments":{"pattern":"x","recursive":true}}', undefined],
+      ['{"name":"run_command","command":"ls","description":"List files"}', undefined],
+      ['{"name":"list_dir","path":"src"}', { function: { name: 'list_dir', arguments: { path: 'src' } } }],
+      ['{"name":"now","arguments":{}}', { function: { name: 'now', arguments: {} } }],
+      ['<tool_call>{"name":"now"}</tool_call>', { function: { name: 'now', arguments: {} } }],
+      ['<tool_call>{"name":"memory","fact":"x"}</tool_call>', undefined],
+      [`\`\`\`tool_call\n${sum}\n\`\`\`\nThen I will tell you.`, add],
+    ] as const) {
+      const { calls } = extractToolCalls(reply, tools);
+      expect(calls, reply).toHaveLength(1);
+      if (call) expect(calls, reply).toEqual([call]);
+    }
   });
 });
 
