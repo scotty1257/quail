@@ -116,6 +116,8 @@ export class ViewerServer {
       }
     });
     server.on('upgrade', (req, socket, head) => {
+      // Node leaves an upgraded socket without an error listener, so a reset during a refusal would quit the terminal.
+      socket.on('error', () => socket.destroy());
       if (!self?.mayUpgrade(req)) return refuseUpgrade(socket);
       const accepted = self;
       wss.handleUpgrade(req, socket, head, (ws) => accepted.connect(ws));
@@ -317,5 +319,8 @@ function refuseUpgrade(socket: Duplex): void {
   const isolation = Object.entries(ISOLATION_HEADERS)
     .map(([name, value]) => `${name}: ${value}\r\n`)
     .join('');
-  socket.end(`HTTP/1.1 403 Forbidden\r\n${isolation}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+  // Destroyed once the answer is out: end() alone leaves the connection open for as long as the client likes.
+  socket.end(`HTTP/1.1 403 Forbidden\r\n${isolation}Connection: close\r\nContent-Length: 0\r\n\r\n`, () =>
+    socket.destroy(),
+  );
 }

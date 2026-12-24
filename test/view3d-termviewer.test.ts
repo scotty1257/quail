@@ -153,6 +153,17 @@ function upgradeStatus(port: number, headers: Record<string, string>): Promise<n
   });
 }
 
+/** A connection that has just asked for the page's socket from another site; it keeps its own end open when refused. */
+async function refusedUpgrade(port: number): Promise<Socket> {
+  const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+  cleanups.push(() => socket.destroy());
+  socket.on('error', () => {});
+  await new Promise<void>((ok) => socket.on('connect', () => ok()));
+  const lines = ['GET /viewer/ws HTTP/1.1', `Host: ${hostOf(port)}`, 'Origin: https://evil.example'];
+  socket.write([...lines, 'Connection: Upgrade', 'Upgrade: websocket', '\r\n'].join('\r\n'));
+  return socket;
+}
+
 /** A viewer page as the browser runs it: one socket, hello first, requests matched to replies, binary recorded. */
 class FakePage {
   readonly frames: Frame[] = [];
@@ -646,6 +657,47 @@ describe('the terminal viewer server', () => {
     // The test's own end of the socket is the browser's: it is not the server's to let go.
     (p.ws as unknown as { _socket: Socket })._socket.unref();
     expect(counted()).toBe(before);
+  });
+
+  it('drops a refused upgrade whose client resets the connection, and nothing reaches the terminal', async () => {
+    const { port, token } = await served();
+    // An uncaught error is what ends the terminal session (src/shutdown.ts).
+    const fatal: unknown[] = [];
+    const record = (e: unknown) => fatal.push(e);
+    process.on('uncaughtException', record);
+    try {
+      for (const wait of [0, 1, 0, 3, 0, 10]) {
+        const socket = await refusedUpgrade(port);
+        await new Promise((r) => setTimeout(r, wait));
+        socket.resetAndDestroy();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    } finally {
+      process.off('uncaughtException', record);
+    }
+    expect(fatal).toEqual([]);
+    // A page that holds the cookie still connects.
+    expect((await page(port, token)).cookie).toBeTruthy();
+  });
+
+  it('closes a refused upgrade, even when the client keeps its end open', async () => {
+    const { port } = await served();
+    const socket = await refusedUpgrade(port);
+    let reply = '';
+    socket.on('data', (c) => {
+      reply += c;
+    });
+    await new Promise((ended) => socket.on('end', ended));
+    expect(reply).toMatch(/^HTTP\/1\.1 403 /);
+    // Only a connection the server has let go of answers what is written to it with an error.
+    let dropped = false;
+    socket.on('error', () => {
+      dropped = true;
+    });
+    await waitFor(() => {
+      if (!dropped) socket.write('x');
+      return dropped;
+    }, 'the server to let go of the connection');
   });
 
   it('tells the page nothing before its hello: ready comes first, then the scene', async () => {
