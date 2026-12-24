@@ -498,6 +498,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - The daily briefing says which sources it could not check, and shows temperatures in your region's units.
 - Notes, todos, memory and reminders say when nothing matched and how many more there are, and refuse blank entries and reminders for a time that has passed.
 - `places` finds food banks, fast food and cafés, understands "my current location", and says when a search could not run. An unknown chance of rain is no longer shown as 0%.
+- `quail code -p` exits as soon as its answer is written instead of 15 seconds later.
+- Ctrl+U clears a text field in Settings, and a model name with spaces is refused there and in `quail config set`.
+- Command and agent files read the same frontmatter as skills (folded descriptions, YAML lists, `yes`/`on`, Windows line endings). A tool list that is empty or can't be read gives the agent no tools, and `/agents` says so.
 
 ## [0.4.0] - 2026-12-11
 
