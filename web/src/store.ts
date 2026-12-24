@@ -69,6 +69,8 @@ export interface ConversationState {
   prompts: PromptRequest[];
   /** Messages waiting to run after the current turn. */
   queue: string[];
+  /** The places in `queue` of those that wait for the owner to send one, whatever turn ends. */
+  queueForOwner: readonly number[];
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
   /**
@@ -118,6 +120,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     pending: [],
     prompts: [],
     queue: [],
+    queueForOwner: [],
     awaiting: false,
     phase: { kind: 'idle' },
     lastSeq: 0,
@@ -285,7 +288,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
     case 'prompt.closed':
       return { ...s, prompts: s.prompts.filter((p) => p.promptId !== c.promptId) };
     case 'queue.updated':
-      return { ...s, queue: c.items };
+      return { ...s, queue: c.items, queueForOwner: c.forOwner ?? [] };
     case 'status.changed': {
       // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
       const mode = isMode(c.mode) ? c.mode : s.status.mode;

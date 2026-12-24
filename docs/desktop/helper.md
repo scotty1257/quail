@@ -356,7 +356,11 @@ sees it, and a line replayed from a saved conversation carries the card its resu
 
 ## Protocol 1.24
 
-1.24 adds one optional parameter and one optional field, and changes no earlier shape. A `memory.list` reply gives as
+1.24 adds one optional parameter and two optional fields, and changes no earlier shape. A `memory.list` reply gives as
 many memories as fit in one frame, newest first, and says in `more` how many older ones it left out; a reply that holds
 them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
 `kind`, `query` and `entity`. A uid no memory has is `notFound`.
+
+A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
+(`queue.send`), whatever turn ends: those that were waiting when the conversation was last closed. It is left out when
+there are none.

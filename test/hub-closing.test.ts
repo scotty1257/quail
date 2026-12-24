@@ -225,7 +225,8 @@ describe('a queued message when its conversation closes', () => {
 
     const back = client();
     await back.result('session.attach', { sessionId });
-    expect(waiting(back)).toEqual({ kind: 'queue.updated', items: ['and then book the train', 'and a hotel'] });
+    const items = ['and then book the train', 'and a hotel'];
+    expect(waiting(back)).toEqual({ kind: 'queue.updated', items, forOwner: [0, 1] });
     await new Promise((r) => setTimeout(r, 60));
     expect(fake.requests).toHaveLength(1);
 
@@ -255,7 +256,7 @@ describe('a queued message when its conversation closes', () => {
     hub = newHub();
     const c = client();
     await c.result('session.open', { cwd: root, resume: sessionId });
-    expect(waiting(c)).toEqual({ kind: 'queue.updated', items: ['and then book the train'] });
+    expect(waiting(c)).toEqual({ kind: 'queue.updated', items: ['and then book the train'], forOwner: [0] });
     expect(await c.result('queue.recall', { sessionId })).toEqual({ text: 'and then book the train' });
     await hub.closeAll();
 
@@ -284,7 +285,7 @@ describe('a queued message when its conversation closes', () => {
       await waitFor(() => (c.events('turn.ended').length > ended ? true : undefined), 'the turn');
     await new Promise((r) => setTimeout(r, 60));
     expect(texts().filter((t) => /delete the old branch|and the tag/.test(t))).toEqual([]);
-    expect(waiting(c)).toEqual({ kind: 'queue.updated', items: old.map((q) => q.text) });
+    expect(waiting(c)).toEqual({ kind: 'queue.updated', items: old.map((q) => q.text), forOwner: [0, 1] });
 
     // Once the owner sends it, the rest follows as it was meant to.
     await c.result('queue.send', { sessionId, index: 0, text: old[0].text });
@@ -330,13 +331,14 @@ describe('a queued message when its conversation closes', () => {
       await waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the last turn');
       await new Promise((r) => setTimeout(r, 60));
       expect(texts().filter((t) => t.includes(OLD))).toEqual([]);
-      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [OLD] });
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [OLD], forOwner: [0] });
     }
 
     it('stays, and one queued behind a new turn goes after it', async () => {
       const { c, sessionId, start } = await reopened('new one', { content: 'one', delayMs: 40 });
       await start();
       await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [OLD, 'new two'], forOwner: [0] });
       await sent('new two');
       await oldStays(c);
     });

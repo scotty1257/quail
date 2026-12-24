@@ -749,13 +749,16 @@ describe('applyFrame', () => {
     expect(s.prompts).toEqual([]);
     s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }), 0);
     expect(s.queue).toEqual(['next']);
+    expect(s.queueForOwner).toEqual([]);
+    s = applyFrame(s, at(6, { kind: 'queue.updated', items: ['old', 'next'], forOwner: [0] }), 0);
+    expect(s.queueForOwner).toEqual([0]);
     s = applyFrame(
       s,
-      at(6, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),
+      at(7, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),
       0,
     );
     expect(s.status).toMatchObject({ mode: 'code', auto: true, model: 'm' });
-    const again = applyFrame(s, at(6, { kind: 'queue.updated', items: [] }), 0);
+    const again = applyFrame(s, at(7, { kind: 'queue.updated', items: [] }), 0);
     expect(again).toBe(s);
   });
 });

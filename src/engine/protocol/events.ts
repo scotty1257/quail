@@ -451,7 +451,15 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   /** How the decision was settled, for every client. 1.13: `{ "pick": n }` when it was a question and option n won. */
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
-  z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),
+  /**
+   * The messages that wait, oldest first. `forOwner` (1.24) is the places in `items` of those that go only when a client
+   * sends one (`queue.send`), whatever turn ends; left out when there are none.
+   */
+  z.strictObject({
+    kind: z.literal('queue.updated'),
+    items: z.array(z.string()),
+    forOwner: z.array(z.number().int().nonnegative()).optional(),
+  }),
   /**
    * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the
    * conversation holds as the engine counts them: the server's measure of the last prompt and its reply, 0 until a

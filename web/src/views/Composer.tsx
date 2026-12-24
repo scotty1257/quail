@@ -171,6 +171,9 @@ export function Attachments({
 export const queuedLabel = (stopped: boolean): string =>
   stopped ? 'Not sent: Quail was stopped.' : 'Queued, sends when Quail is done';
 
+/** The label, while Quail works, over the ones it does not send when it is done: from before the engine last stopped. */
+const FOR_OWNER_LABEL = 'Not sent: press Send once Quail is done.';
+
 /**
  * How long the queue waits with nothing running before it is said to be stopped, in ms. Between two turns the engine
  * is idle for a moment too, and the label must not flash then.
@@ -188,52 +191,82 @@ function useQueueStopped(waiting: boolean): boolean {
   return waiting && stopped;
 }
 
-/**
- * The messages queued while quail works, above the box under a small label, first to go at the top. Pressing one
- * puts it back in the box to edit; its ✕ drops it. Once Stop has left them waiting (`stopped`), each can be sent.
- */
-export function QueuedMessages({
-  queue,
-  stopped = false,
-  onSend,
-  onEdit,
-  onRemove,
-}: {
-  queue: string[];
-  stopped?: boolean;
+/** What pressing a queued message, its Send or its ✕ does; each names it by its place in the queue. */
+interface QueuedActions {
   onSend: (index: number) => void;
   onEdit: (index: number) => void;
   onRemove: (index: number) => void;
-}): ReactNode {
-  const labelId = useId();
+}
+
+/**
+ * The messages queued while quail works, above the box under a small label, first to go at the top. Pressing one
+ * puts it back in the box to edit; its ✕ drops it. Once Stop has left them waiting (`stopped`), each can be sent. Until
+ * then those that wait for the owner (`forOwner`, their places) are listed apart, as they don't go when quail is done.
+ */
+export function QueuedMessages({
+  queue,
+  forOwner = [],
+  stopped = false,
+  ...actions
+}: {
+  queue: string[];
+  forOwner?: readonly number[];
+  stopped?: boolean;
+} & QueuedActions): ReactNode {
   if (!queue.length) return null;
+  const rows = queue.map((text, index) => ({ text, index }));
+  const apart = (row: QueuedRow) => !stopped && forOwner.includes(row.index);
   return (
     <div className="queued">
+      <QueuedList label={queuedLabel(stopped)} rows={rows.filter((r) => !apart(r))} canSend={stopped} {...actions} />
+      <QueuedList label={FOR_OWNER_LABEL} rows={rows.filter(apart)} canSend={false} {...actions} />
+    </div>
+  );
+}
+
+interface QueuedRow {
+  text: string;
+  /** Its place in the whole queue. */
+  index: number;
+}
+
+function QueuedList({
+  label,
+  rows,
+  canSend,
+  onSend,
+  onEdit,
+  onRemove,
+}: { label: string; rows: QueuedRow[]; canSend: boolean } & QueuedActions): ReactNode {
+  const labelId = useId();
+  if (!rows.length) return null;
+  return (
+    <>
       <p id={labelId} className="queued-label">
-        {queuedLabel(stopped)}
+        {label}
       </p>
       <ul className="queued-list" aria-labelledby={labelId}>
-        {queue.map((q, i) => (
+        {rows.map(({ text, index }) => (
           // The queue holds words only, and the same words can wait twice: the place is the key.
-          <li key={i} className="queued-item">
+          <li key={index} className="queued-item">
             <Tooltip content="Edit it in the box" hasHoverIndication={false}>
-              <button type="button" className="queued-edit" onClick={() => onEdit(i)}>
-                {q}
+              <button type="button" className="queued-edit" onClick={() => onEdit(index)}>
+                {text}
               </button>
             </Tooltip>
-            {stopped && <Button variant="ghost" size="sm" label="Send" onClick={() => onSend(i)} />}
+            {canSend && <Button variant="ghost" size="sm" label="Send" onClick={() => onSend(index)} />}
             <IconButton
               className="queued-remove"
               variant="ghost"
               size="sm"
               label="Remove from the queue"
               icon={<Icon icon={Xmark} />}
-              onClick={() => onRemove(i)}
+              onClick={() => onRemove(index)}
             />
           </li>
         ))}
       </ul>
-    </div>
+    </>
   );
 }
 
@@ -482,6 +515,7 @@ export function Composer({
   sessionId,
   busy = false,
   queue = [],
+  queueForOwner,
   onError,
   footer,
   onSend,
@@ -501,6 +535,8 @@ export function Composer({
   sessionId?: string;
   busy?: boolean;
   queue?: string[];
+  /** The places in `queue` of those only the owner sends (ConversationState.queueForOwner). */
+  queueForOwner?: readonly number[];
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
   /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
@@ -809,6 +845,7 @@ export function Composer({
     <div ref={anchor} className="composer" onKeyDownCapture={voice ? onDictationKey : undefined}>
       <QueuedMessages
         queue={queue}
+        forOwner={queueForOwner}
         stopped={queueStopped}
         onSend={(i) => void composer.sendQueued(i)}
         onEdit={(i) => void composer.takeQueued(i)}

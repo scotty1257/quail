@@ -462,6 +462,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
                 onCycleMode={cycleStep && !approvalWaiting ? () => takeStep(cycleStep) : undefined}
                 queue={state.queue}
+                queueForOwner={state.queueForOwner}
                 onError={setError}
                 voice={voice}
                 talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}

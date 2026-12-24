@@ -1293,7 +1293,10 @@ async function readied(session: Session, input: Input): Promise<Readied> {
 }
 
 /** The frame that lists the messages waiting in a conversation. */
-const queueFrame = (live: Live) => ({ kind: 'queue.updated' as const, items: live.queue.map(queueLabel) });
+const queueFrame = ({ queue }: Live) => {
+  const forOwner = queue.flatMap((input, i) => (input.forOwner ? [i] : []));
+  return { kind: 'queue.updated' as const, items: queue.map(queueLabel), ...(forOwner.length ? { forOwner } : {}) };
+};
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
 type WorkingPhase = Parameters<CommandHost['working']>[0];

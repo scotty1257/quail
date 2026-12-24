@@ -16,7 +16,7 @@ import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
 
-const composer = (props: { busy?: boolean; queue?: string[] } = {}) =>
+const composer = (props: { busy?: boolean; queue?: string[]; queueForOwner?: number[] } = {}) =>
   renderToStaticMarkup(
     createElement(Composer, { connection, sessionId: 's', busy: false, queue: [], onError: () => {}, ...props }),
   );
@@ -160,6 +160,23 @@ describe('the composer markup', () => {
     // Above the box, as the queue runs: first to go at the top.
     expect(html.indexOf('first')).toBeLessThan(html.indexOf('second'));
     expect(html.indexOf('queued-list')).toBeLessThan(html.indexOf('<textarea'));
+  });
+
+  it('lists those only the owner sends apart while quail works, and with the rest once it has stopped', () => {
+    const lists = (html: string) =>
+      [
+        ...html.matchAll(
+          /<p id="([^"]+)" class="queued-label">([^<]+)<\/p><ul class="queued-list" aria-labelledby="\1">(.*?)<\/ul>/g,
+        ),
+      ].map(([, , label, rows]) => [label, [...rows.matchAll(/class="queued-edit"[^>]*>([^<]+)</g)].map((m) => m[1])]);
+    const queue = ['old one', 'new one', 'old two'];
+    expect(lists(composer({ busy: true, queue, queueForOwner: [0, 2] }))).toEqual([
+      ['Queued, sends when Quail is done', ['new one']],
+      ['Not sent: press Send once Quail is done.', ['old one', 'old two']],
+    ]);
+    expect(lists(composer({ busy: true, queue: ['old one'], queueForOwner: [0] }))).toEqual([
+      ['Not sent: press Send once Quail is done.', ['old one']],
+    ]);
   });
 
   it('shows no queue when nothing waits', () => {
