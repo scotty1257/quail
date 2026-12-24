@@ -181,6 +181,16 @@ describe('deleting an open conversation', () => {
     await say(a, idle, 'hi');
     expect(await a.result('projects.remove', { name })).toEqual({ removed: true });
     expect(hub.live()).toEqual([]);
+    // Its page says what became of it, and how to go on.
+    const back = await a.call('session.attach', { sessionId: idle, afterSeq: 0 });
+    expect(back.ok === false && back.error).toEqual({
+      code: 'unavailable',
+      message: `This conversation works in the project ${name}, which was removed. Add the project again under the same name, then try again.`,
+    });
+    const said = await a.call('turn.submit', { sessionId: idle, text: 'hi' });
+    expect(said.ok === false && said.error.message).toBe(
+      'This conversation is not open in quail now. Open it again, then try again.',
+    );
 
     const busyDir = project(projects);
     const busy = (await a.result('session.open', { cwd: busyDir, mode: 'chat' })).sessionId;

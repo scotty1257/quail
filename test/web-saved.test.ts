@@ -250,6 +250,27 @@ describe('the saved-conversations store', () => {
     ]);
   });
 
+  it('stops asking for that row once an older engine has refused it, and shows the list without it', async () => {
+    const engine = fakeEngine([row('a', 1)]);
+    const send = engine.request as unknown as (method: string, params: Record<string, unknown>) => Promise<unknown>;
+    let refusals = 0;
+    const store = savedStore((async (method: string, params: Record<string, unknown>) => {
+      if (!('include' in params)) return send(method, params);
+      refusals += 1;
+      throw new RequestError('invalid', 'params: Unrecognized key: "include"');
+    }) as never);
+    const l = listen(store, RECENT_LIMIT);
+    store.onScreen('old');
+    for (let i = 0; i < 3; i++) {
+      store.refresh();
+      await settle();
+    }
+    expect(l.rows()).toEqual(['a']);
+    expect(store.view().error).toBeUndefined();
+    // Five that it can't read, and the engine closes the connection.
+    expect(refusals).toBe(1);
+  });
+
   it('leaves the list alone while it deletes several itself, and reads it once at the end', async () => {
     const engine = fakeEngine([row('a', 1), row('b', 2), row('c', 3)]);
     // The engine tells every page of each delete, the one that asked for it too.

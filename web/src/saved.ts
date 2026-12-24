@@ -83,6 +83,8 @@ export function savedStore(request: Request): SavedStore {
   // The changes this page is making now: each reads the list again itself when it is done.
   let changing = 0;
   let gathering = false;
+  // An engine older than this page can't read `include`, and closes a connection that keeps sending what it can't read.
+  let takesInclude = true;
 
   const set = (next: Partial<SavedView>) => {
     view = { ...view, ...next };
@@ -96,9 +98,16 @@ export function savedStore(request: Request): SavedStore {
     if (limit === 0) return;
     const mine = ++sent;
     asked = limit;
-    request('sessions.list', { limit, ...(shownId ? { include: shownId } : {}) }).then(
+    const include = takesInclude ? shownId : undefined;
+    request('sessions.list', { limit, ...(include ? { include } : {}) }).then(
       (reply) => mine === sent && set({ rows: reply.sessions, limit, error: undefined }),
-      (e: unknown) => mine === sent && set({ error: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => {
+        const refused = include !== undefined && (e as { code?: unknown } | null)?.code === 'invalid';
+        if (refused) takesInclude = false;
+        if (mine !== sent) return;
+        if (refused) load();
+        else set({ error: e instanceof Error ? e.message : String(e) });
+      },
     );
   };
   const refresh = () => {

@@ -27,6 +27,7 @@ import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { MethodResult } from './protocol/results';
 import { CAPABILITIES, type Capability, ONCE_METHODS } from './protocol/version';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
+import { removedProject } from './workspace';
 
 export type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -394,7 +395,7 @@ export class SessionHub {
         client,
         frame.requestId,
         'notFound',
-        'No open conversation has that session id. Open or attach to it first.',
+        'This conversation is not open in quail now. Open it again, then try again.',
       );
     }
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
@@ -892,22 +893,26 @@ export class SessionHub {
     for (const client of conversation.clients) client.following.delete(sessionId);
   }
 
-  /** What keeps a folder from hosting a conversation, or undefined. Fails closed on any path it can't resolve. */
-  private folderProblem(cwd: string): 'missing' | 'outside' | undefined {
-    let real: string;
+  /**
+   * What keeps a folder from hosting a conversation: it is gone, or it is not one quail may use, or both. A path that
+   * can't be resolved is both.
+   */
+  private folderProblems(cwd: string): { missing: boolean; outside: boolean } {
+    let real = cwd;
+    let missing = false;
     try {
       real = realpathSync(cwd);
     } catch {
-      return 'missing';
+      missing = true;
     }
-    return this.roots.some((root) => isInside(root, real)) ? undefined : 'outside';
+    return { missing, outside: !this.roots.some((root) => isInside(root, real)) };
   }
 
   /** Why a new conversation may not open in a folder, or undefined when it may. */
   private folderRefusal(cwd: string): string | undefined {
-    const problem = this.folderProblem(cwd);
-    if (problem === 'missing') return `The folder ${cwd} does not exist. Choose an existing folder.`;
-    if (problem === 'outside') return `${cwd} is ${this.outsideRoots()}. Choose a folder inside one.`;
+    const { missing, outside } = this.folderProblems(cwd);
+    if (missing) return `The folder ${cwd} does not exist. Choose an existing folder.`;
+    if (outside) return `${cwd} is ${this.outsideRoots()}. Choose a folder inside one.`;
     return undefined;
   }
 
@@ -916,19 +921,24 @@ export class SessionHub {
    * another. Naming the folder tells a client nothing new: sessions.list sends each conversation's.
    */
   private savedFolderRefusal(sessionId: string, cwd: string): Refusal | undefined {
-    const problem = this.folderProblem(cwd);
-    if (problem === 'missing')
-      return {
-        code: 'unavailable',
-        message: `This conversation works in ${cwd}, which is no longer there. Put the folder back, or add the project again under the same name, then try again.`,
-      };
-    if (problem === 'outside')
+    const { missing, outside } = this.folderProblems(cwd);
+    if (!missing && !outside) return undefined;
+    if (outside) {
+      const which = missing ? `no longer there, and is ${this.outsideRoots()}` : this.outsideRoots();
+      const first = missing ? 'put the folder back, then run' : 'run';
       return {
         code: 'untrusted',
         // quail works in the folder it is started in, whichever conversation it resumes.
-        message: `This conversation works in ${cwd}, which is ${this.outsideRoots()}. To go on with it, run this in a terminal: cd ${singleQuoted(cwd)} && quail --resume ${sessionId.slice(0, 8)}`,
+        message: `This conversation works in ${cwd}, which is ${which}. To go on with it, ${first} this in a terminal: cd ${singleQuoted(cwd)} && quail --resume ${sessionId.slice(0, 8)}`,
       };
-    return undefined;
+    }
+    const project = removedProject(cwd);
+    return {
+      code: 'unavailable',
+      message: project
+        ? `This conversation works in the project ${project}, which was removed. Add the project again under the same name, then try again.`
+        : `This conversation works in ${cwd}, which is no longer there. Put the folder back, or add the project again under the same name, then try again.`,
+    };
   }
 
   private outsideRoots(): string {

@@ -46,7 +46,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
-import { leftIn, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
+import { leftIn, movedFrom, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -109,6 +109,9 @@ function unsentIn(composer: ComposerController): Unsent | undefined {
   const { text, attached } = composer.getSnapshot();
   return text || attached.length ? { text, attached } : undefined;
 }
+
+/** What a message sent to a conversation that could not be opened gets; the line above it says why it could not. */
+const NOT_OPEN = 'Not sent, because this conversation is not open. Press Try again first; your message stays here.';
 
 function ConversationView({
   connection,
@@ -200,6 +203,7 @@ function ConversationView({
     connection,
     onError: setError,
     onSending: leaving,
+    refusal: () => (stopped ? NOT_OPEN : undefined),
     say: (arg) => sayHere(arg, { voice, hush }),
   });
   const revisions = useRevisions({
@@ -214,7 +218,9 @@ function ConversationView({
   });
   useEditedInSight(revisions.editing, follow.show);
 
-  const voice = useVoiceAvailable(connection);
+  const gone = stopped?.gone === true;
+  // A conversation that is gone has no box, so no Talk button either: Talk must not go on listening there.
+  const voice = useVoiceAvailable(connection) && !gone;
   const blocksNow = state?.transcript.blocks ?? [];
   const talk = useTalk({
     request: connection.request.bind(connection),
@@ -233,6 +239,9 @@ function ConversationView({
     if (voice && takeTalkStart(sessionId)) talk.toggle();
   }, [voice, sessionId]);
   const speaking = useSpeaking();
+  useEffect(() => {
+    if (gone) stopSpeaking();
+  }, [gone]);
   /** Stops speech: in Talk it then listens, outside it just goes quiet. */
   const hush = useCallback(() => {
     if (talk.phase === 'speaking') talk.interrupt();
@@ -346,7 +355,6 @@ function ConversationView({
   // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
   // retried; any answer shared.
   const { actionsFor: revisionsOf } = revisions;
-  const gone = stopped?.gone === true;
   const actionsFor = useCallback(
     (message: MessageBlock): MessageAction[] => {
       const revise = gone ? [] : revisionsOf(message);
@@ -368,22 +376,25 @@ function ConversationView({
   );
   // What it says of a failure reaches the page as `stopped`.
   const askAgain = () => void conversations.attach(sessionId).catch(() => {});
-  // A conversation that is gone has no box, so what was not sent there goes along to a new one. A message on its way as
-  // it went comes back a moment later: that redraws the line, and the press reads what is there by then.
-  const draftHere = () => (gone ? unsentStore.get(sessionId) : undefined);
-  useSyncExternalStore(subscribeUnsent, draftHere, draftHere);
-  const whatIsLeft = () =>
-    leftIn(sessionId, { box: draftHere() ?? unsentIn(composer), queue: conversations.get(sessionId)?.queue ?? [] });
-  const startNew = () => {
-    moveHome(sessionId, whatIsLeft());
-    onGo?.({ page: 'home' });
-  };
+  // A conversation that is gone has no box, so what was not sent there goes to New's as soon as that is known: the
+  // owner may leave by any link. While a message is edited the box holds the edit, and the store the draft set aside.
+  // A message that was still on its way follows once it fails, which redraws the line.
+  const editing = revisions.editing !== undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what is left is read once, as the conversation goes.
+  useEffect(() => {
+    if (!gone) return;
+    const queue = conversations.get(sessionId)?.queue ?? [];
+    const edit = editing ? unsentIn(composer) : undefined;
+    moveHome(sessionId, leftIn({ draft: unsentStore.get(sessionId), edit, queue }));
+  }, [gone, sessionId]);
+  const movedHere = () => movedFrom(sessionId);
+  const left = useSyncExternalStore(subscribeUnsent, movedHere, movedHere);
   const stoppedLine = stopped && (
     <StoppedLine
       stopped={stopped}
-      left={gone ? whatIsLeft() : undefined}
+      left={left}
       onRetry={askAgain}
-      onNew={startNew}
+      onNew={() => onGo?.({ page: 'home' })}
       onList={() => onGo?.({ page: 'sessions' })}
     />
   );

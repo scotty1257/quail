@@ -1,8 +1,9 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { projectsDir } from '../paths';
+import { realTarget } from '../pathutil';
 
 const run = promisify(execFile);
 
@@ -170,6 +171,15 @@ export async function removeProject(
   }
   rmSync(path, { recursive: true, force: true });
   return true;
+}
+
+/** The name of the project `folder` was in when that project is there no longer; undefined for any other folder. */
+export function removedProject(folder: string): string | undefined {
+  // A conversation keeps its folder's real path, which the projects folder's own may differ from (/var on a Mac).
+  const root = realTarget(projectsDir());
+  if (root === undefined) return undefined;
+  const [name] = relative(root, realTarget(folder) ?? folder).split(sep);
+  return NAME.test(name) && !exists(join(root, name)) ? name : undefined;
 }
 
 /** Why a URL can't be cloned, or undefined when it can. Anything that doesn't parse as a URL is refused. */

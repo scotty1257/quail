@@ -21,7 +21,7 @@ import { type Connection, connectionDropped, type Unsure, type UnsureMessage } f
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 import type { Stopped } from '../store';
-import { leftLine, type Unsent } from '../unsent';
+import { leftLine, type Moved } from '../unsent';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
 export type Request = Connection['request'];
@@ -257,8 +257,8 @@ export function StoppedLine({
   onList,
 }: {
   stopped: Stopped;
-  /** What is not sent there: it goes along to a new conversation. */
-  left?: Unsent;
+  /** What was not sent there and is in New's box now. */
+  left?: Moved;
   onRetry: () => void;
   onNew: () => void;
   onList: () => void;

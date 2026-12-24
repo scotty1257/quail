@@ -1171,6 +1171,17 @@ describe('a saved conversation whose messages are damaged', () => {
     expect((await a.call('session.attach', { sessionId: id, afterSeq: 0 })).ok).toBe(true);
   });
 
+  it('names both steps for a folder that is gone and was outside the ones quail may use', async () => {
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'quail-gone-')));
+    const id = save(outside);
+    rmSync(outside, { recursive: true });
+    const reply = await client().call('session.attach', { sessionId: id, afterSeq: 0 });
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'untrusted',
+      message: `This conversation works in ${outside}, which is no longer there, and is outside the folders quail may use here (${root}). To go on with it, put the folder back, then run this in a terminal: cd '${outside}' && quail --resume ${id.slice(0, 8)}`,
+    });
+  });
+
   it('names the folder of a conversation quail may not use here, and never runs a turn in it', async () => {
     const outside = mkdtempSync(join(tmpdir(), "quail-the owl's-"));
     const id = save(outside);

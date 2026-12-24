@@ -34,7 +34,24 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
   useChatLayoutContext: () => null,
 }));
 
-vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null }));
+/** The microphone: how many recordings are open. */
+const mic = vi.hoisted(() => ({ open: 0 }));
+vi.mock('../web/src/voice/listen', () => ({
+  listen: async () => {
+    mic.open += 1;
+    const close = () => void (mic.open -= 1);
+    return {
+      finish: async () => {
+        close();
+        return '';
+      },
+      cancel: close,
+    };
+  },
+}));
+const stopSpeaking = vi.hoisted(() => vi.fn());
+vi.mock('../web/src/voice/speaker', async (original) => ({ ...(await original<object>()), stopSpeaking }));
+vi.mock('../web/src/views/Bird', () => ({ Bird: () => null, ChatCorner: () => null }));
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
 let createRoot: typeof import('react-dom/client').createRoot;
 let Conversation: typeof import('../web/src/views/Conversation').Conversation;
@@ -127,18 +144,23 @@ describe('after switching conversations', () => {
 
 describe('a conversation deleted on another device while it is on screen', () => {
   /** The page on conversation 'd': `show` draws it, stopped or not; a message sent there is out until `refuse`. */
-  async function shown(state = emptyConversation({ title: 'Coveys' })) {
+  async function shown(state = emptyConversation({ title: 'Coveys' }), { voice = false } = {}) {
     const { setDraft } = await import('../web/src/draft');
     const { unsentStore, forgetUnsent } = await import('../web/src/unsent');
     forgetUnsent();
     let refuse: (e: Error) => void = () => {};
+    const asked: string[] = [];
     const connection = {
       onEvent: () => () => {},
       onState: () => () => {},
-      offers: () => false,
+      offers: () => voice,
       capabilities: [],
-      request: (method: string) =>
-        method === 'turn.submit' ? new Promise((_, reject) => (refuse = reject)) : Promise.resolve({}),
+      request: (method: string) => {
+        asked.push(method);
+        return ['turn.submit', 'session.revise'].includes(method)
+          ? new Promise((_, reject) => (refuse = reject))
+          : Promise.resolve({});
+      },
     } as never;
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
     const gone: string[] = [];
@@ -164,20 +186,30 @@ describe('a conversation deleted on another device while it is on screen', () =>
         if (!button) throw new Error(`no ${label} button`);
         button.dispatchEvent(new FakeEvent('click'));
       });
+    /** Presses the button a screen reader calls `name`. */
+    const click = (name: string) =>
+      act(async () => {
+        const button = container.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === name);
+        if (!button) throw new Error(`no ${name} button`);
+        button.dispatchEvent(new FakeEvent('click'));
+      });
     return {
       container,
+      asked,
+      show,
+      click,
       unsentStore,
       gone,
       press,
       write: (text: string) => act(async () => setDraft(text, 'd')),
       /** Sends a message the engine has not answered yet. */
       send: (text: string) => act(async () => setDraft(text, 'd', { send: true })),
-      refuse: () => act(async () => refuse(new Error('Open or attach to it first.'))),
+      refuse: () => act(async () => refuse(new Error('This conversation is not open in quail now.'))),
       goes: () => show({ message: 'This conversation was deleted.', gone: true }),
       leave: () => act(async () => root.unmount()),
     };
   }
-  const GOES_ALONG = 'What you had not sent goes with you to a new conversation.';
+  const GOES_ALONG = 'What you had not sent is in the message box on New.';
 
   it('has no box to write in, and what was written goes along to a new conversation', async () => {
     const p = await shown();
@@ -188,15 +220,76 @@ describe('a conversation deleted on another device while it is on screen', () =>
     expect(p.container.textContent).toContain('This conversation was deleted.');
     expect(p.container.querySelector('textarea')).toBeNull();
     await expect(p.press('Try again')).rejects.toThrow('no Try again button');
-    // It is said to be there, and stays until it is taken along.
+    // There at once, so it does not matter which way the owner leaves, and once, however often they come back.
     expect(p.container.textContent).toContain(GOES_ALONG);
-    await p.press('Conversations');
-    expect(p.unsentStore.get('d')?.text).toBe('half a thought');
-    await p.press('New conversation');
-    expect(p.gone).toEqual(['sessions', 'home']);
     expect(p.unsentStore.get()?.text).toBe('half a thought');
     expect(p.unsentStore.get('d')).toBeUndefined();
+    await p.press('Conversations');
+    await p.press('New conversation');
+    expect(p.gone).toEqual(['sessions', 'home']);
     await p.leave();
+    expect(p.unsentStore.get()?.text).toBe('half a thought');
+  });
+
+  it.each(['before', 'after'])(
+    'keeps what was written when it is deleted here, answered %s the page hears',
+    async (when) => {
+      const { deleteEach } = await import('../web/src/sessions');
+      const p = await shown();
+      await p.write('half a thought');
+      const deleting = () => act(async () => void (await deleteEach((async () => ({ deleted: 1 })) as never, ['d'])));
+      if (when === 'before') await deleting();
+      await p.goes();
+      if (when === 'after') await deleting();
+      await p.leave();
+      expect(p.unsentStore.get()?.text).toBe('half a thought');
+    },
+  );
+
+  /** A conversation whose one message can be edited. */
+  const answered = () => {
+    const empty = emptyConversation({ title: 'Coveys' });
+    const blocks = [
+      { id: 'u1', kind: 'user', turnId: 't1', text: 'Fix the parser', turn: 1 },
+      { id: 'a1', kind: 'assistant', turnId: 't1', text: 'Fixed.', streaming: false, toolCalls: [] },
+    ] as never;
+    return { ...empty, transcript: { ...empty.transcript, turnId: 't1', blocks } };
+  };
+
+  it('takes along a message being edited, and the draft set aside for it', async () => {
+    const p = await shown(answered());
+    await p.write('half a thought');
+    await p.click('Edit message');
+    expect(p.container.querySelector('textarea')?.value).toBe('Fix the parser');
+    await p.write('Fix the lexer');
+    expect(p.container.querySelector('textarea')?.value).toBe('Fix the lexer');
+    await p.goes();
+    await p.leave();
+    expect(p.unsentStore.get()?.text).toBe('half a thought\n\nFix the lexer');
+  });
+
+  it('takes along an edit that was on its way', async () => {
+    const p = await shown(answered());
+    await p.click('Edit message');
+    await p.click('Send');
+    expect(p.asked).toContain('session.revise');
+    await p.goes();
+    expect(p.unsentStore.get()).toBeUndefined();
+    await p.refuse();
+    expect(p.unsentStore.get()?.text).toBe('Fix the parser');
+    await p.leave();
+  });
+
+  it('turns the microphone off, and stops reading aloud, as no button is left to do it', async () => {
+    const p = await shown(undefined, { voice: true });
+    await p.click('Talk: speak and hear the answers');
+    expect(mic.open).toBe(1);
+    stopSpeaking.mockClear();
+    await p.goes();
+    expect(mic.open).toBe(0);
+    expect(stopSpeaking).toHaveBeenCalled();
+    await p.leave();
+    expect(mic.open).toBe(0);
   });
 
   it('takes along a message that was on its way, and says so as it comes back', async () => {
@@ -231,5 +324,49 @@ describe('a conversation deleted on another device while it is on screen', () =>
     await p.press('New conversation');
     expect(p.unsentStore.get()?.text).toBe('count the owls\n\nand the quail\n\nhalf a thought');
     await p.leave();
+  });
+});
+
+describe('a conversation that can not be opened, its project removed say', () => {
+  const REMOVED = 'This conversation works in the project app, which was removed.';
+
+  it('keeps what is sent there in the box, asks the engine nothing and says what to do', async () => {
+    const { setDraft } = await import('../web/src/draft');
+    const { forgetUnsent, unsentStore } = await import('../web/src/unsent');
+    forgetUnsent();
+    const asked: string[] = [];
+    const connection = {
+      onEvent: () => () => {},
+      onState: () => () => {},
+      offers: () => false,
+      capabilities: [],
+      request: async (method: string) => {
+        asked.push(method);
+        return {};
+      },
+    } as never;
+    const state = emptyConversation({ title: 'Coveys' });
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    const show = (stopped?: Stopped) =>
+      act(async () =>
+        root.render(
+          createElement(Conversation, { connection, conversations, sessionId: 'p', ...(stopped ? { stopped } : {}) }),
+        ),
+      );
+    await show({ message: REMOVED });
+    await act(async () => setDraft('half a thought', 'p', { send: true }));
+    expect(asked).not.toContain('turn.submit');
+    expect(container.querySelector('textarea')?.value).toBe('half a thought');
+    expect(container.textContent).toContain(REMOVED);
+    expect(container.textContent).toContain('Not sent, because this conversation is not open.');
+    expect(unsentStore.get('p')?.text).toBe('half a thought');
+    // Open again, it goes.
+    await show();
+    await act(async () => setDraft('now', 'p', { send: true }));
+    expect(asked).toContain('turn.submit');
+    await act(async () => root.unmount());
   });
 });

@@ -88,6 +88,8 @@ export interface ComposerDeps {
   connection: Pick<Connection, 'request'>;
   /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
+  /** Why nothing can be sent to the conversation now, or undefined when it can: what is sent stays in the box. */
+  refusal?: () => string | undefined;
   /** A send is leaving. What it returns is called once the engine has taken it: a page clears its old error then. */
   onSending?: () => () => void;
   /** Carries out /say with this argument and returns what to say of it (voice/say.ts); without it the line is sent. */
@@ -468,7 +470,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   function complain(e: unknown, what: string) {
     const { message } = e as Error;
     if (!disposed || !deps.unsent) return onError(message);
-    const followed = what === MESSAGE_UNSENT && deps.unsent.moved(ctx.sessionId);
+    const followed = what !== QUEUED_UNSENT && deps.unsent.moved(ctx.sessionId);
     const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${message}`, UNTOLD[what]];
     deps.unsent.fail(ctx.sessionId, message, mayHaveArrived(e) && untold ? untold : said);
   }
@@ -507,12 +509,15 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         return taken?.();
       }
       if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
+      const refusal = deps.refusal?.();
+      if (refusal) throw new Error(refusal);
       reply = await sendLine(connection, sessionId, line, { images });
     } catch (e) {
       remembered?.failed();
       const back = { text: line, attached: made(images, 0) };
-      // An edit whose page has gone is not a draft: sent from the box, it would be a new message.
-      if (!editing) join({ ...back, place });
+      // An edit whose page has gone is not a draft: sent from the box, it would be a new message. When the conversation
+      // is gone too, that is all it can be.
+      if (!editing || deps.unsent?.moved(sessionId)) join({ ...back, place });
       else if (!disposed) joinBox(back);
       complain(e, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
@@ -909,6 +914,7 @@ export function useComposerController(deps: ComposerDeps, given?: ComposerContro
           },
           onError: (message) => latest.current.onError(message),
           onSending: () => latest.current.onSending?.() ?? (() => {}),
+          refusal: () => latest.current.refusal?.(),
           say: deps.say && ((arg) => latest.current.say?.(arg)),
           unsent: deps.unsent ?? unsentStore,
           onDraftChange: (text, images) => latest.current.onDraftChange?.(text, images),
