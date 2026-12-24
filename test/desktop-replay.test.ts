@@ -240,6 +240,17 @@ describe('a reopened call made under another name, or with its arguments named o
     expect(row('call_tool', wrapped, '(ran as read_file)\n1 | a')).toMatchObject(readA);
   });
 
+  it('shows under its own name when its output only begins like the note of another tool (#490)', () => {
+    const note = '(ran as run_command)\nok';
+    expect(row('notes_get', { command: 'npm test' }, note)).toMatchObject({ name: 'notes_get', label: '' });
+    expect(row('read_file', { path: 'a.ts' }, note)).toMatchObject(readA);
+    expect(row('run_command', { command: 'npm test' }, '(ran as read_file)\nok')).toMatchObject(npmTest);
+    const wrapped = { name: 'notes_get', arguments: { path: 'a.ts' } };
+    expect(row('call_tool', wrapped, '(ran as read_file)\n1 | a')).toMatchObject({ name: 'notes_get' });
+    // `bash` never stands for read_file, so these are not quail's words either.
+    expect(row('bash', { cmd: 'npm test' }, '(ran as read_file)\nok').name).not.toBe('read_file');
+  });
+
   it('shows the same when it was interrupted, or has no result', () => {
     expect(row('bash', { cmd: 'npm test' }, 'Interrupted by the user.')).toMatchObject(npmTest);
     expect(row('bash', { cmd: 'npm test' })).toMatchObject(npmTest);
@@ -396,7 +407,7 @@ describe('a reopened question: the answer the user gave', () => {
     );
   });
 
-  it('knows a question asked through call_tool, and one whose result says which tool ran', () => {
+  it('knows a question asked through call_tool, and one whose tool the model spelled another way', () => {
     const wrapped: Call = { function: { name: 'call_tool', arguments: { name: 'ask_user', arguments: ARGS } } };
     const [end] = ends(turn('The user chose: Postgres: needs a server', wrapped));
     expect(end).toMatchObject({ name: 'ask_user', label: QUESTION.text });
@@ -404,8 +415,8 @@ describe('a reopened question: the answer the user gave', () => {
       output: 'The user chose: Postgres: needs a server',
       summary: 'Postgres: needs a server',
     });
-    const other: Call = { function: { name: 'AskUser', arguments: ARGS } };
-    expect(ends(turn('(ran as ask_user)\nThe user chose: Postgres: needs a server', other))[0].result).toEqual({
+    const other: Call = { function: { name: 'functions.Ask_User', arguments: ARGS } };
+    expect(ends(turn('The user chose: Postgres: needs a server', other))[0].result).toEqual({
       output: 'The user chose: Postgres: needs a server',
       summary: 'Postgres: needs a server',
     });

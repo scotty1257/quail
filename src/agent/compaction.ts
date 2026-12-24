@@ -244,7 +244,7 @@ export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Me
 }
 
 /** The tool a result came from: the one that ran, when the model called it by another name. */
-const resultTool = (m: Message): string => ranAs(m.content) ?? m.tool_name ?? 'the tool';
+const resultTool = (m: Message): string => ranAs(m.content, m.tool_name ?? '') ?? m.tool_name ?? 'the tool';
 
 /** The note that replaces a tool result whose output was dropped; it tells the model how to get it back. */
 function removedNote(m: Message, why: string): string {

@@ -1,6 +1,7 @@
 import type { Message, ToolCall } from 'ollama';
 import { refusalIn } from '../interaction/refusals';
 import { resolveToolName } from '../llm/toolnames';
+import { CALL_TOOL } from '../tools/meta';
 import { registeredTools } from '../tools/traits';
 import { canonicalArguments, unwrapCall } from './request';
 import { asAnswered, wasInterrupted } from './toolcall';
@@ -24,9 +25,15 @@ export function isCompacted(content: string): boolean {
 
 /**
  * The tool a stored result says it ran, for a call made under another harness's name: "(ran as edit_file)" leads it
- * (see asAnswered). Undefined when it says nothing.
+ * (see asAnswered). Undefined when it says nothing. `written` is the name the call was made by. A tool's own output can
+ * begin with these words, so they count only when that name stands for the tool they name, which is when quail writes
+ * them. Behind call_tool the name isn't known here, and they count.
  */
-export const ranAs = (result: string): string | undefined => /^\(ran as (\S+)\)\n/.exec(result)?.[1];
+export function ranAs(result: string, written: string): string | undefined {
+  const tool = /^\(ran as (\S+)\)\n/.exec(result)?.[1];
+  if (!tool || written === CALL_TOOL) return tool;
+  return resolveToolName(written, new Set([tool])).calledAs ? tool : undefined;
+}
 
 /**
  * The saved tool result of each call of the assistant message at `index`, in the order of its calls. Messages carry
@@ -48,9 +55,9 @@ export function storedResults(messages: readonly Message[], index: number): (Mes
  * nothing the tool said is left: the call was interrupted, or its output was compacted.
  */
 export function ranTool(call: ToolCall, result: string | undefined): string {
-  const said = result === undefined ? undefined : ranAs(result);
-  if (said) return said;
   const { name } = unwrapCall(call.function.name, call.function.arguments);
+  const said = result === undefined ? undefined : ranAs(result, name);
+  if (said) return said;
   const spelled = resolveToolName(name, registeredTools());
   const toolAnswered = result !== undefined && !wasInterrupted(result) && !isCompacted(result);
   return spelled.calledAs && toolAnswered ? name : spelled.name;

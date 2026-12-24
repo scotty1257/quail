@@ -178,6 +178,13 @@ describe('digests of old tool output', () => {
     expect(messages.filter((_, i) => i !== 2)).toEqual(msgs.filter((_, i) => i !== 2));
   });
 
+  it("names the tool that was called when its output begins like quail's note of another (#490)", () => {
+    const output = `(ran as run_command)\n${big}`;
+    const msgs = [user('go'), call('notes_get', [{ id: 1 }]), tool(output, 'notes_get')];
+    expect(digestItems(msgs, [2]).map((d) => d.tool)).toEqual(['notes_get']);
+    expect(digestedNote(msgs[2], 'It failed.')).toMatch(/^\[earlier output of notes_get, .* call notes_get again/);
+  });
+
   it('builds a standalone request: the instruction, then each output with its call', () => {
     const [system, outputs] = digestRequest([
       { id: 7, tool: 'run_command', args: '{"command":"npm test"}', content: 'FAIL a.test.ts' },
