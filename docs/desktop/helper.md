@@ -350,3 +350,10 @@ Text is one line held to the map label's rules, in UTF-16 units: `name`, `sector
 `exchange` and a period's `label` at most 40, `summary` at most 600. `name`, `exchange` and `label` are never empty.
 Like the map it is strict: a frame whose card has an unknown key or a value out of range is refused. The model never
 sees it, and a line replayed from a saved conversation carries the card its result was saved with.
+
+## Protocol 1.24
+
+1.24 adds one optional parameter and one optional field, and changes no earlier shape. A `memory.list` reply gives as
+many memories as fit in one frame, newest first, and says in `more` how many older ones it left out; a reply that holds
+them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
+`kind`, `query` and `entity`. A uid no memory has is `notFound`.

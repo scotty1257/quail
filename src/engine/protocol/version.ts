@@ -2,13 +2,19 @@
  * The protocol version this build speaks. A hello with another major is refused, because the frame shapes differ
  * between majors; the minor only grows by adding optional fields.
  */
-export const PROTOCOL = { major: 1, minor: 23 } as const;
+export const PROTOCOL = { major: 1, minor: 24 } as const;
 
 /**
  * The largest frame, in UTF-8 bytes, newline excluded. Both ends refuse bigger lines (the app and the helper must
  * agree, so the Swift decoder reads this same number from the ready frame's limits).
  */
 export const MAX_FRAME_BYTES = 1_048_576;
+
+/**
+ * Room to leave in a reply whose size follows its data (a document, a long list) for everything but the data: the
+ * frame's own fields, and a request id the hub lengthens with the client's number.
+ */
+export const REPLY_OVERHEAD_BYTES = 1024;
 
 /**
  * What an engine can offer. A hello that requires anything else is refused, naming the missing capability. `hub`

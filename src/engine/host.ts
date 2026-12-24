@@ -49,7 +49,7 @@ import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
-import { MAX_FRAME_BYTES } from './protocol/version';
+import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -1438,19 +1438,13 @@ function messageOf(e: unknown): string {
 }
 
 /**
- * Room left in a frame that carries a document for everything but the document: the frame's own fields, and a
- * request id the hub lengthens with the client's number.
- */
-const DOCUMENT_FRAME_OVERHEAD_BYTES = 1024;
-
-/**
  * Why a document can't go to the client in one frame, or undefined when it fits. A frame over the limit is dropped
  * by the transport (the stdio helper logs it and the client hears nothing), and a document cut to fit would be sent
  * on as if it were whole, so both session.share and /export's save refuse with this sentence instead.
  */
 export function tooLargeToSend(file: { name: string; text: string; mime?: string }): string | undefined {
   const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
-  if (bytes + DOCUMENT_FRAME_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
+  if (bytes + REPLY_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
   const size = (bytes / MAX_FRAME_BYTES).toFixed(1);
   return [
     `This conversation is too large to send to the page whole (${size} MB; the limit is 1 MB).`,
@@ -1499,7 +1493,7 @@ function contextOf(session: Session): Served {
  * encodes too large the budget shrinks in proportion and the cut is made again.
  */
 export function diffReply(changes: Changes): MethodResult<'session.diff'> {
-  const room = MAX_FRAME_BYTES - DOCUMENT_FRAME_OVERHEAD_BYTES - Buffer.byteLength(JSON.stringify(changes.heading));
+  const room = MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES - Buffer.byteLength(JSON.stringify(changes.heading));
   const encoded = (patch: string) => Buffer.byteLength(JSON.stringify(patch), 'utf8');
   let budget = room;
   for (;;) {

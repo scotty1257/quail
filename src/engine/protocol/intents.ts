@@ -172,10 +172,12 @@ function dataMethodSchemas() {
      */
     'sessions.pin': z.strictObject({ sessionId, pinned: z.boolean() }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
+    /** `after` (1.24) is the uid of the last memory a cut list gave: the reply goes on from there. */
     'memory.list': z.strictObject({
       kind: z.string().min(1).optional(),
       query: z.string().optional(),
       entity: z.number().int().nonnegative().optional(),
+      after: uid.optional(),
     }),
     'memory.add': z.strictObject({ text: z.string().min(1).max(2000) }),
     'memory.edit': z.strictObject({ uid, text: z.string().min(1).max(2000) }),

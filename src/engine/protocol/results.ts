@@ -315,7 +315,8 @@ export type MethodResults = {
   'sessions.rename': { renamed: true };
   'sessions.pin': { pinned: boolean };
   'sessions.delete': { deleted: number };
-  'memory.list': { memories: MemoryRecord[] };
+  /** Newest first, as many as fit in one frame. `more` (1.24) is how many older ones were left out, when any were. */
+  'memory.list': { memories: MemoryRecord[]; more?: number };
   'memory.add': { memory: MemoryRecord };
   /** Undefined when the memory changed under the edit and there was nothing left to change. */
   'memory.edit': { memory: MemoryRecord | undefined };

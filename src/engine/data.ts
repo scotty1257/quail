@@ -41,6 +41,7 @@ import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
 import type { MethodResult } from './protocol/results';
+import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { cloneProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -156,7 +157,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'sessions.delete':
       return sessionsDelete(ctx, frame.params.sessionIds);
     case 'memory.list':
-      return ok<'memory.list'>({ memories: memoryList(frame.params) });
+      return memoryList(frame.params);
     case 'memory.add':
       return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
     case 'memory.edit':
@@ -422,12 +423,34 @@ function realOrSelf(path: string): string {
   }
 }
 
-function memoryList(params: { kind?: string; query?: string; entity?: number }): MemoryRecord[] {
+/**
+ * The active memories that match, newest first, as many as fit in one frame; `more` says how many did not. `after`
+ * goes on from a memory an earlier reply gave: found by its place in time, so one forgotten since still marks it.
+ */
+function memoryList(params: { kind?: string; query?: string; entity?: number; after?: string }): DataResult {
   let records = params.entity === undefined ? activeRecords() : recordsAbout(params.entity);
   if (params.kind) records = records.filter((r) => r.kind === params.kind);
   const query = params.query?.trim().toLowerCase();
   if (query) records = records.filter((r) => r.text.toLowerCase().includes(query));
-  return records;
+  const list = (rest: MemoryRecord[]) => {
+    const memories = inOneFrame(rest);
+    const more = rest.length - memories.length;
+    return ok<'memory.list'>({ memories, ...(more ? { more } : {}) });
+  };
+  if (params.after === undefined) return list(records);
+  return withMemory(params.after, (last) =>
+    list(records.filter((r) => r.created < last.created || (r.created === last.created && r.id < last.id))),
+  );
+}
+
+/** The first of `records` that fit in one reply. Always at least one, so a client asking for the rest gets there. */
+function inOneFrame(records: MemoryRecord[]): MemoryRecord[] {
+  let room = MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES;
+  const over = records.findIndex((r, i) => {
+    room -= Buffer.byteLength(JSON.stringify(r)) + 1;
+    return room < 0 && i > 0;
+  });
+  return over < 0 ? records : records.slice(0, over);
 }
 
 function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataResult {
