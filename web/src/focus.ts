@@ -97,20 +97,21 @@ export function useFirstLoaded(retry: Part): Next {
  * For a row of a list: when it is removed holding the focus, the first button of its nearest neighbour takes it, so
  * the keyboard stays where the work is and the next Enter opens or edits something, and never removes a second row.
  * The page's rows of one kind, across its lists, carry the same `data-row`; `last`, when given, takes the focus once
- * none is left.
+ * none is left. `under` is what the row has open beneath it (a form), in an element of its own.
  */
-export function useFocusAfterRow(row: Part, last: Next = () => null): void {
+export function useFocusAfterRow(row: Part, last: Next = () => null, under?: Part): void {
   const latest = useRef(last);
   latest.current = last;
   useLayoutEffect(
     () => () => {
       const gone = row.current;
-      if (!gone?.contains(document.activeElement)) return;
+      const held = [gone, under?.current].find((part) => part?.contains(document.activeElement));
+      if (!gone || !held) return;
       const rows = document.querySelectorAll<HTMLElement>(`[data-row="${gone.dataset.row}"]`);
       const others = neighbours(gone, [...rows]);
       const button = (r: HTMLElement) => (r.isConnected ? r.querySelector<HTMLElement>('button') : null);
-      handOn(gone, () => others.map(button).find((b) => b) ?? latest.current());
+      handOn(held, () => others.map(button).find((b) => b) ?? latest.current());
     },
-    [row],
+    [row, under],
   );
 }

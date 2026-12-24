@@ -1,5 +1,6 @@
 /**
- * How a search's words are matched in SQLite, in any case and any alphabet (searchSessions in src/store/db.ts).
+ * How a search's words are matched, in any case, any alphabet and either of Unicode's forms: in SQLite (searchSessions
+ * in src/store/db.ts) and, folded, in the lists the pages and the terminal filter themselves.
  * SQLite's LIKE and lower() fold English letters only, so LIKE never found `Привет` for `привет`. Words in English
  * letters still go to LIKE. Words with a letter LIKE does not fold go to GLOB, each letter as the set of its cases
  * (`[Пп][Рр]…`): both run inside SQLite, where folding each message in JavaScript would cost a call for every one.
@@ -10,6 +11,18 @@ const MATCHED_CHARS = 1000;
 
 /** The part of a pasted search that is matched: neither SQLite's patterns nor a regular expression may be much longer. */
 export const matchedPart = (words: string): string => [...words].slice(0, MATCHED_CHARS).join('');
+
+/**
+ * `words` in each form they may be stored in: as they are, with an accented letter as one character (é, as keyboards
+ * type it), and as a letter with its mark after it (as macOS writes file names, and so text copied from them). One
+ * when there is nothing to tell apart. A text that mixes the forms inside the very words searched for is not found.
+ */
+export const writtenForms = (words: string): string[] => [
+  ...new Set([words, words.normalize('NFC'), words.normalize('NFD')]),
+];
+
+/** A text as a filter compares it, never as it is shown: in small letters, each accented one in a single form. */
+export const folded = (text: string): string => text.normalize('NFC').toLowerCase();
 
 /** Two small letters with one capital, which gives back only the first of them, and the other way round for ß. */
 const PAIRED: Record<string, string> = { Σ: 'ς', σ: 'ς', ß: 'ẞ' };
@@ -42,17 +55,28 @@ function globLetter(letter: string): string {
  * a set at every character of the text (measured: 1.5 s against 0.8 s for two patterns, over 155 million characters).
  */
 export function patternsFor(words: string): { operator: string; patterns: string[] } {
-  const letters = [...words];
-  if (!letters.some((letter) => !isEnglish(letter) && casesOf(letter).length > 1))
-    return { operator: "LIKE ? ESCAPE '\\'", patterns: [`%${words.replace(/[\\%_]/g, '\\$&')}%`] };
-  const [first, ...rest] = letters;
+  const forms = writtenForms(words);
+  if (![...forms.join('')].some((letter) => !isEnglish(letter) && casesOf(letter).length > 1))
+    return { operator: "LIKE ? ESCAPE '\\'", patterns: forms.map((form) => `%${form.replace(/[\\%_]/g, '\\$&')}%`) };
+  return { operator: 'GLOB ?', patterns: forms.flatMap(globPatterns) };
+}
+
+/** The GLOB patterns that find `words` as they are written, in any case. */
+function globPatterns(words: string): string[] {
+  const [first, ...rest] = words;
   const starts = '*?['.includes(first) ? [`[${first}]`] : casesOf(first);
   const end = rest.map(globLetter).join('');
-  return { operator: 'GLOB ?', patterns: starts.map((start) => `*${start}${end}*`) };
+  return starts.map((start) => `*${start}${end}*`);
 }
 
 /** The words of a search as a regular expression that finds them in a text those patterns matched. */
-export const searchedWords = (words: string): RegExp => new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+export const searchedWords = (words: string): RegExp => new RegExp(writtenForms(words).map(literally).join('|'), 'iu');
 
-/** Whether two names are the same but for the case of their letters, in any alphabet. */
-export const sameName = (a: string, b: string): boolean => a.length === b.length && searchedWords(a).test(b);
+/** `text` with each sign a regular expression reads as its own taken literally. */
+export const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether two names are the same but for the case of their letters and the form of their accents, in any alphabet. */
+export function sameName(a: string, b: string): boolean {
+  const [one, other] = [a, b].map((name) => name.normalize('NFC'));
+  return one.length === other.length && searchedWords(one).test(other);
+}

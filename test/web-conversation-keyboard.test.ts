@@ -245,6 +245,58 @@ describe('a message', () => {
   });
 });
 
+describe('a conversation that another device changes', () => {
+  /** What the engine sends then: an empty transcript, and what is left of it a moment later. */
+  async function rebuilt(become: Awaited<ReturnType<typeof open>>['become'], left: object[]) {
+    await become([], { caughtUp: false });
+    await become(left, { caughtUp: true });
+  }
+  const at = () => page.win.document.activeElement?.closest('[data-message]')?.dataset.message;
+
+  it('gives the focus to the last message left when the one that had it was deleted', async () => {
+    const { become } = await open([...turn(1), ...turn(2)]);
+    page.controls('Delete message')[1].focus();
+    await rebuilt(become, turn(1));
+    expect(at()).toBe('a1');
+    // Copy, whose next Enter does no harm.
+    expect(focused()).toBe('Copy message #2');
+  });
+
+  it('gives it back to the message that had it when a later one was deleted', async () => {
+    const { become } = await open([...turn(1), ...turn(2), ...turn(3)]);
+    page.controls('Copy message')[2].focus();
+    await rebuilt(become, [...turn(1), ...turn(2)]);
+    expect(at()).toBe('u2');
+  });
+
+  it('gives it to that message from the question a Delete asks there', async () => {
+    const { become } = await open([...turn(1), ...turn(2)]);
+    await page.press('Delete message', 1);
+    expect(focused()).toBe('Cancel');
+    await rebuilt(become, turn(1));
+    expect(at()).toBe('a1');
+  });
+
+  it('never moves it to the message box, where what is typed next would be sent', async () => {
+    const { become } = await open(turn(1));
+    page.controls('Copy message')[0].focus();
+    await rebuilt(become, []);
+    expect(focused()).toBe('nothing');
+  });
+
+  it('leaves it alone when it was elsewhere, or went elsewhere meanwhile', async () => {
+    const { become } = await open([...turn(1), ...turn(2)]);
+    page.win.document.querySelector('.composer-text')?.focus();
+    await rebuilt(become, turn(1));
+    expect(focused()).toBe(BOX);
+    page.controls('Copy message')[1].focus();
+    await become([], { caughtUp: false });
+    page.win.document.querySelector('.composer-text')?.focus();
+    await become(turn(1), { caughtUp: true });
+    expect(focused()).toBe(BOX);
+  });
+});
+
 describe('Keep… in the mockups pane', () => {
   const show = (keep: MockupSource['keep']) =>
     page.show(createElement(KeepForm, { source: { keep } as MockupSource, set: 'login', letter: 'A' }));

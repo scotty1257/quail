@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import { Box, Text, useApp, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
+import { folded } from '../store/match';
 import type { VoiceConfig } from '../voice/dictate';
 import type { Completion } from './complete';
 import { useTicker } from './components';
@@ -83,11 +84,11 @@ export function trimPastes(pastes: Map<number, string>): void {
  * An empty query matches everything.
  */
 export function historyMatch(history: string[], query: string, skip = 0): string | undefined {
-  const q = query.toLowerCase();
+  const q = folded(query);
   const seen = new Set<string>();
   for (let i = history.length - 1; i >= 0; i--) {
     const h = history[i];
-    if (seen.has(h) || !h.toLowerCase().includes(q)) continue;
+    if (seen.has(h) || !folded(h).includes(q)) continue;
     seen.add(h);
     if (skip-- === 0) return h;
   }

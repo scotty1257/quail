@@ -6,6 +6,7 @@ import type {
   McpServerDefinition,
   McpServerStatus,
 } from '../../src/engine/protocol/results';
+import { folded } from '../../src/store/match';
 
 /*
  * The Extensions page's logic, pure so a test can call it: how the skills group, what each server's status line
@@ -174,10 +175,10 @@ export function isOnIn(list: ExtensionRows, { kind, id }: EnableTarget): boolean
  * name and summary, a plugin's name, id and description. A blank query keeps everything.
  */
 export function filterExtensions(list: ExtensionRows, query: string): ExtensionRows {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(query).split(/\s+/).filter(Boolean);
   if (!words.length) return { skills: list.skills, servers: list.servers, plugins: list.plugins };
   const matches = (...texts: (string | undefined)[]) => {
-    const hay = texts.join(' ').toLowerCase();
+    const hay = folded(texts.join(' '));
     return words.every((w) => hay.includes(w));
   };
   return {

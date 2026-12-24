@@ -17,8 +17,11 @@ beforeAll(async () => {
 afterEach(() => page.close());
 afterAll(() => vi.unstubAllGlobals());
 
-const fact = (uid: string, text: string, kind = 'fact') =>
-  ({ uid, kind, text, source: 'user', created: 0, sensitive: false }) as unknown as MemoryRecord;
+const fact = (uid: string, text: string, kind = 'fact', created = 0) =>
+  ({ uid, kind, text, source: 'user', created, sensitive: false, status: 'active' }) as unknown as MemoryRecord;
+
+/** A refusal as the engine sends it: a code beside its sentence. */
+const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 
 /** An engine with these facts: a list a search filters, an edit that is journalled, and a past conversation. */
 function engine(facts: MemoryRecord[]) {
@@ -34,13 +37,30 @@ function engine(facts: MemoryRecord[]) {
   const state = { facts, refuseEdit: undefined as string | undefined };
   /** What the engine says when it won't do these. */
   const refusals: Record<string, string> = {};
+  /** The facts no longer remembered, which the engine still knows. */
+  const gone: MemoryRecord[] = [];
+  /** What another device does to a fact while this page is open: nothing tells the page. */
+  const elsewhere = {
+    edit: (uid: string, text: string) => {
+      state.facts = state.facts.map((f) => (f.uid === uid ? { ...f, text } : f));
+    },
+    forget: (uid: string, status = 'deleted') => {
+      gone.push(...state.facts.filter((f) => f.uid === uid).map((f) => ({ ...f, status }) as MemoryRecord));
+      state.facts = state.facts.filter((f) => f.uid !== uid);
+    },
+  };
   const matching = (query: unknown) =>
     state.facts.filter((f) => f.text.toLowerCase().includes(String(query ?? '').toLowerCase()));
   const answers: Record<string, (p: Record<string, unknown>) => unknown> = {
     'memory.list': (p) => ({ memories: matching(p.query) }),
     'memory.profile': () => ({ profile: null }),
     'memory.people': () => ({
-      people: ['Ольга', 'Pepper'].map((name, id) => ({ id, name, kind: 'person', memories: 1 })),
+      people: ['Ольга', 'Pepper', 'Zoë'.normalize('NFD')].map((name, id) => ({
+        id,
+        name,
+        kind: 'person',
+        memories: 1,
+      })),
     }),
     'episodes.list': (p) => ({
       episodes: [
@@ -49,12 +69,15 @@ function engine(facts: MemoryRecord[]) {
       ].filter((e) => !p.query || e.title.includes(String(p.query))),
     }),
     'memory.add': (p) => {
-      const added = fact(`new-${state.facts.length}`, String(p.text));
+      const added = fact(`new-${calls.length}`, String(p.text), 'fact', calls.length);
       state.facts = [added, ...state.facts];
       return { memory: added };
     },
     'memory.edit': (p) => {
       if (state.refuseEdit) throw new Error(state.refuseEdit);
+      const now = state.facts.find((f) => f.uid === p.uid);
+      if (!now) throw refusal('notFound', 'This fact was forgotten.');
+      if (p.was !== undefined && p.was !== now.text) throw refusal('stale', 'This fact changed.');
       const changed = fact(String(p.uid), String(p.text));
       state.facts = state.facts.map((f) => (f.uid === p.uid ? changed : f));
       events.push(event('edit', changed));
@@ -64,31 +87,43 @@ function engine(facts: MemoryRecord[]) {
       state.facts = state.facts.filter((f) => f.uid !== p.uid);
       return { forgotten: true };
     },
-    'memory.history': (p) => ({ events: events.filter((e) => e.record.uid === p.uid) }),
+    'memory.history': (p) => ({
+      memory: [...state.facts, ...gone].find((f) => f.uid === p.uid),
+      events: events.filter((e) => e.record.uid === p.uid),
+    }),
   };
   const request = (async (method: string, params: Record<string, unknown>) => {
     calls.push([method, params]);
     if (refusals[method]) throw new Error(refusals[method]);
     return answers[method](params);
   }) as never;
-  return { request, state, calls, refusals };
+  return { request, state, calls, refusals, elsewhere };
 }
 
 const show = (request: never, query = '') =>
   page.show(createElement(MemoryPage, { request, query, onQuery: () => {} }));
 
-/** Types a fact in Add a fact and presses Enter. */
-async function add(text: string) {
-  const box = page.controls('Add a fact')[0];
+/** Types `text` in the field with this name, over what it held. */
+async function type(name: string, text: string) {
+  const box = page.controls(name)[0];
   box.focus();
   Object.assign(box, { value: text });
   const { FakeEvent } = await import('./fake-dom');
   const { act } = await import('react');
   await act(async () => void box.dispatchEvent(new FakeEvent('input')));
+}
+
+/** Types a fact in Add a fact and presses Enter. */
+async function add(text: string) {
+  await type('Add a fact', text);
   await page.submit();
 }
 
-const THREE = () => [fact('a', 'Likes tea'), fact('b', 'Lives in Porto'), fact('c', 'Rides a bike')];
+/** The words in the field with this name. */
+const typed = (name: string) => (page.controls(name)[0] as unknown as { value: string } | undefined)?.value;
+
+/** Newest first, as the engine lists them. */
+const THREE = () => ['Likes tea', 'Lives in Porto', 'Rides a bike'].map((t, i) => fact('abc'[i], t, 'fact', -i));
 
 describe('Edit on a fact', () => {
   it('puts the focus in the text, and Escape gives it back to the button that opened the form', async () => {
@@ -135,6 +170,193 @@ describe('Edit on a fact', () => {
     expect(page.text()).toContain('This fact was forgotten.');
     expect(page.focused()).toBe('Fact');
   });
+});
+
+describe('Edit on a fact that changes on another device meanwhile', () => {
+  it('saves nothing over the other text, shows it beside what was typed, and replaces it on a second Save', async () => {
+    const { request, state, elsewhere, calls } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 0);
+    elsewhere.edit('a', 'Likes coffee');
+    await type('Fact', 'Likes green tea');
+    page.controls('Save')[0].focus();
+    await page.submit();
+    expect(state.facts[0].text).toBe('Likes coffee');
+    expect(typed('Fact')).toBe('Likes green tea');
+    expect(page.text()).toContain('This fact changed after you opened it. Your text is not saved.');
+    expect(page.text()).toContain('It now says “Likes coffee”. Save to replace it with yours, or cancel to keep it.');
+    // The row itself says so too, and the focus has not moved.
+    expect(page.win.document.querySelectorAll('.row-title')[0].textContent).toContain('Likes coffee');
+    expect(page.focused()).toBe('Save');
+    await page.submit();
+    expect(state.facts[0].text).toBe('Likes green tea');
+    expect(page.controls('Fact')).toHaveLength(0);
+    expect(page.text()).not.toContain('This fact changed');
+    const edits = calls.filter(([method]) => method === 'memory.edit').map(([, p]) => p.was);
+    expect(edits).toEqual(['Likes tea', 'Likes coffee']);
+  });
+
+  it('asks again when it changed once more before the second Save', async () => {
+    const { request, state, elsewhere } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 0);
+    elsewhere.edit('a', 'Likes coffee');
+    await page.submit();
+    elsewhere.edit('a', 'Likes cocoa');
+    await page.submit();
+    expect(state.facts[0].text).toBe('Likes cocoa');
+    expect(page.text()).toContain('It now says “Likes cocoa”.');
+  });
+
+  it('does not take the rest of a double click, or of a held Enter, for the second Save', async () => {
+    const { request, elsewhere } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 0);
+    elsewhere.edit('a', 'Likes coffee');
+    await page.submit();
+    const { FakeEvent } = await import('./fake-dom');
+    const { act } = await import('react');
+    const save = page.controls('Save')[0];
+    const click = (detail: number) => Object.assign(new FakeEvent('click'), { detail });
+    const presses = {
+      twice: click(2),
+      held: new FakeEvent('keydown', { key: 'Enter', repeat: true }),
+      again: click(1),
+    };
+    await act(async () => {
+      for (const press of Object.values(presses)) save.dispatchEvent(press);
+    });
+    expect(presses.twice.defaultPrevented).toBe(true);
+    expect(presses.held.defaultPrevented).toBe(true);
+    expect(presses.again.defaultPrevented).toBe(false);
+  });
+
+  it('keeps the form when a reload finds that the new text is not what is searched for', async () => {
+    const { request, elsewhere } = engine(THREE());
+    await show(request, 'tea');
+    await page.press('Edit', 0);
+    await type('Fact', 'Likes green tea');
+    elsewhere.edit('a', 'Likes coffee');
+    await add('Drinks tea at four');
+    expect(typed('Fact')).toBe('Likes green tea');
+    expect(page.text()).toContain('It now says “Likes coffee”.');
+    // Cancel lets it go, and the row with it; the focus goes to the fact that is left.
+    await page.press('Cancel');
+    expect(page.text()).not.toContain('Likes coffee');
+    expect(page.focused()).toBe('Edit');
+  });
+
+  it('keeps it in place when only its kind changed', async () => {
+    const { request, state } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 0);
+    await type('Fact', 'Likes green tea');
+    state.facts = state.facts.map((f) => (f.uid === 'a' ? { ...f, kind: 'preference' } : f));
+    await add('Rows on Sundays');
+    expect(typed('Fact')).toBe('Likes green tea');
+    expect(page.text()).not.toContain('This fact');
+    await page.press('Cancel');
+    expect(page.text()).toMatch(/Preferences.*Likes tea.*Facts/);
+  });
+});
+
+describe('Edit on a fact that is forgotten on another device meanwhile', () => {
+  it.each([
+    ['deleted', 'This fact was forgotten after you opened it. Your text is not saved.'],
+    ['superseded', 'This fact was replaced by a newer one after you opened it. Your text is not saved.'],
+  ])(
+    'keeps the form and what was typed when the list reloads (%s), and saves it as a new fact',
+    async (status, said) => {
+      const { request, state, elsewhere } = engine(THREE());
+      await show(request);
+      await page.press('Edit', 1);
+      await type('Fact', 'Lives in Lisbon');
+      elsewhere.forget('b', status);
+      await add('Rows on Sundays');
+      expect(typed('Fact')).toBe('Lives in Lisbon');
+      expect(page.text()).toContain(said);
+      // The row stays where it was, between its neighbours.
+      expect(page.text()).toMatch(/Likes tea.*Lives in Porto.*Rides a bike/);
+      await page.press('Save as a new fact');
+      page.controls('Fact')[0].focus();
+      await page.submit();
+      expect(state.facts.map((f) => f.text)).toEqual([
+        'Lives in Lisbon',
+        'Rows on Sundays',
+        'Likes tea',
+        'Rides a bike',
+      ]);
+      expect(page.controls('Fact')).toHaveLength(0);
+      expect(page.text()).not.toContain('Lives in Porto');
+      expect(page.text()).not.toContain('This fact was');
+    },
+  );
+
+  it('says so when Save is what finds out, and Cancel takes the row away with the focus on the next one', async () => {
+    const { request, state, elsewhere } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 1);
+    await type('Fact', 'Lives in Lisbon');
+    elsewhere.forget('b');
+    page.controls('Save')[0].focus();
+    await page.submit();
+    expect(typed('Fact')).toBe('Lives in Lisbon');
+    expect(page.text()).toContain('This fact was forgotten after you opened it.');
+    expect(page.focused()).toBe('Save as a new fact');
+    await page.press('Cancel');
+    expect(page.text()).not.toContain('Lives in Porto');
+    expect(state.facts).toHaveLength(2);
+    expect(page.focused()).toBe('Edit #2');
+  });
+
+  it('is an edit again once the fact is remembered again', async () => {
+    const { request, state, elsewhere } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 1);
+    elsewhere.forget('b');
+    await add('Rows on Sundays');
+    expect(page.controls('Save as a new fact')).toHaveLength(1);
+    state.facts = [...state.facts, fact('b', 'Lives in Porto', 'fact', -1)];
+    await add('Sings');
+    expect(page.controls('Save')).toHaveLength(1);
+    expect(page.text()).not.toContain('This fact was');
+  });
+
+  it('says what the engine said when it can’t ask what became of the fact', async () => {
+    const { request, refusals, elsewhere } = engine(THREE());
+    refusals['memory.history'] = 'The connection dropped.';
+    await show(request);
+    await page.press('Edit', 1);
+    elsewhere.edit('b', 'Lives in Faro');
+    await page.submit();
+    expect(page.text()).toContain('This fact changed.');
+    expect(page.controls('Fact')).toHaveLength(1);
+  });
+});
+
+it('takes no words that would be lost while a fact is saved or added', async () => {
+  const { request } = engine(THREE());
+  let answer = () => {};
+  const slow = (async (method: string, params: Record<string, unknown>) => {
+    if (method === 'memory.edit' || method === 'memory.add') await new Promise<void>((done) => (answer = done));
+    return (request as (m: string, p: object) => Promise<unknown>)(method, params);
+  }) as never;
+  const readOnly = (name: string) => page.controls(name)[0].getAttribute('readonly') !== null;
+  await show(slow);
+  await page.press('Edit', 0);
+  expect(readOnly('Fact')).toBe(false);
+  await page.submit();
+  expect(page.controls('Saving…')).toHaveLength(1);
+  expect(readOnly('Fact')).toBe(true);
+  answer();
+  await show(slow);
+  expect(page.controls('Fact')).toHaveLength(0);
+  await add('Rows on Sundays');
+  expect(readOnly('Add a fact')).toBe(true);
+  answer();
+  await show(slow);
+  expect(readOnly('Add a fact')).toBe(false);
+  expect(typed('Add a fact')).toBe('');
 });
 
 describe('Forget', () => {
@@ -227,6 +449,15 @@ describe('a search', () => {
     expect(page.text()).toContain('Nothing in memory matches that search.');
     await show(request);
     expect(page.text()).toMatch(/Ольга.*Pepper/);
+  });
+
+  it('finds a person whichever way an accented letter was stored or typed', async () => {
+    const { request } = engine(THREE());
+    for (const form of ['NFC', 'NFD']) {
+      await show(request, 'ZOË'.normalize(form));
+      expect(page.text()).toContain('Zoë'.normalize('NFD'));
+      expect(page.text()).not.toContain('Pepper');
+    }
   });
 
   it('goes through past conversations as well as facts', async () => {

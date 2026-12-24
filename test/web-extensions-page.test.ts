@@ -138,6 +138,8 @@ describe('search', () => {
     expect(shown.servers).toEqual([]);
     expect(filterExtensions(list, 'npx').servers.map((s) => s.name)).toEqual(['github']);
     expect(filterExtensions(list, 'market').plugins).toHaveLength(1);
+    const cafe = { ...list, skills: [{ ...list.skills[0], description: 'Plans a café'.normalize('NFD') }] };
+    expect(filterExtensions(cafe, 'café'.normalize('NFC')).skills).toHaveLength(1);
   });
 });
 

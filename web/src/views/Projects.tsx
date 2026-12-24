@@ -118,8 +118,15 @@ export function ProjectItem({
 /** The id of the clone form, which the page's egg opens and shuts. A page has one. */
 const CLONE_FORM_ID = 'clone-form';
 
-/** The clone form's address, while the form is open. */
-const cloneAddress = () => document.getElementById(CLONE_FORM_ID)?.querySelector('input');
+/**
+ * The clone form's field that a refused clone was about, while the form is open: the folder name when the engine's
+ * sentence speaks of a name (too long, not one, or taken), and the address for everything else.
+ */
+function refusedField(sentence = ''): HTMLElement | undefined {
+  const fields = document.getElementById(CLONE_FORM_ID)?.querySelectorAll('input') ?? [];
+  const [address, folderName] = fields;
+  return /\b(folder|project|another) name\b/.test(sentence) ? folderName : address;
+}
 
 /**
  * The clone form: a repository's address and, if wanted, a folder name. It opens with the address field focused,
@@ -286,7 +293,7 @@ export function ProjectsPage({
         onRemove={(p) => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
         eggRef={egg}
       >
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => cloneAddress() ?? egg.current} />
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => refusedField(error) ?? egg.current} />
         <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
         {!projects.data && !projects.error && <Loading text="Loading projects…" />}
       </ProjectsView>

@@ -1428,7 +1428,7 @@ describe('a failed save keeps the form open', () => {
   it('a fact edit or forget that fails rejects, so the fact shows the error and keeps the text', async () => {
     let reloads = 0;
     const actions = memoryActions(refuse, () => reloads++);
-    await expect(actions.edit('u1', 'Prefers coffee')).rejects.toThrow('The engine is busy.');
+    await expect(actions.edit('u1', 'Prefers coffee', 'Prefers tea')).rejects.toThrow('The engine is busy.');
     await expect(actions.forget('u1')).rejects.toThrow('The engine is busy.');
     expect(reloads).toBe(0);
   });

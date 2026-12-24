@@ -211,7 +211,11 @@ function dataMethodSchemas() {
       after: uid.optional(),
     }),
     'memory.add': z.strictObject({ text: fact }),
-    'memory.edit': z.strictObject({ uid, text: fact }),
+    /**
+     * `was` (1.25) is the fact's text as the edit was opened with, of any length: when it says something else by now,
+     * the edit is refused as `stale` and nothing changes. Without it the edit replaces whatever the fact says.
+     */
+    'memory.edit': z.strictObject({ uid, text: fact, was: z.string().optional() }),
     'memory.forget': z.strictObject({ uid }),
     'memory.restore': z.strictObject({ uid }),
     'memory.undo': z.strictObject({}),

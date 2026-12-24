@@ -85,6 +85,60 @@ describe('Remove on the Projects page', () => {
   });
 });
 
+describe('Dismiss on a refused clone', () => {
+  /** Opens the clone form on an engine that refuses with `sentence`, sends it, and dismisses the error. */
+  async function refused(sentence: string) {
+    const request = (async (method: string) => {
+      if (method === 'projects.clone') throw new Error(sentence);
+      return { projects: [] };
+    }) as never;
+    await page.show(createElement(Projects.ProjectsPage, { request, onOpen: async () => {} }));
+    await page.key('Tab');
+    page.win.document.querySelector('.nest-button')?.focus();
+    const { act } = await import('react');
+    const { FakeEvent } = await import('./fake-dom');
+    await act(async () => void page.win.document.activeElement?.dispatchEvent(new FakeEvent('click')));
+    expect(page.focused()).toBe('Repository address');
+    await page.submit();
+    expect(page.text()).toContain(sentence);
+    await page.press('Dismiss');
+  }
+
+  /** The engine's own sentences, so a change of words there fails here. */
+  const nameRefusals = async (): Promise<[string, string][]> => {
+    const { decodeFrame } = await import('../src/engine/protocol/frames');
+    const { cloneProject } = await import('../src/engine/workspace');
+    const { projectsDir } = await import('../src/paths');
+    const { mkdirSync } = await import('node:fs');
+    const url = 'https://example.test/r.git';
+    const params = { url, name: 'x'.repeat(65) };
+    const long = decodeFrame(JSON.stringify({ kind: 'request', requestId: 'r1', method: 'projects.clone', params }));
+    const why = (e: Error) => e.message;
+    mkdirSync(`${projectsDir()}/taken`, { recursive: true });
+    return [
+      ['too long', long.ok ? '' : long.message],
+      ['not a name', await cloneProject(url, '..').then(String, why)],
+      ['taken', await cloneProject(url, 'taken').then(String, why)],
+    ];
+  };
+
+  it('goes to the folder name when that is what was refused', async () => {
+    for (const [what, sentence] of await nameRefusals()) {
+      await refused(sentence);
+      expect(page.focused(), `${what}: ${sentence}`).toBe('Folder name (optional)');
+      await page.close();
+    }
+  });
+
+  it.each([
+    'fatal: repository not found. Check the repository address, and that GITHUB_TOKEN may see it if it is private.',
+    'A repository address can be at most 2,000 characters. Shorten it and try again.',
+  ])('goes to the address otherwise: %s', async (sentence) => {
+    await refused(sentence);
+    expect(page.focused()).toBe('Repository address');
+  });
+});
+
 it('Forget on a folder in the app moves the focus to the next folder', async () => {
   let folders = ['/a/one', '/a/two'].map((path) => ({ path, mode: 'code' as const, at: 0 }));
   const desktop = {
@@ -144,8 +198,8 @@ describe('a key in the app’s Settings', () => {
 });
 
 describe('an editor on the Extensions page', () => {
-  /** `refusal` is why the engine won't switch an extension on or off. */
-  const show = async (refusal?: string) => {
+  /** `refusal` is why the engine won't switch an extension on or off; `saving` holds up its answer to a save. */
+  const show = async (refusal?: string, saving = async () => {}) => {
     let list = extensionsList({
       servers: [serverRow({ name: 'one' }), serverRow({ name: 'two' })],
       skills: [skillRow()],
@@ -154,6 +208,7 @@ describe('an editor on the Extensions page', () => {
       // Answers on a later tick, as an engine does: the editor closes before the list without its server is here.
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (method === 'extensions.list') return list;
+      if (method.endsWith('.save')) await saving();
       if (method === 'extensions.enable' && refusal) throw new Error(refusal);
       if (method === 'extensions.get')
         return {
@@ -202,5 +257,31 @@ describe('an editor on the Extensions page', () => {
     await page.press('Remove');
     expect(page.controls('Edit the one server')).toHaveLength(0);
     expect(page.focused()).toBe('Edit #2');
+  });
+
+  it.each([
+    ['Add a skill', 'Instructions', { Name: 'tidy', Description: 'Tidies up', Instructions: 'Tidy.' }],
+    ['Edit the two server', 'Command', {}],
+  ])('takes no words that would be lost while it saves: %s', async (open, field, filled) => {
+    const { act } = await import('react');
+    const { FakeEvent } = await import('./fake-dom');
+    const type = async (name: string, text: string) => {
+      const box = page.controls(name)[0];
+      box.focus();
+      Object.assign(box, { value: text });
+      await act(async () => void box.dispatchEvent(new FakeEvent('input')));
+    };
+    let answer = () => {};
+    await show(undefined, () => new Promise((done) => (answer = done)));
+    await page.press(open);
+    page.controls(field)[0].focus();
+    for (const [name, text] of Object.entries(filled)) await type(name, text);
+    await page.submit();
+    expect(page.controls('Saving…')).toHaveLength(1);
+    const box = page.controls(field)[0] as unknown as { value: string };
+    const before = field === 'Command' ? 'npx' : 'Tidy.';
+    await type(field, `${before} And more.`);
+    expect(box.value).toBe(before);
+    answer();
   });
 });

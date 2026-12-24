@@ -1016,6 +1016,8 @@ describe('a long pick list, such as every OpenRouter model', () => {
     expect(filterPickItems(models, 'sonnet').map((m) => m.value)).toEqual(['openrouter/anthropic/claude-sonnet-5.5']);
     expect(filterPickItems(models, 'QWEN tools').map((m) => m.value)).toEqual(['openrouter/qwen/qwen3-coder']);
     expect(filterPickItems(models, 'loaded')).toHaveLength(1);
+    const cafe = { label: 'Café notes'.normalize('NFD'), value: 'c' };
+    expect(filterPickItems([cafe], 'CAFÉ'.normalize('NFC'))).toEqual([cafe]);
     expect(filterPickItems(models, '')).toHaveLength(50);
     expect(filterPickItems(models, 'nothing like this')).toEqual([]);
   });

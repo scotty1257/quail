@@ -25,6 +25,7 @@ import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
 import { configPath } from '../paths';
 import * as store from '../store/db';
+import { folded } from '../store/match';
 import {
   activeRecords,
   editRecord,
@@ -168,7 +169,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'memory.add':
       return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
     case 'memory.edit':
-      return memoryEdit(frame.params.uid, frame.params.text);
+      return memoryEdit(frame.params);
     case 'memory.forget':
       return withMemory(frame.params.uid, (r) => ok<'memory.forget'>({ forgotten: forgetRecord(r.uid) }));
     case 'memory.restore':
@@ -304,14 +305,14 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
  * was pinned. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
  * for what a description costs).
  */
-function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
+async function sessionsList(params: { mode?: string; query?: string; limit?: number }): Promise<DataResult> {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const pinned = store.pinnedSessions(params.mode);
   const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
   let rows: store.SearchHit[];
   if (query) {
-    rows = store.searchSessions(query, limit);
+    rows = await store.searchSessions(query, limit);
     if (params.mode) rows = rows.filter((r) => r.mode === params.mode);
   } else {
     // Asked for as many more as are pinned, so the rest still fill the limit once the pinned ones are taken out.
@@ -441,8 +442,8 @@ function realOrSelf(path: string): string {
 function memoryList(params: { kind?: string; query?: string; entity?: number; after?: string }): DataResult {
   let records = params.entity === undefined ? activeRecords() : recordsAbout(params.entity);
   if (params.kind) records = records.filter((r) => r.kind === params.kind);
-  const query = params.query?.trim().toLowerCase();
-  if (query) records = records.filter((r) => r.text.toLowerCase().includes(query));
+  const query = folded(params.query?.trim() ?? '');
+  if (query) records = records.filter((r) => folded(r.text).includes(query));
   const list = (rest: MemoryRecord[]) => {
     const memories = inOneFrame(rest);
     const more = rest.length - memories.length;
@@ -466,15 +467,22 @@ function inOneFrame(records: MemoryRecord[]): MemoryRecord[] {
 
 /**
  * Changes a fact's words. One that another device or conversation forgot or replaced since the page loaded is left as
- * it is, as `/memory edit` leaves it: the change would be saved where nothing shows or uses it.
+ * it is, as `/memory edit` leaves it: the change would be saved where nothing shows or uses it. So is one that no
+ * longer says what the edit was made from (`was`, 1.25), unless it already says the new words.
  */
-function memoryEdit(uid: string, text: string): DataResult {
+function memoryEdit({ uid, text, was }: { uid: string; text: string; was?: string }): DataResult {
   return withMemory(uid, (r) => {
-    if (r.status === 'active') return ok<'memory.edit'>({ memory: editRecord(r.uid, text) });
-    return failure(
-      'notFound',
-      'This fact was forgotten or replaced after the page loaded, so your change was not saved. To keep it, copy your text and add it as a new fact.',
-    );
+    if (r.status !== 'active')
+      return failure(
+        'notFound',
+        'This fact was forgotten or replaced after the page loaded, so your change was not saved. To keep it, copy your text and add it as a new fact.',
+      );
+    if (was !== undefined && r.text !== was && r.text !== text.trim())
+      return failure(
+        'stale',
+        'This fact changed after the page loaded, so your change was not saved. Look at what it says now, then save again to replace it.',
+      );
+    return ok<'memory.edit'>({ memory: editRecord(r.uid, text) });
   });
 }
 

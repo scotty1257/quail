@@ -64,6 +64,28 @@ function saveSession(id: string, title: string, text = 'hello') {
 }
 
 describe('sessions', () => {
+  it('lets a running turn stream on while it searches', async () => {
+    for (let i = 0; i < 40; i++) saveSession(`s-${i}`, 'Trip', 'two nights in Lisbon');
+    // The test's clock: every query takes a second, so the search has to make way after each.
+    let clock = 0;
+    const timed = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 1000;
+      return clock;
+    });
+    let words = 0;
+    let searching = true;
+    const stream = () => {
+      words++;
+      if (searching) setImmediate(stream);
+    };
+    setImmediate(stream);
+    const found = (await result('sessions.list', { query: 'lisbon' })).sessions as unknown[];
+    searching = false;
+    timed.mockRestore();
+    expect(found).toHaveLength(40);
+    expect(words).toBeGreaterThanOrEqual(4);
+  });
+
   it('lists, searches, renames and deletes saved conversations', async () => {
     saveSession('s-one', 'First', 'about porto');
     saveSession('s-two', 'Second', 'about lisbon');
@@ -533,6 +555,34 @@ describe('memory', () => {
         'This fact was forgotten or replaced after the page loaded, so your change was not saved. To keep it, copy your text and add it as a new fact.',
     });
     expect(recordByUid(porto.uid)).toMatchObject({ text: 'Lives in Porto.', status: 'deleted' });
+  });
+
+  it('saves an edit only over the text it was made from, and leaves a fact that changed since as it is', async () => {
+    const porto = addRecord({ text: 'Lives in Porto.', kind: 'fact', source: 'user' });
+    const edit = (text: string, was?: string) =>
+      call('memory.edit', { uid: porto.uid, text, ...(was === undefined ? {} : { was }) });
+    expect(await edit('Lives in Faro.', 'Lives in Porto.')).toMatchObject({ ok: true });
+    const refused = await edit('Lives in Braga.', 'Lives in Porto.');
+    expect(refused.ok === false && refused.error).toEqual({
+      code: 'stale',
+      message:
+        'This fact changed after the page loaded, so your change was not saved. Look at what it says now, then save again to replace it.',
+    });
+    expect(recordByUid(porto.uid)).toMatchObject({ text: 'Lives in Faro.', status: 'active' });
+    // The same change made on both sides loses nothing, and neither does asking twice when the first answer was lost.
+    expect(await edit('Lives in Faro.', 'Lives in Porto.')).toMatchObject({ ok: true });
+    // A page from before 1.25 does not say what it edited: it saves as it always did.
+    expect(await edit('Lives in Evora.')).toMatchObject({ ok: true });
+    expect(recordByUid(porto.uid)).toMatchObject({ text: 'Lives in Evora.' });
+  });
+
+  it('finds a fact whichever way an accented letter was stored, and leaves the fact as it was written', async () => {
+    const written = ['Drinks café com leite.', 'Drinks café solo.'].map((t, i) => t.normalize(i ? 'NFD' : 'NFC'));
+    for (const text of written) addRecord({ text, source: 'user' });
+    for (const query of ['CAFÉ'.normalize('NFC'), 'café'.normalize('NFD')]) {
+      const { memories } = (await result('memory.list', { query })) as { memories: { text: string }[] };
+      expect(memories.map((m) => m.text).sort()).toEqual([...written].sort());
+    }
   });
 
   it('refuses an unknown memory', async () => {

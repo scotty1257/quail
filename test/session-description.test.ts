@@ -451,11 +451,11 @@ describe('describeSessions', () => {
       save('dddd4444', 'Porto', ['trains to porto']);
     });
 
-    it('quail sessions search prints the conversations that match', () => {
+    it('quail sessions search prints the conversations that match', async () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line = '') => void lines.push(String(line)));
-      sessionsCommand({} as never, { rest: ['search', 'flights'] } as never);
-      sessionsCommand({} as never, { rest: ['search', 'lost', 'notes'] } as never);
+      await sessionsCommand({} as never, { rest: ['search', 'flights'] } as never);
+      await sessionsCommand({} as never, { rest: ['search', 'lost', 'notes'] } as never);
       const rows = lines.map(stripVTControlCharacters).filter((l) => /^ {2}[a-d]{4}\d{4} /.test(l));
       expect(rows.map((l) => l.trim().slice(0, 8))).toEqual(['aaaa1111', 'bbbb2222']);
     });
@@ -515,11 +515,11 @@ describe('describeSessions', () => {
       episode('aaaa1111', 'The user planned four days away. Flights were booked.');
     });
 
-    it('quail sessions search shows them under the title, within the width of the terminal', () => {
+    it('quail sessions search shows them under the title, within the width of the terminal', async () => {
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((line = '') => void lines.push(String(line)));
       Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true });
-      sessionsCommand({} as never, { rest: ['search', 'tram'] } as never);
+      await sessionsCommand({} as never, { rest: ['search', 'tram'] } as never);
       delete (process.stdout as { columns?: number }).columns;
       const under = stripVTControlCharacters(lines[lines.findIndex((l) => l.includes('aaaa1111')) + 1]);
       expect(under).toContain('Then the tram to');

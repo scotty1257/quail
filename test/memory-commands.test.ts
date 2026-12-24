@@ -79,6 +79,15 @@ describe('/memory', () => {
     expect(cut).toContain('These are the 12 closest. Add a word to narrow it down.');
   });
 
+  it.each(['café', 'Škoda', 'йога', '서울'])('search finds %s whichever way its letters were stored', async (word) => {
+    const forms = ['NFC', 'NFD'].map((form) => word.normalize(form));
+    for (const form of forms) journal.addRecord({ text: `Likes ${form}.`, source: 'user' });
+    for (const form of forms) {
+      const found = (await run(`search ${form}`)).markdown ?? '';
+      for (const stored of forms) expect(found).toContain(`Likes ${stored}.`);
+    }
+  });
+
   it('search finds facts and past conversations', async () => {
     journal.addRecord({ text: 'Has been to Kyoto.', source: 'user' });
     storeEpisode({

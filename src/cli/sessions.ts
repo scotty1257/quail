@@ -26,7 +26,7 @@ export function sessionsCommand(_config: Config, { rest }: CliArgs) {
   return sessions(rest);
 }
 
-function sessions(args: string[]) {
+async function sessions(args: string[]) {
   const [action = 'list', ...rest] = args;
   const dim = chalk.hex(theme.faint);
   const ago = (ms: number) => {
@@ -43,7 +43,7 @@ function sessions(args: string[]) {
     const n = wholeNumber(asked, 1);
     if (n === undefined) fail(`quail sessions list takes a whole number from 1 up (got "${asked}").`);
     const rows = store.describeSessions(
-      words.length ? store.searchSessions(words.join(' '), n) : store.listSessions(undefined, n),
+      words.length ? await store.searchSessions(words.join(' '), n) : store.listSessions(undefined, n),
     );
     const { count } = store.sessionStats();
     if (!rows.length)

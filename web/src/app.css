@@ -1731,6 +1731,13 @@ button.context-meter[aria-expanded="true"] {
   padding-inline: var(--spacing-2);
 }
 
+/* A fact's form: its text, what became of the fact meanwhile, and the buttons, kept apart. */
+.fact-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
 .inline-form {
   display: flex;
   flex-wrap: wrap;

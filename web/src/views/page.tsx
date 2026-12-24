@@ -7,6 +7,7 @@ import {
   type ComponentProps,
   Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -289,6 +290,19 @@ export async function saveAndClose(run: RunPending, save: () => Promise<unknown>
   });
   if (saved) close();
 }
+
+/**
+ * For a button whose second press does more than its first: the rest of a double click, or of a key held down, is no
+ * press of its own, and so can't confirm what the owner has not read yet.
+ */
+export const ownPress = {
+  onClick: (e: ReactMouseEvent) => {
+    if (e.detail > 1) e.preventDefault();
+  },
+  onKeyDown: (e: ReactKeyboardEvent) => {
+    if (e.repeat) e.preventDefault();
+  },
+};
 
 /**
  * A key handler for a form or question that Escape closes. The key goes no further, so nothing behind the form takes

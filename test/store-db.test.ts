@@ -95,12 +95,12 @@ describe('session id prefixes are matched literally', () => {
     expect(store.deleteSessions(['bbbb']).deleted).toBe(1);
   });
 
-  it('searches for a backslash literally', () => {
+  it('searches for a backslash literally', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'cccc3333', mode: 'chat', model: 'm', title: 'open C:\\Users\\me', cwd: '/x' }, []);
     save('dddd4444');
-    expect(store.searchSessions('C:\\Users').map((s) => s.id)).toEqual(['cccc3333']);
-    expect(store.searchSessions('\\%')).toEqual([]);
+    expect((await store.searchSessions('C:\\Users')).map((s) => s.id)).toEqual(['cccc3333']);
+    expect(await store.searchSessions('\\%')).toEqual([]);
   });
 });
 
@@ -260,7 +260,7 @@ describe('a session id written in full means that session', () => {
 });
 
 describe('searching sessions matches the text of messages, not their JSON', () => {
-  it('finds quoted text as the user typed it, and ignores JSON keys', () => {
+  it('finds quoted text as the user typed it, and ignores JSON keys', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'ssss7777', mode: 'chat', model: 'm', title: 'quoted', cwd: '/x' }, [
       { role: 'user', content: 'read "config" file' },
@@ -268,31 +268,27 @@ describe('searching sessions matches the text of messages, not their JSON', () =
     store.saveSession({ id: 'tttt8888', mode: 'chat', model: 'm', title: 'greeting', cwd: '/x' }, [
       { role: 'user', content: 'hello world' },
     ]);
-    const ids = (q: string) => store.searchSessions(q).map((s) => s.id);
-    expect(ids('"config"')).toEqual(['ssss7777']);
-    expect(ids('read "config"')).toEqual(['ssss7777']);
-    expect(ids('role')).toEqual([]);
-    expect(ids('content')).toEqual([]);
-    expect(ids('hello')).toEqual(['tttt8888']);
+    const ids = async (q: string) => (await store.searchSessions(q)).map((s) => s.id);
+    expect(await ids('"config"')).toEqual(['ssss7777']);
+    expect(await ids('read "config"')).toEqual(['ssss7777']);
+    expect(await ids('role')).toEqual([]);
+    expect(await ids('content')).toEqual([]);
+    expect(await ids('hello')).toEqual(['tttt8888']);
   });
 
-  it('still finds a session by its title', () => {
+  it('still finds a session by its title', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'uuuu9999', mode: 'code', model: 'm', title: 'Fix parser', cwd: '/x' }, [
       { role: 'user', content: 'look at the lexer' },
     ]);
-    expect(store.searchSessions('parser').map((s) => s.id)).toEqual(['uuuu9999']);
+    expect((await store.searchSessions('parser')).map((s) => s.id)).toEqual(['uuuu9999']);
   });
 });
 
 describe('searching sessions finds the words in any case, in any alphabet', () => {
   const save = (id: string, title: string, content: string) =>
     store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: '/x' }, [{ role: 'user', content }]);
-  const ids = (q: string) =>
-    store
-      .searchSessions(q)
-      .map((s) => s.id)
-      .sort();
+  const ids = async (q: string) => (await store.searchSessions(q)).map((s) => s.id).sort();
 
   it.each([
     ['Cyrillic', 'Привет, Мир', 'привет, мир', ['привет, мир', 'ПРИВЕТ, МИР', 'Привет, Мир', 'пРиВеТ', 'мир']],
@@ -300,50 +296,71 @@ describe('searching sessions finds the words in any case, in any alphabet', () =
     ['an accent inside a word', 'Une Idée Géniale', 'UNE IDÉE GÉNIALE', ['idée', 'IDÉE', 'une idée g', 'géniale']],
     // A sigma that ends a word has a small letter of its own, and one capital with the other.
     ['Greek', 'Ο ΛΌΓΟΣ ΑΥΤΌΣ', 'ο λόγος αυτός', ['λόγος', 'ΛΌΓΟΣ', 'λόγοσ', 'αυτός']],
-  ])('%s: in a title and in a message', (_name, one, other, searches) => {
+  ])('%s: in a title and in a message', async (_name, one, other, searches) => {
     store.getDb(tempDb());
     save('title-1', one, 'hello');
     save('title-2', other, 'hello');
     save('words-1', 'Chat', `we said ${one} twice`);
     save('words-2', 'Chat', `we said ${other} twice`);
     save('neither', 'Chat', 'something else');
-    for (const q of searches) expect(ids(q), q).toEqual(['title-1', 'title-2', 'words-1', 'words-2']);
+    for (const q of searches) expect(await ids(q), q).toEqual(['title-1', 'title-2', 'words-1', 'words-2']);
   });
 
-  it('shows the words found, as they were written', () => {
+  it.each([
+    ['é, in a word with a capital', 'Une Idée géniale', 'idée'],
+    ['й', 'Йога по утрам', 'йога'],
+    ['Hangul', '서울 여행', '서울'],
+  ])('finds %s, stored as one character or as a letter with its mark after it', async (_name, text, word) => {
+    store.getDb(tempDb());
+    const forms = ['NFC', 'NFD'].map((form) => text.normalize(form));
+    for (const [i, form] of forms.entries()) {
+      save(`title-${i}`, form, 'hello');
+      save(`words-${i}`, 'Chat', `we said ${form} twice`);
+    }
+    save('neither', 'Chat', 'something else');
+    for (const form of ['NFC', 'NFD']) {
+      const hits = await store.searchSessions(word.normalize(form));
+      expect(hits.map((r) => r.id).sort(), form).toEqual(['title-0', 'title-1', 'words-0', 'words-1']);
+      // The line under a hit shows the words as they were written.
+      const lines = Object.fromEntries(hits.map((r) => [r.id, r.snippet]));
+      expect([lines['words-0'], lines['words-1']]).toEqual(forms.map((form) => `we said ${form} twice`));
+    }
+  });
+
+  it('shows the words found, as they were written', async () => {
     store.getDb(tempDb());
     save('far', 'Chat', `${'раз два три '.repeat(80)}Большой ПРИВЕТ всем ${'раз два три '.repeat(80)}`);
-    expect(store.searchSessions('привет')[0]?.snippet).toMatch(/^….* Большой ПРИВЕТ всем .*…$/);
+    expect((await store.searchSessions('привет'))[0]?.snippet).toMatch(/^….* Большой ПРИВЕТ всем .*…$/);
   });
 
-  it('takes % _ * ? and [ literally beside such letters', () => {
+  it('takes % _ * ? and [ literally beside such letters', async () => {
     store.getDb(tempDb());
     save('percent', 'Chat', 'Рост 50% за год');
     save('under', 'Chat', 'Рост 50_ за год');
     save('star', 'Chat', 'Рост 50* за [год]?');
-    expect(ids('рост 50%')).toEqual(['percent']);
-    expect(ids('рост 50_')).toEqual(['under']);
-    expect(ids('рост 50*')).toEqual(['star']);
-    expect(ids('ЗА [ГОД]?')).toEqual(['star']);
-    expect(ids('за [а-я]')).toEqual([]);
-    expect(ids('рост 5?')).toEqual([]);
+    expect(await ids('рост 50%')).toEqual(['percent']);
+    expect(await ids('рост 50_')).toEqual(['under']);
+    expect(await ids('рост 50*')).toEqual(['star']);
+    expect(await ids('ЗА [ГОД]?')).toEqual(['star']);
+    expect(await ids('за [а-я]')).toEqual([]);
+    expect(await ids('рост 5?')).toEqual([]);
   });
 
-  it('still leaves out what quail put in front of a message', () => {
+  it('still leaves out what quail put in front of a message', async () => {
     store.getDb(tempDb());
     const context = '<context>\n- живёт в Москве (#3)\n</context>\n\n';
     save('added', 'Chat', `${context}what should I do?`);
     save('typed', 'Chat', `${context}стол в москве`);
-    expect(store.searchSessions('МОСКВЕ')).toMatchObject([{ id: 'typed', snippet: 'стол в москве' }]);
+    expect(await store.searchSessions('МОСКВЕ')).toMatchObject([{ id: 'typed', snippet: 'стол в москве' }]);
   });
 
-  it('takes a very long pasted search, where SQLite refuses a long pattern', () => {
+  it('takes a very long pasted search, where SQLite refuses a long pattern', async () => {
     store.getDb(tempDb());
     const pasted = 'Привет, мир. '.repeat(10_000);
     save('short', 'Chat', 'Привет, мир.');
     save('pasted', 'Chat', pasted);
-    expect(ids(pasted.toLowerCase())).toEqual(['pasted']);
-    expect(ids('hello '.repeat(20_000))).toEqual([]);
+    expect(await ids(pasted.toLowerCase())).toEqual(['pasted']);
+    expect(await ids('hello '.repeat(20_000))).toEqual([]);
   });
 });
 
@@ -364,9 +381,9 @@ describe('searching sessions skips what quail added to a message', () => {
     store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: '/x' }, messages);
     store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(updated, id);
   };
-  const ids = (q: string, limit?: number) => store.searchSessions(q, limit).map((r) => r.id);
+  const ids = async (q: string, limit?: number) => (await store.searchSessions(q, limit)).map((r) => r.id);
 
-  it('does not match a remembered fact in a message’s <context>, and matches the words typed or answered', () => {
+  it('does not match a remembered fact in a message’s <context>, and matches the words typed or answered', async () => {
     store.getDb(tempDb());
     const fact = remembered('lives in Lisbon');
     save('ctx-only', 1, [
@@ -378,10 +395,10 @@ describe('searching sessions skips what quail added to a message', () => {
       { role: 'user', content: `${fact}where should we eat?` },
       { role: 'assistant', content: 'Try the tascas of Lisbon’s Alfama.' },
     ]);
-    expect(ids('lisbon')).toEqual(['answered', 'typed']);
+    expect(await ids('lisbon')).toEqual(['answered', 'typed']);
   });
 
-  it('finds words typed in a later message when an earlier one has them only in its context, with that line', () => {
+  it('finds words typed in a later message when an earlier one has them only in its context, with that line', async () => {
     store.getDb(tempDb());
     const fact = remembered('lives in Lisbon');
     save('later', 1, [
@@ -389,12 +406,12 @@ describe('searching sessions skips what quail added to a message', () => {
       { role: 'assistant', content: 'A walk by the river.' },
       { role: 'user', content: `${fact}and is the tram to Lisbon airport quick?` },
     ]);
-    const [hit, ...rest] = store.searchSessions('lisbon');
+    const [hit, ...rest] = await store.searchSessions('lisbon');
     expect(rest).toEqual([]);
     expect(hit).toMatchObject({ id: 'later', snippet: 'and is the tram to Lisbon airport quick?' });
   });
 
-  it('does not match words only in git status, web results, an attached file or a reminder', () => {
+  it('does not match words only in git status, web results, an attached file or a reminder', async () => {
     store.getDb(tempDb());
     save('git', 1, [
       { role: 'user', content: '<git_status>\nbranch lisbon-trip, clean\n</git_status>\n\nfix the build' },
@@ -414,28 +431,28 @@ describe('searching sessions skips what quail added to a message', () => {
     ]);
     save('reminder', 4, [{ role: 'user', content: 'go on\n\n<reminder>\nThe trip is to Lisbon.\n</reminder>' }]);
     save('typed', 5, [{ role: 'user', content: '<git_status>\nclean\n</git_status>\n\nrename lisbon.ts' }]);
-    expect(ids('lisbon')).toEqual(['typed']);
+    expect(await ids('lisbon')).toEqual(['typed']);
   });
 
-  it('still finds a conversation by its title when its messages hold the words only in their context', () => {
+  it('still finds a conversation by its title when its messages hold the words only in their context', async () => {
     store.getDb(tempDb());
     save('titled', 1, [{ role: 'user', content: `${remembered('lives in Lisbon')}hello` }], 'Moving to Lisbon');
-    const [hit, ...rest] = store.searchSessions('lisbon');
+    const [hit, ...rest] = await store.searchSessions('lisbon');
     expect(rest).toEqual([]);
     expect(hit.id).toBe('titled');
     expect(hit).not.toHaveProperty('snippet');
   });
 
-  it('returns as many real hits as the limit asks, however many newer conversations hold the words in context', () => {
+  it('returns as many real hits as the limit asks, however many newer conversations hold the words in context', async () => {
     store.getDb(tempDb());
     const fact = remembered('lives in Lisbon');
     for (let n = 1; n <= 3; n++) save(`real${n}`, n, [{ role: 'user', content: `${fact}flights to Lisbon ${n}` }]);
     for (let n = 1; n <= 25; n++) save(`ctx${n}`, 100 + n, [{ role: 'user', content: `${fact}something else` }]);
-    expect(ids('lisbon', 2)).toEqual(['real3', 'real2']);
-    expect(ids('lisbon', 20)).toEqual(['real3', 'real2', 'real1']);
+    expect(await ids('lisbon', 2)).toEqual(['real3', 'real2']);
+    expect(await ids('lisbon', 20)).toEqual(['real3', 'real2', 'real1']);
   });
 
-  it('finds words only in a compaction summary, the one record left of the turns it replaced', () => {
+  it('finds words only in a compaction summary, the one record left of the turns it replaced', async () => {
     store.getDb(tempDb());
     const summary =
       '<conversation_summary>\nTask: plan the Lisbon trip. Booked the flights.\n</conversation_summary>\n\n';
@@ -443,16 +460,16 @@ describe('searching sessions skips what quail added to a message', () => {
       { role: 'user', content: `${summary}${remembered('likes trams')}what next?` },
       { role: 'assistant', content: 'The hotel.' },
     ]);
-    const [hit, ...rest] = store.searchSessions('lisbon');
+    const [hit, ...rest] = await store.searchSessions('lisbon');
     expect(rest).toEqual([]);
     expect(hit.id).toBe('summed');
     expect(hit.snippet).toContain('Task: plan the Lisbon trip.');
     // The <context> after the summary is still skipped, and so are the summary's own tags.
-    expect(ids('trams')).toEqual([]);
-    expect(ids('conversation_summary')).toEqual([]);
+    expect(await ids('trams')).toEqual([]);
+    expect(await ids('conversation_summary')).toEqual([]);
   });
 
-  it('finds words in a ! command the owner ran and in its output, but not in the tags around them', () => {
+  it('finds words in a ! command the owner ran and in its output, but not in the tags around them', async () => {
     store.getDb(tempDb());
     save('ran', 1, [
       {
@@ -461,15 +478,15 @@ describe('searching sessions skips what quail added to a message', () => {
       },
       { role: 'assistant', content: 'Noted.' },
     ]);
-    expect(store.searchSessions('cat trip')).toMatchObject([
+    expect(await store.searchSessions('cat trip')).toMatchObject([
       { id: 'ran', snippet: '! cat trip.txt Flights to Lisbon on Friday' },
     ]);
-    expect(ids('lisbon')).toEqual(['ran']);
-    expect(ids('exit')).toEqual([]);
-    expect(ids('user_shell')).toEqual([]);
+    expect(await ids('lisbon')).toEqual(['ran']);
+    expect(await ids('exit')).toEqual([]);
+    expect(await ids('user_shell')).toEqual([]);
   });
 
-  it('does not match the reminder quail appended to a tool’s result, and matches the result itself', () => {
+  it('does not match the reminder quail appended to a tool’s result, and matches the result itself', async () => {
     store.getDb(tempDb());
     const reminder = '\n\n<reminder>\nPLAN MODE (read-only): investigate with the plan tool\n</reminder>';
     save('listed', 1, [
@@ -477,12 +494,12 @@ describe('searching sessions skips what quail added to a message', () => {
       { role: 'assistant', content: '' },
       { role: 'tool', content: `notes.md\ntrip.txt${reminder}` },
     ]);
-    expect(ids('read-only')).toEqual([]);
-    expect(ids('plan tool')).toEqual([]);
-    expect(store.searchSessions('trip.txt')).toMatchObject([{ id: 'listed', snippet: 'notes.md trip.txt' }]);
+    expect(await ids('read-only')).toEqual([]);
+    expect(await ids('plan tool')).toEqual([]);
+    expect(await store.searchSessions('trip.txt')).toMatchObject([{ id: 'listed', snippet: 'notes.md trip.txt' }]);
   });
 
-  it('does not match the <api_reference> quail appended to an automatic check or a tool’s result', () => {
+  it('does not match the <api_reference> quail appended to an automatic check or a tool’s result', async () => {
     store.getDb(tempDb());
     const hints = '\n\n<api_reference>\nuseState, useEffect\n</api_reference>';
     save('checked', 1, [
@@ -493,16 +510,16 @@ describe('searching sessions skips what quail added to a message', () => {
         content: `[automatic check] \`tsc\` failed: no member useStat${hints}\n\n<reminder>\nr\n</reminder>`,
       },
     ]);
-    expect(ids('useEffect')).toEqual([]);
-    expect(ids('useStat')).toEqual(['checked']);
+    expect(await ids('useEffect')).toEqual([]);
+    expect(await ids('useStat')).toEqual(['checked']);
   });
 
-  it('searches a crafted 1 MB message, many openings of a reminder and no closing tag, in well under a second', () => {
+  it('searches a crafted 1 MB message, many openings of a reminder and no closing tag, in well under a second', async () => {
     store.getDb(tempDb());
     const open = '\n\n<reminder>';
     save('crafted', 1, [{ role: 'user', content: `Lisbon${open.repeat(1_000_000 / open.length)}` }]);
     const start = performance.now();
-    expect(ids('lisbon')).toEqual(['crafted']);
+    expect(await ids('lisbon')).toEqual(['crafted']);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });
@@ -513,14 +530,14 @@ const SHOWN_WITHIN = 25;
 describe('a search hit in the messages carries the text around the words', () => {
   const words = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `w${from + i}`).join(' ');
 
-  it('sends the start of the first message that holds them, with the words in it, about 120 characters long', () => {
+  it('sends the start of the first message that holds them, with the words in it, about 120 characters long', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'snip0001', mode: 'chat', model: 'm', title: 'Trip', cwd: '/x' }, [
       { role: 'user', content: 'plan the trip' },
       { role: 'assistant', content: `${words(60)} the Passkey\n\nenrolment   link ${words(60, 100)}` },
       { role: 'user', content: 'a later passkey that is not the first' },
     ]);
-    const [hit] = store.searchSessions('passkey');
+    const [hit] = await store.searchSessions('passkey');
     expect(hit.snippet).toBeDefined();
     const snippet = hit.snippet ?? '';
     // Cut at both ends, between words, with the whitespace of the message run together.
@@ -531,7 +548,7 @@ describe('a search hit in the messages carries the text around the words', () =>
     expect(snippet.indexOf('Passkey')).toBeLessThanOrEqual(SHOWN_WITHIN);
   });
 
-  it('cuts nothing from a short message, and gives more after the words when they open it', () => {
+  it('cuts nothing from a short message, and gives more after the words when they open it', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'snip0002', mode: 'chat', model: 'm', title: 'Short', cwd: '/x' }, [
       { role: 'user', content: 'the lexer drops a token' },
@@ -539,14 +556,14 @@ describe('a search hit in the messages carries the text around the words', () =>
     store.saveSession({ id: 'snip0003', mode: 'chat', model: 'm', title: 'Long', cwd: '/x' }, [
       { role: 'user', content: `zebrafish ${words(80)}` },
     ]);
-    const byId = Object.fromEntries(store.searchSessions('lexer').map((r) => [r.id, r.snippet]));
+    const byId = Object.fromEntries((await store.searchSessions('lexer')).map((r) => [r.id, r.snippet]));
     expect(byId).toEqual({ snip0002: 'the lexer drops a token' });
-    const [long] = store.searchSessions('zebrafish');
+    const [long] = await store.searchSessions('zebrafish');
     expect(long.snippet).toMatch(/^zebrafish w0 w1 .*…$/);
     expect((long.snippet ?? '').length).toBeGreaterThan(100);
   });
 
-  it('sends none for a conversation found by its title, and none for a damaged one', () => {
+  it('sends none for a conversation found by its title, and none for a damaged one', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'snip0004', mode: 'chat', model: 'm', title: 'Passkey notes', cwd: '/x' }, [
       { role: 'user', content: 'the passkey again' },
@@ -556,12 +573,12 @@ describe('a search hit in the messages carries the text around the words', () =>
       .getDb()
       .prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"passkey' WHERE id = ?`)
       .run('snip0005');
-    const hits = store.searchSessions('passkey');
+    const hits = await store.searchSessions('passkey');
     expect(hits.map((r) => r.id).sort()).toEqual(['snip0004', 'snip0005']);
     expect(hits.every((r) => !('snippet' in r))).toBe(true);
   });
 
-  it('shows a message as quail shows it: words only in what quail put in front or after it are no hit', () => {
+  it('shows a message as quail shows it: words only in what quail put in front or after it are no hit', async () => {
     store.getDb(tempDb());
     const remembered = [
       '<context>',
@@ -581,20 +598,20 @@ describe('a search hit in the messages carries the text around the words', () =>
     store.saveSession({ id: 'snip0009', mode: 'code', model: 'm', title: 'Branch', cwd: '/x' }, [
       { role: 'user', content: '<git_status>\nbranch lisbon-trip, clean\n</git_status>\n\nfix the build' },
     ]);
-    const hits = store.searchSessions('lisbon');
+    const hits = await store.searchSessions('lisbon');
     // The other two hold the words only in what quail added, which the owner never typed.
     expect(hits.map((r) => r.id)).toEqual(['snip0008']);
     // The line is the message as typed, without the remembered fact in front of it or the file after it.
     expect(hits[0].snippet).toBe('book a table in Lisbon for Friday');
   });
 
-  it('finds the words as typed: % and _ are not wildcards there either', () => {
+  it('finds the words as typed: % and _ are not wildcards there either', async () => {
     store.getDb(tempDb());
     store.saveSession({ id: 'snip0006', mode: 'chat', model: 'm', title: 'Odds', cwd: '/x' }, [
       { role: 'user', content: 'growth was 50% over plan' },
       { role: 'user', content: 'a 50_ or 50x reading' },
     ]);
-    expect(store.searchSessions('50%').map((r) => r.snippet)).toEqual(['growth was 50% over plan']);
+    expect((await store.searchSessions('50%')).map((r) => r.snippet)).toEqual(['growth was 50% over plan']);
   });
 });
 
@@ -673,22 +690,18 @@ describe('searching sessions when one has damaged saved messages', () => {
       { role: 'assistant', content: 'hello again' },
     ]);
   };
-  const ids = (q: string) =>
-    store
-      .searchSessions(q, 50)
-      .map((s) => s.id)
-      .sort();
+  const ids = async (q: string) => (await store.searchSessions(q, 50)).map((s) => s.id).sort();
 
-  it('finds the healthy sessions that match, whatever the damaged ones hold', () => {
+  it('finds the healthy sessions that match, whatever the damaged ones hold', async () => {
     seed();
-    expect(ids('hello')).toEqual(['good1111', 'good2222']);
-    expect(ids('nobody wrote this')).toEqual([]);
+    expect(await ids('hello')).toEqual(['good1111', 'good2222']);
+    expect(await ids('nobody wrote this')).toEqual([]);
   });
 
-  it('finds a damaged session by its title', () => {
+  it('finds a damaged session by its title', async () => {
     seed();
-    expect(ids('lost notes')).toEqual(DAMAGED.map((_, n) => `bad${n}-0000`));
-    expect(ids('notes 3')).toEqual(['bad3-0000']);
+    expect(await ids('lost notes')).toEqual(DAMAGED.map((_, n) => `bad${n}-0000`));
+    expect(await ids('notes 3')).toEqual(['bad3-0000']);
   });
 });
 

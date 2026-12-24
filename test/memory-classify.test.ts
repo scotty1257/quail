@@ -107,6 +107,14 @@ describe('people and things a memory mentions', () => {
     expect(named(...names)).toEqual([[names[0], 3]]);
   });
 
+  it('is one person whichever way an accented letter was stored, under the name first written', () => {
+    const [one, two] = ['NFD', 'NFC'].map((form) => 'Zoë'.normalize(form));
+    expect(one).not.toBe(two);
+    expect(named(one, two, two.toUpperCase())).toEqual([[one, 3]]);
+    expect(named('Йонас'.normalize('NFC'), 'йонас'.normalize('NFD'))).toContainEqual(['Йонас'.normalize('NFC'), 2]);
+    expect(named('Zoe')).toContainEqual(['Zoe', 1]);
+  });
+
   it('is someone else when the name is only part of another, or holds a pattern’s sign', () => {
     expect(named('Ольга', 'Ольга Петрова', 'Оль', 'Ол*', 'ольг?')).toHaveLength(5);
   });

@@ -460,3 +460,8 @@ it is for: once the request is answered, a client need not keep showing it.
 1.25 makes one field of 1.18 optional: a day of a `tool_end` result's `weather` has no `rain` when the forecast gives no
 chance of rain or snow for it. A client leaves the chance out then, and doesn't show 0%. An app from before 1.25 refuses
 a frame with such a day.
+
+`memory.edit` takes an optional `was`, the fact's text as the client's form was opened with. When the fact says something
+else by now, because another device or a conversation changed it, the edit is refused as `stale` and nothing is saved; the
+client shows what the fact says now (`memory.history` gives the `memory` as it is, with its `status`, forgotten ones too)
+and sends the edit again with that text to replace it. Without `was` an edit replaces whatever the fact says.

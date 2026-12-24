@@ -1,5 +1,6 @@
 import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
@@ -9,7 +10,7 @@ import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { displayText, splitsPair } from '../util/text';
-import { matchedPart, patternsFor, searchedWords } from './match';
+import { literally, matchedPart, patternsFor, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -225,10 +226,20 @@ export function closeDb() {
   open?.close();
 }
 
-/** Turn free text into a forgiving FTS5 OR-query: '' when it has no word of two or more letters or digits. */
+/**
+ * Turn free text into a forgiving FTS5 OR-query: '' when it has no word of two or more letters or digits. A word is
+ * asked for in each form it may be stored in: SQLite's own words tell й from и with its mark after it.
+ */
 export function ftsQuery(q: string): string {
-  const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
-  return words.map((w) => `"${w}"*`).join(' OR ');
+  const words =
+    q
+      .normalize('NFC')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  return words
+    .flatMap(writtenForms)
+    .map((w) => `"${w}"*`)
+    .join(' OR ');
 }
 
 // ── sessions ────────────────────────────────────────────────────────────────
@@ -755,17 +766,63 @@ function textAroundWords(said: unknown, words: unknown): string | null {
 }
 
 /**
+ * How long a search works before it lets the rest of the process run: a word streaming in, a key, another client's
+ * request. Short enough that none of them is seen to wait.
+ */
+const SEARCH_SLICE_MS = 10;
+
+/**
+ * How many sessions one query searches. Measured with 5,000 sessions of 31,000 characters, none holding the words: ten
+ * at a time cost a tenth more CPU than all of them in one query (485 ms against 440), and one at a time half as much
+ * again (650 ms).
+ */
+const SEARCHED_AT_ONCE = 10;
+
+/**
  * The saved sessions whose title or messages hold `q`, in any case (src/store/match.ts), newest first. A message holds
  * it when what was said or run does: a user's message or a tool's result without what quail added to it
  * (searchableMessageText), or any other message's text. A session found in its messages carries `snippet`: about
  * SNIPPET_CHARS of the first message that holds the words, round them (searchSnippet).
+ *
+ * A few sessions are searched at a time, from the newest, until `limit` are found, and the process does its other work
+ * in between: SQLite runs on the thread that streams a turn, and one query over 5,000 long conversations held it for up
+ * to a second.
  */
-export function searchSessions(q: string, limit = 20): SearchHit[] {
+export async function searchSessions(q: string, limit = 20): Promise<SearchHit[]> {
   const words = matchedPart(q);
   const { operator, patterns } = patternsFor(words);
-  // ?1 is the words and ?2 the limit, so the patterns are ?3 and on.
+  // The handle this search began with: should the database be closed meanwhile, it fails, and does not open another.
+  const handle = getDb();
+  const search = handle.prepare(sessionSearch(operator, patterns.length));
+  const newest = handle.prepare('SELECT id FROM sessions ORDER BY updated DESC').all() as { id: string }[];
+  const hits: SearchHit[] = [];
+  let since = performance.now();
+  for (let next = 0; next < newest.length && hits.length < limit; next += SEARCHED_AT_ONCE) {
+    const ids = JSON.stringify(newest.slice(next, next + SEARCHED_AT_ONCE).map(({ id }) => id));
+    const searched = search.all(words, ids, ...patterns) as unknown as Searched[];
+    hits.push(...searched.flatMap((s) => searchHit(s, words) ?? []));
+    if (performance.now() - since < SEARCH_SLICE_MS) continue;
+    await nextTurn();
+    since = performance.now();
+  }
+  lastSearched = undefined;
+  return hits.slice(0, limit);
+}
+
+/** A session as the search read it: whether its title holds the words, and the text round them in its messages. */
+type Searched = SessionRow & { byTitle: number | null; around: string | null };
+
+/** The session as the lists show a hit, or undefined for one that does not hold the words. */
+function searchHit({ byTitle, around, ...row }: Searched, words: string): SearchHit | undefined {
+  if (around === null) return byTitle ? row : undefined;
+  const snippet = searchSnippet(around, words);
+  return snippet === undefined ? row : { ...row, snippet };
+}
+
+/** The query that searches some sessions: ?1 is the words, ?2 their ids as JSON, and the patterns are ?3 and on. */
+function sessionSearch(operator: string, patterns: number): string {
   const holds = (text: string) =>
-    `(${patterns.map((_, i) => `${text} ${operator.replace('?', `?${i + 3}`)}`).join(' OR ')})`;
+    `(${Array.from({ length: patterns }, (_, i) => `${text} ${operator.replace('?', `?${i + 3}`)}`).join(' OR ')})`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
   // One session's damaged messages must not fail the search for all the others: json_each throws "malformed JSON"
@@ -773,15 +830,12 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
   // that parses is opened, and only a message whose content is text is read; such a session is still found by its
   // title. The guards are CASE expressions because SQLite promises their order of evaluation, and not AND's.
   // They cost a second parse of each row (measured with 300 saved conversations of 200 KB: 65 ms, from 42 ms).
-  // The first message that holds the words is found once and kept, both to choose the row and for its snippet: the
-  // CTE is MATERIALIZED so SQLite does not copy the subquery into the WHERE and run it twice. Measured with 300
-  // saved conversations of 180 KB, this costs what the EXISTS it replaced did (31 ms against 30 for words in every
-  // first message, 59 against 55 for words deep in each, 65 against 63 for words in none); a snippet found by a
-  // second pass over the hits took 53 and 104 ms.
+  // The first message that holds the words is found once, both to choose the session and for its snippet: measured
+  // with 300 saved conversations of 180 KB, a snippet found by a second pass over the hits took 53 and 104 ms, where
+  // the whole search takes 31 to 65.
   // A user's message or a tool's result is matched without what quail added to it inside the scan, so one that holds
-  // the words only there is passed over for the next message, and LIMIT counts only real hits; a pass in JS after
-  // the query would have to page past dropped rows. searchableMessageText runs only on such a message whose saved
-  // text holds the words at all.
+  // the words only there is passed over for the next message, and the limit counts only real hits.
+  // searchableMessageText runs only on such a message whose saved text holds the words at all.
   // Measured on the same 300 conversations, before and after: the same within noise for words that were said (29,
   // 54 and 57 ms against 28, 53 and 57; with a <context> in front of every user message, 32, 71 and 75 against 31,
   // 69 and 75). The worst case measured is words in the <context> of every user message: 109 to 114 ms, finding
@@ -790,9 +844,10 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
   // searchableText alone takes 7 ms for them. A crafted 1 MB message that holds the words and 83,000 reminder
   // openings with no closing tag is searched in 7 to 10 ms (cutTrailing in src/interaction/strip.ts), where the
   // regular expressions stripContext used before took 28 s to strip it.
-  // Words in another alphabet take up to three patterns, one for each case of the first letter (patternsFor). A
-  // LIMIT of -1 limits nothing, but keeps SQLite from merging a subquery into the query around it, where each pattern
-  // would read the message out of the JSON again.
+  // Words in another alphabet take up to three patterns, one for each case of the first letter, and accented ones
+  // twice that, one set for each form they may be written in (patternsFor). A LIMIT of -1 limits nothing, but keeps
+  // SQLite from merging a subquery into the query around it, where each pattern would read the message out of the
+  // JSON again.
   // Measured with 5,000 saved conversations of 31,000 characters, half of them in Russian, on a busy Mac, before and
   // after: 710 and 604 ms for English words deep in each, 494 and 548 ms for English words in none, 647 and 872 ms
   // for Russian words deep in each (1,646 ms with the subqueries merged), and 562 and 885 ms for ones in none.
@@ -804,30 +859,17 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
   const said = `CASE WHEN ${holds('text')} THEN
                   CASE WHEN role IN ('user', 'tool') THEN ${SEARCHABLE}(role, text) ELSE text END
                 END`;
-  const rows = getDb()
-    .prepare(
-      `WITH found AS MATERIALIZED (
-         SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
-           CASE WHEN ${holds('title')} THEN NULL WHEN json_valid(sessions.messages) THEN (
-             SELECT ${AROUND}(said, ?1)
-             FROM (
-               SELECT ${said} AS said
-               FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m ${ONCE})
-               ${ONCE}
-             )
-             WHERE ${holds('said')} LIMIT 1
-           ) END AS around
-         FROM sessions
-       )
-       SELECT id, mode, model, title, cwd, created, updated, around FROM found
-       WHERE byTitle OR around IS NOT NULL ORDER BY updated DESC LIMIT ?2`,
-    )
-    .all(words, limit, ...patterns) as unknown as (SessionRow & { around: string | null })[];
-  lastSearched = undefined;
-  return rows.map(({ around, ...row }) => {
-    const snippet = around === null ? undefined : searchSnippet(around, words);
-    return snippet === undefined ? row : { ...row, snippet };
-  });
+  return `SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
+      CASE WHEN ${holds('title')} THEN NULL WHEN json_valid(sessions.messages) THEN (
+        SELECT ${AROUND}(said, ?1)
+        FROM (
+          SELECT ${said} AS said
+          FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m ${ONCE})
+          ${ONCE}
+        )
+        WHERE ${holds('said')} LIMIT 1
+      ) END AS around
+    FROM sessions WHERE id IN (SELECT value FROM json_each(?2)) ORDER BY updated DESC`;
 }
 
 /** About how long a search hit's snippet is, ellipses aside. */
@@ -850,11 +892,8 @@ const WORD_SLACK = 16;
  */
 export function searchSnippet(text: string, words: string): string | undefined {
   const line = text.replace(/\s+/g, ' ');
-  const phrase = words
-    .trim()
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\s+/g, '\\s+');
-  const found = phrase ? new RegExp(phrase, 'iu').exec(line) : null;
+  const phrases = writtenForms(words.trim()).map((form) => literally(form).replace(/\s+/g, '\\s+'));
+  const found = phrases[0] ? new RegExp(phrases.join('|'), 'iu').exec(line) : null;
   if (!found) return undefined;
   const at = found.index;
   const length = found[0].length;

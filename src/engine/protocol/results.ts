@@ -134,6 +134,8 @@ export type MemoryRecord = {
   source: string;
   sessionId: string | null;
   sensitive: boolean;
+  /** A list holds only active ones; memory.history gives any, and so says what became of a fact. */
+  status: 'active' | 'superseded' | 'deleted';
   created: number;
 };
 

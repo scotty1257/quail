@@ -46,7 +46,7 @@ export async function cmdResume(ctx: CommandContext) {
   const notice = host.notice;
   store.repairTitles(titleFrom);
   const sessions = store.describeSessions(
-    (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
+    (cmd === '/sessions' && arg ? await store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
       (x) => x.id !== s.id,
     ),
   );

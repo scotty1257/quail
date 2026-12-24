@@ -3,6 +3,7 @@
  * the day each row sits under, which rows are selected, and deleting several in turn.
  */
 import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
+import { folded, literally, writtenForms } from '../../src/store/match';
 import type { Connection } from './connection';
 import { listed } from './listed';
 import { MODES } from './pickers';
@@ -443,7 +444,7 @@ export const NO_FILTER: SessionFilter = { modes: [], project: '' };
 /** Whether anything but the search box narrows the list. */
 export const isFiltered = (filter: SessionFilter): boolean => filter.modes.length > 0 || filter.project !== '';
 
-const wordsOf = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
+const wordsOf = (text: string) => folded(text).split(/\s+/).filter(Boolean);
 
 /** The words the search box filters on, lower-cased: what a row marks (markedParts). */
 export const searchWords = (query: string): string[] => wordsOf(query);
@@ -460,9 +461,9 @@ export interface MarkedPart {
  * unmarked, when there are no words or none is in it.
  */
 export function markedParts(text: string, words: string[]): MarkedPart[] {
-  const unique = [...new Set(words.filter(Boolean))].sort((a, b) => b.length - a.length);
+  const unique = [...new Set(words.filter(Boolean).flatMap(writtenForms))].sort((a, b) => b.length - a.length);
   if (!unique.length) return [{ text, mark: false }];
-  const pattern = new RegExp(unique.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'giu');
+  const pattern = new RegExp(unique.map(literally).join('|'), 'giu');
   const parts: MarkedPart[] = [];
   let from = 0;
   for (const match of text.matchAll(pattern)) {
@@ -475,7 +476,7 @@ export function markedParts(text: string, words: string[]): MarkedPart[] {
 }
 
 function matchesWords(session: SessionRow, words: string[]): boolean {
-  const hay = `${sessionName(session)} ${session.description ?? ''}`.toLowerCase();
+  const hay = folded(`${sessionName(session)} ${session.description ?? ''}`);
   return words.every((w) => hay.includes(w));
 }
 

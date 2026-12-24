@@ -7,28 +7,18 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
-import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
+import { folded } from '../../../src/store/match';
 import { firstField, useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { rowAction, rowSubjects } from '../rowname';
+import { FactForm, isOutdated } from './FactForm';
 import { NothingYet } from './Nest';
-import {
-  ErrorLine,
-  LoadError,
-  Loading,
-  Page,
-  type Request,
-  RowForm,
-  saveAndClose,
-  shortDate,
-  useLoad,
-  usePending,
-} from './page';
+import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 /** The kinds in the order the page shows them, with the heading each gets. */
 const KINDS: [string, string][] = [
@@ -67,9 +57,13 @@ const OP_TEXT: Record<string, string> = {
 
 /** What the memory page can do; the page wires each to a data method. */
 export interface MemoryActions {
-  edit: (uid: string, text: string) => Promise<void>;
+  add: (text: string) => Promise<void>;
+  /** Changes the fact's words only while it still says `was`: refused as outdated otherwise (isOutdated). */
+  edit: (uid: string, text: string, was: string) => Promise<void>;
   forget: (uid: string) => Promise<void>;
   history: (uid: string) => Promise<MemoryEvent[]>;
+  /** The fact as the engine has it now, whether it is still remembered or not. */
+  now: (uid: string) => Promise<MemoryRecord>;
 }
 
 /** The profile's one button: whether a rebuild is running now, and what a press does. */
@@ -150,6 +144,25 @@ export function noFactsText(o: { searching: boolean; others: number }): string {
 }
 
 /**
+ * The loaded facts with those whose form is open (`open`, as each was when it opened) where they were: one the list
+ * no longer has keeps its row, and one that is now of another kind its heading. A row that went, or was drawn anew
+ * under another heading, would take what is being typed with it.
+ */
+function withOpenForms(memories: MemoryRecord[], open: MemoryRecord[]): MemoryRecord[] {
+  const shown = memories.map((m) => {
+    const kind = open.find((o) => o.uid === m.uid)?.kind ?? m.kind;
+    return kind === m.kind ? m : { ...m, kind };
+  });
+  for (const kept of open) {
+    if (memories.some((m) => m.uid === kept.uid)) continue;
+    // The list is newest first (memoryList in src/engine/data.ts).
+    const next = shown.findIndex((m) => m.created < kept.created);
+    shown.splice(next < 0 ? shown.length : next, 0, kept);
+  }
+  return shown;
+}
+
+/**
  * What quail remembers, as the owner reads it: the profile first, then the facts grouped by kind, each with where it
  * came from, when, the conversation it came from and a badge when it is sensitive. Pure: the page passes the data in.
  */
@@ -173,21 +186,33 @@ export function MemoryView({
   /** What takes the focus when the last fact is forgotten. */
   lastFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
-  const told = rowSubjects(memories.map((m) => ({ name: m.text })));
-  const subjects = new Map(memories.map((m, i) => [m.uid, told[i]]));
+  const [open, setOpen] = useState<MemoryRecord[]>([]);
+  const shown = withOpenForms(memories, open);
+  const setForm = (memory: MemoryRecord, isOpen: boolean) =>
+    setOpen((all) => [...all.filter((o) => o.uid !== memory.uid), ...(isOpen ? [memory] : [])]);
+  const told = rowSubjects(shown.map((m) => ({ name: m.text })));
+  const subjects = new Map(shown.map((m, i) => [m.uid, told[i]]));
   return (
     <>
       <ProfileSection profile={profile} rebuild={rebuild} />
       {memories.length === 0 && <NothingYet text={noFactsText({ searching, others })} />}
       {KINDS.map(([kind, heading]) => {
-        const facts = memories.filter((m) => m.kind === kind);
+        const facts = shown.filter((m) => m.kind === kind);
         if (!facts.length) return null;
         return (
           <div key={kind} className="page-section">
             <Heading level={2}>{heading}</Heading>
             <List hasDividers>
               {facts.map((m) => (
-                <Fact key={m.uid} memory={m} subject={subjects.get(m.uid)} actions={actions} lastFocus={lastFocus} />
+                <Fact
+                  key={m.uid}
+                  memory={m}
+                  subject={subjects.get(m.uid)}
+                  unlisted={!memories.some((listed) => listed.uid === m.uid)}
+                  actions={actions}
+                  lastFocus={lastFocus}
+                  onEditing={(isOpen) => setForm(m, isOpen)}
+                />
               ))}
             </List>
           </div>
@@ -242,43 +267,40 @@ function useHistory(
 /**
  * One remembered fact as a list row. The edit form, the history and the error sit in a second list item under the
  * row, not in ListItem's label or description, which are inline or paragraph elements that cannot hold them. A fact
- * that is forgotten passes the focus to its neighbour, and the last one to `lastFocus`.
+ * that is forgotten passes the focus to its neighbour, and the last one to `lastFocus`. `onEditing` hears the form open
+ * and close; `unlisted` says that only the open form keeps the row on the page.
  */
 export function Fact({
   memory,
   subject = memory.text,
+  unlisted = false,
   actions,
   lastFocus,
+  onEditing,
   start = {},
 }: {
   memory: MemoryRecord;
   /** What its buttons say it is about, different from every other fact in the list (rowSubjects). */
   subject?: string;
+  unlisted?: boolean;
   actions: MemoryActions;
   lastFocus?: RefObject<HTMLElement | null>;
+  onEditing?: (isOpen: boolean) => void;
   start?: FactStart;
 }) {
   const [editing, setEditing] = useState(start.editing ?? false);
-  const [text, setText] = useState(memory.text);
   const [error, setError] = useState<string | undefined>(start.error);
   const history = useHistory(memory, actions, setError, start.history);
-  const [saving, runSave] = usePending();
   const [forgetting, runForget] = usePending();
   const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message));
   const hasMore = editing || !!history.events || !!error;
   const row = useRef<HTMLLIElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLLIElement>(null);
-  useFocusAfterRow(row, () => lastFocus?.current);
-  const save = () => {
-    if (!text.trim()) return;
-    void run(
-      saveAndClose(
-        runSave,
-        () => actions.edit(memory.uid, text.trim()),
-        () => setEditing(false),
-      ),
-    );
+  useFocusAfterRow(row, () => lastFocus?.current, more);
+  const setForm = (isOpen: boolean) => {
+    setEditing(isOpen);
+    onEditing?.(isOpen);
   };
   return (
     <>
@@ -313,11 +335,7 @@ export function Fact({
                 variant="ghost"
                 label="Edit"
                 aria-label={rowAction('Edit', subject)}
-                onClick={() => {
-                  // The draft is read when the form opens, so it starts from the fact as it is now.
-                  setText(memory.text);
-                  setEditing(true);
-                }}
+                onClick={() => setForm(true)}
               />
               <Button
                 variant="ghost"
@@ -340,13 +358,14 @@ export function Fact({
       {hasMore && (
         <li className="fact-more" ref={more}>
           {editing && (
-            <RowForm opener={editButton} onSave={save} onCancel={() => setEditing(false)}>
-              <TextArea label="Fact" value={text} onChange={setText} hasAutoFocus />
-              <div className="row-actions">
-                <Button variant="ghost" label="Cancel" onClick={() => setEditing(false)} />
-                <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
-              </div>
-            </RowForm>
+            <FactForm
+              memory={memory}
+              unlisted={unlisted}
+              actions={actions}
+              opener={editButton}
+              onClose={() => setForm(false)}
+              onError={setError}
+            />
           )}
           {history.events && (
             <Section variant="muted">
@@ -371,14 +390,21 @@ export function Fact({
 }
 
 /**
- * Edit, forget and history for the facts. A failure rejects, so the fact shows it on its own error line and an edit
- * form stays open with the text; a success reloads the page's data.
+ * What the facts' rows can do. A failure rejects, so the fact shows it on its own error line and an edit form stays
+ * open with the text; a success reloads the page's data, and so does an edit refused because the fact is not what the
+ * page shows.
  */
 export function memoryActions(request: Request, reload: () => void): MemoryActions {
   return {
-    edit: (uid, text) => request('memory.edit', { uid, text }).then(reload),
+    add: (text) => request('memory.add', { text }).then(reload),
+    edit: (uid, text, was) =>
+      request('memory.edit', { uid, text, was }).then(reload, (e) => {
+        if (isOutdated(e)) reload();
+        throw e;
+      }),
     forget: (uid) => request('memory.forget', { uid }).then(reload),
     history: async (uid) => (await request('memory.history', { uid })).events,
+    now: async (uid) => (await request('memory.history', { uid })).memory,
   };
 }
 
@@ -461,8 +487,8 @@ function addedHidden(added: Added | undefined, now: { query: string; data?: Memo
 
 /** The people whose name holds the search's words, in any case, as the engine matches a fact; everyone without one. */
 function peopleNamed(people: MemoryEntity[], query: string): MemoryEntity[] {
-  const words = query.trim().toLowerCase();
-  return people.filter((p) => p.name.toLowerCase().includes(words));
+  const words = folded(query.trim());
+  return people.filter((p) => folded(p.name).includes(words));
 }
 
 interface MemoryData {
@@ -616,6 +642,8 @@ export function MemoryPage({
           label="Add a fact"
           value={adding}
           onChange={setAdding}
+          // It is emptied once the fact is saved, and what was typed meanwhile would go with it.
+          isReadOnly={addPending}
           placeholder="Prefers tea in the morning"
         />
         <Button

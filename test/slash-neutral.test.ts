@@ -8,6 +8,7 @@ import { DEFAULTS } from '../src/config';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
 import { INTERRUPTED_NOTE } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import * as store from '../src/store/db';
 import { FakeOpenAI } from './fake-openai';
 
 /** A CommandHost that records what each command asks of the front end. */
@@ -271,6 +272,36 @@ describe('commands without the terminal UI', () => {
     } finally {
       f.close();
       setProviders(DEFAULT_PROVIDERS);
+    }
+  });
+
+  it('/sessions <words> finds a conversation whichever way its letters were stored, and lets a turn stream on', async () => {
+    const [stored, typed] = ['NFD', 'NFC'].map((form) => 'café'.normalize(form));
+    store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-slash-db-')), 'quail.db'));
+    for (const id of ['one', 'two', 'three'])
+      store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/x' }, [
+        { role: 'user', content: id === 'three' ? 'hello' : `a table at the ${stored}` },
+      ]);
+    // The test's clock: every query takes a second, so the search has to make way after it.
+    let clock = 0;
+    const timed = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 1000;
+      return clock;
+    });
+    let words = 0;
+    setImmediate(() => words++);
+    const { host } = recordingHost();
+    try {
+      await runCommand(host, `/sessions ${typed}`);
+      const asked = vi.mocked(host.pick).mock.calls[0][0];
+      expect(asked.items.map((i) => [i.value, i.detail]).sort()).toEqual([
+        ['one', `a table at the ${stored}`],
+        ['two', `a table at the ${stored}`],
+      ]);
+      expect(words).toBeGreaterThan(0);
+    } finally {
+      timed.mockRestore();
+      store.closeDb();
     }
   });
 

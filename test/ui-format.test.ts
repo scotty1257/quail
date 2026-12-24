@@ -40,6 +40,12 @@ describe('historyMatch', () => {
     expect(historyMatch(h, 'NPM')).toBe('npm run build');
     expect(historyMatch(h, 'pars')).toBe('fix the parser');
   });
+
+  it('finds a word whichever way its accented letters were typed', () => {
+    const [one, two] = ['NFC', 'NFD'].map((form) => 'find the café'.normalize(form));
+    expect(historyMatch([one], 'CAFÉ'.normalize('NFD'))).toBe(one);
+    expect(historyMatch([two], 'café'.normalize('NFC'))).toBe(two);
+  });
   it('steps to older distinct matches', () => {
     expect(historyMatch(h, 'npm', 1)).toBe('npm test');
     expect(historyMatch(h, 'npm', 2)).toBeUndefined();

@@ -107,8 +107,7 @@ export function EditingBar({ onCancel, line }: { onCancel: () => void; line: str
 export type EditingComposer = Pick<ComposerController, 'fill' | 'divert' | 'subscribe' | 'getSnapshot'>;
 
 /** The first button under each message, in the transcript's order; a message with none has none here. */
-const messageButtons = (): HTMLElement[] =>
-  [...document.querySelectorAll('[data-message]')].flatMap((row) => firstButton(row) ?? []);
+const messageButtons = (): HTMLElement[] => messageRows().flatMap((row) => firstButton(row) ?? []);
 const firstButton = (row: Element) => row.querySelector<HTMLElement>('.message-action');
 
 /**
@@ -132,6 +131,34 @@ function useFocusAfterRevision(caughtUp: boolean, sessionId: string) {
       else if (row) waiting.current = { sessionId, next };
     };
   };
+}
+
+/** The rows of the messages, in the transcript's order. */
+const messageRows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('[data-message]')];
+
+/**
+ * Keeps the focus among the messages when another device changes the conversation. The engine then has the page draw
+ * it again from empty, so the button that had the focus goes, whether its own message was deleted or another. The
+ * message in its place takes the focus, or the last one left, at its first button: Copy, whose next Enter does no harm.
+ * With no message left nothing takes it: in the message box, the words or the Enter meant for a button would be sent.
+ */
+function useFocusAfterRebuild(caughtUp: boolean, sessionId: string) {
+  const held = useRef<{ sessionId: string; place: number }>(undefined);
+  const wasWhole = useRef(caughtUp);
+  // Read in render, while the rows that are about to go are still in the page; a render that runs twice reads the same.
+  if (wasWhole.current && !caughtUp) {
+    const place = messageRows().findIndex((row) => row.contains(document.activeElement));
+    held.current = place < 0 ? undefined : { sessionId, place };
+  }
+  wasWhole.current = caughtUp;
+  useEffect(() => {
+    const had = held.current;
+    if (!caughtUp || !had) return;
+    held.current = undefined;
+    const rows = messageRows();
+    const row = rows[had.place] ?? rows.at(-1);
+    if (had.sessionId === sessionId && row) takeOver(() => firstButton(row));
+  });
 }
 
 /** Whether a step changed anything drawn: the row of buttons, the question, the bar. What the box holds is not. */
@@ -216,6 +243,7 @@ export function useRevisions({
   useEffect(() => step({ type: 'session', sessionId }), [step, sessionId]);
 
   const holdFocus = useFocusAfterRevision(caughtUp, sessionId);
+  useFocusAfterRebuild(caughtUp, sessionId);
   const revise = async (action: Revision, turn: number, text?: string) => {
     // A deleted message takes everything after it along, so the last one left is its neighbour. A retried answer is
     // on its way again, and what the owner does meanwhile is write.

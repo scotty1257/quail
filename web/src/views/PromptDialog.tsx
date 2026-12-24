@@ -5,6 +5,7 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { folded } from '../../../src/store/match';
 import { composerAsks } from '../composerask';
 import { watchDismiss } from '../dismiss';
 import { focusQuestion, nextAnswer, typesWord } from '../questionfocus';
@@ -22,10 +23,10 @@ const SHOWN = 50;
  * them. An empty query is the first SHOWN.
  */
 export function filterPickItems(items: readonly PickItem[], query: string): PickItem[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(query).split(/\s+/).filter(Boolean);
   const matches = words.length
     ? items.filter((item) => {
-        const text = `${item.label} ${item.hint ?? ''}`.toLowerCase();
+        const text = folded(`${item.label} ${item.hint ?? ''}`);
         return words.every((w) => text.includes(w));
       })
     : items;

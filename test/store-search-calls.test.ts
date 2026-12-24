@@ -14,7 +14,7 @@ vi.mock('../src/interaction/strip', async (original) => {
 
 afterEach(() => store.closeDb());
 
-it('strips each message that holds the words once, the hit’s included', () => {
+it('strips each message that holds the words once, the hit’s included', async () => {
   store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-db-')), 'quail.db'));
   const context = '<context>\n- lives in Lisbon (#3)\n</context>\n\n';
   store.saveSession({ id: 'once0001', mode: 'chat', model: 'm', title: 'Trip', cwd: '/x' }, [
@@ -24,7 +24,7 @@ it('strips each message that holds the words once, the hit’s included', () => 
   ]);
   vi.mocked(strip.searchableText).mockClear();
   vi.mocked(strip.searchableToolText).mockClear();
-  expect(store.searchSessions('lisbon')).toMatchObject([{ id: 'once0001', snippet: 'book a table in Lisbon' }]);
+  expect(await store.searchSessions('lisbon')).toMatchObject([{ id: 'once0001', snippet: 'book a table in Lisbon' }]);
   expect(vi.mocked(strip.searchableText).mock.calls.map(([text]) => text)).toEqual([
     `${context}what should I do?`,
     `${context}book a table in Lisbon`,

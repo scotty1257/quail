@@ -137,7 +137,8 @@ export function SkillForm({
   });
   const form = useRef<HTMLFormElement>(null);
   const trash = useConfirmedDelete(() => actions.deleteSkill(draft.name), onClose, setError);
-  const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
+  // The form closes once it is saved, and what was typed meanwhile would go with it.
+  const set = (part: Partial<SkillDraft>) => !saving && setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
     const problem = skillDraftProblem(draft);
     if (problem) return refuse(problem);
@@ -346,7 +347,8 @@ export function ServerForm({
     },
     setError,
   );
-  const set = (part: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...part }));
+  // As in the skill form: what is typed while it saves would be lost.
+  const set = (part: Partial<ServerDraft>) => !saving && setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
     const params = serverSaveParams(draft, create);
     if ('problem' in params) return refuse(params.problem);

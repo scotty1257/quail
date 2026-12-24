@@ -191,6 +191,14 @@ describe('shownSessions', () => {
     expect(shown('nothing here')).toEqual([]);
   });
 
+  it('matches an accented letter whichever way it was stored or typed', () => {
+    const stored = (form: string) => row(form, { title: 'Dinner at the Café'.normalize(form), updated: 1 });
+    for (const text of ['CAFÉ'.normalize('NFC'), 'café'.normalize('NFD')]) {
+      const loaded = [stored('NFC'), stored('NFD')];
+      expect(ids(shownSessions({ loaded, text, filter: NO_FILTER })).sort()).toEqual(['NFC', 'NFD']);
+    }
+  });
+
   it("adds the engine's search hits, marked as found in their messages, in date order", () => {
     const hits = [
       row('older', { title: 'Something from March', updated: 5 }),
@@ -736,6 +744,17 @@ describe('a search’s words, marked', () => {
     ]);
     expect(markedParts('nothing here', [])).toEqual([{ text: 'nothing here', mark: false }]);
     expect(markedParts('nothing here', ['tea'])).toEqual([{ text: 'nothing here', mark: false }]);
+  });
+
+  it('marks a word whichever way its accents were stored, and leaves the text as it was written', () => {
+    for (const form of ['NFC', 'NFD']) {
+      const text = 'The Café opens'.normalize(form);
+      for (const typed of ['NFC', 'NFD']) {
+        const parts = markedParts(text, searchWords('café'.normalize(typed)));
+        expect(parts.filter((p) => p.mark).map((p) => p.text)).toEqual(['Café'.normalize(form)]);
+        expect(parts.map((p) => p.text).join('')).toBe(text);
+      }
+    }
   });
 
   it('marks the longer of two words that overlap, and takes a word’s characters literally', () => {

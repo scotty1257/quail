@@ -275,6 +275,22 @@ describe('request params are checked against their method', () => {
     ).toBe(false);
   });
 
+  it('takes the text a fact had when its form was opened, however long, and an edit without it (1.25)', () => {
+    const edit = (more: object) =>
+      decodeFrame(
+        JSON.stringify({
+          kind: 'request',
+          requestId: 'r1',
+          method: 'memory.edit',
+          params: { uid: 'm1', text: 'Lives in Lisbon.', ...more },
+        }),
+      ).ok;
+    expect(edit({})).toBe(true);
+    // A fact the memory tool or a sync stored can be longer than one the owner may type.
+    expect(edit({ was: 'x'.repeat(5000) })).toBe(true);
+    for (const was of [null, 3, ['Lives in Porto.']]) expect(edit({ was }), String(was)).toBe(false);
+  });
+
   it.each([
     ['sessions.rename', { sessionId: 's1' }, 'title', "A conversation's name can be at most 120 characters."],
     ['memory.add', {}, 'text', 'A fact can be at most 2,000 characters.'],

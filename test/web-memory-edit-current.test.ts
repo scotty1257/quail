@@ -31,7 +31,13 @@ afterAll(() => vi.unstubAllGlobals());
 
 describe('the edit form of a fact that changed since the row was drawn (Undo, another device, a second edit)', () => {
   it('starts from the fact as it is now', async () => {
-    const actions = { edit: async () => {}, forget: async () => {}, history: async () => [] };
+    const actions = {
+      add: async () => {},
+      edit: async () => {},
+      forget: async () => {},
+      history: async () => [],
+      now: async () => memory('Lives in Porto') as never,
+    };
     const memory = (text: string) => ({ uid: 'u1', kind: 'fact', text, source: 'user', created: 0, sensitive: false });
     const container = win.document.createElement('div');
     win.document.body.appendChild(container);
