@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -22,8 +22,8 @@ export const within = (root: string, p: string) => {
 /**
  * Where `abs` really is once symlinks are followed: the realpath of its deepest existing ancestor plus the part that
  * doesn't exist yet. A dangling symlink is followed to the file a write would create. Undefined when that can't be
- * worked out (a symlink loop, a folder quail can't read), which callers treat as unsafe. The native realpath also
- * gives the on-disk case on macOS, so `.GIT/hooks` comes back as `.git/hooks` when that folder exists.
+ * worked out (a symlink loop, a folder quail can't read, a system prefix), which callers treat as unsafe. The native
+ * realpath also gives the on-disk case on macOS, so `.GIT/hooks` comes back as `.git/hooks` when that folder exists.
  */
 export function realTarget(abs: string): string | undefined {
   return oncePerLook(`real ${abs}`, () => followLinks(abs, 0));
@@ -58,6 +58,27 @@ export function oncePerLook<T>(key: string, compute: () => T): T {
   return look.get(key) as T;
 }
 
+/** Where macOS shows its data volume a second time, besides the folders everyone knows (/Users, /private). */
+const DATA_VOLUME = '/System/Volumes/Data';
+
+/** Names at the top of the disk that macOS reads as an instruction for the rest of the path, not as a folder. */
+const SYSTEM_PREFIX = /^\/\.(?:nofollow|resolve|vol|file)(?:\/|$)/i;
+
+/**
+ * What realpath gave for an existing path, as every other check writes it. On a Mac one file can have two real paths,
+ * and a rule for a folder has to hold for both, so the usual one is taken when it leads to the same file.
+ */
+function usualPath(real: string): string {
+  if (!real.startsWith(DATA_VOLUME + sep)) return real;
+  const usual = real.slice(DATA_VOLUME.length);
+  try {
+    const [a, b] = [statSync(real), statSync(usual)];
+    return a.dev === b.dev && a.ino === b.ino ? usual : real;
+  } catch {
+    return real;
+  }
+}
+
 /** realTarget's answer from the disk; `hops` counts the dangling symlinks followed on the way. */
 function followLinks(abs: string, hops: number): string | undefined {
   if (hops > 40) return; // the kernel's own symlink limit is about this
@@ -65,7 +86,8 @@ function followLinks(abs: string, hops: number): string | undefined {
   let p = abs;
   for (;;) {
     try {
-      return join(realpathSync.native(p), ...rest);
+      const found = join(usualPath(realpathSync.native(p)), ...rest);
+      return SYSTEM_PREFIX.test(found) ? undefined : found;
     } catch {}
     let info: ReturnType<typeof lstatSync> | undefined;
     try {

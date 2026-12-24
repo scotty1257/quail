@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { killAllLsp } from '../src/lsp';
+import { realTarget } from '../src/pathutil';
 import { decide, type Rules, readBlocked } from '../src/settings';
 import { codeNavTool, visibleLocations } from '../src/tools/code';
-import { blockedFiles, grepTool, listDirTool } from '../src/tools/fs';
+import { blockedFiles, grepTool, listDirTool, secretPathReason } from '../src/tools/fs';
 import { realTempDir, stubHome } from './helpers';
 
 const rules = (r: Partial<Rules>): Rules => ({ allow: [], deny: [], ask: [], ...r });
@@ -34,6 +35,22 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('path rules match the real path', () => {
   const denySecrets = () => rules({ deny: ['read_file(secrets/**)'] });
+
+  it.runIf(process.platform === 'darwin')('a deny rule covers both real paths a file has on a Mac', () => {
+    const path = `/System/Volumes/Data${join(project, 'secrets', 'x')}`;
+    expect(realTarget(path)).toBe(join(project, 'secrets', 'x'));
+    expect(decide(denySecrets(), 'read_file', { path }, project)).toBe('deny');
+    const home = rules({ deny: ['read_file(~/proj/secrets/**)'] });
+    expect(decide(home, 'read_file', { path }, project)).toBe('deny');
+  });
+
+  it('a path with a system prefix is one quail cannot follow: deny rules apply and reading it asks', () => {
+    const path = `/.nofollow${join(project, 'secrets', 'x')}`;
+    expect(realTarget(path)).toBeUndefined();
+    expect(decide(denySecrets(), 'read_file', { path }, project)).toBe('deny');
+    expect(secretPathReason(path, project)).toMatch(/can't tell where/);
+    expect(realTarget(join(project, '.nofollow', 'x'))).toBe(join(project, '.nofollow', 'x'));
+  });
 
   it.each(['secrets/x', './secrets/x', 'sub/../secrets/x', 's/x', 'secrets/deep/y', 'SECRETS/x'])(
     'a deny rule catches %s',
