@@ -512,12 +512,12 @@ function jsonText(r: CallReply): unknown {
 }
 
 /**
- * The table card for a reply that is rows, titled by the tool. Structured content is the server's own account of the
- * reply, so when there is some the text is not consulted. A failed call has no card.
+ * The table card for a reply that is rows, titled by the tool. Structured content is read first; when it makes no
+ * table (it is not rows, or null) the text is tried. A failed call has no card.
  */
 function replyTable(tool: string, r: CallReply): TableCard | undefined {
   if (r.isError) return undefined;
-  const card = tableFromJson(r.structuredContent !== undefined ? r.structuredContent : jsonText(r));
+  const card = tableFromJson(r.structuredContent) ?? tableFromJson(jsonText(r));
   const title = plainLabel(tool, CARD_MAX_TITLE);
   return card && title ? { ...card, title } : card;
 }

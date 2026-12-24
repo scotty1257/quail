@@ -80,6 +80,14 @@ describe('MCP tools that return rows carry a table card', () => {
     expect(r.output).toBe(JSON.stringify({ items: ROWS }, null, 2));
   });
 
+  it.each([
+    ['is not rows', { total: 2 }],
+    ['is null', null],
+  ])('tries the text when the structured content %s', async (_, structuredContent) => {
+    const r = await call({ content: [text(JSON.stringify(ROWS))], structuredContent });
+    expect(r.card).toEqual(TABLE);
+  });
+
   it('cleans escape sequences out of a cell and a heading', async () => {
     const rows = [{ 'n\u001b[31m': '\u001b[2Jred\u202e\nline' }, { 'n\u001b[31m': 'ok' }];
     const r = await call({ content: [text(JSON.stringify(rows))] });
@@ -99,7 +107,6 @@ describe('MCP tools that return rows carry a table card', () => {
     ['one object', { content: [text('{"id":1}')] }],
     ['an error', { isError: true, content: [text(JSON.stringify(ROWS))] }],
     ['a structured error', { isError: true, content: [text('no')], structuredContent: { items: ROWS } }],
-    ['structured content that is not rows', { content: [text(JSON.stringify(ROWS))], structuredContent: { total: 2 } }],
     ['JSON past the size limit', { content: [text(`[{"a":1},${' '.repeat(2_000_000)}{"a":2}]`)] }],
   ])('has no card for %s', async (_, result) => {
     expect((await call(result)).card).toBeUndefined();
