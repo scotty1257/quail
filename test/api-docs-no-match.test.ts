@@ -46,6 +46,17 @@ describe('api_docs on a name the docs do not have', () => {
     expect(r.output).not.toContain('IDoc2');
   });
 
+  it('puts the closest members of the type itself before a member of that name on another', async () => {
+    expect((await ask('List.Save')).output).toBe(
+      [
+        'The API docs have no "List.Save". Closest documented members of List:\n- List.Add — Adds an item.',
+        'Other types have a member named "Save":',
+        '### IDoc1.Save\nSaves the document.',
+        '### IDoc2.Save\nSaves the drawing.',
+      ].join('\n\n'),
+    );
+  });
+
   it('says so before entries that only resemble a single name', async () => {
     expect((await ask('OpenPart9')).output).toMatch(
       /^Nothing in the API docs is named "OpenPart9"\. Closest entries:\n\n### IDoc1\.OpenPart\n/,
@@ -65,6 +76,9 @@ describe('api_docs on what the docs have', () => {
     ['List<Dictionary<string, int>>.Add(x)', ['List.Add']],
     ['IDoc1::OpenPart', ['IDoc1.OpenPart']],
     ['IDoc1->OpenPart', ['IDoc1.OpenPart']],
+    ['IDoc1#OpenPart', ['IDoc1.OpenPart']],
+    ['M:IDoc1.OpenPart', ['IDoc1.OpenPart']],
+    ['M:Cad.Panes.IPane.Zoom(System.Int32)', ['IPane.Zoom']],
     ['IDoc1.OpenPart.', ['IDoc1.OpenPart']],
     ['zooms', ['IView.Zoom', 'IPane.Zoom']],
   ])('%s gets the entries alone', async (query, names) => {
@@ -75,10 +89,13 @@ describe('api_docs on what the docs have', () => {
     expect(summary).toMatch(/result/);
   });
 
-  it.each(['IDoc1', 'Cad.Interop.IDoc1', 'IDoc1<T>', 'IDoc1;'])('%s lists the members of the type', async (query) => {
-    const { output } = await ask(query);
-    expect(output).toMatch(/^Members of IDoc1 \(3\):\n- IDoc1\.Save — Saves the document\./);
-  });
+  it.each(['IDoc1', 'Cad.Interop.IDoc1', 'IDoc1<T>', 'IDoc1;', 'T:IDoc1'])(
+    '%s lists the members of the type',
+    async (query) => {
+      const { output } = await ask(query);
+      expect(output).toMatch(/^Members of IDoc1 \(3\):\n- IDoc1\.Save — Saves the document\./);
+    },
+  );
 
   it('names the closest members of a type written with its arguments', async () => {
     expect((await ask('List<string>.Ad')).output).toMatch(

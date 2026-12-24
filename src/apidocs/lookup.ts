@@ -59,10 +59,14 @@ function closestMembers(idx: ApiIndex, type: string, member: string): string {
     .join('\n');
 }
 
-/** `asked` as the docs write a name: without type arguments and end punctuation, and with `.` for `::` and `->`. */
+/**
+ * `asked` as the docs write a name: without type arguments, end punctuation and the `M:` of a C# documentation ID, and
+ * with `.` for `::`, `->` and `#`.
+ */
 const plainName = (asked: string) =>
   withoutBrackets(asked)
-    .replace(/::|->/g, '.')
+    .replace(/^[TMPFE]:(?!:)/, '')
+    .replace(/::|->|#/g, '.')
     .replace(/[^\p{L}\p{N}_$]+$/u, '');
 
 /** The entries the docs have by the name `asked`, on the type it names when it names one. */
@@ -99,16 +103,15 @@ export function lookUp(
     if (found.length) return { entries: found.slice(0, limit) };
   }
   if (idx.hasType(name)) return { type: name, entries: [] };
+  // The type's own members first: a small model takes the first entry, and another type's is not on the object it has.
+  const own =
+    type && idx.hasType(type) ? `Closest documented members of ${type}:\n${closestMembers(idx, type, name)}` : '';
   const elsewhere = type ? idx.exact(name) : [];
-  if (elsewhere.length)
+  const others = elsewhere.length ? `Other types have a member named "${name}":` : '';
+  if (own || others)
     return {
-      note: `The API docs have no "${asked}". Other types have a member named "${name}":`,
+      note: `The API docs have no "${asked}". ${[own, others].filter(Boolean).join('\n\n')}`,
       entries: elsewhere.slice(0, limit),
-    };
-  if (type && idx.hasType(type))
-    return {
-      note: `The API docs have no "${asked}". Closest documented members of ${type}:\n${closestMembers(idx, type, name)}`,
-      entries: [],
     };
   if (!entries.length || PLAIN_WORD.test(asked)) return { entries };
   return { note: `Nothing in the API docs is named "${asked}". Closest entries:`, entries };
