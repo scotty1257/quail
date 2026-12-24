@@ -757,6 +757,45 @@ describe('session host', () => {
     expect(JSON.stringify(fake.requests)).not.toContain('what is this?');
   });
 
+  describe('while the server never says whether the model sees images', () => {
+    let server: ReturnType<typeof held>;
+    beforeEach(() => {
+      fake.capabilities = ['completion', 'tools', 'vision'];
+      server = held();
+      // Only the test ends the question: its own time limit never runs out.
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
+    });
+    afterEach(() => {
+      server.release();
+      vi.restoreAllMocks();
+    });
+
+    it('Stop ends the turn at once, and the message stays in the conversation', async () => {
+      fake.showing = server.until;
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      const sent = host.handle(request('turn.submit', { sessionId, text: 'what is this?', images: ['iVBORw0KGgo='] }));
+      await waitForController('turn.started');
+      await host.handle(request('turn.interrupt', { sessionId }));
+      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted', turn: 1 });
+      await sent;
+      await fake.idle();
+      expect(fake.requests).toEqual([]);
+    });
+
+    it('a message without an image goes at once, though the conversation holds one', async () => {
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      fake.script = [{ content: 'A cat.' }, { content: 'Grey.' }, { content: 'Two.' }];
+      await host.handle(request('turn.submit', { sessionId, text: 'what is this?', images: ['iVBORw0KGgo='] }));
+      await waitForController('turn.ended');
+      fake.showing = server.until;
+      for (const [k, text] of ['what colour is it?', 'how old?'].entries()) {
+        await host.handle(request('turn.submit', { sessionId, text }));
+        await vi.waitFor(() => expect(fake.requests).toHaveLength(k + 2), 3000);
+        await vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(k + 2), 3000);
+      }
+    });
+  });
+
   describe('images sent with a custom command (protocol 1.25)', () => {
     const lastImages = (request: unknown) =>
       (request as { messages: { role: string; images?: string[] }[] }).messages.filter((m) => m.role === 'user').at(-1)

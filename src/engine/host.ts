@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
-import { type Sender as MessageSender, type Readied, readyMessage } from '../agent/ready';
+import { type Sender as MessageSender, type Readied, readyMessage, visionRefusal } from '../agent/ready';
 import { type RefusalReason, titleFromText, userTurns } from '../agent/revise';
 import {
   type AgentEvent,
@@ -1281,7 +1281,8 @@ export class SessionHost {
       const toSend = gather ? await unlessStopped(turn.controller.signal, gather) : text;
       // Stopped while it was gathered: there is nothing to send, and nothing of the turn is kept to say so.
       if (toSend === undefined) this.emitEvent(live, turnId, { type: 'notice', text: BRIEFING_STOPPED, tone: 'info' });
-      const ready = toSend === undefined ? undefined : await readied(session, { ...input, text: toSend });
+      const ready =
+        toSend === undefined ? undefined : await readied(session, { ...input, text: toSend }, turn.controller.signal);
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
       if (ready && 'refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
       else if (ready) {
@@ -1485,16 +1486,20 @@ const messageSender = (sender: Sender): MessageSender =>
 /**
  * A turn's message as the model gets it. One that a retry or an edit readied before the cut (`attached`) goes as it
  * is; anything else goes through readyMessage now: the owner's words (`mentions`) have what they name attached under
- * the sender's limits, quail's own text attaches nothing, and either is refused when its images can't go.
+ * the sender's limits, quail's own text attaches nothing, and either is refused when its images can't go. `stop` ends
+ * the wait for the server, which is asked whether the model sees images: the turn then takes the message, so that it
+ * is in the conversation, and stops before the model has it.
  */
-async function readied(session: Session, input: Input): Promise<Readied> {
+async function readied(session: Session, input: Input, stop: AbortSignal): Promise<Readied> {
   if (input.attached !== undefined) {
     const images = input.images?.length ? { images: input.images } : {};
     return { text: input.attached, ...images, ownWords: input.ownWords, notAttached: input.notAttached };
   }
   const own = input.mentions ? { own: {} } : {};
   const draft = { text: input.text, images: input.images, ...own };
-  return readyMessage(session, draft, messageSender(input.mentions ?? {}));
+  return readyMessage(session, draft, messageSender(input.mentions ?? {}), (model, config) =>
+    unlessStopped(stop, () => visionRefusal(model, config)),
+  );
 }
 
 /** A message as it joins the queue. */
