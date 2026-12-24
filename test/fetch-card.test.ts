@@ -32,6 +32,7 @@ const PAGES: Record<string, { type?: string; body: string }> = {
   '/bare': { body: page('<title>Bare</title>') },
   '/untitled': { body: page('') },
   '/long': { body: page('<title>Long</title>', `<p>${'word '.repeat(700)}</p>`) },
+  '/longer': { body: page('<title>Longer</title>', `<p>${'word '.repeat(6900)}</p>`) },
   '/cut': { body: page('<title>Cut</title>', '<p>word </p>'.repeat(250_000)) },
   '/text': { type: 'text/plain', body: 'Just some words. '.repeat(30) },
   '/pdf': { type: 'application/pdf', body: '%PDF-1.7' },
@@ -105,6 +106,9 @@ describe('fetch_url carries a page card', () => {
 
   it('counts the words of the text at 230 a minute', async () => {
     expect(await card('/long')).toMatchObject({ words: 700, minutes: 3 });
+    // The model gets only part of this one: the reader would read all of it.
+    expect((await read('/longer')).output.length).toBeLessThan(12_500);
+    expect(await card('/longer')).toMatchObject({ words: 6900, minutes: 30 });
   });
 
   it('gives the address the redirects ended at', async () => {

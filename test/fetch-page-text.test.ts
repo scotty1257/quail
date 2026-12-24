@@ -31,7 +31,6 @@ describe('fetch_url reads the part of a page that has its content', () => {
       'an article whose headline stands above it in the main part',
       `<main><header>${headline}</header><article>${paragraphs(60)}</article></main>`,
     ],
-    ['a short article', `<article>${headline}<p>It passed.</p></article>`],
   ])('returns %s, without the menus around it', async (_, part) => {
     const { output, isError } = await read(page(`${menu}${part}${related}`));
     expect(isError).toBeFalsy();
@@ -40,10 +39,37 @@ describe('fetch_url reads the part of a page that has its content', () => {
     expect(output).not.toMatch(/Category number|Related number/);
   });
 
-  it('returns an article and not what follows it in the main part', async () => {
-    const { output } = await read(page(`<main><article>${headline}${paragraphs(5)}</article>${related}</main>`));
+  it('returns an article and not what follows it in the main part, and says so', async () => {
+    const { output } = await read(page(`<main><article>${headline}${paragraphs(60)}</article>${related}</main>`));
+    expect(output).toMatch(/^# News\n\n\[Only the article of this page is shown\. About [\d,]+ characters around it/);
     expect(output).toContain('By Ana Ruiz');
     expect(output).not.toContain('Related number');
+  });
+
+  it('returns a page that fits whole, without a note', async () => {
+    const { output } = await read(
+      page(`<div>${links(9, 'Menu')}</div><article>${headline}${paragraphs(60)}</article><p>More below.</p>`),
+    );
+    expect(output).toContain('Menu number 3');
+    expect(output).toContain('More below.');
+    expect(output).not.toContain('[');
+  });
+
+  it('returns a very short article first, and then the links that may be what the page is for', async () => {
+    const { output } = await read(page(`${menu}<article>${headline}<p>It passed.</p></article>${related}`));
+    expect(output).toMatch(
+      /^# News\n\nCOUNCIL APPROVES BUDGET\n\nBy Ana Ruiz.*\n\nIt passed\.\n\n\[The rest of the page:\]/,
+    );
+    expect(output).toContain('Category number 3');
+    expect(output.length).toBeLessThan(12_500);
+  });
+
+  it('does not count links in a site header as its headline', async () => {
+    const story = `<div>${paragraphs(60)}<p>It passed.</p></div>`;
+    const { output } = await read(page(`<header><h1>Daily News</h1>${menu}</header>${story}`));
+    expect(output).toContain('DAILY NEWS');
+    expect(output).toContain('It passed.');
+    expect(output).not.toContain('Category number');
   });
 
   it('returns every card of a page of small articles', async () => {
@@ -63,17 +89,17 @@ describe('fetch_url reads the part of a page that has its content', () => {
   });
 
   it('returns the headline that stands above an article on a page without a main part', async () => {
-    const { output } = await read(page(`${menu}<header>${headline}</header><article>${paragraphs(5)}</article>`));
+    const { output } = await read(page(`${menu}<header>${headline}</header><article>${paragraphs(60)}</article>`));
     expect(output).toMatch(/council approves budget/i);
     expect(output).toContain('Members debated');
     expect(output).not.toContain('Category number');
   });
 
-  it('returns an article with the headline, however long the comments under it are', async () => {
-    const comments = paragraphs(200, 'I was there, and it was a long evening.');
-    const { output } = await read(page(`<article>${headline}${paragraphs(5)}</article><div>${comments}</div>`));
-    expect(output).toContain('By Ana Ruiz');
-    expect(output).not.toContain('a long evening');
+  it('returns an article with the headline first, however long the comments under it are', async () => {
+    const comments = paragraphs(900, 'I was there, and it was a long evening.');
+    const { output } = await read(page(`${menu}<article>${headline}${paragraphs(5)}</article><div>${comments}</div>`));
+    expect(output).toMatch(/^# News\n\nCOUNCIL APPROVES BUDGET\n\nBy Ana Ruiz/);
+    expect(output).toMatch(/\[The rest of the page:\][\s\S]*a long evening/);
   });
 
   it.each([

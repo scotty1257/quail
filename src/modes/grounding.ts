@@ -5,7 +5,6 @@ import type { AgentEvent } from '../agent/session';
 import { LEADING_SUMMARY, splitInput, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
-import { truncate } from '../tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
 import { countOf } from '../util/count';
 import { completeFast } from '../util/llm';
@@ -167,8 +166,8 @@ export async function* groundTurn(
   const fetchStart = Date.now();
   const pages = await Promise.all(
     top.map((h) =>
-      fetchReadable(h.url, signal).then(
-        (p) => truncate(p.text, 3500),
+      fetchReadable(h.url, signal, { maxChars: 3500 }).then(
+        (p) => p.text,
         () => undefined,
       ),
     ),
