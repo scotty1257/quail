@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { signInAddressAdvice } from '../src/advice';
 import { DEFAULTS } from '../src/config';
 import { modelChecks } from '../src/doctor/models';
 import type { Backend, BackendError } from '../src/llm/backend';
 import { LlamaServerBackend } from '../src/llm/llamaserver';
 import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
-import type { RemoteModel } from '../src/llm/providers';
+import { type RemoteModel, setProviders } from '../src/llm/providers';
 import { HttpTransport } from '../src/mcp/http';
 import { ProviderStartError, startableProvider } from '../src/models/providerstart';
-import { shownAddress, shownHost, withShownAddresses } from '../src/util/http';
+import { imageGenTool } from '../src/tools/imagegen';
+import { holdsSignIn, shownAddress, shownHost, withShownAddresses } from '../src/util/http';
 
 /*
  * An address in a config can hold a key: a user name and password, or `?key=…`. An error is kept in the conversation
@@ -76,8 +78,7 @@ describe('withShownAddresses', () => {
 describe('an error that names a server', () => {
   it.each([
     ['an OpenAI-compatible provider', new OpenAIBackend(remote(QUERY)), 'http://127.0.0.1:9/v1'],
-    ['one whose address holds a password', new OpenAIBackend(remote(LEAKY)), 'http://127.0.0.1:9/v1'],
-    ['Ollama', new OllamaBackend('http://hidden-user:hidden-word@127.0.0.1:9'), 'http://127.0.0.1:9'],
+    ['Ollama', new OllamaBackend('http://127.0.0.1:9'), 'http://127.0.0.1:9'],
   ])('says where %s is, without the key in its address', async (_, backend, shown) => {
     const { message } = await failure(backend as Backend);
     expect(message).toContain(shown);
@@ -85,7 +86,7 @@ describe('an error that names a server', () => {
   });
 
   it('is as careful when llama-server is asked to count tokens', async () => {
-    const error = await new LlamaServerBackend(remote(LEAKY)).tokenize('text').catch((e: Error) => e);
+    const error = await new LlamaServerBackend(remote(QUERY)).tokenize('text').catch((e: Error) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toMatch(/^Can't reach llama-server at http:\/\/127\.0\.0\.1:9/);
     expect((error as Error).message).not.toMatch(/hidden/);
@@ -122,5 +123,76 @@ describe('an error that names a server', () => {
     });
     expect(why).toMatch(/^can't reach http:\/\/127\.0\.0\.1:9\/…: /);
     expect(why).not.toMatch(/hidden/);
+  });
+});
+
+describe('an address with a user name or password in it, which fetch refuses', () => {
+  afterEach(() => {
+    setProviders(DEFAULTS.providers);
+    vi.unstubAllEnvs();
+  });
+
+  it('is told from one without', () => {
+    const held = [LEAKY, 'https://hidden-key@api.test/v1', 'hidden-user:hidden-word@gpu-box:8080/v1'];
+    expect(held.map(holdsSignIn)).toEqual([true, true, true]);
+    const free = [QUERY, 'http://[::1]:8080/v1', 'gpu-box:8080', 'https://api.test/@user/v1', 'http://[bad/v1'];
+    expect(free.map(holdsSignIn)).toEqual([false, false, false, false, false]);
+  });
+
+  it.each([
+    ['a chat', () => failure(new OpenAIBackend(remote(LEAKY)))],
+    ['a chat without a key', () => failure(new OpenAIBackend({ ...remote(LEAKY), apiKey: undefined }))],
+    ['a chat with llama-server', () => failure(new LlamaServerBackend(remote(LEAKY)))],
+    ['a count of tokens', () => new LlamaServerBackend(remote(LEAKY)).tokenize('x').catch((e: Error) => e)],
+  ])('says for %s what quail can’t use and where the key goes', async (_, ask) => {
+    const { message } = (await ask()) as Error;
+    expect(message).toBe(
+      "Quail can't use an address with a user name or password in it. Take that out of baseUrl under [providers.corp] in config.toml, then restart quail. The key goes in on its own: run quail setup corp.",
+    );
+  });
+
+  it('names the place for the key in the app and on quail web', () => {
+    expect(signInAddressAdvice({ provider: 'corp' }, 'app')).toBe(
+      "Quail can't use an address with a user name or password in it. Take that out of baseUrl under [providers.corp] in config.toml (Settings ▸ Engine), then quit and reopen Quail. The key goes in on its own: set apiKey under [providers.corp] in config.toml (Settings ▸ Engine).",
+    );
+    expect(signInAddressAdvice({ provider: 'corp' }, 'web')).toContain('in config.toml on the server, then restart');
+  });
+
+  it('is what quail doctor finds wrong with the provider, key or not', async () => {
+    const providers = { corp: { baseUrl: LEAKY, apiKey: 'k' } };
+    setProviders(providers as never);
+    const checks = await modelChecks({ ...structuredClone(DEFAULTS), providers, models: { fast: 'corp/m' } } as never);
+    expect(checks).toMatchObject([
+      { name: 'Provider corp', status: 'fail', fix: signInAddressAdvice({ provider: 'corp' }) },
+    ]);
+    expect(JSON.stringify(checks)).not.toMatch(/hidden/);
+  });
+
+  it('is said when a picture is asked for', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'k');
+    setProviders({ openrouter: { ...DEFAULTS.providers.openrouter, baseUrl: LEAKY } });
+    const fetchImpl = vi.fn();
+    const ctx = { cwd: '/', config: DEFAULTS, signal: new AbortController().signal };
+    const refused = await imageGenTool(DEFAULTS, { fetchImpl }).run({ prompt: 'a quail' }, ctx as never);
+    expect(refused).toMatchObject({ output: signInAddressAdvice({ provider: 'openrouter' }), isError: true });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('is said of an MCP server, whose key goes in its headers', async () => {
+    const why = await new Promise<string>((resolve) => {
+      const events = { onRequestOpened: () => true, onRequestFailed: (_: number, reason: string) => resolve(reason) };
+      const message = { jsonrpc: '2.0', id: 1, method: 'initialize' };
+      new HttpTransport({ url: LEAKY }, events as never).send(message as never);
+    });
+    expect(why).toBe(
+      "can't reach http://127.0.0.1:9/…: quail can't use an address with a user name or password in it; give the key in its headers",
+    );
+  });
+
+  it('is said of Ollama’s host too, which has no key', async () => {
+    const { message } = await failure(new OllamaBackend('http://hidden-user:hidden-word@127.0.0.1:9') as Backend);
+    expect(message).toBe(
+      "Quail can't use an address with a user name or password in it. Take that out of `host` in config.toml, or OLLAMA_HOST, then restart quail.",
+    );
   });
 });

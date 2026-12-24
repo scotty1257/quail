@@ -1,4 +1,11 @@
-import { CONFIG_FILE, changeModelAdvice, inShell, SERVER_CONFIG_FILE, setKeyAdvice } from '../advice';
+import {
+  CONFIG_FILE,
+  changeModelAdvice,
+  inShell,
+  SERVER_CONFIG_FILE,
+  setKeyAdvice,
+  signInAddressAdvice,
+} from '../advice';
 import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
 import { allCalibrations } from '../llm/calibration';
@@ -6,7 +13,7 @@ import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
-import { shownAddress, withShownAddresses } from '../util/http';
+import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 import { type Surface, surface } from '../util/surface';
 import { within } from '../util/within';
 import type { Check } from './check';
@@ -22,17 +29,19 @@ export async function modelChecks(config: Config, at = surface()): Promise<Check
   if (ollama.length) await ollamaChecks(config, ollama, add, at);
   for (const [role, m] of Object.entries(config.models)) {
     const r = m && !managedLocal(config, m) ? remoteModel(m) : undefined;
-    if (r)
-      add(
-        !missingKey(r)
-          ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
-          : {
-              name: `Provider ${r.provider}`,
-              status: 'fail',
-              detail: `no API key (${role}: ${m})`,
-              fix: at === 'terminal' ? r.keyHint : setKeyAdvice(r.provider, config.providers[r.provider], at),
-            },
-      );
+    if (!r) continue;
+    const name = `Provider ${r.provider}`;
+    const uses = `${role}: ${m}`;
+    if (holdsSignIn(r.baseUrl))
+      add({ name, status: 'fail', detail: `unusable address (${uses})`, fix: signInAddressAdvice(r, at) });
+    else if (missingKey(r))
+      add({
+        name,
+        status: 'fail',
+        detail: `no API key (${uses})`,
+        fix: at === 'terminal' ? r.keyHint : setKeyAdvice(r.provider, config.providers[r.provider], at),
+      });
+    else add({ name, status: 'ok', detail: uses });
   }
   return out;
 }

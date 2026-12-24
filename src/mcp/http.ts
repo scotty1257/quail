@@ -1,5 +1,5 @@
 import { expandEnvRefs, missingEnvRefs } from '../util/childenv';
-import { shownHost, withShownAddresses } from '../util/http';
+import { holdsSignIn, shownHost, withShownAddresses } from '../util/http';
 import { headText } from '../util/text';
 import {
   type McpServerConfig,
@@ -135,7 +135,9 @@ export class HttpTransport implements McpTransport {
         signal,
       });
     } catch (e) {
-      const why = withShownAddresses((e as Error).message, shownHost);
+      const why = holdsSignIn(this.cfg.url!)
+        ? "quail can't use an address with a user name or password in it; give the key in its headers"
+        : withShownAddresses((e as Error).message, shownHost);
       return fail(`can't reach ${shownHost(this.cfg.url!)}: ${why}`);
     }
     if (res.status === 404 && sent !== undefined) {

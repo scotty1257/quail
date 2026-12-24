@@ -1,6 +1,6 @@
 import type { Message, ToolCall } from 'ollama';
-import { missingKeyAdvice, refusedKeyAdvice } from '../advice';
-import { shownAddress } from '../util/http';
+import { missingKeyAdvice, refusedKeyAdvice, signInAddressAdvice } from '../advice';
+import { holdsSignIn, shownAddress } from '../util/http';
 import {
   abortError,
   type Backend,
@@ -45,7 +45,13 @@ class RemoteError extends BackendError {
   }
 }
 
+/** Refuses a provider whose address holds a user name or password, before a request that could only fail. */
+export function refuseSignIn(r: RemoteModel): void {
+  if (holdsSignIn(r.baseUrl)) throw new BackendError(signInAddressAdvice(r), 'auth');
+}
+
 function headers(r: RemoteModel): Record<string, string> {
+  refuseSignIn(r);
   if (missingKey(r)) throw new BackendError(`No API key for ${r.provider}. ${missingKeyAdvice(r)}`, 'auth');
   return {
     'Content-Type': 'application/json',

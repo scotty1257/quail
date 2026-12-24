@@ -20,6 +20,9 @@ export const SERVER_CONFIG_FILE = 'config.toml on the server';
 /** What makes a change count that the engine reads only as it starts. */
 export const RESTART = { app: 'quit and reopen Quail', web: 'restart Quail' };
 
+/** Why a model server at such an address is never asked (holdsSignIn). */
+const NO_SIGN_IN = "Quail can't use an address with a user name or password in it.";
+
 /** The app's own terminal, which opens beside a conversation and not on Health. */
 export const TERMINAL_PANE = "a conversation's terminal (View ▸ Terminal)";
 
@@ -66,6 +69,11 @@ export const WORDS = {
     app: 'Open the Ollama app, or choose another model with /model.',
     web: `Check host in ${SERVER_CONFIG_FILE}, or choose another model with /model.`,
   },
+  ollamaSignIn: {
+    terminal: `${NO_SIGN_IN} Take that out of \`host\` in config.toml, or OLLAMA_HOST, then restart quail.`,
+    app: `${NO_SIGN_IN} Take that out of host in ${CONFIG_FILE}, then ${RESTART.app}.`,
+    web: `${NO_SIGN_IN} Take that out of host in ${SERVER_CONFIG_FILE}, then ${RESTART.web}.`,
+  },
   ollamaModel: {
     terminal: 'try `ollama pull <model>` or /model.',
     app: `run ${inTerminalPane('ollama pull <model>')}, or choose another with /model.`,
@@ -110,12 +118,27 @@ export function missingKeyAdvice(r: Pick<RemoteModel, 'provider' | 'keyHint'>, a
   return at === 'terminal' ? `Set one with \`${r.keyHint}\` (see quail models).` : `${connectAdvice(r.provider, at)}.`;
 }
 
+/** connectAdvice for the middle of a sentence. */
+function connectWords(name: string, at: Surface): string {
+  const how = connectAdvice(name, at);
+  return `${how[0].toLowerCase()}${how.slice(1)}`;
+}
+
 /** What to check when the provider refused its key. */
 export function refusedKeyAdvice(r: Pick<RemoteModel, 'provider' | 'keyHint'>, at = surface()): string {
   const check = `check your ${r.provider} key`;
-  if (at === 'terminal') return `${check} (${r.keyHint})`;
-  const how = connectAdvice(r.provider, at);
-  return `${check}: ${how[0].toLowerCase()}${how.slice(1)}`;
+  return at === 'terminal' ? `${check} (${r.keyHint})` : `${check}: ${connectWords(r.provider, at)}`;
+}
+
+/** Why a provider whose address holds a user name or password (holdsSignIn) is never asked, and where its key goes. */
+export function signInAddressAdvice(r: Pick<RemoteModel, 'provider'>, at = surface()): string {
+  const file = { terminal: 'config.toml', app: CONFIG_FILE, web: SERVER_CONFIG_FILE }[at];
+  const restart = at === 'terminal' ? 'restart quail' : RESTART[at];
+  return [
+    NO_SIGN_IN,
+    `Take that out of baseUrl under [providers.${r.provider}] in ${file}, then ${restart}.`,
+    `The key goes in on its own: ${connectWords(r.provider, at)}.`,
+  ].join(' ');
 }
 
 /** Where one of the default providers' keys is set: `OPENROUTER_API_KEY in Settings ▸ Keys`. */

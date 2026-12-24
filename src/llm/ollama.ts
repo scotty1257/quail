@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Ollama, type ToolCall } from 'ollama';
 import { advice } from '../advice';
-import { shownAddress, withShownAddresses } from '../util/http';
+import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 import {
   abortError,
   type Backend,
@@ -66,6 +66,8 @@ export const briefOllamaClient = (host: string, ms: number): Ollama =>
 
 export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;
+  // fetch refuses such an address itself, so no request to it gets any further.
+  if (holdsSignIn(host)) return new BackendError(advice('ollamaSignIn'), 'bad_request');
   const msg = withShownAddresses((e as Error)?.message ?? String(e));
   const server = `Ollama at ${shownAddress(host)}`;
   // ollama-js, when the response closed before its `done` chunk.

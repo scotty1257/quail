@@ -28,6 +28,24 @@ export function isLocalHost(host: string): boolean {
   }
 }
 
+/** The parts of an address, which may be written without its scheme (`gpu-box:8080`); undefined for one that can't be read. */
+function partsOf(address: string): URL | undefined {
+  try {
+    return new URL(address.includes('://') ? address : `http://${address}`);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether an address holds a user name or a password, which can be a key. `fetch` refuses such an address before it
+ * asks, in an error that quotes it, so quail says so itself and names the place for a key (signInAddressAdvice).
+ */
+export function holdsSignIn(address: string): boolean {
+  const parts = partsOf(address);
+  return parts !== undefined && (parts.username !== '' || parts.password !== '');
+}
+
 /** What stands in for an address that can't be read: it isn't repeated, as any part of it could be a key. */
 const UNREADABLE = "an address quail can't read";
 
@@ -37,13 +55,10 @@ const UNREADABLE = "an address quail can't read";
  * provider's `baseUrl` or Ollama's `host` goes through here.
  */
 export function shownAddress(address: string): string {
-  const hasScheme = address.includes('://');
-  try {
-    const { protocol, host, pathname } = new URL(hasScheme ? address : `http://${address}`);
-    return `${hasScheme ? `${protocol}//` : ''}${host}${pathname.replace(/\/+$/, '')}`;
-  } catch {
-    return UNREADABLE;
-  }
+  const parts = partsOf(address);
+  if (!parts) return UNREADABLE;
+  const scheme = address.includes('://') ? `${parts.protocol}//` : '';
+  return `${scheme}${parts.host}${parts.pathname.replace(/\/+$/, '')}`;
 }
 
 /**

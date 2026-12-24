@@ -1,11 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { z } from 'zod';
-import { advice } from '../advice';
+import { advice, signInAddressAdvice } from '../advice';
 import type { Config } from '../config';
 import { missingKey, remoteModel } from '../llm/providers';
 import { resolvePath } from '../pathutil';
-import { withShownAddresses } from '../util/http';
+import { holdsSignIn, withShownAddresses } from '../util/http';
 import { defineTool, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
@@ -93,6 +93,7 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
       const model = config.imageModel;
       const remote = remoteModel('openrouter/x');
       if (!remote || missingKey(remote)) return fail(`No OpenRouter key. ${advice('imageKey')}`, 'no key');
+      if (holdsSignIn(remote.baseUrl)) return fail(signInAddressAdvice(remote), 'unusable address');
       const parts: unknown[] = [{ type: 'text', text: prompt }];
       if (image) {
         const url = await readSourceImage(ctx.cwd, image);

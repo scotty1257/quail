@@ -3,7 +3,7 @@ import { shownAddress } from '../util/http';
 import type { Capabilities, ChatRequest } from './backend';
 import { BackendError, connectCode } from './backend';
 import { explainRouterError, isRouterList } from './llamalog';
-import { OpenAIBackend, toOpenAIMessages } from './openai';
+import { OpenAIBackend, refuseSignIn, toOpenAIMessages } from './openai';
 import type { RemoteModel } from './providers';
 import { LLAMA_THINK_BUDGET } from './thinklevels';
 
@@ -101,6 +101,7 @@ export class LlamaServerBackend extends OpenAIBackend {
   }
 
   private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    refuseSignIn(this.remote);
     let res: Response;
     try {
       res = await fetch(`${this.root}${path}`, {
