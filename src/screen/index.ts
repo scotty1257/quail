@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../paths';
 import { ensurePrivateDir } from '../privatefs';
+import { inDesktopApp } from '../util/inapp';
 import { ScreenError, type ScreenErrorCode } from './errors';
 import { parseKeyCombo } from './keys';
 
@@ -218,12 +219,24 @@ const KNOWN_CODES = new Set<ScreenErrorCode>([
 ]);
 
 /**
- * The helper's answer as an object, or a ScreenError: its own `{error, code}` when it reported one, else a plain
- * description of what went wrong (a crash, output that isn't JSON).
+ * What a missing permission's error says in the desktop app. The helper's own words name the terminal, which is what
+ * macOS lists for quail everywhere else.
+ */
+const APP_PERMISSION_HELP: Partial<Record<ScreenErrorCode, string>> = {
+  accessibility:
+    'Quail needs the Accessibility permission to read and control apps. Turn it on for Quail under System Settings → Privacy & Security → Accessibility, then quit and reopen Quail.',
+  'screen-recording':
+    'Quail needs the Screen Recording permission to take screenshots. Turn it on for Quail under System Settings → Privacy & Security → Screen Recording, then quit and reopen Quail.',
+};
+
+/**
+ * The helper's answer as an object, or a ScreenError: its own `{error, code}` when it reported one (in the app's words
+ * when `inApp`), else a plain description of what went wrong (a crash, output that isn't JSON).
  */
 export function parseHelperOutput(
   command: string,
   r: { stdout: string; stderr: string; exitCode: number | null },
+  inApp = inDesktopApp(),
 ): Record<string, unknown> {
   const text = r.stdout.trim();
   let parsed: unknown;
@@ -236,7 +249,7 @@ export function parseHelperOutput(
     parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
   if (object && typeof object.error === 'string') {
     const code = KNOWN_CODES.has(object.code as ScreenErrorCode) ? (object.code as ScreenErrorCode) : 'error';
-    throw new ScreenError(object.error, code);
+    throw new ScreenError((inApp && APP_PERMISSION_HELP[code]) || object.error, code);
   }
   if (r.exitCode !== 0) {
     const why = lastLines(r.stderr || r.stdout) || `exit code ${r.exitCode}`;

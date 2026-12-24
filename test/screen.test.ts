@@ -302,6 +302,20 @@ describe('parseHelperOutput', () => {
     }
   });
 
+  it('names Quail for a missing permission in the desktop app, and the terminal elsewhere', () => {
+    const said = (code: string, inApp: boolean) => {
+      const error = 'Turn it on for the terminal app you run quail in.';
+      try {
+        parseHelperOutput('tree', { stdout: JSON.stringify({ code, error }), stderr: '', exitCode: 1 }, inApp);
+      } catch (e) {
+        return (e as ScreenError).message;
+      }
+    };
+    expect(said('accessibility', false)).toBe('Turn it on for the terminal app you run quail in.');
+    expect(said('accessibility', true)).toMatch(/Turn it on for Quail under .*Accessibility, then quit and reopen/);
+    expect(said('screen-recording', true)).toMatch(/for Quail under .*Screen Recording, then quit and reopen/);
+  });
+
   it('maps an unknown error code to error', () => {
     expect(() =>
       parseHelperOutput('x', { stdout: '{"code":"weird","error":"boom"}', stderr: '', exitCode: 1 }),
@@ -561,6 +575,14 @@ describe('the Screen control doctor line', () => {
     expect(check).toMatchObject({ status: 'warn', detail: 'helper built · Accessibility off' });
     expect(check.fix).toContain('the terminal app you run quail in');
     expect(check.fix).toContain('Privacy & Security');
+  });
+
+  it('names Quail in the desktop app, which is what macOS lists there', async () => {
+    vi.stubEnv('QUAIL_SCREEN_HELPER', fakeHelper({ stdout: '{"accessibility":false,"screenRecording":false}' }).path);
+    const check = await screenCheck('darwin', undefined, true);
+    expect(check.fix).toBe(
+      'Turn on Accessibility and Screen Recording for Quail (System Settings → Privacy & Security), then quit and reopen it',
+    );
   });
 
   it("warns when the helper doesn't run", async () => {

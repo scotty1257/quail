@@ -5,7 +5,8 @@ export type Route =
   | { page: 'sessions'; q?: string }
   | { page: 'projects' }
   | { page: 'memory'; q?: string }
-  | { page: 'settings' }
+  /** `section` is the section to open it at, by its title; it is not in the address, so a reload starts at the top. */
+  | { page: 'settings'; section?: string }
   | { page: 'extensions' }
   | { page: 'health' }
   | { page: 'signin' }

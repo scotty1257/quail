@@ -100,10 +100,18 @@ describe('after switching conversations', () => {
         });
     });
     expect(onGo).not.toHaveBeenCalled();
+    // /connect in the app goes to where a key is set, not to the web's advice about the server's secrets.
+    vi.stubGlobal('quailDesktop', {});
+    await act(async () => {
+      const controller = { kind: 'client.effect', effect: 'open', surface: 'connect' };
+      for (const fn of listeners) fn({ kind: 'event', sessionId: 'short', seq: 7, controller });
+    });
+    vi.stubGlobal('quailDesktop', undefined);
+    expect(onGo).toHaveBeenCalledWith({ page: 'settings', section: 'Keys' });
     // /diff opens the Changes pane of the conversation it was typed in.
     await act(async () => {
       const controller = { kind: 'client.effect', effect: 'open', surface: 'changes' };
-      for (const fn of listeners) fn({ kind: 'event', sessionId: 'short', seq: 7, controller });
+      for (const fn of listeners) fn({ kind: 'event', sessionId: 'short', seq: 8, controller });
     });
     expect([diffOpen('short'), diffOpen('long')]).toEqual([true, false]);
     setDiffOpen('short', false);

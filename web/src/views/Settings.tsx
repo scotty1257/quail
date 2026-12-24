@@ -116,13 +116,15 @@ export function fieldPageSections(
  * The settings, generated from config.fields with the labels and help /settings shows, grouped by section. A
  * machine-only key (auto-approval, the sandbox, what the server runs) is shown read-only: it is changed in config.toml
  * on the machine, never from a browser. `onSet` resolves to an error sentence, or undefined when saved. `before` and
- * `after` are the page's sections that are not config fields; `startQuery` is what the search box starts with.
+ * `after` are the page's sections that are not config fields; `startQuery` is what the search box starts with, and
+ * `openAt` the section to go to (see SettingsSections).
  */
 export function SettingsView({
   fields,
   onSet,
   layout,
   startQuery = '',
+  openAt,
   before = [],
   after = [],
   notice,
@@ -132,6 +134,7 @@ export function SettingsView({
   onSet: (key: string, value: Value) => Promise<string | undefined>;
   layout?: SettingsLayout;
   startQuery?: string;
+  openAt?: string;
   before?: PageSection[];
   after?: PageSection[];
   /** A line above the sections: the settings are loading, or could not be read. */
@@ -157,6 +160,7 @@ export function SettingsView({
       query={query}
       onQuery={setQuery}
       layout={layout ?? measured}
+      openAt={openAt}
       held={held}
       notice={notice}
     />
@@ -315,13 +319,15 @@ function Section({
 /**
  * The settings page's body: the search box and the section list (a sidebar that stays in view on a wide window, a
  * selector on a narrow one), then every section. The search hides what it does not match, except the rows in `held`
- * (the config keys of settings showing an error or an unsaved value), and says so when nothing is left.
+ * (the config keys of settings showing an error or an unsaved value), and says so when nothing is left. The page goes
+ * once to the section named `openAt`, when the caller first gives it.
  */
 export function SettingsSections({
   sections,
   query,
   onQuery,
   layout,
+  openAt,
   held,
   notice,
 }: {
@@ -329,6 +335,7 @@ export function SettingsSections({
   query: string;
   onQuery: (query: string) => void;
   layout: SettingsLayout;
+  openAt?: string;
   held?: ReadonlySet<string>;
   notice?: ReactNode;
 }): ReactNode {
@@ -355,6 +362,14 @@ export function SettingsSections({
     }
     goTo(id);
   };
+  const jump = useRef(jumpTo);
+  jump.current = jumpTo;
+  useEffect(() => {
+    if (openAt === undefined) return;
+    // After this render's effects: the shell's own puts a new page at its top, and jumpTo renders at once.
+    const timer = setTimeout(() => jump.current(sectionId(openAt)));
+    return () => clearTimeout(timer);
+  }, [openAt]);
 
   /** The button goes with the search it clears, so the focus it held goes to the search box, not to nothing. */
   const clearSearch = () => {
@@ -1146,18 +1161,20 @@ export function keysPageSection(bridge: KeysBridge): PageSection {
 
 /**
  * The settings page: Appearance, the config fields, then the passkeys and signed-in devices with revoke (the app
- * shows its Keys and its engine instead), with a search box and a list of the sections. `startQuery` is what the search box
- * starts with.
+ * shows its Keys and its engine instead), with a search box and a list of the sections. `startQuery` is what the
+ * search box starts with, and `section` names a section to open the page at.
  */
 export function SettingsPage({
   request,
   desktop,
   startQuery,
+  section,
   voice = false,
 }: {
   request: Request;
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo' | 'keys' | 'setKey' | 'removeKey'>;
   startQuery?: string;
+  section?: string;
   /** The engine offers voice: the Voice section, with Read answers aloud, shows. */
   voice?: boolean;
 }): ReactNode {
@@ -1233,6 +1250,8 @@ export function SettingsPage({
         fields={fields.data ?? []}
         onSet={onSet}
         startQuery={startQuery}
+        // Not before the settings are there: they come in above the section and would push it out of view.
+        openAt={fields.data || fields.error ? section : undefined}
         models={{ loaded: models, onOpenChange: setPickingModel }}
         before={voice ? [appearance, voiceSection] : [appearance]}
         after={

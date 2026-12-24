@@ -456,7 +456,7 @@ function Body({
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
-      return <SettingsPage request={request} desktop={bridge} voice={voice} />;
+      return <SettingsPage request={request} desktop={bridge} voice={voice} section={route.section} />;
     case 'extensions':
       return <ExtensionsPage request={request} />;
     case 'health':

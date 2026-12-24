@@ -37,6 +37,15 @@ describe('what a command asks the page to open', () => {
     });
     expect(surfaceAction('elsewhere')).toEqual({ error: expect.stringMatching(/can't open/i) });
   });
+
+  it("says in a browser that a key is the server's secret, and in the app goes to where keys are set", () => {
+    expect(surfaceAction('connect', 'nvidia', false)).toEqual({
+      error:
+        'The model key is a secret on the server. Set it there with fly secrets set NVIDIA_API_KEY=… and restart Quail.',
+    });
+    expect(surfaceAction('connect', 'nvidia', true)).toEqual({ go: { page: 'settings', section: 'Keys' } });
+    expect(surfaceAction('settings', undefined, true)).toEqual({ go: { page: 'settings' } });
+  });
 });
 
 /** Slash commands the web maps elsewhere: a page (sessions, resume, doctor) or not in the browser (say, connect). */

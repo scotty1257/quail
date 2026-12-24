@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, chmodSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import type { TerminalOpened } from '../web/src/desktop';
@@ -71,6 +71,11 @@ export function terminalCwdAllowed(cwd: unknown, allowedFolders: Iterable<string
     if (real === root || real.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)) return true;
   }
   return false;
+}
+
+/** Whether `cwd` is one of the window's folders, or was inside one, and has since been deleted or moved. */
+function folderGone(cwd: string, folders: string[]): boolean {
+  return folders.some((f) => cwd === f || cwd.startsWith(`${f}${sep}`)) && !existsSync(cwd);
 }
 
 /** A column and row count clamped to what a pty can sensibly be, or undefined when either isn't a finite number. */
@@ -335,8 +340,14 @@ export class TerminalManager {
     allowedFolders: Iterable<string>,
     connect: (id: string) => TerminalPort,
   ): TerminalOpened {
-    if (!terminalCwdAllowed(request.cwd, allowedFolders))
-      return { ok: false, error: 'The terminal can only open in a folder this window has open.' };
+    const folders = [...allowedFolders];
+    if (!terminalCwdAllowed(request.cwd, folders))
+      return {
+        ok: false,
+        error: folderGone(request.cwd, folders)
+          ? `The folder ${request.cwd} is gone, so a terminal can't open there. Put it back, or start a conversation in another folder.`
+          : 'The terminal can only open in a folder this window has open.',
+      };
     if (this.running(windowId) >= MAX_TERMINALS_PER_WINDOW)
       return {
         ok: false,

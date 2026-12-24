@@ -175,6 +175,21 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
     expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint/);
   });
 
+  it('names a deleted folder as the reason, not git, and works again once it is back', async () => {
+    const cwd = tempDir('cp-gone');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    rmSync(cwd, { recursive: true });
+    expect(await cps.snapshot('t2', 1)).toBeUndefined();
+    expect(cps.takeWarning()).toBe(
+      `Couldn't save a checkpoint because the folder ${cwd} is gone, so /rewind and /retry can't restore files. Put it back, or start a conversation in another folder.`,
+    );
+    mkdirSync(cwd);
+    expect(await cps.snapshot('t3', 2)).toBeDefined();
+    expect(cps.takeWarning()).toMatch(/working again/);
+  });
+
   // The failure used to last the whole session: a snapshot taken after the owner fixed the git error still left
   // every `rm -f` asking, and nothing said that /rewind was back.
   it('says once that checkpoints are working again, and calls files restorable again', async () => {

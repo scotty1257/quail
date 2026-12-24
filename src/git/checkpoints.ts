@@ -669,6 +669,11 @@ export class Checkpoints {
   private fail(e: unknown) {
     if (this.failed) return;
     this.failed = true;
+    // git can't run in a folder that isn't there, and its error (`spawn git ENOENT`) reads as if git were missing.
+    if (!existsSync(this.cwd)) {
+      this.warning = `Couldn't save a checkpoint because the folder ${this.cwd} is gone, so /rewind and /retry can't restore files. Put it back, or start a conversation in another folder.`;
+      return;
+    }
     const err = e as { stderr?: string; message?: string };
     const why = (err.stderr || err.message || String(e)).trim().split('\n')[0];
     this.warning = `Couldn't save a checkpoint, so /rewind and /retry can't restore files (git: ${why}). Fix the git error, or set checkpoints = false to stop trying.`;

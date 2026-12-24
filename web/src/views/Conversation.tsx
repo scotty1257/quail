@@ -135,7 +135,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         if (f.sessionId !== sessionId || seen.sessionId !== sessionId || f.seq <= seen.seq) return;
         seen.seq = f.seq;
         clientEffect(f, (surface, arg) => {
-          const action = surfaceAction(surface, arg);
+          const action = surfaceAction(surface, arg, desktopBridge() !== undefined);
           if ('go' in action) onGo?.(action.go);
           else if ('show' in action && action.show === 'context') {
             askContext();

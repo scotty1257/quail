@@ -290,6 +290,17 @@ describe('TerminalManager', () => {
     expect(o.env).toMatchObject({ TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'quail' });
   });
 
+  it("says so when the conversation's folder has been deleted or moved", () => {
+    const { manager, spawned, connect } = fakeManager();
+    const gone = join(temp(), 'project');
+    for (const cwd of [gone, join(gone, 'src')])
+      expect(manager.open(1, { cwd, cols: 80, rows: 24 }, [gone], connect)).toEqual({
+        ok: false,
+        error: `The folder ${cwd} is gone, so a terminal can't open there. Put it back, or start a conversation in another folder.`,
+      });
+    expect(spawned).toHaveLength(0);
+  });
+
   it('refuses a folder the window has not opened, with a sentence, and starts nothing', () => {
     const { manager, spawned, connect } = fakeManager();
     const opened = manager.open(1, { cwd: temp(), cols: 80, rows: 24 }, [temp()], connect);

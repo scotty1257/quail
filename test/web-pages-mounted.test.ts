@@ -2,6 +2,7 @@ import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../web/src/connection';
+import { getCollapsed, setCollapsed } from '../web/src/sidebar';
 import type { Request } from '../web/src/views/page';
 import { type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -162,6 +163,33 @@ describe('the settings page asks /auth only in the browser', () => {
     };
     await mount(createElement(Settings.SettingsPage, { request: engine, desktop }));
     expect(paths).toEqual([]);
+  });
+});
+
+describe('Settings opened at a section, as /connect opens Keys in the app', () => {
+  it('unfolds the section and goes to its heading, once the settings above it have loaded', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    vi.stubGlobal('getComputedStyle', () => ({ overflowY: 'auto', getPropertyValue: () => '' }));
+    let answer = (_: unknown) => {};
+    const request = ((method: string) =>
+      new Promise<unknown>((resolve) => {
+        if (method === 'config.fields') answer = resolve;
+      })) as Request;
+    const never = () => new Promise<never>(() => {});
+    const desktop = { openSettingsFile: () => {}, engineInfo: never, keys: never, setKey: never, removeKey: never };
+    setCollapsed('settings.keys', true);
+    const node = await mount(createElement(Settings.SettingsPage, { request, desktop, section: 'Keys' }));
+    // The shell's main area, which scrolls: the fake document has neither styles nor parentElement of its own.
+    Object.assign(node.querySelector('.settings') ?? {}, { parentElement: node });
+    const keys = node.querySelector('#settings-keys');
+    expect(keys?.scrolledIntoView).toBe(0);
+    await act(async () => answer({ fields: [] }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(keys?.scrolledIntoView).toBe(1);
+    expect(getCollapsed('settings.keys')).toBe(false);
+    expect((win.document.activeElement as FakeNode | null)?.textContent).toContain('Keys');
   });
 });
 

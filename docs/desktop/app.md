@@ -89,7 +89,7 @@ auto-approve, the sandbox and permissions. It shows where config.toml is, with *
 version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
 devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
 
-**Keys.** Settings ▸ Keys lists the key variables quail reads (each default provider's, such as `OPENROUTER_API_KEY`,
+**Keys.** Settings ▸ Keys, which `/connect` opens, lists the key variables quail reads (each default provider's, such as `OPENROUTER_API_KEY`,
 and the web search keys: `TINYFISH_API_KEY`, `OLLAMA_API_KEY`, `BRAVE_API_KEY`, `FIRECRAWL_API_KEY`) and says where
 each comes from: Stored in Keychain, From your shell, or Not set. **Set** stores a key encrypted with macOS's
 Keychain, in `~/Library/Application Support/Quail/keys.json` (readable only by you), and gives it to the running engine
