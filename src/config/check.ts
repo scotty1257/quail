@@ -37,7 +37,8 @@ const ENUMS: Record<string, string[]> = {
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };
 
-const RANGES: Record<string, [number, number]> = {
+/** The lowest and highest value of each limited number. src/config/fields.ts holds the settings panel to the same ones. */
+export const RANGES: Record<string, [number, number]> = {
   'compaction.trigger': [0.05, 1],
   'compaction.target': [0.05, 1],
   'compaction.cooldownSteps': [0, 1000],

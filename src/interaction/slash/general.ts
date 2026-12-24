@@ -1,4 +1,5 @@
 import { stripContext } from '../../attachments';
+import { isProjectMode } from '../../config';
 import { saveThinkLevel } from '../../config/edit';
 import { loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
@@ -297,8 +298,13 @@ export function cmdWeb(ctx: CommandContext) {
   const notice = host.notice;
   const order = ['off', 'auto', 'always'] as const;
   if (arg && !order.includes(arg as never)) return notice('Usage: /web [off|auto|always]', 'warn');
-  s.grounding = arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
   const provider = searchProvider(s.config);
+  if (isProjectMode(s.mode)) {
+    // Only ask and chat ever search before an answer (beforeTurn in src/modes/index.ts).
+    const now = provider ? 'the model searches when it needs to' : 'no search provider is configured; see /config';
+    return notice(`/web is only for ask and chat, so nothing changed. In ${s.mode} mode ${now}.`, 'warn');
+  }
+  s.grounding = arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
   notice(
     `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
       (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),

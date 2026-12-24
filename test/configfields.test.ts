@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS, readConfig } from '../src/config';
+import { RANGES } from '../src/config/check';
 import {
   CONFIG_FIELDS,
   type ConfigField,
@@ -52,10 +53,18 @@ describe('parseFieldInput', () => {
     expect(parseFieldInput(field('ui.mouse'), 'maybe')).toEqual({ ok: false, error: expect.any(String) });
   });
   it('rejects a number outside its range', () => {
-    expect(parseFieldInput(field('maxSteps'), '5000')).toEqual({
+    expect(parseFieldInput(field('maxSteps'), '50000')).toEqual({
       ok: false,
-      error: 'Use a whole number from 1 to 1000.',
+      error: 'Use a whole number from 1 to 10000.',
     });
+  });
+  it('takes every number config.toml may hold, up to the config check’s own limits', () => {
+    expect(parseFieldInput(field('maxSteps'), '5000')).toEqual({ ok: true, value: 5000 });
+    expect(parseFieldInput(field('ui.notifyAfter'), '7200')).toEqual({ ok: true, value: 7200 });
+    for (const [key, [min, max]] of Object.entries(RANGES)) {
+      const shown = CONFIG_FIELDS.find((f) => f.key === key);
+      if (shown) expect([shown.min, shown.max], key).toEqual([min, max]);
+    }
   });
   it('rejects a number that is not whole', () => {
     expect(parseFieldInput(field('maxSteps'), '2.5')).toEqual({ ok: false, error: expect.any(String) });
@@ -135,7 +144,7 @@ describe('saveField', () => {
     const before = '[ui]\nnotifyAfter = 20\n';
     const p = tempFile(before);
     const config = structuredClone(DEFAULTS);
-    expect(() => saveField(p, config, field('ui.notifyAfter'), 99999)).toThrow('Use a whole number from 0 to 3600.');
+    expect(() => saveField(p, config, field('ui.notifyAfter'), 99999)).toThrow('Use a whole number from 0 to 86400.');
     expect(readFileSync(p, 'utf8')).toBe(before);
     expect(config.ui.notifyAfter).toBe(DEFAULTS.ui.notifyAfter);
   });

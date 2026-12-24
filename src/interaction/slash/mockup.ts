@@ -21,9 +21,13 @@ export async function cmdMockup(ctx: CommandContext) {
   host.say(`Removed ${removed} ${removed === 1 ? 'set' : 'sets'} of mockups.`);
 }
 
+/** What a page answers: its Mockups pane has them, and the button (web/src/views/Conversation.tsx) brings the pane back. */
+const ON_THE_PAGE =
+  'They are in this conversation’s Mockups pane. If the pane is hidden, press “Show the mockups” in the corner of the conversation.';
+
 /** Shows the front end's own viewer window, if it has one; the line that says where the mockups are to be seen. */
 async function whereShown(host: CommandHost): Promise<string> {
-  if (!host.showViewer) return 'Open this conversation in the Quail app or quail web to see them.';
+  if (!host.showViewer) return ON_THE_PAGE;
   try {
     return shownLine(await host.showViewer());
   } catch (e) {

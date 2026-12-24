@@ -54,7 +54,7 @@ describe('quail config set', () => {
   it('reports a value out of range on stderr, exits 1 and leaves the file as it was', () => {
     writeFileSync(file(), 'maxSteps = 12\n');
     run('set', 'maxSteps', 'lots');
-    expect(errors.join('\n')).toContain('Use a whole number from 1 to 1000.');
+    expect(errors.join('\n')).toContain('Use a whole number from 1 to 10000.');
     expect(process.exitCode).toBe(1);
     expect(readFileSync(file(), 'utf8')).toBe('maxSteps = 12\n');
   });

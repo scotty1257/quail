@@ -49,6 +49,20 @@ describe('command descriptors', () => {
     }
   });
 
+  it('says what /doctor, /trust and /web really cover', () => {
+    const help = (name: string) => descriptorFor(name)?.help ?? '';
+    expect(help('/doctor')).toMatch(/^check llama-server \(or Ollama\)/);
+    for (const part of ['settings', 'instructions', 'agents', 'skills', 'language servers'])
+      expect(help('/trust')).toContain(part);
+    expect(help('/web')).toContain('ask and chat');
+  });
+
+  it('does not tell a page’s /help to paste a key, which only the terminal takes', () => {
+    const help = descriptorFor('/connect')?.help ?? '';
+    expect(help).toContain('API key');
+    expect(help).not.toMatch(/paste/);
+  });
+
   it('keeps SLASH_COMMANDS in the same order with the same metadata', () => {
     const fromDescriptors = COMMAND_DESCRIPTORS.map((d) => [
       d.name,

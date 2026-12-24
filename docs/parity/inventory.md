@@ -190,10 +190,10 @@ Classifications:
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
 | slash:/compact | slash | summarize the conversation to free context |  |
-| slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
+| slash:/connect | slash | set a hosted provider’s API key: /connect openrouter or /connect nvidia |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
 | slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
-| slash:/doctor | slash | check Ollama, models, config, git, sandbox and terminal |  |
+| slash:/doctor | slash | check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox and terminal |  |
 | slash:/edit | slash | put a message you sent back in the prompt to change and send again: /edit [n] |  |
 | slash:/exit | slash | quit |  |
 | slash:/export | slash | save this conversation as Markdown, or as a web page to send: /export html [path] |  |
@@ -216,10 +216,10 @@ Classifications:
 | slash:/settings | slash | change settings (models, approvals, interface, voice…) and save them to config.toml |  |
 | slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
 | slash:/todos | slash | show open todos |  |
-| slash:/trust | slash | trust this project: .quail/settings.toml, shell and models in .quail/commands, its own language servers |  |
+| slash:/trust | slash | trust this project: its settings, instructions, agents, skills, command shell and models, and language servers |  |
 | slash:/undo | slash | revert the last file change |  |
 | slash:/view3d | slash | open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open |  |
-| slash:/web | slash | web grounding: off → auto → always |  |
+| slash:/web | slash | web grounding for ask and chat: off → auto → always |  |
 | slash:/work | slash | switch this conversation to work mode (documents and research in this folder) |  |
 | tool:ask:calculate | tool | calculate |  |
 | tool:ask:company | tool | company |  |

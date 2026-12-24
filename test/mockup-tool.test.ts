@@ -361,7 +361,13 @@ describe('mockup', () => {
     s.mockups!.show({ name: 'toggle', html: page('2'), now: 1 });
     expect(await runCommand(host, '/mockup')).toBe('ran');
     expect(said.at(-1)).toContain('- login form: A (desktop)');
-    expect(said.at(-1)).toContain('Open this conversation in the Quail app or quail web to see them.');
+    // No showViewer: a page of quail web or the app, which already shows them.
+    expect(said.at(-1)).toContain('They are in this conversation’s Mockups pane.');
+    expect(said.at(-1)).toContain('“Show the mockups”');
+    expect(said.at(-1)).not.toMatch(/Quail app|quail web/);
+    const terminal = { ...host, showViewer: async () => ({ kind: 'opened' as const }) };
+    expect(await runCommand(terminal as unknown as typeof host, '/mockup')).toBe('ran');
+    expect(said.at(-1)).toContain('The mockups opened in your browser.');
     expect(await runCommand(host, '/mockup clear')).toBe('ran');
     expect(said.at(-1)).toBe('Removed 2 sets of mockups.');
     expect(s.mockups!.store.sets).toEqual([]);

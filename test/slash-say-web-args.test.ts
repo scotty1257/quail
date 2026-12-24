@@ -63,4 +63,14 @@ describe('on/off arguments of /say and /web', () => {
     await typed('/web auto', s);
     expect(s.grounding).toBe('auto');
   });
+
+  it.each(['code', 'work'])('/web in %s mode says it has no effect there, and changes nothing', async (mode) => {
+    for (const line of ['/web always', '/web off', '/web']) {
+      const s: Record<string, unknown> = { config: config(false), mode, grounding: 'off' };
+      const said = (await typed(line, s)).join();
+      expect(said, line).not.toContain('searches before every answer');
+      expect(said, line).toContain('only for ask and chat');
+      expect(s.grounding).toBe('off');
+    }
+  });
 });

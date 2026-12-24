@@ -91,7 +91,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Model button → Models & Providers',
   }),
   command('/connect', {
-    help: 'connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)',
+    help: 'set a hosted provider’s API key: /connect openrouter or /connect nvidia',
     category: 'model',
     args: 'words',
     destination: 'Model button → Models & Providers',
@@ -153,13 +153,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Project → Permissions & Trust',
   }),
   command('/trust', {
-    help: 'trust this project: .quail/settings.toml, shell and models in .quail/commands, its own language servers',
+    help: 'trust this project: its settings, instructions, agents, skills, command shell and models, and language servers',
     category: 'permissions',
     args: 'none',
     destination: 'Project → Permissions & Trust',
   }),
   command('/web', {
-    help: 'web grounding: off → auto → always',
+    help: 'web grounding for ask and chat: off → auto → always',
     category: 'model',
     args: 'words',
     destination: 'Grounding menu',
@@ -310,7 +310,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Conversation → Mockups',
   }),
   command('/doctor', {
-    help: 'check Ollama, models, config, git, sandbox and terminal',
+    help: 'check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox and terminal',
     category: 'setup',
     args: 'none',
     destination: 'Help → Diagnostics',

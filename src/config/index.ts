@@ -106,7 +106,10 @@ export interface Config {
   telemetryDays: number;
   /** Checkpoints of projects not touched for this many days are deleted (0 = never). */
   checkpointDays: number;
-  /** City for weather in `quail today` (empty = skip weather). */
+  /**
+   * Where the user is, for the weather, places and directions. Empty: by IP address (quail web asks for the town), and
+   * `quail today` skips the weather.
+   */
   location: string;
   web: {
     provider: 'auto' | 'tinyfish' | 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo' | 'none';

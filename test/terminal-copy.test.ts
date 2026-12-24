@@ -9,7 +9,7 @@ beforeEach(() => void vi.mocked(copyToClipboard).mockReset());
 
 it.each([
   [true, 'Copied answer (11 chars)', 'ok'],
-  [false, 'Clipboard unavailable', 'error'],
+  [false, 'Nothing was copied: the clipboard is unavailable. /export saves the conversation to a file.', 'error'],
 ])('/copy in the terminal (clipboard took it: %s) says "%s" (%s)', async (took, said, tone) => {
   vi.mocked(copyToClipboard).mockReturnValue(took);
   const conversation = Conversation.load({ messages: [{ role: 'assistant', content: 'The answer.' }] });

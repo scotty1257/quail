@@ -39,7 +39,7 @@ ${chalk.bold('Usage')}
   quail config                   create/show the config file
   quail config list|get|set      list, read or change a setting (quail config set maxSteps 60)
   quail doctor                   check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox
-  quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
+  quail trust                    trust this project: its settings, instructions, agents, skills, command shell and language servers
   quail setup search             set up web search for grounding
   quail setup tinyfish           TinyFish web search: paste a key (checked, saved privately); --remove forgets it
   quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it

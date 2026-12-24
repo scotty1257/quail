@@ -39,6 +39,9 @@ export {
   type SlashHost,
 } from './slash/context';
 
+/** What /copy says when the terminal has no clipboard to put the answer on. */
+const NOT_COPIED = 'Nothing was copied: the clipboard is unavailable. /export saves the conversation to a file.';
+
 /** How many times an edit box has been opened; each opening gets its own number (EditPrompt.id). */
 let editBoxes = 0;
 
@@ -163,10 +166,7 @@ export function commandHostFor(
       if (on !== session.auto) h.toggleAuto();
     },
     setPlanMode: (on) => h.setPlanMode(on),
-    copy: (text, done) => {
-      if (copyToClipboard(text)) h.notice(done, 'ok');
-      else h.notice('Clipboard unavailable', 'error');
-    },
+    copy: (text, done) => (copyToClipboard(text) ? h.notice(done, 'ok') : h.notice(NOT_COPIED, 'error')),
     // The type is for a browser's download; a file on disk is named by its path alone.
     save: (name, text) => {
       // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.

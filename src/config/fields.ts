@@ -1,3 +1,4 @@
+import { RANGES } from './check';
 import { saveConfigValue, type TomlScalar } from './edit';
 import type { Config } from './index';
 import { droppedAtStart, putOutOfUse, type Unused } from './startcheck';
@@ -22,6 +23,12 @@ export interface ConfigField {
   integer?: boolean;
   /** 'now': the running session picks it up when the config object changes; 'restart': next time quail starts. */
   applies: 'now' | 'restart';
+}
+
+/** The config check's own limits for a number, so the panel takes every value config.toml may hold. */
+function limits(key: string): { min: number; max: number } {
+  const [min, max] = RANGES[key];
+  return { min, max };
 }
 
 /**
@@ -101,8 +108,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Port',
     help: 'The port llama-server listens on, on this machine.',
     kind: 'number',
-    min: 1,
-    max: 65535,
+    ...limits('local.port'),
     integer: true,
     applies: 'restart',
   },
@@ -176,8 +182,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Max steps per turn',
     help: 'How many model steps one turn may take before quail stops it.',
     kind: 'number',
-    min: 1,
-    max: 1000,
+    ...limits('maxSteps'),
     integer: true,
     applies: 'now',
   },
@@ -315,8 +320,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Notify after (seconds)',
     help: 'Turns shorter than this do not notify. 0 notifies every time.',
     kind: 'number',
-    min: 0,
-    max: 3600,
+    ...limits('ui.notifyAfter'),
     integer: true,
     applies: 'restart',
   },

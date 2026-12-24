@@ -528,12 +528,12 @@ describe('the terminal window carries the mockups', () => {
     expect(opened).toEqual([]);
   });
 
-  it('/mockup without a window (quail web, a headless run) says where to see them', async () => {
+  it('/mockup without a window (a page of quail web or the app) points at the pane and its button', async () => {
     const s = await session();
     s.mockups?.show({ name: 'login form', html: html('1'), now: 1 });
     const said: string[] = [];
     await runCommand({ ...commandHost(() => s), say: (md: string) => said.push(md) }, '/mockup');
-    expect(said.at(-1)).toMatch(/Open this conversation in the Quail app or quail web to see them\./);
+    expect(said.at(-1)).toContain('press “Show the mockups” in the corner of the conversation.');
   });
 
   it('startTermViewer serves a session with mockups and no part', async () => {

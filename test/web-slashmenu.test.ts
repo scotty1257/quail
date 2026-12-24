@@ -193,6 +193,12 @@ describe('the order of the slash menu', () => {
     expect(rowsUnder('This conversation', 'conversation')?.slice(0, 3)).toEqual(['/retry', '/edit', '/delete']);
   });
 
+  it('says /connect shows where a key is set, since a page takes none itself', () => {
+    const rows = commandMenu(ALL, '/', 'conversation').flatMap((s) => s.rows);
+    const connect = rows.find((r) => r.label === '/connect');
+    expect(JSON.stringify(connect)).toContain('See where to set a hosted provider’s API key.');
+  });
+
   it('lists every command it offers once, under one heading', () => {
     for (const place of ['home', 'conversation'] as const) {
       const listed = commandMenu(ALL, '/', place).flatMap((s) => s.rows.map((r) => r.label));

@@ -94,6 +94,13 @@ describe('quail --help copy', () => {
     expect(doctor).toMatch(/MCP/);
     expect(doctor).not.toMatch(/check Ollama,/);
   });
+
+  it('says everything `quail trust` covers', async () => {
+    const { HELP } = await import('../src/cli/help');
+    const trust = HELP.split('\n').find((l) => l.includes('quail trust'));
+    for (const part of ['settings', 'instructions', 'agents', 'skills', 'language servers'])
+      expect(trust).toContain(part);
+  });
 });
 
 describe('quail memory rm', () => {
