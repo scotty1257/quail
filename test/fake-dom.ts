@@ -17,6 +17,9 @@ type Listener = { fn: (e: FakeEvent) => void; capture: boolean };
 /** The elements `:disabled` can match: the form controls a `disabled` attribute turns off. */
 const FORM_CONTROLS = new Set(['button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option']);
 
+/** Longer than any grace period a card gives before a key may answer it. */
+const READING_MS = 1000;
+
 /** An event as the fake tree dispatches it: the fields React's synthetic events read, and propagation control. */
 export class FakeEvent {
   target: FakeNode | FakeWindow | null = null;
@@ -24,7 +27,8 @@ export class FakeEvent {
   eventPhase = 0;
   defaultPrevented = false;
   stopped = false;
-  timeStamp = Date.now();
+  /** When it happened, on the page's own clock, as a browser gives it. */
+  timeStamp = performance.now();
   readonly bubbles: boolean;
   readonly cancelable = true;
   key = '';
@@ -43,7 +47,16 @@ export class FakeEvent {
     init: Partial<
       Pick<
         FakeEvent,
-        'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'relatedTarget' | 'isComposing' | 'repeat' | 'keyCode'
+        | 'key'
+        | 'ctrlKey'
+        | 'metaKey'
+        | 'altKey'
+        | 'shiftKey'
+        | 'relatedTarget'
+        | 'isComposing'
+        | 'repeat'
+        | 'keyCode'
+        | 'timeStamp'
       >
     > & {
       bubbles?: boolean;
@@ -407,6 +420,11 @@ export class FakeWindow {
   }
   clearTimeout(id: number) {
     clearTimeout(id);
+  }
+  /** Waits for the next frame, then gives the time of a key pressed once someone has read what it shows. */
+  async read(): Promise<number> {
+    await new Promise((drawn) => this.requestAnimationFrame(drawn));
+    return performance.now() + READING_MS;
   }
 }
 

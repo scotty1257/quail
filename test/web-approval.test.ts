@@ -18,6 +18,7 @@ import {
   diffLineKind,
   dockedApprovals,
   hasMoreBelow,
+  keepHeldAllowFromMenu,
   reasonSentence,
 } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
@@ -245,10 +246,33 @@ describe('the approval card', () => {
     expect(key('Enter', { metaKey: true })).toBe('yes');
     expect(key('Escape')).toBe('no');
     expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, approval({ answer: 'no' }))).toBeUndefined();
+    // A held key repeats, and would allow each card as it appears.
+    for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(
+        approvalKey({ key: 'Enter', ctrlKey: false, metaKey: false, repeat: true, ...mods }, block),
+      ).toBeUndefined();
+    }
     // The arrows keep moving through the composer's text and history, and Space types a space.
     expect(key('ArrowDown')).toBeUndefined();
     expect(key('ArrowUp')).toBeUndefined();
     expect(key(' ')).toBeUndefined();
+  });
+
+  it('keeps a held Ctrl or Cmd+Enter from the app’s menu, whose Allow Once takes the same key, card or no card', () => {
+    const page = new EventTarget();
+    const stop = keepHeldAllowFromMenu(page as unknown as Window);
+    const taken = (init: { key: string; ctrlKey?: boolean; metaKey?: boolean; repeat?: boolean }) =>
+      !page.dispatchEvent(
+        Object.assign(new Event('keydown', { cancelable: true }), { ctrlKey: false, metaKey: false, ...init }),
+      );
+    expect(taken({ key: 'Enter', metaKey: true, repeat: true })).toBe(true);
+    expect(taken({ key: 'Enter', ctrlKey: true, repeat: true })).toBe(true);
+    // A new press is the card's, or the menu's; and other keys may repeat.
+    expect(taken({ key: 'Enter', metaKey: true })).toBe(false);
+    expect(taken({ key: 'Enter', repeat: true })).toBe(false);
+    expect(taken({ key: 'z', metaKey: true, repeat: true })).toBe(false);
+    stop();
+    expect(taken({ key: 'Enter', metaKey: true, repeat: true })).toBe(false);
   });
 
   it('names the allow key as the keyboard labels it: ⌘↩ on a Mac, Ctrl+Enter elsewhere', () => {

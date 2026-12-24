@@ -183,7 +183,7 @@ async function dock(blocks: Approval[]) {
     hints: () => container.querySelectorAll('.approval-key').map((h) => h.textContent),
     /** Presses a key with the focus on the page itself, and says whether a card took it. */
     key: async (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
-      const e = new FakeEvent('keydown', { key, ...mods });
+      const e = new FakeEvent('keydown', { key, timeStamp: await win.read(), ...mods });
       await act(async () => {
         win.document.body.dispatchEvent(e);
       });

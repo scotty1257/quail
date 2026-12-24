@@ -143,10 +143,13 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
       root.render(createElement(Page, { blocks: b, onAnswer, seen: now, onDockKey: (k) => dockKeys.push(k) })),
     );
   await render(blocks, seen);
-  const fire = (target: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) =>
-    act(async () => {
-      target.dispatchEvent(new FakeEvent(type, init));
+  const fire = async (target: FakeNode, type: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) => {
+    const e = new FakeEvent(type, init);
+    await act(async () => {
+      target.dispatchEvent(e);
     });
+    return e;
+  };
   const dock = () => node.querySelector('.approval-dock');
   const transcript = () => node.querySelector('.transcript');
   /** The cards in a part of the page, in order, each by the command it shows. */
@@ -185,9 +188,11 @@ async function page(blocks: Approval[], send: () => Promise<boolean> = () => Pro
       dock()
         ?.querySelectorAll('.approval-key')
         .map((h) => h.textContent) ?? [],
-    /** Presses a key with the focus on the page itself. */
-    key: (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) =>
-      fire(win.document.body, 'keydown', { key, ...mods }),
+    /** Presses a key with the focus on the page itself, once the cards have been read unless `mods` says when. */
+    key: async (
+      key: string,
+      mods: { ctrlKey?: boolean; metaKey?: boolean; repeat?: boolean; timeStamp?: number } = {},
+    ) => fire(win.document.body, 'keydown', { key, timeStamp: await win.read(), ...mods }),
     foldEnds: () => {
       const fold = dock()?.querySelector('[data-folding]');
       if (!fold) throw new Error('nothing is folding');
@@ -236,6 +241,46 @@ describe('the approval dock', () => {
     Object.assign(box, { scrollTop: 700 });
     await p.fire(box, 'scroll');
     expect(line()).toBeUndefined();
+  });
+
+  it('answers one card with a held key: the next takes a new press', async () => {
+    const p = await page([approval(1)]);
+    await p.key('Enter', { metaKey: true });
+    await p.foldEnds();
+    await p.render([approval(1, { answer: 'yes' }), approval(2)]);
+    for (let i = 0; i < 3; i++) await p.key('Enter', { metaKey: true, repeat: true });
+    expect(p.answers).toEqual(['yes']);
+    expect(p.docked()).toEqual(['step 2']);
+    await p.key('Enter', { metaKey: true });
+    expect(p.answers).toEqual(['yes', 'yes']);
+  });
+
+  it('takes no answer from a key pressed before the card could be seen', async () => {
+    const before = performance.now();
+    const p = await page([approval(1)]);
+    // Handled only now, since the page was busy drawing the card; and one pressed as it came into view.
+    for (const timeStamp of [before, undefined]) {
+      const now = await win.read().then((t) => t - 1000);
+      const allow = await p.key('Enter', { metaKey: true, timeStamp: timeStamp ?? now });
+      // The app's menu must not have it either: its Allow Once is the same key.
+      expect(allow.defaultPrevented).toBe(true);
+      const no = await p.key('Escape', { timeStamp: timeStamp ?? now });
+      expect(no.defaultPrevented).toBe(false);
+    }
+    expect(p.answers).toEqual([]);
+    await p.key('Escape');
+    expect(p.answers).toEqual(['no']);
+  });
+
+  it('starts that wait again when an older card gets the keys', async () => {
+    const p = await page([approval(1), approval(2)]);
+    await p.key('Enter', { metaKey: true });
+    await p.foldEnds();
+    await p.render([approval(1), approval(2, { answer: 'yes' })]);
+    await p.key('Enter', { metaKey: true, timeStamp: performance.now() });
+    expect(p.answers).toEqual(['yes']);
+    await p.key('Enter', { metaKey: true });
+    expect(p.answers).toEqual(['yes', 'yes']);
   });
 
   it('gives a card answered elsewhere straight to the transcript', async () => {

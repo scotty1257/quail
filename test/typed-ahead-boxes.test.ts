@@ -9,6 +9,7 @@ import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
+import { LET_GO_MS } from '../src/ui/keyinput';
 import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -151,11 +152,11 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     return app;
   };
 
-  /** Once the grace period after its frame is over, the box takes an answer. */
+  /** Once the grace period after its frame is over, the box takes an answer: a new press, also of the same key. */
   async function answersLater(t: ReturnType<typeof terminal>, answers: unknown[]) {
     for (let k = 0; !answers.length && k < 100; k++) {
       await wait(20);
-      extra += APPROVAL_GRACE_MS;
+      extra += LET_GO_MS;
       t.stdin.push('1');
       await until(t.read, 'the key to be read');
       await wait(5);
@@ -195,4 +196,68 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
       await answersLater(t, answers);
     },
   );
+
+  /** The key goes down and stays down for two seconds: once, again after the delay before repeats, then quickly. */
+  async function hold(t: ReturnType<typeof terminal>, bytes: string, opened: () => Promise<void>) {
+    const press = async (after: number) => {
+      extra += after;
+      t.stdin.push(bytes);
+      await until(t.read, 'the key to be read');
+      // Ink waits a moment after an Escape, which could be the start of another key.
+      await wait(bytes === '\x1b' ? 60 : 5);
+    };
+    await press(10 * APPROVAL_GRACE_MS);
+    await opened();
+    await press(500);
+    for (let k = 0; k < 15; k++) await press(90);
+  }
+
+  it.each([
+    ['a command', '\r'],
+    ['a command', 'y'],
+    ['a command', '1'],
+    ['a command', '\x1b'],
+    ['a question', '\r'],
+    ['a question', '1'],
+    ['an undo conflict', '\r'],
+  ])('held down over %s answers it, and not the next one: %j', async (name, bytes) => {
+    const box = BOXES[name];
+    const t = terminal();
+    const answers: unknown[] = [];
+    const answer = (a: unknown) => answers.push(a);
+    const { rerender } = mount(t, box.draw(1, answer));
+    await until(() => t.shows(box.on(1)), 'the first box');
+    await wait(20);
+    await hold(t, bytes, async () => {
+      expect(answers).toHaveLength(1);
+      rerender(box.draw(2, answer));
+      await until(() => t.shows(box.on(2)), 'the second box');
+      await wait(20);
+    });
+    expect(answers).toHaveLength(1);
+    // Let go, and pressed again.
+    extra += LET_GO_MS;
+    t.stdin.push(bytes);
+    await until(() => answers.length > 1, 'the second answer');
+    expect(answers).toHaveLength(2);
+  });
+
+  it('takes another key at once, such as y after an Enter', async () => {
+    const box = BOXES['a command'];
+    const t = terminal();
+    const answers: unknown[] = [];
+    const answer = (a: unknown) => answers.push(a);
+    const { rerender } = mount(t, box.draw(1, answer));
+    await until(() => t.shows(box.on(1)), 'the first box');
+    await wait(20);
+    extra += APPROVAL_GRACE_MS;
+    t.stdin.push('\r');
+    await until(() => answers.length === 1, 'the first answer');
+    rerender(box.draw(2, answer));
+    await until(() => t.shows(box.on(2)), 'the second box');
+    await wait(20);
+    extra += APPROVAL_GRACE_MS;
+    t.stdin.push('y');
+    await until(() => answers.length === 2, 'the second answer');
+  });
 });

@@ -1,8 +1,6 @@
-/**
- * How long after the approval dialog appears before a key can answer it. Someone typing their next message while
- * the model works can't stop in time when the dialog pops up; ~150 ms covers the keys already on their way.
- */
-export const APPROVAL_GRACE_MS = 150;
+import { APPROVAL_GRACE_MS } from '../interaction/approvals';
+
+export { APPROVAL_GRACE_MS };
 
 /** The parts of an Ink key that decide whether it can answer a dialog. */
 export interface KeyMods {

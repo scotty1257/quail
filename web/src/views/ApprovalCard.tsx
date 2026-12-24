@@ -35,6 +35,7 @@ import {
   holdAllow,
   isAllowKey,
   keptWith,
+  pressedInSight,
   type QuestionButton,
   questionButtons,
   reasonSentence,
@@ -147,6 +148,19 @@ export function ApprovalCard({
     [decisionId, onAnswer],
   );
 
+  // When this card was first drawn as the one the window's keys answer. Until then every key came too early.
+  const shownAt = useRef(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    if (!autoFocus || !waiting) return;
+    const frame = requestAnimationFrame(() => {
+      shownAt.current = performance.now();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      shownAt.current = Number.POSITIVE_INFINITY;
+    };
+  }, [autoFocus, waiting]);
+
   useEffect(() => {
     if (!autoFocus || !waiting) return;
     const onKey = (e: KeyboardEvent) => {
@@ -155,6 +169,11 @@ export function ApprovalCard({
       const answer = approvalKey(e, block, open);
       // Another card's open form holds Allow Once back (holdAllow).
       if (!answer || (answer === 'yes' && allowHeld())) return;
+      if (!pressedInSight(e, shownAt.current)) {
+        // Nor may the app's menu have it: its Allow Once, the same key, would allow what nobody has read.
+        if (answer === 'yes') e.preventDefault();
+        return;
+      }
       // Taken here, in the capture phase, the key never reaches a focused button's own keydown as well.
       e.preventDefault();
       e.stopPropagation();

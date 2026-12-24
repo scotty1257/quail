@@ -1,6 +1,12 @@
 import type { ApprovalRequest } from '../agent/events';
 
 /**
+ * How long after an approval appears before a key can answer it, in the terminal and on the page. Someone typing their
+ * next message while the model works can't stop in time when it pops up; ~150 ms covers the keys already on their way.
+ */
+export const APPROVAL_GRACE_MS = 150;
+
+/**
  * The verb each tool shows in the UI ("Edit", "Run"). It lives outside src/ui so a module that isn't UI can name a
  * tool; theme.ts re-exports it, so UI modules keep their import.
  */

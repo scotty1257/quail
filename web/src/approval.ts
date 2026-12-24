@@ -1,4 +1,4 @@
-import { approvalChoices } from '../../src/interaction/approvals';
+import { APPROVAL_GRACE_MS, approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
 import { pickedOption } from '../../src/interaction/question';
 import { toolRowVerb } from './activity';
@@ -154,7 +154,8 @@ function escapeIsTaken(target: unknown): boolean {
 /**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
  * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
- * (escapeIsTaken) or is only repeating while held: the press that closed a menu must not go on to decline. With the
+ * (escapeIsTaken). A key that only repeats while held answers nothing: the press that closed a menu must not go on to
+ * decline, and the one that allowed a call must not go on to allow the next, before anyone has seen it. With the
  * Edit or the note form `open` no key answers: the owner has chosen to change the command or to decline with words, so
  * Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined when the key does nothing.
  *
@@ -167,10 +168,29 @@ export function approvalKey(
   block: Approval,
   open?: 'edit' | 'feedback',
 ): 'yes' | 'no' | undefined {
-  if (block.answer !== undefined || open !== undefined || block.question) return undefined;
-  if (e.key === 'Escape' && block.choices.includes('no')) return e.repeat || escapeIsTaken(e.target) ? undefined : 'no';
+  if (e.repeat || block.answer !== undefined || open !== undefined || block.question) return undefined;
+  if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
   if (isAllowKey(e) && block.choices.includes('yes')) return 'yes';
   return undefined;
+}
+
+/**
+ * Whether a key was pressed with the card already in sight, by the event's own time: the page may have been busy
+ * drawing the card when the key went down, and handles it only afterwards. `shownAt` is when the card was drawn.
+ */
+export const pressedInSight = (e: { timeStamp: number }, shownAt: number): boolean =>
+  e.timeStamp - shownAt >= APPROVAL_GRACE_MS;
+
+/**
+ * Keeps a held Cmd/Ctrl+Enter from the app's menu for as long as the window lives, whether a card is up or not: the
+ * same key is the accelerator of its Allow Once, which would allow each approval as it arrives. Returns the stop.
+ */
+export function keepHeldAllowFromMenu(page: Pick<Window, 'addEventListener' | 'removeEventListener'>): () => void {
+  const take = (e: KeyboardEvent) => {
+    if (e.repeat && isAllowKey(e)) e.preventDefault();
+  };
+  page.addEventListener('keydown', take, true);
+  return () => page.removeEventListener('keydown', take, true);
 }
 
 /** One entry for each card whose Edit or note form holds Allow Once back. */

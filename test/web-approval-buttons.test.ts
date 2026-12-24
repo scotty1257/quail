@@ -154,10 +154,11 @@ async function page(
     /** Focuses `node`, as a Tab or a click on it would. */
     focus: (node: FakeNode) => act(async () => node.focus()),
     /** Presses a key where the browser sends it: on the element with the focus. */
-    key: (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
+    key: async (key: string, mods: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
+      const timeStamp = await win.read();
       const at = win.document.activeElement;
       if (!at) throw new Error('nothing has the focus');
-      return fire(at, 'keydown', { key, ...mods });
+      return fire(at, 'keydown', { key, timeStamp, ...mods });
     },
     /** Types `text` into a field, as the owner would. */
     type: async (field: FakeNode, text: string) => {

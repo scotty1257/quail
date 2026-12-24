@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Announcer } from './announcer';
-import { allowHeld, subscribeAllowHeld } from './approval';
+import { allowHeld, keepHeldAllowFromMenu, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
 import './app.css';
@@ -407,6 +407,8 @@ function useDesktopWindow(
     bridge.state({ sessionId, cwd: reported, canStop, approvalWaiting, allowHeld: held, questionWaiting });
     if (reported !== undefined) noteReported(reported);
   }, [sessionId, reported, canStop, approvalWaiting, held, questionWaiting]);
+
+  useEffect(() => (bridge ? keepHeldAllowFromMenu(window) : undefined), []);
 
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
