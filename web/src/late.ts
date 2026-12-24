@@ -1,0 +1,151 @@
+import type { Method } from '../../src/engine/protocol/intents';
+
+/*
+ * What becomes of a request the page made while there was no engine to ask. The connection holds it for the next
+ * socket (Connection.ask), which can come a second later or when the laptop is opened the next morning. By then the
+ * owner may have done something else on another device, which a change that comes late must not undo.
+ */
+
+/** A change that goes within HOLDS_MS of the press or not at all, as it could then undo or hit something newer. */
+export interface Press {
+  /** What Quail did not do, after "so Quail did not". */
+  notDone: string;
+  /** What the owner does to have it after all, before "if you still want to". */
+  again: string;
+}
+
+/** Whether a request may go late (LATE). */
+export type Lateness =
+  /** It changes nothing, so it goes whenever there is an engine again. The only kind that waits for a sign-in too. */
+  | 'reads'
+  /** It changes something, and does no harm however late it goes. */
+  | 'safe'
+  /** It says itself what it is for (a turn, an approval, the words it replaces), and does nothing else late. */
+  | 'own'
+  | Press;
+
+/**
+ * How long after the press a change may still go out, in ms of the clock: a timer stands still while the machine
+ * sleeps. Within it a newer change made on another device can still be undone, as when both are online.
+ */
+export const HOLDS_MS = 60_000;
+
+const press = (notDone: string, again: string): Press => ({ notDone, again });
+
+/** Every method the page can ask for, and whether it may go late. A new one goes in here (the compiler asks for it). */
+export const LATE = {
+  // Conversations. A new one starts, or a saved one opens as it is.
+  'session.open': 'safe',
+  'session.snapshot': 'reads',
+  'session.share': 'reads',
+  'session.close': press('close the conversation', 'Close it again'),
+  'session.diff': 'reads',
+  'session.context': 'reads',
+  // It names a message by its number, and takes along all that came after it: those sent from the phone too.
+  'session.revise': press('change the conversation', 'Do it again'),
+  // The page shows it above the box as not sent yet, until it goes (Connection.unsure).
+  'turn.submit': 'own',
+  // It names its turn and stops no other. One that names none is for a command: see pressOf.
+  'turn.interrupt': 'own',
+  // Auto on, an hour late, would let commands run that nobody is there to ask about.
+  'session.setAuto': press('change auto mode', 'Change it again'),
+  'queue.recall': press('take the message out of the queue', 'Do it again'),
+  'queue.send': press('send the queued message', 'Press Send again'),
+  // It names its approval or question, which is answered once. So does an answer to a command's question.
+  'decision.answer': 'own',
+  'prompt.answer': 'own',
+  'command.list': 'reads',
+  // /clear, /model, /plan and the like, typed or pressed. What was typed goes back in the box.
+  'command.invoke': press('run the command', 'Do it again'),
+  // It names the copy the engine asked for.
+  'copy.done': 'own',
+  'session.attach': 'reads',
+  'request.outcome': 'reads',
+  'session.live': 'reads',
+  'image.read': 'reads',
+
+  // Saved conversations.
+  'sessions.list': 'reads',
+  'sessions.inspect': 'reads',
+  'sessions.rename': press('rename the conversation', 'Rename it again'),
+  'sessions.pin': press('pin or unpin the conversation', 'Do it again'),
+  // The conversation may have been continued on another device by then.
+  'sessions.delete': press('go on with the delete', 'Press Delete again'),
+
+  // Memory, todos and settings.
+  'memory.list': 'reads',
+  // A new fact replaces the one it contradicts, which may be the newer of the two.
+  'memory.add': press('add the fact', 'Add it again'),
+  // It says which words it replaces (`was`), and is refused when the fact says something else by then.
+  'memory.edit': 'own',
+  'memory.forget': press('forget the fact', 'Press Forget again'),
+  'memory.restore': press('bring the fact back', 'Do it again'),
+  // The last change by then may be another one.
+  'memory.undo': press('undo the last change', 'Press Undo last change again'),
+  'memory.history': 'reads',
+  'memory.people': 'reads',
+  // It writes the profile anew from the facts there are when it runs.
+  'memory.profile': 'safe',
+  'episodes.list': 'reads',
+  'todos.set': press('change the todo', 'Press its box again'),
+  'config.fields': 'reads',
+  'config.set': press('change the setting', 'Change it again'),
+  'doctor.run': 'reads',
+  'stats.get': 'reads',
+  'models.list': 'reads',
+  'files.complete': 'reads',
+
+  // Projects. A clone makes a new folder, and is refused when there is one of that name.
+  'projects.list': 'reads',
+  'projects.clone': 'safe',
+  'projects.remove': press('remove the project', 'Press Remove again'),
+
+  // Extensions.
+  'extensions.list': 'reads',
+  'extensions.get': 'reads',
+  'extensions.skill.save': press('save the skill', 'Press Save again'),
+  'extensions.skill.delete': press('delete the skill', 'Press Delete again'),
+  'extensions.mcp.save': press('save the server', 'Press Save again'),
+  'extensions.mcp.remove': press('remove the server', 'Press Remove again'),
+  'extensions.enable': press('change the switch', 'Press it again'),
+  // It ends the calls that run on them.
+  'extensions.restart': press('restart the servers', 'Press Restart servers again'),
+
+  // The 3D viewer and the mockups: every page that shows the conversation shares one view, selection and pick. The
+  // two pictures answer a request of the engine's by its id, and are refused once it waits no more.
+  'viewer.mesh': 'reads',
+  'viewer.snapshot': 'own',
+  'viewer.camera': press('turn the 3D part', 'Turn it again'),
+  'viewer.clip': press('cut the 3D part', 'Do it again'),
+  'viewer.select': press('select that on the 3D part', 'Select it again'),
+  'viewer.flag': press('change the flag', 'Do it again'),
+  'mockup.html': 'reads',
+  'mockup.picture': 'own',
+  'mockup.open': press('open the mockup', 'Open it again'),
+  'mockup.pick': press('take your pick', 'Press Use this again'),
+  'mockup.point': press('take the element you pointed at', 'Point at it again'),
+  'mockup.keep': press('save the mockup', 'Press Save again'),
+
+  // Speech to words and back: nothing of it is kept.
+  'voice.transcribe.start': 'reads',
+  'voice.transcribe.append': 'reads',
+  'voice.transcribe.finish': 'reads',
+  'voice.transcribe.cancel': 'reads',
+  'voice.synthesize': 'reads',
+} as const satisfies Record<Method, Lateness>;
+
+/** A Stop that names no turn is for a command (/compact), and would stop whichever command runs by then. */
+const STOP_COMMAND = press('stop the command', 'Press Stop again');
+
+/** The press a request is, when it may go within HOLDS_MS only. */
+export function pressOf(method: Method, params: unknown): Press | undefined {
+  const how: Lateness = LATE[method];
+  if (typeof how === 'object') return how;
+  const namesTurn = typeof (params as { turnId?: unknown } | null)?.turnId === 'string';
+  return method === 'turn.interrupt' && !namesTurn ? STOP_COMMAND : undefined;
+}
+
+/** What the page says of a press that HOLDS_MS kept from going out. */
+export function tooLateText({ notDone, again }: Press): string {
+  return `The connection was away for more than a minute, so Quail did not ${notDone}. ${again} if you still want to.`;
+}

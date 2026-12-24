@@ -1,5 +1,5 @@
 import { type ListCard, readCardDisplay } from '../../src/interaction/card';
-import { type Connection, type EventFrame, RequestError } from './connection';
+import { type Connection, cameTooLate, type EventFrame, RequestError } from './connection';
 
 /** What the engine said of a todo, and when, by the engine's own clock: no time here is the page's. */
 interface Said {
@@ -61,6 +61,8 @@ const SLOW_MS = 1000;
 
 /** The sentence for a tick that was taken back. The change may have been saved when only the answer was lost. */
 function tickProblem(e: unknown): string {
+  // One that came too late was not made for sure, and its own sentence says what to press.
+  if (cameTooLate(e)) return (e as Error).message;
   const reason = e instanceof Error ? e.message.trim() : '';
   const said = reason && !/[.!?]$/.test(reason) ? `${reason}.` : reason;
   return ['Could not confirm the change.', said, 'Try again.'].filter(Boolean).join(' ');

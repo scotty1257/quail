@@ -516,9 +516,11 @@ sign-in that asked for the delete is told; to any other the answer is `null`. Th
 answer for one minute after the delete. After that it has `waitedGone: true` in their place, so the client can say that
 they are lost. Another client's delete of the same conversation is a request of its own and never gets them.
 
-A client whose connection is away should not hold a `sessions.delete` for long: the conversation may be continued on
-another device meanwhile. The page lets one go out up to a minute after it was pressed, by the clock, and then asks the
-owner to press Delete again.
+A client whose connection is away should not hold a change for long: a newer one may be made on another device meanwhile,
+and a conversation it deletes may be continued there. `web/src/late.ts` says of every method whether the page may send it
+late. Most changes go out up to a minute after they were pressed, by the clock, and then the owner is asked to press
+again. A message, an approval, a Stop for a turn and an edit that sends `was` say what they are for, so they go whenever
+the connection is back.
 
 A command that sent the client a `client.effect` (a copy, a file to save, a pane to open) is the exception. The hub sends
 an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it

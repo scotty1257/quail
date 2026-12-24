@@ -1,0 +1,197 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { type Method, methodSchemas } from '../src/engine/protocol/intents';
+import type { ListCard } from '../src/interaction/card';
+import { Connection, untilAnswered, type WebSocketLike } from '../web/src/connection';
+import { LATE } from '../web/src/late';
+import { sendStop } from '../web/src/stop';
+import { ticksOf, tickTodo } from '../web/src/ticks';
+
+/*
+ * What becomes of a request made while the connection is away (web/src/late.ts): the page holds it, and the engine
+ * may be back a second later or when the laptop is opened the next morning.
+ */
+
+const READY = JSON.stringify({
+  kind: 'ready',
+  protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+  engine: { version: 'test' },
+  capabilities: [...CAPABILITIES],
+  limits: { maxFrameBytes: MAX_FRAME_BYTES },
+});
+
+/** The clock moves by hand: a timer stands still while the machine sleeps, and the page must not count on one. */
+let slept = 0;
+beforeEach(() => {
+  slept = 0;
+  const real = Date.now;
+  vi.spyOn(Date, 'now').mockImplementation(() => real() + slept);
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** A page whose connection is away: `back(ms)` brings it back after that long. No request gets an answer. */
+function away() {
+  const sockets: WebSocketLike[] = [];
+  const retries: (() => void)[] = [];
+  const asked: { method: string; params: unknown }[] = [];
+  const connection = new Connection({
+    url: 'wss://quail.example/ws',
+    socket: () => {
+      const socket: WebSocketLike = {
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send: (text) => {
+          const frame = JSON.parse(text);
+          if (frame.kind === 'request') asked.push({ method: frame.method, params: frame.params });
+        },
+        close() {},
+      };
+      sockets.push(socket);
+      return socket;
+    },
+    schedule: (_ms, fn) => retries.push(fn),
+  });
+  const opens = () => {
+    sockets.at(-1)?.onopen?.();
+    sockets.at(-1)?.onmessage?.({ data: READY });
+  };
+  const signIn = () => {
+    connection.connect();
+    opens();
+  };
+  signIn();
+  sockets[0].onclose?.({ code: 1006 });
+  return {
+    connection,
+    signIn,
+    methods: () => asked.map((a) => a.method),
+    back: (ms: number) => {
+      slept += ms;
+      retries.pop()?.();
+      opens();
+    },
+  };
+}
+
+type Page = ReturnType<typeof away>;
+/** Asks for a method without its params, which the connection does not read. */
+const ask = ({ connection }: Page, method: Method, params: unknown = {}) =>
+  (connection.request as (method: Method, params: unknown) => Promise<unknown>)(method, params);
+/** The error a request has failed with by now, or undefined while it waits. */
+async function failedWith(asked: Promise<unknown>) {
+  let error: { code?: string; message: string } | undefined;
+  asked.catch((e) => {
+    error = e;
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  return error;
+}
+
+const late = (notDone: string, again: string) =>
+  `The connection was away for more than a minute, so Quail did not ${notDone}. ${again} if you still want to.`;
+
+/** The changes that are sent within a minute of the press or not at all, with what the owner reads then. */
+const PRESSES: Partial<Record<Method, string>> = {
+  'session.close': late('close the conversation', 'Close it again'),
+  'session.revise': late('change the conversation', 'Do it again'),
+  'session.setAuto': late('change auto mode', 'Change it again'),
+  'queue.recall': late('take the message out of the queue', 'Do it again'),
+  'queue.send': late('send the queued message', 'Press Send again'),
+  'command.invoke': late('run the command', 'Do it again'),
+  'sessions.rename': late('rename the conversation', 'Rename it again'),
+  'sessions.pin': late('pin or unpin the conversation', 'Do it again'),
+  'sessions.delete': late('go on with the delete', 'Press Delete again'),
+  'memory.add': late('add the fact', 'Add it again'),
+  'memory.forget': late('forget the fact', 'Press Forget again'),
+  'memory.restore': late('bring the fact back', 'Do it again'),
+  'memory.undo': late('undo the last change', 'Press Undo last change again'),
+  'todos.set': late('change the todo', 'Press its box again'),
+  'config.set': late('change the setting', 'Change it again'),
+  'projects.remove': late('remove the project', 'Press Remove again'),
+  'extensions.skill.save': late('save the skill', 'Press Save again'),
+  'extensions.skill.delete': late('delete the skill', 'Press Delete again'),
+  'extensions.mcp.save': late('save the server', 'Press Save again'),
+  'extensions.mcp.remove': late('remove the server', 'Press Remove again'),
+  'extensions.enable': late('change the switch', 'Press it again'),
+  'extensions.restart': late('restart the servers', 'Press Restart servers again'),
+  'viewer.camera': late('turn the 3D part', 'Turn it again'),
+  'viewer.clip': late('cut the 3D part', 'Do it again'),
+  'viewer.select': late('select that on the 3D part', 'Select it again'),
+  'viewer.flag': late('change the flag', 'Do it again'),
+  'mockup.open': late('open the mockup', 'Open it again'),
+  'mockup.pick': late('take your pick', 'Press Use this again'),
+  'mockup.point': late('take the element you pointed at', 'Point at it again'),
+  'mockup.keep': late('save the mockup', 'Press Save again'),
+};
+/** The changes that go however late it is: they do no harm then, or say themselves what they are for. */
+const ANY_TIME: Method[] = [
+  'session.open',
+  'turn.submit',
+  'decision.answer',
+  'prompt.answer',
+  'copy.done',
+  'memory.edit',
+  'memory.profile',
+  'projects.clone',
+  'viewer.snapshot',
+  'mockup.picture',
+];
+const HOUR = 3_600_000;
+
+describe('a request made while the connection is away', () => {
+  it('has a rule for every method: a new one goes in the table in web/src/late.ts', () => {
+    expect(Object.keys(LATE).sort()).toEqual(Object.keys(methodSchemas).sort());
+  });
+
+  it.each(Object.entries(PRESSES))('%s goes within a minute, and later says it was not done', async (name, said) => {
+    const method = name as Method;
+    const soon = away();
+    const sent = ask(soon, method);
+    soon.back(59_000);
+    expect(soon.methods()).toEqual([method]);
+    expect(await failedWith(sent)).toBeUndefined();
+
+    const hourLater = away();
+    const tooLate = ask(hourLater, method);
+    hourLater.back(60_001);
+    expect(hourLater.methods()).toEqual([]);
+    expect(await failedWith(tooLate)).toMatchObject({ code: 'late', message: said });
+  });
+
+  it('goes however late when that does no harm, or when it changes nothing', async () => {
+    const others = (Object.keys(methodSchemas) as Method[]).filter((m) => !(m in PRESSES) && m !== 'turn.interrupt');
+    const page = away();
+    for (const method of others) ask(page, method).catch(() => {});
+    page.back(HOUR);
+    expect(page.methods()).toEqual(others);
+  });
+
+  it('a Stop goes however late when it names its turn, and within a minute when it is for a command', async () => {
+    const page = away();
+    sendStop(page.connection.request.bind(page.connection), { sessionId: 's1', turnId: 't4' }).catch(() => {});
+    const forCommand = sendStop(page.connection.request.bind(page.connection), { sessionId: 's1', turnId: null });
+    page.back(HOUR);
+    expect(page.methods()).toEqual(['turn.interrupt']);
+    expect((await failedWith(forCommand))?.message).toBe(late('stop the command', 'Press Stop again'));
+  });
+
+  it('is not asked again by itself once it was too late', async () => {
+    const page = away();
+    const asked = untilAnswered(() => ask(page, 'sessions.rename'));
+    page.back(HOUR);
+    expect(await failedWith(asked)).toMatchObject({ code: 'late' });
+    expect(page.methods()).toEqual([]);
+  });
+
+  it('says of a todo that was not ticked only what happened', async () => {
+    const page = away();
+    const ticks = ticksOf(tickTodo(page.connection));
+    const ticked = ticks.toggle(7, false, {} as ListCard);
+    page.back(HOUR);
+    await ticked;
+    expect(ticks.read().get(7)).toMatchObject({ problem: late('change the todo', 'Press its box again') });
+    expect(page.methods()).toEqual([]);
+  });
+});

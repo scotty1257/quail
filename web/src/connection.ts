@@ -4,6 +4,7 @@ import type { Frame } from '../../src/engine/protocol/frames';
 import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
 import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
 import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
+import { HOLDS_MS, type Press, pressOf, tooLateText } from './late';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
@@ -28,10 +29,17 @@ export interface WebSocketLike {
   onerror: (() => void) | null;
 }
 
+/**
+ * Why the page did not get an answer, beside the engine's own codes: `offline` when the connection dropped, `late` when
+ * it was back too late for a change (late.ts). The engine never heard of a late one, and it is not asked again by itself
+ * (untilAnswered).
+ */
+type NoAnswer = 'offline' | 'late';
+
 /** A failed request: the protocol's error code and its sentence, shown to the owner as it is. */
 export class RequestError extends Error {
   constructor(
-    readonly code: ErrorCode | 'offline',
+    readonly code: ErrorCode | NoAnswer,
     message: string,
     /** With 'offline': the request had gone out when the connection dropped, so the engine may have acted on it. */
     readonly sent = false,
@@ -68,6 +76,11 @@ function cannotTell(method: Method): string {
   return method === 'sessions.delete' ? CANNOT_TELL_DELETE : CANNOT_TELL;
 }
 
+/** Whether a change was not made because the connection was back too late for it (late.ts). */
+export function cameTooLate(e: unknown): boolean {
+  return (e as { code?: unknown } | null | undefined)?.code === 'late';
+}
+
 /**
  * Asks until the engine answers, yes or no: a request a dropped connection failed is made again, and waits for the
  * next socket. Only for requests that may be made twice (a read, an attach), as the engine may have heard the first.
@@ -100,16 +113,6 @@ export type Unsure = UnsureMessage | UnsureStop;
 const NONE_UNSURE: readonly Unsure[] = [];
 
 export const DROPPED = 'The connection dropped.';
-
-/**
- * How long after the owner pressed Delete it may still go out, in ms of the clock: a timer stands still while the
- * machine sleeps. Later the conversation may have been continued on another device, so they are asked to press again.
- */
-export const DELETE_HOLDS_MS = 60_000;
-
-/** What the page says of a delete that DELETE_HOLDS_MS kept from going out. */
-export const DELETE_TOO_LATE =
-  'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.';
 
 export interface ConnectionOptions {
   url: string;
@@ -150,14 +153,16 @@ export interface Follower {
 }
 
 /**
- * A request as it goes on the wire. `sessionId` is the conversation it is for, if any. After `until`, by the clock, it
- * is too late to send it (DELETE_HOLDS_MS).
+ * A request as it goes on the wire. `sessionId` is the conversation it is for, if any. One with a `press` is too late to
+ * send HOLDS_MS after it was `asked` for.
  */
 interface Outgoing {
   requestId: string;
   text: string;
   sessionId?: string;
-  until?: number;
+  press?: Press;
+  /** The clock (Date.now) when the page asked. */
+  asked: number;
 }
 
 function generationParam(generation: string | undefined): { generation?: string } {
@@ -363,7 +368,8 @@ export class Connection {
       requestId,
       text: JSON.stringify({ kind: 'request', requestId, method, params }),
       ...sessionOf(params),
-      ...(method === 'sessions.delete' ? { until: Date.now() + DELETE_HOLDS_MS } : {}),
+      press: pressOf(method, params),
+      asked: Date.now(),
     };
     if (this.state === 'ready') {
       this.transmit(request);
@@ -374,13 +380,19 @@ export class Connection {
     if (told) this.setUnsure(told.sessionId, requestId, { ...told.said, sent: false });
   }
 
-  /** Puts a request on the socket, unless it has failed meanwhile or waited for one too long. */
-  private transmit({ requestId, text, until }: Outgoing): void {
+  /** Fails a request that has not gone out. */
+  private fail(requestId: string, why: RequestError): void {
+    const waiting = this.pending.get(requestId);
+    this.pending.delete(requestId);
+    waiting?.reject(why);
+  }
+
+  /** Puts a request on the socket, unless it has failed meanwhile or is a change that waited for one too long. */
+  private transmit({ requestId, text, press, asked }: Outgoing): void {
     const waiting = this.pending.get(requestId);
     if (!waiting) return;
-    if (until !== undefined && Date.now() > until) {
-      this.pending.delete(requestId);
-      waiting.reject(new RequestError('offline', DELETE_TOO_LATE));
+    if (press && Date.now() - asked > HOLDS_MS) {
+      this.fail(requestId, new RequestError('late', tooLateText(press)));
       return;
     }
     waiting.sent = true;

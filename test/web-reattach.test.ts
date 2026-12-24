@@ -6,6 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
+import { activeRecords, addRecord } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
 import { WAITS_FOR_GATE } from './shell-gate';
@@ -1069,12 +1070,13 @@ describe('a conversation deleted on another page or device', () => {
       };
       try {
         expect(await pressedOffline('s-soon', 59_000)).toEqual({ deleted: ['s-soon'], gone: [], failed: [] });
-        expect(await pressedOffline('s-hour', 3_600_000)).toEqual(
-          dropped(
-            'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.',
-            's-hour',
-          ),
-        );
+        const reason =
+          'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.';
+        expect(await pressedOffline('s-hour', 3_600_000)).toEqual({
+          deleted: [],
+          gone: [],
+          failed: [{ id: 's-hour', reason, code: 'late' }],
+        });
       } finally {
         clock.mockRestore();
       }
@@ -1128,6 +1130,62 @@ describe('a conversation deleted on another page or device', () => {
       () => JSON.stringify(a.conversations.get(sessionId)).includes('Still here.') || undefined,
       'an answer',
     );
+  });
+});
+
+describe('changes pressed on a laptop that is offline, while the phone makes newer ones', () => {
+  const save = (id: string, title: string) =>
+    store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: project() }, []);
+  const reason = (r: PromiseSettledResult<unknown>) => (r.status === 'rejected' ? r.reason.message : r.value);
+  const late = (did: string) => `The connection was away for more than a minute, so Quail did not ${did}`;
+
+  it('leaves the phone’s as they are when the laptop is back an hour later, and says so', async () => {
+    const real = Date.now;
+    let slept = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + slept);
+    try {
+      const back: (() => void)[] = [];
+      const laptop = page((_ms, fn) => back.push(fn));
+      const phone = page();
+      const open = await laptop.conversations.open({ cwd: project(), mode: 'code' });
+      await phone.conversations.attach(open);
+      save('s-trip', 'Trip');
+      const lives = addRecord({ text: 'Lives in Porto.', source: 'user' });
+      const todo = store.addTodo('Buy milk');
+      laptop.sockets[0].drop();
+      await waitFor(() => back[0], 'the drop');
+
+      const pressed = Promise.allSettled([
+        laptop.connection.request('sessions.rename', { sessionId: 's-trip', title: 'From the laptop' }),
+        laptop.connection.request('memory.undo', {}),
+        laptop.connection.request('memory.forget', { uid: lives.uid }),
+        laptop.connection.request('todos.set', { id: todo, done: true }),
+        laptop.connection.request('session.setAuto', { sessionId: open, auto: true }),
+        laptop.connection.request('memory.edit', { uid: lives.uid, text: 'Lives in Faro.', was: 'Lives in Porto.' }),
+      ]);
+      await phone.connection.request('sessions.rename', { sessionId: 's-trip', title: 'From the phone' });
+      await phone.connection.request('memory.edit', { uid: lives.uid, text: 'Lives in Lisbon.' });
+      slept = 3_600_000;
+      back[0]();
+      const said = (await pressed).map(reason);
+
+      const { sessions } = await phone.connection.request('sessions.list', {});
+      expect(sessions.find((s) => s.id === 's-trip')?.title).toBe('From the phone');
+      expect(activeRecords().map((r) => r.text)).toEqual(['Lives in Lisbon.']);
+      expect(store.todoById(todo)?.done).toBe(0);
+      expect(phone.conversations.get(open)?.status.auto).toBe(false);
+      expect(said).toEqual([
+        late('rename the conversation. Rename it again if you still want to.'),
+        late('undo the last change. Press Undo last change again if you still want to.'),
+        late('forget the fact. Press Forget again if you still want to.'),
+        late('change the todo. Press its box again if you still want to.'),
+        late('change auto mode. Change it again if you still want to.'),
+        // This one goes however late it is: it says which words it is for, and the fact says others by now.
+        expect.stringContaining('This fact changed after the page loaded'),
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
