@@ -155,6 +155,10 @@ describe('a calculation card', () => {
     expect(line.result).toBe('\\displaystyle = 1{,}234.5678');
   });
 
+  it('puts ≈ before a result the calculator rounded, not after an equals sign', () => {
+    expect(tex('10000 / 3', '≈ 3333.33333333').result).toBe('\\displaystyle \\approx 3{,}333.33333333');
+  });
+
   it('does not take the comma between two arguments for a separator', () => {
     expect(tex('round(12345, 2)').expression).toContain('12{,}345');
   });

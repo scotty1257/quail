@@ -193,6 +193,13 @@ describe('a calculation', () => {
     expect(toneOf(draw(calc), '= 25.488')).toBe('accent');
   });
 
+  it('puts ≈ before a result the calculator rounded, not after an equals sign', () => {
+    const rounded: CardDisplay = { kind: 'calc', lines: [{ expression: '1 / 3', result: '≈ 0.333333333333' }] };
+    expect(lines(rounded)).toEqual(['1/3 ≈ 0.333333333333']);
+    expect(lines(rounded, { width: 16 })).toEqual(['1/3', '≈ 0.333333333333']);
+    expect(lines(rounded, { plain: true })).toEqual(['1 / 3 ≈ 0.333333333333']);
+  });
+
   it('puts the result under an expression too long to share its line', () => {
     expect(lines(calc, { width: 20 })).toEqual(['(86.40 × 1.18)/4', '= 25.488', '√(4!)', '= 4.89897948556636']);
   });

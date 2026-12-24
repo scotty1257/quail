@@ -75,7 +75,8 @@ describe('typesetting a calculation', () => {
 
   it.each(CALC_FUNCTIONS)('knows the calculator function %s and how many arguments it takes', (name) => {
     for (const count of [0, 1, 2, 3]) {
-      const expression = `${name}(${Array(count).fill('1').join(', ')})`;
+      // Arguments that every function has a value for: there is no acos(2), and no logarithm to the base 1.
+      const expression = `${name}(${['1', '2', '2'].slice(0, count).join(', ')})`;
       const tex = calcTex(expression);
       expect(!tex.startsWith('\\text{'), expression).toBe(reads(expression));
       expect(() => typeset(tex)).not.toThrow();
@@ -128,10 +129,10 @@ describe('stacking a division', () => {
   });
 
   it.each([
-    ['sqrt(4)!', '√4!', 'sqrt(4!)', '√(4!)'],
-    ['sqrt(2^3)^2', '√(2³)²', 'sqrt(2^32)', '√(2³²)'],
-    ['cbrt(-8)^2', '³√-8²', 'cbrt(-8^2)', '³√(-8²)'],
-    ['sqrt(sqrt(4)!)^3^3', '√(√4!)^(3³)', 'sqrt(sqrt(4)!^3^3)', '√(√4!^(3³))'],
+    ['sqrt(4)!', '(√4)!', 'sqrt(4!)', '√(4!)'],
+    ['sqrt(2^3)^2', '(√(2³))²', 'sqrt(2^32)', '√(2³²)'],
+    ['cbrt(-8)^2', '(³√(-8))²', 'cbrt(-8^2)', '³√(-8²)'],
+    ['sqrt(sqrt(4)!)^3^3', '(√((√4)!))^(3³)', 'sqrt(sqrt(4)!^3^3)', '√((√4)!^(3³))'],
   ])('tells %s from its twin with the root round more', (outer, outerLine, inner, innerLine) => {
     expect(latexToUnicode(calcTex(outer))).toBe(outerLine);
     expect(latexToUnicode(calcTex(inner))).toBe(innerLine);
@@ -141,12 +142,13 @@ describe('stacking a division', () => {
     ['\\sqrt{x^2y}', '√(x²y)'],
     ['\\sqrt{n!m}', '√(n!m)'],
     ['\\sqrt{x^{1/2}y}', '√(x^(1/2)y)'],
-    ['\\sqrt{x^qy}', '√(x^qy)'],
-    ['\\sqrt{y\\sqrt{2}x^2z}', '√(y√2x²z)'],
+    ['\\sqrt{x^qy}', '√(x^(q)y)'],
+    ['\\sqrt{y\\sqrt{2}x^2z}', '√(y√(2)x²z)'],
     ['\\sqrt{x^2}', '√(x²)'],
     ['\\sqrt{(x^2)}', '√(x²)'],
-    ['\\sqrt{\\sqrt[3]{2}}', '√³√2'],
-    ['\\sqrt{xy}', '√xy'],
+    ['\\sqrt{\\sqrt[3]{2}}', '√(³√2)'],
+    ['\\sqrt{xy}', '√(xy)'],
+    ['\\sqrt{(a)(b)}', '√((a)(b))'],
   ])('keeps under the root all of %s', (tex, line) => {
     expect(latexToUnicode(tex)).toBe(line);
   });
@@ -213,7 +215,7 @@ describe('stacking a division', () => {
       compared++;
       const tex = calcTex(expression);
       expect(() => typeset(tex), expression).not.toThrow();
-      expect(workedOut(latexToUnicode(tex)), `${expression} read as ${latexToUnicode(tex)}`).toBe(value);
+      expect(workedOut(latexToUnicode(tex)), `${expression} read as ${latexToUnicode(tex)}`).toEqual(value);
     }
     expect(compared).toBeGreaterThan(2000);
   }, 60_000);

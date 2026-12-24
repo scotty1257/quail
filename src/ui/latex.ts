@@ -701,16 +701,28 @@ function term(s: string): string {
   return single || LONE_ROOT.test(t) ? t : `(${t})`;
 }
 
+/** Whether one pair of parentheses holds all of `s`, so that it needs no second pair: `(x²)`, but not `(a)(b)`. */
+function inParentheses(s: string): boolean {
+  if (!s.startsWith('(') || !s.endsWith(')')) return false;
+  let depth = 0;
+  for (const c of s.slice(0, -1)) {
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0) return false;
+  }
+  return true;
+}
+
 /** `\sqrt{…}`: the argument in parentheses unless it is one letter or number, since a bare √ doesn't show its end. */
 function root(r: Reader): Piece {
   const index = optional(r)?.trim();
   const body = argument(r).replace(/\s+/g, ' ').trim();
   const small = index ? script('^', index) : undefined;
+  const wrapped = inParentheses(body) ? body : `(${body})`;
+  const held = LONE_ATOM.test(body) ? body : wrapped;
   // An index without small letters would read as a factor: y^(1/q), not q√y.
-  if (index && small?.text.startsWith('^'))
-    return other(`${LONE_ATOM.test(body) ? body : `(${body})`}^(1/${term(index)})`);
+  if (index && small?.text.startsWith('^')) return other(`${held}^(1/${term(index)})`);
   const sign = `${small?.text ?? ''}√`;
-  return { kind: 'root', text: sign + (LONE_ATOM.test(body) ? body : `(${body})`), apart: `${sign}(${body})` };
+  return { kind: 'root', text: sign + held, apart: sign + wrapped };
 }
 
 /** A command, the reader just past its backslash. `spacing` applies LaTeX's rule for the space that ends its name. */
