@@ -11,8 +11,8 @@ import { nearest } from './check';
 /** The tools a run can have: quail's own, and those of its MCP servers. */
 export interface KnownTools {
   has(name: string): boolean;
-  /** Whether there is any MCP server, on or off. The names of its tools are known only while it runs. */
-  hasServers(): boolean;
+  /** How the tools' names of each MCP server start, on or off: `fs_`. The rest is known only while it runs. */
+  serverPrefixes(): string[];
   /**
    * Whether a rule's pattern has something to be matched with in a call of this tool (ruleSubject in settings.ts), so
    * `memory(forget*)` is told apart from a rule that can apply. True when that isn't known.
@@ -35,13 +35,13 @@ export function knownTools(config: { mcp?: unknown } = {}): KnownTools {
   return {
     // Any other character of a server's tool is a _ in its name (mcpToolName): `fs_read ` and `fs_read,fs_write` are none.
     has: (name) => OWN.has(name) || (/^[\w-]+$/.test(name) && ofServers().some((prefix) => name.startsWith(prefix))),
-    hasServers: () => ofServers().length > 0,
+    serverPrefixes: ofServers,
     takesPattern: (name) => !OWN.has(name) || WITH_PATTERN.has(name),
   };
 }
 
 /** Rules and hooks never see call_tool itself, only the tool it runs. */
-const OWN_NAMES = TOOL_NAMES.filter((name) => name !== 'call_tool');
+export const OWN_NAMES = TOOL_NAMES.filter((name) => name !== 'call_tool');
 const OWN = new Set(OWN_NAMES);
 /** Those with a command, an address, a search, an agent or a file to match a pattern with; test/tool-names.test.ts. */
 const WITH_PATTERN = new Set([

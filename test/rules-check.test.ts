@@ -404,6 +404,8 @@ describe('the hooks of config.toml', () => {
   const said = (match: string, ...more: string[]) =>
     read('[[hooks]]', 'event = "PreToolUse"', 'command = "fake"', `match = ${JSON.stringify(match)}`, ...more).said;
   const EXACT = `Write the tools' exact names, such as "edit_file|write_file".`;
+  const OF_SERVER =
+    'A tool of an MCP server is called <server>_<tool>: "github_.*" is every tool of a server called github.';
   const SERVER = ['[mcp.servers.fs]', 'command = "x"'];
 
   it.each([
@@ -420,15 +422,59 @@ describe('the hooks of config.toml', () => {
     ['touch', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
     ['fs_read', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
     ['(Edit|Write)', `matches no tool quail has, so the hook never runs. ${EXACT}`],
-    ['mcp_.*', `matches no tool quail has, so the hook never runs. ${EXACT}`],
+    ['Edit.*', `matches no tool quail has, so the hook never runs. ${EXACT}`],
+    ['mcp_.*', `matches no tool quail has, so the hook never runs. ${OF_SERVER}`],
+    ['mcp__fake__delete', `names a tool quail doesn't have, so the hook never runs. ${OF_SERVER}`],
+    ['edit_file|mcp__.*', `has a part that matches no tool quail has, so the hook doesn't run for it. ${OF_SERVER}`],
+    [
+      'edit_file|(Edit|Write)|Read.*',
+      `has parts that match no tool quail has, so the hook doesn't run for them. ${EXACT}`,
+    ],
+    ['call_tool', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
   ])('say so when their match names no tool: %s', (match, sentence) => {
     expect(said(match)).toEqual([`hooks[0].match (line 4) ${sentence}`]);
   });
 
-  it('say so of a pattern that can be no MCP tool either, when there are MCP servers', () => {
-    expect(said('(?:Edit|Write)', ...SERVER)).toHaveLength(1);
-    for (const match of ['fs_read|fs_write', '(fs_read|fs_write)', '.*_delete'])
-      expect(said(match, ...SERVER)).toEqual([]);
+  it.each([
+    'mcp__.*',
+    'Edit.*',
+    'mcp__fs__(read|write)',
+    '^(?:Edit|Write)$',
+    'Notebook\\w+',
+    'fs-.*',
+    '[A-Z].*',
+    'f_.+',
+    'f\\d_read',
+    'fs(?=x).*',
+    '(?!fs|[a-z]+_).*x',
+  ])('say so of a pattern that fits no tool of the MCP servers there are either: %s', (match) => {
+    expect(said(match, ...SERVER)).toEqual([
+      expect.stringMatching(/^hooks\[0\]\.match \(line 4\) matches no tool quail has, so the hook never runs\. /),
+    ]);
+  });
+
+  it.each([
+    'fs_read|fs_write',
+    '(fs_read|fs_write)',
+    '.*_delete',
+    'fs_.*',
+    '^fs_(read|write)$',
+    '(?:edit_file|fs)_?.*',
+    '[a-z]+_read',
+    'f.{1,3}read',
+    '(?!mcp).*',
+    '(?!fs_read).+_write',
+    '(?<server>fs|db)_.*',
+    '(f)s_\\1oo',
+    'fs_\\bx|.*\\Bread',
+    'edit_file|fs_[^|)r].*',
+    'fs_\\(|fs_\\||fs_x',
+  ])('say nothing of a pattern that a tool of an MCP server can match: %s', (match) => {
+    expect(said(match, ...SERVER)).toEqual([]);
+  });
+
+  it('say nothing of mcp__.* when a server is called mcp, on or off', () => {
+    expect(said('mcp__.*', '[mcp.servers.mcp]', 'command = "x"', 'enabled = false')).toEqual([]);
   });
 
   it.each([
@@ -442,7 +488,7 @@ describe('the hooks of config.toml', () => {
     expect(said(match, ...SERVER)).toEqual([`hooks[0].match (line 4) ${sentence}`]);
   });
 
-  it.each(['edit_file|write_file', '', '.*', '(edit|write)_file', 'edit_file|mcp_.*'])('say nothing of %j', (match) => {
+  it.each(['edit_file|write_file', '', '.*', '(edit|write)_file', 'edit_file|'])('say nothing of %j', (match) => {
     expect(said(match)).toEqual([]);
   });
 

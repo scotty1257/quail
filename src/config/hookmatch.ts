@@ -1,6 +1,6 @@
-import { TOOL_NAMES } from '../llm/toolnames';
+import { alternatives, matchesFrom } from '../util/openregex';
 import { type ConfigIssue, hookIssues } from './check';
-import { type KnownTools, meantTools } from './namedtools';
+import { type KnownTools, meantTools, OWN_NAMES } from './namedtools';
 import { MAX_REPORTED, type SettingPath } from './rules';
 
 /**
@@ -39,17 +39,32 @@ function matchProblem(match: string, tools: KnownTools, trusted: boolean): strin
   // Only the | means something here: "edit_file,write_file" is one long name, which no tool has.
   const names = /^[\w\- |,;/]+$/.test(match) ? match.split('|').filter((name) => name) : [];
   if (names.length) return namesProblem(names, tools);
-  if (!trusted || (tools.hasServers() && canFitServerTool(match))) return undefined;
-  const whole = new RegExp(`^(?:${match})$`);
-  return TOOL_NAMES.some((name) => whole.test(name))
-    ? undefined
-    : `matches no tool quail has, so the hook never runs. ${EXACT_NAMES}`;
+  if (!trusted) return undefined;
+  const parts = alternatives(match);
+  const useless = parts.filter((part) => !canFit(part, tools));
+  if (!useless.length) return undefined;
+  const one = useless.length === 1;
+  const problem =
+    useless.length === parts.length
+      ? 'matches no tool quail has, so the hook never runs'
+      : `has ${one ? 'a part that matches' : 'parts that match'} no tool quail has, so the hook doesn't run for ${one ? 'it' : 'them'}`;
+  return `${problem}. ${howToWrite(useless)}`;
 }
 
-/** Whether a pattern can fit an MCP tool's name, which always has a `_`: none of these signs means it has no way to. */
-const canFitServerTool = (match: string) => /[_.[\\]/.test(match);
+/**
+ * Whether one alternative of a `match` can fit a tool: one of quail's, or one of an MCP server, of which only the start
+ * of the name is known while it doesn't run.
+ */
+function canFit(part: string, tools: KnownTools): boolean {
+  const whole = new RegExp(`^(?:${part})$`);
+  return OWN_NAMES.some((name) => whole.test(name)) || tools.serverPrefixes().some((start) => matchesFrom(part, start));
+}
 
-const EXACT_NAMES = 'Write the tools\' exact names, such as "edit_file|write_file".';
+/** What to write for names or patterns that fit no tool. `mcp__github__delete` is how Claude Code names a server's tool. */
+const howToWrite = (wrong: string[]) =>
+  wrong.some((part) => part.includes('mcp_'))
+    ? 'A tool of an MCP server is called <server>_<tool>: "github_.*" is every tool of a server called github.'
+    : 'Write the tools\' exact names, such as "edit_file|write_file".';
 
 /** What is wrong with a `match` that is only names, `edit_file|write_file`. */
 function namesProblem(names: string[], tools: KnownTools): string | undefined {
@@ -64,5 +79,5 @@ function namesAdvice(wrong: string[], tools: KnownTools): string {
   const trimmed = wrong.map((name) => name.trim());
   if (trimmed.every((name) => tools.has(name))) return 'Take out the spaces: they count as part of a name.';
   const meant = meantTools(trimmed);
-  return meant.length ? `Did you mean "${meant.join('|')}"?` : EXACT_NAMES;
+  return meant.length ? `Did you mean "${meant.join('|')}"?` : howToWrite(trimmed);
 }
