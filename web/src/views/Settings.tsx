@@ -458,8 +458,9 @@ export function SettingsSections({
 
 /**
  * What to send to config.set when a field changes, or undefined for nothing: the same key and value the page sent
- * before it used Astryx fields. Text saves only when it differs from the last saved value; a number is clamped to the
- * field's own min and max (the bounds the server checks) and never NaN; a switch sends its boolean; a choice its string.
+ * before it used Astryx fields. Text saves without the spaces around it, as the engine keeps it, and only when it
+ * differs from the last saved value; a number is clamped to the field's own min and max (the bounds the server checks)
+ * and never NaN; a switch sends its boolean; a choice its string.
  */
 export function valueToSave(field: FieldWithValue, next: Value | null, saved: Value | undefined): Value | undefined {
   if (next === null) return undefined;
@@ -471,7 +472,9 @@ export function valueToSave(field: FieldWithValue, next: Value | null, saved: Va
     return clamped === saved ? undefined : clamped;
   }
   if (typeof next !== 'string') return undefined;
-  return next === String(saved ?? '') ? undefined : next;
+  const before = String(saved ?? '');
+  const text = next.trim();
+  return next === before || text === before ? undefined : text;
 }
 
 /** The sentence under a number field whose text could not be read as a number; undefined when it was fine. */
@@ -508,14 +511,15 @@ export function fieldHolds(
  */
 function ModelSetting({
   field,
+  model,
   change,
   models,
 }: {
   field: FieldWithValue;
+  model: string;
   change: (next: Value | null) => void;
   models: ModelSource;
 }): ReactNode {
-  const [model, setModel] = useState(String(field.value ?? ''));
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -525,7 +529,6 @@ function ModelSetting({
   };
   const choose = (next: string) => {
     show(false);
-    setModel(next);
     change(next);
   };
   const facts = modelButtonFacts(models.loaded.data?.models, model);
@@ -575,46 +578,46 @@ function ModelSetting({
 }
 
 /**
- * The one-line control for a field's kind; every change goes to `change`. A text or number field saves when it is
- * left, so what is in it meanwhile goes to `onDraft`, and a number field's unreadable text to `onEntryError`. A
- * model setting saves the model picked for it. A machine-only field is disabled.
+ * The one-line control for a field's kind; every change goes to `change`. A switch, a dropdown and a model setting
+ * show `value`, so a refused change goes back by itself. A text or number field saves on Enter or when it is left, so
+ * what is in it meanwhile is its own and goes to `onDraft`, and a number field's unreadable text to `onEntryError`. A
+ * machine-only field is disabled.
  */
 function FieldControl({
   field,
+  value,
   change,
   onDraft,
   onEntryError,
   models,
 }: {
   field: FieldWithValue;
+  value: Value | undefined;
   change: (next: Value | null) => void;
   onDraft: (next: Value | null) => void;
   onEntryError: (hasError: boolean) => void;
   models: ModelSource;
 }) {
   const disabled = !field.editable;
-  const [text, setText] = useState(field.value === undefined || field.value === null ? '' : String(field.value));
-  const [flag, setFlag] = useState(field.value === true);
-  const [choice, setChoice] = useState(String(field.value ?? ''));
-  const [number, setNumber] = useState(typeof field.value === 'number' ? field.value : null);
+  const [text, setText] = useState(String(value ?? ''));
+  const [number, setNumber] = useState(typeof value === 'number' ? value : null);
   // The latest value the number field reports, read by the commit that follows it in the same event.
   const numberRef = useRef(number);
   const [entryError, setEntryError] = useState<string>();
   const hasEntryError = entryError !== undefined;
   useEffect(() => onEntryError(hasEntryError), [hasEntryError, onEntryError]);
-  if (isModelField(field)) return <ModelSetting field={field} change={change} models={models} />;
+  if (isModelField(field)) {
+    return <ModelSetting field={field} model={String(value ?? '')} change={change} models={models} />;
+  }
   if (field.kind === 'bool') {
     return (
       <Switch
         label={field.label}
         description={field.help}
         size="sm"
-        value={flag}
+        value={value === true}
         isDisabled={disabled}
-        onChange={(checked) => {
-          setFlag(checked);
-          change(checked);
-        }}
+        onChange={change}
       />
     );
   }
@@ -626,13 +629,9 @@ function FieldControl({
         options={(field.choices ?? []).map((c) => ({ value: c, label: c }))}
         variant="secondary"
         controlClassName="field-select"
-        value={choice}
+        value={String(value ?? '')}
         isDisabled={disabled}
-        onChange={(value) => {
-          if (value === null) return;
-          setChoice(value);
-          change(value);
-        }}
+        onChange={change}
       />
     );
   }
@@ -652,17 +651,22 @@ function FieldControl({
         onKeyDown={(e) => setEntryError((current) => entryErrorAfterKey(current, e.key))}
         // Astryx calls onChange for every arrow-key, wheel or stepper step, but main saved on commit (blur or Enter), so
         // a run of steps is one save and one "Saved." rather than a write per step.
-        onChange={(value) => {
+        onChange={(next) => {
           setEntryError(undefined);
-          setNumber(value);
-          numberRef.current = value;
-          onDraft(value);
+          setNumber(next);
+          numberRef.current = next;
+          onDraft(next);
         }}
         onBlur={() => change(numberRef.current)}
         onEnter={() => change(numberRef.current)}
       />
     );
   }
+  /** Saves what was typed and shows it as it is saved. A field that was only visited is left as it is. */
+  const commitText = () => {
+    if (text !== String(value ?? '')) setText(text.trim());
+    change(text);
+  };
   return (
     <TextInput
       label={field.label}
@@ -674,7 +678,9 @@ function FieldControl({
         setText(next);
         onDraft(next);
       }}
-      onBlur={() => change(text)}
+      onBlur={commitText}
+      // Astryx leaves out the Enter that ends an input method's composition.
+      onEnter={commitText}
     />
   );
 }
@@ -699,23 +705,40 @@ function Field({
 }) {
   const [result, setResult] = useState<{ text: string; failed: boolean }>();
   const [saved, setSaved] = useState<Value | undefined>((field.value ?? undefined) as Value | undefined);
+  // The value on its way to the engine. The control shows it until the answer: then it is the saved value, or gone.
+  const [sending, setSending] = useState<Value>();
+  const lastSend = useRef(0);
   const [draft, setDraft] = useState<Value | null>();
-  const [saving, setSaving] = useState(false);
   const [entryError, setEntryError] = useState(false);
-  const holds = fieldHolds(field, { draft, saved, saving, failed: result?.failed ?? false, entryError });
+  const failed = result?.failed ?? false;
+  const holds = fieldHolds(field, { draft, saved, saving: sending !== undefined, failed, entryError });
   useEffect(() => onHeld?.(field.key, holds), [field.key, holds, onHeld]);
 
+  /** What was typed is not saved yet, so "Saved." no longer holds; a refusal stays while it is being corrected. */
+  const edit = (next: Value | null) => {
+    setDraft(next);
+    setResult((last) => (last?.failed ? last : undefined));
+  };
+  const onEntryError = useCallback((hasError: boolean) => {
+    setEntryError(hasError);
+    // The line under the control was about an earlier value; the entry error now says what is wrong with this one.
+    if (hasError) setResult(undefined);
+  }, []);
+
   const change = async (next: Value | null) => {
-    const value = valueToSave(field, next, saved);
+    const value = valueToSave(field, next, sending ?? saved);
     if (value === undefined) {
       // Back at the saved value: the refusal was about a value that is no longer in the field.
       setResult((last) => (last?.failed ? undefined : last));
       return;
     }
-    setSaving(true);
+    const send = ++lastSend.current;
+    setSending(value);
     const error = await onSet(field.key, value);
-    setSaving(false);
     if (!error) setSaved(value);
+    // A later change is on its way, and its answer says how the setting ended up.
+    if (send !== lastSend.current) return;
+    setSending(undefined);
     const done = field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.';
     setResult({ text: error ?? done, failed: error !== undefined });
   };
@@ -723,9 +746,10 @@ function Field({
     <div className="field-row field-block" hidden={isHidden}>
       <FieldControl
         field={field}
+        value={sending ?? saved}
         change={(next) => void change(next)}
-        onDraft={setDraft}
-        onEntryError={setEntryError}
+        onDraft={edit}
+        onEntryError={onEntryError}
         models={models}
       />
       {!field.editable && <Badge variant="neutral" label={READ_ONLY_TEXT} />}

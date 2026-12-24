@@ -1,0 +1,253 @@
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FieldWithValue } from '../src/engine/protocol/results';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+
+/*
+ * What a settings row does once the engine has answered: React's client renderer on a fake document, with an engine
+ * that holds each save until the test lets it through. The dropdown and the model picker open popovers the fake
+ * document has not got, so stand-ins keep their props and a test picks by calling them as a pick would.
+ */
+
+const seen = vi.hoisted(() => ({
+  dropdown: undefined as { value: string; onChange: (value: string) => void } | undefined,
+  picker: undefined as { current: string; onPick: (id: string) => void } | undefined,
+}));
+
+vi.mock('@astryxdesign/core/Selector', () => ({
+  Selector: (props: NonNullable<typeof seen.dropdown> & { label: string }) => {
+    if (props.label !== 'Section') seen.dropdown = props;
+    return null;
+  },
+}));
+
+vi.mock('../web/src/views/ModelPicker', async (original) => ({
+  ...(await original<typeof import('../web/src/views/ModelPicker')>()),
+  ModelPicker: (props: NonNullable<typeof seen.picker>) => {
+    seen.picker = props;
+    return null;
+  },
+}));
+
+let win = installFakeWindow();
+let createRoot: typeof import('react-dom/client').createRoot;
+let Settings: typeof import('../web/src/views/Settings');
+const mounted: { root: Root; node: FakeNode }[] = [];
+
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  Settings = await import('../web/src/views/Settings');
+});
+
+beforeEach(() => {
+  win = installFakeWindow();
+  vi.stubGlobal('CSS', { supports: () => false, escape: (s: string) => s });
+});
+
+afterEach(async () => {
+  for (const { root, node } of mounted.splice(0)) {
+    await act(async () => root.unmount());
+    node.parentNode?.removeChild(node);
+  }
+  seen.dropdown = undefined;
+  seen.picker = undefined;
+  vi.unstubAllGlobals();
+});
+
+const setting = (over: Partial<FieldWithValue>): FieldWithValue => ({
+  key: 'userName',
+  section: 'You',
+  label: 'Your name',
+  help: 'What quail calls you.',
+  kind: 'text',
+  applies: 'now',
+  editable: true,
+  value: '',
+  ...over,
+});
+
+const NOTIFY = setting({ key: 'ui.notify', label: 'Notify', kind: 'bool', value: true });
+const STEPS = setting({ key: 'maxSteps', label: 'Max steps', kind: 'number', min: 1, max: 1000, value: 30 });
+
+/** One setting on the page, with the saves it asked for; each waits until the test answers it. */
+async function show(field: FieldWithValue) {
+  const sent: unknown[] = [];
+  const waiting: ((error?: string) => void)[] = [];
+  const onSet = (_key: string, value: unknown) => {
+    sent.push(value);
+    return new Promise<string | undefined>((resolve) => waiting.push(resolve));
+  };
+  const node = win.document.createElement('div');
+  win.document.body.appendChild(node);
+  const root = createRoot(node as unknown as Element);
+  mounted.push({ root, node });
+  await act(async () => root.render(createElement(Settings.SettingsView, { fields: [field], onSet })));
+  const row = () => node.querySelector('.field-row') as FakeNode;
+  return {
+    sent,
+    input: () => row().querySelector('input') as FakeNode & { checked: boolean },
+    /** What the row says, under its name and help. */
+    says: () => row().textContent,
+    /** The engine answers the oldest save it holds: saved, or refused with a sentence. */
+    answer: (error?: string) => act(async () => waiting.shift()?.(error)),
+  };
+}
+
+async function type(input: FakeNode, text: string) {
+  input.value = text;
+  await act(async () => void input.dispatchEvent(new FakeEvent('input')));
+}
+
+const pressEnter = (input: FakeNode, over: Partial<FakeEvent> = {}) =>
+  act(async () => void input.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', ...over })));
+
+const leave = (input: FakeNode) => act(async () => void input.dispatchEvent(new FakeEvent('focusout')));
+
+async function flip(input: FakeNode & { checked: boolean }) {
+  input.checked = !input.checked;
+  await act(async () => void input.dispatchEvent(new FakeEvent('click')));
+}
+
+describe('a text setting', () => {
+  it('saves on Enter, once, though the field is left before the engine has answered', async () => {
+    const s = await show(setting({}));
+    await type(s.input(), 'Ann');
+    await pressEnter(s.input());
+    expect(s.sent).toEqual(['Ann']);
+    await leave(s.input());
+    expect(s.sent).toEqual(['Ann']);
+    await s.answer();
+    expect(s.says().match(/Saved\./g)).toHaveLength(1);
+    await leave(s.input());
+    expect(s.sent).toEqual(['Ann']);
+  });
+
+  it("does not save on the Enter that ends an input method's composition", async () => {
+    const s = await show(setting({}));
+    await type(s.input(), 'にほん');
+    await pressEnter(s.input(), { isComposing: true });
+    // Safari ends the composition before the key, and marks the key with this code instead.
+    await pressEnter(s.input(), { keyCode: 229 });
+    expect(s.sent).toEqual([]);
+  });
+
+  it('is saved and shown without the spaces around it, and keeps the ones inside', async () => {
+    const s = await show(setting({}));
+    await type(s.input(), '  Ann Lee \t');
+    await pressEnter(s.input());
+    expect(s.sent).toEqual(['Ann Lee']);
+    await s.answer();
+    expect(s.input().value).toBe('Ann Lee');
+    await type(s.input(), 'Ann Lee ');
+    await leave(s.input());
+    expect(s.sent).toEqual(['Ann Lee']);
+    expect(s.input().value).toBe('Ann Lee');
+  });
+
+  it('is left alone when it is only visited, even one config.toml holds with spaces around it', async () => {
+    const s = await show(setting({ value: ' Ann ' }));
+    await leave(s.input());
+    expect(s.sent).toEqual([]);
+    expect(s.input().value).toBe(' Ann ');
+  });
+
+  it('keeps what was typed when it is refused, with the reason, and Enter sends it again', async () => {
+    const s = await show(setting({ value: 'Ann' }));
+    await type(s.input(), 'Bob');
+    await pressEnter(s.input());
+    await s.answer('The connection dropped.');
+    expect(s.input().value).toBe('Bob');
+    expect(s.says()).toContain('The connection dropped.');
+    await pressEnter(s.input());
+    expect(s.sent).toEqual(['Bob', 'Bob']);
+  });
+
+  it('no longer says "Saved." once it holds something that is not saved', async () => {
+    const s = await show(setting({}));
+    await type(s.input(), 'Ann');
+    await pressEnter(s.input());
+    await s.answer();
+    expect(s.says()).toContain('Saved.');
+    await type(s.input(), 'Anna');
+    expect(s.says()).not.toContain('Saved.');
+  });
+});
+
+describe('a refused change', () => {
+  it('puts a switch back to the saved value, with the reason beside it', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    expect(s.input().checked).toBe(false);
+    await s.answer('config.toml could not be written.');
+    expect(s.input().checked).toBe(true);
+    expect(s.says()).toContain('config.toml could not be written.');
+    // The next press asks for the same change again, and it holds.
+    await flip(s.input());
+    await s.answer();
+    expect(s.sent).toEqual([false, false]);
+    expect(s.input().checked).toBe(false);
+    expect(s.says()).toContain('Saved.');
+  });
+
+  it('goes back to the last value that was saved, not to the one the page opened with', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await s.answer();
+    await flip(s.input());
+    await s.answer('The connection dropped.');
+    expect(s.input().checked).toBe(false);
+  });
+
+  it('puts a dropdown back to the saved value', async () => {
+    const s = await show(setting({ kind: 'choice', choices: ['off', 'auto'], value: 'auto' }));
+    await act(async () => seen.dropdown?.onChange('off'));
+    expect(seen.dropdown?.value).toBe('off');
+    await s.answer('The connection dropped.');
+    expect(seen.dropdown?.value).toBe('auto');
+    expect(s.says()).toContain('The connection dropped.');
+  });
+
+  it('puts a model setting back to the saved model', async () => {
+    const s = await show(setting({ key: 'models.code', label: 'Code model', value: 'local/a' }));
+    await act(async () => seen.picker?.onPick('local/b'));
+    expect(seen.picker?.current).toBe('local/b');
+    await s.answer('The connection dropped.');
+    expect(seen.picker?.current).toBe('local/a');
+  });
+
+  it('waits for the last of several quick presses: an earlier answer does not move the switch', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await flip(s.input());
+    expect(s.sent).toEqual([false, true]);
+    await s.answer();
+    expect(s.input().checked).toBe(true);
+    expect(s.says()).not.toContain('Saved.');
+    await s.answer('The connection dropped.');
+    expect(s.input().checked).toBe(false);
+  });
+});
+
+describe('a number setting', () => {
+  it('drops an old "Saved." when what is typed is not a number', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await s.answer();
+    expect(s.sent).toEqual([40]);
+    expect(s.says()).toContain('Saved.');
+    await type(s.input(), 'abc');
+    await pressEnter(s.input());
+    expect(s.says()).toContain('Enter a number.');
+    expect(s.says()).not.toContain('Saved.');
+  });
+
+  it('saves once when Enter is followed by leaving the field before the engine has answered', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await leave(s.input());
+    expect(s.sent).toEqual([40]);
+  });
+});

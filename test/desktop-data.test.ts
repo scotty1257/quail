@@ -549,6 +549,13 @@ describe('settings', () => {
     expect(readFileSync(configPath(), 'utf8')).toMatch(/maxSteps = 40/);
   });
 
+  it('config.set drops the spaces around text, as the terminal does, and keeps the ones inside', async () => {
+    await result('config.set', { key: 'imageModel', value: '  google/gemini-3.1-flash-image \t' });
+    await result('config.set', { key: 'userName', value: ' Ann Lee ' });
+    expect(readFileSync(configPath(), 'utf8')).toContain('imageModel = "google/gemini-3.1-flash-image"');
+    expect(readFileSync(configPath(), 'utf8')).toContain('userName = "Ann Lee"');
+  });
+
   it('config.set refuses local.models and the other machine settings', async () => {
     for (const key of ['local.models', 'sandbox', 'autoApprove']) {
       const r = await call('config.set', { key, value: key === 'local.models' ? '/tmp' : true });

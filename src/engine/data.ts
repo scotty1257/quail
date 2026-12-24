@@ -482,7 +482,10 @@ function fieldWithValue(config: Config, field: ConfigField, operator: boolean) {
   return { ...field, value: fieldValue(config, field), editable: operator || !OPERATOR_ONLY.test(field.key) };
 }
 
-/** Saves one setting to config.toml; a machine setting only for an operator client. */
+/**
+ * Saves one setting to config.toml; a machine setting only for an operator client. Text loses the spaces around it, as
+ * in the terminal's settings and `quail config set`: a pasted " model " would name no model.
+ */
 function configSet(config: Config, key: string, value: TomlScalar, operator: boolean): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
@@ -490,7 +493,7 @@ function configSet(config: Config, key: string, value: TomlScalar, operator: boo
     return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
   }
   try {
-    saveField(configPath(), config, field, value);
+    saveField(configPath(), config, field, typeof value === 'string' ? value.trim() : value);
   } catch (e) {
     return failure('invalid', e instanceof Error ? e.message : String(e));
   }
