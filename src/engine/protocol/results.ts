@@ -312,8 +312,16 @@ export type MethodResults = {
   /** False when no copy waits under that id: it was said already. */
   'copy.done': { accepted: boolean };
   'session.attach': AttachResult;
-  /** `userName` (1.22) is what the owner's config says to call them; left out when it is not set. */
-  'session.live': { sessions: LiveSession[]; roots: string[]; userName?: string };
+  /**
+   * `userName` (1.22) is what the owner's config says to call them; left out when it is not set. `notify` (1.25) is
+   * ui.notify and ui.notifyAfter, for every conversation; an older engine leaves it out.
+   */
+  'session.live': {
+    sessions: LiveSession[];
+    roots: string[];
+    userName?: string;
+    notify?: { on: boolean; afterSeconds: number };
+  };
   'prompt.answer': { accepted: true };
   'sessions.list': { sessions: SessionRow[] };
   'sessions.inspect': SessionGlance;

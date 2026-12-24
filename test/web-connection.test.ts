@@ -145,7 +145,11 @@ const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, 
 describe('Connection', () => {
   it('request resolves with its reply and rejects on an error reply', async () => {
     const { connection } = connect();
-    expect(await connection.request('session.live', {})).toEqual({ sessions: [], roots: [root] });
+    expect(await connection.request('session.live', {})).toEqual({
+      sessions: [],
+      roots: [root],
+      notify: { on: true, afterSeconds: 20 },
+    });
     await expect(connection.request('session.snapshot', { sessionId: 'nope' })).rejects.toMatchObject({
       code: 'notFound',
     });
@@ -1021,13 +1025,6 @@ describe('what a page keeps for commands', () => {
     const conversations = new Conversations(connect().connection);
     const id = await conversations.open({ cwd: project(), mode: 'work' });
     expect(conversations.get(id)?.status.mode).toBe('work');
-  });
-
-  it('keeps whether the owner wants notifications (ui.notify) from the open reply', async () => {
-    const { connection } = connect();
-    const conversations = new Conversations(connection);
-    const id = await conversations.open({ cwd: root, mode: 'chat' });
-    expect(conversations.get(id)?.status).toMatchObject({ notify: true, notifyAfter: 20 });
   });
 });
 

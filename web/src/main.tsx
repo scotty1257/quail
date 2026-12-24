@@ -8,7 +8,7 @@ import { allowHeld, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
 import './app.css';
-import { Attention } from '../../src/interaction/attention';
+import { watchAttention } from './attention';
 import { composerAsks } from './composerask';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import {
@@ -89,30 +89,30 @@ const live = liveActivity(connection);
 /** How long after a turn starts its first message is saved, so a new conversation is in the list by then. */
 const FIRST_SAVE_MS = 1500;
 
-/** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
-const NOTIFY_AFTER_S = 20;
-
 const tabTitle = new TabTitle((title) => {
   document.title = title;
 });
 
 /** The app's menu bar, Dock and notifications do this job in the desktop app, so the page does not. */
-if (!bridge) watchAttention();
-
-function watchAttention(): void {
-  const attention = new Attention({
+if (!bridge) {
+  watchAttention({
+    connection,
+    live,
     hidden: () => document.hidden,
     now: () => Date.now(),
-    notify: ({ title, body }) => {
-      if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
+    cwdOf: (id) => conversations.get(id)?.status.cwd ?? '',
+    show: ({ title, body, tag }) => {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return () => {};
+      const notification = new Notification(title, { body, tag });
+      return () => notification.close();
     },
-    onCounts: (c) => tabTitle.waits(c.waiting),
-    notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
-    wants: (id) => conversations.get(id)?.status.notify !== false,
+    onWaiting: (count) => tabTitle.waits(count),
   });
-  connection.onEvent((f) => attention.onFrame(f, conversations.get(f.sessionId)?.status.cwd ?? ''));
+  askToNotify();
+}
 
-  /** Browsers only let a page ask to notify from something the owner did, so ask on the first click. */
+/** Browsers only let a page ask to notify from something the owner did, so ask on the first click. */
+function askToNotify(): void {
   addEventListener(
     'pointerdown',
     () => {

@@ -1,5 +1,5 @@
 /**
- * What the browser's tab is called: the page or the open conversation, then the app, with the number of approvals
+ * What the browser's tab is called: the page or the open conversation, then the app, with the number of conversations
  * waiting in front ("(2) Fix the login · Quail"). The app's windows have the same title, which macOS lists in the
  * Window menu. A document window is named for its file instead (documentTitle in document.ts).
  */
@@ -47,7 +47,7 @@ export class TabTitle {
     this.update();
   }
 
-  /** `count` approvals wait for the owner. */
+  /** `count` conversations wait for the owner, as the sidebar marks them. */
   waits(count: number): void {
     this.waiting = count;
     this.update();

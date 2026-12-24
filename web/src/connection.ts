@@ -245,6 +245,11 @@ export class Connection {
     return () => this.stateListeners.delete(fn);
   }
 
+  /** Whether there is an engine to ask now. True and false from before the first onState listener hears of it. */
+  isReady(): boolean {
+    return this.state === 'ready';
+  }
+
   /** Follow a conversation: after every reconnect it is attached again from `lastSeq()`. */
   follow(sessionId: string, follower: Follower): () => void {
     this.followers.set(sessionId, follower);

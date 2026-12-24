@@ -340,6 +340,16 @@ describe('the session hub', () => {
     expect((await client().result('session.live', {})).userName).toBe('Scotty');
   });
 
+  it('says with session.live whether and when to notify (protocol 1.25)', async () => {
+    expect((await client().result('session.live', {})).notify).toEqual({ on: true, afterSeconds: 20 });
+    const config = testConfig();
+    hub = new SessionHub({
+      config: { ...config, ui: { ...config.ui, notify: false, notifyAfter: 90 } },
+      roots: [root],
+    });
+    expect((await client().result('session.live', {})).notify).toEqual({ on: false, afterSeconds: 90 });
+  });
+
   describe('says which conversations run or wait, to every client (protocol 1.19)', () => {
     type LiveFrame = Extract<Frame, { kind: 'live' }>;
     const marks = (frames: Frame[]) =>

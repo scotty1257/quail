@@ -44,10 +44,6 @@ export interface StatusLine {
   contextCompactAt?: number;
   /** The conversation's folder, which a notification names by its last part. */
   cwd?: string;
-  /** ui.notify: whether the owner wants to hear when quail needs them. */
-  notify?: boolean;
-  /** ui.notifyAfter: a reply slower than this many seconds is worth a notification. */
-  notifyAfter?: number;
 }
 
 /** One conversation as the page shows it. Immutable: applyFrame returns a new state, or the same one for a repeat. */
@@ -324,16 +320,6 @@ function applyController(s: ConversationState, c: Controller): ConversationState
   }
 }
 
-/** The status fields a session.open or session.attach reply carries. */
-/** The open reply's `notify: {on, afterSeconds}`; nothing for a field that is missing or malformed. */
-function notifyAfterFrom(notify: unknown): { notify?: boolean; notifyAfter?: number } {
-  const n = notify as { on?: unknown; afterSeconds?: unknown } | undefined;
-  return {
-    ...(typeof n?.on === 'boolean' ? { notify: n.on } : {}),
-    ...(typeof n?.afterSeconds === 'number' && n.afterSeconds >= 0 ? { notifyAfter: n.afterSeconds } : {}),
-  };
-}
-
 /**
  * A reply's `viewer: { scene, meshId }`; undefined when missing or not that shape. The engine checked the scene against
  * its schema before it sent it, as it does for viewer.scene events, so the page doesn't parse it again (and so bundles
@@ -401,7 +387,6 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
     ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
     ...pick<string>('cwd', (v) => typeof v === 'string'),
     ...contextFrom(result),
-    ...notifyAfterFrom(result.notify),
   };
 }
 

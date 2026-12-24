@@ -330,6 +330,7 @@ export class SessionHub {
           result: {
             sessions: this.live(),
             roots: this.roots,
+            notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
             ...(this.config.userName.trim() ? { userName: this.config.userName.trim() } : {}),
           } satisfies MethodResult<'session.live'>,
         });

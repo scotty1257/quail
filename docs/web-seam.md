@@ -49,7 +49,8 @@ hub tells the main process about approvals and turns in every conversation, whic
 notifications and Quit's question even for conversations no window shows.
 
 Every client is also told, in a `live` frame, when any conversation starts or stops running or waiting for its owner,
-so the sidebar marks the ones no window shows. The frame holds the conversation's id and those two facts, which
+so the sidebar marks the ones no window shows, and in quail web the tab's title counts those that wait and a hidden tab
+notifies you of them (`web/src/attention.ts`). The frame holds the conversation's id and those two facts, which
 `session.live` already tells any client; a conversation's events still go only to the clients that follow it.
 
 ## How the iPhone app attaches

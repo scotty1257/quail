@@ -9,6 +9,12 @@ function projectName(cwd: string): string {
   return cwd.split('/').filter(Boolean).at(-1) ?? 'Quail';
 }
 
+/** What waits for the owner: a question, an approval, or, when a client was told no more than that something does, that. */
+function waitingText(block: unknown, project: string): string {
+  if (block === undefined) return `The conversation in ${project} needs your answer.`;
+  return `${isQuestion(block) ? 'A question' : 'An approval'} is waiting in ${project}.`;
+}
+
 /** Whether a waiting approval is a question the model asked (ask_user), not a call to allow. */
 function isQuestion(block: unknown): boolean {
   if (typeof block !== 'object' || block === null) return false;
@@ -23,10 +29,8 @@ function isQuestion(block: unknown): boolean {
 export function notificationFor(event: AttentionEvent, cwd: string): { title: string; body: string } {
   const project = projectName(cwd);
   switch (event.kind) {
-    case 'approval': {
-      const what = isQuestion(event.block) ? 'A question' : 'An approval';
-      return { title: 'Quail is waiting for you', body: `${what} is waiting in ${project}.` };
-    }
+    case 'approval':
+      return { title: 'Quail is waiting for you', body: waitingText(event.block, project) };
     case 'done':
       return { title: 'Quail has finished', body: `The reply in ${project} is ready.` };
     case 'error':

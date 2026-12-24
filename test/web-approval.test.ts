@@ -778,6 +778,10 @@ describe('attention', () => {
     expect(notificationFor({ kind: 'approval', block }, '/p/site').title).toBe('Quail is waiting for you');
     expect(notificationFor({ kind: 'done' }, '/p/site').title).toBe('Quail has finished');
     expect(notificationFor({ kind: 'error' }, '/p/site').title).toBe('Quail stopped with an error');
+    // A page told only that something waits claims neither an approval nor a question.
+    expect(notificationFor({ kind: 'approval', block: undefined }, '/p/site').body).toBe(
+      'The conversation in site needs your answer.',
+    );
     // With no folder to name, the body names the app.
     expect(notificationFor({ kind: 'done' }, '/').body).toBe('The reply in Quail is ready.');
   });
