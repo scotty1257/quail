@@ -449,6 +449,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: when the connection drops twice in a row, the page goes on following its conversation, so you can send without reloading. A link opened while the connection drops now opens, and Projects, Memory, Health, Changes, mockups, search and the slash menu fill in by themselves once it is back.
 - In the terminal, a key typed just before an approval, a question, an undo conflict or the trust question appears no longer answers it, even when the terminal is slow to draw.
 - In the terminal, a key pressed or text pasted the moment `/context` or `/model` opens now goes to it. Before, Enter or an arrow could be lost, and typed text could land in the prompt behind it.
+- An MCP tool's optional number, flag or list now works when the model sends it as text, instead of the call being refused.
+- MCP tools whose description starts on a new line (FastMCP's do) are now described to the model and found by `tool_search`. A server that sends empty descriptions or results no longer breaks `/mcp` or the call.
+- An MCP server whose url answers with a web page or nothing now fails at once and says so, instead of looking slow.
+- quail web and the app: messages no longer go missing when the connection drops while a conversation is being rebuilt.
 
 ## [0.4.0] - 2026-12-11
 
