@@ -574,6 +574,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A new terminal in the app starts empty instead of showing a closed one's text, and accents, emoji and scripts such as Hindi or Korean no longer garble a terminal or make it stop working. If a terminal does fail, it says so, keeps its shell running and offers Restart.
 - Quail gets its picture of a 3D part or a mockup even when the connection drops while the picture is being sent, or when you close the pane during the outage. With two windows open, one that can't draw it no longer answers for the one still drawing.
 - When a side pane closes, the keyboard goes to the button that brings it back, or to the message box, whatever closed the pane.
+- More tool calls that models write as text now run, and their markup no longer shows.
+- A tool call with a small JSON mistake keeps its arguments; when quail can't read them, the model is told what was wrong.
+- Two tool calls that a server streams under the same index now both run.
+- An answer that mentions `<think>` keeps all its words.
+- Reopening a conversation notices more ways it read a private file, so network calls ask first.
+- Deleting, editing or retrying a message now says when the turn changed files, even when the model called the edit tool by another name.
+- An old conversation that used an MCP file server asks before network calls when you reopen it, even if that server is off. Long conversations also reopen faster.
+- A call quail refused, stopped or you declined reads the same live and when you reopen the conversation. On the page it shows as failed, with the reason, while the turn runs.
+- A reopened edit no longer looks failed because its output was shortened, a file read again under another tool name isn't sent twice, and a shared or exported conversation names the tool that ran.
 
 ## [0.4.0] - 2026-12-11
 
