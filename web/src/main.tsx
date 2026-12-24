@@ -16,6 +16,7 @@ import {
   type CommandView,
   desktopBridge,
   markTitleBar,
+  menuPressTime,
   offlineText,
   recordsFolder,
   runCommand,
@@ -436,7 +437,12 @@ function useDesktopWindow(
           command,
           {
             ...commandView(view.current),
-            tooSoon: command.kind === 'allowOnce' && !menuMayAllow(view.current.pending?.decisionId, performance.now()),
+            tooSoon:
+              command.kind === 'allowOnce' &&
+              !menuMayAllow(
+                view.current.pending?.decisionId,
+                menuPressTime(command.at, { page: performance.now(), wall: Date.now() }),
+              ),
           },
           {
             request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,

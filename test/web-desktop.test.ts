@@ -4,6 +4,7 @@ import {
   commandAction,
   type DesktopBridge,
   markTitleBar,
+  menuPressTime,
   offlineText,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
@@ -158,6 +159,26 @@ describe('commandAction', () => {
     expect(commandAction({ kind: 'allowOnce' }, { ...view, tooSoon: true })).toBeUndefined();
     expect(commandAction({ kind: 'decline' }, { ...view, tooSoon: true })).toBeDefined();
     expect(commandAction({ kind: 'decline' }, { ...view, allowHeld: true })).toBeDefined();
+  });
+
+  it('knows when the menu was used on the page’s own clock, however late it hears of it', () => {
+    const clock = { page: 5000, wall: 1_800_000_000_000 };
+    expect(menuPressTime(clock.wall, clock)).toBe(5000);
+    expect(menuPressTime(clock.wall - 900, clock)).toBe(4100);
+    // No time with it: all the page knows is when it came.
+    expect(menuPressTime(undefined, clock)).toBe(5000);
+  });
+
+  it.each([
+    ['text', '1800000000000'],
+    ['nothing', null],
+    ['not a number', Number.NaN],
+    ['endless', Number.POSITIVE_INFINITY],
+    ['a time to come', 1_800_000_000_500],
+    ['a time on some other clock', 5000],
+    ['from before the page was opened', 1_800_000_000_000 - 5001],
+  ])('takes no time from the menu that is %s', (_what, at) => {
+    expect(menuPressTime(at, { page: 5000, wall: 1_800_000_000_000 })).toBeUndefined();
   });
 
   it('declines an unanswered approval', () => {

@@ -157,7 +157,8 @@ function conversationMenu(
         label: 'Allow Once',
         accelerator: 'CmdOrCtrl+Return',
         enabled: approval && focused?.allowHeld !== true && focused?.questionWaiting !== true,
-        click: () => send({ kind: 'allowOnce' }),
+        // With the time: a page that stands still hears of it late, and of a held key's repeats all at once.
+        click: () => send({ kind: 'allowOnce', at: Date.now() }),
       },
       { label: 'Decline', enabled: approval, click: () => send({ kind: 'decline' }) },
       separator,

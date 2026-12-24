@@ -2,6 +2,7 @@ import { act, createElement, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
+import { menuPressTime } from '../web/src/desktop';
 import type { Answer, SendAnswer } from '../web/src/views/ApprovalCard';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -320,7 +321,7 @@ describe('the approval dock', () => {
 
   /*
    * The app's menu has the same key as an accelerator, and gets it when the page does not: with the focus in a mockup's
-   * frame. It says nothing of a key held down, so a repeat is told by the time since the last.
+   * frame. It says when it was used but nothing of a key held down, so a repeat is told by the time since the last.
    */
   describe('and the app menu’s Allow Once', () => {
     const REPEAT_MS = 90;
@@ -344,6 +345,43 @@ describe('the approval dock', () => {
       // The menu's item was off until now, so nothing was heard of the key before.
       for (let at = 160; at < 3000; at += 400) expect(mayAllow('d1', drawn + at)).toBe(false);
       expect(mayAllow('d1', drawn + 10_000)).toBe(true);
+    });
+
+    it('goes by when the key was pressed, not by when a page that stood still hears of it', async () => {
+      const mayAllow = rules.allowFromMenu();
+      await page([approval(1), approval(2)]);
+      const wall = 1_800_000_000_000;
+      const start = await win.read();
+      /** The menu's command as the page hears it `late` ms after the key, `at` ms from the first press. */
+      const heard = (decisionId: string, at: number, late = 0) =>
+        mayAllow(decisionId, menuPressTime(wall + at, { page: start + at + late, wall: wall + at + late }));
+      expect(heard('d1', 0)).toBe(true);
+      // The page stands still from 100 to 1000 ms, and then hears the repeats of that time one after another.
+      for (let at = 500; at < 1000; at += REPEAT_MS) expect(heard('d2', at, 1000 - at)).toBe(false);
+      for (let at = 1000; at < 2000; at += REPEAT_MS) expect(heard('d2', at)).toBe(false);
+      // Let go and pressed again, while the page stands still once more.
+      expect(heard('d2', 3000, 900)).toBe(true);
+    });
+
+    it('allows nothing with a key pressed before the call could be read, however late the page hears of it', async () => {
+      const mayAllow = rules.allowFromMenu();
+      await page([approval(1)]);
+      await win.read();
+      const drawn = rules.cardDrawnAt('d1');
+      const wall = 1_800_000_000_000;
+      const heardLate = (at: number) => menuPressTime(wall - 5000 + at, { page: drawn + 5000, wall });
+      expect(mayAllow('d1', heardLate(-100))).toBe(false);
+      expect(mayAllow('d1', heardLate(2000))).toBe(true);
+    });
+
+    it('allows nothing with a time that is none, which changes nothing about a key held down', async () => {
+      const mayAllow = rules.allowFromMenu();
+      await page([approval(1), approval(2)]);
+      const now = await win.read();
+      expect(mayAllow('d1', undefined)).toBe(false);
+      expect(mayAllow('d1', now)).toBe(true);
+      expect(mayAllow('d2', undefined)).toBe(false);
+      expect(mayAllow('d2', now + 500)).toBe(false);
     });
 
     it('allows nothing that is not on the page', async () => {

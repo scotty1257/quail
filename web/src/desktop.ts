@@ -22,7 +22,8 @@ export interface RecentFolder {
 /** What the app's menus ask the focused window to do. */
 export type DesktopCommand =
   | { kind: 'stop' }
-  | { kind: 'allowOnce' }
+  /** Conversation ▸ Allow Once. `at` is when it was chosen, by the Mac's clock (menuPressTime). */
+  | { kind: 'allowOnce'; at?: number }
   | { kind: 'decline' }
   | { kind: 'reveal' }
   | { kind: 'newConversation' }
@@ -300,6 +301,19 @@ export interface CommandAction {
   reveal?: string;
   open?: { cwd: string; mode: string };
   composer?: ComposerAsk;
+}
+
+/**
+ * When the menu's Allow Once was chosen, on the page's own clock (performance.now), from the time its command carries.
+ * The page may have stood still since, so when it hears the command says little. `clock` is both clocks as it does. A
+ * command with no time counts from then, the only time there is. One that can't be right (no number, a time still to
+ * come, or from before the page was opened) gives undefined, which allows nothing (allowFromMenu).
+ */
+export function menuPressTime(at: unknown, clock: { page: number; wall: number }): number | undefined {
+  if (at === undefined) return clock.page;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at > clock.wall) return undefined;
+  const pressed = clock.page - (clock.wall - at);
+  return pressed >= 0 ? pressed : undefined;
 }
 
 /**

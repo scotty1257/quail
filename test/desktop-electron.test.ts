@@ -1067,9 +1067,25 @@ describe('menuTemplate', () => {
       'openFolderDialog',
       'settings',
       { kind: 'stop' },
-      { kind: 'allowOnce' },
+      { kind: 'allowOnce', at: expect.any(Number) },
       { kind: 'decline' },
       { kind: 'reveal' },
+    ]);
+  });
+
+  it('says when Allow Once was chosen, since a page that stands still hears of it late', () => {
+    const m = menu({ focused: state({ sessionId: 'a', approvalWaiting: true }) });
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 });
+    try {
+      m.click('Allow Once');
+      vi.setSystemTime(1_800_000_000_500);
+      m.click('Allow Once');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(m.sent).toEqual([
+      { kind: 'allowOnce', at: 1_800_000_000_000 },
+      { kind: 'allowOnce', at: 1_800_000_000_500 },
     ]);
   });
 

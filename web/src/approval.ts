@@ -216,17 +216,21 @@ export function keepHeldAllowFromMenu(page: Pick<Window, 'addEventListener' | 'r
 }
 
 /**
- * Whether the app menu's Allow Once may allow the call `decisionId`, asked as each of its commands arrives at `now`.
+ * Whether the app menu's Allow Once may allow the call `decisionId`, asked as each of its commands arrives. `at` is
+ * when the menu was used, not when the page heard of it (menuPressTime): a page that stood still hears a held key's
+ * repeats all at once and late, when the first of them would look like a new press. Without a time it can trust
+ * (undefined) it allows nothing.
  * The menu gets Cmd/Ctrl+Enter whenever the page does not, such as with the focus in a mockup's frame, and says
- * nothing of when the key went down or whether it only repeats. So the command has to come from a new press, told by
- * the time since the one before, and the card has to have been in sight for longer than a held key's repeats are
- * apart: with nothing to allow, the menu's item is off, and the first repeat to arrive looks like a new press.
+ * nothing of whether the key only repeats. So the command has to come from a new press, told by the time since the
+ * one before, and the card has to have been in sight for longer than a held key's repeats are apart: with nothing to
+ * allow, the menu's item is off, and the first repeat to arrive looks like a new press.
  */
-export function allowFromMenu(): (decisionId: string | undefined, now: number) => boolean {
+export function allowFromMenu(): (decisionId: string | undefined, at: number | undefined) => boolean {
   const presses = new KeyPresses();
-  return (decisionId, now) => {
-    const pressed = presses.note('allowOnce', now);
-    return pressed && decisionId !== undefined && now - cardDrawnAt(decisionId) >= LET_GO_MS;
+  return (decisionId, at) => {
+    if (at === undefined) return false;
+    const pressed = presses.note('allowOnce', at);
+    return pressed && decisionId !== undefined && at - cardDrawnAt(decisionId) >= LET_GO_MS;
   };
 }
 
