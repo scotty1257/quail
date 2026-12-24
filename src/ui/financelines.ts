@@ -2,6 +2,7 @@ import {
   type CompanyDisplay,
   type CompanyFacts,
   type CompanyPeriod,
+  currencyDecimals,
   type FinanceDisplay,
   type FinanceRange,
   formatBig,
@@ -110,12 +111,15 @@ const RANGE_WORDS: Record<Exclude<FinanceRange, '1d'>, string> = {
   max: 'all time',
 };
 
-/** A range in words. A day is today only where the market has not closed: on a Sunday it is Friday's session. */
+/** Whether the price is still from the session before: on a Sunday it is Friday's, and before the open yesterday's. */
+const isLastSession = (q: Quote) => q.state === 'closed' || q.state === 'pre';
+
+/** A range in words. A day is today only where the market has opened today. */
 function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
   if (range !== '1d') return RANGE_WORDS[range];
-  const closed = quotes.filter((q) => q.state === 'closed').length;
-  if (closed === 0) return 'today';
-  return closed === quotes.length ? 'last session' : 'today or last session';
+  const past = quotes.filter(isLastSession).length;
+  if (past === 0) return 'today';
+  return past === quotes.length ? 'last session' : 'today or last session';
 }
 
 /** The same in a sentence: "over 1 year", but "this year" and "today" as they are. */
@@ -152,17 +156,6 @@ function moveOf(abs: number, pct: number, decimals: number): Move {
 /** "0.89 (+0.26%)": the size of a move, whose direction the glyph or the word before it gives. */
 const changeText = (abs: number, pct: number, decimals: number) =>
   `${formatPrice(Math.abs(abs), decimals)} (${signedPercent(pct)})`;
-
-/** How a company's share price is written. Its payload has no `decimals`, so the currency's own count is used. */
-function currencyDecimals(currency: string): number {
-  try {
-    const format = new Intl.NumberFormat('en-US', { style: 'currency', currency });
-    return format.resolvedOptions().maximumFractionDigits ?? 2;
-  } catch {
-    // Not a three-letter code (USDT).
-    return 2;
-  }
-}
 
 // ── lines shared by the cards ───────────────────────────────────────────────
 

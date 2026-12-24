@@ -207,10 +207,11 @@ describe('the quote card', () => {
     expect(card[8]).toBe('As of Wed 23 Dec, 4:00 PM');
   });
 
-  it('names the range in words, and only the open, pre-market and after-hours day is today', () => {
+  it('names the range in words, and only the open and after-hours day is today', () => {
     const second = (change: Partial<Quote>, range: FinanceRange = '1d') => lines(quote(change, range), 100)[1];
-    for (const state of ['open', 'pre', 'post'] as const) expect(second({ state })).toContain('(+0.26%) today');
-    expect(second({ state: 'closed' })).toContain('(+0.26%) last session');
+    for (const state of ['open', 'post'] as const) expect(second({ state })).toContain('(+0.26%) today');
+    // Before the open the price is still yesterday's close.
+    for (const state of ['pre', 'closed'] as const) expect(second({ state })).toContain('(+0.26%) last session');
     const words = { '5d': '5 days', '1mo': '1 month', '6mo': '6 months', ytd: 'this year', '1y': '1 year' } as const;
     for (const [range, word] of Object.entries({ ...words, '5y': '5 years', max: 'all time' }))
       expect(second({ series: [series(range as FinanceRange, [300, 342.43])] }, range as FinanceRange)).toContain(
@@ -322,6 +323,8 @@ describe('the comparison card', () => {
       lines({ ...comparison, range: '1d', quotes: states.map((state) => ({ ...nvidia, state })) }, 80)[0];
     expect(title('open', 'post')).toBe('Percent change, today');
     expect(title('closed', 'closed')).toBe('Percent change, last session');
+    expect(title('pre', 'closed')).toBe('Percent change, last session');
+    expect(title('pre', 'open')).toBe('Percent change, today or last session');
     expect(title('open', 'closed')).toBe('Percent change, today or last session');
   });
 });

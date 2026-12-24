@@ -440,6 +440,21 @@ export function formatPrice(n: number, decimals: number): string {
   return withoutMinusZero(n.toLocaleString('en-US', digits));
 }
 
+/**
+ * How many digits after the point a currency's prices take: 0 for yen, 2 for dollars. A CompanyDisplay has no
+ * `decimals` as a Quote does, so the tools, the terminal and the page all write a company's share price by this. A code
+ * that is not a currency's gets 2, Yahoo's own GBp (pence) and USX (US cents) included.
+ */
+export function currencyDecimals(currency: string): number {
+  try {
+    const format = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+    return format.resolvedOptions().maximumFractionDigits ?? 2;
+  } catch {
+    // Intl refuses a code that is not three letters (USDT).
+    return 2;
+  }
+}
+
 /** A large amount in short, to two digits at most: "4.98T", "391.04B", "-2.1M". Under a million it is written out. */
 export function formatBig(n: number): string {
   const notation = Math.abs(n) < 1_000_000 ? 'standard' : 'compact';

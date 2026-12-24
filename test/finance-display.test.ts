@@ -5,6 +5,7 @@ import {
   buildCompanyDisplay,
   buildQuoteDisplay,
   type CompanyDisplay,
+  currencyDecimals,
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
   FINANCE_MAX_SERIES,
@@ -383,5 +384,15 @@ describe('writing numbers', () => {
     [-0.01, '-0.01'],
   ])('writes %s as %s', (n, text) => {
     expect(formatBig(n)).toBe(text);
+  });
+});
+
+describe("a currency's own decimals", () => {
+  it('is none for yen and won, and two for dollars', () => {
+    expect(['JPY', 'KRW', 'USD', 'EUR'].map(currencyDecimals)).toEqual([0, 0, 2, 2]);
+  });
+
+  it("is two for Yahoo's pence and US cents, and for a code that is not a currency's", () => {
+    expect(['GBp', 'USX', 'USDT', ''].map(currencyDecimals)).toEqual([2, 2, 2, 2]);
   });
 });
