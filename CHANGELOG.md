@@ -668,6 +668,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - On a Mac, the question about a folder that holds secrets, and your own permission rules, hold for every way of writing a file's path.
 - An edit sent again after its line changed is told what the line says now, not that the change is already there.
 - Without ripgrep installed, a search with a pattern such as `**` finds hidden files too.
+- Searching your conversations for a word with an accent is faster, and typing on ends the search for the earlier words.
+- `@` completion finds files with accents in their names, however macOS stored them. So do the terminal's lists, the model filters and the settings search, and ctrl+r marks the right letters.
+- Holding Enter on a button no longer does more once the focus moves on: no blank lines in a document after Save anyway, no second clone after Dismiss, and no model picked from a list that has just opened.
 
 ## [0.4.0] - 2026-12-11
 
