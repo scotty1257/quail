@@ -1,0 +1,427 @@
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildCompanyDisplay,
+  buildQuoteDisplay,
+  FINANCE_MAX_POINTS,
+  FINANCE_RANGES,
+  type FinanceRange,
+} from '../src/interaction/finance';
+import { fetchChart, fetchSummary, NotACompany, resetYahooSession, searchSymbols } from '../src/tools/finance/yahoo';
+
+/**
+ * The Yahoo Finance client against trimmed live captures (2026-12-23), so nothing leaves the machine. Any host or path
+ * a test did not expect answers 503.
+ */
+
+// biome-ignore lint/suspicious/noExplicitAny: the tests reach into Yahoo's replies to change one field.
+type Json = any;
+const fixture = (name: string): Json =>
+  JSON.parse(readFileSync(new URL(`./fixtures/finance/${name}.json`, import.meta.url), 'utf8'));
+
+const TOO_MANY = 'Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.';
+const UNREADABLE = 'Yahoo Finance sent an answer quail could not read. Try again, or use web_search.';
+const { signal } = new AbortController();
+
+let asked: { url: URL; headers: Headers }[] = [];
+let chart: () => Response;
+let search: () => Response;
+let summary: () => Response;
+let crumb: () => Response;
+/** How many crumbs have been given out: each is numbered, so a test sees which one a request carried. */
+let crumbs = 0;
+
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const html = (status = 200) => new Response('<!doctype html><title>Yahoo</title>', { status });
+const invalidCrumb = () => json({ finance: { result: null, error: { code: 'Unauthorized' } } }, 401);
+const askedFor = (path: string) => asked.filter((a) => a.url.pathname.startsWith(path));
+
+function reply(url: URL): Response {
+  if (url.host === 'fc.yahoo.com')
+    return new Response('', { status: 404, headers: { 'Set-Cookie': 'A3=test-cookie; Domain=.yahoo.com; Secure' } });
+  if (url.host !== 'query1.finance.yahoo.com') return new Response('', { status: 503 });
+  if (url.pathname.startsWith('/v8/finance/chart/')) return chart();
+  if (url.pathname === '/v1/finance/search') return search();
+  if (url.pathname === '/v1/test/getcrumb') return crumb();
+  if (url.pathname.startsWith('/v10/finance/quoteSummary/')) return summary();
+  return new Response('', { status: 503 });
+}
+
+beforeEach(() => {
+  resetYahooSession();
+  asked = [];
+  crumbs = 0;
+  chart = () => json(fixture('chart-aapl-1d'));
+  search = () => json(fixture('search-apple'));
+  summary = () => json(fixture('summary-aapl'));
+  crumb = () => new Response(`crumb/${++crumbs}`);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-23T18:00:00Z'));
+  vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    asked.push({ url, headers: new Headers(init.headers) });
+    return reply(url);
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** The Apple chart with its metadata, and optionally its closes, changed. */
+function chartWith(meta: Json, close?: (number | null)[], name = 'chart-aapl-1d') {
+  const body = fixture(name);
+  const result = body.chart.result[0];
+  Object.assign(result.meta, meta);
+  if (close) {
+    result.timestamp = close.map((_, i) => 1_798_036_200 + i * 300);
+    result.indicators.quote[0].close = close;
+  }
+  chart = () => json(body);
+}
+
+/** The Apple summary after `change` has edited it. */
+function summaryWith(change: (result: Json) => void) {
+  const body = fixture('summary-aapl');
+  change(body.quoteSummary.result[0]);
+  summary = () => json(body);
+}
+
+describe('fetchChart', () => {
+  it('reads a stock', async () => {
+    const { meta, t, c } = await fetchChart('AAPL', '1d', signal);
+    expect(meta).toEqual({
+      symbol: 'AAPL',
+      name: 'Apple Inc.',
+      exchange: 'NasdaqGS',
+      asset: 'stock',
+      currency: 'USD',
+      decimals: 2,
+      price: 342.43,
+      previousClose: 341.54,
+      marketTime: 1_798_059_601_000,
+      state: 'open',
+      dayLow: 340.38,
+      dayHigh: 343.108,
+      yearLow: 243.42,
+      yearHigh: 360.83,
+      volume: 24_339_573,
+    });
+    expect(t).toHaveLength(12);
+    expect(c).toHaveLength(12);
+  });
+
+  it.each([
+    ['chart-gcf-1y', 'GC=F', '1y', { asset: 'future', name: 'Gold Feb 27', exchange: 'COMEX' }],
+    ['chart-7203t-1y', '7203.T', '1y', { asset: 'stock', currency: 'JPY', price: 3586 }],
+    ['chart-eurusd-1mo', 'EURUSD=X', '1mo', { asset: 'currency', decimals: 4, name: 'EUR/USD' }],
+  ] as const)('reads %s, and the card accepts it', async (name, symbol, range, expected) => {
+    chart = () => json(fixture(name));
+    const { meta, t, c } = await fetchChart(symbol, range, signal);
+    expect(meta).toMatchObject({ symbol, ...expected });
+    const display = buildQuoteDisplay({ at: Date.now(), range, quotes: [{ ...meta, series: [{ range, t, c }] }] });
+    expect(display).toBeDefined();
+  });
+
+  it.each([
+    ['chart-gcf-1y', 3618.6, 4505.7],
+    ['chart-7203t-1y', 3595, 3353],
+    ['chart-eurusd-1mo', 1.0681, 1.0908],
+  ])("takes %s's previous close from yesterday, not from before the range", async (name, yesterday, beforeRange) => {
+    const body = fixture(name);
+    expect(body.chart.result[0].meta.chartPreviousClose).toBe(beforeRange);
+    chart = () => json(body);
+    expect((await fetchChart('ANY', '1y', signal)).meta.previousClose).toBe(yesterday);
+  });
+
+  it("uses the chart's previous close on 1d, where it is yesterday's, as for a mutual fund", async () => {
+    chartWith({ previousClose: undefined, chartPreviousClose: 340, instrumentType: 'MUTUALFUND' });
+    expect((await fetchChart('VFIAX', '1d', signal)).meta).toMatchObject({ asset: 'fund', previousClose: 340 });
+  });
+
+  it('gives a listing from today its own price as the previous close, so it shows no change', async () => {
+    chartWith({ previousClose: undefined, chartPreviousClose: undefined, fulldayPrice: undefined });
+    expect((await fetchChart('AAPL', '1d', signal)).meta.previousClose).toBe(342.43);
+  });
+
+  it('asks for the interval that suits each range', async () => {
+    for (const range of FINANCE_RANGES) await fetchChart('^GSPC', range, signal);
+    const intervals = asked.map(({ url }) => [url.searchParams.get('range'), url.searchParams.get('interval')]);
+    expect(intervals).toEqual([
+      ['1d', '5m'],
+      ['5d', '30m'],
+      ['1mo', '1d'],
+      ['6mo', '1d'],
+      ['ytd', '1d'],
+      ['1y', '1d'],
+      ['5y', '1wk'],
+      ['max', '3mo'],
+    ] satisfies [FinanceRange, string][]);
+    expect(asked[0].url.pathname).toBe('/v8/finance/chart/%5EGSPC');
+  });
+
+  // Apple's periods on 2026-12-22: pre 09:00, regular 14:30, post 21:00, over at 01:00 UTC.
+  it.each([
+    ['before the open', '2026-12-22T10:00:00Z', 'pre'],
+    ['in the session', '2026-12-22T15:00:00Z', 'open'],
+    ['at the closing bell', '2026-12-22T21:00:00Z', 'post'],
+    ['at the weekend', '2026-12-26T15:00:00Z', 'closed'],
+  ])('says the market state %s', async (_when, now, state) => {
+    const day = (from: string, to: string) => ({ start: Date.parse(from) / 1000, end: Date.parse(to) / 1000 });
+    chartWith({
+      currentTradingPeriod: {
+        pre: day('2026-12-22T09:00:00Z', '2026-12-22T14:30:00Z'),
+        regular: day('2026-12-22T14:30:00Z', '2026-12-22T21:00:00Z'),
+        post: day('2026-12-22T21:00:00Z', '2026-12-23T01:00:00Z'),
+      },
+    });
+    vi.setSystemTime(new Date(now));
+    expect((await fetchChart('AAPL', '1d', signal)).meta.state).toBe(state);
+  });
+
+  it('drops null closes and thins a long series', async () => {
+    chartWith({}, [1, null, 3]);
+    expect(await fetchChart('AAPL', '1d', signal)).toMatchObject({ t: [1_798_036_200, 1_798_036_800], c: [1, 3] });
+    chartWith(
+      {},
+      Array.from({ length: 900 }, (_, i) => i + 1),
+    );
+    const { t, c } = await fetchChart('AAPL', '1d', signal);
+    expect([t.length, c.length, c.at(-1)]).toEqual([FINANCE_MAX_POINTS, FINANCE_MAX_POINTS, 900]);
+  });
+
+  it('gives an empty series when there is nothing to chart', async () => {
+    const body = fixture('chart-aapl-1d');
+    delete body.chart.result[0].timestamp;
+    body.chart.result[0].indicators.quote = [{}];
+    chart = () => json(body);
+    expect(await fetchChart('AAPL', '1d', signal)).toMatchObject({ t: [], c: [] });
+    chartWith({}, [null, null]);
+    expect(await fetchChart('AAPL', '1d', signal)).toMatchObject({ t: [], c: [] });
+  });
+
+  it("keeps a future's prices below zero, and drops a stock's", async () => {
+    const below = { regularMarketPrice: -37.63, previousClose: 0, regularMarketDayLow: -40.32 };
+    chartWith({ ...below, instrumentType: 'FUTURE' }, [10, 0, -37.63]);
+    const oil = await fetchChart('CL=F', '1d', signal);
+    expect(oil.meta).toMatchObject({ price: -37.63, previousClose: 0, dayLow: -40.32 });
+    expect(oil.c).toEqual([10, 0, -37.63]);
+
+    chartWith({ regularMarketDayLow: 0 }, [10, 0, 11]);
+    const stock = await fetchChart('AAPL', '1d', signal);
+    expect(stock.meta.dayLow).toBeUndefined();
+    expect(stock.c).toEqual([10, 11]);
+  });
+
+  it('cleans the name, and falls back to the symbol when nothing is left', async () => {
+    chartWith({ longName: 'Apple\u202e\n Inc.' });
+    expect((await fetchChart('AAPL', '1d', signal)).meta.name).toBe('Apple Inc.');
+    chartWith({ longName: '\u202e\n', shortName: undefined });
+    expect((await fetchChart('AAPL', '1d', signal)).meta.name).toBe('AAPL');
+  });
+
+  it('says which symbol was not found', async () => {
+    chart = () => json({ chart: { result: null, error: { code: 'Not Found' } } }, 404);
+    await expect(fetchChart('NOTATHING', '1d', signal)).rejects.toThrow(
+      'No market symbol found for "NOTATHING". Try the ticker.',
+    );
+  });
+
+  it('names Yahoo and what to try when it is refused or sent something else', async () => {
+    chart = () => html(429);
+    await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(TOO_MANY);
+    for (const body of [html(), json(null), json({ chart: {} })]) {
+      chart = () => body;
+      await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREADABLE);
+    }
+    chartWith({ instrumentType: 'OPTION' });
+    await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREADABLE);
+  });
+});
+
+describe('searchSymbols', () => {
+  it('lists what was found, in order, and asks for no news', async () => {
+    const found = await searchSymbols('apple', signal);
+    expect(found[0]).toEqual({ symbol: 'AAPL', asset: 'stock', name: 'Apple Inc.' });
+    expect(found.map((f) => f.asset)).toEqual(['stock', 'future', 'future', 'future', 'stock', 'stock']);
+    expect(Object.fromEntries(asked[0].url.searchParams)).toEqual({ q: 'apple', quotesCount: '6', newsCount: '0' });
+  });
+
+  it('leaves out kinds it does not know and symbols that are not one plain word', async () => {
+    search = () =>
+      json({
+        quotes: [
+          { symbol: 'AAPL270115C00300000', quoteType: 'OPTION', shortname: 'Apple call' },
+          { symbol: 'AA\nPL', quoteType: 'EQUITY' },
+          { quoteType: 'EQUITY' },
+          null,
+          { symbol: 'AAPL', quoteType: 'EQUITY' },
+        ],
+      });
+    expect(await searchSymbols('apple', signal)).toEqual([{ symbol: 'AAPL', asset: 'stock', name: 'AAPL' }]);
+  });
+
+  it('fails on a refusal and on a page', async () => {
+    search = () => html(429);
+    await expect(searchSymbols('apple', signal)).rejects.toThrow(TOO_MANY);
+    search = () => html();
+    await expect(searchSymbols('apple', signal)).rejects.toThrow(UNREADABLE);
+  });
+});
+
+describe('fetchSummary', () => {
+  it('reads a company, and the card accepts it', async () => {
+    const company = await fetchSummary('AAPL', signal);
+    expect(company).toMatchObject({
+      symbol: 'AAPL',
+      name: 'Apple Inc.',
+      exchange: 'NasdaqGS',
+      currency: 'USD',
+      price: 342.43,
+      previousClose: 341.54,
+      sector: 'Technology',
+      industry: 'Consumer Electronics',
+      country: 'United States',
+      employees: 167_000,
+      website: 'https://www.apple.com',
+      nextEarnings: '2027-01-28',
+      financialCurrency: 'USD',
+    });
+    expect(company.facts).toEqual({
+      marketCap: 4_976_254_910_464,
+      pe: 38.175026,
+      forwardPe: 32.387398,
+      eps: 8.97,
+      dividendYield: 0.0033000002,
+      beta: 1.071,
+      profitMargin: 0.27604,
+      revenueGrowth: expect.any(Number),
+      yearLow: 243.42,
+      yearHigh: 360.83,
+    });
+    expect(company.years.map((y) => y.label)).toEqual(['2023', '2024', '2025', '2026']);
+    expect(company.quarters.at(-1)).toEqual({
+      label: '3Q2026',
+      revenue: 114_477_000_000,
+      earnings: 30_711_000_000,
+    });
+    expect(buildCompanyDisplay({ ...company, at: Date.now() })).toBeDefined();
+  });
+
+  it('cuts the description at a word', async () => {
+    const full: string = fixture('summary-aapl').quoteSummary.result[0].assetProfile.longBusinessSummary;
+    const { summary: text = '' } = await fetchSummary('AAPL', signal);
+    expect(text.length).toBeLessThanOrEqual(600);
+    expect(text.length).toBeGreaterThan(570);
+    expect(text.endsWith('…')).toBe(true);
+    const kept = text.slice(0, -1);
+    expect(full.startsWith(kept)).toBe(true);
+    expect(full[kept.length]).toMatch(/[\s,;.]/);
+  });
+
+  it.each(['http://www.apple.com', 'https://apple.com@evil.example/', 'javascript:alert(1)', 'apple.com'])(
+    'drops the website %s and keeps the card',
+    async (website) => {
+      summaryWith((r) => {
+        r.assetProfile.website = website;
+      });
+      const company = await fetchSummary('AAPL', signal);
+      expect(company.website).toBeUndefined();
+      expect(buildCompanyDisplay({ ...company, at: Date.now() })).toBeDefined();
+    },
+  );
+
+  it('keeps the card when Yahoo leaves out everything but the price', async () => {
+    summaryWith((r) => {
+      for (const key of Object.keys(r)) if (key !== 'price') delete r[key];
+      r.price.marketCap = {};
+    });
+    const company = await fetchSummary('AAPL', signal);
+    expect(company).toMatchObject({ years: [], quarters: [] });
+    expect(buildCompanyDisplay({ ...company, at: Date.now() })?.facts).toEqual({});
+  });
+
+  it('keeps a loss, and leaves out a period with a figure missing', async () => {
+    summaryWith((r) => {
+      r.earnings.financialsChart.yearly[3].earnings.raw = -5;
+      r.earnings.financialsChart.yearly[0].revenue = {};
+    });
+    const { years } = await fetchSummary('AAPL', signal);
+    expect(years.map((y) => y.label)).toEqual(['2024', '2025', '2026']);
+    expect(years[2].earnings).toBe(-5);
+  });
+
+  it('leaves out an earnings date that has passed', async () => {
+    vi.setSystemTime(new Date('2027-01-28T23:00:00Z'));
+    expect((await fetchSummary('AAPL', signal)).nextEarnings).toBe('2027-01-28');
+    vi.setSystemTime(new Date('2027-01-29T01:00:00Z'));
+    expect((await fetchSummary('AAPL', signal)).nextEarnings).toBeUndefined();
+  });
+
+  it('says what kind of thing it is when it is not a company', async () => {
+    summaryWith((r) => {
+      r.price.quoteType = 'FUTURE';
+    });
+    const error = await fetchSummary('GC=F', signal).catch((e) => e);
+    expect(error).toBeInstanceOf(NotACompany);
+    expect(error.asset).toBe('future');
+  });
+
+  it('says which symbol was not found', async () => {
+    summary = () => json({ quoteSummary: { result: null, error: { code: 'Not Found' } } }, 404);
+    await expect(fetchSummary('NOTATHING', signal)).rejects.toThrow('No market symbol found for "NOTATHING".');
+  });
+});
+
+describe('the cookie and crumb', () => {
+  const crumbsSent = () => askedFor('/v10/').map(({ url }) => url.searchParams.get('crumb'));
+
+  it('are fetched once for two summaries, and sent with both', async () => {
+    await fetchSummary('AAPL', signal);
+    await fetchSummary('AAPL', signal);
+    expect(crumbs).toBe(1);
+    expect(crumbsSent()).toEqual(['crumb/1', 'crumb/1']);
+    for (const path of ['/v1/test/getcrumb', '/v10/'])
+      expect(askedFor(path)[0].headers.get('cookie')).toBe('A3=test-cookie');
+  });
+
+  it('are asked for as Yahoo requires: any type of answer, and not as quail', async () => {
+    await fetchSummary('AAPL', signal);
+    const { headers } = askedFor('/v1/test/getcrumb')[0];
+    expect(headers.get('accept')).toBe('*/*');
+    expect(headers.get('user-agent')).toBe('Mozilla/5.0');
+  });
+
+  it('are fetched again once after a 401', async () => {
+    const answers = [invalidCrumb(), json(fixture('summary-aapl'))];
+    summary = () => answers.shift()!;
+    expect((await fetchSummary('AAPL', signal)).symbol).toBe('AAPL');
+    expect(crumbsSent()).toEqual(['crumb/1', 'crumb/2']);
+  });
+
+  it('give up after a second 401, and start afresh the next time', async () => {
+    summary = invalidCrumb;
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow('Yahoo Finance refused the request (HTTP 401).');
+    expect(crumbsSent()).toEqual(['crumb/1', 'crumb/2']);
+    summary = () => json(fixture('summary-aapl'));
+    await fetchSummary('AAPL', signal);
+    expect(crumbsSent().at(-1)).toBe('crumb/3');
+  });
+
+  it('are not retried after a rate limit or a page', async () => {
+    summary = () => html(429);
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow(TOO_MANY);
+    summary = () => html();
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow(UNREADABLE);
+    expect(crumbs).toBe(1);
+  });
+
+  it('are not kept when Yahoo refuses the crumb or sends a page for it', async () => {
+    crumb = () => new Response('Too Many Requests', { status: 429 });
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow(TOO_MANY);
+    crumb = () => html();
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow(UNREADABLE);
+    expect(askedFor('/v10/')).toEqual([]);
+  });
+});

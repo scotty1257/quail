@@ -1,0 +1,57 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "USD",
+          "symbol": "EURUSD=X",
+          "fullExchangeName": "CCY",
+          "instrumentType": "CURRENCY",
+          "regularMarketPrice": 1.0692,
+          "chartPreviousClose": 1.0908,
+          "fulldayPrice": 1.0692,
+          "fulldayChange": 0.0011,
+          "regularMarketTime": 1798080191,
+          "regularMarketDayHigh": 1.0697,
+          "regularMarketDayLow": 1.0676,
+          "fiftyTwoWeekHigh": 1.2024,
+          "fiftyTwoWeekLow": 1.0665,
+          "regularMarketVolume": 0,
+          "priceHint": 4,
+          "longName": "EUR/USD",
+          "shortName": "EUR/USD",
+          "currentTradingPeriod": {
+            "pre": {
+              "start": 1798070400,
+              "end": 1798070400
+            },
+            "regular": {
+              "start": 1798070400,
+              "end": 1798156740
+            },
+            "post": {
+              "start": 1798156740,
+              "end": 1798156740
+            }
+          }
+        },
+        "timestamp": [
+          1795478400, 1795651200, 1795996800, 1796169600, 1796342400, 1796688000, 1796860800, 1797206400, 1797379200,
+          1797552000, 1797897600, 1798070400
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "close": [
+                1.090809941291809, 1.097008466720581, 1.0933263301849365, 1.0858471393585205, 1.0813149213790894,
+                1.0871455669403076, 1.0892059803009033, 1.0784927606582642, 1.0759629011154175, 1.0730650424957275,
+                1.0706638097763062, 1.0691757202148438
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

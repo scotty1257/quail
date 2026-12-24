@@ -1,0 +1,187 @@
+{
+  "quoteSummary": {
+    "result": [
+      {
+        "price": {
+          "quoteType": "EQUITY",
+          "symbol": "AAPL",
+          "longName": "Apple Inc.",
+          "shortName": "Apple Inc.",
+          "exchangeName": "NasdaqGS",
+          "currency": "USD",
+          "regularMarketPrice": {
+            "raw": 342.43,
+            "fmt": "342.43"
+          },
+          "regularMarketPreviousClose": {
+            "raw": 341.54,
+            "fmt": "341.54"
+          },
+          "marketCap": {
+            "raw": 4976254910464,
+            "fmt": "4.98T",
+            "longFmt": "4,976,254,910,464.00"
+          }
+        },
+        "assetProfile": {
+          "sector": "Technology",
+          "industry": "Consumer Electronics",
+          "country": "United States",
+          "fullTimeEmployees": 167000,
+          "longBusinessSummary": "Apple Inc. designs, manufactures, and markets smartphones, personal computers, tablets, wearables, and accessories. The company offers iPhone, a line of smartphones; Mac, a line of personal computers; iPad, a line of multi-purpose tablets; and wearables, home, and accessories, including Apple Watch, AirPods, Beats products, Apple Vision Pro, Apple TV 4K, HomePod, and Apple HomeView, as well as Apple branded and third-party accessories. It also provides advertising services comprising third-party licensing arrangements and own advertising platforms; AppleCare and cloud services; and payment services, including Apple Card and Apple Pay. In addition, the company operates App Store that allow customers to discover and download applications and digital content, such as books, music, video, games, and podcasts. Further, it provides digital content through subscription-based services, including Apple Arcade, a game service; Apple Fitness+, a personalized fitness service; Apple Music, which offers users a curated listening experience; Apple News+, a news and magazine service; and Apple TV, which offers original content and live sports. The company sells its products and resells third-party products through its retail and online stores, and direct sales force; its services through its various service platforms; and third-party cellular network carriers and other resellers. It serves consumer, small and mid-sized business, education, enterprise, and government markets. The company operates in North and South America, European countries, India, the Middle East, Africa, China mainland, Hong Kong, Taiwan, Japan, Australia, New Zealand, and rest of Asia. The company was formerly known as Apple Computer, Inc. and changed its name to Apple Inc. in January 2007. Apple Inc. was founded in 1976 and is headquartered in Cupertino, California.",
+          "website": "https://www.apple.com"
+        },
+        "summaryDetail": {
+          "trailingPE": {
+            "raw": 38.175026,
+            "fmt": "38.18"
+          },
+          "forwardPE": {
+            "raw": 32.387398,
+            "fmt": "32.39"
+          },
+          "dividendYield": {
+            "raw": 0.0033000002,
+            "fmt": "0.33%"
+          },
+          "beta": {
+            "raw": 1.071,
+            "fmt": "1.07"
+          },
+          "fiftyTwoWeekLow": {
+            "raw": 243.42,
+            "fmt": "243.42"
+          },
+          "fiftyTwoWeekHigh": {
+            "raw": 360.83,
+            "fmt": "360.83"
+          }
+        },
+        "defaultKeyStatistics": {
+          "trailingEps": {
+            "raw": 8.97,
+            "fmt": "8.97"
+          },
+          "profitMargins": {
+            "raw": 0.27604,
+            "fmt": "27.60%"
+          }
+        },
+        "financialData": {
+          "revenueGrowth": {
+            "raw": 0.117,
+            "fmt": "11.70%"
+          }
+        },
+        "calendarEvents": {
+          "earnings": {
+            "earningsDate": [
+              {
+                "raw": 1801170000,
+                "fmt": "2027-01-28"
+              }
+            ]
+          }
+        },
+        "earnings": {
+          "financialsChart": {
+            "yearly": [
+              {
+                "date": 2023,
+                "revenue": {
+                  "raw": 383285000000,
+                  "fmt": "383.29B"
+                },
+                "earnings": {
+                  "raw": 96995000000,
+                  "fmt": "97B"
+                }
+              },
+              {
+                "date": 2024,
+                "revenue": {
+                  "raw": 391035000000,
+                  "fmt": "391.04B"
+                },
+                "earnings": {
+                  "raw": 93736000000,
+                  "fmt": "93.74B"
+                }
+              },
+              {
+                "date": 2025,
+                "revenue": {
+                  "raw": 416161000000,
+                  "fmt": "416.16B"
+                },
+                "earnings": {
+                  "raw": 112010000000,
+                  "fmt": "112.01B"
+                }
+              },
+              {
+                "date": 2026,
+                "revenue": {
+                  "raw": 478834000000,
+                  "fmt": "478.83B"
+                },
+                "earnings": {
+                  "raw": 132175000000,
+                  "fmt": "132.18B"
+                }
+              }
+            ],
+            "quarterly": [
+              {
+                "date": "4Q2025",
+                "revenue": {
+                  "raw": 143756000000,
+                  "fmt": "143.76B"
+                },
+                "earnings": {
+                  "raw": 42097000000,
+                  "fmt": "42.1B"
+                }
+              },
+              {
+                "date": "1Q2026",
+                "revenue": {
+                  "raw": 111184000000,
+                  "fmt": "111.18B"
+                },
+                "earnings": {
+                  "raw": 29578000000,
+                  "fmt": "29.58B"
+                }
+              },
+              {
+                "date": "2Q2026",
+                "revenue": {
+                  "raw": 109417000000,
+                  "fmt": "109.42B"
+                },
+                "earnings": {
+                  "raw": 29789000000,
+                  "fmt": "29.79B"
+                }
+              },
+              {
+                "date": "3Q2026",
+                "revenue": {
+                  "raw": 114477000000,
+                  "fmt": "114.48B"
+                },
+                "earnings": {
+                  "raw": 30711000000,
+                  "fmt": "30.71B"
+                }
+              }
+            ]
+          },
+          "financialCurrency": "USD"
+        }
+      }
+    ],
+    "error": null
+  }
+}

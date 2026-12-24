@@ -1,0 +1,362 @@
+/**
+ * Yahoo Finance, which needs no key: price charts, symbol search and company figures. It is an unofficial API that can
+ * change without notice, so every reply is read as untrusted: a figure that is missing or of the wrong type is left
+ * out, and a reply without a price is an error that names Yahoo and says what to try.
+ */
+
+import {
+  type AssetKind,
+  type CompanyDisplay,
+  type CompanyPeriod,
+  FINANCE_MAX_DECIMALS,
+  FINANCE_MAX_EXCHANGE,
+  FINANCE_MAX_NAME,
+  FINANCE_MAX_PERIODS,
+  FINANCE_MAX_SUMMARY,
+  type FinanceRange,
+  isFinanceWebsite,
+  type MarketState,
+  type Quote,
+  thinSeries,
+} from '../../interaction/finance';
+import { plainLabel } from '../../interaction/plainline';
+import { headText } from '../../util/text';
+
+const API = 'https://query1.finance.yahoo.com';
+/** Answers 404 and sets the cookie a crumb is issued for. */
+const COOKIE_URL = 'https://fc.yahoo.com/';
+const TIMEOUT = 20000;
+/**
+ * Not quail's own User-Agent: checked on 2026-12-23, Yahoo's crumb endpoint answers it with 429 "Too Many Requests"
+ * every time, and this one with a crumb.
+ */
+const BROWSER_USER_AGENT = 'Mozilla/5.0';
+
+/** One symbol's price and its closes over one range, thinned for a card. */
+export interface ChartData {
+  meta: Omit<Quote, 'series'>;
+  t: number[];
+  c: number[];
+}
+
+/** A symbol Yahoo's search found. */
+export interface SymbolMatch {
+  symbol: string;
+  asset: AssetKind;
+  name: string;
+}
+
+/** Company figures were asked for something that is not a company, such as gold or an index. */
+export class NotACompany extends Error {
+  constructor(
+    symbol: string,
+    /** What it is instead, or undefined for a kind quail does not know. */
+    readonly asset: AssetKind | undefined,
+  ) {
+    super(`${symbol} is not a company, so it has no company figures. Use quote for its price.`);
+    this.name = 'NotACompany';
+  }
+}
+
+/** Yahoo answered with an HTTP error. */
+class YahooRefused extends Error {
+  constructor(readonly status: number) {
+    super(`Yahoo Finance refused the request (HTTP ${status}). Wait a minute and ask again.`);
+    this.name = 'YahooRefused';
+  }
+}
+
+const unreadable = () => new Error('Yahoo Finance sent an answer quail could not read. Try again, or use web_search.');
+
+/** The error for a name or symbol Yahoo does not have. */
+export const symbolNotFound = (text: string) =>
+  new Error(`No market symbol found for "${plainLabel(text, FINANCE_MAX_NAME)}". Try the ticker.`);
+
+/** The value at a path into untrusted JSON, or undefined when any step of it is missing. */
+function at(value: unknown, ...path: (string | number)[]): unknown {
+  let here = value;
+  for (const key of path) {
+    if (typeof here !== 'object' || here === null) return undefined;
+    here = (here as Record<string | number, unknown>)[key];
+  }
+  return here;
+}
+const listAt = (value: unknown, ...path: (string | number)[]): unknown[] => {
+  const list = at(value, ...path);
+  return Array.isArray(list) ? list : [];
+};
+
+const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const positive = (v: unknown): number | undefined => (typeof v === 'number' && v > 0 ? finite(v) : undefined);
+const count = (v: unknown): number | undefined => (Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : undefined);
+const string = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** A plain one-line label, or undefined when there is no text or nothing is left of it once it is cleaned. */
+const label = (v: unknown, max = FINANCE_MAX_NAME): string | undefined => plainLabel(string(v), max) || undefined;
+
+const ASSETS = new Map<unknown, AssetKind>([
+  ['EQUITY', 'stock'],
+  ['ETF', 'etf'],
+  ['MUTUALFUND', 'fund'],
+  ['INDEX', 'index'],
+  ['FUTURE', 'future'],
+  ['CURRENCY', 'currency'],
+  ['CRYPTOCURRENCY', 'crypto'],
+]);
+
+function request(url: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(url, {
+    headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: '*/*', ...headers },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
+  });
+}
+
+async function getText(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<string> {
+  const r = await request(url, signal, headers);
+  if (!r.ok) throw new YahooRefused(r.status);
+  return r.text();
+}
+
+/** GET JSON from Yahoo. Unlike the location tools' getJson, a failure keeps its status, which the crumb's retry reads. */
+async function getJson(
+  path: string,
+  params: Record<string, string>,
+  signal: AbortSignal,
+  headers?: Record<string, string>,
+): Promise<unknown> {
+  const text = await getText(`${API}${path}?${new URLSearchParams(params)}`, signal, headers);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw unreadable();
+  }
+}
+
+/** Yahoo answers 404 for a symbol it does not have; waiting a minute would not help, so say that instead. */
+function orNotFound(symbol: string) {
+  return (error: unknown): never => {
+    throw error instanceof YahooRefused && error.status === 404 ? symbolNotFound(symbol) : error;
+  };
+}
+
+const INTERVALS: Record<FinanceRange, string> = {
+  '1d': '5m',
+  '5d': '30m',
+  '1mo': '1d',
+  '6mo': '1d',
+  ytd: '1d',
+  '1y': '1d',
+  '5y': '1wk',
+  max: '3mo',
+};
+
+/** Whether the market is trading at `now` (ms), from the trading periods of the chart's `currentTradingPeriod`. */
+function marketState(periods: unknown, now: number): MarketState {
+  const isIn = (name: string) => {
+    const start = finite(at(periods, name, 'start'));
+    const end = finite(at(periods, name, 'end'));
+    return start !== undefined && end !== undefined && start * 1000 <= now && now < end * 1000;
+  };
+  if (isIn('regular')) return 'open';
+  if (isIn('pre')) return 'pre';
+  return isIn('post') ? 'post' : 'closed';
+}
+
+/**
+ * Yesterday's close. Yahoo gives `previousClose` only on short ranges, and `chartPreviousClose` is the close before the
+ * whole range: a year ago on `1y`. So on a longer range it is worked out from the day's change, which goes with
+ * `fulldayPrice` (after-hours trading included) and not with the regular price.
+ */
+function previousClose(meta: unknown, range: FinanceRange, isPrice: (v: unknown) => number | undefined) {
+  const given = isPrice(at(meta, 'previousClose'));
+  if (given !== undefined) return given;
+  const beforeRange = isPrice(at(meta, 'chartPreviousClose'));
+  if (range === '1d' && beforeRange !== undefined) return beforeRange;
+  const now = finite(at(meta, 'fulldayPrice'));
+  const change = finite(at(meta, 'fulldayChange'));
+  if (now === undefined || change === undefined) return undefined;
+  // Twelve digits: 3638.1 - 19.5 is not quite 3618.6 in floating point.
+  return isPrice(Number((now - change).toPrecision(12)));
+}
+
+function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
+  const asset = ASSETS.get(at(meta, 'instrumentType'));
+  // Only a future's price can be zero or below. For anything else a zero is Yahoo's way of having no figure.
+  const isPrice = asset === 'future' ? finite : positive;
+  const price = isPrice(at(meta, 'regularMarketPrice'));
+  const seconds = positive(at(meta, 'regularMarketTime'));
+  const symbol = label(at(meta, 'symbol'));
+  const currency = label(at(meta, 'currency'));
+  if (!asset || price === undefined || !seconds || !symbol || !currency) throw unreadable();
+  return {
+    symbol,
+    name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
+    exchange: label(at(meta, 'fullExchangeName'), FINANCE_MAX_EXCHANGE) ?? '',
+    asset,
+    currency,
+    decimals: Math.min(count(at(meta, 'priceHint')) ?? 2, FINANCE_MAX_DECIMALS),
+    price,
+    // A listing from today has no close before it, and shows as unchanged.
+    previousClose: previousClose(meta, range, isPrice) ?? price,
+    marketTime: Math.round(seconds * 1000),
+    state: marketState(at(meta, 'currentTradingPeriod'), Date.now()),
+    dayLow: isPrice(at(meta, 'regularMarketDayLow')),
+    dayHigh: isPrice(at(meta, 'regularMarketDayHigh')),
+    yearLow: isPrice(at(meta, 'fiftyTwoWeekLow')),
+    yearHigh: isPrice(at(meta, 'fiftyTwoWeekHigh')),
+    volume: count(at(meta, 'regularMarketVolume')),
+  };
+}
+
+/**
+ * A symbol's price now and its closes over `range`. The series can come back with fewer than two points (before the
+ * open, or a listing from today), which no card can chart.
+ */
+export async function fetchChart(symbol: string, range: FinanceRange, signal: AbortSignal): Promise<ChartData> {
+  const path = `/v8/finance/chart/${encodeURIComponent(symbol)}`;
+  const body = await getJson(path, { range, interval: INTERVALS[range] }, signal).catch(orNotFound(symbol));
+  const result = at(body, 'chart', 'result', 0);
+  const meta = readMeta(at(result, 'meta'), range);
+  const isClose = meta.asset === 'future' ? finite : positive;
+  const closes = listAt(result, 'indicators', 'quote', 0, 'close');
+  const points = listAt(result, 'timestamp').flatMap((v, i) => {
+    const time = finite(v);
+    return time === undefined ? [] : [{ time, close: isClose(closes[i]) ?? null }];
+  });
+  const series = thinSeries(
+    points.map((p) => p.time),
+    points.map((p) => p.close),
+  );
+  return { meta, ...series };
+}
+
+/** What Yahoo's search finds for a name, best first, leaving out kinds quail has no card for (options, for one). */
+export async function searchSymbols(query: string, signal: AbortSignal): Promise<SymbolMatch[]> {
+  const body = await getJson('/v1/finance/search', { q: query, quotesCount: '6', newsCount: '0' }, signal);
+  const quotes = at(body, 'quotes');
+  if (!Array.isArray(quotes)) throw unreadable();
+  return quotes.flatMap((quote) => {
+    const symbol = string(at(quote, 'symbol'));
+    const asset = ASSETS.get(at(quote, 'quoteType'));
+    // The symbol goes into an address and the model's text, so one that is not a single plain word is no symbol.
+    if (!asset || !symbol || /\s/.test(symbol) || label(symbol) !== symbol) return [];
+    return [{ symbol, asset, name: label(at(quote, 'longname')) ?? label(at(quote, 'shortname')) ?? symbol }];
+  });
+}
+
+/** The cookie and the crumb issued for it, which company figures need. In memory only: never written to disk. */
+let session: { cookie: string; crumb: string } | undefined;
+
+/** Forget the cookie and crumb, so a test starts without the last one's. */
+export function resetYahooSession(): void {
+  session = undefined;
+}
+
+async function openSession(signal: AbortSignal): Promise<{ cookie: string; crumb: string }> {
+  const r = await request(COOKIE_URL, signal);
+  await r.body?.cancel();
+  const cookie = r.headers
+    .getSetCookie()
+    .map((line) => line.split(';')[0])
+    .join('; ');
+  // 404 is this address's normal answer, so only a missing cookie is a failure.
+  if (!cookie) throw r.ok || r.status === 404 ? unreadable() : new YahooRefused(r.status);
+  const crumb = (await getText(`${API}/v1/test/getcrumb`, signal, { Cookie: cookie })).trim();
+  // A crumb is one short word: anything else is an error or consent page sent with a 200.
+  if (!/^[^\s<>{}]{1,64}$/.test(crumb)) throw unreadable();
+  return { cookie, crumb };
+}
+
+/** GET JSON with the cookie and crumb, fetching them on first need and once more after a 401, when they have expired. */
+async function getWithCrumb(path: string, params: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+  for (let retried = false; ; retried = true) {
+    session ??= await openSession(signal);
+    const { cookie, crumb } = session;
+    try {
+      return await getJson(path, { ...params, crumb }, signal, { Cookie: cookie });
+    } catch (error) {
+      if (!(error instanceof YahooRefused) || error.status !== 401) throw error;
+      resetYahooSession();
+      if (retried) throw error;
+    }
+  }
+}
+
+const SUMMARY_MODULES = 'price,assetProfile,summaryDetail,defaultKeyStatistics,financialData,calendarEvents,earnings';
+
+/** A description as one plain line of at most FINANCE_MAX_SUMMARY, cut after a whole word. */
+function shortSummary(v: unknown): string | undefined {
+  const text = label(v, Number.POSITIVE_INFINITY);
+  if (!text || text.length <= FINANCE_MAX_SUMMARY) return text;
+  const room = FINANCE_MAX_SUMMARY - 1;
+  const lastSpace = text.lastIndexOf(' ', room);
+  return `${lastSpace > 0 ? text.slice(0, lastSpace) : headText(text, room)}…`;
+}
+
+/** Revenue and earnings by year or quarter, the latest FINANCE_MAX_PERIODS, without any that lacks a figure. */
+function readPeriods(list: unknown[]): CompanyPeriod[] {
+  const periods = list.flatMap((period) => {
+    const name = label(String(at(period, 'date') ?? ''), FINANCE_MAX_EXCHANGE);
+    const revenue = finite(at(period, 'revenue', 'raw'));
+    const earnings = finite(at(period, 'earnings', 'raw'));
+    return name && revenue !== undefined && earnings !== undefined ? [{ label: name, revenue, earnings }] : [];
+  });
+  return periods.slice(-FINANCE_MAX_PERIODS);
+}
+
+/** The next earnings date as YYYY-MM-DD, or undefined when the one Yahoo still lists has passed. */
+function nextEarnings(result: unknown): string | undefined {
+  const seconds = positive(at(result, 'calendarEvents', 'earnings', 'earningsDate', 0, 'raw'));
+  const date = new Date((seconds ?? Number.NaN) * 1000);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const day = date.toISOString().slice(0, 10);
+  return day >= new Date().toISOString().slice(0, 10) ? day : undefined;
+}
+
+/** A company's profile and figures. Throws NotACompany for a symbol that is something else. */
+export async function fetchSummary(symbol: string, signal: AbortSignal): Promise<Omit<CompanyDisplay, 'kind' | 'at'>> {
+  const path = `/v10/finance/quoteSummary/${encodeURIComponent(symbol)}`;
+  const body = await getWithCrumb(path, { modules: SUMMARY_MODULES }, signal).catch(orNotFound(symbol));
+  const result = at(body, 'quoteSummary', 'result', 0);
+  const quoteType = at(result, 'price', 'quoteType');
+  if (typeof quoteType !== 'string') throw unreadable();
+  if (quoteType !== 'EQUITY') throw new NotACompany(symbol, ASSETS.get(quoteType));
+
+  const price = positive(at(result, 'price', 'regularMarketPrice', 'raw'));
+  const ownSymbol = label(at(result, 'price', 'symbol')) ?? symbol;
+  const currency = label(at(result, 'price', 'currency'));
+  if (price === undefined || !currency) throw unreadable();
+  const website = at(result, 'assetProfile', 'website');
+  const detail = (name: string) => at(result, 'summaryDetail', name, 'raw');
+  const statistic = (name: string) => finite(at(result, 'defaultKeyStatistics', name, 'raw'));
+  return {
+    symbol: ownSymbol,
+    name: label(at(result, 'price', 'longName')) ?? label(at(result, 'price', 'shortName')) ?? ownSymbol,
+    exchange: label(at(result, 'price', 'exchangeName'), FINANCE_MAX_EXCHANGE) ?? '',
+    currency,
+    price,
+    // A listing from today has no close before it, and shows as unchanged.
+    previousClose: positive(at(result, 'price', 'regularMarketPreviousClose', 'raw')) ?? price,
+    sector: label(at(result, 'assetProfile', 'sector')),
+    industry: label(at(result, 'assetProfile', 'industry')),
+    country: label(at(result, 'assetProfile', 'country')),
+    employees: count(at(result, 'assetProfile', 'fullTimeEmployees')),
+    summary: shortSummary(at(result, 'assetProfile', 'longBusinessSummary')),
+    website: isFinanceWebsite(website) ? website : undefined,
+    facts: {
+      marketCap: finite(at(result, 'price', 'marketCap', 'raw')),
+      pe: finite(detail('trailingPE')),
+      forwardPe: finite(detail('forwardPE')),
+      eps: statistic('trailingEps'),
+      dividendYield: finite(detail('dividendYield')),
+      beta: finite(detail('beta')),
+      profitMargin: statistic('profitMargins'),
+      revenueGrowth: finite(at(result, 'financialData', 'revenueGrowth', 'raw')),
+      yearLow: positive(detail('fiftyTwoWeekLow')),
+      yearHigh: positive(detail('fiftyTwoWeekHigh')),
+    },
+    nextEarnings: nextEarnings(result),
+    financialCurrency: label(at(result, 'earnings', 'financialCurrency')),
+    years: readPeriods(listAt(result, 'earnings', 'financialsChart', 'yearly')),
+    quarters: readPeriods(listAt(result, 'earnings', 'financialsChart', 'quarterly')),
+  };
+}

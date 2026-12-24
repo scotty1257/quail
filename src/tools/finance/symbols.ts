@@ -1,0 +1,88 @@
+/** Finding the market symbol a name means, so the model can pass "apple" or "gold" as the author said it. */
+
+import { FINANCE_SYMBOL_PATTERN } from '../../interaction/finance';
+import { searchSymbols, symbolNotFound } from './yahoo';
+
+/**
+ * Names that mean one thing in a question about markets but that Yahoo's search can match to something else (Gold.com
+ * Inc is listed as GOLD). Keyed by the name in lower case. The commodities are their front-month futures.
+ */
+export const KNOWN_SYMBOLS: ReadonlyMap<string, string> = new Map([
+  ['gold', 'GC=F'],
+  ['silver', 'SI=F'],
+  ['copper', 'HG=F'],
+  ['platinum', 'PL=F'],
+  ['palladium', 'PA=F'],
+  ['oil', 'CL=F'],
+  ['crude', 'CL=F'],
+  ['crude oil', 'CL=F'],
+  ['wti', 'CL=F'],
+  ['wti crude', 'CL=F'],
+  ['brent', 'BZ=F'],
+  ['brent crude', 'BZ=F'],
+  ['brent oil', 'BZ=F'],
+  ['natural gas', 'NG=F'],
+  ['natgas', 'NG=F'],
+  ['gasoline', 'RB=F'],
+  ['wheat', 'ZW=F'],
+  ['corn', 'ZC=F'],
+  ['soybeans', 'ZS=F'],
+  ['soybean', 'ZS=F'],
+  ['coffee', 'KC=F'],
+  ['sugar', 'SB=F'],
+  ['cocoa', 'CC=F'],
+  ['cotton', 'CT=F'],
+  ['s&p 500', '^GSPC'],
+  ['s&p500', '^GSPC'],
+  ['s&p', '^GSPC'],
+  ['sp500', '^GSPC'],
+  ['sp 500', '^GSPC'],
+  ['dow', '^DJI'],
+  ['dow jones', '^DJI'],
+  ['nasdaq', '^IXIC'],
+  ['nasdaq composite', '^IXIC'],
+  ['nasdaq 100', '^NDX'],
+  ['russell 2000', '^RUT'],
+  ['russell', '^RUT'],
+  ['ftse 100', '^FTSE'],
+  ['ftse', '^FTSE'],
+  ['dax', '^GDAXI'],
+  ['nikkei', '^N225'],
+  ['nikkei 225', '^N225'],
+  ['vix', '^VIX'],
+  ['bitcoin', 'BTC-USD'],
+  ['btc', 'BTC-USD'],
+  ['ethereum', 'ETH-USD'],
+  ['ether', 'ETH-USD'],
+  ['eth', 'ETH-USD'],
+]);
+
+/** The currencies a pair can be made of. A list, because any six-letter name ("google") has the shape of a pair. */
+const CURRENCIES = new Set(
+  (
+    'USD EUR GBP JPY CHF CAD AUD NZD CNY CNH HKD SGD KRW TWD INR IDR MYR PHP THB VND PKR ' +
+    'SEK NOK DKK ISK PLN CZK HUF RON TRY UAH ILS AED SAR QAR KWD EGP ZAR NGN KES MAD MXN BRL ARS CLP COP PEN'
+  ).split(' '),
+);
+
+/** Yahoo's symbol for a currency pair written as `EUR/USD`, `EURUSD`, `EUR-USD` or `eur usd`, or undefined. */
+export function currencyPair(text: string): string | undefined {
+  const [, from, to] = /^([A-Z]{3})\s*[/ -]?\s*([A-Z]{3})$/.exec(text.trim().toUpperCase()) ?? [];
+  if (from === to || !CURRENCIES.has(from) || !CURRENCIES.has(to)) return undefined;
+  return `${from}${to}=X`;
+}
+
+/**
+ * The symbol a name or ticker means: a name quail knows, then a currency pair, then text already written as a symbol
+ * (in capitals, and not checked: the price request says if there is none), then Yahoo's best search match.
+ */
+export async function resolveSymbol(text: string, signal: AbortSignal): Promise<string> {
+  const typed = text.trim().replace(/\s+/g, ' ');
+  if (!typed) throw symbolNotFound(text);
+  const known = KNOWN_SYMBOLS.get(typed.toLowerCase().replace(/^the /, '')) ?? currencyPair(typed);
+  if (known) return known;
+  if (FINANCE_SYMBOL_PATTERN.test(typed)) return typed;
+  const [best] = await searchSymbols(typed, signal);
+  if (!best) throw symbolNotFound(typed);
+  return best.symbol;
+}

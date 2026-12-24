@@ -1,0 +1,38 @@
+{
+  "quotes": [
+    {
+      "symbol": "AAPL",
+      "quoteType": "EQUITY",
+      "shortname": "Apple Inc.",
+      "longname": "Apple Inc."
+    },
+    {
+      "symbol": "SAAPL=F",
+      "quoteType": "FUTURE",
+      "shortname": "Apple Inc Stock Futures,Mar-202",
+      "longname": "Apple Inc Single Stock futures"
+    },
+    {
+      "symbol": "XAAPL=F",
+      "quoteType": "FUTURE",
+      "shortname": "Micro Apple Inc Stock Futures,M"
+    },
+    {
+      "symbol": "TAAPL=F",
+      "quoteType": "FUTURE",
+      "shortname": "BTIC Apple Inc Stock Futures,De"
+    },
+    {
+      "symbol": "APLE",
+      "quoteType": "EQUITY",
+      "shortname": "Apple Hospitality REIT, Inc.",
+      "longname": "Apple Hospitality REIT, Inc."
+    },
+    {
+      "symbol": "AAPL.TO",
+      "quoteType": "EQUITY",
+      "shortname": "APPLE CDR (CAD HEDGED)",
+      "longname": "Apple Inc."
+    }
+  ]
+}

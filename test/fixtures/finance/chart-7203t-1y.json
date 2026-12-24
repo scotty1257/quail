@@ -1,0 +1,53 @@
+{
+  "chart": {
+    "result": [
+      {
+        "meta": {
+          "currency": "JPY",
+          "symbol": "7203.T",
+          "fullExchangeName": "Tokyo",
+          "instrumentType": "EQUITY",
+          "regularMarketPrice": 3586,
+          "chartPreviousClose": 3353,
+          "fulldayPrice": 3586,
+          "fulldayChange": -9,
+          "regularMarketTime": 1798079346,
+          "regularMarketDayHigh": 3627,
+          "regularMarketDayLow": 3557,
+          "fiftyTwoWeekHigh": 4000,
+          "fiftyTwoWeekLow": 2686,
+          "regularMarketVolume": 8066900,
+          "priceHint": 2,
+          "longName": "Toyota Motor Corporation",
+          "shortName": "TOYOTA MOTOR CORP",
+          "currentTradingPeriod": {
+            "pre": {
+              "start": 1798070400,
+              "end": 1798070400
+            },
+            "regular": {
+              "start": 1798070400,
+              "end": 1798093800
+            },
+            "post": {
+              "start": 1798093800,
+              "end": 1798093800
+            }
+          }
+        },
+        "timestamp": [
+          1766534400, 1769644800, 1772582400, 1775433600, 1778544000, 1781136000, 1783900800, 1786665600, 1789430400,
+          1792540800, 1795478400, 1798070400
+        ],
+        "indicators": {
+          "quote": [
+            {
+              "close": [3353, 3448, 3520, 3247, 2843, 2747.5, 2806, 3020, 3021, 3094, 3311, 3586]
+            }
+          ]
+        }
+      }
+    ],
+    "error": null
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "quotes": [
+    {
+      "symbol": "GC=F",
+      "quoteType": "FUTURE",
+      "shortname": "Gold Feb 27"
+    },
+    {
+      "symbol": "GOLD",
+      "quoteType": "EQUITY",
+      "shortname": "Gold.com, Inc.",
+      "longname": "Gold.com, Inc."
+    },
+    {
+      "symbol": "MGC=F",
+      "quoteType": "FUTURE",
+      "shortname": "Micro Gold Futures,Feb-2027"
+    },
+    {
+      "symbol": "GLD",
+      "quoteType": "ETF",
+      "shortname": "SPDR Gold Shares",
+      "longname": "SPDR Gold Shares"
+    },
+    {
+      "symbol": "GS",
+      "quoteType": "EQUITY",
+      "shortname": "Goldman Sachs Group, Inc. (The)",
+      "longname": "The Goldman Sachs Group, Inc."
+    },
+    {
+      "symbol": "GDX",
+      "quoteType": "ETF",
+      "shortname": "VanEck Gold Miners ETF",
+      "longname": "VanEck Gold Miners ETF"
+    }
+  ]
+}
