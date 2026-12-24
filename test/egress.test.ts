@@ -629,6 +629,68 @@ describe("a call to an MCP server that isn't here now (#465)", () => {
   });
 });
 
+describe('a conversation saved as having read nothing (#465)', () => {
+  const FILES = 'filesystem_read';
+  /** What one saved call, answered with `content`, read; `tools` are the servers' tools here now. */
+  const readIn = (name: string, content?: string, tools: ToolDef[] = [], args: Record<string, unknown> = {}) => {
+    const g = new EgressGuard();
+    const result = content === undefined ? [] : [{ role: 'tool', content, tool_name: name }];
+    g.resume([saved(name, args), ...result], { cwd: project, tools, saved: '' });
+    return g.taint;
+  };
+
+  it("did read files when a file server's call ran", () => {
+    expect(readIn(FILES, 'API_KEY=1')).toMatch(/used filesystem_read, which may have read files/);
+    expect(readIn('call_tool', 'API_KEY=1', [], { name: FILES, arguments: { q: 'x' } })).toMatch(/filesystem_read/);
+    // Nothing says that these did not run: no result, one that compaction shortened, a failure.
+    expect(readIn(FILES)).toBeDefined();
+    expect(readIn(FILES, '[output removed to free context (90 lines) — call filesystem_read again]')).toBeDefined();
+    expect(readIn(FILES, 'Error: file 3 of 4 could not be read')).toBeDefined();
+  });
+
+  it('did not when the whole result is a refusal of that call, with or without a reminder behind it', () => {
+    const refusals = [
+      `The user declined this ${FILES} call. Do not retry it unchanged.`,
+      `The user declined this ${FILES} call. The user said: not that\none Do not retry it unchanged.`,
+      `Plan mode is read-only: ${FILES} x was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
+      `Unknown tool "${FILES}". Available: read_file, grep.`,
+      `${FILES} isn't available to this agent. Use: read_file.`,
+      'Interrupted before it ran.',
+      'Interrupted by the user.',
+    ];
+    for (const said of refusals) {
+      expect(readIn(FILES, said), said).toBeUndefined();
+      expect(readIn(FILES, `${said}\n\n<reminder>\nPLAN MODE\n</reminder>`), said).toBeUndefined();
+      expect(readIn(FILES, `${said}\nAPI_KEY=1`), said).toBeDefined();
+    }
+    // The refusal of another call, in a log the server read.
+    expect(readIn(FILES, refusals[0].replace(FILES, 'run_command'))).toBeDefined();
+  });
+
+  it("asks a server that is here, and goes by the name only when it isn't", () => {
+    const here = (server: string, tool: string) => mcpToolDefs({ name: server, tools: [{ name: tool }] } as never);
+    // `fs` counts in a server's name only.
+    expect(readIn('gh_fs_status', 'clean', here('gh', 'fs_status'))).toBeUndefined();
+    expect(readIn('gh_fs_status', 'clean')).toBeDefined();
+    expect(readIn(FILES, 'x', here('filesystem', 'read'))).toMatch(/a tool that reads files/);
+    // An MCP tool can have another name for one of quail's (`open_file`).
+    expect(readIn('open_file', 'x', here('open', 'file'))).toMatch(/a tool that reads files/);
+    expect(readIn('open_file', '(ran as grep)\nx')).toBeDefined();
+  });
+
+  it("stays as it is when only quail's own tools ran, whatever the model called them", () => {
+    for (const [name, content] of [
+      ['read_file', '1 | a'],
+      ['open_file', '(ran as read_file)\n1 | a'],
+      ['search_files', '[output removed to free context (90 lines) — call grep again if you still need it]'],
+      ['functions.list_files', '(ran as list_dir)\na.ts'],
+      ['gh_list_issues', '3 issues'],
+      ['list_resources', 'No resources.'],
+    ])
+      expect(readIn(name, content, [], { path: 'src/a.ts' }), name).toBeUndefined();
+  });
+});
+
 it('the config has the switch on by default', () => {
   expect(DEFAULTS.permissions.askNetworkAfterSecrets).toBe(true);
 });

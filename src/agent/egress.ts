@@ -16,8 +16,8 @@ import { SKILL_TOOL } from '../tools/skill';
 import { registeredTools } from '../tools/traits';
 import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
 import { canonicalArguments, unwrapCall } from './request';
-import { storedResults } from './storedcall';
-import { wasUnknownTool } from './toolcall';
+import { ranTool, refusedAs, storedResults } from './storedcall';
+import { wasInterrupted, wasUnknownTool } from './toolcall';
 
 /**
  * The egress guard: once a conversation has read a secret or a file outside the project, every call that can send
@@ -247,6 +247,30 @@ function absentServerRead(messages: readonly Message[], tools: ReadonlyMap<strin
   }
 }
 
+/**
+ * What a conversation saved as having read nothing did read through an MCP file server, as callTaint's phrase, or
+ * undefined. Quail counts such a call as it runs, so a "nothing" beside one was written by an older quail, which opened
+ * a conversation with no record while the server was off. Only a result that is a refusal from beginning to end shows
+ * that the call didn't run; any other counts, and so does a missing one (fails closed). A server that is here says
+ * whether it reads files; any other's tool is judged by its name.
+ */
+function uncountedServerRead(messages: readonly Message[], tools: ReadonlyMap<string, ToolDef>): string | undefined {
+  for (const [index, m] of messages.entries()) {
+    const results = storedResults(messages, index);
+    for (const [k, call] of (m.tool_calls ?? []).entries()) {
+      const result = results[k]?.content;
+      if (result !== undefined && (wasInterrupted(result) || refusedAs(call, result))) continue;
+      // A server's tool may have another name for one of quail's (`open_file`), so a tool that is here comes first.
+      const written = resolveToolName(unwrapCall(call.function.name, call.function.arguments).name, tools).name;
+      const here = tools.get(written);
+      const name = here ? written : ranTool(call, result);
+      if (builtinTool(name)) continue;
+      if (here && traitsOf(here).readsUnchecked) return `used ${name}, a tool that reads files quail can't check`;
+      if (!here && mayReadFiles(name)) return `used ${name}, which may have read files quail can't check`;
+    }
+  }
+}
+
 /** Whether what a call read depends on the MCP servers running now: a server's own tool, or the list of their files. */
 const dependsOnServers = (t: ToolDef) => !builtinTool(t.name) || t.name === LIST_RESOURCES;
 
@@ -398,8 +422,9 @@ export class EgressGuard {
    * messages show it read. `saved` is SessionInit.egress, and `tools` are this session's.
    *
    * Which MCP servers run now makes no difference to what a conversation read through one. When its taint was saved
-   * ('' for none), those calls were counted as they ran, so their tools aren't asked again. When it wasn't, a server
-   * that runs now is asked, and any other's call is judged by its name (absentServerRead).
+   * ('' for none), those calls were counted as they ran, so their tools aren't asked again; only a '' beside a file
+   * server's call that did run is not believed (uncountedServerRead). When it wasn't saved, a server that runs now is
+   * asked, and any other's call is judged by its name (absentServerRead).
    */
   resume(
     messages: readonly Message[],
@@ -410,7 +435,9 @@ export class EgressGuard {
     const tools = new Map(asked.map((t) => [t.name, t]));
     this.note(o.saved ?? undefined);
     this.scan(messages, o.cwd, tools, o.viewer3d);
-    if (!recorded && !this.first) this.note(absentServerRead(messages, tools));
+    if (this.first) return;
+    const here = new Map(o.tools.map((t) => [t.name, t]));
+    this.note(recorded ? uncountedServerRead(messages, here) : absentServerRead(messages, tools));
   }
 
   /**

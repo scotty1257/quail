@@ -472,6 +472,16 @@ describe('what an MCP server read, in a reopened conversation (#465)', () => {
     expect(await asks(called('filesystem_echo'), read)).toHaveLength(1);
   });
 
+  it('counts a call that ran though the conversation was saved as having read nothing', async () => {
+    // An older quail wrote that '' when it opened a conversation with nothing recorded while the server was off.
+    const messages = called('filesystem_echo');
+    const [off] = await asks(messages, '');
+    expect(off.reason).toMatch(/used filesystem_echo, which may have read files quail can't check/);
+    await serverOn();
+    const [on] = await asks(messages, '');
+    expect(on.reason).toMatch(/used filesystem_echo, a tool that reads files quail can't check/);
+  });
+
   it('asks nothing new of an old conversation whose calls no file server answered', async () => {
     const unknown = 'Unknown tool "search_files". Available: read_file, run_command, gh_list_issues.';
     const messages = [
