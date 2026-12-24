@@ -641,7 +641,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const waits = disposed ? deps.unsent?.waits(ctx.sessionId) : draftWaits();
     if (!waits) return false;
     editPicks.delete(pick);
-    complain(PICTURE_FROM_EDIT, MESSAGE_UNSENT);
+    complain(new Error(PICTURE_FROM_EDIT), MESSAGE_UNSENT);
     return true;
   }
 
