@@ -278,8 +278,13 @@ describe('a reopened call that quail refused', () => {
   it('knows each refusal, and none in a command that printed the same words', () => {
     for (const [tool, said] of REFUSED) {
       expect(reopened(saved(said, tool), [])[0], said).toMatchObject({ isError: true });
-      for (const printed of [`${said}\n[exit 0]`, `${said}\nand more\n[exit 1]`, `${said}\n[timed out after 5s]`])
-        expect(reopened(saved(printed, 'run_command'), []), printed).toEqual([{ output: '', summary: 'earlier' }]);
+      // It ends as the command did, never with the refusal's reason.
+      for (const [ending, end] of [
+        ['[exit 0]', { summary: 'earlier' }],
+        ['and more\n[exit 1]', { isError: true, summary: 'exit 1 · earlier' }],
+        ['[timed out after 5s]', { isError: true, summary: 'timed out after 5s · earlier' }],
+      ] as const)
+        expect(reopened(saved(`${said}\n${ending}`, 'run_command'), []), said).toEqual([{ output: '', ...end }]);
       // `cat` of a saved conversation prints the reminder behind the refusal; quail's own comes after it.
       const reminder = '\n\n<reminder>\nPLAN MODE\n</reminder>';
       for (const after of ['', reminder])

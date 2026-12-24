@@ -100,10 +100,9 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
   const out = last.result.output.replace(/\s+$/, '');
   if (!out)
     return {
-      notice:
-        last.result.summary === 'earlier'
-          ? 'Output from before this session was resumed is not kept'
-          : 'That tool printed nothing',
+      notice: /(?:^| · )earlier$/.test(last.result.summary ?? '')
+        ? 'Output from before this session was resumed is not kept'
+        : 'That tool printed nothing',
     };
   const lines = out.split('\n');
   const body = lines.slice(0, OUTPUT_MAX_LINES).map((l) => chalk.hex(theme.muted)(detab(l)));

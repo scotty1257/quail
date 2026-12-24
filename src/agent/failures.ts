@@ -49,15 +49,34 @@ export interface FinishedCall {
 /** Messages edit_file gives when the call itself was malformed rather than the text not matching (see changesIn). */
 const EDIT_SHAPE = /^(Give old_string|new_string is missing|Send one change per call|old_string is empty)/;
 
-/** run_command's last line: `[exit N]`, or `[timed out after Ns]` when it was stopped (src/tools/shell.ts). */
-const EXIT_LINE = /\n\[exit (\d+|null)\]$/;
-const TIMEOUT_LINE = /\n\[timed out after [\d.]+s\]$/;
+/**
+ * run_command's last line (src/tools/shell.ts), and what quail may write after it: where a shortened test run is saved
+ * whole (capSummarised), and the note on a command that failed again (stuckNote).
+ */
+const STATUS_LINE = new RegExp(
+  [
+    /\n\[(exit (?:\d+|null)|timed out after [\d.]+s|interrupted)\]/,
+    /(?:\n\[Full output \([^\n]*\])?/,
+    /(?:\n\n\[quail\] The command failed again after [^\n]*\nBefore editing again: [^\n]*)?$/,
+  ]
+    .map((part) => part.source)
+    .join(''),
+);
+
+/**
+ * How run_command's result says the command ended: `exit 1`, `timed out after 5s` or `interrupted`. Only the end of the
+ * result counts: a command can print the same line, but quail's comes after everything it printed.
+ */
+export function commandStatus(output: string): string | undefined {
+  return STATUS_LINE.exec(output)?.[1];
+}
 
 /** How run_command's status line says a failed command ended. */
 function commandKind(output: string): FailureKind | undefined {
-  if (TIMEOUT_LINE.test(output)) return 'timeout';
+  const status = commandStatus(output);
+  if (status?.startsWith('timed out')) return 'timeout';
   if (
-    EXIT_LINE.test(output) ||
+    status?.startsWith('exit') ||
     /^Failed to start: /.test(output) ||
     /^Started background job #\d+ \(exited/.test(output)
   )

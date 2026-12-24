@@ -34,6 +34,9 @@ export function declinedResult(name: string, feedback?: string): string {
   return `The user declined this ${name} call.${feedback ? ` The user said: ${feedback}` : ''} Do not retry it unchanged.`;
 }
 
+/** Comes before what a PostToolUse hook says about a call, at the end of the call's result. */
+export const HOOK_FEEDBACK = '\n\n[hook feedback]\n';
+
 /** What the model is told of a call stopped before it ran: Esc while a hook ran or the approval was open. */
 export const INTERRUPTED_BEFORE_RUN = 'Interrupted before it ran.';
 

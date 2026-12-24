@@ -5,11 +5,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Conversation } from '../src/agent/conversation';
 import { RERUN_DECLINED } from '../src/agent/rerun';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
+import { stuckNote } from '../src/agent/stuck';
 import { INTERRUPTED_BY_USER } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
-import { replayFrames } from '../src/interaction/replay';
+import { replayedResults, replayFrames } from '../src/interaction/replay';
+import { capSummarised } from '../src/tools/output';
 import type { ToolResult } from '../src/tools/registry';
 import { replayItems } from '../src/ui/transcript';
 import { callPhase, wasStopped } from '../web/src/activity';
@@ -116,6 +118,7 @@ const eventsOf = (messages: readonly Message[], s: Session) =>
 describe('a call that did not finish reads the same once its conversation is reopened', () => {
   const quiet = 'echo one; while true; do true; done';
   const loud = 'while true; do echo hello; done';
+  const DONE = 'read_file done: ';
   const command = (line: string) => call('run_command', { command: line, timeout_sec: 5 });
 
   it.each<[string, Reply['tool_calls'], Stop, string[]]>([
@@ -140,6 +143,19 @@ describe('a call that did not finish reads the same once its conversation is reo
       [command(loud), READ, READ],
       { whileRunning: 'run_command' },
       ['run_command failed: interrupted'],
+    ],
+    ['a command failed', [command('echo no; ! true'), READ], { answer: 'yes' }, ['run_command failed: exit 1', DONE]],
+    [
+      'a command took too long',
+      [call('run_command', { command: 'while true; do true; done', timeout_sec: 1 }), READ],
+      { answer: 'yes' },
+      ['run_command failed: timed out after 1s', DONE],
+    ],
+    [
+      'a background command failed as it started',
+      [call('run_command', { command: 'echo no; ! true', background: true }), READ],
+      { answer: 'yes' },
+      ['run_command failed: job #1', DONE],
     ],
   ])('when %s', async (_when, tool_calls, stop, rows) => {
     const { events, s } = await turn([{ tool_calls }], stop);
@@ -207,7 +223,7 @@ describe('a call that did not finish reads the same once its conversation is reo
     const rows = (first: ReturnType<typeof call>, content: string) =>
       terminalReopened({ conversation: Conversation.load({ messages: after(first, content) }), tools: s.tools });
     const blocked = `Operation not permitted\n[exit 1]${RERUN_DECLINED}`;
-    expect(rows(command('echo one'), blocked)).toEqual(['run_command done: ']);
+    expect(rows(command('echo one'), blocked)).toEqual(['run_command failed: blocked by the sandbox']);
     expect(rows(command('echo one'), `${blocked} The user said: Read it.`)).toHaveLength(2);
     const plan = call('exit_plan', { plan: '1. Do it' });
     expect(rows(plan, 'The user rejected the plan. Wait for their instructions.')).toHaveLength(1);
@@ -216,7 +232,49 @@ describe('a call that did not finish reads the same once its conversation is reo
   });
 
   it('leaves a command that ran to its end as it was, though it printed the words', async () => {
-    const { s } = await turn([{ tool_calls: [command("echo '[interrupted]'"), READ] }], { answer: 'yes' });
-    expect(terminalReopened(s)).toEqual(['run_command done: ', 'read_file done: ']);
+    const lines = ['[interrupted]', '[exit 1]', '[timed out after 5s]', RERUN_DECLINED.trim().replaceAll("'", '')];
+    const { s } = await turn([{ tool_calls: lines.map((line) => command(`echo '${line}'`)) }], { answer: 'yes' });
+    expect(terminalReopened(s)).toEqual(lines.map(() => 'run_command done: '));
+  });
+
+  it("knows how a command ended by quail's own words at the end only", () => {
+    const end = (content: string, name = 'run_command') =>
+      replayedResults(
+        [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content: '', tool_calls: [call(name, { command: 'echo one' })] },
+          { role: 'tool', content, tool_name: name },
+        ] as Message[],
+        1,
+      )[0];
+    const failed = (summary: string) => ({ output: '', isError: true, summary });
+    // A failing test run is shortened, and names the file with the whole output after its exit line.
+    const cap = { tool: 'run_command', maxTokens: 1000, model: 'small', scratchDir: realTempDir('stopped-output') };
+    const summarised = capSummarised('1 failed\n[exit 1]', 'line\n'.repeat(90), cap).text;
+    expect(summarised.split('\n')).toHaveLength(3);
+    const [once, twice] = [stuckNote(['a.ts']), stuckNote(['a.ts', 'b.ts'])];
+    for (const said of ['no\n[exit 1]', summarised, `no\n[exit 1]\n\n${twice}`, `${summarised}\n\n${once}`])
+      expect(end(said), said).toEqual(failed('exit 1 · earlier'));
+    expect(end('(ran as run_command)\nno\n[exit null]', 'bash')).toEqual(failed('exit null · earlier'));
+    for (const words of ['', ' The user said: not now'])
+      expect(end(`no\n[exit 1]${RERUN_DECLINED}${words}`)).toEqual(
+        failed('blocked by the sandbox · declined · earlier'),
+      );
+
+    const started = 'Started background job #1 (exited with code 1).';
+    for (const said of [
+      'one\n[exit 0]',
+      '[exit 1]\n[exit 0]',
+      `${summarised}\n[exit 0]`,
+      `no\n[exit 1]\n\n${once}\n[exit 0]`,
+      `no${RERUN_DECLINED}\n[exit 0]`,
+      `no${RERUN_DECLINED} The user said: not now\n[exit 0]`,
+      `${started}\nRead more with jobs action=output id=1; stop it with action=kill.\n[exit 0]`,
+      // What a hook said may hold any words, so an exit line before them is not read.
+      'no\n[exit 1]\n\n[hook feedback]\nTry again.',
+    ])
+      expect(end(said), said).toEqual({ output: '', summary: 'earlier' });
+    // Another tool's output can end with a command's exit line.
+    expect(end('no\n[exit 1]', 'ci_log')).toEqual({ output: '', summary: 'earlier' });
   });
 });

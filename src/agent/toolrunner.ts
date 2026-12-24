@@ -37,6 +37,7 @@ import {
   approvedPathFor,
   CallAnswer,
   declinedResult,
+  HOOK_FEEDBACK,
   INTERRUPTED_BEFORE_RUN,
   INTERRUPTED_BY_USER,
   runWithProgress,
@@ -397,7 +398,7 @@ export class ToolRunner {
         }));
       if (post) {
         for (const w of post.warnings) yield { type: 'notice', text: w };
-        if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
+        if (post.block) result = { ...result, output: `${result.output}${HOOK_FEEDBACK}${post.block}` };
       }
     } catch (e) {
       // Stopped while it ran, by a request that threw: its row ends here, or it would stay running on the page and be

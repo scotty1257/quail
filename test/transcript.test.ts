@@ -89,9 +89,10 @@ describe('lastToolOutput', () => {
   it('explains when there is nothing to show', () => {
     expect(lastToolOutput([])).toEqual({ notice: 'No tool output yet' });
     expect(lastToolOutput([toolItem('  \n')])).toEqual({ notice: 'That tool printed nothing' });
-    expect(lastToolOutput([toolItem('', 'earlier')])).toEqual({
-      notice: 'Output from before this session was resumed is not kept',
-    });
+    for (const summary of ['earlier', 'exit 1 · earlier', 'interrupted · earlier'])
+      expect(lastToolOutput([toolItem('', summary)])).toEqual({
+        notice: 'Output from before this session was resumed is not kept',
+      });
   });
   it('shows the newest tool output with a heading and the line count', () => {
     const out = lastToolOutput([toolItem('old'), toolItem('a\nb\n')]);

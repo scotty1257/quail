@@ -1,5 +1,6 @@
 import type { Message, ToolCall } from 'ollama';
 import type { AgentEvent } from '../agent/events';
+import { commandStatus } from '../agent/failures';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
 import {
   type StoredMessage,
@@ -14,7 +15,7 @@ import {
 } from '../agent/request';
 import { RERUN_DECLINED } from '../agent/rerun';
 import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
-import { asAnswered, INTERRUPTED_BY_USER, wasInterrupted } from '../agent/toolcall';
+import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
@@ -99,16 +100,36 @@ function reachedCalls(messages: readonly Message[], index: number): number {
  * with words sends the model on.
  */
 function stoppedTurn(call: ToolCall, result: string): boolean {
-  if (wasInterrupted(result) || stoppedCommand(call, result)) return true;
+  if (wasInterrupted(result) || commandFailure(call, result) === 'interrupted') return true;
   const said = asAnswered(result);
   if (said.endsWith(RERUN_DECLINED)) return true;
   const refused = refusedAs(call, result);
   return refused === 'plan rejected' || (refused === 'declined' && !said.includes(' The user said: '));
 }
 
-/** Whether this is a command that Stop cut off: its result ends with that, where another's ends with its exit code. */
-const stoppedCommand = (call: ToolCall, result: string): boolean =>
-  asAnswered(result).endsWith('\n[interrupted]') && ranTool(call, result) === 'run_command';
+/**
+ * What a command that did not end well had on its row, less what only its output told: its exit code, the time limit,
+ * "interrupted", or a no to running it outside the sandbox. Undefined for one that ended well, and for another tool's
+ * call. Only quail's own words at the end of the result are read, since a command can print any of them. What a hook
+ * said comes after them and can hold any words too, so a result with that is left alone.
+ */
+function commandFailure(call: ToolCall, result: string): string | undefined {
+  if (ranTool(call, result) !== 'run_command') return;
+  const said = asAnswered(result);
+  if (said.includes(HOOK_FEEDBACK)) return;
+  const status = commandStatus(said);
+  if (status) return status === 'exit 0' ? undefined : status;
+  const job = FAILED_JOB.exec(said);
+  if (job) return `job #${job[1]} · ${job[2]}`;
+  const declined = said.lastIndexOf(RERUN_DECLINED);
+  if (declined < 0 || !commandStatus(said.slice(0, declined))) return;
+  const words = said.slice(declined + RERUN_DECLINED.length);
+  return !words || words.startsWith(' The user said: ') ? 'blocked by the sandbox · declined' : undefined;
+}
+
+/** run_command's whole result for a background command that had already failed when the call returned. */
+const FAILED_JOB =
+  /^Started background job #(\d+) \((exited with code (?!0\))\w+)\)\.[\s\S]*\nRead more with jobs action=output id=\1; stop it with action=kill\.$/;
 
 /** A stored call's arguments as `tool` was given them; as they are stored when it can't read them. */
 function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknown>): Record<string, unknown> {
@@ -123,7 +144,8 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (refusedAs, wasInterrupted); a call cut off mid-run, which the session gave a result when
- * it was repaired, reads as interrupted too, and so does a command that was stopped while it ran. A call quail refused (its arguments, a rule, a hook) ends failed, with the
+ * it was repaired, reads as interrupted too. A command that failed, timed out or was stopped ends failed, and says
+ * which (commandFailure). A call quail refused (its arguments, a rule, a hook) ends failed, with the
  * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
  * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
  * did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
@@ -139,8 +161,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
     const whenFailed = failedCard ? { card: failedCard } : {};
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
-    if (result && stoppedCommand(calls[k], result.content))
-      return { output: '', isError: true, summary: 'interrupted · earlier', ...whenFailed };
+    const failure = result && commandFailure(calls[k], result.content);
+    if (failure) return { output: '', isError: true, summary: `${failure} · earlier`, ...whenFailed };
     // Compaction took the words that would say so, and left what the session noted beside them.
     if (result && isCompacted(result.content) && (result as StoredMessage).failed)
       return { output: '', isError: true, summary: 'earlier', ...whenFailed };
