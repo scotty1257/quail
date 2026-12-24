@@ -228,7 +228,8 @@ describe('a problems card never hides why a command failed', () => {
       'error[E0601]: `main` function not found in crate `x`',
       'fatal error: too many errors emitted, stopping now',
       'Undefined symbols for architecture arm64:',
-      'make: *** [a.o] Error 1',
+      'make: *** Waiting for unfinished jobs....',
+      'make: *** [a.o] Segmentation fault: 11',
       'make[2]: *** No rule to make target `x`.  Stop.',
     ])
       expect(problemsFrom(`a.c:1:2: error: x\n${line}`), line).toBeUndefined();
@@ -247,6 +248,25 @@ describe('a problems card never hides why a command failed', () => {
   });
 });
 
+describe('a build tool saying a step failed', () => {
+  const reports = [
+    'make: *** [a.o] Error 1',
+    'make[2]: *** [Makefile:12: a.o] Error 1',
+    'gmake: *** [all] Error 2',
+    'FAILED: CMakeFiles/a.dir/a.c.o \nninja: build stopped: subcommand failed.',
+  ];
+
+  it('leaves the card of the error it is about', () => {
+    for (const report of reports)
+      expect(outputCard('make', `a.c:1:2: error: x\n${report}`, true)?.kind, report).toBe('problems');
+  });
+
+  it('gives no card when only a warning was located', () => {
+    for (const report of reports)
+      expect(outputCard('make', `a.c:1:2: warning: x\n${report}`, true), report).toBeUndefined();
+  });
+});
+
 describe('text that only quotes a compiler error', () => {
   const quoted = 'src/a.ts:12:5: error: quoted';
 
@@ -262,12 +282,20 @@ describe('text that only quotes a compiler error', () => {
       'find . -name "*.log" -exec tail -n 3 {} +',
       'timeout 5 /bin/cat a.log',
       'curl -s https://example.com/log | jq -r .log',
+      "sh -c 'cat x'",
+      "bash -lc 'cd y && grep error x | head'",
     ])
       expect(outputCard(command, quoted, false), command).toBeUndefined();
   });
 
   it('keeps the card of a compiler whose output is filtered', () => {
-    for (const command of ['tsc | head', 'tsc --noEmit 2>&1 | grep error', 'cd x && swift build', 'git stash && tsc'])
+    for (const command of [
+      'tsc | head',
+      'tsc --noEmit 2>&1 | grep error',
+      'cd x && swift build',
+      'git stash && tsc',
+      "sh -c 'tsc | head'",
+    ])
       expect(outputCard(command, quoted, false)?.kind, command).toBe('problems');
   });
 

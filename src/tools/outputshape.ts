@@ -10,7 +10,7 @@ import type { CardDisplay, Problem, ProblemsCard, TableCard } from '../interacti
 import { buildJsonCard, buildProblemsCard, buildTableCard, tableFromJson } from '../interaction/card';
 import { normalizeText } from '../util/text';
 import { gitSubcommand } from './classify';
-import { parseShellLine } from './shellwords';
+import { embeddedScripts, parseShellLine } from './shellwords';
 
 /**
  * Longer output gets no card. run_command drops the head of output past 2,000,000 characters and keeps about the last
@@ -81,10 +81,18 @@ const UNLOCATED = [
   /^Undefined symbols /,
   /^g?make(?:\[\d+\])?: \*\*\* /,
 ];
-/** rustc's and cargo's closing lines, which only count the errors already listed. */
-const SUMMARY = /^error(?:: could not compile .* due to |: aborting due to )/;
+/**
+ * Lines that only report errors listed elsewhere: rustc's and cargo's closing ones, and make saying a step failed
+ * (`make: *** [a.o] Error 1`; any other `make: ***` line is a cause of its own). ninja's lines for that match nothing
+ * above. A failed command still needs a listed error (commandProblems), for when make's line is the only report.
+ */
+const SUMMARIES = [
+  /^error(?:: could not compile .* due to |: aborting due to )/,
+  /^g?make(?:\[\d+\])?: \*\*\* \[.*\] Error \d+$/,
+];
 
-const isUnlocatedError = (line: string) => !SUMMARY.test(line) && UNLOCATED.some((pattern) => pattern.test(line));
+const isUnlocatedError = (line: string) =>
+  !SUMMARIES.some((pattern) => pattern.test(line)) && UNLOCATED.some((pattern) => pattern.test(line));
 
 /**
  * The errors and warnings in a compiler's output, every other line ignored. None at all when some error has no file to
@@ -109,7 +117,9 @@ function commandProblems(output: string, failed: boolean): ProblemsCard | undefi
 const READERS = new Set('cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd'.split(' '));
 const GIT_READERS = new Set(['show', 'diff', 'log', 'grep', 'blame', 'status']);
 
+/** A shell given its script (`sh -c 'cat x'`) counts as a reader: the script's own commands are judged. */
 function isReader(argv: string[]): boolean {
+  if (embeddedScripts(argv).length > 0) return true;
   const git = gitSubcommand(argv);
   return git ? GIT_READERS.has(git.subcommand) : READERS.has(basename(argv[0] ?? ''));
 }
