@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, type Stats, statSync } from 'node:fs';
+import { readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
@@ -7,33 +7,88 @@ import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
 import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
+import { imageMime } from './tools/toolimages';
+import { convertPicture } from './util/convertpicture';
 import { decodeText } from './util/filetext';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 /** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
-const TRAILING_PUNCT = /[,.;:!?)]+$/;
+const PUNCTUATION = ',.;:!?)';
 /** Why a mention or a typed image path a deny rule covers is left out. */
 const DENIED = 'a deny rule in your permissions covers it';
 /** The largest image quail attaches from disk. */
 const MAX_IMAGE_BYTES = 20_000_000;
 
 /**
- * ASCII whitespace, the only whitespace that ends a path. A terminal escapes just the ASCII spaces when a file is
+ * ASCII whitespace, the only whitespace that ends a path. Of all spaces a terminal escapes just these when a file is
  * dragged in, and macOS puts a narrow no-break space (U+202F) before AM/PM in a screenshot's name: `\s` would split
  * `Screenshot … 10.00.00 AM.png` there (as it would at U+00A0 or U+3000).
  */
 const SPACE = ' \\t\\n\\r\\f\\v';
 
-/** What could be an image path in a message: a quoted span, or a word with any "\ " spaces. */
-const PATH_CANDIDATES = new RegExp(`'([^']+)'|"([^"]+)"|((?:[^${SPACE}\\\\]|\\\\ )+)`, 'g');
-/** A candidate as the path it names: without `@`, escaped spaces and the sentence punctuation after it. */
-const pathToken = (raw: string) => raw.replace(/^@/, '').replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+/**
+ * A path's characters in a message: anything but whitespace, or any character after a backslash. A terminal puts one
+ * before everything a shell would read when a file is dragged in: `photo\ \(1\).png`, `Al\'s\ cat.png`.
+ */
+const PATH_CHARS = `(?:[^${SPACE}\\\\]|\\\\.)`;
+
+/** What could be an image path in a message: a quoted span, or a word with any escaped characters. */
+const PATH_CANDIDATES = new RegExp(`'([^']+)'|"([^"]+)"|(${PATH_CHARS}+)`, 'g');
+
+/**
+ * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
+ * `)` that closes a `(` in it: `@Notes\ (old).` names `Notes (old)`, `(see @notes.md)` names notes.md.
+ */
+function withoutPunctuation(raw: string): string {
+  let unopened = raw.split(')').length - raw.split('(').length;
+  let end = raw.length;
+  while (end > 0 && PUNCTUATION.includes(raw[end - 1]) && raw[end - 2] !== '\\') {
+    if (raw[end - 1] === ')' && unopened-- <= 0) break;
+    end--;
+  }
+  return raw.slice(0, end);
+}
+
+/** The path that text written like this names: its backslash escapes undone, without the punctuation after it. */
+const writtenPath = (raw: string) => withoutPunctuation(raw).replace(/\\(.)/g, '$1');
+/** A candidate as the path it names, with or without an `@`. */
+const pathToken = (raw: string) => writtenPath(raw.replace(/^@/, ''));
 /** No mention or path to leave unread. */
 const NONE: ReadonlySet<string> = new Set();
 
+/** A stretch of a message and what goes in its place. */
+interface Replacement {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** `text` with the replacements, which are in order and don't overlap, made in place: a name may be in it twice. */
+function withReplacements(text: string, replacements: Replacement[]): string {
+  let out = '';
+  let from = 0;
+  for (const r of replacements) {
+    out += text.slice(from, r.start) + r.text;
+    from = r.end;
+  }
+  return out + text.slice(from);
+}
+
 /**
- * Find image paths in a message (typed, pasted, or dragged into the terminal — which
- * escapes spaces as "\ " or wraps the path in quotes) and turn them into attachments.
+ * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
+ * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can.
+ */
+function readImage(p: string): { data: string } | { why: string } {
+  if (statSync(p).size > MAX_IMAGE_BYTES) return { why: 'it is over 20 MB' };
+  const bytes = readFileSync(p);
+  const readable = imageMime(bytes) ? bytes : convertPicture(bytes);
+  if (!readable) return { why: "models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one" };
+  return { data: readable.toString('base64') };
+}
+
+/**
+ * Find image paths in a message (typed, pasted, or dragged into the terminal, which escapes characters with a
+ * backslash or wraps the path in quotes) and turn them into attachments, each once however often it is named.
  *
  * `text` is only ever what the owner typed or pasted: run over attached file contents, a file that merely named an
  * image (`"icon": "/somewhere/passport.png"`) sent it to the model (#230). A read deny rule (or `refuses`) wins here as
@@ -51,14 +106,14 @@ export function extractImages(
   const images: string[] = [];
   const names: string[] = [];
   const skipped = new Set<string>();
-  let out = text;
+  const attached = new Set<string>();
+  const markers: Replacement[] = [];
   for (const m of text.matchAll(PATH_CANDIDATES)) {
     const raw = m[1] ?? m[2] ?? m[3];
     if (!raw) continue;
     const token = pathToken(raw);
     if (!IMAGE_RE.test(token) || unread.has(token)) continue;
     const p = resolvePath(cwd, token);
-    const punct = raw.match(TRAILING_PUNCT)?.[0] ?? '';
     const rel = relative(cwd, p) || token;
     // Refused before quail looks, so a sender held to its folders can't learn what exists outside them.
     const outside = refuses?.(p);
@@ -67,23 +122,28 @@ export function extractImages(
       continue;
     }
     try {
-      if (!existsSync(p) || !statSync(p).isFile()) continue;
+      if (!statSync(p).isFile()) continue;
       if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
         skipped.add(skippedNote(rel, DENIED));
         continue;
       }
-      if (statSync(p).size > MAX_IMAGE_BYTES) {
-        skipped.add(skippedNote(rel, 'it is over 20 MB'));
-        continue;
+      if (!attached.has(p)) {
+        const image = readImage(p);
+        if ('why' in image) {
+          skipped.add(skippedNote(rel, image.why));
+          continue;
+        }
+        attached.add(p);
+        images.push(image.data);
+        names.push(basename(p));
       }
-      images.push(readFileSync(p).toString('base64'));
-      names.push(basename(p));
-      out = out.replace(m[0], `[image: ${rel}]${punct}`);
+      const punctuation = raw.slice(withoutPunctuation(raw).length);
+      markers.push({ start: m.index, end: m.index + m[0].length, text: `[image: ${rel}]${punctuation}` });
     } catch {
-      // Unreadable: leave the path in the text as typed.
+      // Not there, or unreadable: leave the path in the text as typed.
     }
   }
-  return { text: out, images, names, skipped: [...skipped] };
+  return { text: withReplacements(text, markers), images, names, skipped: [...skipped] };
 }
 
 /**
@@ -101,7 +161,7 @@ export function withAttached(message: string, blocks: string[]): string {
  */
 export function namedPaths(text: string): Set<string> {
   const paths = new Set<string>();
-  for (const m of text.matchAll(AT_TOKEN)) paths.add(atPath(m[2]));
+  for (const m of text.matchAll(AT_TOKEN)) paths.add(writtenPath(m[2]));
   for (const m of text.matchAll(PATH_CANDIDATES)) {
     const token = pathToken(m[1] ?? m[2] ?? m[3]);
     if (IMAGE_RE.test(token)) paths.add(token);
@@ -130,9 +190,8 @@ export function splitInput(text: string): { owned: string; input: string } {
   return at < 0 ? { owned: text, input: '' } : { owned: text.slice(0, at), input: text.slice(at) };
 }
 
-/** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
-const AT_TOKEN = new RegExp(`(^|[${SPACE}])@((?:[^${SPACE}\\\\]|\\\\ )+)`, 'g');
-const atPath = (raw: string) => raw.replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+/** `@path` tokens in a message: what is before the `@`, and the path as written (writtenPath). */
+const AT_TOKEN = new RegExp(`(^|[${SPACE}])@(${PATH_CHARS}+)`, 'g');
 
 /**
  * The images a message names with `@` (`@shot.png`), read: what a sender whose images arrive as data (a page, the
@@ -151,32 +210,38 @@ export function readImageMentions(
 ): { text: string; images: string[]; names: string[]; skipped: string[] } {
   const images: string[] = [];
   const names: string[] = [];
-  const skipped: string[] = [];
-  let out = text;
+  const skipped = new Set<string>();
+  const attached = new Set<string>();
+  const markers: Replacement[] = [];
   for (const m of text.matchAll(AT_TOKEN)) {
-    const path = atPath(m[2]);
+    const path = writtenPath(m[2]);
     if (!IMAGE_RE.test(path) || unread.has(path)) continue;
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
     const refused = refuses?.(p) ?? (decide(rules, 'read_file', { path: p }, cwd) === 'deny' ? DENIED : undefined);
     if (refused) {
-      skipped.push(skippedNote(rel, refused));
+      skipped.add(skippedNote(rel, refused));
       continue;
     }
     try {
-      const info = statSync(p);
-      if (!info.isFile()) skipped.push(skippedNote(rel, 'not a regular file'));
-      else if (info.size > MAX_IMAGE_BYTES) skipped.push(skippedNote(rel, 'it is over 20 MB'));
-      else {
-        images.push(readFileSync(p).toString('base64'));
+      if (!attached.has(p)) {
+        const image = statSync(p).isFile() ? readImage(p) : { why: 'not a regular file' };
+        if ('why' in image) {
+          skipped.add(skippedNote(rel, image.why));
+          continue;
+        }
+        attached.add(p);
+        images.push(image.data);
         names.push(basename(p));
-        out = out.replace(`@${m[2].replace(TRAILING_PUNCT, '')}`, `[image: ${path}]`);
       }
+      const start = m.index + m[1].length;
+      const end = start + 1 + withoutPunctuation(m[2]).length;
+      markers.push({ start, end, text: `[image: ${path}]` });
     } catch (e) {
-      skipped.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
+      skipped.add(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
     }
   }
-  return { text: out, images, names, skipped };
+  return { text: withReplacements(text, markers), images, names, skipped: [...skipped] };
 }
 
 /**
@@ -225,11 +290,11 @@ export function expandMentions(
   const blocks: string[] = [];
   let budget = MENTION_BUDGET;
   for (const m of text.matchAll(AT_TOKEN)) {
-    const raw = m[2].replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+    const raw = writtenPath(m[2]);
     if (unread.has(raw)) continue;
     const found = statMention(cwd, raw);
     if (!found) {
-      if (looksLikePath(raw)) blocks.push(skippedNote(raw, 'not found in the project'));
+      if (looksLikePath(withoutPunctuation(m[2]))) blocks.push(skippedNote(raw, 'not found in the project'));
       continue;
     }
     if (IMAGE_RE.test(raw)) continue; // images are attached separately (src/agent/ready.ts)
@@ -288,10 +353,10 @@ const MENTION_BUDGET = 60_000;
 const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
 
 /**
- * Only a token with a dot or a slash is noted when it isn't found: `@alice` in prose is a name, not a missed file,
- * and a note for it would mislead the model.
+ * Only a mention written with a dot, a slash or an escaped character (`@Notes\ (old)`) is noted when it isn't found:
+ * `@alice` in prose is a name, not a missed file, and a note for it would mislead the model.
  */
-const looksLikePath = (raw: string) => raw.includes('.') || raw.includes('/');
+const looksLikePath = (written: string) => /[./\\]/.test(written);
 
 /**
  * The path a mention names and its stats, or undefined when neither the name nor the name without a location suffix

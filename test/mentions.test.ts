@@ -7,6 +7,8 @@ import { expandMentions, extractImages, namedPaths, readImageMentions } from '..
 import type { Rules } from '../src/settings';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
+/** What tells quail a file is a PNG: its first bytes. */
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 const isRoot = process.getuid?.() === 0;
 const hasMkfifo = (() => {
@@ -199,7 +201,7 @@ describe('a path ends only at ASCII whitespace', () => {
 
   it('attaches a dragged-in macOS screenshot, whose name holds U+202F', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
-    writeFileSync(join(dir, shot), 'png');
+    writeFileSync(join(dir, shot), PNG);
     const typed = `look at ${join(dir, shot).replace(/ /g, '\\ ')} please`;
     expect(extractImages(typed, dir, noRules).names).toEqual([shot]);
   });
@@ -207,7 +209,7 @@ describe('a path ends only at ASCII whitespace', () => {
   it('attaches an @image and an @file with U+202F, U+00A0 or U+3000 in the name', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
     const note = 'a b　c.md';
-    writeFileSync(join(dir, shot), 'png');
+    writeFileSync(join(dir, shot), PNG);
     writeFileSync(join(dir, note), 'the note');
     const at = (name: string) => `@${name.replace(/ /g, '\\ ')}`;
     expect(readImageMentions(`see ${at(shot)} now`, dir, noRules).names).toEqual([shot]);

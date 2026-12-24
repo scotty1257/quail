@@ -163,7 +163,7 @@ describe('prepareMessage', () => {
     it('leaves an attached file as written when it names an image', () => {
       const cwd = project();
       const passport = join(tempDir('private'), 'passport.png');
-      writeFileSync(passport, 'private');
+      writeFileSync(passport, PNG);
       writeFileSync(join(cwd, 'page.json'), `{ "icon": "${passport}" }\n`);
       const got = prepareMessage(own('check @page.json'), reader(cwd), TERMINAL);
       expect(got.images).toBeUndefined();
@@ -194,7 +194,7 @@ describe('prepareMessage', () => {
   it('says where an image from outside the project came from, so the egress guard sees it', () => {
     const cwd = project();
     const passport = join(tempDir('private'), 'passport.png');
-    writeFileSync(passport, 'private');
+    writeFileSync(passport, PNG);
     const got = prepareMessage(own(`what is ${passport}`), reader(cwd), TERMINAL);
     expect(got.images).toHaveLength(1);
     expect(userTaint(got.text, cwd)).toContain('outside the project');

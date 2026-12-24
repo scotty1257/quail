@@ -47,7 +47,7 @@ describe('a retry or an edit of a message with piped input reads only what was t
     const cwd = tempDir('project');
     writeFileSync(join(cwd, 'secret.txt'), SECRET);
     const outside = tempDir('outside');
-    writeFileSync(join(outside, 'x.png'), 'private picture');
+    writeFileSync(join(outside, 'x.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
     return { cwd, image: join(outside, 'x.png') };
   }
   const TERMINAL = { barePaths: true };

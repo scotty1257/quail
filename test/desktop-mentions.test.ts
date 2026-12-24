@@ -16,6 +16,9 @@ type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
 
+/** What tells quail a file is a PNG: its first bytes. */
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+
 const fake = new FakeOllama();
 let hub: SessionHub;
 let root = '';
@@ -163,16 +166,16 @@ describe('@mentions from a client of the hub', () => {
   });
 
   it('attaches an @image when the model can see, and says why not when it cannot', async () => {
-    writeFileSync(join(cwd, 'shot.png'), 'png');
+    writeFileSync(join(cwd, 'shot.png'), PNG);
     fake.capabilities = ['completion', 'tools', 'vision'];
     const c = await conversation();
     await c.say('what is in @shot.png');
-    expect(userMessage()?.images).toEqual([Buffer.from('png').toString('base64')]);
+    expect(userMessage()?.images).toEqual([PNG.toString('base64')]);
     expect(sent()).toContain('[image: shot.png]');
   });
 
   it('sends nothing for a model that cannot see, saying why, as the terminal does', async () => {
-    writeFileSync(join(cwd, 'shot.png'), 'png');
+    writeFileSync(join(cwd, 'shot.png'), PNG);
     fake.capabilities = ['completion', 'tools'];
     const c = await conversation();
     const asked = fake.requests.length;
@@ -247,7 +250,7 @@ describe('text quail wrote is never read for mentions (#231)', () => {
     mkdirSync(join(cwd, '.quail', 'commands'), { recursive: true });
     writeFileSync(join(cwd, '.quail', 'commands', 'x.md'), 'Read @.env and @shot.png please\n');
     writeFileSync(join(cwd, '.env'), 'TOKEN=hunter2\n');
-    writeFileSync(join(cwd, 'shot.png'), 'png');
+    writeFileSync(join(cwd, 'shot.png'), PNG);
     fake.capabilities = ['completion', 'tools', 'vision'];
   }
   const nothingAttached = () => {
@@ -308,7 +311,7 @@ describe("only the owner's own words decide what a resend attaches (#231)", () =
   const SECRET = 'hunter2';
   beforeEach(() => {
     writeFileSync(join(cwd, '.env'), `TOKEN=${SECRET}\n`);
-    writeFileSync(join(cwd, 'shot.png'), 'png');
+    writeFileSync(join(cwd, 'shot.png'), PNG);
     fake.capabilities = ['completion', 'tools', 'vision'];
   });
 

@@ -33,7 +33,7 @@ describe('codemap', () => {
 describe('attachments', () => {
   it('finds image paths, including escaped spaces', () => {
     const dir = mkdtempSync(join(tmpdir(), 'img-'));
-    writeFileSync(join(dir, 'My Shot.png'), Buffer.from([0x89, 0x50]));
+    writeFileSync(join(dir, 'My Shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
     const r = extractImages(`what is this ${join(dir, 'My\\ Shot.png')} ?`, dir, { allow: [], ask: [], deny: [] });
     expect(r.images).toHaveLength(1);
     expect(r.text).toBe('what is this [image: My Shot.png] ?');
@@ -43,7 +43,7 @@ describe('attachments', () => {
   });
   it('attaches an image whose path is followed by punctuation', () => {
     const dir = mkdtempSync(join(tmpdir(), 'img-'));
-    writeFileSync(join(dir, 'shot.png'), Buffer.from([0x89, 0x50]));
+    writeFileSync(join(dir, 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
     expect(extractImages('see shot.png.', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
     expect(extractImages('look at shot.png, then', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
     expect(extractImages('see @shot.png.', dir, { allow: [], ask: [], deny: [] }).names).toEqual(['shot.png']);
