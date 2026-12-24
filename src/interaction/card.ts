@@ -123,13 +123,17 @@ export interface MatchFile {
   hits: MatchHit[];
 }
 
-/** `total` is every match found, `more` those this card leaves out: `total` less the hits shown. */
+/**
+ * `total` is every match found, `more` those this card leaves out: `total` less the hits shown. `partial` says the
+ * search stopped counting at a cap, so `total` is a floor and there are matches beyond it.
+ */
 export interface MatchesCard {
   kind: 'matches';
   query?: string;
   files: MatchFile[];
   total: number;
   more?: number;
+  partial?: true;
 }
 
 /** One compiler error or warning, `line` and `column` counted from 1. */
@@ -327,8 +331,9 @@ function readFile(v: unknown): MatchFile | undefined {
 const hitCount = (files: MatchFile[]) => files.reduce((n, f) => n + f.hits.length, 0);
 
 function readMatches(v: Record<string, unknown>): MatchesCard | undefined {
-  if (!onlyKeys(v, ['kind', 'query', 'files', 'total', 'more'])) return undefined;
-  if (!maybe(v.query, (q) => isText(q, CARD_MAX_LINE)) || !maybe(v.more, isPositive)) return undefined;
+  if (!onlyKeys(v, ['kind', 'query', 'files', 'total', 'more', 'partial'])) return undefined;
+  if (!maybe(v.query, (q) => isText(q, CARD_MAX_LINE)) || !maybe(v.more, isPositive) || !maybe(v.partial, isFlag))
+    return undefined;
   const files = readList(v.files, 1, CARD_MAX_FILES, readFile);
   if (!files || hitCount(files) > CARD_MAX_HITS) return undefined;
   if (!isCount(v.total) || v.total - hitCount(files) !== ((v.more as number | undefined) ?? 0)) return undefined;
@@ -603,15 +608,16 @@ const endIn = (raw: string, at: number) => plainLabel(raw.slice(0, at), Number.P
 /**
  * The spans of a raw line moved onto its plain form, so they still cover the same letters after indentation, runs of
  * space and hidden marks are taken out. A span that reaches past what was kept, or overlaps the one before it, is
- * dropped: a highlight is right or absent.
+ * dropped: a highlight is right or absent. Only the first spans are read, as many as a line has characters: each one
+ * re-reads the line before it, and on a line of invisible marks none ever lands to end the loop.
  */
 function movedSpans(raw: string, text: string, cut: boolean, spans: [number, number][]) {
   const whole = !cut && plainLabel(raw, Number.POSITIVE_INFINITY) === text;
   const kept = whole ? text.length : text.length - 1;
   const moved: [number, number][] = [];
   let from = 0;
-  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
-    if (start < 0 || end <= start || end > raw.length) continue;
+  const onLine = spans.filter(([start, end]) => start >= 0 && end > start && end <= raw.length);
+  for (const [start, end] of onLine.sort((a, b) => a[0] - b[0]).slice(0, CARD_MAX_DESCRIPTION)) {
     const span: [number, number] = [startIn(raw, start), endIn(raw, end)];
     // Sorted, so no later span lands on the card either: a line can have thousands.
     if (span[0] >= kept) break;
@@ -663,12 +669,14 @@ export function buildMatchesCard(input: {
   files: MatchFile[];
   total?: number;
   more?: number;
+  partial?: boolean;
 }): MatchesCard | undefined {
   const files = fittingFiles(input.files);
   const total = Math.max(input.total ?? 0, hitCount(input.files) + (input.more ?? 0));
   const more = leftOut(total - hitCount(files));
   const query = optionalLabel(input.query, CARD_MAX_LINE);
-  return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more }));
+  const partial = input.partial || undefined;
+  return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more, partial }));
 }
 
 /** A line or column number, or undefined when it is not one, so a garbled position costs only itself. */

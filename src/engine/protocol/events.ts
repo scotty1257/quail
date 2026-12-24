@@ -432,6 +432,7 @@ const matchesCardSchema = z
       .max(CARD_MAX_FILES),
     total: count,
     more: leftOut,
+    partial: flag,
   })
   .refine(readable);
 

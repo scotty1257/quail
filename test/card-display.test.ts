@@ -213,6 +213,7 @@ describe('reading a card', () => {
     }),
     'a long query': { ...matches, query: 'x'.repeat(201) },
     'a total under the hits shown': { ...matches, total: 0 },
+    'a partial that is not true': { ...matches, partial: false },
     'no problems': { kind: 'problems', items: [] },
     'too many problems': { kind: 'problems', items: times(CARD_MAX_PROBLEMS + 1, () => problem) },
     'an unknown severity': { kind: 'problems', items: [{ ...problem, severity: 'note' }] },
@@ -526,6 +527,29 @@ describe('the other builders', () => {
     expect(performance.now() - started).toBeLessThan(3000);
     expect(card?.files[0].hits[0].spans?.length).toBeGreaterThan(100);
   }, 30_000);
+
+  it('reads only so many spans from one line, however many land nowhere', () => {
+    const invisible = '\u200e'.repeat(3900);
+    const hidden = times(3900, (i): [number, number] => [i, i + 1]);
+    const started = performance.now();
+    buildMatchesCard({
+      files: [{ path: 'a', hits: times(CARD_MAX_HITS, () => ({ line: 1, text: `${invisible}x`, spans: hidden })) }],
+    });
+    expect(performance.now() - started).toBeLessThan(3000);
+    const text = 'ab '.repeat(400);
+    const spans = times(400, (i): [number, number] => [i * 3, i * 3 + 1]);
+    const many = buildMatchesCard({ files: [{ path: 'a', hits: [{ line: 1, text, spans }] }] });
+    expect(many?.files[0].hits[0].spans).toHaveLength(100);
+  }, 30_000);
+
+  it('marks a total that is only a floor', () => {
+    const files = [{ path: 'a', hits: [{ line: 1, text: 'x' }] }];
+    const card = buildMatchesCard({ files, partial: true });
+    expect(card).toMatchObject({ total: 1, partial: true });
+    expect(readCardDisplay(card)).toEqual(card);
+    expect(buildMatchesCard({ files, partial: false })).not.toHaveProperty('partial');
+    expect(readCardDisplay({ ...card, partial: false })).toBeUndefined();
+  });
 
   it('agrees with itself about the matches it leaves out', () => {
     const one = [{ path: 'a', hits: [{ line: 1, text: 'x' }] }];

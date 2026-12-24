@@ -1,17 +1,25 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiIndex } from '../src/apidocs/apiindex';
 import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
 import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
 import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
+import { lspFor } from '../src/lsp';
 import type { LspClient } from '../src/lsp/client';
 import { buildRepoIndex, tagFile } from '../src/repo/repomap';
 import { codeNavTool, locate, withWarmup } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
 import { condenseOutput } from '../src/tools/testoutput';
 import { tempDir, toolCtx } from './helpers';
+
+// The real lookup, so only the tests that stand a fake server in for it see one.
+vi.mock('../src/lsp', async (original) => {
+  const actual = await original<typeof import('../src/lsp')>();
+  return { ...actual, lspFor: vi.fn(actual.lspFor) };
+});
 
 describe('repo map (tree-sitter)', () => {
   it('extracts signatures and members across languages', async () => {
@@ -323,5 +331,144 @@ describe('parseMarkdownDocs fences', () => {
     expect(entries.map((e) => e.key)).toEqual(['IModelDoc2.SaveAs3', 'Other.Thing']);
     expect(entries[0].summary).toContain('Returns 0 on success.');
     expect(entries[0].summary).toContain('# Save next to the original');
+  });
+});
+
+describe('code_nav cards', () => {
+  type Card = { output: string; summary?: string; card?: unknown };
+  const at = (file: string, line: number, start: number, end: number) => ({
+    uri: pathToFileURL(file).href,
+    range: { start: { line, character: start }, end: { line, character: end } },
+  });
+  const project = () => {
+    const d = tempDir('nav-card');
+    writeFileSync(join(d, 'a.ts'), 'export function parseThing() {}\n  const é = parseThing();\nparse();\n');
+    writeFileSync(join(d, 'secret.ts'), 'parseThing();\n');
+    return d;
+  };
+  const server = (answers: Record<string, unknown>, diagnostics?: unknown[]) =>
+    vi.mocked(lspFor).mockResolvedValueOnce({
+      started: 0,
+      sync: (p: string) => pathToFileURL(p).href,
+      request: async (method: string) => answers[method],
+      diagnostics: async () => diagnostics,
+    } as unknown as LspClient);
+  const nav = (d: string, args: object, ctx: object = {}) =>
+    codeNavTool.run(args as never, { ...toolCtx(d), ...ctx } as never) as Promise<Card>;
+  const covered = { readBlocked: (_tool: string, abs: string) => abs.endsWith('secret.ts') };
+
+  it('cards the references, highlighting the symbol and leaving covered files out of the count', async () => {
+    const d = project();
+    const a = join(d, 'a.ts');
+    server({
+      'textDocument/references': [
+        at(a, 1, 12, 22),
+        at(join(d, 'secret.ts'), 0, 0, 10),
+        at(a, 2, 0, 5),
+        at('/elsewhere/lib.ts', 4, 0, 10),
+      ],
+    });
+    const r = await nav(d, { action: 'references', symbol: 'parseThing', path: 'a.ts' }, covered);
+    expect(r.output.split('\n').slice(0, 3)).toEqual([
+      'a.ts:2: const é = parseThing();',
+      'a.ts:3: parse();',
+      '/elsewhere/lib.ts:5',
+    ]);
+    expect(r.summary).toBe('3 locations');
+    expect(r.card).toEqual({
+      kind: 'matches',
+      query: 'parseThing',
+      files: [
+        {
+          path: 'a.ts',
+          hits: [
+            { line: 2, text: 'const é = parseThing();', spans: [[10, 20]] },
+            // The range here does not cover the symbol, so it is not highlighted.
+            { line: 3, text: 'parse();' },
+          ],
+        },
+        { path: '/elsewhere/lib.ts', hits: [{ line: 5, text: '' }] },
+      ],
+      total: 3,
+    });
+  });
+
+  it.each(['definition', 'implementations'])('cards a %s', async (action) => {
+    const d = project();
+    const method = action === 'definition' ? 'textDocument/definition' : 'textDocument/implementation';
+    server({ [method]: [at(join(d, 'a.ts'), 0, 16, 26)] });
+    const r = await nav(d, { action, symbol: 'parseThing', path: 'a.ts' });
+    expect(r.card).toMatchObject({
+      total: 1,
+      files: [{ path: 'a.ts', hits: [{ line: 1, spans: [[16, 26]] }] }],
+    });
+  });
+
+  it('counts the locations past the sixtieth', async () => {
+    const d = project();
+    server({ 'textDocument/references': Array.from({ length: 70 }, () => at(join(d, 'a.ts'), 0, 16, 26)) });
+    const r = await nav(d, { action: 'references', symbol: 'parseThing', path: 'a.ts' });
+    expect(r.output).toContain('… 10 more');
+    expect(r.card).toMatchObject({ total: 70, more: 10 });
+  });
+
+  it('cards the definitions and text matches found without a language server', async () => {
+    const d = project();
+    const config = structuredClone(DEFAULTS);
+    config.lsp = { ts: 'off' };
+    const definition = await nav(d, { action: 'definition', symbol: 'parseThing' }, { config });
+    expect(definition.card).toMatchObject({
+      query: 'parseThing',
+      total: 1,
+      files: [{ path: 'a.ts', hits: [{ line: 1, text: 'function parseThing()' }] }],
+    });
+    const references = await nav(d, { action: 'references', symbol: 'parseThing' }, { config, ...covered });
+    expect(references.card).toMatchObject({
+      total: 2,
+      files: [{ path: 'a.ts', hits: [{ spans: [[16, 26]] }, { spans: [[10, 20]] }] }],
+    });
+    expect(JSON.stringify(references.card)).not.toContain('secret');
+  });
+
+  it('cards the errors and warnings the text lists, and neither notes nor hints', async () => {
+    const d = project();
+    const problem = (line: number, severity: number | undefined, message: string, extra = {}) => ({
+      range: { start: { line, character: 2 }, end: { line, character: 3 } },
+      severity,
+      message,
+      ...extra,
+    });
+    server({}, [
+      problem(4, 2, 'unused'),
+      problem(1, undefined, 'no such\nname', { source: 'ts', code: 2304 }),
+      problem(2, 3, 'a note'),
+      problem(3, 4, 'a hint'),
+    ]);
+    const r = await nav(d, { action: 'diagnostics', path: join(d, 'a.ts') });
+    const file = r.output.split(':')[0];
+    expect(r.output).toBe(`${file}:2:3: error ts 2304: no such name\n${file}:5:3: warning: unused`);
+    expect(r.summary).toBe('1 error');
+    expect(r.card).toEqual({
+      kind: 'problems',
+      items: [
+        { file, line: 2, column: 3, severity: 'error', message: 'no such name', code: 'ts 2304' },
+        { file, line: 5, column: 3, severity: 'warning', message: 'unused' },
+      ],
+    });
+  });
+
+  it('counts the problems past the fortieth, and cards none when the file is clean', async () => {
+    const d = project();
+    const one = { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, message: 'bad' };
+    server(
+      {},
+      Array.from({ length: 45 }, () => one),
+    );
+    const many = await nav(d, { action: 'diagnostics', path: 'a.ts' });
+    expect(many.card).toMatchObject({ more: 5 });
+    server({}, [{ ...one, severity: 3 }]);
+    const clean = await nav(d, { action: 'diagnostics', path: 'a.ts' });
+    expect(clean.summary).toBe('clean');
+    expect(clean.card).toBeUndefined();
   });
 });
