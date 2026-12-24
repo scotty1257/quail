@@ -12,7 +12,7 @@ const NARROW_PX = 520;
 /** What every finance view is given beside its result: the reader's clock, which a test passes. */
 export type ReaderClock = Partial<CardClock>;
 
-/** The reader's clock for a card, read once when it is drawn: it only decides whether to say how old the prices are. */
+/** The reader's clock for a card, read once when it is drawn: it decides how old the prices are and if they are today's. */
 export function useCardClock({ now, locale, timeZone }: ReaderClock): CardClock {
   const [mounted] = useState(Date.now);
   const at = now ?? mounted;

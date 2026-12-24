@@ -199,10 +199,12 @@ function changeLine(abs: number, pct: number, decimals: number, when: string): F
 const priceOf = (q: Quote) => `${formatPrice(q.price, q.decimals)} ${q.currency}`;
 const closesOf = (q: Quote, range: FinanceRange) => q.series.find((s) => s.range === range)?.c ?? [];
 
-function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[] {
+function quoteLines(d: QuoteDisplay, width: number, now: number): FinanceLine[] {
+  const { range } = d;
+  const [q] = d.quotes;
   const change = rangeChange(q, range);
   const changed = change
-    ? changeLine(change.abs, change.pct, q.decimals, changeWhen(range, q.state))
+    ? changeLine(change.abs, change.pct, q.decimals, changeWhen(range, q, d.at, now))
     : [seg(noChangeText(range), 'muted')];
   const tone = change ? MOVE_TONE[shownMove(change.abs, change.pct, q.decimals)] : 'muted';
   const chart = brailleChart(closesOf(q, range), width - CHART_INDENT, CHART_ROWS);
@@ -213,9 +215,11 @@ function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[]
   ];
 }
 
-function quoteSentences(q: Quote, range: FinanceRange): string[] {
+function quoteSentences(d: QuoteDisplay, now: number): string[] {
+  const { range } = d;
+  const [q] = d.quotes;
   const change = rangeChange(q, range);
-  const when = spokenChangeWhen(range, q.state);
+  const when = spokenChangeWhen(range, q, d.at, now);
   const ends = lowAndHigh(q, range);
   const state = STATE_WORD[q.state];
   const price = (n: number) => formatPrice(n, q.decimals);
@@ -263,7 +267,7 @@ function comparedQuotes(d: QuoteDisplay) {
  * A row a symbol: symbol, name, price, change and a bar. On a narrow terminal the name goes first, then the bar, then
  * the price; the symbol and its change always stay.
  */
-function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
+function comparisonLines(d: QuoteDisplay, width: number, now: number): FinanceLine[] {
   const rows = comparedQuotes(d);
   const changes = rows.map(({ pct, move }) => (pct === undefined ? NO_HISTORY : withGlyph(move, signedPercent(pct))));
   const pcts = rows.map((r) => r.pct ?? 0);
@@ -287,15 +291,15 @@ function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
     if (barRoom >= BAR_MIN && pct !== undefined) line.push(gap, ...changeBar(pct, lo, hi, barRoom, MOVE_TONE[move]));
     return line;
   });
-  return [[seg(`Percent change, ${comparedWhen(d.range, d.quotes)}`, 'muted')], ...drawn];
+  return [[seg(`Percent change, ${comparedWhen(d.range, d.quotes, d.at, now)}`, 'muted')], ...drawn];
 }
 
-function comparisonSentences(d: QuoteDisplay): string[] {
+function comparisonSentences(d: QuoteDisplay, now: number): string[] {
   const rows = comparedQuotes(d).map(({ q, pct, move }) => {
     const change = pct === undefined ? NO_HISTORY : spokenMove(move, signedPercent(pct));
     return `${q.name} (${q.symbol}): ${priceOf(q)}, ${change}.`;
   });
-  return [`Percent change, ${comparedWhen(d.range, d.quotes)}.`, ...rows];
+  return [`Percent change, ${comparedWhen(d.range, d.quotes, d.at, now)}.`, ...rows];
 }
 
 // ── a company ───────────────────────────────────────────────────────────────
@@ -421,14 +425,14 @@ function timeText(d: FinanceDisplay, now: number): string {
   return `Fetched ${fetchedAt(d.at, now)}`;
 }
 
-function drawnLines(d: FinanceDisplay, width: number): FinanceLine[] {
+function drawnLines(d: FinanceDisplay, width: number, now: number): FinanceLine[] {
   if (d.kind === 'company') return companyLines(d, width);
-  return d.quotes.length === 1 ? quoteLines(d.quotes[0], d.range, width) : comparisonLines(d, width);
+  return d.quotes.length === 1 ? quoteLines(d, width, now) : comparisonLines(d, width, now);
 }
 
-function sentences(d: FinanceDisplay): string[] {
+function sentences(d: FinanceDisplay, now: number): string[] {
   if (d.kind === 'company') return companySentences(d);
-  return d.quotes.length === 1 ? quoteSentences(d.quotes[0], d.range) : comparisonSentences(d);
+  return d.quotes.length === 1 ? quoteSentences(d, now) : comparisonSentences(d, now);
 }
 
 /**
@@ -443,10 +447,10 @@ export function financeCard(
 ): FinanceLine[] {
   const width = Math.max(1, opts.width);
   if (opts.plain)
-    return [...sentences(d), `${timeText(d, opts.now)}.`]
+    return [...sentences(d, opts.now), `${timeText(d, opts.now)}.`]
       .flatMap((s) => wrappedLines(s, width))
       .map((s) => cutLine([seg(s)], width));
   const drawn = Math.min(CARD_MAX, width);
-  const lines = [...drawnLines(d, drawn), [seg(timeText(d, opts.now), 'faint')]];
+  const lines = [...drawnLines(d, drawn, opts.now), [seg(timeText(d, opts.now), 'faint')]];
   return lines.map((line) => cutLine(line, drawn));
 }

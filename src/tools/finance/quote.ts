@@ -69,10 +69,10 @@ function changeOf(q: Quote, range: FinanceRange): { move: Move; size: string; pe
 }
 
 /** `, up 0.89 (+0.26%) today.`, or a sentence saying there is nothing to measure from. */
-function changeWords(q: Quote, range: FinanceRange): string {
+function changeWords(q: Quote, range: FinanceRange, at: number): string {
   const change = changeOf(q, range);
   if (!change) return `. ${noChangeText(range)}.`;
-  return `, ${spokenMove(change.move, change.size)} ${spokenChangeWhen(range, q.state)}.`;
+  return `, ${spokenMove(change.move, change.size)} ${spokenChangeWhen(range, q, at, at)}.`;
 }
 
 /** ` Range low 340.38, high 343.11.`, or nothing when neither is known. */
@@ -81,11 +81,11 @@ function rangeText(q: Quote, range: FinanceRange): string {
   return ends ? ` Range low ${formatPrice(ends.low, q.decimals)}, high ${formatPrice(ends.high, q.decimals)}.` : '';
 }
 
-/** One symbol as the model reads it. It names the symbol that was chosen, so a wrong match can be seen. */
-function quoteText(q: Quote, range: FinanceRange): string {
+/** One symbol, fetched at `at`, as the model reads it. It names the symbol chosen, so a wrong match can be seen. */
+function quoteText(q: Quote, range: FinanceRange, at: number): string {
   const price = `${formatPrice(q.price, q.decimals)} ${currencyWords(q.currency)}`;
   const when = ` As of ${priceTime(q.marketTime)}, ${STATE_WORDS[q.state]}.`;
-  return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range)}${rangeText(q, range)}${when}`;
+  return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range, at)}${rangeText(q, range)}${when}`;
 }
 
 /** The tool row's line: `AAPL 342.43 USD, up 0.26%`, and for a comparison each symbol with its change alone. */
@@ -194,9 +194,10 @@ export const quoteTool = defineTool({
     if (!asked.length) throw new Error('No symbol given. Pass a name or ticker in symbols, like "apple".');
     const names = asked.slice(0, FINANCE_MAX_QUOTES);
     const { quotes, problems } = await quotesFor(names, range, ctx.signal);
-    const lines = [...quotes.map((q) => quoteText(q, range)), ...problems];
+    const at = Date.now();
+    const lines = [...quotes.map((q) => quoteText(q, range, at)), ...problems];
     if (asked.length > names.length) lines.push(`Only the first ${FINANCE_MAX_QUOTES} were looked up.`);
-    const finance = buildQuoteDisplay({ at: Date.now(), range, quotes });
+    const finance = buildQuoteDisplay({ at, range, quotes });
     if (finance) lines.push(FINANCE_CARD_LINE);
     return { output: lines.join('\n'), ...(finance ? { finance } : {}), summary: summaryOf(quotes, range) };
   },

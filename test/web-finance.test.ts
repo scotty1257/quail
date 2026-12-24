@@ -208,6 +208,10 @@ describe('a quote card', () => {
     expect(said('closed')).toEqual(['closed', 'last session', 'Closed. As of Dec 23, 9:00 PM UTC']);
   });
 
+  it('says last session for a price from an earlier day, though the market is open', () => {
+    expect(quote(one({ state: 'open', marketTime: CLOSE - DAY * 1000 })).change?.when).toBe('last session');
+  });
+
   it('has a tab for each range it holds, shortest first, starting at the one asked for', () => {
     expect(quote(one()).tabs.map((t) => t.label)).toEqual(['1D', '5D', '1Y']);
     expect(startRange(one({}, '1y'))).toBe('1y');
@@ -347,6 +351,26 @@ describe('a quote card', () => {
 
 describe('a card reopened in another year', () => {
   const LATER = Date.UTC(2027, 10, 24, 12);
+
+  it('no longer calls its day today, on the card or to a screen reader', () => {
+    const view = quote(one({ state: 'open' }), '1d', LATER);
+    expect(view.change?.when).toBe('that day');
+    expect(view.summary).toContain('Up 0.89 (+0.26%) that day. That day: from a low of');
+    const compared = compareCard(many([other('A', { state: 'open' }), APPLE], '1d'), clock(LATER));
+    expect(compared.subtitle).toBe('Percent change, that day');
+    expect(compared.rows.map((r) => r.change?.when)).toEqual(['that day', 'that day']);
+  });
+
+  it('no longer calls its year this one, on its button either', () => {
+    const d = one({ series: [series('ytd', [300, 342.43])] }, 'ytd');
+    expect(quote(d).tabs[0].said).toBe('YTD, this year');
+    const view = quote(d, 'ytd', LATER);
+    expect(view.change?.when).toBe('in 2026');
+    expect(view.tabs[0].said).toBe('YTD, in 2026');
+    expect(view.summary).toContain(') in 2026. In 2026:');
+    expect(drawQuote(d, LATER)).not.toMatch(/this year/i);
+    expect(compareCard({ ...FOUR, range: 'ytd' }, clock(LATER)).subtitle).toBe('Percent change, in 2026');
+  });
 
   it('dates its prices with their year', () => {
     const view = quote(one(), '1d', LATER);

@@ -8,7 +8,6 @@ import {
   changeWhen,
   companyChange,
   comparedWhen,
-  isLastSession,
   lowAndHigh,
   MOVE_GLYPH,
   MOVE_WORD,
@@ -18,6 +17,7 @@ import {
   periodText,
   RANGE_WORDS,
   STATE_WORD,
+  sessionOf,
   shownMove,
   signedPercent,
   spokenChangeWhen,
@@ -89,20 +89,71 @@ describe('a move', () => {
 
 describe('what a change is over', () => {
   const STATES: MarketState[] = ['open', 'post', 'pre', 'closed'];
+  const NEW_YORK = 'America/New_York';
+  /** A Wednesday: the price is from 3:00 PM in New York, and was fetched a minute later. */
+  const PRICED = Date.parse('2026-12-23T20:00:00Z');
+  const AT = PRICED + 60_000;
+  const HALF_A_YEAR_ON = Date.parse('2027-06-23T16:00:00Z');
+  const priced = (state: MarketState, marketTime = PRICED, zone: string | undefined = NEW_YORK) => ({
+    state,
+    marketTime,
+    zone,
+  });
 
   it('is today only once the market has opened today', () => {
-    expect(STATES.map(isLastSession)).toEqual([false, false, true, true]);
+    expect(STATES.map((state) => sessionOf(priced(state), AT, AT))).toEqual(['today', 'today', 'last', 'last']);
     const whens = ['today', 'today', 'last session', 'last session'];
-    expect(STATES.map((state) => changeWhen('1d', state))).toEqual(whens);
-    expect(STATES.map((state) => spokenChangeWhen('1d', state))).toEqual(whens);
+    expect(STATES.map((state) => changeWhen('1d', priced(state), AT, AT))).toEqual(whens);
+    expect(STATES.map((state) => spokenChangeWhen('1d', priced(state), AT, AT))).toEqual(whens);
+  });
+
+  it('is the last session for a price from an earlier day, though the market is open', () => {
+    // A mutual fund is priced once, in the evening.
+    const fund = priced('open', Date.parse('2026-12-22T23:00:00Z'));
+    expect(sessionOf(fund, AT, AT)).toBe('last');
+    expect(changeWhen('1d', fund, AT, AT)).toBe('last session');
+  });
+
+  it('is that day on a card read on a later one, whatever the market was doing', () => {
+    for (const state of STATES) {
+      expect(sessionOf(priced(state), AT, HALF_A_YEAR_ON)).toBe('past');
+      expect(changeWhen('1d', priced(state), AT, HALF_A_YEAR_ON)).toBe('that day');
+      expect(spokenChangeWhen('1d', priced(state), AT, HALF_A_YEAR_ON)).toBe('that day');
+    }
+  });
+
+  it('counts days on the market’s calendar, not the viewer’s', () => {
+    const before = Date.parse('2026-12-24T04:59:59Z');
+    // Midnight in New York; in Tokyo it has been the 24th since the card was fetched.
+    expect(sessionOf(priced('open'), AT, before)).toBe('today');
+    expect(sessionOf(priced('open'), AT, before + 1000)).toBe('past');
+    // The same two moments are one day in Tokyo.
+    const tokyo = priced('open', PRICED, 'Asia/Tokyo');
+    expect(sessionOf(tokyo, AT, before + 1000)).toBe('today');
+    // With no zone it is UTC's day.
+    expect(sessionOf({ state: 'open', marketTime: PRICED }, AT, Date.parse('2026-12-24T00:00:00Z'))).toBe('past');
+  });
+
+  it('does not take a clock set back for a later day', () => {
+    expect(sessionOf(priced('open'), AT, AT - 86_400_000)).toBe('today');
+  });
+
+  it('is this year only while it is, on the market’s calendar', () => {
+    const when = (now: string, zone = NEW_YORK) => {
+      const q = priced('closed', PRICED, zone);
+      return [changeWhen('ytd', q, AT, Date.parse(now)), spokenChangeWhen('ytd', q, AT, Date.parse(now))];
+    };
+    expect(when('2027-01-01T04:59:59Z')).toEqual(['this year', 'this year']);
+    expect(when('2027-01-01T05:00:00Z')).toEqual(['in 2026', 'in 2026']);
+    expect(when('2026-12-31T15:00:00Z', 'Asia/Tokyo')).toEqual(['in 2026', 'in 2026']);
   });
 
   it('is the range in words, and as a sentence says it', () => {
     const longer = FINANCE_RANGES.filter((range) => range !== '1d');
     const words = ['5 days', '1 month', '6 months', 'this year', '1 year', '5 years', 'all time'];
     expect(longer.map((range) => RANGE_WORDS[range])).toEqual(words);
-    expect(longer.map((range) => changeWhen(range, 'open'))).toEqual(words);
-    expect(longer.map((range) => spokenChangeWhen(range, 'open'))).toEqual([
+    expect(longer.map((range) => changeWhen(range, priced('open'), AT, AT))).toEqual(words);
+    expect(longer.map((range) => spokenChangeWhen(range, priced('open'), AT, AT))).toEqual([
       'over 5 days',
       'over 1 month',
       'over 6 months',
@@ -117,12 +168,25 @@ describe('what a change is over', () => {
     const when = (...states: MarketState[]) =>
       comparedWhen(
         '1d',
-        states.map((state) => ({ state })),
+        states.map((state) => priced(state)),
+        AT,
+        AT,
       );
     expect(when('open', 'post')).toBe('today');
     expect(when('pre', 'closed')).toBe('last session');
     expect(when('closed', 'open')).toBe('today or last session');
-    expect(comparedWhen('1y', [{ state: 'open' }, { state: 'closed' }])).toBe('1 year');
+    expect(comparedWhen('1y', [priced('open'), priced('closed')], AT, AT)).toBe('1 year');
+  });
+
+  it('is judged on the first compared symbol’s calendar once the card is old', () => {
+    const [newYork, tokyo] = [priced('open'), priced('open', PRICED, 'Asia/Tokyo')];
+    const evening = Date.parse('2026-12-24T05:00:00Z');
+    expect(comparedWhen('1d', [newYork, tokyo], AT, evening)).toBe('that day');
+    expect(comparedWhen('1d', [tokyo, newYork], AT, evening)).toBe('today');
+    expect(comparedWhen('1d', [newYork, priced('closed')], AT, HALF_A_YEAR_ON)).toBe('that day');
+    const newYear = Date.parse('2026-12-31T15:00:00Z');
+    expect(comparedWhen('ytd', [newYork, tokyo], AT, newYear)).toBe('this year');
+    expect(comparedWhen('ytd', [tokyo, newYork], AT, newYear)).toBe('in 2026');
   });
 
   it('has words for a market that is not open, and for a change that cannot be measured', () => {

@@ -59,7 +59,10 @@ export const FINANCE_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]
 /** The longest time zone name; the longest real one is half of it. */
 export const FINANCE_MAX_ZONE = 64;
 
-/** Closing prices over a range: `t` in seconds since 1970, within FINANCE_MAX_SECONDS, and `c`, the same length, 2 to FINANCE_MAX_POINTS. */
+/**
+ * Closing prices over a range: `t` in seconds since 1970, within FINANCE_MAX_SECONDS, and `c`, the same length, 2 to
+ * FINANCE_MAX_POINTS.
+ */
 export interface PriceSeries {
   range: FinanceRange;
   t: number[];
@@ -94,7 +97,7 @@ export interface Quote {
 /** What a quote result shows on a card: one symbol, or up to FINANCE_MAX_QUOTES compared over the asked `range`. */
 export interface QuoteDisplay {
   kind: 'quote';
-  /** When it was fetched, ms since 1970 and at most FINANCE_MAX_TIME, so a reopened conversation can say how old it is. */
+  /** When it was fetched, ms since 1970, at most FINANCE_MAX_TIME, so a reopened conversation can say how old it is. */
   at: number;
   range: FinanceRange;
   quotes: Quote[];

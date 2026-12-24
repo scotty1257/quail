@@ -80,6 +80,17 @@ describe('quote, one symbol', () => {
     expect(output).toContain(`EST, ${state}.`);
   });
 
+  it('says last session of a fund priced the evening before, though the market is open', async () => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-23T18:00:00Z'));
+    yahoo.charts.AAPL = chartReply({
+      instrumentType: 'MUTUALFUND',
+      regularMarketTime: Date.parse('2026-12-22T23:00:00Z') / 1000,
+    });
+    const { output } = await quote('AAPL');
+    expect(output).toContain('(+0.26%) last session. ');
+    expect(output).toContain('As of Tue 22 Dec, 6:00 PM EST, market open.');
+  });
+
   it("fetches the page's four ranges and the asked one, each once", async () => {
     await quote('AAPL');
     expect(yahoo.chartsAsked.sort()).toEqual(['AAPL 1d', 'AAPL 1mo', 'AAPL 1y', 'AAPL 5y']);

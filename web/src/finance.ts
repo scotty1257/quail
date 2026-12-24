@@ -24,7 +24,6 @@ import {
   noChangeText,
   periodsTitle,
   periodText,
-  RANGE_WORDS,
   SINCE_CLOSE,
   STATE_WORD,
   shownMove,
@@ -214,10 +213,10 @@ export interface RangeTab {
   said: string;
 }
 
-const rangeTab = (range: FinanceRange): RangeTab => {
+const rangeTab = (range: FinanceRange, when: string): RangeTab => {
   const label = RANGE_LABEL[range];
-  // A button names the range itself, whichever day the market's state makes of it.
-  return { range, label, said: `${label}, ${range === '1d' ? '1 day' : RANGE_WORDS[range]}` };
+  // A button names a day itself, whichever day the market's state makes of it.
+  return { range, label, said: `${label}, ${range === '1d' ? '1 day' : when}` };
 };
 
 /** Everything a quote card writes. */
@@ -269,10 +268,9 @@ function priceChart(q: Quote, series: PriceSeries, clock: CardClock): PriceChart
   };
 }
 
-function quoteSummary(q: Quote, range: FinanceRange, view: Omit<QuoteCardView, 'summary'>): string {
+function quoteSummary(q: Quote, range: FinanceRange, when: string, view: Omit<QuoteCardView, 'summary'>): string {
   const { change, year } = view;
   const price = (n: number) => formatPrice(n, q.decimals);
-  const when = spokenChangeWhen(range, q.state);
   const ends = lowAndHigh(q, range);
   return [
     `${q.name} (${q.symbol}), ${q.exchange}${view.state ? `, ${view.state}` : ''}: ${view.price} ${q.currency}.`,
@@ -293,6 +291,7 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
   const series = range && seriesOf(q, range);
   const shown = series ? series.range : '1d';
   const moved = rangeChange(q, shown);
+  const whenOf = (r: FinanceRange) => changeWhen(r, q, d.at, clock.now);
   const age = pricesFrom(d.at, clock);
   const state = STATE_WORD[q.state];
   const view = {
@@ -303,9 +302,9 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     price: formatPrice(q.price, q.decimals),
     currency: q.currency,
     ...(moved
-      ? { change: priceMove(moved.abs, moved.pct, q.decimals, changeWhen(shown, q.state)) }
+      ? { change: priceMove(moved.abs, moved.pct, q.decimals, whenOf(shown)) }
       : { noChange: noChangeText(shown) }),
-    tabs: rangesOf(q).map(rangeTab),
+    tabs: rangesOf(q).map((r) => rangeTab(r, whenOf(r))),
     ...(series ? { chart: priceChart(q, series, clock) } : {}),
     ...(q.dayLow !== undefined && q.dayHigh !== undefined
       ? { day: span(formatPrice(q.dayLow, q.decimals), formatPrice(q.dayHigh, q.decimals)) }
@@ -316,7 +315,7 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     asOf: asOf([q], clock),
     ...(age ? { age } : {}),
   };
-  return { ...view, summary: quoteSummary(q, shown, view) };
+  return { ...view, summary: quoteSummary(q, shown, spokenChangeWhen(shown, q, d.at, clock.now), view) };
 }
 
 // ── a comparison ────────────────────────────────────────────────────────────
@@ -393,7 +392,7 @@ const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${name
 /** The card for two to four symbols, each as percent change over the range asked for. */
 export function compareCard(d: QuoteDisplay, clock: CardClock): CompareCardView {
   const chart = compareChart(d, clock);
-  const when = comparedWhen(d.range, d.quotes);
+  const when = comparedWhen(d.range, d.quotes, d.at, clock.now);
   const rows = d.quotes.map((q, look): CompareRow => {
     const pct = rangeChange(q, d.range)?.pct;
     return {

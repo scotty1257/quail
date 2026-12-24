@@ -14,6 +14,7 @@ import {
   type FinanceRange,
   formatBig,
   formatPrice,
+  marketZone,
   type Quote,
 } from './finance';
 
@@ -63,8 +64,38 @@ export const changeText = (abs: number, pct: number, decimals: number): string =
 
 // ── what it is over ─────────────────────────────────────────────────────────
 
-/** Whether the price is still from the session before: on a Sunday it is Friday's, and before the open yesterday's. */
-export const isLastSession = (state: Quote['state']): boolean => state === 'closed' || state === 'pre';
+/** What tells which day and year a quote's change belongs to. */
+type Dated = Pick<Quote, 'state' | 'marketTime' | 'zone'>;
+
+/** Which session a day's change is from: today's, the one before it, or that of a day that has since passed. */
+export type Session = 'today' | 'last' | 'past';
+
+/** A moment's calendar day in a time zone, to compare with another's. */
+const dayIn = (ms: number, timeZone: string): string =>
+  new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }).format(ms);
+
+/** A moment's year in a time zone: "2026". */
+export const yearIn = (ms: number, timeZone: string): string =>
+  new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric' }).format(ms);
+
+/** Whether a card fetched at `at` is being read on a later day of the quote's market. */
+function isLaterDay(q: Pick<Quote, 'zone'>, at: number, now: number): boolean {
+  const zone = marketZone(q);
+  return now > at && dayIn(now, zone) !== dayIn(at, zone);
+}
+
+/**
+ * The session a quote's day change is from, for a card fetched at `at` and read at `now`, by the days of its market. An
+ * open market is not enough for `today`: a fund is priced once in the evening, and a halted share keeps an old price.
+ */
+export function sessionOf(q: Dated, at: number, now: number): Session {
+  if (isLaterDay(q, at, now)) return 'past';
+  const zone = marketZone(q);
+  const isTrading = q.state === 'open' || q.state === 'post';
+  return isTrading && dayIn(q.marketTime, zone) === dayIn(at, zone) ? 'today' : 'last';
+}
+
+const SESSION_WORDS: Record<Session, string> = { today: 'today', last: 'last session', past: 'that day' };
 
 /** What a market's state adds to a card; an open market's price needs nothing said. */
 export const STATE_WORD: Record<Quote['state'], string | undefined> = {
@@ -74,7 +105,7 @@ export const STATE_WORD: Record<Quote['state'], string | undefined> = {
   closed: 'closed',
 };
 
-/** Each range in words. Not `1d`, whose words depend on the market: see changeWhen. */
+/** Each range in words. Not `1d`, and `ytd` only while it is that year: their words depend on the day (changeWhen). */
 export const RANGE_WORDS: Record<Exclude<FinanceRange, '1d'>, string> = {
   '5d': '5 days',
   '1mo': '1 month',
@@ -85,21 +116,31 @@ export const RANGE_WORDS: Record<Exclude<FinanceRange, '1d'>, string> = {
   max: 'all time',
 };
 
-/** What a change is over, beside its number: "1 year". A day is today only where the market has opened today. */
-export function changeWhen(range: FinanceRange, state: Quote['state']): string {
-  if (range !== '1d') return RANGE_WORDS[range];
-  return isLastSession(state) ? 'last session' : 'today';
+/**
+ * What a change is over, beside its number: "1 year". `at` is when the quote was fetched and `now` when it is read, so a
+ * card opened again later says "that day" and "in 2026" rather than "today" and "this year".
+ */
+export function changeWhen(range: FinanceRange, q: Dated, at: number, now: number): string {
+  if (range === '1d') return SESSION_WORDS[sessionOf(q, at, now)];
+  if (range !== 'ytd') return RANGE_WORDS[range];
+  const year = yearIn(at, marketZone(q));
+  return year === yearIn(now, marketZone(q)) ? RANGE_WORDS.ytd : `in ${year}`;
 }
 
 /** The same in a sentence: "over 1 year", but "this year", "all time" and "today" as they are. */
-export function spokenChangeWhen(range: FinanceRange, state: Quote['state']): string {
-  const when = changeWhen(range, state);
+export function spokenChangeWhen(range: FinanceRange, q: Dated, at: number, now: number): string {
+  const when = changeWhen(range, q, at, now);
   return range === '1d' || range === 'ytd' || range === 'max' ? when : `over ${when}`;
 }
 
-/** What compared symbols' changes are over: on `1d` it can be both days, a stock's Friday and bitcoin's today. */
-export function comparedWhen(range: FinanceRange, quotes: readonly Pick<Quote, 'state'>[]): string {
-  const whens = new Set(quotes.map((q) => changeWhen(range, q.state)));
+/**
+ * What compared symbols' changes are over. One line speaks for them all, so the first symbol's market says whether the
+ * day or the year has passed, as it dates their chart. On the day itself it can be both, a stock's Friday and bitcoin's
+ * today.
+ */
+export function comparedWhen(range: FinanceRange, quotes: readonly Dated[], at: number, now: number): string {
+  if (range !== '1d' || isLaterDay(quotes[0], at, now)) return changeWhen(range, quotes[0], at, now);
+  const whens = new Set(quotes.map((q) => changeWhen(range, q, at, at)));
   return whens.size > 1 ? 'today or last session' : [...whens].join();
 }
 

@@ -1,7 +1,7 @@
 import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type CompanyDisplay,
   FINANCE_MAX_TIME,
@@ -35,6 +35,8 @@ const apple: Quote = {
   price: 342.43,
   previousClose: 341.54,
   marketTime: CLOSE,
+  // The times above are on this machine's clock, so its zone is the one they are the same day in.
+  zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   state: 'closed',
   yearLow: 243.42,
   yearHigh: 360.83,
@@ -368,6 +370,37 @@ describe('the company card', () => {
   });
 });
 
+describe('a card read again later', () => {
+  const nextJune = new Date(2027, 5, 1, 12).getTime();
+  const all = (d: FinanceDisplay, now: number) =>
+    [lines(d, 80, false, now), lines(d, 200, true, now)].flat().join('\n');
+
+  it('no longer calls its day today', () => {
+    expect(all(quote({ state: 'open' }), AT)).toContain('Up 0.89 (+0.26%) today.');
+    const later = all(quote({ state: 'open' }), nextJune);
+    expect(later).toContain('▲ 0.89 (+0.26%) that day');
+    expect(later).toContain('Up 0.89 (+0.26%) that day.\nThat day: from a low of');
+    expect(later).not.toMatch(/today/i);
+    const compared = all({ ...comparison, range: '1d', quotes: [{ ...nvidia, state: 'open' }, amd] }, nextJune);
+    expect(compared).toContain('Percent change, that day');
+    expect(compared).not.toMatch(/today|last session/i);
+  });
+
+  it('no longer calls its year this one', () => {
+    const ytd = { series: [series('ytd', [300, 342.43])] };
+    const later = all(quote(ytd, 'ytd'), nextJune);
+    expect(later).toContain('▲ 42.43 (+14.14%) in 2026');
+    expect(later).toContain('Up 42.43 (+14.14%) in 2026.\nIn 2026: from a low of');
+    expect(later).not.toMatch(/this year/i);
+    expect(all({ ...comparison, range: 'ytd' }, nextJune)).toContain('Percent change, in 2026');
+  });
+
+  it('calls a price from the day before the last session’s, though the market is open', () => {
+    const stale = quote({ state: 'open', marketTime: CLOSE - 86_400_000 });
+    expect(all(stale, AT)).toContain('▲ 0.89 (+0.26%) last session');
+  });
+});
+
 describe('when the numbers are from', () => {
   const last = (d: FinanceDisplay, plain: boolean, now: number) => lines(d, 80, plain, now).at(-1);
 
@@ -531,6 +564,10 @@ describe('the card under a tool row', () => {
       createElement(ToolLine, { name: 'quote', label: 'apple', risk: 'network', result, compact, width: 80 } as never),
       { columns: 100 },
     ).replace(/\x1b\[[0-9;]*m/g, '');
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(AT);
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.useRealTimers();
@@ -545,7 +582,6 @@ describe('the card under a tool row', () => {
   });
 
   it('judges the year by the clock when it is drawn', () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2028, 0, 1));
     expect(render({ output: 'text', finance: quote() })).toContain('As of Wed 23 Dec 2026, 4:00 PM');
   });
