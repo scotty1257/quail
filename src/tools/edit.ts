@@ -639,8 +639,18 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
   const copies = copiesOf(text, oldStr);
   const count = copies.length;
-  if (count === 1 || (count > 1 && replaceAll))
-    return { ok: true, result: replaceExact(text, copies, oldStr, newStr, path), fuzzy: false, count, written: newStr };
+  if (count === 1 || (count > 1 && replaceAll)) {
+    const result = replaceExact(text, copies, oldStr, newStr, path);
+    if (result !== undefined) return { ok: true, result, fuzzy: false, count, written: newStr };
+    // Only the first line of new_string can be given each copy's own indent.
+    const advice = newStr.includes('\n')
+      ? 'Change each place on its own.'
+      : 'Leave the indent out of the first line of new_string, or change each place on its own.';
+    return {
+      ok: false,
+      error: `old_string is in the file ${count} times, at different indents, and new_string starts with the indent of only some of them. Nothing was changed. ${advice}`,
+    };
+  }
   if (count > 1)
     return {
       ok: false,
@@ -683,9 +693,9 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
  * `text` with `newStr` in place of the exact `copies` of `oldStr`. A copy can start after its line's indent, which a
  * model leaves out of the text it looks for and writes in the text it wants: that indent is then replaced too, or the
  * line would have it twice. It stays when the lines are meant to go deeper, and in Python when that alone gives whole
- * blocks.
+ * blocks. Undefined when only some of the copies have that indent: the others would move to another block.
  */
-function replaceExact(text: string, copies: Span[], oldStr: string, newStr: string, path: string): string {
+function replaceExact(text: string, copies: Span[], oldStr: string, newStr: string, path: string): string | undefined {
   const [oldLines, newLines] = [linesOf(oldStr), linesOf(newStr)];
   const added = replaceCopies(text, copies, oldLines, newLines);
   const places = copies.map((at, n) => {
@@ -695,8 +705,11 @@ function replaceExact(text: string, copies: Span[], oldStr: string, newStr: stri
     return isFree && hasOwnIndent(text, at, oldLines, newLines) ? whole : at;
   });
   if (places.every((at, n) => at === copies[n])) return added;
+  const isDeeper = goesDeeper(oldLines, newLines);
+  const startsLine = (at: Span) => !text.slice(fromLineStart(text, at).from, at.from).trim();
+  if (places.some((at, n) => at === copies[n] && startsLine(at))) return isDeeper ? added : undefined;
   const once = replaceCopies(text, places, oldLines, newLines);
-  const [meant, other] = goesDeeper(oldLines, newLines) ? [added, once] : [once, added];
+  const [meant, other] = isDeeper ? [added, once] : [once, added];
   return isPython(path) && other !== text && breaksBlocks(other, meant) ? other : meant;
 }
 

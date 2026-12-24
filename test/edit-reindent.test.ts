@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { editFileTool } from '../src/tools/edit';
+import type { ToolResult } from '../src/tools/registry';
 import { tempDir, toolCtx } from './helpers';
 
 const edit = (cwd: string, args: Record<string, string>) =>
@@ -270,6 +271,47 @@ describe('edit_file indentation when old_string lost some of its own (#364)', ()
     writeFileSync(join(d, 'a.py'), 'if x:\n    a = 8\nelse:\n    a = 8\n');
     await edit(d, { path: 'a.py', old_string: 'a = 8', new_string: '    a = 9', replace_all: true } as never);
     expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('if x:\n    a = 9\nelse:\n    a = 9\n');
+  });
+
+  it.each([
+    [
+      'a.py',
+      'a = 8',
+      '    a = 9',
+      ' Leave the indent out of the first line of new_string, or change each place on its own.',
+    ],
+    [
+      'a.txt',
+      'a = 8',
+      '    a = 9',
+      ' Leave the indent out of the first line of new_string, or change each place on its own.',
+    ],
+    ['a.py', 'a = 8', '    a = 9\n    b = 1', ' Change each place on its own.'],
+  ])(
+    'refuses replace_all in %s when only some copies have the indent new_string starts with',
+    async (path, old, now, advice) => {
+      const d = tempDir('depths');
+      for (const end of ['\n', '\r\n']) {
+        const text = 'if x:\n    a = 8\na = 8\nif y:\n    if z:\n        a = 8\n'.replaceAll('\n', end);
+        writeFileSync(join(d, path), text);
+        const r = (await edit(d, { path, old_string: old, new_string: now, replace_all: true } as never)) as ToolResult;
+        expect(r.isError).toBe(true);
+        expect(r.output).toBe(
+          `old_string is in the file 3 times, at different indents, and new_string starts with the indent of only some of them. Nothing was changed.${advice}`,
+        );
+        expect(readFileSync(join(d, path), 'utf8')).toBe(text);
+      }
+    },
+  );
+
+  it.each([
+    ['without an indent in new_string', 'a = 8', 'a = 9', 'if x:\n    a = 9\na = 9\n'],
+    ['when every line goes deeper', 'a = 8', '    a = 8', 'if x:\n        a = 8\n    a = 8\n'],
+  ])('changes copies at different indents with replace_all %s', async (_, old, now, want) => {
+    const d = tempDir('depths-ok');
+    writeFileSync(join(d, 'a.txt'), 'if x:\n    a = 8\na = 8\n');
+    await edit(d, { path: 'a.txt', old_string: old, new_string: now, replace_all: true } as never);
+    expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe(want);
   });
 
   it('leaves an indent that is part of the copy before with that copy, with replace_all', async () => {
