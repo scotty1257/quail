@@ -331,7 +331,7 @@ export type MethodResults = {
   /** False when no copy waits under that id: it was said already. */
   'copy.done': { accepted: boolean };
   'session.attach': AttachResult;
-  /** The reply that request was given, or null when the hub knows of none under that id in this conversation (1.25). */
+  /** The reply that request was given, or null when the hub knows of none under that id in that conversation (1.25). */
   'request.outcome': { reply: RequestOutcome | null };
   /**
    * `userName` (1.22) is what the owner's config says to call them; left out when it is not set. `notify` (1.25) is
@@ -348,8 +348,11 @@ export type MethodResults = {
   'sessions.inspect': SessionGlance;
   'sessions.rename': { renamed: true };
   'sessions.pin': { pinned: boolean };
-  /** `waited` (1.25) has an entry for each conversation deleted with messages waiting: nothing else has them now. */
-  'sessions.delete': { deleted: number; waited?: WaitedMessages[] };
+  /**
+   * `waited` (1.25) has an entry for each conversation deleted with messages waiting: nothing else has them now, but
+   * for DELETED_KEPT_MS request.outcome repeats them to the client that asked. After that it says `waitedGone`.
+   */
+  'sessions.delete': { deleted: number; waited?: WaitedMessages[]; waitedGone?: true };
   /** Newest first, as many as fit in one frame. `more` (1.24) is how many older ones were left out, when any were. */
   'memory.list': { memories: MemoryRecord[]; more?: number };
   'memory.add': { memory: MemoryRecord };

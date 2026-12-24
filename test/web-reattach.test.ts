@@ -58,7 +58,7 @@ function project() {
   return dir;
 }
 
-import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { CAPABILITIES, DELETED_KEPT_MS, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { type ComposerController, createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, MAX_ATTACH_DROPS, type WebSocketLike } from '../web/src/connection';
 import { sentImages } from '../web/src/sent';
@@ -926,6 +926,121 @@ describe('a conversation deleted on another page or device', () => {
     await deleteEach(b.connection.request.bind(b.connection), [sessionId]);
     expect(unsentStore.get()?.text).toBe('two');
     unsentStore.keep(undefined, { text: '', attached: [] });
+  });
+
+  describe('when the connection drops around the delete', () => {
+    /**
+     * A page that deletes a conversation it never opened, in which "two" waits, and loses the connection over it.
+     * `meanwhile` happens before the page is back. The conversations in `rest` are deleted with it, after it.
+     */
+    async function deleting(
+      heard: boolean,
+      meanwhile: (b: ReturnType<typeof page>) => unknown = () => {},
+      rest: string[] = [],
+    ) {
+      const a = page(() => {});
+      const sessionId = await a.conversations.open({ cwd: project(), mode: 'chat' });
+      fake.script = [{ content: 'Working on it.', delayMs: 4000 }];
+      await a.conversations.submit(sessionId, 'start');
+      await a.connection.request('turn.submit', { sessionId, text: 'two', queue: true });
+      await a.connection.request('turn.interrupt', { sessionId });
+      await waitFor(() => (a.conversations.get(sessionId)?.status.busy === false ? 1 : undefined), 'the stop');
+      a.sockets[0].drop();
+      const back: (() => void)[] = [];
+      const b = page((_ms, fn) => back.push(fn));
+      await b.connection.request('sessions.list', {});
+      b.sockets[0].cutAt = { method: 'sessions.delete', heard };
+      const outcome = deleteEach(b.connection.request.bind(b.connection), [sessionId, ...rest]);
+      await waitFor(() => (back.length > 0 && store.hasSession(sessionId) !== heard ? 1 : undefined), 'the drop');
+      await meanwhile(b);
+      for (const open of back) open();
+      return { sessionId, outcome: await outcome };
+    }
+    const dropped = (reason: string, ...ids: string[]) => ({
+      deleted: [],
+      gone: [],
+      failed: ids.map((id) => ({ id, reason, code: 'offline' })),
+    });
+    const save = (id: string) => store.saveSession({ id, mode: 'chat', model: 'm', title: null, cwd: project() }, []);
+
+    it('gives the page the messages that waited when only the reply is lost', async () => {
+      const { sessionId, outcome } = await deleting(true);
+      expect(outcome).toEqual({ deleted: [sessionId], gone: [], failed: [] });
+      expect(unsentStore.get()?.text).toBe('two');
+      unsentStore.keep(undefined, { text: '', attached: [] });
+    });
+
+    it('deletes nothing later when it never arrived, as the conversation may have been continued', async () => {
+      const { sessionId, outcome } = await deleting(false);
+      expect(outcome).toEqual(dropped('The connection dropped.', sessionId));
+      expect(store.hasSession(sessionId)).toBe(true);
+      expect(unsentStore.get()?.text ?? '').toBe('');
+    });
+
+    it('deletes nothing after the owner signed out, whoever signs in next', async () => {
+      save('s-next');
+      const signOutAndIn = (b: ReturnType<typeof page>) => {
+        b.connection.signedOut();
+        b.connection.connect();
+        return waitFor(() => (b.states.at(-1) === 'ready' ? 1 : undefined), 'the next sign-in');
+      };
+      const { sessionId, outcome } = await deleting(false, signOutAndIn, ['s-next']);
+      expect(outcome).toEqual(dropped('The connection dropped.', sessionId, 's-next'));
+      expect([sessionId, 's-next'].map(store.hasSession)).toEqual([true, true]);
+    });
+
+    it('says the messages are gone when the page was away for longer than the engine keeps them', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+      try {
+        const { sessionId, outcome } = await deleting(true, () => void vi.advanceTimersByTime(DELETED_KEPT_MS));
+        expect(outcome).toEqual({ deleted: [sessionId], gone: [], failed: [] });
+      } finally {
+        vi.useRealTimers();
+      }
+      const said: string[] = [];
+      unsentStore.live(undefined, { add: () => {}, error: (m) => said.push(m) })();
+      expect(said).toEqual([
+        'A conversation you had left something unsent in was deleted. The messages that were waiting there are gone, because the connection was away for more than a minute.',
+      ]);
+    });
+
+    it('goes out when the page is back within a minute of the press, and not after', async () => {
+      const real = Date.now;
+      let later = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + later);
+      /** Deletes a saved conversation from a page that has been offline since before the press, and is back `ms` later. */
+      const pressedOffline = async (id: string, ms: number) => {
+        save(id);
+        const back: (() => void)[] = [];
+        const b = page((_ms, fn) => back.push(fn));
+        await b.connection.request('sessions.list', {});
+        b.sockets[0].drop();
+        await waitFor(() => (back.length > 0 ? 1 : undefined), 'the drop');
+        const outcome = deleteEach(b.connection.request.bind(b.connection), [id]);
+        later += ms;
+        back[0]();
+        return outcome;
+      };
+      try {
+        expect(await pressedOffline('s-soon', 59_000)).toEqual({ deleted: ['s-soon'], gone: [], failed: [] });
+        expect(await pressedOffline('s-hour', 3_600_000)).toEqual(
+          dropped(
+            'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.',
+            's-hour',
+          ),
+        );
+      } finally {
+        clock.mockRestore();
+      }
+      expect(store.hasSession('s-soon')).toBe(false);
+      expect(store.hasSession('s-hour')).toBe(true);
+    });
+
+    it('says it can’t tell when the engine started again meanwhile', async () => {
+      const { sessionId, outcome } = await deleting(true, () => newHub({}));
+      const reason = 'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
+      expect(outcome).toEqual(dropped(reason, sessionId));
+    });
   });
 
   it('is found gone by a page that was offline when it was deleted', async () => {

@@ -6,7 +6,7 @@ import type { Config } from '../config';
 import type { SessionHub } from '../engine/hub';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
 import { handleApi } from './api';
-import { type AuthOptions, handleAuth, overLimitFor, passkeyPrincipal } from './auth';
+import { type AuthOptions, handleAuth, overLimitFor, passkeyPrincipal, signInOf } from './auth';
 import { MOCKUP_FRAME_PATH, mockupFrameHeaders, resolveStatic, SECURITY_HEADERS } from './static';
 import { parseTilePath, TILE_HEADERS, TileSource } from './tiles';
 import { serveSocket } from './wschannel';
@@ -64,7 +64,7 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
     const refusal = upgradeRefusal(req, url, auth);
     if (refusal) return refuseUpgrade(socket, refusal);
     // The sign-in is checked again while the socket is open: signing a device out, or its session expiring, ends it.
-    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub, () => signedIn(req, auth)));
+    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub, () => signedIn(req, auth), signInOf(req)));
   });
   server.on('close', () => wss.close());
   return new Promise((ok, fail) => {

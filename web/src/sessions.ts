@@ -2,15 +2,15 @@
  * The Conversations page's own logic, kept out of React so tests can call it: what the list shows under a filter,
  * the day each row sits under, which rows are selected, and deleting several in turn.
  */
-import type { SessionGlance, SessionRow, WaitedMessages } from '../../src/engine/protocol/results';
+import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
 import { folded, literally, writtenForms } from '../../src/store/match';
-import type { Connection } from './connection';
+import { type Connection, connectionDropped, DELETE_HOLDS_MS, DELETE_TOO_LATE, DROPPED } from './connection';
 import { listed } from './listed';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
 import { liveTerminals } from './terminal/live';
 import { setTerminalOpen } from './terminal/pane';
-import { deletesHere, moveDeleted } from './unsent';
+import { deletesHere, MESSAGES_GONE, moveDeleted, type Queued } from './unsent';
 
 type Request = Connection['request'];
 
@@ -666,6 +666,9 @@ export interface DeleteOutcome {
  * Deletes conversations one at a time, each with the request a row's Delete sends. A list is not sent in one
  * request: the engine refuses a whole request when one conversation in it is open, and the rest should still go.
  * A refusal is kept with its reason and the next one is tried. What was unsent in one that is gone moves to New.
+ *
+ * The rest are not asked for once the connection dropped before one arrived, or was away for longer than a delete
+ * holds: they may have been continued on another device since, or the owner may have signed out.
  */
 export async function deleteEach(
   request: Request,
@@ -674,37 +677,47 @@ export async function deleteEach(
 ): Promise<DeleteOutcome> {
   const outcome: DeleteOutcome = { deleted: [], gone: [], failed: [] };
   for (const [i, id] of ids.entries()) {
-    const asked = deletesHere(id);
-    try {
-      const { waited } = await request('sessions.delete', { sessionIds: [id] });
-      outcome.deleted.push(id);
-      forgetPageStateOf(
-        id,
-        waited?.find((w) => w.sessionId === id),
-      );
-    } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code;
-      if (code === 'notFound') {
-        outcome.gone.push(id);
-        forgetPageStateOf(id);
-      } else {
-        const reason = e instanceof Error ? e.message : String(e);
-        outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
-      }
-    } finally {
-      asked();
-    }
+    const askedAt = Date.now();
+    const refused = await deleteOne(request, id, outcome);
     onProgress(i + 1);
+    const why = Date.now() - askedAt > DELETE_HOLDS_MS ? DELETE_TOO_LATE : connectionDropped(refused) && DROPPED;
+    if (!why) continue;
+    outcome.failed.push(...ids.slice(i + 1).map((rest) => ({ id: rest, reason: why, code: 'offline' })));
+    break;
   }
   return outcome;
 }
 
+/** Deletes a conversation and notes in `outcome` what became of it. Returns the error when it was not deleted. */
+async function deleteOne(request: Request, id: string, outcome: DeleteOutcome): Promise<unknown> {
+  const asked = deletesHere(id);
+  try {
+    const { waited, waitedGone } = await request('sessions.delete', { sessionIds: [id] });
+    outcome.deleted.push(id);
+    const there = waited?.find((w) => w.sessionId === id);
+    forgetPageStateOf(id, there ? { queue: there.items, queueImages: there.images } : waitedGone && MESSAGES_GONE);
+  } catch (e) {
+    const code = (e as { code?: unknown } | null)?.code;
+    if (code === 'notFound') {
+      outcome.gone.push(id);
+      forgetPageStateOf(id);
+      return undefined;
+    }
+    const reason = e instanceof Error ? e.message : String(e);
+    outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
+    return e;
+  } finally {
+    asked();
+  }
+  return undefined;
+}
+
 /**
- * Moves what was left unsent in a deleted conversation to New, with the messages the engine says `waited` in it, and
- * ends its terminal, which no page could show again.
+ * Moves what was left unsent in a deleted conversation to New, with the messages the engine says waited in it
+ * (`queued`), and ends its terminal, which no page could show again.
  */
-function forgetPageStateOf(id: string, waited?: WaitedMessages): void {
-  moveDeleted(id, waited && { queue: waited.items, queueImages: waited.images });
+function forgetPageStateOf(id: string, queued?: Queued): void {
+  moveDeleted(id, queued);
   liveTerminals.end(id);
   setTerminalOpen(id, false);
 }

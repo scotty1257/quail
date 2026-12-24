@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RequestError } from '../web/src/connection';
 import { MODES } from '../web/src/pickers';
 import { calendarDaysAgo } from '../web/src/recent';
 import { savedStore } from '../web/src/saved';
@@ -449,6 +450,49 @@ describe('deleting', () => {
     expect(said).toEqual([
       'A conversation you had left something unsent in was deleted. What you had not sent is in the message box on New. An image of a message that was waiting did not go along. Attach it again.',
     ]);
+  });
+
+  describe('several, when the connection drops over one of them', () => {
+    /** Deletes three. The connection drops over the second, which ends as `second` does, `awayMs` after it was asked. */
+    async function deleteAcross(second: () => unknown, awayMs: number) {
+      let now = 1_000_000;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+      const asked: string[] = [];
+      const request = async (_method: string, params: unknown) => {
+        asked.push((params as { sessionIds: string[] }).sessionIds[0]);
+        if (asked.length !== 2) return { deleted: 1 };
+        now += awayMs;
+        return second();
+      };
+      const outcome = await deleteEach(request as never, ['a', 'b', 'c']).finally(() => clock.mockRestore());
+      return { outcome, asked };
+    }
+    const stayed = (id: string, reason: string) => ({ id, reason, code: 'offline' });
+
+    it('asks for no more once one never arrived: the owner may have signed out, and is asked to press again', async () => {
+      const cut = () => Promise.reject(new RequestError('offline', 'The connection dropped.'));
+      const { outcome, asked } = await deleteAcross(cut, 2000);
+      expect(asked).toEqual(['a', 'b']);
+      expect(outcome).toEqual({
+        deleted: ['a'],
+        gone: [],
+        failed: [stayed('b', 'The connection dropped.'), stayed('c', 'The connection dropped.')],
+      });
+    });
+
+    it('goes on after a short drop, and not after more than a minute: the rest may have been continued', async () => {
+      const heard = () => ({ deleted: 1 });
+      expect(await deleteAcross(heard, 60_000)).toEqual({
+        outcome: { deleted: ['a', 'b', 'c'], gone: [], failed: [] },
+        asked: ['a', 'b', 'c'],
+      });
+      const late =
+        'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.';
+      expect(await deleteAcross(heard, 60_001)).toEqual({
+        outcome: { deleted: ['a', 'b'], gone: [], failed: [stayed('c', late)] },
+        asked: ['a', 'b'],
+      });
+    });
   });
 
   it("ends a deleted conversation's terminal, which nobody could reach any more", async () => {

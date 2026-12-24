@@ -36,9 +36,10 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
 
 /**
  * The requests that change a conversation and would change it again if they were made twice (1.25), or do harm if they
- * came late: a Stop that arrives after its turn stops the next one. The hub remembers its reply to each, so a client
- * whose connection dropped before that reply asks for it (request.outcome) and never has to guess whether to ask again.
- * Shared by the hub and the browser client.
+ * came late: a Stop that arrives after its turn stops the next one, and a delete made again deletes a conversation that
+ * was continued on another device meanwhile. The hub remembers its reply to each, so a client whose connection dropped
+ * before that reply asks for it (request.outcome) and never has to guess whether to ask again. Shared by the hub and the
+ * browser client.
  */
 export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'turn.submit',
@@ -48,7 +49,14 @@ export const ONCE_METHODS: ReadonlySet<string> = new Set([
   'session.revise',
   'decision.answer',
   'turn.interrupt',
+  'sessions.delete',
 ]);
+
+/**
+ * How long the hub keeps the messages that waited in a deleted conversation, for the page that deleted it and lost the
+ * reply (1.25). The owner wanted the conversation gone, so not for longer.
+ */
+export const DELETED_KEPT_MS = 60_000;
 
 /**
  * The voice methods' limits (1.5), shared by the engine's schemas and the browser client, which cuts what it sends to

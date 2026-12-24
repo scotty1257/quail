@@ -19,13 +19,13 @@ import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
-import { changesSaved, type DataContext, isDataRequest, serveData } from './data';
+import { changesSaved, type DataContext, type DataRequest, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
-import { type Asked, RequestMemory } from './outcomes';
+import { type Asked, deletesOf, RequestMemory } from './outcomes';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
-import type { MethodResult } from './protocol/results';
-import { CAPABILITIES, type Capability, ONCE_METHODS } from './protocol/version';
+import type { MethodResult, RequestOutcome } from './protocol/results';
+import { CAPABILITIES, type Capability, DELETED_KEPT_MS, ONCE_METHODS } from './protocol/version';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 import { removedProject } from './workspace';
 
@@ -103,6 +103,11 @@ export interface HubClientOptions {
    * Only a transport that can't be reached from a browser sets it; the WebSocket never does. Default false.
    */
   operator?: boolean;
+  /**
+   * Names the sign-in the client came with, the same after a reconnect, so it can be told what became of its delete
+   * (request.outcome). The clients of a transport that serves one owner alone, as the desktop app's does, have none.
+   */
+  signIn?: string;
 }
 
 /** One client's connection to the hub. */
@@ -145,6 +150,8 @@ interface Client {
   out: HubClient;
   /** Set by the transport when the client attached; nothing a frame says changes it. */
   operator: boolean;
+  /** Its sign-in, also from the transport; '' when that has none. */
+  signIn: string;
   /** The conversations this client follows: it opened or attached to them. */
   following: Set<string>;
   /** Set when the transport detached it: a request still waiting on a host must not add it to a conversation. */
@@ -229,6 +236,7 @@ export class SessionHub {
       id: this.clientCount,
       out,
       operator: o.operator === true,
+      signIn: o.signIn ?? '',
       following: new Set(),
       detached: false,
     };
@@ -355,27 +363,13 @@ export class SessionHub {
           return reply(client, frame.requestId, 'notFound', 'No open conversation has that session id.');
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: commandList(cwd) });
       }
+      case 'request.outcome':
+        return this.tellOutcome(client, frame);
+      case 'sessions.delete':
+        return this.deleteOnce(client, frame);
     }
-    if (isDataRequest(frame)) {
-      // The conversations a data method closed stay closed until it has finished (a delete's rows go after its closes).
-      const held: string[] = [];
-      let served: Awaited<ReturnType<typeof serveData>>;
-      let changed = false;
-      let deleted: string[] = [];
-      try {
-        served = await serveData(this.dataContext(client, held), frame);
-        changed = served.ok && changesSaved(frame);
-        if (changed && frame.method === 'sessions.delete') deleted = frame.params.sessionIds;
-      } finally {
-        for (const id of held) this.deleting.delete(id);
-        this.asked.forget(deleted);
-        // A conversation closed for a change that was then refused still needs its pages told: they ask for it again.
-        if (changed || held.length > 0) this.tellSaved(deleted);
-      }
-      if (served.ok)
-        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
-      return reply(client, frame.requestId, served.error.code, served.error.message);
-    }
+    if (isDataRequest(frame))
+      return send(client, { kind: 'reply', requestId: frame.requestId, ...(await this.dataOutcome(client, frame)) });
     // Speech needs no conversation. Any client attached to the hub may use it, as any may submit a turn: the
     // transport let only a signed-in browser or the app's own window attach, and the channel checks the sign-in
     // before every request. Without the capability it is refused, so it fails closed.
@@ -390,17 +384,10 @@ export class SessionHub {
     }
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
-    if (!conversation || !client.following.has(sessionId)) {
-      return reply(
-        client,
-        frame.requestId,
-        'notFound',
-        'This conversation is not open in quail now. Open it again, then try again.',
-      );
-    }
+    if (!conversation || !client.following.has(sessionId))
+      return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
     if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
-    if (frame.method === 'request.outcome') return this.tellOutcome(client, frame);
     if (frame.method === 'turn.interrupt') {
       // Every engine counts its turns from t1, so a Stop for a turn of an earlier one is for none of this one's.
       const { generation } = frame.params;
@@ -413,7 +400,7 @@ export class SessionHub {
     const sender = client.operator ? {} : { mentionRoots: this.roots };
     if (ONCE_METHODS.has(frame.method)) {
       if (this.asked.gaveBack(sessionId, frame.requestId))
-        return reply(client, frame.requestId, 'cancelled', 'That request came after its client was told it had not.');
+        return reply(client, frame.requestId, 'cancelled', GAVE_BACK);
       const asked = this.asked.remember(sessionId, frame.requestId);
       const served = conversation.host.handle(this.renamed(client, frame, asked), sender, client.id);
       await this.asked.serve(asked, served);
@@ -421,16 +408,63 @@ export class SessionHub {
     if (frame.method === 'session.close') this.dropClosed(sessionId);
   }
 
+  /** Serves a data method, and tells every page when it changed the saved conversations. */
+  private async dataOutcome(client: Client, frame: DataRequest): Promise<RequestOutcome> {
+    // The conversations a data method closed stay closed until it has finished (a delete's rows go after its closes).
+    const held: string[] = [];
+    let changed = false;
+    let deleted: string[] = [];
+    try {
+      const served = await serveData(this.dataContext(client, held), frame);
+      changed = served.ok && changesSaved(frame);
+      if (changed && frame.method === 'sessions.delete') deleted = frame.params.sessionIds;
+      return served;
+    } finally {
+      for (const id of held) this.deleting.delete(id);
+      this.asked.forget(deleted);
+      // A conversation closed for a change that was then refused still needs its pages told: they ask for it again.
+      if (changed || held.length > 0) this.tellSaved(deleted);
+    }
+  }
+
   /**
-   * Answers request.outcome for a client that follows the conversation: the reply to that earlier request, waiting for
-   * it when the host is still at work on it. One about another conversation is as unknown as one that never came.
+   * Serves a delete and keeps its reply for the page that asked, by its sign-in and the id of its request: only the
+   * reply has the messages that waited, and the page may have lost it with its connection. Another delete of the same
+   * conversation is another request, and is never answered with these. The messages are let go after a minute, and the
+   * reply then says that they are.
+   */
+  private async deleteOnce(client: Client, frame: Extract<DataRequest, { method: 'sessions.delete' }>): Promise<void> {
+    const { requestId } = frame;
+    const place = deletesOf(client.signIn);
+    if (this.asked.gaveBack(place, requestId)) return reply(client, requestId, 'cancelled', GAVE_BACK);
+    const asked = this.asked.remember(place, requestId);
+    const served = this.dataOutcome(client, frame).then((outcome) => {
+      this.asked.answered(asked, outcome);
+      if (outcome.ok && outcome.result.waited) {
+        const { waited: _, ...rest } = outcome.result;
+        const forget = () => this.asked.answered(asked, { ok: true, result: { ...rest, waitedGone: true } });
+        // The engine may quit meanwhile.
+        setTimeout(forget, DELETED_KEPT_MS).unref();
+      }
+      send(client, { kind: 'reply', requestId, ...outcome });
+    });
+    await this.asked.serve(asked, served);
+  }
+
+  /**
+   * Answers request.outcome for a client that follows the conversation, or that asks about a delete of its own sign-in:
+   * the reply to that earlier request, waiting for it when the engine is still at work on it. One about another
+   * conversation, or a delete another browser asked for, is as unknown as one that never came.
    */
   private async tellOutcome(
     client: Client,
     frame: Extract<RequestFrame, { method: 'request.outcome' }>,
   ): Promise<void> {
     const { sessionId, asked } = frame.params;
-    const result: MethodResult<'request.outcome'> = { reply: await this.asked.outcome(sessionId, asked) };
+    if (sessionId !== undefined && !(this.conversations.has(sessionId) && client.following.has(sessionId)))
+      return reply(client, frame.requestId, 'notFound', NOT_FOLLOWED);
+    const place = sessionId ?? deletesOf(client.signIn);
+    const result: MethodResult<'request.outcome'> = { reply: await this.asked.outcome(place, asked) };
     send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
   }
 
@@ -742,6 +776,7 @@ export class SessionHub {
       id: 0,
       out: { send: keepRefusal },
       operator: false,
+      signIn: '',
       following: new Set(),
       detached: false,
     };
@@ -950,6 +985,8 @@ export class SessionHub {
 const STOPPING = 'Quail is stopping. Try again once it is running again.';
 /** Said to a page that opens or attaches a conversation while a delete is closing it. */
 const DELETING = 'That conversation is being deleted. Try again in a moment.';
+const NOT_FOLLOWED = 'This conversation is not open in quail now. Open it again, then try again.';
+const GAVE_BACK = 'That request came after its client was told it had not.';
 
 /** Why a request was refused, as a reply carries it. */
 type Refusal = { code: ErrorCode; message: string };

@@ -88,7 +88,7 @@ export const DATA_METHODS = [
 ] as const;
 
 export type DataMethod = (typeof DATA_METHODS)[number];
-type DataRequest = Extract<RequestFrame, { method: DataMethod }>;
+export type DataRequest = Extract<RequestFrame, { method: DataMethod }>;
 
 /** Whether a request is one of the data methods, which the hub serves without a conversation. */
 export function isDataRequest(frame: RequestFrame): frame is DataRequest {

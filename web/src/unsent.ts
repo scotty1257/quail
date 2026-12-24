@@ -141,6 +141,8 @@ export interface Moved {
   waiting: number;
   /** Whether the page knew what was queued there, so the reply to a delete (moveDeleted) has nothing to add. */
   queueKnown: boolean;
+  /** Whether the messages queued there are lost: the page never knew them, and asked for them too late. */
+  queueGone?: boolean;
 }
 
 const NONE_MOVED: Moved = { any: false, dropped: 0, waiting: 0, queueKnown: false };
@@ -277,7 +279,7 @@ export const movedFrom = (sessionId: string): Moved | undefined => moved.get(ses
 /** What the page of a conversation that is gone says of what `left` it for New, or undefined when nothing did. */
 export function leftLine(left: Moved | undefined): string | undefined {
   if (!left) return undefined;
-  const { any, dropped, waiting } = left;
+  const { any, dropped, waiting, queueGone } = left;
   const lines = [
     any && 'What you had not sent is in the message box on New.',
     dropped > 0 &&
@@ -286,6 +288,8 @@ export function leftLine(left: Moved | undefined): string | undefined {
       (waiting === 1
         ? 'An image of a message that was waiting did not go along. Attach it again.'
         : `${waiting} images of messages that were waiting did not go along. Attach them again.`),
+    queueGone &&
+      'The messages that were waiting there are gone, because the connection was away for more than a minute.',
   ];
   return lines.filter(Boolean).join(' ') || undefined;
 }
@@ -328,7 +332,12 @@ export function draftsIn(sessionIds: readonly string[]): number {
 export interface Queued {
   queue: readonly string[];
   queueImages?: readonly number[];
+  /** There were some, and the engine no longer has them. */
+  gone?: boolean;
 }
+
+/** The queue of a deleted conversation when the page heard of its delete too late to be given the messages. */
+export const MESSAGES_GONE: Queued = { queue: [], gone: true };
 
 /** How many images a conversation's queued messages have. */
 export const imagesQueued = ({ queueImages = [] }: Queued): number => queueImages.reduce((sum, n) => sum + n, 0);
@@ -352,10 +361,11 @@ export function moveDeleted(sessionId: string, queued?: Queued): void {
     moved.set(sessionId, { ...before, waiting: waitingImages ?? 0, queueKnown: true });
     takeHome(sessionId, { text: queue.join(GAP), attached: [] });
   } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
+  if (queued?.gone) moved.set(sessionId, { ...(moved.get(sessionId) ?? NONE_MOVED), queueGone: true });
   const left = moved.get(sessionId);
   const line = leftLine(left);
   // The question may not have known of the messages: the list it went by is not read again for each one queued.
-  const known = deletingHere.has(sessionId) && queue.length === 0 && !left?.dropped;
+  const known = deletingHere.has(sessionId) && queue.length === 0 && !left?.dropped && !left?.queueGone;
   if (!line || known) return;
   const said = `A conversation you had left something unsent in was deleted. ${line}`;
   unsentStore.fail(sessionId, said, said);

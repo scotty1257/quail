@@ -18,7 +18,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ObservedEvent, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
-import { MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol/version';
+import { DELETED_KEPT_MS, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
@@ -69,9 +69,9 @@ afterEach(async () => {
 });
 
 /** A client of the hub: the frames it received, and its connection. */
-function client() {
+function client(signIn?: string) {
   const frames: Frame[] = [];
-  const conn = hub.attach({ send: (f) => frames.push(f) });
+  const conn = hub.attach({ send: (f) => frames.push(f) }, { signIn });
   const events = () => frames.filter((f): f is EventFrame => f.kind === 'event');
   async function call(method: string, params: Record<string, unknown>): Promise<ReplyFrame> {
     nextRequest += 1;
@@ -1048,6 +1048,72 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
     await send('page-1', 'queue.recall', {});
     const r = await client().call('request.outcome', { sessionId, asked: 'page-1' });
     expect(r.ok === false && r.error.code).toBe('notFound');
+  });
+
+  describe('about a delete, which no client can follow', () => {
+    const waited = (sessionId: string) => ({ deleted: 1, waited: [{ sessionId, items: ['two'] }] });
+    /** A saved conversation nobody has open, in which "two" waits, and a delete of it under a request id. */
+    function saved(sessionId: string, signIn?: string) {
+      const save = () => store.saveSession({ id: sessionId, mode: 'chat', model: 'm', title: null, cwd: '/tmp/x' }, []);
+      save();
+      store.saveQueue(sessionId, JSON.stringify([{ text: 'two' }]));
+      const a = client(signIn);
+      const remove = (requestId: string) =>
+        a.conn.handle({ kind: 'request', requestId, method: 'sessions.delete', params: { sessionIds: [sessionId] } });
+      return { a, save, remove };
+    }
+
+    it('repeats its reply, with the messages that waited, and leaves one saved again since alone', async () => {
+      const { a, save, remove } = saved('s-again');
+      await remove('page-1');
+      save();
+      a.conn.detach();
+      expect(await client().result('request.outcome', { asked: 'page-1' })).toEqual({
+        reply: { ok: true, result: waited('s-again') },
+      });
+      expect(store.hasSession('s-again')).toBe(true);
+    });
+
+    it('gives the messages to nobody else who deletes the conversation', async () => {
+      const { remove } = saved('s-both');
+      await remove('page-1');
+      const other = await client().call('sessions.delete', { sessionIds: ['s-both'] });
+      expect(other.ok === false && other.error.code).toBe('notFound');
+    });
+
+    it('lets the messages go after a minute, however often it is asked, and still says it was deleted', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const { remove } = saved('s-minute');
+        await remove('page-1');
+        const b = client();
+        vi.advanceTimersByTime(DELETED_KEPT_MS - 1);
+        const early = await b.result('request.outcome', { asked: 'page-1' });
+        expect(early).toEqual({ reply: { ok: true, result: waited('s-minute') } });
+        vi.advanceTimersByTime(1);
+        const late = await b.result('request.outcome', { asked: 'page-1' });
+        expect(late).toEqual({ reply: { ok: true, result: { deleted: 1, waitedGone: true } } });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('is told to the browser that asked for it and to no other, which cannot stop it either', async () => {
+      const { remove } = saved('s-mine', 'laptop');
+      expect(await client('phone').result('request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+      await remove('page-1');
+      expect(await client('phone').result('request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+      expect(await client('laptop').result('request.outcome', { asked: 'page-1' })).toEqual({
+        reply: { ok: true, result: waited('s-mine') },
+      });
+    });
+
+    it('refuses one that arrives after its page was told it never came', async () => {
+      const { a, remove } = saved('s-late');
+      expect(await a.result('request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+      await remove('page-1');
+      expect(store.hasSession('s-late')).toBe(true);
+    });
   });
 
   it('still knows the first of a long day of requests', async () => {

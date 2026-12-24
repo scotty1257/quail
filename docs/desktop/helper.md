@@ -473,11 +473,21 @@ knows of no such request in that conversation: it never arrived, or the engine h
 never runs the request, and it waits for one that is still at work.
 
 The hub remembers the last 4096 requests, in every conversation together, of the kinds that would do something again if
-they were made again: `turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`, with
-`decision.answer` and `turn.interrupt`, whose reply says whether an answer or a Stop took. It finds them by `requestId`,
-so a client that asks must give every request an id no other client and no earlier connection of its own has used. A
-client must follow the conversation to ask. The replies it keeps hold at most 8 MiB together: the oldest with pictures
-go first, then the oldest. A deleted conversation's go with it, and a request still at work is never forgotten.
+they were made again: `turn.submit`, `queue.recall`, `queue.send`, `command.invoke`, `session.revise` and
+`sessions.delete`, with `decision.answer` and `turn.interrupt`, whose reply says whether an answer or a Stop took. It
+finds them by `requestId`, so a client that asks must give every request an id no other client and no earlier connection
+of its own has used. A client must follow the conversation to ask. The replies it keeps hold at most 8 MiB together: the
+oldest with pictures go first, then the oldest. A deleted conversation's go with it, and a request still at work is never
+forgotten.
+
+Nobody can follow a deleted conversation, so a client asks about its `sessions.delete` without a `sessionId`. Only the
+sign-in that asked for the delete is told; to any other the answer is `null`. The messages that `waited` are in that
+answer for one minute after the delete. After that it has `waitedGone: true` in their place, so the client can say that
+they are lost. Another client's delete of the same conversation is a request of its own and never gets them.
+
+A client whose connection is away should not hold a `sessions.delete` for long: the conversation may be continued on
+another device meanwhile. The page lets one go out up to a minute after it was pressed, by the clock, and then asks the
+owner to press Delete again.
 
 A command that sent the client a `client.effect` (a copy, a file to save, a pane to open) is the exception. The hub sends
 an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it

@@ -371,6 +371,23 @@ describe('what is left in a conversation that is gone', () => {
     expect(home.text()).toBe('half a thought\n\ncount the owls\n\nand the quail\n\nonce');
   });
 
+  it('is said to be gone when the reply to a delete came too late, unless the page had the messages already', () => {
+    const errors: string[] = [];
+    const home = composer(undefined, { onError: (m) => errors.push(m) });
+    const asked = [deletesHere('a'), deletesHere('b')];
+    unsentStore.keep('a', { text: 'half a thought', attached: [] });
+    moveDeleted('a');
+    moveDeleted('a', { queue: [], gone: true });
+    moveDeleted('b', { queue: ['once'] });
+    errors.length = 1;
+    moveDeleted('b', { queue: [], gone: true });
+    expect(home.text()).toBe('half a thought\n\nonce');
+    expect(errors).toEqual([
+      'A conversation you had left something unsent in was deleted. What you had not sent is in the message box on New. The messages that were waiting there are gone, because the connection was away for more than a minute.',
+    ]);
+    for (const done of asked) done();
+  });
+
   it('is no longer said to be on New once it has left the box there', () => {
     moveHome('a', { text: 'one', attached: [] });
     moveHome('b', { text: 'two', attached: [], dropped: 1 });

@@ -181,6 +181,11 @@ export function passkeyPrincipal(req: IncomingMessage, o?: Pick<AuthOptions, 'no
   return who?.via === 'passkey' ? who : undefined;
 }
 
+/** A name for the sign-in behind a passkey principal's request, the same for each of its sockets: its cookie's hash. */
+export function signInOf(req: IncomingMessage): string {
+  return hashSecret(cookieValue(req.headers.cookie, COOKIE) ?? '');
+}
+
 async function registerOptions(res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
   const token = typeof body.token === 'string' ? body.token : '';
   if (!enrolmentLive(token, clock(o))) return answer(res, 403, enrolmentRefused());

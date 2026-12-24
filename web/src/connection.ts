@@ -60,6 +60,13 @@ export function mayHaveArrived(e: unknown): boolean {
 const CANNOT_TELL = 'Quail can’t tell whether that went through. Look in the conversation before you do it again.';
 const CANNOT_TELL_MESSAGE =
   'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
+const CANNOT_TELL_DELETE =
+  'Quail can’t tell whether that went through. Look for it in the list before you do it again.';
+
+function cannotTell(method: Method): string {
+  if (method === 'turn.submit') return CANNOT_TELL_MESSAGE;
+  return method === 'sessions.delete' ? CANNOT_TELL_DELETE : CANNOT_TELL;
+}
 
 /**
  * Asks until the engine answers, yes or no: a request a dropped connection failed is made again, and waits for the
@@ -92,7 +99,17 @@ export type Unsure = UnsureMessage | UnsureStop;
 
 const NONE_UNSURE: readonly Unsure[] = [];
 
-const DROPPED = 'The connection dropped.';
+export const DROPPED = 'The connection dropped.';
+
+/**
+ * How long after the owner pressed Delete it may still go out, in ms of the clock: a timer stands still while the
+ * machine sleeps. Later the conversation may have been continued on another device, so they are asked to press again.
+ */
+export const DELETE_HOLDS_MS = 60_000;
+
+/** What the page says of a delete that DELETE_HOLDS_MS kept from going out. */
+export const DELETE_TOO_LATE =
+  'The connection was away for more than a minute, so Quail did not go on with the delete. Press Delete again if you still want to.';
 
 export interface ConnectionOptions {
   url: string;
@@ -132,11 +149,15 @@ export interface Follower {
   letGo?(): void;
 }
 
-/** A request as it goes on the wire. `sessionId` is the conversation it is for, if any. */
+/**
+ * A request as it goes on the wire. `sessionId` is the conversation it is for, if any. After `until`, by the clock, it
+ * is too late to send it (DELETE_HOLDS_MS).
+ */
 interface Outgoing {
   requestId: string;
   text: string;
   sessionId?: string;
+  until?: number;
 }
 
 function generationParam(generation: string | undefined): { generation?: string } {
@@ -294,10 +315,9 @@ export class Connection {
       this.ask(requestId, method, params);
     });
     const { epoch } = this;
-    const heard =
-      ONCE_METHODS.has(method) && sessionId !== undefined
-        ? reply.catch((e) => this.outcomeOf(e, { method, sessionId, asked: requestId, epoch }))
-        : reply;
+    const heard = ONCE_METHODS.has(method)
+      ? reply.catch((e) => this.outcomeOf(e, { method, sessionId, asked: requestId, epoch }))
+      : reply;
     if (SAID_WHILE_UNSURE.has(method) && sessionId !== undefined) {
       const known = () => this.setUnsure(sessionId, requestId, undefined);
       heard.then(known, known);
@@ -315,7 +335,7 @@ export class Connection {
    */
   private async outcomeOf(
     dropped: unknown,
-    { method, sessionId, asked, epoch }: { method: Method; sessionId: string; asked: string; epoch: number },
+    { method, sessionId, asked, epoch }: { method: Method; sessionId?: string; asked: string; epoch: number },
   ): Promise<Record<string, unknown>> {
     if (!mayHaveArrived(dropped)) throw dropped;
     const { instance } = this;
@@ -327,8 +347,7 @@ export class Connection {
       );
     if (told === undefined) throw dropped;
     if (told === 'neverCame') throw new RequestError('offline', DROPPED);
-    if (told === 'cannotTell')
-      throw new RequestError('offline', method === 'turn.submit' ? CANNOT_TELL_MESSAGE : CANNOT_TELL, true);
+    if (told === 'cannotTell') throw new RequestError('offline', cannotTell(method), true);
     if (!told.ok) throw new RequestError(told.error.code, told.error.message);
     return told.result;
   }
@@ -344,6 +363,7 @@ export class Connection {
       requestId,
       text: JSON.stringify({ kind: 'request', requestId, method, params }),
       ...sessionOf(params),
+      ...(method === 'sessions.delete' ? { until: Date.now() + DELETE_HOLDS_MS } : {}),
     };
     if (this.state === 'ready') {
       this.transmit(request);
@@ -354,10 +374,15 @@ export class Connection {
     if (told) this.setUnsure(told.sessionId, requestId, { ...told.said, sent: false });
   }
 
-  /** Puts a request on the socket, unless it has failed meanwhile. */
-  private transmit({ requestId, text }: Outgoing): void {
+  /** Puts a request on the socket, unless it has failed meanwhile or waited for one too long. */
+  private transmit({ requestId, text, until }: Outgoing): void {
     const waiting = this.pending.get(requestId);
     if (!waiting) return;
+    if (until !== undefined && Date.now() > until) {
+      this.pending.delete(requestId);
+      waiting.reject(new RequestError('offline', DELETE_TOO_LATE));
+      return;
+    }
     waiting.sent = true;
     this.socket?.send(text);
     if (waiting.told) this.setUnsure(waiting.told.sessionId, requestId, undefined);

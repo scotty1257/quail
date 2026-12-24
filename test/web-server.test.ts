@@ -258,6 +258,28 @@ describe('quail web', () => {
     }
   });
 
+  it('tells what became of a delete to the browser that asked for it, over its next socket, and to no other', async () => {
+    store.saveSession({ id: 's-one', mode: 'chat', model: 'm', title: null, cwd: root }, []);
+    /** One request on a socket of its own, as after a dropped connection. */
+    const ask = async (cookie: string, requestId: string, method: string, params: unknown) => {
+      const ws = await connect({ origin: ORIGIN, cookie });
+      try {
+        const seen = frames(ws);
+        ws.send(hello);
+        ws.send(JSON.stringify({ kind: 'request', requestId, method, params }));
+        return (await waitFor(() => seen.find((f) => f.requestId === requestId), `the ${method} reply`)).result;
+      } finally {
+        ws.close();
+      }
+    };
+    const [laptop, phone] = [signedInCookie(), signedInCookie()];
+    expect(await ask(laptop, 'page-1', 'sessions.delete', { sessionIds: ['s-one'] })).toEqual({ deleted: 1 });
+    expect(await ask(phone, 'q-1', 'request.outcome', { asked: 'page-1' })).toEqual({ reply: null });
+    expect(await ask(laptop, 'q-2', 'request.outcome', { asked: 'page-1' })).toEqual({
+      reply: { ok: true, result: { deleted: 1 } },
+    });
+  });
+
   it('a binary frame counts as invalid, so five of them close the socket', async () => {
     const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
     try {

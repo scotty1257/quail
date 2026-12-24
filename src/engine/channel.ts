@@ -32,13 +32,14 @@ export interface FramePort {
  * transport. `hub` is anything that attaches clients: the session hub, or the terminal's viewer-only server
  * (src/web/termviewer.ts), which serves only the viewer's methods. The client's conversations keep running when the
  * port closes. `operator` is the transport's claim that this client is the machine's owner (the desktop app's own
- * windows); it is never read from a frame. The ready frame's capabilities are the hub's own when it says them. `signedIn` is asked before each request and every 30 seconds; once it says
- * no the port closes. With no `signedIn` there is no check.
+ * windows), and `signIn` names the sign-in it came with (HubClientOptions); neither is read from a frame. The ready
+ * frame's capabilities are the hub's own when it says them. `signedIn` is asked before each request and every 30
+ * seconds; once it says no the port closes. With no `signedIn` there is no check.
  */
 export function serveChannel(
   port: FramePort,
   hub: Pick<SessionHub, 'attach'> & Partial<Pick<SessionHub, 'capabilities' | 'instance'>>,
-  o: { operator: boolean; signedIn?: () => boolean },
+  o: { operator: boolean; signIn?: string; signedIn?: () => boolean },
 ): void {
   let helloSeen = false;
   const signedOut = () => {
@@ -58,7 +59,7 @@ export function serveChannel(
     port.postBinary && port.maxBinaryBytes !== undefined
       ? { sendBinary: (bytes: Uint8Array) => port.postBinary?.(bytes), maxBinaryBytes: port.maxBinaryBytes }
       : {};
-  const conn = hub.attach({ send, ...binary }, { operator: o.operator });
+  const conn = hub.attach({ send, ...binary }, { operator: o.operator, signIn: o.signIn });
 
   const refuse = (message: string, requestId?: string, code: 'invalid' | 'tooLarge' = 'invalid') => {
     invalidCount += 1;
