@@ -40,8 +40,8 @@ async function planSearch(
       {
         role: 'system',
         content: `Decide whether answering the user's latest message needs a web search.
-search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.
-search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, and questions about the user themselves.
+search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices of things you buy, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.
+search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, questions about the user themselves, and a stock, commodity, currency or crypto price, or a company's figures: the quote and company tools answer those.
 ${mode === 'always' ? 'The user wants answers grounded in the web: prefer search=true unless it is clearly chit-chat.' : ''}
 query: a concise search-engine query (resolve pronouns from the conversation). Today is ${new Date().toDateString()}.`,
       },

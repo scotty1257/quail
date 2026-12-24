@@ -2582,6 +2582,18 @@
     }
   },
   {
+    "id": "tool:ask:company",
+    "kind": "tool",
+    "label": "company",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:ask:fetch_url",
     "kind": "tool",
     "label": "fetch_url",
@@ -2621,6 +2633,18 @@
     "id": "tool:ask:places",
     "kind": "tool",
     "label": "places",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:ask:quote",
+    "kind": "tool",
+    "label": "quote",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -2681,6 +2705,18 @@
     "id": "tool:chat:calculate",
     "kind": "tool",
     "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:chat:company",
+    "kind": "tool",
+    "label": "company",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -2801,6 +2837,18 @@
     "id": "tool:chat:places",
     "kind": "tool",
     "label": "places",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:chat:quote",
+    "kind": "tool",
+    "label": "quote",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

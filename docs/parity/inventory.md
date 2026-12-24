@@ -222,15 +222,18 @@ Classifications:
 | slash:/web | slash | web grounding: off → auto → always |  |
 | slash:/work | slash | switch this conversation to work mode (documents and research in this folder) |  |
 | tool:ask:calculate | tool | calculate |  |
+| tool:ask:company | tool | company |  |
 | tool:ask:fetch_url | tool | fetch_url |  |
 | tool:ask:location | tool | location |  |
 | tool:ask:now | tool | now |  |
 | tool:ask:places | tool | places |  |
+| tool:ask:quote | tool | quote |  |
 | tool:ask:route | tool | route |  |
 | tool:ask:weather | tool | weather |  |
 | tool:ask:web_search | tool | web_search |  |
 | tool:chat:ask_user | tool | ask_user |  |
 | tool:chat:calculate | tool | calculate |  |
+| tool:chat:company | tool | company |  |
 | tool:chat:fetch_url | tool | fetch_url |  |
 | tool:chat:generate_image | tool | generate_image |  |
 | tool:chat:grep | tool | grep |  |
@@ -241,6 +244,7 @@ Classifications:
 | tool:chat:notes | tool | notes |  |
 | tool:chat:now | tool | now |  |
 | tool:chat:places | tool | places |  |
+| tool:chat:quote | tool | quote |  |
 | tool:chat:read_file | tool | read_file |  |
 | tool:chat:reminders | tool | reminders |  |
 | tool:chat:route | tool | route |  |
@@ -432,15 +436,18 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--port | flag |  |
 | flag:--token | flag |  |
 | tool:ask:calculate | tool |  |
+| tool:ask:company | tool |  |
 | tool:ask:fetch_url | tool |  |
 | tool:ask:location | tool |  |
 | tool:ask:now | tool |  |
 | tool:ask:places | tool |  |
+| tool:ask:quote | tool |  |
 | tool:ask:route | tool |  |
 | tool:ask:weather | tool |  |
 | tool:ask:web_search | tool |  |
 | tool:chat:ask_user | tool |  |
 | tool:chat:calculate | tool |  |
+| tool:chat:company | tool |  |
 | tool:chat:fetch_url | tool |  |
 | tool:chat:generate_image | tool |  |
 | tool:chat:grep | tool |  |
@@ -451,6 +458,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:notes | tool |  |
 | tool:chat:now | tool |  |
 | tool:chat:places | tool |  |
+| tool:chat:quote | tool |  |
 | tool:chat:read_file | tool |  |
 | tool:chat:route | tool |  |
 | tool:chat:run_command | tool |  |

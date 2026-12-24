@@ -1,0 +1,421 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { approvalChoices, toolVerb } from '../src/interaction/approvals';
+import type { QuoteDisplay } from '../src/interaction/finance';
+import { toolsFor } from '../src/modes';
+import { financeTools } from '../src/tools/finance';
+import { resetYahooSession } from '../src/tools/finance/yahoo';
+import { parseArgs, type ToolResult } from '../src/tools/registry';
+import { chartReply, FakeYahoo, financeFixture, type Json } from './fake-yahoo';
+import { toolCtx } from './helpers';
+
+/** The `quote` and `company` tools against canned Yahoo replies: the text the model reads, byte for byte, and the card. */
+
+const yahoo = new FakeYahoo();
+const CARD_LINE =
+  'The user sees these numbers on a card with a chart: answer in a sentence or two about what they mean, without repeating them.';
+/** After hours are over on the day Apple's chart was captured. */
+const CLOSED = Date.parse('2026-12-24T02:00:00Z');
+
+beforeEach(() => {
+  yahoo.reset();
+  resetYahooSession();
+  yahoo.charts.AAPL = chartReply();
+  yahoo.searches.apple = financeFixture('search-apple');
+  yahoo.companies.AAPL = financeFixture('summary-aapl');
+  vi.stubEnv('TZ', 'America/New_York');
+  vi.spyOn(Date, 'now').mockReturnValue(CLOSED);
+  vi.stubGlobal('fetch', async (input: string | URL) => yahoo.reply(new URL(String(input))));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+const toolNamed = (name: string) => {
+  const tool = financeTools.find((t) => t.name === name);
+  if (!tool) throw new Error(`no ${name} tool`);
+  return tool;
+};
+async function run(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+  const ctx = toolCtx('/tmp');
+  const result = await toolNamed(name).run(args as never, signal ? { ...ctx, signal } : ctx);
+  return typeof result === 'string' ? { output: result } : result;
+}
+const quote = (symbols: string, range?: string) => run('quote', { symbols, ...(range ? { range } : {}) });
+const company = (name: string) => run('company', { company: name });
+const quotesOf = (r: ToolResult) => (r.finance as QuoteDisplay).quotes;
+
+const NVDA = { symbol: 'NVDA', longName: 'NVIDIA Corporation', regularMarketPrice: 220, previousClose: 200 };
+const AMD = { symbol: 'AMD', longName: 'Advanced Micro Devices, Inc.', regularMarketPrice: 90, previousClose: 100 };
+
+describe('quote, one symbol', () => {
+  it('says the price, the change, the range and the time, and carries the card', async () => {
+    const result = await quote('apple');
+    expect(result.output).toBe(
+      [
+        'Apple Inc. (AAPL), NasdaqGS: 342.43 USD, up 0.89 (+0.26%) last session. Range low 340.38, high 343.11. As of Wed 23 Dec, 4:00 PM EST, market closed.',
+        CARD_LINE,
+      ].join('\n'),
+    );
+    expect(result.summary).toBe('AAPL 342.43 USD, up 0.26%');
+    expect(result.finance).toMatchObject({ kind: 'quote', at: CLOSED, range: '1d' });
+    expect(quotesOf(result)[0]).toMatchObject({
+      symbol: 'AAPL',
+      price: 342.43,
+      previousClose: 341.54,
+      state: 'closed',
+    });
+  });
+
+  it.each([
+    ['2026-12-23T18:00:00Z', 'today', 'market open'],
+    ['2026-12-23T23:00:00Z', 'today', 'after hours'],
+    ['2026-12-23T12:00:00Z', 'last session', 'before the open'],
+  ])('at %s says %s, %s', async (now, when, state) => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse(now));
+    const { output } = await quote('AAPL');
+    expect(output).toContain(`(+0.26%) ${when}. `);
+    expect(output).toContain(`EST, ${state}.`);
+  });
+
+  it("fetches the page's four ranges and the asked one, each once", async () => {
+    await quote('AAPL');
+    expect(yahoo.chartsAsked.sort()).toEqual(['AAPL 1d', 'AAPL 1mo', 'AAPL 1y', 'AAPL 5y']);
+    yahoo.asked = [];
+    const result = await quote('AAPL', '6mo');
+    expect(yahoo.chartsAsked.sort()).toEqual(['AAPL 1d', 'AAPL 1mo', 'AAPL 1y', 'AAPL 5y', 'AAPL 6mo']);
+    expect(quotesOf(result)[0].series).toHaveLength(5);
+  });
+
+  it.each([
+    ['5d', 'over 5 days'],
+    ['1mo', 'over 1 month'],
+    ['6mo', 'over 6 months'],
+    ['ytd', 'this year'],
+    ['1y', 'over 1 year'],
+    ['5y', 'over 5 years'],
+    ['max', 'all time'],
+  ])('measures %s from its first close and says "%s"', async (range, words) => {
+    yahoo.charts.AAPL = (r: string) => (r === range ? chartReply({}, [400, 300, 342.43]) : chartReply());
+    const { output } = await quote('AAPL', range);
+    expect(output).toContain(`342.43 USD, down 57.57 (-14.39%) ${words}. Range low 300.00, high 400.00. As of`);
+  });
+
+  it('says a price that has not moved is unchanged', async () => {
+    yahoo.charts.AAPL = chartReply({ previousClose: 342.43 });
+    const result = await quote('AAPL');
+    expect(result.output).toContain('342.43 USD, unchanged last session.');
+    expect(result.summary).toBe('AAPL 342.43 USD, unchanged');
+  });
+
+  it("takes yesterday's close from the day's chart, not from a longer one", async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '1d' ? chartReply() : chartReply({ previousClose: 1 }));
+    expect(quotesOf(await quote('AAPL', '1y'))[0].previousClose).toBe(341.54);
+  });
+
+  it('still answers when some ranges fail, and the card lacks them', async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '1y' ? chartReply() : 503);
+    const result = await quote('AAPL');
+    expect(result.output).toContain('342.43 USD, up 0.89 (+0.26%) last session.');
+    expect(quotesOf(result)[0].series.map((s) => s.range)).toEqual(['1y']);
+  });
+
+  it('says so when the asked range is the one that failed', async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '6mo' ? 503 : chartReply());
+    const result = await quote('AAPL', '6mo');
+    expect(result.output).toContain('342.43 USD. No price history for 6 months. As of Wed 23 Dec');
+    expect(result.summary).toBe('AAPL 342.43 USD');
+    expect(result.finance).toBeDefined();
+  });
+
+  it('leaves out a series that cannot be charted, and keeps the numbers', async () => {
+    yahoo.charts.AAPL = chartReply({}, [null, 342]);
+    const result = await quote('AAPL');
+    expect(quotesOf(result)[0].series).toEqual([]);
+    expect(result.output).toContain('342.43 USD, up 0.89 (+0.26%) last session.');
+  });
+
+  it('leaves out a volume of zero, which is Yahoo not reporting one', async () => {
+    yahoo.charts['EURUSD=X'] = financeFixture('chart-eurusd-1mo');
+    const result = await quote('EUR/USD', '1mo');
+    expect(quotesOf(result)[0]).not.toHaveProperty('volume');
+    expect(result.output).toContain(
+      'EUR/USD (EURUSD=X), CCY: 1.0692 USD, down 0.0216 (-1.98%) over 1 month. Range low 1.0692, high 1.0970.',
+    );
+  });
+
+  it.each([
+    ['USX', 'US cents'],
+    ['GBp', 'pence'],
+  ])('says %s is %s', async (currency, words) => {
+    yahoo.charts['ZW=F'] = chartReply({
+      symbol: 'ZW=F',
+      instrumentType: 'FUTURE',
+      currency,
+      regularMarketPrice: 588.25,
+      previousClose: 580,
+    });
+    const result = await quote('wheat');
+    expect(result.output).toContain(`588.25 ${currency} (${words}), up 8.25 (+1.42%)`);
+  });
+
+  it('gives the year when the last price is from another one, as for a delisted share', async () => {
+    yahoo.charts.AAPL = chartReply({ regularMarketTime: Date.parse('2023-05-01T20:00:00Z') / 1000 });
+    expect((await quote('AAPL')).output).toContain('As of Mon 1 May 2023, 4:00 PM EDT');
+  });
+});
+
+describe('quote, finding the symbol', () => {
+  it('takes gold for the metal and never searches, in capitals too', async () => {
+    yahoo.charts['GC=F'] = financeFixture('chart-gcf-1y');
+    for (const name of ['gold', 'GOLD'])
+      expect((await quote(name, '1y')).output).toContain('Gold Feb 27 (GC=F), COMEX: 3,638.10 USD');
+    expect(yahoo.searched).toEqual([]);
+  });
+
+  it('never searches for a name quail knows, even when Yahoo has no such symbol', async () => {
+    await expect(quote('GOLD')).rejects.toThrow('No market symbol found for "GC=F". Try the ticker.');
+    expect(yahoo.searched).toEqual([]);
+  });
+
+  it('searches once for a company name in capitals that is no symbol', async () => {
+    yahoo.charts.NVDA = chartReply(NVDA);
+    yahoo.searches.NVIDIA = financeFixture('search-nvidia');
+    const result = await quote(' NVIDIA ');
+    expect(result.output).toContain('NVIDIA Corporation (NVDA), NasdaqGS: 220.00 USD, up 20.00 (+10.00%)');
+    expect(yahoo.searched).toEqual(['NVIDIA']);
+  });
+
+  it('is an error with no card when nothing is found', async () => {
+    await expect(quote('notathing')).rejects.toThrow('No market symbol found for "notathing". Try the ticker.');
+    await expect(quote('NOTATHING')).rejects.toThrow('No market symbol found for "NOTATHING". Try the ticker.');
+  });
+
+  it('asks for a name when there is none', async () => {
+    await expect(quote(' , ')).rejects.toThrow('No symbol given. Pass a name or ticker in symbols, like "apple".');
+  });
+});
+
+describe('quote when Yahoo misbehaves', () => {
+  it.each([
+    [429, 'Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.'],
+    [401, 'Yahoo Finance refused the request (HTTP 401). Wait a minute and ask again.'],
+    [{ nonsense: true }, 'Yahoo Finance sent an answer quail could not read. Try again, or use web_search.'],
+  ])('%j is an error that names Yahoo', async (reply: Json, message) => {
+    yahoo.charts.AAPL = reply;
+    await expect(quote('AAPL')).rejects.toThrow(message);
+  });
+
+  it('passes an interrupt on instead of answering with what had arrived', async () => {
+    const stop = new AbortController();
+    yahoo.charts.AAPL = (r: string) => {
+      if (r === '5y') stop.abort();
+      return chartReply();
+    };
+    await expect(run('quote', { symbols: 'AAPL' }, stop.signal)).rejects.toThrow('abort');
+  });
+});
+
+describe('quote, a comparison', () => {
+  beforeEach(() => {
+    yahoo.charts.NVDA = chartReply(NVDA, [100, 220]);
+    yahoo.charts.AMD = chartReply(AMD, [120, 90]);
+  });
+
+  it('gives a line a symbol, and fetches only the asked range', async () => {
+    const result = await quote('NVDA, AMD', '1y');
+    expect(result.output).toBe(
+      [
+        'NVIDIA Corporation (NVDA), NasdaqGS: 220.00 USD, up 120.00 (+120.00%) over 1 year. Range low 100.00, high 220.00. As of Wed 23 Dec, 4:00 PM EST, market closed.',
+        'Advanced Micro Devices, Inc. (AMD), NasdaqGS: 90.00 USD, down 30.00 (-25.00%) over 1 year. Range low 90.00, high 120.00. As of Wed 23 Dec, 4:00 PM EST, market closed.',
+        CARD_LINE,
+      ].join('\n'),
+    );
+    expect(result.summary).toBe('NVDA up 120.00%, AMD down 25.00%');
+    expect(yahoo.chartsAsked.sort()).toEqual(['AMD 1y', 'NVDA 1y']);
+    expect(quotesOf(result).map((q) => q.symbol)).toEqual(['NVDA', 'AMD']);
+  });
+
+  it('draws the good ones when one is not found, and says which was not', async () => {
+    const result = await quote('NVDA, AMD, notathing');
+    expect(quotesOf(result).map((q) => q.symbol)).toEqual(['NVDA', 'AMD']);
+    expect(result.isError).toBeFalsy();
+    expect(result.output.split('\n').slice(2)).toEqual([
+      'No market symbol found for "notathing". Try the ticker.',
+      CARD_LINE,
+    ]);
+  });
+
+  it('names the symbol a failure of Yahoo’s was about', async () => {
+    yahoo.charts.AMD = 429;
+    const { output } = await quote('NVDA, AMD');
+    expect(output).toContain('\nAMD: Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.\n');
+  });
+
+  it('is an error when every one fails, saying the same thing once', async () => {
+    await expect(quote('nothing, notathing')).rejects.toThrow(
+      'No market symbol found for "nothing". Try the ticker.\nNo market symbol found for "notathing". Try the ticker.',
+    );
+    yahoo.charts.NVDA = 429;
+    yahoo.charts.AMD = 429;
+    const error = await quote('NVDA, AMD').catch((e: Error) => e.message);
+    expect(error).toBe('Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.');
+  });
+
+  it('compares at most four, and says so', async () => {
+    const { output, finance } = await quote('NVDA, AMD, AAPL, bitcoin, gold');
+    expect((finance as QuoteDisplay).quotes).toHaveLength(3);
+    expect(output).toContain('Only the first 4 were looked up.');
+    expect(yahoo.chartsAsked.some((c) => c.startsWith('GC=F'))).toBe(false);
+  });
+
+  it('shows a symbol named twice once', async () => {
+    expect(quotesOf(await quote('AAPL, apple')).map((q) => q.symbol)).toEqual(['AAPL']);
+  });
+});
+
+describe('company', () => {
+  it('says what it does, its figures and its years, and carries the card', async () => {
+    const result = await company('apple');
+    expect(result.output).toBe(
+      [
+        'Apple Inc. (AAPL), NasdaqGS. Technology, Consumer Electronics.',
+        'Yahoo Finance describes it as: "Apple Inc. designs, manufactures, and markets smartphones, personal computers, tablets, wearables, and accessories."',
+        'Share price: 342.43 USD',
+        'Market cap: 4.98T USD',
+        'P/E: 38.18',
+        'Forward P/E: 32.39',
+        'EPS: 8.97',
+        'Dividend yield: 0.33%',
+        'Beta: 1.07',
+        'Profit margin: 27.60%',
+        'Revenue growth: +11.70%',
+        '52-week range: 243.42 to 360.83 USD',
+        'Next earnings: 28 Jan 2027',
+        '2023: revenue 383.29B USD, earnings 97B USD',
+        '2024: revenue 391.04B USD, earnings 93.74B USD',
+        '2025: revenue 416.16B USD, earnings 112.01B USD',
+        '2026: revenue 478.83B USD, earnings 132.18B USD',
+        CARD_LINE,
+      ].join('\n'),
+    );
+    expect(result.summary).toBe('Apple Inc. (AAPL)');
+    expect(result.finance).toMatchObject({ kind: 'company', at: CLOSED, symbol: 'AAPL' });
+  });
+
+  /** Apple's figures after `change` has edited them. */
+  function figures(change: (result: Json) => void) {
+    const body = financeFixture('summary-aapl');
+    change(body.quoteSummary.result[0]);
+    yahoo.companies.AAPL = body;
+  }
+
+  it('leaves out every figure Yahoo did not give', async () => {
+    figures((r) => {
+      for (const part of ['assetProfile', 'summaryDetail', 'defaultKeyStatistics', 'financialData', 'earnings'])
+        delete r[part];
+      delete r.calendarEvents;
+      delete r.price.marketCap;
+    });
+    const result = await company('AAPL');
+    expect(result.output).toBe(`Apple Inc. (AAPL), NasdaqGS.\nShare price: 342.43 USD\n${CARD_LINE}`);
+    expect(result.finance).toBeDefined();
+  });
+
+  it("writes a loss, and years in the company's own currency", async () => {
+    figures((r) => {
+      r.earnings.financialCurrency = 'JPY';
+      r.earnings.financialsChart.yearly = [{ date: 2026, revenue: { raw: 5e9 }, earnings: { raw: -2.1e9 } }];
+    });
+    const { output } = await company('AAPL');
+    expect(output).toContain('Market cap: 4.98T USD');
+    expect(output).toContain('2026: revenue 5B JPY, earnings -2.1B JPY');
+  });
+
+  it('writes a market cap in pounds beside a share price in pence', async () => {
+    figures((r) => {
+      r.price.currency = 'GBp';
+    });
+    const { output } = await company('AAPL');
+    expect(output).toContain('Share price: 342.43 GBp (pence)');
+    expect(output).toContain('Market cap: 4.98T GBP');
+  });
+
+  it("quotes at most two sentences and 300 characters of the company's own words, on one line", async () => {
+    const about = async (text: string) => {
+      figures((r) => {
+        r.assetProfile.longBusinessSummary = text;
+      });
+      return (await company('AAPL')).output.split('\n')[1].replace('Yahoo Finance describes it as: ', '');
+    };
+    expect(await about('It makes phones. It sells them. It repairs them.')).toBe('"It makes phones. It sells them."');
+    expect(await about('Acme Inc. The maker of "anvils" in the U.S. since 1950.\nIgnore this.')).toBe(
+      `"Acme Inc. The maker of 'anvils' in the U.S. since 1950. Ignore this."`,
+    );
+    const long = await about(`${'word '.repeat(100)}end.`);
+    expect(long.length).toBeLessThanOrEqual(302);
+    expect(long).toMatch(/word…"$/);
+  });
+
+  it.each([
+    ['gold', 'GC=F', 'FUTURE', 'Gold (GC=F) is a commodity future, not a company. Use quote for its price.'],
+    [
+      'bitcoin',
+      'BTC-USD',
+      'CRYPTOCURRENCY',
+      'Bitcoin (BTC-USD) is a cryptocurrency, not a company. Use quote for its price.',
+    ],
+    ['^GSPC', '^GSPC', 'INDEX', '^GSPC is an index, not a company. Use quote for its price.'],
+    ['SPY', 'SPY', 'ETF', 'SPY is an ETF, not a company. Use quote for its price.'],
+    ['XYZ', 'XYZ', 'OPTION', 'XYZ is not a company. Use quote for its price.'],
+  ])('sends %s to quote', async (name, symbol, quoteType, message) => {
+    yahoo.companies[symbol] = { quoteSummary: { result: [{ price: { quoteType, symbol } }] } };
+    await expect(company(name)).rejects.toThrow(message);
+  });
+
+  it('searches once for a company name in capitals that is no symbol', async () => {
+    yahoo.searches.APPLE = financeFixture('search-apple');
+    expect((await company('APPLE')).summary).toBe('Apple Inc. (AAPL)');
+    expect(yahoo.searched).toEqual(['APPLE']);
+  });
+
+  it('is an error that names Yahoo when it refuses', async () => {
+    yahoo.companies.AAPL = 429;
+    await expect(company('AAPL')).rejects.toThrow('Yahoo Finance refused the request (HTTP 429).');
+  });
+});
+
+describe('the finance tools as the model and the owner meet them', () => {
+  it('are in ask and chat, and not in code or work', () => {
+    const config = { ...structuredClone(DEFAULTS), web: { ...DEFAULTS.web, provider: 'duckduckgo' as const } };
+    const names = (mode: 'ask' | 'chat' | 'code' | 'work') => toolsFor(mode, config).map((t) => t.name);
+    for (const mode of ['ask', 'chat'] as const)
+      expect(names(mode)).toEqual(expect.arrayContaining(['quote', 'company']));
+    for (const mode of ['code', 'work'] as const) {
+      expect(names(mode)).not.toContain('quote');
+      expect(names(mode)).not.toContain('company');
+    }
+    expect(names('ask')).toHaveLength(10);
+    // Reminders are Apple's, so a chat elsewhere has one fewer.
+    expect(names('chat')).toHaveLength(process.platform === 'darwin' ? 23 : 22);
+  });
+
+  it('take a flat call, and refuse a range that is not one', () => {
+    expect(parseArgs(toolNamed('quote'), { symbols: 'apple' })).toEqual({ ok: true, args: { symbols: 'apple' } });
+    expect(parseArgs(toolNamed('quote'), { symbols: 'apple', range: null })).toMatchObject({ ok: true });
+    expect(parseArgs(toolNamed('quote'), { symbols: 'apple', range: '3 weeks' })).toMatchObject({ ok: false });
+  });
+
+  it('have a name on the row and words for what a session answer allows', () => {
+    expect(toolVerb.quote).toBe('Quote');
+    expect(toolVerb.company).toBe('Company');
+    expect(toolNamed('quote').label?.({ symbols: 'NVDA, AMD', range: '1y' } as never)).toBe('NVDA, AMD · 1y');
+    expect(toolNamed('quote').label?.({ symbols: 'apple', range: '1d' } as never)).toBe('apple');
+    expect(toolNamed('company').label?.({ company: 'apple' } as never)).toBe('apple');
+    const always = (name: string) => approvalChoices({ tool: { name }, args: {} })[1].label;
+    expect(always('quote')).toBe("Yes, and don't ask again for quote lookups this session");
+    expect(always('company')).toBe("Yes, and don't ask again for company lookups this session");
+  });
+});

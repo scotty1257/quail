@@ -93,3 +93,22 @@ export async function resolveSymbol(text: string, signal: AbortSignal): Promise<
   if (known) return known;
   return looksLikeSymbol(typed) ? typed : searchSymbol(typed, signal);
 }
+
+/**
+ * What `fetchFor` gives for the symbol a name means. A company name in capitals ("NVIDIA") is taken for a symbol, so
+ * when Yahoo has none by that name it is searched for, once. Only text taken as typed is: "GOLD" stays the metal, and
+ * never becomes the company called Gold.com.
+ */
+export async function withSymbol<T>(
+  text: string,
+  signal: AbortSignal,
+  fetchFor: (symbol: string) => Promise<T>,
+): Promise<T> {
+  const symbol = await resolveSymbol(text, signal);
+  try {
+    return await fetchFor(symbol);
+  } catch (error) {
+    if (!(error instanceof SymbolNotFound) || symbol !== text.trim()) throw error;
+    return fetchFor(await searchSymbol(symbol, signal));
+  }
+}

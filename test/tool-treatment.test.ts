@@ -15,6 +15,7 @@ import { decide, type Rules } from '../src/settings';
 import { calculateTool } from '../src/tools/calc';
 import { apiDocsTool, codeNavTool } from '../src/tools/code';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { financeTools } from '../src/tools/finance';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { imageGenTool } from '../src/tools/imagegen';
 import { locationTools } from '../src/tools/location';
@@ -92,6 +93,7 @@ function builtinTools(): ToolDef[] {
     todosTool,
     remindersTool,
     ...locationTools,
+    ...financeTools,
     view3dTool,
     mockupTool,
     imageGenTool(DEFAULTS),

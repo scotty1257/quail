@@ -6,7 +6,7 @@ import { realTempDir } from './helpers';
 
 vi.mock('../src/llm/client', async (orig) => ({
   ...(await orig<typeof import('../src/llm/client')>()),
-  complete: async () => '{"search":true,"query":"q"}',
+  complete: vi.fn(async () => '{"search":true,"query":"q"}'),
 }));
 vi.mock('../src/tools/web', async (orig) => ({
   ...(await orig<typeof import('../src/tools/web')>()),
@@ -47,6 +47,18 @@ describe('groundTurn', () => {
     expect(searchEnd?.result.sources).toEqual([{ title: 'Good', url: 'https://good.example/page' }]);
     expect(step.value).toContain('[1] Good\nURL: https://good.example/page');
     expect(ends.find((e) => e.name === 'fetch_url')?.result.sources).toBeUndefined();
+  });
+
+  it('leaves market prices and company figures to the finance tools, and searches for shop prices', async () => {
+    const { complete } = await import('../src/llm/client');
+    vi.mocked(complete).mockClear();
+    await groundTurn(DEFAULTS, 'how is gold doing?', [], 'always', new AbortController().signal).next();
+    const system = vi.mocked(complete).mock.calls[0][1].messages[0].content;
+    const line = (start: string) => system.split('\n').find((l) => l.startsWith(start));
+    expect(line('search=true')).toContain('prices of things you buy');
+    expect(line('search=false')).toContain(
+      "a stock, commodity, currency or crypto price, or a company's figures: the quote and company tools answer those",
+    );
   });
 });
 
