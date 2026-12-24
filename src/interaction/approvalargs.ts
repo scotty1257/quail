@@ -1,4 +1,5 @@
 import type { ApprovalRequest } from '../agent/events';
+import { writtenOut } from '../util/text';
 
 /**
  * How many characters of values a request's arguments may carry before the long ones are cut. The text goes in one
@@ -19,14 +20,6 @@ const ROW_CHARS = 80;
 /** Blank lines or spaces in a row beyond these are counted, not drawn: enough of either pushes the rest out of view. */
 const MAX_BLANK_LINES = 3;
 const LONG_SPACES = /[^\S\n]{41,}/g;
-
-/**
- * Characters that draw nothing, or move the text around them: controls (but not a tab or a line break), format
- * characters such as the bidirectional overrides and the zero-width ones, the other line separators, half a surrogate
- * pair, and the letters and symbols that are blank. The joiner in an emoji or a Persian word is one too: on the card a
- * call is allowed from, seeing it is worth more than the joined shape.
- */
-const UNSEEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /** A name written as it is. Any other is quoted, so a name can't hold a value of its own or start with an indent. */
 const PLAIN_NAME = /^[\w$.-]+$/;
@@ -81,14 +74,7 @@ const valueText = (value: unknown): string =>
 
 /** The text with nothing in it that can't be seen: escapes for such characters, and long blank stretches counted. */
 function legible(text: string): string {
-  const seen = text.replaceAll('\r\n', '\n').replace(UNSEEN, escaped);
-  return countBlankLines(seen).replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `);
-}
-
-/** A character as JSON and JavaScript write it: `\u202e`, or `\u{e0041}` outside the basic plane. */
-function escaped(char: string): string {
-  const code = (char.codePointAt(0) ?? 0).toString(16);
-  return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, '0')}`;
+  return countBlankLines(writtenOut(text)).replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `);
 }
 
 /** The text with every run of more than MAX_BLANK_LINES blank lines as one line that says how many there were. */
