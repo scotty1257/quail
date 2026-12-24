@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 const fake = new FakeOllama();
 let hub: SessionHub;
@@ -682,6 +683,50 @@ describe('a connection that drops around a message', () => {
       await waitFor(() => (w.at()?.status.busy && !w.at()?.running ? 1 : undefined), '/compact on the page');
       await sendStop(w.connection.request.bind(w.connection), stopOf(w.id, w.at()));
       await waitFor(() => (w.at()?.status.busy ? undefined : 1), '/compact to stop');
+    });
+
+    describe('pressed for a command, that arrives when its message has just begun,', () => {
+      /** A page that prepares /slow until `begin`, and presses Stop as the page showed it before that. */
+      async function preparing() {
+        const config = mkdtempSync(join(tmpdir(), 'quail-hunt-config-'));
+        vi.stubEnv('QUAIL_CONFIG_DIR', config);
+        vi.stubEnv('SHELL', '/bin/sh');
+        mkdirSync(join(config, 'commands'));
+        writeFileSync(join(config, 'commands', 'slow.md'), `Slow !\`${WAITS_FOR_GATE}\``);
+        const w = await writing();
+        const cwd = String(w.at()?.status.cwd);
+        void w.send('/slow');
+        await waitFor(() => w.at()?.preparing, 'the command on the page');
+        const pressed = stopOf(w.id, w.at());
+        return {
+          ...w,
+          begin: () => writeFileSync(join(cwd, 'gate'), ''),
+          stop: () => sendStop(w.connection.request.bind(w.connection), pressed, () => stopOf(w.id, w.at())),
+          runs: (turnId: string) => waitFor(() => (w.at()?.running === turnId ? 1 : undefined), `turn ${turnId}`),
+          end: (turnId: string) =>
+            waitFor(() => (w.at()?.ended?.turnId === turnId ? w.at()?.ended?.outcome : undefined), `${turnId} to end`),
+        };
+      }
+
+      it('stops that turn, so one press is enough', async () => {
+        fake.script = [{ content: 'A long answer.', delayMs: 3000 }];
+        const w = await preparing();
+        w.begin();
+        await w.runs('t1');
+        await w.stop();
+        expect(await w.end('t1')).toBe('interrupted');
+      });
+
+      it.each(['after', '/slow'])('never stops the message that runs after it (%s)', async (next) => {
+        fake.script = [{ content: 'One.' }, { content: 'Two.', delayMs: 600 }];
+        const w = await preparing();
+        void w.send(next);
+        await waitFor(() => (w.at()?.queue.length ? 1 : undefined), 'the queue');
+        w.begin();
+        await w.runs('t2');
+        await w.stop();
+        expect(await w.end('t2')).toBe('done');
+      });
     });
 
     it('the connection lost is sent again, and the page says it waits until then', async () => {

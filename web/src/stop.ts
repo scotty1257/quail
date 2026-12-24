@@ -9,15 +9,26 @@ export interface StopTarget {
   turnId?: string | null;
   /** The engine that numbered the turn. One that starts again counts from t1 too, and that is another turn. */
   generation?: string;
+  /**
+   * The command being prepared, or the one whose message the turn answers: the page's own name for it (`preparing` in
+   * store.ts), which the engine is not sent.
+   */
+  command?: string;
 }
 
 /** The Stop for what a conversation is doing now. */
 export function stopOf(
   sessionId: string,
-  state: Pick<ConversationState, 'running' | 'generation'> | undefined,
+  state: Pick<ConversationState, 'running' | 'generation' | 'preparing' | 'prepared'> | undefined,
 ): StopTarget {
-  const { running, generation } = state ?? {};
-  return { sessionId, turnId: running ?? null, ...(generation === undefined ? {} : { generation }) };
+  const { running, generation, preparing, prepared } = state ?? {};
+  const command = running === undefined ? preparing?.id : prepared;
+  return {
+    sessionId,
+    turnId: running ?? null,
+    ...(generation === undefined ? {} : { generation }),
+    ...(command === undefined ? {} : { command }),
+  };
 }
 
 const STOP_LOST = 'Your Stop did not reach Quail. If it is still working, press Stop again.';
@@ -27,11 +38,21 @@ const STOP_UNTOLD = 'Quail can’t tell whether your Stop arrived. If it is stil
 const sameTarget = (a: StopTarget, b: StopTarget | undefined) =>
   a.sessionId === b?.sessionId && a.turnId === b.turnId && a.generation === b.generation;
 
+/** Whether the message of the command that a Stop was pressed for is what runs now. */
+const hasBegun = (command: StopTarget, now: StopTarget | undefined): now is StopTarget =>
+  command.command !== undefined &&
+  command.command === now?.command &&
+  command.sessionId === now.sessionId &&
+  command.generation === now.generation &&
+  typeof command.turnId !== 'string' &&
+  typeof now.turnId === 'string';
+
 /**
  * Sends a Stop. One that names its turn can only stop that turn, so it is sent again until the engine answers, however
  * long the page is offline. One for a command could stop a later command, so it is sent once. A command whose page has
- * gone comes back with the answer, to the message box. Rejects with a sentence for the owner when the Stop was refused
- * or lost.
+ * gone comes back with the answer, to the message box. When its message has begun to run before the Stop arrived, the
+ * engine stopped nothing, and the turn that `now` names for that command is stopped instead. Rejects with a sentence for
+ * the owner when the Stop was refused or lost.
  *
  * An engine from before 1.25 refuses a Stop that says what it is for, and stops whatever runs for one that doesn't. That
  * one is sent only if `now`, what a Stop pressed at that moment would be for, is still the same: after a wait offline
@@ -42,13 +63,16 @@ export async function sendStop(
   target: StopTarget,
   now: () => StopTarget | undefined = () => undefined,
 ): Promise<void> {
-  const ask = () => request('turn.interrupt', target);
+  const { command: _ours, ...asked } = target;
+  const ask = () => request('turn.interrupt', asked);
   const asOlderEngineReads = async (e: unknown) => {
     if ((e as { code?: unknown } | null)?.code !== 'invalid') throw e;
     if (sameTarget(target, now())) return request('turn.interrupt', { sessionId: target.sessionId });
   };
   try {
     const reply = await (typeof target.turnId === 'string' ? untilAnswered(ask) : ask()).catch(asOlderEngineReads);
+    const current = reply?.interrupted === false ? now() : undefined;
+    if (hasBegun(target, current)) return await sendStop(request, current);
     takeBack(target.sessionId, reply);
   } catch (e) {
     if (!connectionDropped(e)) throw e;

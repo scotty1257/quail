@@ -436,10 +436,14 @@ message sent after it waits; behind a turn it is in the queue under its line, an
 fails, the reply is `invalid` with why, and what waits behind it runs.
 
 A page that was loaded again since it sent such a command never gets that reply. So when the client that sent it has
-gone, the reply to the `turn.interrupt` that stops it carries it in `unsent`: its line as `text`, its `images` and the
-`message` that says why. The client puts it in its message box. Only the first of several stops gets it. When such a
-command fails, a `notice` in the conversation names it and says why. A client whose connection only dropped can hold the
-line already, so it leaves out one it sent itself and had no answer to.
+gone, the reply to the `turn.interrupt` that stops it carries it in `unsent`: its line as `text`, its `images`, the
+`message` that says why, and in `asked` the id its client gave that request. The client puts it in its message box. Only
+the first of several stops gets it. When such a command fails, a `notice` in the conversation names it and says why. A
+client whose connection only dropped learns from `request.outcome` what became of a request it made, so it leaves out one
+that `asked` names as its own.
+
+A stop for a command (`turnId: null`) can arrive when the command's message has just begun to run. It then stops nothing
+and answers `interrupted: false`. A client that sees by then that the turn running began as that command stops that turn.
 
 While a command that holds the conversation writes its message, the `status.changed` with `busy: true` names it in
 `command`: its line, as it was typed. A client shows that line as the newest message until `turn.started` brings the

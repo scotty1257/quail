@@ -106,6 +106,8 @@ export interface ConversationState {
   draft?: Draft;
   /** The id of the turn that runs now, for a Stop to name (stop.ts); undefined when none does, or only a command. */
   running?: string;
+  /** The id of the `preparing` that the running turn began as, if it did: a Stop pressed for that is for this turn. */
+  prepared?: string;
   /** The engine generation that numbers the turns, from the last open or attach reply. */
   generation?: string;
   /** How the last turn ended, from its turn.ended; cleared when the next turn starts. */
@@ -249,6 +251,12 @@ function preparingAfter(s: ConversationState, f: EventFrame): Block | undefined 
   return { id, kind: 'user', turnId: id, text: c.command, ...(f.at === undefined ? {} : { at: f.at }) };
 }
 
+/** Which command the running turn began as, after a frame. */
+function preparedAfter(s: ConversationState, f: EventFrame): string | undefined {
+  if (f.controller?.kind === 'turn.started') return s.preparing?.id;
+  return f.controller?.kind === 'turn.ended' ? undefined : s.prepared;
+}
+
 /** Everything a frame changes but the phase. */
 function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
@@ -263,6 +271,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     draft: draftAfter(s, f),
     running: runningAfter(s, f),
     preparing: preparingAfter(s, f),
+    prepared: preparedAfter(s, f),
     lastSeq: f.seq,
   };
   if (f.event?.type === 'tool_end') {
