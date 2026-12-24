@@ -541,6 +541,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Reloading or reconnecting no longer notifies you of replies you already had, and a long reply notifies you also when you opened or reloaded the page while it was running.
 - A second Ctrl-C while the app or `quail web` is still saving also ends the MCP servers and commands quail started. An MCP server that ignores being stopped no longer outlives quail.
 - Saving a document in the Quail app keeps a link whose file was deleted, gives each name of a hard-linked file its own window, and leaves the line endings of lines you didn't touch alone. A document deleted while it was open comes back with its line endings, byte-order mark, permissions and Finder tags. If a file's access list forbids replacing it, quail says so.
+- A question from a command, such as `/delete` or `/rewind`, can be answered on the page with the arrow keys and Enter, and Shift+Tab no longer turns Auto on while it is open. Pressing or holding Enter to answer no longer sends the message you were writing.
+- On the page and in the app, the approval card for a tool with no preview shows every argument it would send, short ones first, says if a long one is cut or there is more to scroll to, and names the subagent that asks. Text inside one argument can no longer look like another.
+- A key held down, or pressed twice, no longer answers more than you saw: not the next approval, not the command you chose to edit first, and not the message in the box. In the Quail app the menu's Allow Once follows the same rule.
+- A screen reader says when quail finishes, needs your approval (for what and why), stops with an error, or goes offline, and no longer says "Quail finished" for a stopped turn. Rows that look alike have different button names.
 
 ## [0.4.0] - 2026-12-11
 
