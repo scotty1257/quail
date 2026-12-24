@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto';
  *
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
  * clearing each other's counts forever. So each exact call also has a per-turn total, which starts again only when the
- * call says something it has not said this turn (fewer failing tests after an edit), and, for calls that re-read what
- * changes (a screen look after each click), when something changed.
+ * call says something it has not said this turn after a change that is new too (fewer failing tests after an edit),
+ * and, for calls that re-read what changes (a screen look after each click), when something changed.
  *
  * A model can also loop without repeating a call exactly: on 2026-12-19 glm-flash ran `npm test | grep -A<n>` 201
  * times, changing n each time and getting the same output back. So each tool also keeps a streak of runs in a row
@@ -20,6 +20,12 @@ export class RepeatedCalls {
   private totals = new Map<string, number>();
   /** Per exact call: a hash of each output it gave this turn, without its timings. */
   private heard = new Map<string, Set<string>>();
+  /** The exact calls that changed something this turn. One that comes round again adds nothing here. */
+  private changers = new Set<string>();
+  /** Per exact call: how many `changers` there were when it last ran. */
+  private changersSeen = new Map<string, number>();
+  /** Per exact call: how many of its runs this turn moved what its tool shows (ToolResult.moved). */
+  private moves = new Map<string, number>();
   /** Calls recorded with `rereads`, whose totals a change resets. */
   private rereaders = new Set<string>();
 
@@ -31,6 +37,9 @@ export class RepeatedCalls {
 
   /** Runs of one exact call that say nothing new before it's stopped, however much changed in between. */
   static readonly PER_TURN = 6;
+
+  /** Runs of one exact call that each moved what its tool shows before one more is stopped: a zoom that never ends. */
+  static readonly MAX_MOVES = 10;
 
   /** Runs of one tool in a row with the same output, whatever their arguments, before the next one is stopped. */
   static readonly SAME_OUTPUT = 3;
@@ -76,6 +85,7 @@ export class RepeatedCalls {
     return (
       (this.idle.get(k) ?? 0) >= RepeatedCalls.MAX_IDLE ||
       (this.runs.get(k) ?? 0) >= 2 ||
+      (this.moves.get(k) ?? 0) >= RepeatedCalls.MAX_MOVES ||
       (this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN
     );
   }
@@ -104,6 +114,7 @@ export class RepeatedCalls {
     const n = progressed ? 1 : (this.runs.get(k) ?? 0) + 1;
     changed ||= progressed;
     if (changed) {
+      this.changers.add(k);
       this.runs.clear();
       for (const r of this.rereaders) this.totals.delete(r);
     }
@@ -113,29 +124,39 @@ export class RepeatedCalls {
   }
 
   /**
-   * A call that `ran` just recorded changed what its own tool reads (ToolDef.changes): the tool's other calls start
-   * counting again, as they all do after a change to the project. Its own repeats keep counting, and so do other
-   * tools' calls: a 3D part opened in between doesn't make `npm test` new. With `moved` (ToolResult.moved) the call
-   * went a step further than its last run, so this one is its first. The per-turn total still stops two such calls
-   * that undo each other: they say again what they said before.
+   * A call that `ran` just recorded changed what its own tool reads (ToolDef.changes): the tool's calls that read it
+   * start counting again, as they all do after a change to the project. The other calls that change it keep counting
+   * (adding milk doesn't make adding bread a second time new), and so do other tools' calls: a 3D part opened in
+   * between doesn't make `npm test` new. With `moved` (ToolResult.moved) the call went a step further than its last
+   * run, so this one is its first, up to MAX_MOVES of them. The per-turn total still stops two such calls that undo
+   * each other: they say again what they said before.
    */
   changedOwn(name: string, args: unknown, moved = false) {
-    const own = (k: string) => k.startsWith(`${name}:`);
-    for (const k of this.runs.keys()) if (own(k) && k !== key(name, args)) this.runs.delete(k);
-    if (moved) this.runs.set(key(name, args), 1);
-    for (const k of this.rereaders) if (own(k)) this.totals.delete(k);
+    for (const k of this.rereaders) {
+      if (!k.startsWith(`${name}:`)) continue;
+      this.runs.delete(k);
+      this.totals.delete(k);
+    }
+    if (!moved) return;
+    const k = key(name, args);
+    this.runs.set(k, 1);
+    this.moves.set(k, (this.moves.get(k) ?? 0) + 1);
   }
 
   /**
    * What a call that `ran` just recorded returned. An output it has not given before this turn starts its per-turn
    * total again: the seventh run of the tests after a seventh edit is work, not a loop, while the failures change
-   * (#347). One it gave earlier does not, so two edits that undo each other are still stopped.
+   * (#347). One it gave earlier does not, so two edits that undo each other are still stopped. Nor does one that
+   * follows no new change: a process number or a temp path differs in every run and says nothing. A change is new when
+   * no call like it has been made this turn, or when this call `moved` something itself.
    */
-  said(name: string, args: unknown, output: string) {
+  said(name: string, args: unknown, output: string, moved = false) {
     const k = key(name, args);
+    const changed = moved || this.changers.size > (this.changersSeen.get(k) ?? 0);
+    this.changersSeen.set(k, this.changers.size);
     const hash = createHash('sha256').update(withoutTimings(output)).digest('base64');
     const heard = this.heard.get(k) ?? new Set();
-    if (!heard.has(hash)) this.totals.set(k, 1);
+    if (changed && !heard.has(hash)) this.totals.set(k, 1);
     this.heard.set(k, heard.add(hash));
   }
 

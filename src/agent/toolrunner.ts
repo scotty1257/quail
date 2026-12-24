@@ -203,7 +203,9 @@ export class ToolRunner {
       state.refused.add({
         tool: admitted.name,
         told: refusal.history,
-        why: refusal.refused === 'invalid_args' ? `${why}: ${firstIssue(refusal.history)}` : why,
+        ...(refusal.refused === 'invalid_args'
+          ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(call.function.arguments) }
+          : { why }),
       });
       if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
       else state.stepFailed = true;
@@ -336,7 +338,7 @@ export class ToolRunner {
         traits.runsCommand ? result.output : undefined,
       );
       if (!result.isError && tool.changes?.(args)) state.repeats.changedOwn(name, admitted.args, result.moved);
-      state.repeats.said(name, admitted.args, result.output);
+      state.repeats.said(name, admitted.args, result.output, result.moved);
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {
@@ -571,7 +573,8 @@ export class ToolRunner {
     if ('error' in read) {
       // Counted as the bad arguments it is (see admitCall): the schema can't say "two to six after cleaning".
       yield answer.refuse(read.error, 'bad arguments', read.error, 'invalid_args');
-      state.refused.add({ tool: answer.name, told: read.error, why: `bad arguments: ${firstIssue(read.error)}` });
+      const why = `bad arguments: ${firstIssue(read.error)}`;
+      state.refused.add({ tool: answer.name, told: read.error, why, sent: JSON.stringify(args) });
       this.host.strike(state, 'sent invalid tool arguments');
       return;
     }

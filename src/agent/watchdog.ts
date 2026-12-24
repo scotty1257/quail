@@ -73,16 +73,28 @@ export class Watchdog {
  * stretch with hardly any words in it has to pass repeatsExactly, as a file does.
  */
 function saysItAgain(text: string): boolean {
-  return isWordy(text.slice(-200)) ? isLooping(text) : repeatsExactly(text);
+  return isWordy(text.slice(-200)) ? isLooping(text) : repeatsExactly(text) || comesBackThroughout(text);
+}
+
+/**
+ * Whether the last 200 characters came back all through the last `run`, in each quarter of it: numbered blank rows
+ * (`| 17 |   |   |`) never repeat exactly, but so long a stretch of them is a runaway too.
+ */
+function comesBackThroughout(text: string, run = 8000): boolean {
+  if (text.length < run) return false;
+  const tail = text.slice(-200);
+  const quarter = run / 4;
+  // The last quarter holds the tail itself.
+  return [4, 3, 2].every((q) => text.slice(-q * quarter, -(q - 1) * quarter).includes(tail));
 }
 
 /**
  * Whether a stretch of text says something: at least two different words, and letters for 40% of it or more, not
- * counting markup tags. Repeated sentences, lists and lines of code measured 56% to 91%; blank tables, records and
- * forms 0% to 33%. A grid of `None` is all letters, but only one word.
+ * counting markup tags and literal values. Repeated sentences, lists and lines of code measured 56% to 91%; blank
+ * tables, records and forms 0% to 33%. A grid of `TBD` is all letters, but only one word.
  */
 function isWordy(text: string): boolean {
-  const said = text.replace(CUT_TAG, '').replace(TAGS, '');
+  const said = text.replace(CUT_TAG, '').replace(TAGS, '').replace(LITERALS, '');
   const words = said.match(/\p{L}+/gu) ?? [];
   const letters = words.reduce((n, w) => n + w.length, 0);
   // The first and the last word may be halves of one.
@@ -91,6 +103,9 @@ function isWordy(text: string): boolean {
 
 /** Markup tags, and one whose end hasn't arrived. `x < 3` is not one. */
 const TAGS = /<\/?\p{L}[^<>]*(?:>|$)/gu;
+
+/** What a grid or a record holds where nothing is filled in yet: a board of True and False says no more than one of 0. */
+const LITERALS = /\b(?:true|false|null|none|nil|undefined|nan)\b/gi;
 
 /** What is left of a tag at the start of a stretch cut out of the text. An arrow (`=>`, `->`) doesn't end one. */
 const CUT_TAG = /^[^<>]*(?<![=-])>/;

@@ -137,8 +137,8 @@ describe('view3d', () => {
     it('stops it opening the same part over and over, or two parts in turn', async () => {
       const again = await turn(await session(), ...Array.from({ length: 3 }, () => [open('cube.stl'), info]).flat());
       expect(refused(again)).toEqual([4]);
-      const rounds = Array.from({ length: 7 }, () => [open('cube.stl'), open('wedge.stl')]).flat();
-      expect(refused(await turn(await session(), ...rounds))).toEqual([12, 13]);
+      const rounds = Array.from({ length: 3 }, () => [open('cube.stl'), open('wedge.stl')]).flat();
+      expect(refused(await turn(await session(), ...rounds))).toEqual([4, 5]);
     });
 
     const zoom = (factor: number) => ({ action: 'zoom', factor });

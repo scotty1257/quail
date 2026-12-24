@@ -126,6 +126,8 @@ describe('the loop detector', () => {
     ['a Markdown table', '|   |   |   |   |   |\n'.repeat(60)],
     ['a grid of zeros', `grid = [\n${row('0', 20).repeat(20)}]`],
     ['a grid of None', `board = [\n${row('None', 20).repeat(20)}]`],
+    ['a grid of True and False', `board = [\n${row('True, False', 10).repeat(20)}]`],
+    ['records full of null', '{"first": null, "last": null, "email": null},\n'.repeat(40)],
     ['blank records', '{ "name": "", "email": "", "phone": "" },\n'.repeat(40)],
     ['a form to print', 'Name: ____________________\n'.repeat(60)],
   ];
@@ -159,8 +161,22 @@ describe('the loop detector', () => {
     ['zeros', '0, '],
     ['one mark', '!'],
     ['one word', 'None, '],
+    ['records full of null', '{"first": null, "last": null, "email": null},\n'],
   ])('cuts a runaway of %s within 8,500 characters', (_what, text) => {
     expect(streamText(text.repeat(9000))).toBeLessThan(8500);
+  });
+
+  it.each([
+    ['blank rows', (i: number) => `| ${i} |${'   |'.repeat(60)}\n`],
+    ['rows of zeros', (i: number) => `[${i}, ${row('0', 100).slice(1)}`],
+    ['lines of dashes', (i: number) => `${'-'.repeat(300)}\n${i}\n`],
+  ])('cuts a runaway of numbered %s, which never repeats exactly, within 10,500 characters', (_what, line) => {
+    expect(streamText(Array.from({ length: 300 }, (_, i) => line(i)).join(''))).toBeLessThan(10_500);
+  });
+
+  it('lets a long answer that ends with a wide, numbered, blank table through', () => {
+    const table = Array.from({ length: 12 }, (_, i) => `| ${i} |${'   |'.repeat(100)}\n`).join('');
+    expect(streamText(`${variedCode(5000)}\n\n${table}\nFill it in as you go.`)).toBeUndefined();
   });
 
   it('counts exact repetition, not similarity', () => {

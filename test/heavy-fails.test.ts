@@ -101,6 +101,17 @@ describe('a handover to a heavy model that fails', { timeout: 20_000 }, () => {
     expect(t.model).toBe('fake/small');
   });
 
+  it('gives the small model its own tries: what the heavy one was refused, or repeated, is not counted', async () => {
+    const bad = { tool_calls: [{ function: { name: 'read_file', arguments: {} } }] };
+    const credit = error(402, 'insufficient credits');
+    const refused = await turn([...failures(1), bad, bad, credit, bad, { content: 'found it' }]);
+    expect(refused.asked).toEqual([...small(3), ...heavy(3), ...small(2)]);
+    expect(refused.last).toBe('found it');
+    const looped = await turn([...failures(1), LOOP, LOOP, LOOP, DONE]);
+    expect(looped.last).toBe('done');
+    expect(looped.notices.at(-1)).toBe('The model started repeating itself — retrying without thinking');
+  });
+
   it('goes back once the provider has stayed busy through every retry', async () => {
     const busy = Array.from({ length: 5 }, () => error(429, 'rate limit reached'));
     const t = await turn([...failures(1), ...busy, DONE]);

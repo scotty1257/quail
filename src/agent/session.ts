@@ -1202,6 +1202,7 @@ export class Session {
               yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
             return;
           }
+          state.refused.reset(); // the model has been told something new: what the owner or a check said
           continue;
         }
 
@@ -1888,7 +1889,9 @@ export class Session {
     state.partial = '';
     state.cutOffRetried = false; // the other model gets its own tries at this step
     state.badToolCallRetried = false;
+    state.watchdogRetried = false;
     state.hostedRetries = 0;
+    state.refused.reset();
     if (!remoteModel(heavy)) await makeRoomFor(this.config.host, from); // the GPU is the small model's again
     this.model = from;
     this.nextStep = 'retry';

@@ -5,6 +5,8 @@ export interface RefusedCall {
   told: string;
   /** Why, in a few words, for the person reading the notice. */
   why: string;
+  /** For bad arguments: what was sent, as JSON. A model that sends something else is still looking for what fits. */
+  sent?: string;
 }
 
 /** A turn that gets nowhere: how many of its last steps ran nothing, and what kept failing in them. */
@@ -80,6 +82,6 @@ export function firstIssue(told: string): string {
   return line.trim().replace(/\.$/, '').slice(0, 120);
 }
 
-const words = (step: RefusedCall[]) => JSON.stringify(step.map((c) => [c.tool, c.told]));
+const words = (step: RefusedCall[]) => JSON.stringify(step.map((c) => [c.tool, c.told, c.sent]));
 
 const named = (calls: RefusedCall[]) => [...new Set(calls.map((c) => `${c.tool} (${c.why})`))].slice(-NAMED);

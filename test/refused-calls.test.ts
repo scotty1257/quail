@@ -157,6 +157,29 @@ describe('a refused call that is not the end of the turn', { timeout: 20_000 }, 
     expect(ended).toEqual([]);
   });
 
+  it('gives wrong names for an argument six steps, not three, though each is refused in the same words', async () => {
+    const guess = (name: string) => call('grep', { [name]: 'one' });
+    const guesses = ['foo', 'needle', 'what', 'find'].map(guess);
+    const found = await turn([...guesses, guess('pattern'), { content: 'found it' }]);
+    expect(found.ended).toEqual([]);
+    expect(found.s.conversation.view.messages.at(-1)).toMatchObject({ content: 'found it' });
+    const names = Array.from({ length: 40 }, (_, i) => guess(`name${i}`));
+    expect((await turn(names)).steps).toBe(6);
+    // One option, whatever the question: ask_user reads its own arguments.
+    const questions = names.map((_, i) => call('ask_user', { question: `Which ${i}?`, options: ['Yes'] }));
+    expect((await turn(questions, { interactive: true })).steps).toBe(6);
+  });
+
+  it('starts again after a step that made no call: a plan as text, and what the owner said to it', async () => {
+    const early = call('write_file', { path: 'b.txt', content: 'b' });
+    const { ended, s } = await turn(
+      [early, early, { content: 'Plan:\n1. Write b.txt\n2. Test it' }, early, { content: 'I will wait.' }],
+      { plan: true, answer: () => ({ feedback: 'Use c.txt.' }) },
+    );
+    expect(ended).toEqual([]);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ content: 'I will wait.' });
+  });
+
   it('does not count what the owner answered: plan feedback, given as often as they like', async () => {
     const plan = (n: number) => call('exit_plan', { plan: `1. Try ${n}\n2. Test it` });
     const { ended, s } = await turn([plan(1), plan(2), plan(3), plan(4), { content: 'I will wait.' }], {
