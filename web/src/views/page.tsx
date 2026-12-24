@@ -379,6 +379,31 @@ export async function saveAndClose(run: RunPending, save: () => Promise<unknown>
   if (saved) close();
 }
 
+/** What a form says when it stayed open because more was typed while its save was out (useTypedSince). */
+export const TYPED_SINCE_TEXT = 'Saved, but not what you typed since. Press Save again to save that too.';
+
+/**
+ * Keeps what is typed in a form while its save is out, which closing the form on the answer would throw away. `held`
+ * is what the form holds. `sent` is called as a save starts; what it returns is called once that save worked, and
+ * closes the form only if it still holds what was sent. If not, `typedSince` is true until the next save or `reset`,
+ * which a form that opens again calls.
+ */
+export function useTypedSince(held: string): {
+  typedSince: boolean;
+  sent: () => (close: () => void) => void;
+  reset: () => void;
+} {
+  const [typedSince, setTypedSince] = useState(false);
+  const latest = useRef(held);
+  latest.current = held;
+  const reset = () => setTypedSince(false);
+  const sent = () => {
+    reset();
+    return (close: () => void) => (latest.current === held ? close() : setTypedSince(true));
+  };
+  return { typedSince, sent, reset };
+}
+
 /**
  * For a button whose second press does more than its first: the rest of a double click, or of a key held down, is no
  * press of its own, and so can't confirm what the owner has not read yet.

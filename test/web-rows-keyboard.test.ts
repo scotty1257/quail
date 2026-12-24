@@ -262,7 +262,7 @@ describe('an editor on the Extensions page', () => {
   it.each([
     ['Add a skill', 'Instructions', { Name: 'tidy', Description: 'Tidies up', Instructions: 'Tidy.' }],
     ['Edit the two server', 'Command', {}],
-  ])('takes no words that would be lost while it saves: %s', async (open, field, filled) => {
+  ])('keeps the words typed while it saves: %s', async (open, field, filled) => {
     const { act } = await import('react');
     const { FakeEvent } = await import('./fake-dom');
     const type = async (name: string, text: string) => {
@@ -281,7 +281,9 @@ describe('an editor on the Extensions page', () => {
     const box = page.controls(field)[0] as unknown as { value: string };
     const before = field === 'Command' ? 'npx' : 'Tidy.';
     await type(field, `${before} And more.`);
-    expect(box.value).toBe(before);
-    answer();
+    expect(box.value).toBe(`${before} And more.`);
+    await act(async () => answer());
+    expect(page.controls('Save')).toHaveLength(1);
+    expect((page.controls(field)[0] as unknown as { value: string }).value).toBe(`${before} And more.`);
   });
 });

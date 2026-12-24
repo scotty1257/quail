@@ -23,7 +23,17 @@ import {
 } from '../extensionspage';
 import { firstField } from '../focus';
 import { Confirm, useConfirmedDelete } from './Confirm';
-import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from './page';
+import {
+  ErrorLine,
+  LoadError,
+  Loading,
+  ResultLine,
+  saveAndClose,
+  TYPED_SINCE_TEXT,
+  useLoad,
+  usePending,
+  useTypedSince,
+} from './page';
 
 /*
  * The Extensions page's editors: a skill's form, a read-only view of a skill quail can't change, and an MCP server's
@@ -35,8 +45,8 @@ import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from
 interface LostSave<Draft, Item> {
   /** The item the engine holds under that name; rejects when there is none. */
   find: (name: string) => Promise<Item>;
-  /** Whether that item holds what the form does. */
-  holds: (found: Item, draft: Draft) => boolean;
+  /** Whether that item holds what the save sent. */
+  holds: (found: Item, sent: Draft) => boolean;
   /** What the form says when it holds something else. */
   takenText: (name: string) => string;
   /** The item was made: the page is told what it hears after any other save. */
@@ -45,10 +55,13 @@ interface LostSave<Draft, Item> {
 
 /**
  * A form's Save: whether it runs, the sentence it failed with, and `save`, which closes the form once the request
- * worked. When the answer to a new item's save is lost with the connection, the engine may have made the item, and
- * another Save would be refused because the name is taken. So the engine, once it is back, is asked for the item, and
- * the form closes when that holds what the form does by then, as typing goes on meanwhile. Save can be pressed again
- * while it is away: either save may then close the form, and only the last one says why it stays open.
+ * worked, unless more was typed meanwhile: the form then stays with it, and `unsaved` says so. A new item is there by
+ * then, so the next Save changes it (`creating` is false) as long as its name is the same.
+ *
+ * When the answer to a new item's save is lost with the connection, the engine may have made the item, and another
+ * Save would be refused because the name is taken. So the engine, once it is back, is asked for the item, and one
+ * that holds what was sent is as good as an answer. Save can be pressed again while it is away: either save may then
+ * close the form, and only the last one says why it stays open.
  */
 function useSave<Draft extends { name: string }, Item>(
   draft: Draft,
@@ -58,11 +71,15 @@ function useSave<Draft extends { name: string }, Item>(
 ) {
   const [error, setError] = useState<string>();
   const [saving, run] = usePending();
+  const { typedSince, sent } = useTypedSince(JSON.stringify(draft));
   const saves = useRef(0);
-  const latest = useRef(draft);
-  useEffect(() => {
-    latest.current = draft;
-  }, [draft]);
+  const name = draft.name.trim();
+  const latestName = useRef(name);
+  latestName.current = name;
+  /** The name the new item was saved under, once it was: the ref for the answers still to come. */
+  const [savedAs, setSavedAs] = useState<string>();
+  const made = useRef<string>(undefined);
+  const creating = create && savedAs !== name;
   // Cancelled while it waits, the form must not close the one opened after it.
   const isOpen = useRef(false);
   useEffect(() => {
@@ -74,28 +91,37 @@ function useSave<Draft extends { name: string }, Item>(
 
   /** Resolves when the new item was made after all; rejects with what the form is to say when it wasn't. */
   const findLost = async (dropped: Error) => {
-    const name = draft.name.trim();
     const found = await untilAnswered(() => lost.find(name)).catch(() => undefined);
-    const typed = latest.current;
-    if (found === undefined || typed.name.trim() !== name) throw dropped;
-    if (!lost.holds(found, typed)) throw new Error(lost.takenText(name));
+    if (found === undefined) throw dropped;
+    if (!lost.holds(found, draft)) throw latestName.current === name ? new Error(lost.takenText(name)) : dropped;
     lost.onFound(name);
   };
   const save = (request: () => Promise<void>) => {
+    const closeUnlessTyped = sent();
     let nth = 0;
     const start = () => {
       saves.current += 1;
       nth = saves.current;
       return request();
     };
-    const close = () => isOpen.current && onClose();
+    const saved = () => {
+      if (!isOpen.current) return;
+      setError(undefined);
+      if (create) {
+        made.current = name;
+        setSavedAs(name);
+      }
+      closeUnlessTyped(onClose);
+    };
     const stayOpen = (e: Error) => {
-      if (nth === saves.current) setError(e.message);
+      // Refused because an earlier save made the item after all, which the form has said.
+      const isMade = creating && made.current === name;
+      if (nth === saves.current && !isMade) setError(e.message);
     };
     setError(undefined);
-    saveAndClose(run, start, close).catch((e: Error) => {
+    saveAndClose(run, start, saved).catch((e: Error) => {
       stayOpen(e);
-      if (create && connectionDropped(e)) findLost(e).then(close, stayOpen);
+      if (creating && connectionDropped(e)) findLost(e).then(saved, stayOpen);
     });
   };
   /** The form itself says what is wrong: a newer reason than an older save's. */
@@ -103,7 +129,9 @@ function useSave<Draft extends { name: string }, Item>(
     saves.current += 1;
     setError(problem);
   };
-  return { error, setError, saving, save, refuse };
+  const renamed = creating && savedAs !== undefined;
+  const again = renamed ? `Saved as ${savedAs}. Press Save again to add it under the new name too.` : TYPED_SINCE_TEXT;
+  return { error, setError, saving, creating, unsaved: typedSince ? again : undefined, save, refuse };
 }
 
 /**
@@ -126,7 +154,7 @@ export function SkillForm({
   onFound?: (name: string) => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const { error, setError, saving, save, refuse } = useSave(draft, create, onClose, {
+  const { error, setError, saving, creating, unsaved, save, refuse } = useSave(draft, create, onClose, {
     find: (name) => actions.getSkill({ origin: 'user', name }),
     holds: holdsSkill,
     takenText: skillTakenText,
@@ -137,12 +165,11 @@ export function SkillForm({
   });
   const form = useRef<HTMLFormElement>(null);
   const trash = useConfirmedDelete(() => actions.deleteSkill(draft.name), onClose, setError);
-  // The form closes once it is saved, and what was typed meanwhile would go with it.
-  const set = (part: Partial<SkillDraft>) => !saving && setDraft((d) => ({ ...d, ...part }));
+  const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
     const problem = skillDraftProblem(draft);
     if (problem) return refuse(problem);
-    save(() => actions.saveSkill(skillSaveParams(draft, create)));
+    save(() => actions.saveSkill(skillSaveParams(draft, creating)));
   };
   return (
     <form
@@ -170,6 +197,7 @@ export function SkillForm({
         onChange={(description) => set({ description })}
       />
       <TextArea label="Instructions" rows={12} value={draft.body} onChange={(body) => set({ body })} />
+      <ResultLine text={unsaved} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={firstField(form)} />
       {trash.confirming ? (
         <Confirm question="Move this skill to the trash?" action="Move to trash" doing="Moving…" confirm={trash} />
@@ -338,7 +366,7 @@ export function ServerForm({
   onClose: () => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const { error, setError, saving, save, refuse } = useSave(draft, create, onClose, {
+  const { error, setError, saving, creating, unsaved, save, refuse } = useSave(draft, create, onClose, {
     find: actions.getServer,
     holds: holdsServer,
     takenText: serverTakenText,
@@ -356,10 +384,9 @@ export function ServerForm({
     },
     setError,
   );
-  // As in the skill form: what is typed while it saves would be lost.
-  const set = (part: Partial<ServerDraft>) => !saving && setDraft((d) => ({ ...d, ...part }));
+  const set = (part: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
-    const params = serverSaveParams(draft, create);
+    const params = serverSaveParams(draft, creating);
     if ('problem' in params) return refuse(params.problem);
     save(() => actions.saveServer(params).then(() => onChanged('saved')));
   };
@@ -409,6 +436,7 @@ export function ServerForm({
         onChange={(startupTimeout) => set({ startupTimeout })}
         placeholder="30"
       />
+      <ResultLine text={unsaved} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={firstField(form)} />
       {removal.confirming ? (
         <Confirm question="Remove this server from config.toml?" action="Remove" doing="Removing…" confirm={removal} />

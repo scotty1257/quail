@@ -59,9 +59,11 @@ import {
   ResultLine,
   RowForm,
   shortDate,
+  TYPED_SINCE_TEXT,
   useBackOnline,
   useLoad,
   usePending,
+  useTypedSince,
 } from './page';
 
 export type { FieldWithValue };
@@ -1230,23 +1232,29 @@ export function KeyRow({
   const [saving, runSave] = usePending();
   const [removing, runRemove] = usePending();
   const setButton = useRef<HTMLButtonElement>(null);
-  const finish = (r: KeyResult | undefined) => {
+  const { typedSince, sent, reset } = useTypedSince(value);
+  /** Says how a change went, then `done` when it worked. A second press, which did nothing, has no result. */
+  const finish = (r: KeyResult | undefined, done?: () => void) => {
     if (!r) return;
     setAnswers((n) => n + 1);
     setResult(r);
     if (r.failed) return;
-    setValue('');
-    setEditing(false);
+    done?.();
     onChanged();
   };
-  const cancel = () => {
+  const close = () => {
     setValue('');
     setEditing(false);
   };
-  const save = () =>
-    void runSave(() => keyResult('set', status.name, () => bridge.setKey(status.name, value))).then(finish);
+  const save = () => {
+    const closeUnlessTyped = sent();
+    void runSave(() => keyResult('set', status.name, () => bridge.setKey(status.name, value))).then((r) =>
+      finish(r, () => closeUnlessTyped(close)),
+    );
+  };
+  // The field may have been opened since the press, so what is in it stays.
   const remove = () =>
-    void runRemove(() => keyResult('remove', status.name, () => bridge.removeKey(status.name))).then(finish);
+    void runRemove(() => keyResult('remove', status.name, () => bridge.removeKey(status.name))).then((r) => finish(r));
   return (
     <>
       <ListItem
@@ -1254,7 +1262,7 @@ export function KeyRow({
         description={
           <>
             <Text type="supporting">{KEY_SOURCE_TEXT[status.source]}</Text>
-            <ResultLine text={result?.text} nth={answers} />
+            <ResultLine text={typedSince && value ? TYPED_SINCE_TEXT : result?.text} nth={answers} />
           </>
         }
         endContent={
@@ -1267,6 +1275,7 @@ export function KeyRow({
                 aria-label={rowAction('Set', status.name)}
                 onClick={() => {
                   setResult(undefined);
+                  reset();
                   setEditing(true);
                 }}
               />
@@ -1279,7 +1288,7 @@ export function KeyRow({
       />
       {editing && (
         <li className="fact-more">
-          <RowForm opener={setButton} onSave={() => value.trim() && !saving && save()} onCancel={cancel}>
+          <RowForm opener={setButton} onSave={() => value.trim() && !saving && save()} onCancel={close}>
             <TextInput
               type="password"
               label={`New value for ${status.name}`}
@@ -1290,7 +1299,7 @@ export function KeyRow({
               hasAutoFocus
             />
             <div className="row-actions">
-              <Button variant="ghost" label="Cancel" onClick={cancel} />
+              <Button variant="ghost" label="Cancel" onClick={close} />
               <Button
                 type="submit"
                 variant="primary"

@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExtensionsList } from '../src/engine/protocol/results';
 import { type ConnectionState, RequestError } from '../web/src/connection';
-import type { Request } from '../web/src/views/page';
+import { type Request, TYPED_SINCE_TEXT } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
 
@@ -308,7 +308,8 @@ describe('a new item whose save lost its answer with the connection', () => {
         throw new RequestError('offline', DROPPED);
       }
       await takesSaves.opened;
-      if (held[kind]) throw new RequestError('invalid', `There is already one named ${sent.name}; pick another name.`);
+      if (held[kind] && sent.create)
+        throw new RequestError('invalid', `There is already one named ${sent.name}; pick another name.`);
       held[kind] = sent;
       return {};
     };
@@ -477,19 +478,50 @@ describe('a new item whose save lost its answer with the connection', () => {
     expect(server.node.textContent).toContain('There is already an MCP server named gh, with other settings.');
   });
 
-  it('keeps what was typed after the connection dropped', async () => {
+  it('keeps what was typed after the connection dropped, and saves it in the item that was made', async () => {
     const page = await losing((sent) => sent);
     await saveSkill(page.node);
     await type(page.node, 'Instructions', 'Use pdftotext, then check it.');
     await page.comeBack();
     expect(page.node.querySelector('form')).not.toBeNull();
-    expect(page.node.textContent).toContain('There is already a skill named pdf-tools');
+    expect(page.node.textContent).toContain('The pdf-tools skill was saved.');
+    expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
+    expect(page.node.textContent).not.toContain('There is already');
+    await pressSave(page.node);
+    expect(paramsOf(page.engine.calls, 'extensions.skill.save').at(-1)).toMatchObject({
+      name: 'pdf-tools',
+      body: 'Use pdftotext, then check it.',
+      create: false,
+    });
+    expect(page.node.querySelector('form')).toBeNull();
+  });
+
+  it('does not call the name taken when Save was pressed again with more typed, and the first save was made', async () => {
+    const page = await losing((sent) => sent);
+    await saveSkill(page.node);
+    await type(page.node, 'Instructions', 'Use pdftotext, then check it.');
+    await pressSave(page.node);
+    await page.comeBack();
+    expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
+    expect(page.node.textContent).not.toContain('There is already');
+    expect(fieldNamed(page.node, 'Instructions').value).toBe('Use pdftotext, then check it.');
+  });
+
+  it('keeps a new name typed after the connection dropped', async () => {
     const renamed = await losing((sent) => sent);
     await saveSkill(renamed.node);
     await type(renamed.node, 'Name', 'pdf-kit');
     await renamed.comeBack();
     expect(renamed.node.querySelector('form')).not.toBeNull();
     expect(renamed.node.textContent).not.toContain('There is already');
+    expect(renamed.node.textContent).toContain(
+      'Saved as pdf-tools. Press Save again to add it under the new name too.',
+    );
+    await pressSave(renamed.node);
+    expect(paramsOf(renamed.engine.calls, 'extensions.skill.save').at(-1)).toMatchObject({
+      name: 'pdf-kit',
+      create: true,
+    });
   });
 
   it('leaves alone a form opened after that one was cancelled', async () => {
@@ -499,6 +531,67 @@ describe('a new item whose save lost its answer with the connection', () => {
     await press(buttonNamed(page.node, 'Add a server'));
     await page.comeBack();
     expect(page.node.querySelector('form')?.getAttribute('aria-label')).toBe('New MCP server');
+  });
+});
+
+describe('words typed while a save is out', () => {
+  /** An engine that answers a save when the test lets it. */
+  async function slow(method: string, answers: Record<string, Answer> = {}) {
+    const answered = gate();
+    const engine = fakeEngine({ ...answers, [method]: () => answered.opened.then(() => ({})) });
+    const node = await mountPage(engine.request);
+    const answer = async () => {
+      answered.open();
+      await settle();
+    };
+    return { node, answer, saves: () => paramsOf(engine.calls, method) };
+  }
+
+  it('stay in the form of a new skill, which says so and saves them in that skill next', async () => {
+    const page = await slow('extensions.skill.save');
+    await press(buttonNamed(page.node, 'Add a skill'));
+    await type(page.node, 'Name', 'pdf-tools');
+    await type(page.node, 'Description', 'Read PDFs');
+    await pressSave(page.node);
+    await type(page.node, 'Instructions', 'Use pdftotext.');
+    await page.answer();
+    expect(fieldNamed(page.node, 'Instructions').value).toBe('Use pdftotext.');
+    expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
+    await pressSave(page.node);
+    expect(page.saves()).toEqual([
+      { name: 'pdf-tools', description: 'Read PDFs', body: '', create: true },
+      { name: 'pdf-tools', description: 'Read PDFs', body: 'Use pdftotext.', create: false },
+    ]);
+    expect(page.node.querySelector('form')).toBeNull();
+  });
+
+  it('stay in the form of a new server too', async () => {
+    const page = await slow('extensions.mcp.save');
+    await press(buttonNamed(page.node, 'Add a server'));
+    await type(page.node, 'Name', 'gh');
+    await type(page.node, 'Command', 'npx');
+    await pressSave(page.node);
+    await type(page.node, 'Arguments', '-y');
+    await page.answer();
+    expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
+    await pressSave(page.node);
+    expect(page.saves().map(({ args, create }) => ({ args, create }))).toEqual([
+      { args: undefined, create: true },
+      { args: ['-y'], create: false },
+    ]);
+    expect(page.node.querySelector('form')).toBeNull();
+  });
+
+  it('do not keep the form when they were taken back', async () => {
+    const page = await slow('extensions.skill.save');
+    await press(buttonNamed(page.node, 'Add a skill'));
+    await type(page.node, 'Name', 'pdf-tools');
+    await type(page.node, 'Description', 'Read PDFs');
+    await pressSave(page.node);
+    await type(page.node, 'Description', 'Read PDFs well');
+    await type(page.node, 'Description', 'Read PDFs');
+    await page.answer();
+    expect(page.node.querySelector('form')).toBeNull();
   });
 });
 
