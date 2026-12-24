@@ -34,8 +34,9 @@ const ICON: Record<ShareAction, AppIcon> = {
  *
  * The documents are made when the menu opens and kept until `version` changes, so a row acts inside the tap that
  * chose it (see PreparedShare). After a copy the button shows a tick and a live region says "Copied". Anything that
- * fails is reported through `onError` in the engine's own words, except the owner closing the share sheet. While
- * `busy` the button is disabled and says why: a conversation shared mid-turn would stop before its answer.
+ * fails is reported through `onError`, in the engine's own words or, when the browser refused, in quail's (copyText,
+ * shareFile), except the owner closing the share sheet. While `busy` the button is disabled and says why: a
+ * conversation shared mid-turn would stop before its answer.
  */
 export function ShareMenu({
   what,
@@ -113,6 +114,21 @@ function systemSharesFiles(): boolean {
   return sharesFiles;
 }
 
+/** What a refused copy says. */
+export const COPY_NOT_ALLOWED = 'This browser did not let the page copy. Use Download Markdown instead.';
+
+/** What Share… says when the browser would not open its share sheet, as when the tap was too long ago. */
+export const SHARE_NOT_OPENED = 'This browser did not open its share sheet. Try again, or use Download HTML instead.';
+
+/** Hands a document to the system's share sheet. The owner closing the sheet is passed on as it is (isShareCancel). */
+export async function shareFile(file: SharedFile): Promise<void> {
+  try {
+    await navigator.share({ files: [asFile(file)], title: file.name });
+  } catch (e) {
+    throw isShareCancel(e) ? e : new Error(SHARE_NOT_OPENED);
+  }
+}
+
 /** Saves a document as a download, under its own name and type. */
 export function downloadFile(file: SharedFile): void {
   const url = URL.createObjectURL(new Blob([file.text], { type: `${file.mime};charset=utf-8` }));
@@ -126,11 +142,20 @@ export function downloadFile(file: SharedFile): void {
 /**
  * Puts text on the clipboard. Text that is already here is written at once. Text still on its way from the engine
  * goes in as a promise where the browser takes one (ClipboardItem), so the write still starts inside the tap, which
- * Safari requires. A message's own Copy button uses it too.
+ * Safari requires. A message's own Copy button uses it too. A refusal is COPY_NOT_ALLOWED, not the browser's own words
+ * ("Failed to execute 'writeText' on 'Clipboard'"), unless the text itself never came: then it is the engine's reason.
  */
 export async function copyText(text: string | Promise<string>): Promise<void> {
-  const clipboard = navigator.clipboard;
-  if (!clipboard) throw new Error('This browser did not let the page copy. Use Download Markdown instead.');
+  try {
+    await writeClipboard(text);
+  } catch {
+    await text;
+    throw new Error(COPY_NOT_ALLOWED);
+  }
+}
+
+async function writeClipboard(text: string | Promise<string>): Promise<void> {
+  const { clipboard } = navigator;
   if (typeof text === 'string') return clipboard.writeText(text);
   if (typeof ClipboardItem === 'function' && typeof clipboard.write === 'function') {
     const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
@@ -142,5 +167,5 @@ export async function copyText(text: string | Promise<string>): Promise<void> {
 const BROWSER: ShareBrowser = {
   copy: copyText,
   download: downloadFile,
-  share: (file) => navigator.share({ files: [asFile(file)], title: file.name }),
+  share: shareFile,
 };

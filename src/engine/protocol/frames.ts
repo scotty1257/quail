@@ -267,12 +267,15 @@ function kindOf(json: unknown): string | undefined {
   return typeof kind === 'string' ? kind : undefined;
 }
 
-/** The path and the rule of the first issue, on one line: "params.cwd: must be an absolute path". */
+/**
+ * The path and the rule of the first issue, on one line: "params.cwd: must be an absolute path". A rule that is a
+ * whole sentence is written for the owner (`typed` in intents.ts), who knows no params: it comes alone.
+ */
 function describeFirstIssue(issues: readonly { path: readonly PropertyKey[]; message: string }[]): string {
   const issue = issues[0];
   if (issue === undefined) return 'The frame does not match the protocol.';
   const where = issue.path.map(String).join('.');
-  return where === '' ? issue.message : `${where}: ${issue.message}`;
+  return where === '' || issue.message.endsWith('.') ? issue.message : `${where}: ${issue.message}`;
 }
 
 /** The reason a hello can't be served, or undefined when it can. */

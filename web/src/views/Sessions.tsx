@@ -98,20 +98,21 @@ export interface SessionActions {
 
 /**
  * Rename and pin for the sessions page, through the saved-conversations store, which reads the list again once the
- * engine has the change. A failure shows the engine's sentence on the page and still rejects, so the row that asked
- * keeps its form open instead of losing what the owner typed. Deleting goes through the store's remove, one or many.
+ * engine has the change. A rename that fails rejects, for the row that asked to keep its form open and say why beside
+ * what the owner typed; a pin has no form, so its failure is on the page's error line. Deleting goes through the
+ * store's remove, one or many.
  */
 export function sessionActions(
   saved: Pick<SavedStore, 'rename' | 'pin'>,
   setError: (error: string | undefined) => void,
 ): SessionActions {
-  const report = (e: Error) => {
-    setError(e.message);
-    throw e;
-  };
   return {
-    rename: (sessionId, title) => saved.rename(sessionId, title).catch(report),
-    pin: (sessionId, pinned) => saved.pin(sessionId, pinned).catch(report),
+    rename: (sessionId, title) => saved.rename(sessionId, title),
+    pin: (sessionId, pinned) =>
+      saved.pin(sessionId, pinned).catch((e: Error) => {
+        setError(e.message);
+        throw e;
+      }),
   };
 }
 
@@ -429,6 +430,7 @@ export const SessionItem = memo(function SessionItem({
     wasRenaming.current = renaming;
   }, [renaming]);
   const [title, setTitle] = useState(session.title ?? '');
+  const [refused, setRefused] = useState<string>();
   const [saving, runSave] = usePending();
   // A checkbox's change event does not say whether Shift was held; the press before it does.
   const shift = useRef(false);
@@ -436,12 +438,12 @@ export const SessionItem = memo(function SessionItem({
   const keysId = useId();
   const save = () => {
     if (!title.trim() || saving) return;
-    // A failure is on the page's error line already; the field stays open with the title.
+    setRefused(undefined);
     saveAndClose(
       runSave,
       () => actions.rename(session.id, title.trim()),
       () => setRenaming(false),
-    ).catch(() => {});
+    ).catch((e: Error) => setRefused(e.message));
   };
   return (
     <li
@@ -494,6 +496,7 @@ export const SessionItem = memo(function SessionItem({
               onChange={setTitle}
               isReadOnly={saving}
               hasAutoFocus
+              status={refused ? { type: 'error', message: refused } : undefined}
               aria-describedby={keysId}
               onKeyDown={(e) => {
                 if (e.key !== 'Escape') return;

@@ -195,7 +195,7 @@ function recentMenuButton(id: string, rows: ParentNode): HTMLElement | undefined
  * does on the Conversations page. Closed with Enter or Esc, the focus goes back to the row's ⋯, looked for in the
  * list that held the field: the row is drawn again in the same place.
  */
-function RecentRename({
+export function RecentRename({
   item,
   rename,
   onClose,
@@ -205,6 +205,7 @@ function RecentRename({
   onClose: () => void;
 }): ReactNode {
   const [title, setTitle] = useState(item.title);
+  const [refused, setRefused] = useState<string>();
   const [saving, runSave] = usePending();
   const form = useRef<HTMLFormElement>(null);
   const close = (refocus: boolean) => {
@@ -215,12 +216,12 @@ function RecentRename({
   };
   const save = () => {
     if (!title.trim() || saving) return;
-    // A failure is on the page's error line already; the field stays open with the title.
+    setRefused(undefined);
     saveAndClose(
       runSave,
       () => rename(item.id, title.trim()),
       () => close(true),
-    ).catch(() => {});
+    ).catch((e: Error) => setRefused(e.message));
   };
   return (
     <form
@@ -248,6 +249,8 @@ function RecentRename({
         onChange={setTitle}
         isReadOnly={saving}
         hasAutoFocus
+        // Here, not on the page: on a phone the open drawer covers the page.
+        status={refused ? { type: 'error', message: refused } : undefined}
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return;
           // Esc is the field's own here: it closes neither the phone's drawer nor a dialog.

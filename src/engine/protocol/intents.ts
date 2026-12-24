@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLongTitle, LONG_TITLE, tooLong } from '../../interaction/text';
 import { MAX_STARTUP_TIMEOUT_S } from '../../mcp/transport';
 import {
   LETTERS,
@@ -39,6 +40,13 @@ export const modeSchema = z.enum(['code', 'work', 'chat', 'ask']);
 
 const sessionId = z.string().min(1);
 const decisionId = z.string().min(1);
+
+/**
+ * Text the owner types on a page. The page shows a refusal as it comes, so one for text over `max` characters is a
+ * whole sentence that says `what` was typed (describeFirstIssue adds nothing to it).
+ */
+const typed = (what: string, max: number) => z.string().max(max, tooLong(what, max));
+const fact = typed('A fact', 2000).min(1);
 
 /** An absolute path: the helper never resolves a relative one against its own working directory. */
 const absolutePath = z.string().refine((path) => path.startsWith('/'), 'must be an absolute path');
@@ -182,7 +190,13 @@ function dataMethodSchemas() {
     }),
     /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
     'sessions.inspect': z.strictObject({ sessionId }),
-    'sessions.rename': z.strictObject({ sessionId, title: z.string().min(1).max(200) }),
+    'sessions.rename': z.strictObject({
+      sessionId,
+      title: z
+        .string()
+        .min(1)
+        .refine((title) => !isLongTitle(title), LONG_TITLE),
+    }),
     /**
      * 1.5: pin a saved conversation to the top of the pages' lists, or unpin it. sessions.list then sends the pinned
      * ones first, each with `pinnedAt`. Its last-active time does not change.
@@ -196,8 +210,8 @@ function dataMethodSchemas() {
       entity: z.number().int().nonnegative().optional(),
       after: uid.optional(),
     }),
-    'memory.add': z.strictObject({ text: z.string().min(1).max(2000) }),
-    'memory.edit': z.strictObject({ uid, text: z.string().min(1).max(2000) }),
+    'memory.add': z.strictObject({ text: fact }),
+    'memory.edit': z.strictObject({ uid, text: fact }),
     'memory.forget': z.strictObject({ uid }),
     'memory.restore': z.strictObject({ uid }),
     'memory.undo': z.strictObject({}),
@@ -212,7 +226,10 @@ function dataMethodSchemas() {
     'models.list': z.strictObject({}),
     'files.complete': z.strictObject({ sessionId, prefix: z.string().max(500) }),
     'projects.list': z.strictObject({}),
-    'projects.clone': z.strictObject({ url: z.string().min(1).max(2000), name: z.string().min(1).max(64).optional() }),
+    'projects.clone': z.strictObject({
+      url: typed('A repository address', 2000).min(1),
+      name: typed('A folder name', 64).min(1).optional(),
+    }),
     'projects.remove': z.strictObject({ name: z.string().min(1).max(64) }),
     ...extensionMethodSchemas(),
   };
@@ -239,11 +256,11 @@ function extensionMethodSchemas() {
     )
     .pipe(
       z
-        .record(z.string().min(1).max(256), z.string().max(8192))
+        .record(z.string().min(1).max(256), typed('A value', 8192))
         .refine((t) => Object.keys(t).length <= 64, 'may hold at most 64 entries'),
     );
-  const skillName = z.string().min(1).max(64);
-  const serverName = z.string().min(1).max(64);
+  const skillName = typed("A skill's name", 64).min(1);
+  const serverName = typed("A server's name", 64).min(1);
   return {
     /** The page model; with a followed conversation's id, its project's skills too. */
     'extensions.list': z.strictObject({ sessionId: sessionId.optional() }),
@@ -259,21 +276,21 @@ function extensionMethodSchemas() {
     ]),
     'extensions.skill.save': z.strictObject({
       name: skillName,
-      description: z.string().max(1000),
-      body: z.string().max(262_144),
+      description: typed('A description', 1000),
+      body: typed("A skill's instructions", 262_144),
       create: z.boolean(),
     }),
     'extensions.skill.delete': z.strictObject({ name: skillName }),
     'extensions.mcp.save': z.strictObject({
       name: serverName,
       create: z.boolean(),
-      command: z.string().max(4096).optional(),
-      args: z.array(z.string().max(4096)).max(100).optional(),
+      command: typed('A command', 4096).optional(),
+      args: z.array(typed('An argument', 4096)).max(100).optional(),
       env: textTable.optional(),
       inheritEnv: z.boolean().optional(),
-      url: z.string().max(4096).optional(),
+      url: typed('A URL', 4096).optional(),
       headers: textTable.optional(),
-      cwd: z.string().max(4096).optional(),
+      cwd: typed('A working folder', 4096).optional(),
       enabled: z.boolean().optional(),
       trust: z.boolean().optional(),
       startup_timeout: z.number().max(MAX_STARTUP_TIMEOUT_S).optional(),

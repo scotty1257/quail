@@ -263,6 +263,63 @@ describe('request params are checked against their method', () => {
     ).toBe(false);
   });
 
+  it.each([
+    ['sessions.rename', { sessionId: 's1' }, 'title', "A conversation's name can be at most 120 characters."],
+    ['memory.add', {}, 'text', 'A fact can be at most 2,000 characters.'],
+    ['memory.edit', { uid: 'm1' }, 'text', 'A fact can be at most 2,000 characters.'],
+    ['projects.clone', { url: 'https://example.test/r.git' }, 'name', 'A folder name can be at most 64 characters.'],
+    ['projects.clone', {}, 'url', 'A repository address can be at most 2,000 characters.'],
+    [
+      'extensions.skill.save',
+      { name: 'a', body: 'b', create: true },
+      'description',
+      'A description can be at most 1,000 characters.',
+    ],
+    ['extensions.mcp.save', { name: 'a', create: true }, 'command', 'A command can be at most 4,096 characters.'],
+  ])('%s refuses %s with too long a %s in words the page can show', (method, params, field, limit) => {
+    const max = Number(/([\d,]+) characters/.exec(limit)?.[1].replace(',', ''));
+    const line = (length: number) =>
+      JSON.stringify({
+        kind: 'request',
+        requestId: 'r1',
+        method,
+        params: { ...params, [field]: 'x'.repeat(length) },
+      });
+    expect(decodeFrame(line(max)).ok).toBe(true);
+    for (const length of [max + 1, max * 3])
+      expect(decodeFrame(line(length))).toMatchObject({
+        ok: false,
+        code: 'invalid',
+        message: `${limit} Shorten it and try again.`,
+      });
+  });
+
+  it("counts a conversation's name as its reader does, so 120 emoji of several parts are not too long", () => {
+    const rename = (title: string) =>
+      decodeFrame(
+        JSON.stringify({
+          kind: 'request',
+          requestId: 'r1',
+          method: 'sessions.rename',
+          params: { sessionId: 's', title },
+        }),
+      ).ok;
+    expect(rename('👨\u200D👩\u200D👧'.repeat(120))).toBe(true);
+    expect(rename('👨\u200D👩\u200D👧'.repeat(121))).toBe(false);
+    // The spaces around it are not kept, so they do not count.
+    expect(rename(`  ${'x'.repeat(120)}  `)).toBe(true);
+  });
+
+  it('still names the param in a refusal only a program can cause', () => {
+    const line = JSON.stringify({
+      kind: 'request',
+      requestId: 'r1',
+      method: 'sessions.rename',
+      params: { title: 'x' },
+    });
+    expect(decodeFrame(line)).toMatchObject({ ok: false, message: expect.stringMatching(/^params\.sessionId: /) });
+  });
+
   it('caps what a viewer may send: 200 selected pieces, 400 visible, 200 hidden flags, 300 characters of error', () => {
     const line = (method: string, params: Record<string, unknown>) =>
       JSON.stringify({ kind: 'request', requestId: 'r1', method, params: { sessionId: 's1', ...params } });

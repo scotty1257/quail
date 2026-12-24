@@ -88,7 +88,9 @@ describe('removeProject', () => {
 
   it('refuses a project a conversation is using', async () => {
     const { path } = await cloneProject(bareRepo(), 'busy', undefined, { allowFileUrls: true });
-    await expect(removeProject('busy', (p) => p === realpathSync(path))).rejects.toThrow(/open/);
+    await expect(removeProject('busy', (p) => p === realpathSync(path))).rejects.toThrow(
+      'A conversation in busy is working or waiting for an answer. Stop it or answer it, then remove the project.',
+    );
     expect(existsSync(path)).toBe(true);
   });
 });

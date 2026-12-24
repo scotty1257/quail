@@ -1407,14 +1407,14 @@ describe('a failed save keeps the form open', () => {
     expect(closed).toBe(1);
   });
 
-  it("a conversation rename that fails shows the engine's sentence and rejects, so the form stays open", async () => {
+  it("a conversation rename that fails rejects, so the row keeps its form and says the engine's sentence", async () => {
     const errors: (string | undefined)[] = [];
     const actions = sessionActions(savedStore(refuse), (e) => errors.push(e));
     await expect(actions.rename('s1', 'New title')).rejects.toThrow('The engine is busy.');
-    expect(errors).toEqual(['The engine is busy.']);
+    // Not on the page's error line too.
+    expect(errors).toEqual([]);
     const ok = sessionActions(savedStore((async () => ({})) as never), (e) => errors.push(e));
     await ok.rename('s1', 'New title');
-    expect(errors).toEqual(['The engine is busy.']);
   });
 
   it('a fact edit or forget that fails rejects, so the fact shows the error and keeps the text', async () => {

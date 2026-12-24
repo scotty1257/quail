@@ -163,7 +163,11 @@ export async function removeProject(
   if (link || dirname(realpathSync(path)) !== root) {
     throw new Error(`${name} points outside the projects folder, so quail won't delete it. Remove it by hand.`);
   }
-  if (await inUse(path)) throw new Error(`A conversation is open in ${name}. Close it, then remove the project.`);
+  if (await inUse(path)) {
+    throw new Error(
+      `A conversation in ${name} is working or waiting for an answer. Stop it or answer it, then remove the project.`,
+    );
+  }
   rmSync(path, { recursive: true, force: true });
   return true;
 }

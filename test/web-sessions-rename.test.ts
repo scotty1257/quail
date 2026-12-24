@@ -15,11 +15,13 @@ Object.assign(win.document, { hasFocus: () => pageHasFocus });
 
 let createRoot: typeof import('react-dom/client').createRoot;
 let SessionItem: typeof import('../web/src/views/Sessions').SessionItem;
+let RecentRename: typeof import('../web/src/views/Shell').RecentRename;
 const mounted: { root: Root; nodes: FakeNode[] }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ SessionItem } = await import('../web/src/views/Sessions'));
+  ({ RecentRename } = await import('../web/src/views/Shell'));
 });
 
 afterEach(async () => {
@@ -33,6 +35,8 @@ afterEach(async () => {
 afterAll(() => {
   vi.unstubAllGlobals();
 });
+
+const TOO_LONG = "A conversation's name can be at most 120 characters. Shorten it and try again.";
 
 /** A row with its rename field open, beside a button the focus can go to. `rename` answers the save. */
 async function renamingRow(rename: (id: string, title: string) => Promise<void> = async () => {}) {
@@ -114,10 +118,34 @@ describe('renaming a row in place', () => {
     expect(field()).toBeNull();
   });
 
+  it('says beside the field why a title was refused, which the top of the page may be too far away to show', async () => {
+    const { list, field } = await renamingRow(async () => Promise.reject(new Error(TOO_LONG)));
+    const input = field() as FakeNode;
+    await act(async () => void input.closest('form')?.dispatchEvent(new FakeEvent('submit')));
+    expect(field()?.value).toBe('Fix the parser');
+    expect(list.querySelector('form')?.textContent).toContain(TOO_LONG);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('stays open when another app takes the focus, so it is still there when the owner comes back', async () => {
     const { elsewhere, field } = await renamingRow();
     pageHasFocus = false;
     await act(async () => elsewhere.focus());
     expect(field()).not.toBeNull();
   });
+});
+
+it('a rename in the sidebar says why it was refused beside its field, which on a phone covers the page', async () => {
+  const drawer = win.document.createElement('div');
+  win.document.body.appendChild(drawer);
+  const root = createRoot(drawer as unknown as Element);
+  mounted.push({ root, nodes: [drawer] });
+  const closed = vi.fn();
+  const item = { id: 's1', title: 'Fix the parser', updated: 1 };
+  const rename = async () => Promise.reject(new Error(TOO_LONG));
+  await act(async () => root.render(createElement(RecentRename, { item, rename, onClose: closed })));
+  await act(async () => void drawer.querySelector('form')?.dispatchEvent(new FakeEvent('submit')));
+  expect(drawer.querySelector('form')?.textContent).toContain(TOO_LONG);
+  expect(drawer.querySelector('input')?.value).toBe('Fix the parser');
+  expect(closed).not.toHaveBeenCalled();
 });

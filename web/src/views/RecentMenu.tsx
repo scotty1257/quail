@@ -18,8 +18,8 @@ export function recentDeleteError(outcome: DeleteOutcome): string | undefined {
 /**
  * The sidebar's Recent menus, carried out: rename and pin through the saved-conversations store, which the
  * Conversations page shares, so a change shows in both; Delete asks first, with the page's own question; Preview is the
- * page's dialog. A failure shows on the app's error line. Returns the menus' actions for the Shell and the dialogs
- * to draw beside the page.
+ * page's dialog. A failure shows on the app's error line, but a refused rename beside its field. Returns the menus'
+ * actions for the Shell and the dialogs to draw beside the page.
  */
 export function useRecentMenu({
   saved,
@@ -38,19 +38,16 @@ export function useRecentMenu({
   if (asking) asked.current = confirmText([asking]);
   const confirm = asked.current;
 
-  const menu = useMemo<RecentMenu>(() => {
-    const report = (e: Error) => {
-      onError(e.message);
-      throw e;
-    };
-    return {
-      rename: (id, title) => saved.rename(id, title).catch(report),
+  const menu = useMemo<RecentMenu>(
+    () => ({
+      rename: (id, title) => saved.rename(id, title),
       pin: (id, pinned) => void saved.pin(id, pinned).catch((e: Error) => onError(e.message)),
       remove: setAsking,
       preview: setPreviewing,
       deleting,
-    };
-  }, [saved, onError, deleting]);
+    }),
+    [saved, onError, deleting],
+  );
 
   const remove = async (item: RecentItem) => {
     setAsking(undefined);

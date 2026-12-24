@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answerFile, shareDocument } from '../src/interaction/share';
 import {
   answerTarget,
@@ -19,7 +19,7 @@ import {
   shareItems,
   shareLabel,
 } from '../web/src/share';
-import { ShareMenu } from '../web/src/views/ShareMenu';
+import { COPY_NOT_ALLOWED, copyText, SHARE_NOT_OPENED, ShareMenu, shareFile } from '../web/src/views/ShareMenu';
 
 const DATE = new Date(2026, 11, 13, 9, 30);
 
@@ -353,6 +353,61 @@ describe('savedFile', () => {
     ['', undefined, 'quail.md', 'text/markdown'],
   ])('makes the name %j agree with the type %j: %j', (name, mime, savedName, savedMime) => {
     expect(file({ name, mime })).toEqual({ name: savedName, mime: savedMime });
+  });
+});
+
+describe('copyText', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const denied = new DOMException("Failed to execute 'writeText' on 'Clipboard': Write permission denied.");
+  /** A clipboard that refuses, once it has the text, as Chromium's does without the permission. */
+  const refusing = {
+    writeText: async () => {
+      throw denied;
+    },
+    write: async ([item]: { data: Promise<unknown> }[]) => {
+      await item.data;
+      throw denied;
+    },
+  };
+  class Item {
+    data: Promise<unknown>;
+    constructor(of: Record<string, Promise<unknown>>) {
+      this.data = of['text/plain'];
+    }
+  }
+
+  it.each([
+    ['text already here', () => 'hello'],
+    ['text on its way', () => Promise.resolve('hello')],
+  ])('says in plain words that the browser refused %s, and what to do', async (_name, text) => {
+    vi.stubGlobal('navigator', { clipboard: refusing });
+    vi.stubGlobal('ClipboardItem', Item);
+    await expect(copyText(text())).rejects.toThrow(COPY_NOT_ALLOWED);
+    vi.stubGlobal('navigator', {});
+    await expect(copyText(text())).rejects.toThrow(COPY_NOT_ALLOWED);
+  });
+
+  it("keeps the engine's words when the text never came", async () => {
+    vi.stubGlobal('navigator', { clipboard: refusing });
+    vi.stubGlobal('ClipboardItem', Item);
+    await expect(copyText(Promise.reject(new Error('This conversation is too large.')))).rejects.toThrow(
+      'This conversation is too large.',
+    );
+  });
+});
+
+describe('shareFile', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const share = (refusal: Error) => {
+    vi.stubGlobal('navigator', { share: async () => Promise.reject(refusal) });
+    return shareFile({ name: 'a.html', mime: 'text/html', text: '<p>a</p>' });
+  };
+
+  it('says in plain words that the browser would not open its share sheet, but not when the owner closed it', async () => {
+    const refusal = new DOMException("Failed to execute 'share' on 'Navigator': Must be handling a user gesture.");
+    await expect(share(refusal)).rejects.toThrow(SHARE_NOT_OPENED);
+    const closed = new DOMException('Share canceled', 'AbortError');
+    await expect(share(closed)).rejects.toBe(closed);
   });
 });
 

@@ -39,6 +39,16 @@ export function firstCharacters(text: string, max: number): string {
   return kept;
 }
 
+/** What a page says of something typed that is too long to keep: the limit, and what to do. */
+export const tooLong = (what: string, max: number): string =>
+  `${what} can be at most ${max.toLocaleString('en-US')} characters. Shorten it and try again.`;
+
+/** What the pages say of a name sessionTitle would cut. */
+export const LONG_TITLE = tooLong("A conversation's name", GIVEN_TITLE_CHARS);
+
+/** Whether a name typed for a conversation is longer than sessionTitle keeps: a page says so, where /rename cuts it. */
+export const isLongTitle = (typed: string): boolean => sessionTitle(typed) !== visibleText(typed).trim();
+
 /** What `/rename` and the pages say when sessionTitle leaves nothing. */
 export const BLANK_TITLE = 'Give the conversation a name with at least one visible character.';
 

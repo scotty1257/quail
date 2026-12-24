@@ -30,7 +30,7 @@ function menuFor(saved: Partial<Saved>): { menu: RecentMenu; errors: (string | u
 const NOTHING: DeleteOutcome = { deleted: [], gone: [], failed: [] };
 
 describe("the sidebar's Recent menu", () => {
-  it('renames through the saved store, and rejects with the error shown when the engine refuses', async () => {
+  it('renames through the saved store, and rejects when the engine refuses, for the field to say why', async () => {
     const asked: [string, string][] = [];
     const ok = menuFor({ rename: async (id, title) => void asked.push([id, title]) });
     await ok.menu.rename('a', 'Lisbon trip');
@@ -38,9 +38,9 @@ describe("the sidebar's Recent menu", () => {
     expect(ok.errors).toEqual([]);
 
     const refused = menuFor({ rename: async () => Promise.reject(new Error('That title is too long.')) });
-    // The rename field stays open with what was typed, so the promise rejects too.
     await expect(refused.menu.rename('a', 'x')).rejects.toThrow('That title is too long.');
-    expect(refused.errors).toEqual(['That title is too long.']);
+    // Not on the app's error line, which the phone's drawer covers.
+    expect(refused.errors).toEqual([]);
   });
 
   it('pins and unpins through the saved store, showing a refusal', async () => {

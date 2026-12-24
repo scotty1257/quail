@@ -411,7 +411,7 @@ async function projectsRemove(ctx: DataContext, name: string): Promise<DataResul
       : failure('notFound', `There is no project called ${name}.`);
   } catch (e) {
     const message = firstLine(e);
-    return failure(/conversation is open/.test(message) ? 'busy' : 'untrusted', message);
+    return failure(/is working or waiting/.test(message) ? 'busy' : 'untrusted', message);
   }
 }
 
