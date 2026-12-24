@@ -686,7 +686,7 @@ function ConversationView({
                   {state.lastOutput ? (
                     <>
                       <Text as="p" type="supporting">
-                        {state.lastOutput.name}{' '}
+                        {withoutReversal(state.lastOutput.name)}{' '}
                         <CallLabel tool={state.lastOutput.name} label={state.lastOutput.label} />
                       </Text>
                       <pre className="code">{withoutReversal(state.lastOutput.text) || '(no output)'}</pre>

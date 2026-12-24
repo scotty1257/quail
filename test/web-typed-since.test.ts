@@ -137,7 +137,7 @@ describe('the clone form on Projects', () => {
   const SECOND = 'https://github.com/you/second.git';
   async function cloning() {
     const clone = held({});
-    const projects = [{ name: 'demo', path: '/projects/demo' }];
+    const projects = [{ name: 'demo', path: '/projects/demo', branch: 'main', dirty: false }];
     const request = (method: string, params: unknown) =>
       method === 'projects.clone' ? clone.call(params) : Promise.resolve({ projects });
     const page = await mount(createElement(ProjectsPage, { request: request as never, onOpen: async () => {} }));

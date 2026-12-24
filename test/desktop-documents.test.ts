@@ -727,6 +727,7 @@ describe('documentView', () => {
   it('titles the window with the file name, marked while edited', () => {
     expect(documentTitle('/x/notes.md', false)).toBe('notes.md');
     expect(documentTitle('/x/notes.md', true)).toBe('notes.md — Edited');
+    expect(documentTitle('/x/a\u202efdp\n.md', false)).toBe('a\\u202efdp\\n.md');
   });
 
   it('shows the editor beside the preview on a wide window, alone on a narrow one', () => {

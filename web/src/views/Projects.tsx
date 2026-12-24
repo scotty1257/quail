@@ -5,6 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import type { ProjectRow } from '../../../src/engine/protocol/results';
+import { inOneLine } from '../../../src/util/text';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { useFocusAfterRow } from '../focus';
 import { rowAction, rowSubjects } from '../rowname';
@@ -87,7 +88,7 @@ export function ProjectItem({
       }
       description={
         <Text type="supporting">
-          {project.branch} {project.dirty && <Badge variant="warning" label="Uncommitted changes" />}
+          {inOneLine(project.branch)} {project.dirty && <Badge variant="warning" label="Uncommitted changes" />}
         </Text>
       }
       endContent={
