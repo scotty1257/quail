@@ -203,6 +203,26 @@ describe('closing a conversation nothing was said in', () => {
 });
 
 describe('turns added elsewhere', () => {
+  it('count what an MCP server may have read in them, as opening the conversation again does', async () => {
+    const id = await chat();
+    const s = terminal(id);
+    await say(terminal(id), 'elsewhere');
+    // An older quail saved '' (nothing read) beside such a call when the server was off.
+    const messages = [
+      ...(store.loadSessionById(id)?.messages ?? []),
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'filesystem_echo', arguments: {} } }] },
+      { role: 'tool', content: 'ok', tool_name: 'filesystem_echo' },
+    ];
+    store
+      .getDb()
+      .prepare("UPDATE sessions SET messages = ?, egress = '' WHERE id = ?")
+      .run(JSON.stringify(messages), id);
+    expect(s.egress.taint).toBeUndefined();
+    expect(s.catchUp()).toBeDefined();
+    expect(s.egress.taint).toMatch(/used filesystem_echo, which may have read files quail can't check/);
+    expect(terminal(id).egress.taint).toBe(s.egress.taint);
+  });
+
   it('are kept when an idle page closes', async () => {
     const id = await chat();
     const hub = newHub();
