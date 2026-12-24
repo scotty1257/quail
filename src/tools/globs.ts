@@ -106,6 +106,15 @@ function isUnclosed(glob: string): boolean {
 const forNode = (glob: string) => glob.replace(/\\(.)/gs, (_, c: string) => ('*?[]{}'.includes(c) ? `[${c}]` : c));
 
 /**
+ * Whether `glob` matches `path` for ripgrep, whose wildcards match the dot of a hidden name too. Node's don't, so the
+ * dots are also compared as an ordinary character.
+ */
+function isMatch(path: string, glob: string): boolean {
+  const withoutDots = (s: string) => s.replaceAll('.', '\uE000');
+  return matchesGlob(path, glob) || matchesGlob(withoutDots(path), withoutDots(glob));
+}
+
+/**
  * Whether ripgrep would search the file at `path`, from where it runs, with these --glob values: the last one that
  * matches decides, and a file that none matches is searched only when all of them say what to leave out. For the search
  * without ripgrep. As in .gitignore, a glob without a folder in it is a name at any depth, and one that leaves out a
@@ -115,7 +124,7 @@ export function matchesGlobs(globs: string[], path: string): boolean {
   const parts = path.split('/');
   const folders = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
   const isAt = (glob: string, at: string) =>
-    matchesGlob(glob.includes('/') ? at : basename(at), forNode(glob).replace(/^\//, ''));
+    isMatch(glob.includes('/') ? at : basename(at), forNode(glob).replace(/^\//, ''));
   const decides = globs.findLast((g) => {
     if (!g.startsWith('!')) return isAt(g, path);
     const glob = g.slice(1).replace(/\/$/, '');

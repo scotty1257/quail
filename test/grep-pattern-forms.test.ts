@@ -59,6 +59,13 @@ describe('matchesGlobs', () => {
     [['!gen/'], 'src/gen/a.ts', false],
     [['!src/gen/**'], 'src/gen/a.ts', false],
     [['*.{ts,tsx}'], 'a.tsx', true],
+    [['**'], '.env', true],
+    [['*'], 'src/.env', true],
+    [['src/**'], 'src/.cache/a.ts', true],
+    [['?env'], '.env', true],
+    [['[.]env', '.e*'], '.env', true],
+    [['*.ts'], '.env', false],
+    [['**', '!*.env'], '.env', false],
   ])('%j and %s: %s', (globs, path, expected) => {
     expect(matchesGlobs(globs, path)).toBe(expected);
   });
