@@ -71,4 +71,38 @@ describe('an edit that is sent again and still matches, in what it wrote itself 
     expect(p.text()).toBe('    a()\nd()\n');
     expect((await p.edit({ edits: [deeper] })).output).toMatch(/^This change is already in a\.py/);
   });
+
+  const TWICE = ' If it should be there twice, put the text from that line in old_string.';
+
+  it('says how to make it twice when old_string is still in the file, and that works', async () => {
+    const p = project('<ul>\n</ul>\n');
+    const add = change('</ul>', '  <li>row</li>\n</ul>');
+    await p.edit(add);
+    expect((await p.edit(add)).output).toBe(
+      `This change is already in a.py (line 2). Don't send it again; continue with the next step.${TWICE}`,
+    );
+    await p.edit(change('  <li>row</li>', '  <li>row</li>\n  <li>row</li>'));
+    expect(p.text()).toBe('<ul>\n  <li>row</li>\n  <li>row</li>\n</ul>\n');
+  });
+
+  it('says so for an old_string of several lines in a CRLF file, and not when old_string is gone', async () => {
+    const p = project('a()\r\nb()\r\n');
+    const add = change('a()\nb()', 'a()\nb()\nmore()');
+    await p.edit(add);
+    expect((await p.edit(add)).output).toContain(TWICE);
+    const replaced = change('more()', 'other()');
+    await p.edit(replaced);
+    expect((await p.edit(replaced)).output).toMatch(/^This change is already in a\.py \(line 3\)\..*next step\.$/);
+  });
+
+  it('is not called made when the text is only the start of a longer word in the file', async () => {
+    const p = project('mode = 1\n');
+    await p.edit(change('mode = 1', 'mode = 2'));
+    await p.edit(change('mode = 2', 'mode = 20'));
+    const again = await p.edit(change('mode = 1', 'mode = 2'));
+    expect(again.isError).toBe(true);
+    expect(again.output).toMatch(/^old_string not found/);
+    expect((await p.edit(change('mode = 2', 'mode = 2'))).output).toMatch(/^Nothing changed in a\.py/);
+    expect(p.text()).toBe('mode = 20\n');
+  });
 });

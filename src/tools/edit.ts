@@ -566,6 +566,12 @@ function copiesOf(text: string, oldStr: string): Span[] {
   return found.map(({ from, to }) => ({ from: inFile(from), to: inFile(to) }));
 }
 
+/** The copies of `part` that are not cut out of a longer word: "mode = 2" isn't in "mode = 20". */
+function wholeCopies(text: string, part: string): Span[] {
+  const isInWord = (at: number) => /^\w\w$/.test(text.slice(Math.max(0, at - 1), at + 1));
+  return copiesOf(text, part).filter(({ from, to }) => !isInWord(from) && !isInWord(to));
+}
+
 /** The line end at `at` in `text`, or '' when the text goes on (or stops) there. */
 const lineEndAt = (text: string, at: number): LineEnd | '' =>
   text.startsWith('\r\n', at) ? '\r\n' : text[at] === '\n' ? '\n' : '';
@@ -1178,9 +1184,9 @@ function appliedAt(text: string, oldStr: string, newStr: string): number | undef
   if (!/[A-Za-z_$][\w$]{2,}/.test(newStr)) return;
   const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
   if (squash(oldStr).includes(squash(newStr))) return;
-  const exact = text.split(newStr).length - 1;
-  if (exact === 1) return text.slice(0, text.indexOf(newStr)).split('\n').length;
-  if (exact > 1) return;
+  const exact = wholeCopies(text, newStr);
+  if (exact.length === 1) return text.slice(0, exact[0].from).split('\n').length;
+  if (exact.length > 1) return;
   const lines = text.split('\n');
   const want = newStr
     .replace(/^\n+|\n+$/g, '')
@@ -1194,10 +1200,11 @@ function appliedAt(text: string, oldStr: string, newStr: string): number | undef
 
 /**
  * The answer to an edit that has already been made, at `line` when it is known. Not an error: a model that repeats a
- * finished step isn't stuck, and an error is a strike that can hand the turn to the heavy model.
+ * finished step isn't stuck, and an error is a strike that can hand the turn to the heavy model. When the edit `fits`
+ * still, it may be meant a second time, so the answer says how to send that.
  */
-const alreadyApplied = (path: string, line?: number) => ({
-  output: `This change is already in ${path}${line === undefined ? '' : ` (line ${line})`}. Don't send it again; continue with the next step.`,
+const alreadyApplied = (path: string, line?: number, fits = false) => ({
+  output: `This change is already in ${path}${line === undefined ? '' : ` (line ${line})`}. Don't send it again; continue with the next step.${fits ? ' If it should be there twice, put the text from that line in old_string.' : ''}`,
   summary: 'already applied',
 });
 
@@ -1245,7 +1252,7 @@ function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; 
 
 type Applied =
   | { ok: true; result: string; fuzzy: boolean; count: number; edits: MadeEdit[] }
-  | { ok: 'already'; line: number }
+  | { ok: 'already'; line: number; fits?: boolean }
   | { ok: false; error: string };
 
 /** Apply the call's changes in order (all or nothing), except one that `made` has and that is still there. */
@@ -1260,7 +1267,8 @@ function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
   for (const [i, e] of edits.entries()) {
     const before = made.find((m) => isSameChange(m, e));
     const there = before && madeAt(cur, e.old_string, before.written);
-    if (there !== undefined && edits.length === 1) return { ok: 'already', line: there };
+    if (there !== undefined && edits.length === 1)
+      return { ok: 'already', line: there, fits: copiesOf(cur, e.old_string).length > 0 };
     // Nothing to change, wherever it is, or changed before.
     if (there !== undefined || (e.old_string !== '' && e.old_string === e.new_string)) {
       applied.push({ ...e, written: before?.written ?? e.new_string });
@@ -1333,7 +1341,7 @@ export const editFileTool = defineTool({
     const before = file.text;
     const made = madeIn(ctx.conversation, abs);
     const m = applyAll(before, a, made);
-    if (m.ok === 'already') return alreadyApplied(a.path, m.line);
+    if (m.ok === 'already') return alreadyApplied(a.path, m.line, m.fits);
     if (!m.ok)
       return {
         output: m.error,
@@ -1343,7 +1351,7 @@ export const editFileTool = defineTool({
     // An edit that only changed whitespace still matches (ignoring whitespace) when it is sent again. The text has to be
     // there, though: quail may have written it and changed or undone it since.
     const last = m.edits.at(-1)!;
-    if (m.result === before && wasWritten(made, last.new_string) && copiesOf(before, last.written).length > 0)
+    if (m.result === before && wasWritten(made, last.new_string) && wholeCopies(before, last.written).length > 0)
       return alreadyApplied(a.path);
     if (m.result === before)
       return {
