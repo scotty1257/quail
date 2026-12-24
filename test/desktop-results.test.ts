@@ -76,6 +76,7 @@ const SESSION_KEYS = keysOf<SessionRow>()([
   'description',
   'pinnedAt',
   'snippet',
+  'waiting',
 ]);
 const MEMORY_KEYS = keysOf<MemoryRecord>()([
   'uid',
@@ -90,7 +91,7 @@ const MEMORY_KEYS = keysOf<MemoryRecord>()([
 const EVENT_KEYS = keysOf<MemoryEvent>()(['uid', 'op', 'at', 'origin', 'record']);
 const EPISODE_KEYS = keysOf<Episode>()(['sessionId', 'title', 'summary', 'at', 'saved']);
 /** The keys each row type marks optional, which a row may leave out. */
-const SESSION_OPTIONAL: readonly (keyof SessionRow)[] = ['description', 'pinnedAt', 'snippet'];
+const SESSION_OPTIONAL: readonly (keyof SessionRow)[] = ['description', 'pinnedAt', 'snippet', 'waiting'];
 
 /** The keys of `keys` a row is missing, leaving out `optional`, the ones its own type marks optional. */
 function missing(row: unknown, keys: readonly string[], optional: readonly string[] = []): string[] {

@@ -121,7 +121,15 @@ export type SessionRow = {
   pinnedAt?: number;
   /** For a search's hit found in its messages: the text round the words, from the engine (searchSnippet). */
   snippet?: string;
+  /** How many messages wait in it unsent (1.25); absent when none do. */
+  waiting?: number;
 };
+
+/**
+ * The messages that waited unsent in a conversation as it was deleted (1.25): their words and, when any had images, how
+ * many each had, as queue.updated lists them.
+ */
+export type WaitedMessages = { sessionId: string; items: string[]; images?: number[] };
 
 /** One saved conversation at a glance, as sessions.inspect sends it (src/interaction/describe.ts). */
 export type SessionGlance = {
@@ -340,7 +348,8 @@ export type MethodResults = {
   'sessions.inspect': SessionGlance;
   'sessions.rename': { renamed: true };
   'sessions.pin': { pinned: boolean };
-  'sessions.delete': { deleted: number };
+  /** `waited` (1.25) has an entry for each conversation deleted with messages waiting: nothing else has them now. */
+  'sessions.delete': { deleted: number; waited?: WaitedMessages[] };
   /** Newest first, as many as fit in one frame. `more` (1.24) is how many older ones were left out, when any were. */
   'memory.list': { memories: MemoryRecord[]; more?: number };
   'memory.add': { memory: MemoryRecord };

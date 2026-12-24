@@ -139,9 +139,11 @@ export interface Moved {
   dropped: number;
   /** How many images the messages queued there had: the page knows only their words, so these stay behind. */
   waiting: number;
+  /** Whether the page knew what was queued there, so the reply to a delete (moveDeleted) has nothing to add. */
+  queueKnown: boolean;
 }
 
-const NONE_MOVED: Moved = { any: false, dropped: 0, waiting: 0 };
+const NONE_MOVED: Moved = { any: false, dropped: 0, waiting: 0, queueKnown: false };
 /** The conversations that are gone and whose drafts moved to New: what still comes back to one goes there too. */
 const moved = new Map<string, Moved>();
 const listeners = new Set<() => void>();
@@ -288,11 +290,11 @@ export function leftLine(left: Moved | undefined): string | undefined {
 /**
  * Takes what is `left` in a conversation that is gone to New's box, once. The page does so as soon as it hears, so it
  * does not matter how the owner leaves. A message still on its way there follows once it fails (arrive). The images of
- * the messages queued there, `waitingImages`, can't come along.
+ * the messages queued there, `waitingImages`, can't come along; undefined says the page doesn't know what is queued.
  */
-export function moveHome(sessionId: string, left: Unsent | undefined, waitingImages = 0): void {
+export function moveHome(sessionId: string, left: Unsent | undefined, waitingImages?: number): void {
   if (moved.has(sessionId)) return;
-  moved.set(sessionId, { ...NONE_MOVED, waiting: waitingImages });
+  moved.set(sessionId, { ...NONE_MOVED, waiting: waitingImages ?? 0, queueKnown: waitingImages !== undefined });
   // Out first: counted twice, its images would push out another draft's.
   kept.delete(sessionId);
   coming.delete(sessionId);
@@ -320,21 +322,37 @@ export function draftsIn(sessionIds: readonly string[]): number {
   return sessionIds.filter((id) => holds(kept.get(id))).length;
 }
 
+/** The messages queued in a conversation, as its state has them (ConversationState). */
+export interface Queued {
+  queue: readonly string[];
+  queueImages?: readonly number[];
+}
+
+/** How many images a conversation's queued messages have. */
+export const imagesQueued = ({ queueImages = [] }: Queued): number => queueImages.reduce((sum, n) => sum + n, 0);
+
 /**
  * A conversation was deleted: what was not sent there moves to New's box, and New says so, unless the question asked
  * here did. One whose box is on the page is left to its page, as only that knows of an edit.
+ *
+ * `queued` is undefined while this page doesn't know what was queued there, as it never opened the conversation. The
+ * page that asked for the delete gets it in the reply, which follows the news that the conversation is gone, and calls
+ * this again.
  */
-export function moveDeleted(
-  sessionId: string,
-  { queue = [], queueImages = [] }: { queue?: readonly string[]; queueImages?: readonly number[] } = {},
-): void {
-  if (live.has(sessionId) || moved.has(sessionId)) return;
+export function moveDeleted(sessionId: string, queued?: Queued): void {
+  if (live.has(sessionId)) return;
+  const before = moved.get(sessionId);
+  if (before && (before.queueKnown || !queued)) return;
   failures.delete(sessionId);
-  const waitingImages = queueImages.reduce((sum, n) => sum + n, 0);
-  moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
+  const queue = queued?.queue ?? [];
+  const waitingImages = queued && imagesQueued(queued);
+  if (before) {
+    moved.set(sessionId, { ...before, waiting: waitingImages ?? 0, queueKnown: true });
+    takeHome(sessionId, { text: queue.join(GAP), attached: [], after: true });
+  } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
   const left = moved.get(sessionId);
   const line = leftLine(left);
-  // The question named the draft only.
+  // The question may not have known of the messages: the list it went by is not read again for each one queued.
   const known = deletingHere.has(sessionId) && queue.length === 0 && !left?.dropped;
   if (!line || known) return;
   const said = `A conversation you had left something unsent in was deleted. ${line}`;

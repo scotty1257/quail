@@ -508,6 +508,12 @@ a conversation is saved or titled by its own turns, and the stdio helper never s
 sent however old it is, so the client knows when it was last saved. An id nothing is saved under adds no row. A list
 cut by `limit` keeps room for the newest three conversations however many are pinned.
 
+A row of `sessions.list` carries `waiting`, how many messages wait unsent in the conversation, when any do. The reply to
+`sessions.delete` then carries `waited`, one `{ sessionId, items, images? }` for each conversation deleted with messages
+waiting: their words and, when any had images, how many each had, as in `queue.updated`. They are deleted with the
+conversation, so the client that asked shows them to the owner. When they would not fit in one frame, the request is
+refused with `tooLarge` and nothing is deleted.
+
 `turn.interrupt` takes an optional `turnId`, the turn the owner pressed Stop on, and `generation`, the engine that
 numbered it (as in `session.attach`). A Stop can arrive long after it was pressed. One that names another turn than the
 one running, or another engine, stops nothing and answers `interrupted: false`, so a client may send it again until it is

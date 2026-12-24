@@ -46,7 +46,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
-import { leftIn, movedFrom, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
+import { imagesQueued, leftIn, movedFrom, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -387,10 +387,10 @@ function ConversationView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is left is read once, as the conversation goes.
   useEffect(() => {
     if (!gone) return;
-    const { queue = [], queueImages = [] } = conversations.get(sessionId) ?? {};
-    const waitingImages = queueImages.reduce((sum, n) => sum + n, 0);
+    const queued = conversations.get(sessionId);
     const edit = editing ? unsentIn(composer) : undefined;
-    moveHome(sessionId, leftIn({ draft: unsentStore.get(sessionId), edit, queue }), waitingImages);
+    const left = leftIn({ draft: unsentStore.get(sessionId), edit, queue: queued?.queue ?? [] });
+    moveHome(sessionId, left, queued && imagesQueued(queued));
   }, [gone, sessionId]);
   const movedHere = () => movedFrom(sessionId);
   const left = useSyncExternalStore(subscribeUnsent, movedHere, movedHere);

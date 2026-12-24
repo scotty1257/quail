@@ -256,6 +256,58 @@ describe('sessions', () => {
     expect(live.ok === false && live.error.code).toBe('busy');
   });
 
+  describe('messages still waiting in a saved conversation', () => {
+    const wait = (id: string, queue: { text: string; line?: string; images?: string[] }[]) =>
+      store.saveQueue(id, JSON.stringify(queue));
+    const waiting = async (params = {}) => {
+      const rows = (await result('sessions.list', params)).sessions as { id: string; waiting?: number }[];
+      return Object.fromEntries(rows.map((r) => [r.id, r.waiting]));
+    };
+
+    it('are counted in the list, and handed back by the delete, which nothing else has them from', async () => {
+      saveSession('s-two', 'Two', 'about lisbon');
+      saveSession('s-none', 'None');
+      wait('s-two', [
+        { text: 'count the owls', images: ['AAAA', 'BBBB'] },
+        { text: 'a long prompt', line: '/brief' },
+      ]);
+      expect(await waiting()).toEqual({ 's-two': 2, 's-none': undefined });
+      expect(await waiting({ query: 'lisbon' })).toEqual({ 's-two': 2 });
+      expect(await result('sessions.delete', { sessionIds: ['s-none', 's-two'] })).toEqual({
+        deleted: 2,
+        waited: [{ sessionId: 's-two', items: ['count the owls', '/brief'], images: [2, 0] }],
+      });
+    });
+
+    it('are not counted when they cannot be read, and do not keep the conversation from being deleted', async () => {
+      saveSession('s-bad', 'Bad');
+      store.saveQueue('s-bad', '[{"text":');
+      expect(await waiting()).toEqual({ 's-bad': undefined });
+      expect(await result('sessions.delete', { sessionIds: ['s-bad'] })).toEqual({ deleted: 1 });
+    });
+
+    it('keep the conversation when they are too long to hand back', async () => {
+      saveSession('s-long', 'Long');
+      wait('s-long', [{ text: 'x'.repeat(MAX_FRAME_BYTES) }]);
+      const refused = await call('sessions.delete', { sessionIds: ['s-long'] });
+      expect(refused.ok === false && refused.error).toEqual({
+        code: 'tooLarge',
+        message:
+          'The messages waiting in that conversation are too long to hand back. Open it and send or remove them, then delete it.',
+      });
+      expect(store.hasSession('s-long')).toBe(true);
+    });
+
+    it('are found without reading any other conversation', async () => {
+      saveSession('s-one', 'One');
+      const plan = store
+        .getDb()
+        .prepare('EXPLAIN QUERY PLAN SELECT id, queued FROM sessions WHERE queued IS NOT NULL')
+        .all() as { detail: string }[];
+      expect(plan.map((p) => p.detail)).toEqual([expect.stringContaining('sessions_queued')]);
+    });
+  });
+
   /** A saved conversation whose stored messages were overwritten, as a crash or a full disk can leave them. */
   function saveDamaged(id: string, messages: string) {
     saveSession(id, `Damaged ${id}`);

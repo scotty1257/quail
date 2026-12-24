@@ -355,6 +355,22 @@ describe('what is left in a conversation that is gone', () => {
     for (const done of asked) done();
   });
 
+  it('takes along the messages the reply to a delete hands back, unless the page had them already', () => {
+    const home = composer(undefined);
+    // Never opened here: the page hears of the delete first, and knows of no message.
+    unsentStore.keep('a', { text: 'half a thought', attached: [] });
+    moveDeleted('a');
+    moveDeleted('a', { queue: ['count the owls', 'and the quail'], queueImages: [0, 1] });
+    expect(home.text()).toBe('half a thought\n\ncount the owls\n\nand the quail');
+    expect(leftLine(movedFrom('a'))).toBe(
+      'What you had not sent is in the message box on New. An image of a message that was waiting did not go along. Attach it again.',
+    );
+    // Open here: the page's own queue moved, and the reply names the same messages.
+    moveDeleted('b', { queue: ['once'] });
+    moveDeleted('b', { queue: ['once'] });
+    expect(home.text()).toBe('half a thought\n\ncount the owls\n\nand the quail\n\nonce');
+  });
+
   it('is no longer said to be on New once it has left the box there', () => {
     moveHome('a', { text: 'one', attached: [] });
     moveHome('b', { text: 'two', attached: [], dropped: 1 });

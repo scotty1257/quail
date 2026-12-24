@@ -40,10 +40,11 @@ import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
 import { tildify } from '../util/format';
+import { queueLabel, savedQueue } from './input';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
-import type { MethodResult } from './protocol/results';
+import type { MethodResult, WaitedMessages } from './protocol/results';
 import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { cloneProject, listProjects, removeProject } from './workspace';
 
@@ -310,7 +311,7 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
  * pinned first and however old, then the newest of the rest, `limit` in all (cutSessionRows says who gives way). The
  * one named by `include` is among them however old it is, if it is saved. A search's hits stay in their own order,
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
- * was pinned. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
+ * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
  * for what a description costs).
  */
 async function sessionsList(params: {
@@ -341,9 +342,11 @@ async function sessionsList(params: {
       include,
     );
   }
+  const queues = store.savedQueues();
   const sessions = store.describeSessions(rows).map((row) => {
     const at = pinnedAt.get(row.id);
-    return at === undefined ? row : { ...row, pinnedAt: at };
+    const waiting = savedQueue(queues.get(row.id) ?? null).length;
+    return { ...row, ...(at === undefined ? {} : { pinnedAt: at }), ...(waiting ? { waiting } : {}) };
   });
   return ok<'sessions.list'>({ sessions });
 }
@@ -400,6 +403,9 @@ function sessionsRename(ctx: DataContext, id: string, wanted: string): DataResul
  * deleted: a prefix from a page must never delete a conversation it didn't name. Neither the check nor the delete
  * reads the messages, so a conversation whose saved messages are damaged, the one that most needs deleting, goes
  * like any other (loadSession would throw on it, and matches a prefix besides).
+ *
+ * The reply hands back the messages that waited in them, as a page that never opened the conversation has them from
+ * nowhere else. When they would not fit in it, nothing is deleted.
  */
 async function sessionsDelete(ctx: DataContext, ids: string[]): Promise<DataResult> {
   for (const id of ids.filter((i) => ctx.isLive(i))) {
@@ -415,7 +421,25 @@ async function sessionsDelete(ctx: DataContext, ids: string[]): Promise<DataResu
   }
   const missing = ids.find((id) => !store.hasSession(id));
   if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
-  return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids) });
+  const waited = waitedIn(ids);
+  if (Buffer.byteLength(JSON.stringify(waited)) > MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES) {
+    return failure(
+      'tooLarge',
+      'The messages waiting in that conversation are too long to hand back. Open it and send or remove them, then delete it.',
+    );
+  }
+  return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids), ...(waited.length ? { waited } : {}) });
+}
+
+/** The messages waiting in these saved conversations, for those that have any. */
+function waitedIn(ids: string[]): WaitedMessages[] {
+  const queues = store.savedQueues();
+  return [...new Set(ids)].flatMap((sessionId) => {
+    const queue = savedQueue(queues.get(sessionId) ?? null);
+    if (queue.length === 0) return [];
+    const images = queue.map((input) => input.images?.length ?? 0);
+    return [{ sessionId, items: queue.map(queueLabel), ...(images.some((n) => n > 0) ? { images } : {}) }];
+  });
 }
 
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {

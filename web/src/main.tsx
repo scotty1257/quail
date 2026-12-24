@@ -179,6 +179,11 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.mode : undefined),
   );
+  // And how many messages wait in it, which the question before a delete names.
+  const liveWaiting = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (openId ? conversations.get(openId)?.queue.length : undefined),
+  );
   // The heading's bird pecks while quail works on the conversation on screen; it rests while an approval waits on the
   // owner, and with no conversation open.
   const working = useSyncExternalStore(
@@ -338,7 +343,10 @@ function App() {
       notice={notice}
       error={error}
       recent={withActivity(
-        recentItems(savedRows, openId ? { id: openId, title: liveTitle, mode: liveMode, gone } : undefined),
+        recentItems(
+          savedRows,
+          openId ? { id: openId, title: liveTitle, mode: liveMode, waiting: liveWaiting, gone } : undefined,
+        ),
         activities,
       )}
       currentId={openId}

@@ -62,6 +62,7 @@ import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/eng
 import { type ComposerController, createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, MAX_ATTACH_DROPS, type WebSocketLike } from '../web/src/connection';
 import { sentImages } from '../web/src/sent';
+import { deleteEach } from '../web/src/sessions';
 import { sendStop, stopOf } from '../web/src/stop';
 import { Conversations } from '../web/src/store';
 import { forgetUnsentOnSignOut, type UnsentStore, unsentStore } from '../web/src/unsent';
@@ -857,6 +858,24 @@ describe('a conversation deleted on another page or device', () => {
     await waitFor(() => a.conversations.stopped(sessionId)?.gone, 'the page to say so');
     expect(a.conversations.get(sessionId)?.queue).toEqual(['two']);
     // Its page is not drawn here, so they are in New's box already.
+    expect(unsentStore.get()?.text).toBe('two');
+    unsentStore.keep(undefined, { text: '', attached: [] });
+  });
+
+  it('gives its waiting messages to a page that deletes it without ever having opened it', async () => {
+    const a = page(() => {});
+    const sessionId = await a.conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'Working on it.', delayMs: 4000 }];
+    await a.conversations.submit(sessionId, 'start');
+    await a.connection.request('turn.submit', { sessionId, text: 'two', queue: true });
+    await a.connection.request('turn.interrupt', { sessionId });
+    await waitFor(() => (a.conversations.get(sessionId)?.status.busy === false ? 1 : undefined), 'the stop');
+    // The laptop is shut: only the other page hears of what follows.
+    a.sockets[0].drop();
+    const b = page();
+    const { sessions } = await b.connection.request('sessions.list', {});
+    expect(sessions.find((s) => s.id === sessionId)?.waiting).toBe(1);
+    await deleteEach(b.connection.request.bind(b.connection), [sessionId]);
     expect(unsentStore.get()?.text).toBe('two');
     unsentStore.keep(undefined, { text: '', attached: [] });
   });

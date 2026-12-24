@@ -8,7 +8,7 @@ import { draftsIn } from '../unsent';
  * The question before a delete, for a list's dialog: `ask` opens it on some rows, once the app has said what runs in
  * their terminals; `asking` is those rows while it is up; `question` is its words, which stay while the dialog closes.
  */
-export function useDeleteQuestion<Row extends Pick<SessionRow, 'id' | 'title'>>(): {
+export function useDeleteQuestion<Row extends Pick<SessionRow, 'id' | 'title' | 'waiting'>>(): {
   asking: Row[] | undefined;
   question: DeleteQuestion | undefined;
   ask: (rows: Row[]) => Promise<void>;

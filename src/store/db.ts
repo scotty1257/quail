@@ -117,6 +117,8 @@ function initSchema(handle: DB): void {
     // Messages queued behind a turn and not sent yet (JSON, checked by savedQueue in src/engine/input.ts when it is read
     // back); NULL when none wait.
     addColumn(handle, 'sessions', 'queued', 'TEXT');
+    // As sessions_pinned below: only the rows with something queued, so savedQueues reads no other conversation.
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id) WHERE queued IS NOT NULL');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -308,6 +310,15 @@ export function saveSession(
  */
 export function saveQueue(id: string, queued: string | null): void {
   getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
+}
+
+/**
+ * What is queued in the saved conversations, as saveQueue took it (JSON text, unchecked: savedQueue checks it), by
+ * conversation. One with nothing queued is not in it. No conversation's messages are read.
+ */
+export function savedQueues(): Map<string, string> {
+  const rows = getDb().prepare('SELECT id, queued FROM sessions WHERE queued IS NOT NULL').all();
+  return new Map((rows as { id: string; queued: string }[]).map((row) => [row.id, row.queued]));
 }
 
 /** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */

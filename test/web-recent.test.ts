@@ -97,6 +97,16 @@ describe('recentItems', () => {
     ]);
   });
 
+  it('carries how many messages wait in each, for the question before a delete, the live count winning', () => {
+    const saved = [
+      { id: 'a', title: 'A', updated: 2, waiting: 2 },
+      { id: 'b', title: 'B', updated: 1 },
+    ];
+    expect(recentItems(saved).map((r) => r.waiting)).toEqual([2, undefined]);
+    expect(recentItems(saved, { id: 'b', waiting: 1 }).map((r) => r.waiting)).toEqual([2, 1]);
+    expect(recentItems(saved, { id: 'a', waiting: 0 }).map((r) => r.waiting)).toEqual([undefined, undefined]);
+  });
+
   it('gives the open conversation its live mode: a new one is not saved yet, and /code changes a saved one', () => {
     const saved = [{ id: 'a', title: 'A', updated: 2, mode: 'chat' }];
     expect(recentItems(saved, { id: 'new', title: 'N', mode: 'code' })[0]).toEqual({

@@ -7,7 +7,7 @@ import { type Mode, shownMode } from './pickers';
  * One row of the sidebar's Recent list. `updated` is when it was last saved (ms since the epoch), which picks its date
  * group; the open conversation before its first save has none. `pinned` puts it under Pinned, before the days. `mode`
  * colours its dot, and is left out for a mode the page does not know. `activity` marks one the engine is working in,
- * or that waits for its owner.
+ * or that waits for its owner. `waiting` is how many messages wait in it unsent, for the question before a delete.
  */
 export interface RecentItem {
   id: string;
@@ -16,6 +16,7 @@ export interface RecentItem {
   pinned?: boolean;
   mode?: Mode;
   activity?: ChatActivity;
+  waiting?: number;
 }
 
 /** Recent's rows with the mark each has now; one at rest has none. */
@@ -27,7 +28,7 @@ export function withActivity(items: RecentItem[], activities: Activities): Recen
 }
 
 /** A saved conversation as sessions.list sends it, as much of it as Recent needs. */
-export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt'> &
+export type SavedConversation = Pick<SessionRow, 'id' | 'title' | 'updated' | 'pinnedAt' | 'waiting'> &
   Partial<Pick<SessionRow, 'mode'>>;
 
 /** The open conversation, as much of its live state as Recent needs; its title and mode are absent until it reports. */
@@ -35,6 +36,8 @@ interface OpenConversation {
   id: string;
   title?: string | null;
   mode?: string;
+  /** How many messages wait in it now: the saved row's count is from when the list was last read. */
+  waiting?: number;
   /** There is no such conversation (Conversations.stopped): it was deleted, or its link is wrong. */
   gone?: boolean;
 }
@@ -52,6 +55,9 @@ const modeOf = (value: string | undefined): { mode?: Mode } => {
   const mode = shownMode(value);
   return mode ? { mode } : {};
 };
+
+/** A row's `waiting`, or nothing to spread into it when no message waits. */
+const waitingOf = (waiting: number | undefined): { waiting?: number } => (waiting ? { waiting } : {});
 
 const nameOf = (title: string | null | undefined): string => title?.trim() || UNTITLED;
 
@@ -81,12 +87,13 @@ export function recentItems(saved: SavedConversation[], current?: OpenConversati
     updated: s.updated,
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
     ...modeOf(current?.id === s.id ? (current.mode ?? s.mode) : s.mode),
+    ...waitingOf(current?.id === s.id ? (current.waiting ?? s.waiting) : s.waiting),
   }));
   const open = current?.gone ? undefined : current;
   const pinned = rows.filter((r) => r.pinned);
   const rest = rows.filter((r) => !r.pinned);
   if (open && !rows.some((r) => r.id === open.id)) {
-    rest.unshift({ id: open.id, title: nameOf(open.title), ...modeOf(open.mode) });
+    rest.unshift({ id: open.id, title: nameOf(open.title), ...modeOf(open.mode), ...waitingOf(open.waiting) });
   }
   return cutSessionRows(pinned, rest, RECENT_LIMIT, open?.id);
 }

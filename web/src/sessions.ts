@@ -2,7 +2,7 @@
  * The Conversations page's own logic, kept out of React so tests can call it: what the list shows under a filter,
  * the day each row sits under, which rows are selected, and deleting several in turn.
  */
-import type { SessionGlance, SessionRow } from '../../src/engine/protocol/results';
+import type { SessionGlance, SessionRow, WaitedMessages } from '../../src/engine/protocol/results';
 import { folded, literally, writtenForms } from '../../src/store/match';
 import type { Connection } from './connection';
 import { listed } from './listed';
@@ -676,9 +676,12 @@ export async function deleteEach(
   for (const [i, id] of ids.entries()) {
     const asked = deletesHere(id);
     try {
-      await request('sessions.delete', { sessionIds: [id] });
+      const { waited } = await request('sessions.delete', { sessionIds: [id] });
       outcome.deleted.push(id);
-      forgetPageStateOf(id);
+      forgetPageStateOf(
+        id,
+        waited?.find((w) => w.sessionId === id),
+      );
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === 'notFound') {
@@ -696,9 +699,12 @@ export async function deleteEach(
   return outcome;
 }
 
-/** Moves what was left unsent in a deleted conversation to New and ends its terminal, which no page could show again. */
-function forgetPageStateOf(id: string): void {
-  moveDeleted(id);
+/**
+ * Moves what was left unsent in a deleted conversation to New, with the messages the engine says `waited` in it, and
+ * ends its terminal, which no page could show again.
+ */
+function forgetPageStateOf(id: string, waited?: WaitedMessages): void {
+  moveDeleted(id, waited && { queue: waited.items, queueImages: waited.images });
   liveTerminals.end(id);
   setTerminalOpen(id, false);
 }
@@ -761,27 +767,32 @@ export const quoted = (session: Pick<SessionRow, 'title'>): string => `“${cut(
 /**
  * The question a delete asks, once, before anything is removed. One conversation is named whole; several are named
  * by the first three and a count of the rest, so the owner can see they ticked what they meant to. `running` is what
- * runs in their terminals (commandsRunningIn), which a delete ends; `drafts` is how many hold an unsent draft
- * (draftsIn), which is not deleted with them.
+ * runs in their terminals (commandsRunningIn), which a delete ends. What is unsent in them is not deleted: `drafts` is
+ * how many hold a draft (draftsIn), and each row says how many messages wait in it.
  */
-export function confirmText(sessions: Pick<SessionRow, 'title'>[], running: string[] = [], drafts = 0): DeleteQuestion {
+export function confirmText(
+  sessions: Pick<SessionRow, 'title' | 'waiting'>[],
+  running: string[] = [],
+  drafts = 0,
+): DeleteQuestion {
   const one = sessions.length === 1;
   const names = one ? `“${sessionName(sessions[0])}”` : listed(sessions.map(quoted), NAMES_ASKED);
+  const waiting = sessions.reduce((sum, s) => sum + (s.waiting ?? 0), 0);
   const ends = `Deleting ${one ? 'it' : 'them'} also ends what runs in ${one ? 'its terminal' : 'their terminals'}`;
   const commands = running.length > 0 ? ` ${ends}: ${listed(running.map(cut), NAMES_ASKED)}.` : '';
   return {
     title: one ? 'Delete this conversation for good?' : `Delete ${sessions.length} conversations for good?`,
-    description: `${names} cannot be brought back.${draftsMove(sessions.length, drafts)}${commands}`,
+    description: `${names} cannot be brought back.${unsentMoves(one ? 'Its' : 'Their', drafts, waiting)}${commands}`,
     cancel: one ? 'Keep it' : 'Keep them',
   };
 }
 
-/** What the question says of the unsent drafts in the conversations, which move to New. Nothing when there is none. */
-function draftsMove(sessions: number, drafts: number): string {
-  if (drafts === 0) return '';
-  if (sessions === 1) return ' Its unsent draft moves to the message box on New.';
-  if (drafts === 1) return ' The unsent draft in one of them moves to the message box on New.';
-  return ` The unsent drafts in ${drafts} of them move to the message box on New.`;
+/** What the question says of the drafts and waiting messages, which move to New. Nothing when there are none. */
+function unsentMoves(whose: string, drafts: number, waiting: number): string {
+  if (drafts + waiting === 0) return '';
+  const counted = (n: number, what: string) => (n === 0 ? [] : [n === 1 ? what : `${n} ${what}s`]);
+  const unsent = [...counted(drafts, 'unsent draft'), ...counted(waiting, 'waiting message')].join(' and ');
+  return ` ${whose} ${unsent} ${drafts + waiting === 1 ? 'moves' : 'move'} to the message box on New.`;
 }
 
 /** The words of a delete's dialog; `cancel` is the button that keeps the conversations. */
