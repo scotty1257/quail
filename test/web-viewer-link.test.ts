@@ -301,6 +301,8 @@ describe('snapshot requests', () => {
     const reconnected = {
       ...connection,
       follow: () => {},
+      onState: () => () => {},
+      onSaved: () => () => {},
       request: (method: string) =>
         method === 'session.snapshot'
           ? new Promise(() => {})

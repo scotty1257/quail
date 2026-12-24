@@ -20,6 +20,7 @@ import { afterPageLoad } from '../arrive';
 import { type Connection, connectionDropped, type UnsureMessage } from '../connection';
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
+import type { Stopped } from '../store';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
 export type Request = Connection['request'];
@@ -265,6 +266,40 @@ export function RetryLine({
       role="alert"
       collapsible={false}
       endContent={<Retry label={label} onRetry={onRetry} next={next} />}
+    />
+  );
+}
+
+/** Why the page does not hear from a conversation, and the ways on (Conversations.stopped). */
+export function StoppedLine({
+  stopped,
+  unsent,
+  onRetry,
+  onNew,
+  onList,
+}: {
+  stopped: Stopped;
+  /** Something is written in its box and not sent: it goes along to a new conversation. */
+  unsent: boolean;
+  onRetry: () => void;
+  onNew: () => void;
+  onList: () => void;
+}) {
+  // Not Retry: that is what sends a message again (MessageActions).
+  if (!stopped.gone) return <RetryLine text={stopped.message} label="Try again" onRetry={onRetry} />;
+  return (
+    <RisingBanner
+      status="info"
+      title={stopped.message}
+      description={unsent ? 'The message you had not sent goes with you to a new conversation.' : undefined}
+      role="alert"
+      collapsible={false}
+      endContent={
+        <>
+          <Button variant="ghost" size="sm" label="Conversations" onClick={onList} />
+          <Button variant="ghost" size="sm" label="New conversation" onClick={onNew} />
+        </>
+      }
     />
   );
 }

@@ -34,6 +34,8 @@ interface OpenConversation {
   id: string;
   title?: string | null;
   mode?: string;
+  /** There is no such conversation (Conversations.stopped): it was deleted, or its link is wrong. */
+  gone?: boolean;
 }
 
 /**
@@ -65,7 +67,7 @@ export function recentItems(saved: SavedConversation[], current?: OpenConversati
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
     ...modeOf(current?.id === s.id ? (current.mode ?? s.mode) : s.mode),
   }));
-  if (!current) return rows.slice(0, RECENT_LIMIT);
+  if (!current || current.gone) return rows.slice(0, RECENT_LIMIT);
   if (rows.some((r) => r.id === current.id)) {
     // A saved current conversation that fell outside the limit cannot happen (the list is the newest), but the cut
     // below must never drop it.

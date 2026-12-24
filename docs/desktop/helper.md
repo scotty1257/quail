@@ -485,3 +485,13 @@ arrives afterwards, as it can on a socket the server has not seen the end of.
 A client cut off partway through the replay that follows a `reset: true` must send its next `session.attach` without a
 `generation`. The replay's frames borrow the newest seqs the engine has used, so the last one it got says nothing about
 what it missed. An answered `session.snapshot`, sent after the reply with `reset: true`, says the replay is all in.
+
+1.25 also adds one frame from the hub. `{ kind: "saved", deleted: [...] }` says that a client pinned, renamed or deleted
+a saved conversation, so what `sessions.list` answers has changed. Like `live`, it goes to
+every client that has said hello, whatever it follows, and is never replayed: a client that connects reads the list.
+`deleted` holds the ids that are gone for good, for a window that shows one.
+
+The hub closes an idle conversation, with a `session.closed`, before it deletes it or removes its project. If the change
+is then refused, or was a removed project, `saved` still follows with an empty `deleted`, and a client that shows the
+closed conversation attaches again: it opens from its save, or the refusal says why it cannot. The hub sends nothing when
+a conversation is saved or titled by its own turns, and the stdio helper never sends this frame.

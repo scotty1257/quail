@@ -475,6 +475,47 @@ describe('the session hub', () => {
     });
   });
 
+  describe('says when the saved conversations change, to every client (protocol 1.25)', () => {
+    const told = (frames: Frame[]) => frames.flatMap((f) => (f.kind === 'saved' ? [f.deleted] : []));
+
+    /** A conversation with one answer in it, saved and still open in `a`. */
+    async function answered(a: ReturnType<typeof client>): Promise<string> {
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      fake.script = [{ content: 'Hello.' }];
+      await a.result('turn.submit', { sessionId, text: 'hi' });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      await waitFor(() => store.hasSession(sessionId) || undefined, 'the save');
+      return sessionId;
+    }
+
+    it('tells a client that follows nothing of a pin, a rename and a delete, and names what was deleted', async () => {
+      const a = client();
+      const elsewhere = client();
+      const sessionId = await answered(a);
+      expect(told(elsewhere.frames)).toEqual([]);
+      await a.result('sessions.pin', { sessionId, pinned: true });
+      await a.result('sessions.rename', { sessionId, title: 'Greeting' });
+      expect(told(elsewhere.frames)).toEqual([[], []]);
+      await a.result('sessions.delete', { sessionIds: [sessionId] });
+      expect(told(elsewhere.frames)).toEqual([[], [], [sessionId]]);
+      expect(told(a.frames)).toEqual(told(elsewhere.frames));
+      const frames = elsewhere.frames.filter((f) => f.kind === 'saved');
+      expect(frames.every((f) => decodeFrame(JSON.stringify(f)).ok)).toBe(true);
+    });
+
+    it('says nothing after a refusal, unless a conversation was closed for it', async () => {
+      const a = client();
+      const elsewhere = client();
+      expect((await a.call('sessions.pin', { sessionId: 'nobody', pinned: true })).ok).toBe(false);
+      expect((await a.call('sessions.delete', { sessionIds: ['nobody'] })).ok).toBe(false);
+      expect(told(elsewhere.frames)).toEqual([]);
+      // Nothing was said in it, so there is no saved row to delete; it is closed all the same.
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      expect((await a.call('sessions.delete', { sessionIds: [sessionId] })).ok).toBe(false);
+      expect(told(elsewhere.frames)).toEqual([[]]);
+    });
+  });
+
   it('titles a new conversation from its first message as the turn starts, as its save will', async () => {
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;

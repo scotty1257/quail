@@ -50,8 +50,8 @@ export function serveChannel(
   recheck?.unref?.();
   let invalidCount = 0;
   const send = (frame: Frame) => {
-    // The hub tells every attached client what runs; one that has not said hello yet is told nothing.
-    if (frame.kind === 'live' && !helloSeen) return;
+    // The hub tells every attached client what runs and what is saved; one that has not said hello yet is told nothing.
+    if ((frame.kind === 'live' || frame.kind === 'saved') && !helloSeen) return;
     port.post(JSON.stringify(frame));
   };
   const binary =

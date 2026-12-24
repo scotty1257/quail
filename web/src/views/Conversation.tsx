@@ -20,7 +20,7 @@ import {
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
-import { useComposerController } from '../composing';
+import { type ComposerController, useComposerController } from '../composing';
 import type { Connection, EventFrame, UnsureMessage } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
@@ -45,6 +45,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
+import { type Unsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -67,7 +68,7 @@ import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
 import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
-import { ErrorLine, Loading, RetryLine, UnsureLine } from './page';
+import { ErrorLine, Loading, StoppedLine, UnsureLine } from './page';
 import { useRevisions } from './Revise';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
@@ -100,6 +101,12 @@ interface ConversationProps {
   unsure?: readonly UnsureMessage[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
+}
+
+/** What the box holds, or undefined when it is empty. */
+function unsentIn(composer: ComposerController): Unsent | undefined {
+  const { text, attached } = composer.getSnapshot();
+  return text || attached.length ? { text, attached } : undefined;
 }
 
 function ConversationView({
@@ -338,9 +345,10 @@ function ConversationView({
   // What a message offers after Copy: the owner's own words can be edited, retried and deleted; quail's last answer
   // retried; any answer shared.
   const { actionsFor: revisionsOf } = revisions;
+  const gone = stopped?.gone === true;
   const actionsFor = useCallback(
     (message: MessageBlock): MessageAction[] => {
-      const revise = revisionsOf(message);
+      const revise = gone ? [] : revisionsOf(message);
       if (message.kind !== 'assistant') return revise;
       const share: MessageAction = {
         id: 'share',
@@ -355,12 +363,28 @@ function ConversationView({
       };
       return [...revise, share];
     },
-    [revisionsOf, title, model, setError],
+    [revisionsOf, title, model, setError, gone],
   );
   // What it says of a failure reaches the page as `stopped`.
   const askAgain = () => void conversations.attach(sessionId).catch(() => {});
-  // Not Retry: that is what sends a message again (MessageActions).
-  const stoppedLine = stopped && <RetryLine text={stopped.message} label="Try again" onRetry={askAgain} />;
+  // What is written here and not sent: the box is not drawn in a conversation that is gone, and must not take it along.
+  const unsent = gone ? (unsentStore.get(sessionId) ?? unsentIn(composer)) : undefined;
+  const startNew = () => {
+    if (unsent) {
+      unsentStore.arrive(undefined, unsent);
+      unsentStore.keep(sessionId, { text: '', attached: [] });
+    }
+    onGo?.({ page: 'home' });
+  };
+  const stoppedLine = stopped && (
+    <StoppedLine
+      stopped={stopped}
+      unsent={unsent !== undefined}
+      onRetry={askAgain}
+      onNew={startNew}
+      onList={() => onGo?.({ page: 'sessions' })}
+    />
+  );
   if (!state) return stoppedLine ?? <Loading text="Opening the conversation…" />;
 
   const request: ShareRequest = (method, params) => connection.request(method, params);
@@ -471,7 +495,7 @@ function ConversationView({
             onClick={() => void toggleTerminal(sessionId)}
           />
         )}
-        {blocks.some((b) => b.kind !== 'output') && (
+        {!gone && blocks.some((b) => b.kind !== 'output') && (
           <ShareMenu
             what="conversation"
             target={conversationTarget(request, sessionId)}
@@ -490,110 +514,117 @@ function ConversationView({
         <ChatLayout
           scrollButton={<JumpToLatest behind={follow.behind} onJump={follow.jump} />}
           composer={
-            // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
-            <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
-              {stoppedLine}
-              <UnsureLine messages={unsure} />
-              <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-              {question && (
-                <PromptDialog
-                  key={question.promptId}
-                  prompt={question}
-                  later={state.prompts.length - 1}
-                  asked={commandRunning(sessionId)}
-                  onFocused={questionFocused}
-                  onAnswer={(value) => {
-                    if (justReplaced()) return;
-                    noteAnswer();
-                    void connection
-                      .request('prompt.answer', { sessionId, promptId: question.promptId, value })
-                      .catch(() => {});
-                  }}
+            gone ? (
+              <div className="dock" ref={measureDock}>
+                {stoppedLine}
+                <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+              </div>
+            ) : (
+              // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
+              <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
+                {stoppedLine}
+                <UnsureLine messages={unsure} />
+                <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+                {question && (
+                  <PromptDialog
+                    key={question.promptId}
+                    prompt={question}
+                    later={state.prompts.length - 1}
+                    asked={commandRunning(sessionId)}
+                    onFocused={questionFocused}
+                    onAnswer={(value) => {
+                      if (justReplaced()) return;
+                      noteAnswer();
+                      void connection
+                        .request('prompt.answer', { sessionId, promptId: question.promptId, value })
+                        .catch(() => {});
+                    }}
+                  />
+                )}
+                <SessionModelPicker
+                  connection={connection}
+                  sessionId={sessionId}
+                  current={state.status.model}
+                  open={pickingModel}
+                  blocked={question !== undefined}
+                  onClose={closeModelPicker}
+                  onOpen={openModelPicker}
+                  anchorRef={modelButton}
+                  onError={setError}
                 />
-              )}
-              <SessionModelPicker
-                connection={connection}
-                sessionId={sessionId}
-                current={state.status.model}
-                open={pickingModel}
-                blocked={question !== undefined}
-                onClose={closeModelPicker}
-                onOpen={openModelPicker}
-                anchorRef={modelButton}
-                onError={setError}
-              />
-              {revisions.bar}
-              <TalkStatus phase={talk.phase} level={talk.level} onInterrupt={talk.interrupt} />
-              {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
-              {voice && <VoiceAnnouncer text={talk.announcement} />}
-              {/* Last before the composer, so the card meets it (.approval-dock in app.css). */}
-              <ApprovalDock
-                approvals={dock.approvals}
-                onAnswer={answer}
-                onKeep={dock.keep}
-                folder={state.status.cwd}
-                auto={state.status.auto}
-                session={sessionId}
-                caughtUp={state.caughtUp}
-              />
-              <Composer
-                connection={connection}
-                controller={composer}
-                sessionId={sessionId}
-                busy={state.status.busy}
-                approvalWaiting={approvalWaiting}
-                escapeTaken={pageTakesEscape({
-                  speaking: speaking || talk.phase === 'speaking',
-                  editing: revisions.editing !== undefined,
-                  prompt: question !== undefined,
-                  comparing: comparing !== undefined,
-                })}
-                // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too, and
-                // while a command asks something it is the way back to the question, above the box.
-                onCycleMode={cycleStep && !approvalWaiting && !question ? () => takeStep(cycleStep) : undefined}
-                queue={state.queue}
-                queueIds={state.queueIds}
-                queueForOwner={state.queueForOwner}
-                onError={setError}
-                voice={voice}
-                talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
-                beforeSend={
-                  <ContextMeter
-                    used={state.status.contextUsed}
-                    limit={state.status.contextLimit}
-                    compactAt={state.status.contextCompactAt}
-                    buttonRef={contextMenu.button}
-                    asked={contextMenu.asked}
-                    open={contextMenu.shown}
-                  />
-                }
-                footer={
-                  <StatusBar
-                    status={state.status}
-                    approvalWaiting={approvalWaiting}
-                    questionWaiting={approvalWaiting && questionWaits(blocks)}
-                    // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
-                    modelButton={modelButton}
-                    onPickThink={(level) =>
-                      askFor(() => connection.request('command.invoke', { sessionId, line: thinkLine(level) }))
-                    }
-                    onToggleAuto={() => takeStep({ kind: 'auto', on: !state.status.auto })}
-                    onTogglePlan={() => takeStep({ kind: 'plan', on: !state.status.planMode })}
-                  />
-                }
-              />
-              {/* After the composer, whose ring it opens at: the menu looks for its button as it is drawn, so before it
-                  the press that follows the first count would find no menu. */}
-              <SessionContextMenu
-                connection={connection}
-                sessionId={sessionId}
-                open={contextMenu.shown}
-                blocked={question !== undefined}
-                onClose={contextMenu.close}
-                onOpen={contextMenu.open}
-                anchorRef={contextMenu.button}
-              />
-            </div>
+                {revisions.bar}
+                <TalkStatus phase={talk.phase} level={talk.level} onInterrupt={talk.interrupt} />
+                {talk.phase === 'off' && speaking && <ReadingAloud onStop={stopSpeaking} />}
+                {voice && <VoiceAnnouncer text={talk.announcement} />}
+                {/* Last before the composer, so the card meets it (.approval-dock in app.css). */}
+                <ApprovalDock
+                  approvals={dock.approvals}
+                  onAnswer={answer}
+                  onKeep={dock.keep}
+                  folder={state.status.cwd}
+                  auto={state.status.auto}
+                  session={sessionId}
+                  caughtUp={state.caughtUp}
+                />
+                <Composer
+                  connection={connection}
+                  controller={composer}
+                  sessionId={sessionId}
+                  busy={state.status.busy}
+                  approvalWaiting={approvalWaiting}
+                  escapeTaken={pageTakesEscape({
+                    speaking: speaking || talk.phase === 'speaking',
+                    editing: revisions.editing !== undefined,
+                    prompt: question !== undefined,
+                    comparing: comparing !== undefined,
+                  })}
+                  // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too, and
+                  // while a command asks something it is the way back to the question, above the box.
+                  onCycleMode={cycleStep && !approvalWaiting && !question ? () => takeStep(cycleStep) : undefined}
+                  queue={state.queue}
+                  queueIds={state.queueIds}
+                  queueForOwner={state.queueForOwner}
+                  onError={setError}
+                  voice={voice}
+                  talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
+                  beforeSend={
+                    <ContextMeter
+                      used={state.status.contextUsed}
+                      limit={state.status.contextLimit}
+                      compactAt={state.status.contextCompactAt}
+                      buttonRef={contextMenu.button}
+                      asked={contextMenu.asked}
+                      open={contextMenu.shown}
+                    />
+                  }
+                  footer={
+                    <StatusBar
+                      status={state.status}
+                      approvalWaiting={approvalWaiting}
+                      questionWaiting={approvalWaiting && questionWaits(blocks)}
+                      // The menu owns the button's toggle; while a command's question is in the way it opens nothing.
+                      modelButton={modelButton}
+                      onPickThink={(level) =>
+                        askFor(() => connection.request('command.invoke', { sessionId, line: thinkLine(level) }))
+                      }
+                      onToggleAuto={() => takeStep({ kind: 'auto', on: !state.status.auto })}
+                      onTogglePlan={() => takeStep({ kind: 'plan', on: !state.status.planMode })}
+                    />
+                  }
+                />
+                {/* After the composer, whose ring it opens at: the menu looks for its button as it is drawn, so before
+                    it the press that follows the first count would find no menu. */}
+                <SessionContextMenu
+                  connection={connection}
+                  sessionId={sessionId}
+                  open={contextMenu.shown}
+                  blocked={question !== undefined}
+                  onClose={contextMenu.close}
+                  onOpen={contextMenu.open}
+                  anchorRef={contextMenu.button}
+                />
+              </div>
+            )
           }
           emptyState={
             <>

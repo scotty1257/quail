@@ -84,7 +84,7 @@ describe('serveChannel', () => {
     expect(m.posted.some((f) => f.kind === 'ready')).toBe(true);
   });
 
-  it('says nothing of which conversations run until the client has said hello', () => {
+  it('says nothing of which conversations run or are saved until the client has said hello', () => {
     const m = memoryPort();
     let tell: (f: Frame) => void = () => {};
     const attach: SessionHub['attach'] = (out) => {
@@ -93,11 +93,15 @@ describe('serveChannel', () => {
     };
     serveChannel(m.port, { attach }, { operator: false });
     const live = { kind: 'live' as const, sessionId: 's1', running: true, waiting: false };
+    const saved = { kind: 'saved' as const, deleted: ['s1'] };
     tell(live);
+    tell(saved);
     expect(m.posted).toEqual([]);
     m.send(hello);
     tell(live);
     expect(m.posted.at(-1)).toEqual(live);
+    tell(saved);
+    expect(m.posted.at(-1)).toEqual(saved);
   });
 
   it('does not offer voice in its ready frame when the hub has no speech', () => {

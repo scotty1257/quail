@@ -57,6 +57,10 @@ describe('recentItems', () => {
     expect('updated' in items[0]).toBe(false);
   });
 
+  it('does not list an open conversation that is gone', () => {
+    expect(recentItems(rows(1), { id: 'deleted', title: 'Coveys', gone: true }).map((i) => i.id)).toEqual(['s0']);
+  });
+
   it('lets the live title win over the saved one', () => {
     expect(recentItems(rows(2), { id: 's1', title: 'Live' }).map((r) => r.title)).toEqual(['T0', 'Live']);
     expect(recentItems(rows(2), { id: 's1' }).map((r) => r.title)).toEqual(['T0', 'T1']);

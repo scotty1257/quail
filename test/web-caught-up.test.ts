@@ -25,6 +25,7 @@ function page() {
   const asked: Asked[] = [];
   const connection = {
     onState: () => () => {},
+    onSaved: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       deliver = fn;
       return () => {};

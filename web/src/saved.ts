@@ -49,13 +49,22 @@ export interface SavedStore {
   pin(id: string, pinned: boolean): Promise<void>;
   /** Deletes each in turn (deleteEach has why), then reads the list again whatever came of it. */
   remove(ids: string[], onProgress?: (done: number) => void): Promise<DeleteOutcome>;
+  /**
+   * The engine said a client changed the saved conversations (Connection.onSaved): counts as an edit, a moment later,
+   * so deleting many on another device reads the list a few times and not once each. The engine tells the page that
+   * made the change too, which the store reads the list for itself.
+   */
+  changedElsewhere(): void;
 }
 
+/** How long changes made elsewhere are gathered before the list is read again. */
+const GATHER_MS = 150;
+
 /**
- * The store over the engine's sessions.* methods. The engine sends no frame when the saved list changes, so changes
- * made elsewhere (another tab or device, a new conversation being titled, a live one saving) are learned by reading
- * the list again: the app calls refresh when the connection comes back, the page or the open conversation changes,
- * or the open conversation's title does (main.tsx).
+ * The store over the engine's sessions.* methods. The engine says when a client renames, pins or deletes a saved
+ * conversation (changedElsewhere). It says nothing when one is saved, so that is learned by reading the list again: the
+ * app calls refresh when the connection comes back, the page or the open conversation changes, or the open
+ * conversation's title does (main.tsx).
  */
 export function savedStore(request: Request): SavedStore {
   let view: SavedView = { limit: 0, edits: 0 };
@@ -65,6 +74,9 @@ export function savedStore(request: Request): SavedStore {
   // The limit the latest request asked for, so a listener wanting no more than that does not ask again.
   let asked = 0;
   let scheduled = false;
+  // The changes this page is making now: each reads the list again itself when it is done.
+  let changing = 0;
+  let gathering = false;
 
   const set = (next: Partial<SavedView>) => {
     view = { ...view, ...next };
@@ -92,6 +104,17 @@ export function savedStore(request: Request): SavedStore {
     set({ edits: view.edits + 1 });
     refresh();
   };
+  /** Makes a change here, then reads the list again; a refused one leaves it as it was. */
+  const change = async <T>(make: () => Promise<T>): Promise<T> => {
+    changing += 1;
+    try {
+      const made = await make();
+      edited();
+      return made;
+    } finally {
+      changing -= 1;
+    }
+  };
 
   return {
     view: () => view,
@@ -108,17 +131,19 @@ export function savedStore(request: Request): SavedStore {
       return reply.sessions;
     },
     async rename(sessionId, title) {
-      await request('sessions.rename', { sessionId, title });
-      edited();
+      await change(() => request('sessions.rename', { sessionId, title }));
     },
     async pin(sessionId, pinned) {
-      await request('sessions.pin', { sessionId, pinned });
-      edited();
+      await change(() => request('sessions.pin', { sessionId, pinned }));
     },
-    async remove(ids, onProgress) {
-      const outcome = await deleteEach(request, ids, onProgress);
-      edited();
-      return outcome;
+    remove: (ids, onProgress) => change(() => deleteEach(request, ids, onProgress)),
+    changedElsewhere() {
+      if (changing > 0 || gathering) return;
+      gathering = true;
+      setTimeout(() => {
+        gathering = false;
+        edited();
+      }, GATHER_MS);
     },
   };
 }

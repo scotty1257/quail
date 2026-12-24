@@ -19,7 +19,7 @@ import * as store from '../store/db';
 import { isInside } from '../tools/fs';
 import type { ShownImage, ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
-import { type DataContext, isDataRequest, serveData } from './data';
+import { changesSaved, type DataContext, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
 import { type Asked, RequestMemory } from './outcomes';
 import type { ErrorCode } from './protocol/errors';
@@ -357,12 +357,18 @@ export class SessionHub {
       // The conversations a data method closed stay closed until it has finished (a delete's rows go after its closes).
       const held: string[] = [];
       let served: Awaited<ReturnType<typeof serveData>>;
+      let changed = false;
+      let deleted: string[] = [];
       try {
         served = await serveData(this.dataContext(client, held), frame);
+        changed = served.ok && changesSaved(frame);
+        if (changed && frame.method === 'sessions.delete') deleted = frame.params.sessionIds;
       } finally {
         for (const id of held) this.deleting.delete(id);
+        this.asked.forget(deleted);
+        // A conversation closed for a change that was then refused still needs its pages told: they ask for it again.
+        if (changed || held.length > 0) this.tellSaved(deleted);
       }
-      if (served.ok && frame.method === 'sessions.delete') this.asked.forget(frame.params.sessionIds);
       if (served.ok)
         return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
       return reply(client, frame.requestId, served.error.code, served.error.message);
@@ -778,6 +784,11 @@ export class SessionHub {
     if (now.running || now.waiting) this.active.set(id, now);
     else this.active.delete(id);
     for (const client of this.attached) send(client, { kind: 'live', sessionId: id, ...now });
+  }
+
+  /** Tells every attached client that the saved conversations changed, and which are gone, so each list reads again. */
+  private tellSaved(deleted: string[]): void {
+    for (const client of this.attached) send(client, { kind: 'saved', deleted });
   }
 
   /**

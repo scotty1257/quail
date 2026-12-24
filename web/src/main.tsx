@@ -85,6 +85,7 @@ forgetUnsentOnSignOut(connection);
 const request = connection.request.bind(connection) as Connection['request'];
 /** The saved conversations, which the sidebar's Recent list and the Conversations page both show and change. */
 const saved = savedStore(request);
+connection.onSaved(() => saved.changedElsewhere());
 /** Which conversations run or wait for an answer, for the marks in Recent. */
 const live = liveActivity(connection);
 /** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
@@ -182,12 +183,17 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? isWorking(conversations.get(openId)) : false),
   );
+  // One that was deleted, here or elsewhere, stays on screen and leaves Recent.
+  const gone = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (openId ? conversations.stopped(openId)?.gone : undefined),
+  );
   const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
   // Each Recent row's ⋯ menu, the Conversations page's own, with its Delete question and Preview beside the page.
   const recentMenu = useRecentMenu({ saved, request, onError: setError });
-  // The engine says nothing when the saved list changes elsewhere (another tab or device, a conversation saving or
-  // being titled), so the list is read again whenever it may have: on reconnecting, on a new page or conversation,
-  // and when the open conversation's title changes. A change made through the store reads it again by itself.
+  // The engine says when a page renames, pins or deletes a conversation, and nothing when one is saved or titled, so
+  // the list is also read again whenever that may have happened: on reconnecting, on a new page or conversation, and
+  // when the open conversation's title changes. A change made through the store reads it again by itself.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
   useEffect(() => {
     if (state === 'ready') saved.refresh();
@@ -332,7 +338,7 @@ function App() {
       recent={withActivity(
         recentItems(
           savedRows.slice(0, RECENT_LIMIT),
-          openId ? { id: openId, title: liveTitle, mode: liveMode } : undefined,
+          openId ? { id: openId, title: liveTitle, mode: liveMode, gone } : undefined,
         ),
         activities,
       )}

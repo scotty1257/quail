@@ -86,6 +86,7 @@ afterEach(() => vi.useRealTimers());
 async function follow(): Promise<{ store: Conversations; connection: Connection; send: (body: object) => void }> {
   const listeners = new Set<(f: EventFrame) => void>();
   const connection = {
+    onSaved: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);

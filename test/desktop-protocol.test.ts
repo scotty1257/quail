@@ -131,6 +131,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-viewer-select.json',
       'request-viewer-snapshot-error.json',
       'request-viewer-snapshot.json',
+      'saved.json',
     ]);
   });
 

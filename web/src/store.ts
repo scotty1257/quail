@@ -7,7 +7,14 @@ import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../.
 import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
-import { type Connection, type EventFrame, MAX_ATTACH_DROPS, type MethodParams, untilAnswered } from './connection';
+import {
+  type Connection,
+  type EventFrame,
+  MAX_ATTACH_DROPS,
+  type MethodParams,
+  type RequestError,
+  untilAnswered,
+} from './connection';
 import { oncePerFrame } from './frames';
 import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
@@ -429,11 +436,22 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
 /** Why the page does not hear from a conversation it was asked to show, in words for the owner. */
 export interface Stopped {
   message: string;
+  /** There is no such conversation any more, or never was: asking again cannot bring it. */
+  gone?: true;
 }
 
 /** What the page says of a conversation it let go of because every connection dropped as it attached. */
 const GAVE_UP: Stopped = {
   message: `The connection dropped ${MAX_ATTACH_DROPS} times in a row while Quail was opening this conversation, so it stopped trying.`,
+};
+
+/** What the page says of a conversation that was deleted, here or on another page or device. */
+const DELETED: Stopped = { message: 'This conversation was deleted.', gone: true };
+
+/** What it says of one it showed that the engine no longer has, when it did not hear why: it was offline. */
+const GONE: Stopped = {
+  message: 'Quail no longer has this conversation. It was deleted, or closed before anything was said in it.',
+  gone: true,
 };
 
 /**
@@ -462,6 +480,8 @@ export class Conversations {
   private readonly rebuilding = new Set<string>();
   /** Why the page does not hear from a conversation it was asked to show; it is asked for again by attach(). */
   private readonly stops = new Map<string, Stopped>();
+  /** The conversations the engine said it closed, until it says what came of the change it closed them for. */
+  private readonly closed = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly telling = oncePerFrame(() => {
     for (const fn of this.listeners) fn();
@@ -480,7 +500,10 @@ export class Conversations {
       // conversation lets them go. A reset frame comes in order with every frame before it, so the page knows what
       // the messages it replays are.
       if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId, 'heard');
-      if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
+      if (frame.controller?.kind === 'session.closed') {
+        forgetSentImages(frame.sessionId);
+        this.closed.add(frame.sessionId);
+      }
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
       const next = applyFrame(state, frame, this.now());
       // The rebuild comes straight after the reset, as a replay does after its reply: wait it out the same way.
@@ -492,6 +515,22 @@ export class Conversations {
         this.set(frame.sessionId, next, STREAMS.has(frame.event?.type ?? ''));
       }
     });
+    connection.onSaved(({ deleted }) => this.savedChanged(deleted));
+  }
+
+  /**
+   * The saved conversations changed. One that was deleted is over. The engine closes a conversation for a delete or a
+   * removed project before it makes the change, so one that was closed and is not deleted is asked for again: it opens
+   * from its save, or the engine says why it cannot.
+   */
+  private savedChanged(deleted: string[]): void {
+    for (const id of deleted) {
+      this.closed.delete(id);
+      if (!this.states.has(id)) continue;
+      this.connection.unfollow(id);
+      this.stop(id, DELETED);
+    }
+    for (const id of [...this.closed]) void this.attach(id).catch(() => {});
   }
 
   get(sessionId: string): ConversationState | undefined {
@@ -549,9 +588,12 @@ export class Conversations {
   /**
    * Follows a conversation the hub is already running (another tab's, or one reopened from a link). Rejects only with
    * the engine's refusal, or when the connection has let go of the conversation: over a dropped connection it goes on
-   * waiting, as the page shows that it is reconnecting. `stopped` then says why.
+   * waiting, as the page shows that it is reconnecting. `stopped` then says why. One that is gone is not asked for.
    */
   async attach(sessionId: string): Promise<void> {
+    this.closed.delete(sessionId);
+    const known = this.stops.get(sessionId);
+    if (known?.gone) throw new Error(known.message);
     if (this.stops.delete(sessionId)) this.notify();
     this.follow(sessionId);
     const ask = async () => {
@@ -566,9 +608,19 @@ export class Conversations {
     try {
       this.attached(sessionId, await untilAnswered(ask));
     } catch (e) {
-      this.stop(sessionId, { message: (e as Error).message });
+      this.refused(sessionId, e as RequestError);
       throw e;
     }
+  }
+
+  /** The conversation did not attach: `why` is the engine's refusal, or that the connection let go of it. */
+  private refused(sessionId: string, why: Partial<RequestError> & Error): void {
+    // The engine said meanwhile that it was deleted, which says more than there being none.
+    if (this.stops.get(sessionId)?.gone) return;
+    const gone = why.code === 'notFound';
+    if (gone) this.connection.unfollow(sessionId);
+    if (gone && this.states.has(sessionId)) this.stop(sessionId, GONE);
+    else this.stop(sessionId, { message: why.message, ...(gone ? { gone } : {}) });
   }
 
   private stop(sessionId: string, why: Stopped): void {
@@ -585,6 +637,7 @@ export class Conversations {
       lastSeq: () => this.lastSeq(sessionId),
       generation: () => this.generationOf(sessionId).generation,
       attached: (result) => this.attached(sessionId, result),
+      refused: (why) => this.refused(sessionId, why),
       letGo: () => this.stop(sessionId, GAVE_UP),
     });
   }
@@ -613,6 +666,7 @@ export class Conversations {
 
   private attached(sessionId: string, result: Record<string, unknown>): void {
     this.stops.delete(sessionId);
+    this.closed.delete(sessionId);
     this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {

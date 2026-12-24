@@ -71,6 +71,7 @@ async function page() {
   const asked: { method: string; resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }[] = [];
   const connection = {
     onState: () => () => {},
+    onSaved: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       delivers.push(fn);
       return () => {};

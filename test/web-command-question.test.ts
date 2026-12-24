@@ -85,6 +85,7 @@ async function open() {
   const listeners = new Set<(f: EventFrame) => void>();
   const requests: { method: string; params: Record<string, unknown> }[] = [];
   const connection = {
+    onSaved: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       listeners.add(fn);
       return () => listeners.delete(fn);

@@ -93,6 +93,12 @@ export function isDataRequest(frame: RequestFrame): frame is DataRequest {
   return (DATA_METHODS as readonly string[]).includes(frame.method);
 }
 
+/** The data methods that change what sessions.list answers: once one is done, the hub tells every client. */
+const CHANGES_SAVED: ReadonlySet<string> = new Set(['sessions.pin', 'sessions.rename', 'sessions.delete']);
+
+/** Whether a data request that succeeded changed the saved conversations. */
+export const changesSaved = (frame: DataRequest): boolean => CHANGES_SAVED.has(frame.method);
+
 /** What a data method needs from whoever serves it (the hub). */
 export interface DataContext {
   config: Config;

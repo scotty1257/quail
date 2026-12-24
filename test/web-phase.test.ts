@@ -333,6 +333,7 @@ describe('the phase through the store', () => {
     const fences: (() => void)[] = [];
     const connection = {
       onState: () => () => {},
+      onSaved: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver.push(fn);
         return () => {};

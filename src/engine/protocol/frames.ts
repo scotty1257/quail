@@ -172,6 +172,17 @@ const liveFrame = z.strictObject({
   extensions: extensionsSchema.optional(),
 });
 
+/**
+ * The saved conversations changed (1.25): one was pinned, renamed or deleted, or closed for a delete or a removed
+ * project, by any client. The hub sends it to every client once the change is made, so each reads its list again.
+ * `deleted` holds the whole ids of those that are gone for good, which a window may be showing.
+ */
+const savedFrame = z.strictObject({
+  kind: z.literal('saved'),
+  deleted: z.array(z.string().min(1)),
+  extensions: extensionsSchema.optional(),
+});
+
 const logFrame = z.strictObject({
   kind: z.literal('log'),
   level: z.enum(['debug', 'info', 'warn', 'error']),
@@ -188,6 +199,7 @@ const framesByKind = {
   reply: replyFrame,
   event: eventFrame,
   live: liveFrame,
+  saved: savedFrame,
   log: logFrame,
 };
 
@@ -200,6 +212,7 @@ export const frameSchema = z.union([
   framesByKind.reply,
   framesByKind.event,
   framesByKind.live,
+  framesByKind.saved,
   framesByKind.log,
 ]);
 

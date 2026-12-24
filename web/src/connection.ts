@@ -8,6 +8,8 @@ import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
 export type LiveFrame = Extract<Frame, { kind: 'live' }>;
+/** The saved conversations changed, and which of them are gone; every client gets it. */
+export type SavedFrame = Extract<Frame, { kind: 'saved' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
 export type { MethodResult };
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
@@ -98,6 +100,11 @@ export interface Follower {
   generation?(): string | undefined;
   /** The attach reply: a snapshot, with `reset: true` when the frames that follow are a replay to fold from empty. */
   attached(result: Record<string, unknown>): void;
+  /**
+   * The engine refused the attach after a reconnect. The connection goes on following, and asks again on the next
+   * socket, unless there is no such conversation (`notFound`).
+   */
+  refused?(why: RequestError): void;
   /** The connection no longer follows the conversation: MAX_ATTACH_DROPS connections in a row dropped as it attached. */
   letGo?(): void;
 }
@@ -186,6 +193,7 @@ export class Connection {
   private readonly unsureListeners = new Set<() => void>();
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
   private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
+  private readonly savedListeners = new Set<(frame: SavedFrame) => void>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
   private readonly followers = new Map<string, Follower>();
 
@@ -386,6 +394,12 @@ export class Connection {
     return () => this.liveListeners.delete(fn);
   }
 
+  /** Calls `fn` when any client changed the saved conversations (saved.ts, store.ts). */
+  onSaved(fn: (frame: SavedFrame) => void): () => void {
+    this.savedListeners.add(fn);
+    return () => this.savedListeners.delete(fn);
+  }
+
   onState(fn: (state: ConnectionState) => void): () => void {
     this.stateListeners.add(fn);
     fn(this.state);
@@ -401,6 +415,11 @@ export class Connection {
   follow(sessionId: string, follower: Follower): () => void {
     this.followers.set(sessionId, follower);
     return () => this.followers.delete(sessionId);
+  }
+
+  /** Follow a conversation no more: there is none to attach again. */
+  unfollow(sessionId: string): void {
+    this.followers.delete(sessionId);
   }
 
   private open(): void {
@@ -474,6 +493,7 @@ export class Connection {
     }
     if (frame.kind === 'event') for (const fn of this.eventListeners) fn(frame);
     if (frame.kind === 'live') for (const fn of this.liveListeners) fn(frame);
+    if (frame.kind === 'saved') for (const fn of this.savedListeners) fn(frame);
     if (frame.kind === 'reject') {
       this.stopped = true;
       this.setState('offline');
@@ -502,7 +522,9 @@ export class Connection {
         // Only the engine's word that there is no such conversation ends the following. After anything else (the
         // connection dropped again, the engine could not open it just now) the next socket asks again.
         (e: RequestError) => {
-          if (e.code === 'notFound') this.followers.delete(sessionId);
+          if (connectionDropped(e)) return;
+          if (e.code === 'notFound') this.unfollow(sessionId);
+          follower.refused?.(e);
         },
       ),
     );

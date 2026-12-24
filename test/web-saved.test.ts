@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SessionRow } from '../src/engine/protocol/results';
 import { RequestError } from '../web/src/connection';
 import { RECENT_LIMIT } from '../web/src/recent';
@@ -218,6 +218,39 @@ describe('the saved-conversations store', () => {
     expect(store.view()).toBe(before);
     expect(l.seen).toHaveLength(1);
     expect(engine.sent.filter(([m]) => m === 'sessions.list')).toHaveLength(1);
+  });
+
+  it('reads the list and the search again when the engine says it changed elsewhere, once for changes together', async () => {
+    const engine = fakeEngine([row('a', 1), row('b', 2)]);
+    const store = savedStore(engine.request);
+    const l = listen(store, RECENT_LIMIT);
+    await settle();
+    const loads = () => engine.sent.filter(([method]) => method === 'sessions.list').length;
+    const { edits } = store.view();
+    const before = loads();
+    engine.saved.delete('a');
+    for (let i = 0; i < 5; i++) store.changedElsewhere();
+    await vi.waitFor(() => expect(l.rows()).toEqual(['b']));
+    expect(loads()).toBe(before + 1);
+    expect(store.view().edits).toBe(edits + 1);
+  });
+
+  it('leaves the list alone while it deletes several itself, and reads it once at the end', async () => {
+    const engine = fakeEngine([row('a', 1), row('b', 2), row('c', 3)]);
+    // The engine tells every page of each delete, the one that asked for it too.
+    const send = engine.request as unknown as (method: string, params: Record<string, unknown>) => Promise<unknown>;
+    const store: SavedStore = savedStore((async (method: string, params: Record<string, unknown>) => {
+      const reply = await send(method, params);
+      if (method === 'sessions.delete') store.changedElsewhere();
+      return reply;
+    }) as never);
+    const l = listen(store, RECENT_LIMIT);
+    await settle();
+    const { edits } = store.view();
+    await store.remove(['a', 'b']);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(l.rows()).toEqual(['c']);
+    expect(store.view().edits).toBe(edits + 1);
   });
 
   it('stops telling a listener that has gone, and loads nothing with none left', async () => {

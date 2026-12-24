@@ -228,6 +228,8 @@ describe('sessionMockupSource', () => {
     const reconnected = {
       ...connection,
       follow: () => {},
+      onState: () => () => {},
+      onSaved: () => () => {},
       request: (method: string) =>
         method === 'session.snapshot' ? new Promise(() => {}) : Promise.resolve({ mockups: summary(1) }),
     } as unknown as Connection;

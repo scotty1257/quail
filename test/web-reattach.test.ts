@@ -620,6 +620,80 @@ describe('a connection that drops around a message', () => {
   });
 });
 
+describe('a conversation deleted on another page or device', () => {
+  /** A page showing a conversation with one answer in it, and another page. */
+  async function shown() {
+    const a = page();
+    const b = page();
+    const sessionId = await a.conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'Hello.' }];
+    await a.conversations.submit(sessionId, 'hi');
+    await waitFor(() => a.conversations.get(sessionId)?.ended, 'the turn to end');
+    await waitFor(() => store.hasSession(sessionId) || undefined, 'the save');
+    return { a, b, sessionId };
+  }
+  const blocks = (p: ReturnType<typeof page>, id: string) => p.conversations.get(id)?.transcript.blocks.length;
+
+  it('is said to be deleted by the page showing it, which keeps the transcript and asks for it no more', async () => {
+    const { a, b, sessionId } = await shown();
+    const before = blocks(a, sessionId);
+    await b.connection.request('sessions.delete', { sessionIds: [sessionId] });
+    const stopped = await waitFor(() => a.conversations.stopped(sessionId), 'the page to say so');
+    expect(stopped).toEqual({ message: 'This conversation was deleted.', gone: true });
+    expect(blocks(a, sessionId)).toBe(before);
+    // Going back to it says the same, and so does the next connection: nothing is asked of the engine.
+    const asked: string[] = [];
+    const handle = a.connection.request.bind(a.connection);
+    vi.spyOn(a.connection, 'request').mockImplementation(((method: never, params: never) => {
+      asked.push(method);
+      return handle(method, params);
+    }) as typeof a.connection.request);
+    await expect(a.conversations.attach(sessionId)).rejects.toThrow('This conversation was deleted.');
+    a.sockets[0].drop();
+    await waitFor(() => (a.states.at(-1) === 'ready' && a.sockets.length === 2) || undefined, 'the next socket');
+    expect(asked).toEqual([]);
+    expect(a.conversations.stopped(sessionId)).toEqual(stopped);
+  });
+
+  it('is found gone by a page that was offline when it was deleted', async () => {
+    const waiting: (() => void)[] = [];
+    const a = page((_ms, fn) => void waiting.push(fn));
+    const b = page();
+    const sessionId = await a.conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'Hello.' }];
+    await a.conversations.submit(sessionId, 'hi');
+    await waitFor(() => a.conversations.get(sessionId)?.ended, 'the turn to end');
+    await waitFor(() => store.hasSession(sessionId) || undefined, 'the save');
+    a.sockets[0].drop();
+    const back = await waitFor(() => waiting[0], 'the retry');
+    await b.connection.request('sessions.delete', { sessionIds: [sessionId] });
+    back();
+    expect(await waitFor(() => a.conversations.stopped(sessionId), 'the page to say so')).toEqual({
+      message: 'Quail no longer has this conversation. It was deleted, or closed before anything was said in it.',
+      gone: true,
+    });
+  });
+
+  it('is opened again, not called deleted, when it was closed for a delete that was then refused', async () => {
+    const { a, b, sessionId } = await shown();
+    vi.spyOn(store, 'deleteSessionsById').mockImplementationOnce(() => {
+      throw new Error('database is locked');
+    });
+    await b.connection.request('sessions.delete', { sessionIds: [sessionId] }).catch(() => {});
+    await waitFor(
+      () => (a.conversations.resets(sessionId) === 1 && a.conversations.caughtUp(sessionId)) || undefined,
+      'it back',
+    );
+    expect(a.conversations.stopped(sessionId)).toBeUndefined();
+    fake.script = [{ content: 'Still here.' }];
+    await a.conversations.submit(sessionId, 'there?');
+    await waitFor(
+      () => JSON.stringify(a.conversations.get(sessionId)).includes('Still here.') || undefined,
+      'an answer',
+    );
+  });
+});
+
 describe('a page that slept through an engine restart', () => {
   it('a page that slept through an idle close and a reopen is rebuilt, not patched with the new engine’s frames', async () => {
     await newHub({ idleCloseMs: 30 });

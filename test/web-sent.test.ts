@@ -201,6 +201,7 @@ describe("a conversation's sent images, as the page keeps them", () => {
     let deliver: (f: EventFrame) => void = () => {};
     const connection = {
       onState: () => () => {},
+      onSaved: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver = fn;
       },
@@ -229,6 +230,7 @@ describe("a conversation's sent images, as the page keeps them", () => {
   it('lets them go when attaching again finds the conversation rebuilt', async () => {
     const connection = {
       onState: () => {},
+      onSaved: () => () => {},
       onEvent: () => {},
       follow: () => {},
       request: async () => ({ reset: true }),
@@ -496,6 +498,7 @@ describe('a revise in the page, end to end', () => {
     let deliver: (f: EventFrame) => void = () => {};
     const connection = {
       onState: () => () => {},
+      onSaved: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver = fn;
       },
@@ -542,6 +545,7 @@ describe('a revise in the page, end to end', () => {
   const rebuiltOnAttach = () =>
     new Conversations({
       onState: () => {},
+      onSaved: () => () => {},
       onEvent: () => {},
       follow: () => {},
       request: async () => ({ reset: true }),
