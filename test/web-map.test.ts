@@ -770,7 +770,7 @@ describe("a route's climb", () => {
       [45.55, -122.57],
       [45.51, -122.59],
     ],
-    distance: 4444,
+    distance: 800,
     profile: [60, 185, 55, 170, 120],
     climb: 240,
     descent: 180,
@@ -783,9 +783,9 @@ describe("a route's climb", () => {
     expect(climbView(ride(), false)).toMatchObject({
       climb: '240 m',
       descent: '180 m',
-      top: '185 m',
-      bottom: '55 m',
-      length: '4.4 km',
+      high: '185 m',
+      low: '55 m',
+      length: '800 m',
       words: 'Climbs 240 metres and drops 180 metres. The lowest point is at 55 metres and the highest at 185 metres.',
     });
   });
@@ -794,9 +794,9 @@ describe("a route's climb", () => {
     expect(climbView(ride({ climb: 1000 }), true)).toMatchObject({
       climb: '3,281 ft',
       descent: '591 ft',
-      top: '607 ft',
-      bottom: '180 ft',
-      length: '2.8 mi',
+      high: '607 ft',
+      low: '180 ft',
+      length: '0.5 mi',
       words: 'Climbs 3,281 feet and drops 591 feet. The lowest point is at 180 feet and the highest at 607 feet.',
     });
   });
@@ -811,16 +811,31 @@ describe("a route's climb", () => {
   });
 
   it('is a level line for flat ground, with no number that is not one', () => {
-    const view = climbView(ride({ profile: [12, 12, 12], climb: 0, descent: 0 }), false);
+    const view = climbView(ride({ distance: 300, profile: [12, 12, 12], climb: 0, descent: 0 }), false);
     expect(new Set(heights(view?.line)).size).toBe(1);
     expect(JSON.stringify(view)).not.toMatch(/NaN|Infinity|null/);
-    expect(view).toMatchObject({ climb: '0 m', descent: '0 m', bottom: '12 m', top: `${12 + FLAT_SPAN} m` });
-    expect(view?.words).toContain('The lowest point is at 12 metres and the highest at 12 metres.');
+    // One height, since its highest and lowest read the same.
+    expect(view).toMatchObject({ climb: '0 m', descent: '0 m', low: '12 m' });
+    expect(view).not.toHaveProperty('high');
+    expect(view?.words).toBe('Climbs 0 metres and drops 0 metres. The route stays at 12 metres.');
   });
 
-  it('draws a wobble of a few metres as nearly flat, not as mountains', () => {
-    const drawn = heights(climbView(ride({ profile: [10, 13, 10, 12] }), false)?.line);
+  it('draws a wobble of a few metres as nearly flat, its highest point labelled where it is drawn', () => {
+    const view = climbView(ride({ profile: [10, 13, 10, 12] }), false);
+    const drawn = heights(view?.line);
     expect(Math.max(...drawn) - Math.min(...drawn)).toBeLessThan(10);
+    expect(view).toMatchObject({ high: '13 m', low: '10 m' });
+    expect(view?.highAt).toBeCloseTo((Math.min(...drawn) / 56) * 100, 1);
+    // A route that fills the scale has its highest point at the top.
+    expect(climbView(ride({ profile: [10, 10 + FLAT_SPAN] }), false)?.highAt).toBeLessThan(10);
+  });
+
+  it('says "at least" when the samples are too far apart to show every hill', () => {
+    const profile = Array.from({ length: 100 }, (_, i) => 60 + i);
+    expect(climbView(ride({ distance: 15_000, profile }), false)?.least).toBe(false);
+    const long = climbView(ride({ distance: 80_000, profile }), false);
+    expect(long?.least).toBe(true);
+    expect(long?.words).toMatch(/^Climbs at least 240 metres and drops at least 180 metres\. The lowest/);
   });
 
   it('is drawn below the sea too, and without a climb the map does not state', () => {
@@ -828,7 +843,7 @@ describe("a route's climb", () => {
       ride({ profile: [-427, -300], climb: undefined, descent: undefined, distance: undefined }),
       false,
     );
-    expect(view).toMatchObject({ bottom: '-427 m', top: '-300 m', length: 'End' });
+    expect(view).toMatchObject({ low: '-427 m', high: '-300 m', length: 'End' });
     expect(view?.climb).toBeUndefined();
     expect(view?.words).toBe('The lowest point is at -427 metres and the highest at -300 metres.');
   });

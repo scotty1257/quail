@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildMapDisplay,
+  climbIsLeast,
   MAP_MAX_ELEVATION,
   MAP_MAX_LABEL,
   MAP_MAX_POINTS,
@@ -531,6 +532,24 @@ describe('the link that opens a map in Apple Maps', () => {
         ],
       }),
     ).toBe("Open in Maps: the route to Powell's City of Books");
+  });
+});
+
+describe('a climb sampled too far apart to be the whole of it', () => {
+  /** A route of `distance` metres with `samples` elevations along it. */
+  const sampled = (distance: number | undefined, samples: number) =>
+    ({ ...climbed, distance, profile: many(samples, 1) }) as MapDisplay;
+
+  it('is one with more than 200 m between its samples', () => {
+    expect(climbIsLeast(sampled(19_800, 100))).toBe(false);
+    expect(climbIsLeast(sampled(19_801, 100))).toBe(true);
+    expect(climbIsLeast(sampled(4444, 51))).toBe(false);
+    expect(climbIsLeast(sampled(201, 2))).toBe(true);
+  });
+
+  it('is not said of a map that does not give its length or its profile', () => {
+    expect(climbIsLeast(sampled(undefined, 100))).toBe(false);
+    expect(climbIsLeast({ kind: 'map', points: [], distance: 100_000, climb: 1, descent: 1 })).toBe(false);
   });
 });
 

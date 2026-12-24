@@ -24,7 +24,7 @@ type Osrm = {
   }[];
 };
 
-/** What to do at one OSRM step ("Turn left onto Main Street"), without how far it goes. */
+/** What to do at one OSRM step ("Turn slight left onto Main Street"), as the model reads it, without how far it goes. */
 function stepWords(s: OsrmStep): string {
   const { type, modifier } = s.maneuver;
   const road = s.name ? ` onto ${s.name}` : '';
@@ -46,20 +46,69 @@ export function stepText(s: OsrmStep): string {
   return s.maneuver.type === 'arrive' ? stepWords(s) : `${stepWords(s)} — ${fmtDistance(s.distance)}`;
 }
 
+/** OSRM's sides, as the card's sentences say them. */
+const SIDES = new Map([
+  ['left', 'left'],
+  ['right', 'right'],
+  ['slight left', 'slightly left'],
+  ['slight right', 'slightly right'],
+  ['sharp left', 'sharply left'],
+  ['sharp right', 'sharply right'],
+]);
+/** The side a manoeuvre goes to ("slightly left"), or undefined when it goes to neither. */
+const sideOf = ({ modifier }: Maneuver) => SIDES.get(modifier ?? '');
+/** The same without how sharply: a fork and a ramp are on one side or the other. */
+const plainSideOf = (maneuver: Maneuver) => sideOf(maneuver)?.replace(/^\w+ly /, '');
+
+/** What a manoeuvre asks for, as the start of a sentence that a road's name can end. */
+function action(maneuver: Maneuver): string {
+  const { type, modifier } = maneuver;
+  const side = sideOf(maneuver);
+  if (type === 'roundabout' || type === 'rotary') return 'Take the roundabout';
+  if (type === 'exit roundabout' || type === 'exit rotary') return 'Leave the roundabout';
+  if (type === 'merge') return side ? `Merge ${side}` : 'Merge';
+  if (modifier === 'uturn') return 'Make a U-turn';
+  if (type === 'fork') return side ? `Keep ${plainSideOf(maneuver)} at the fork` : 'Go straight at the fork';
+  if (type === 'on ramp' || type === 'off ramp')
+    return side ? `Take the ramp on the ${plainSideOf(maneuver)}` : 'Take the ramp';
+  if (!side) return modifier === 'straight' ? 'Continue straight' : 'Continue';
+  // The road bends or changes its name here, and there is no turn to look for.
+  if (type === 'new name' || type === 'notification' || type === 'use lane') return `Continue ${side}`;
+  if (type === 'end of road') return `Turn ${side} at the end of the road`;
+  return type === 'roundabout turn' ? `Turn ${side} at the roundabout` : `Turn ${side}`;
+}
+
+/**
+ * One OSRM step in a plain sentence for the card ("Turn slightly left onto Main Street"). The model's own text keeps
+ * the wording it has always had (stepWords), so the two are written apart.
+ */
+export function cardStepText({ name, maneuver }: OsrmStep): string {
+  if (maneuver.type === 'arrive') return 'Arrive';
+  // Its modifier says which side of the road the start is on, not a way to head.
+  if (maneuver.type === 'depart') return name ? `Start on ${name}` : 'Start';
+  return name ? `${action(maneuver)} onto ${name}` : action(maneuver);
+}
+
 /**
  * The arrow for an OSRM manoeuvre: the nearest of the map's eight turns. A ramp, a fork, a road's end and a roundabout
  * small enough to be a turn go the way their modifier says, slight and sharp alike. So does a type OSRM adds later,
  * which its documentation says to treat as a turn; with no side to go to, it is straight on.
  */
-export function stepTurn({ type, modifier }: Maneuver): MapStep['turn'] {
+export function stepTurn(maneuver: Maneuver): MapStep['turn'] {
+  const { type, modifier } = maneuver;
   if (type === 'depart' || type === 'arrive' || type === 'merge') return type;
   if (type === 'roundabout' || type === 'rotary') return 'roundabout';
   if (modifier === 'uturn') return 'uturn';
-  const side = /^(?:slight |sharp )?(left|right)$/.exec(modifier ?? '')?.[1];
+  const side = plainSideOf(maneuver);
   return side === 'left' || side === 'right' ? side : 'straight';
 }
 
-const mapStep = (s: OsrmStep): MapStep => ({ text: stepWords(s), distance: s.distance, turn: stepTurn(s.maneuver) });
+/** One OSRM step as the card shows it. */
+const mapStep = (s: OsrmStep): MapStep => ({
+  text: cardStepText(s),
+  distance: s.distance,
+  turn: stepTurn(s.maneuver),
+});
 
 /**
  * The longest encoded line read. A drive across a continent is about a megabyte (300,000 vertices); twice that is

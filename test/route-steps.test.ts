@@ -14,7 +14,7 @@ import { replayFrames } from '../src/interaction/replay';
 import { setLinks } from '../src/links';
 import { locationTools } from '../src/tools/location';
 import { climbOf, ELEVATION_TIMEOUT, routeProfile } from '../src/tools/location/elevation';
-import { stepText, stepTurn } from '../src/tools/location/route';
+import { cardStepText, stepText, stepTurn } from '../src/tools/location/route';
 import type { ToolResult } from '../src/tools/registry';
 import { ToolLine } from '../src/ui/components';
 import { MapView } from '../web/src/views/MapView';
@@ -129,8 +129,8 @@ describe("a route's steps", () => {
     const { output, map } = await ride({ mode: 'car' });
     expect(output).toBe(textFor('car'));
     expect(map.steps).toEqual([
-      { text: 'Head south on Rocky Butte Road', distance: 650, turn: 'depart' },
-      { text: 'Turn slight left onto 92nd Avenue', distance: 3100, turn: 'left' },
+      { text: 'Start on Rocky Butte Road', distance: 650, turn: 'depart' },
+      { text: 'Turn slightly left onto 92nd Avenue', distance: 3100, turn: 'left' },
       { text: 'Arrive', distance: 0, turn: 'arrive' },
     ]);
     expect(map).not.toHaveProperty('profile');
@@ -186,9 +186,70 @@ describe("a route's steps", () => {
     for (const [type, modifier, turn] of turns) expect(stepTurn({ type, modifier }), `${type} ${modifier}`).toBe(turn);
   });
 
+  it('are plain sentences on the card, with and without a road to name', () => {
+    const sentences: [string, string | undefined, string, string][] = [
+      ['depart', 'left', 'Start on Oak Street', 'Start'],
+      ['depart', undefined, 'Start on Oak Street', 'Start'],
+      ['arrive', 'right', 'Arrive', 'Arrive'],
+      ['turn', 'left', 'Turn left onto Oak Street', 'Turn left'],
+      ['turn', 'right', 'Turn right onto Oak Street', 'Turn right'],
+      ['turn', 'slight left', 'Turn slightly left onto Oak Street', 'Turn slightly left'],
+      ['turn', 'slight right', 'Turn slightly right onto Oak Street', 'Turn slightly right'],
+      ['turn', 'sharp left', 'Turn sharply left onto Oak Street', 'Turn sharply left'],
+      ['turn', 'sharp right', 'Turn sharply right onto Oak Street', 'Turn sharply right'],
+      ['turn', 'uturn', 'Make a U-turn onto Oak Street', 'Make a U-turn'],
+      ['turn', 'straight', 'Continue straight onto Oak Street', 'Continue straight'],
+      ['turn', undefined, 'Continue onto Oak Street', 'Continue'],
+      ['continue', 'uturn', 'Make a U-turn onto Oak Street', 'Make a U-turn'],
+      ['continue', 'left', 'Turn left onto Oak Street', 'Turn left'],
+      ['new name', 'straight', 'Continue straight onto Oak Street', 'Continue straight'],
+      ['new name', 'slight left', 'Continue slightly left onto Oak Street', 'Continue slightly left'],
+      ['new name', undefined, 'Continue onto Oak Street', 'Continue'],
+      ['notification', 'right', 'Continue right onto Oak Street', 'Continue right'],
+      ['use lane', 'straight', 'Continue straight onto Oak Street', 'Continue straight'],
+      ['merge', 'right', 'Merge right onto Oak Street', 'Merge right'],
+      ['merge', 'slight left', 'Merge slightly left onto Oak Street', 'Merge slightly left'],
+      ['merge', 'straight', 'Merge onto Oak Street', 'Merge'],
+      ['merge', undefined, 'Merge onto Oak Street', 'Merge'],
+      ['fork', 'slight left', 'Keep left at the fork onto Oak Street', 'Keep left at the fork'],
+      ['fork', 'right', 'Keep right at the fork onto Oak Street', 'Keep right at the fork'],
+      ['fork', 'sharp right', 'Keep right at the fork onto Oak Street', 'Keep right at the fork'],
+      ['fork', 'straight', 'Go straight at the fork onto Oak Street', 'Go straight at the fork'],
+      ['fork', undefined, 'Go straight at the fork onto Oak Street', 'Go straight at the fork'],
+      ['on ramp', 'slight right', 'Take the ramp on the right onto Oak Street', 'Take the ramp on the right'],
+      ['off ramp', 'left', 'Take the ramp on the left onto Oak Street', 'Take the ramp on the left'],
+      ['on ramp', 'straight', 'Take the ramp onto Oak Street', 'Take the ramp'],
+      ['off ramp', undefined, 'Take the ramp onto Oak Street', 'Take the ramp'],
+      ['end of road', 'left', 'Turn left at the end of the road onto Oak Street', 'Turn left at the end of the road'],
+      ['end of road', undefined, 'Continue onto Oak Street', 'Continue'],
+      ['roundabout', 'right', 'Take the roundabout onto Oak Street', 'Take the roundabout'],
+      ['rotary', undefined, 'Take the roundabout onto Oak Street', 'Take the roundabout'],
+      ['roundabout turn', 'left', 'Turn left at the roundabout onto Oak Street', 'Turn left at the roundabout'],
+      ['exit roundabout', 'right', 'Leave the roundabout onto Oak Street', 'Leave the roundabout'],
+      ['exit rotary', undefined, 'Leave the roundabout onto Oak Street', 'Leave the roundabout'],
+      ['teleport', 'sharp left', 'Turn sharply left onto Oak Street', 'Turn sharply left'],
+      ['teleport', undefined, 'Continue onto Oak Street', 'Continue'],
+      ['turn', 'constructor', 'Continue onto Oak Street', 'Continue'],
+    ];
+    for (const [type, modifier, named, unnamed] of sentences) {
+      const say = (name: string) => cardStepText({ distance: 10, name, maneuver: { type, modifier } });
+      expect(say('Oak Street'), `${type} ${modifier}`).toBe(named);
+      expect(say(''), `${type} ${modifier}, no name`).toBe(unnamed);
+    }
+  });
+
   it('read as before in the text', () => {
-    expect(stepText(STEPS[2])).toBe('Turn slight left onto 92nd Avenue — 3.1 km');
-    expect(stepText(STEPS[3])).toBe('Arrive');
+    const text = (type: string, modifier?: string) =>
+      stepText({ distance: 3100, name: 'Oak Street', maneuver: { type, modifier } });
+    expect(text('turn', 'slight left')).toBe('Turn slight left onto Oak Street — 3.1 km');
+    expect(text('turn', 'uturn')).toBe('Turn uturn onto Oak Street — 3.1 km');
+    expect(text('depart', 'left')).toBe('Head left on Oak Street — 3.1 km');
+    expect(text('fork', 'slight right')).toBe('Fork slight right onto Oak Street — 3.1 km');
+    expect(text('on ramp')).toBe('On ramp onto Oak Street — 3.1 km');
+    expect(text('merge', 'right')).toBe('Merge right onto Oak Street — 3.1 km');
+    expect(text('rotary')).toBe('Take the roundabout onto Oak Street — 3.1 km');
+    expect(text('new name')).toBe('Continue onto Oak Street — 3.1 km');
+    expect(text('arrive')).toBe('Arrive');
   });
 });
 
@@ -226,6 +287,29 @@ describe('the climb of a bike or foot route', () => {
     expect(lats).toHaveLength(MAP_MAX_PROFILE);
     const gaps = lats.slice(1).map((lat, i) => lat - lats[i]);
     for (const gap of gaps) expect(gap).toBeCloseTo(1 / 99, 3);
+  });
+
+  it('is sampled the short way over the 180th meridian, as the ferry goes', async () => {
+    for (const [from, to] of [
+      [179.99, -179.99],
+      [-179.99, 179.99],
+    ]) {
+      asked = [];
+      await routeProfile(
+        [
+          [-16.8, from],
+          [-16.8, to],
+        ],
+        new AbortController().signal,
+      );
+      const lons = (elevationAsked()[0].searchParams.get('longitude') ?? '').split(',').map(Number);
+      expect(lons.length).toBeGreaterThan(10);
+      for (const lon of lons) {
+        expect(Math.abs(lon)).toBeGreaterThanOrEqual(179.99);
+        expect(Math.abs(lon)).toBeLessThanOrEqual(180);
+      }
+      expect([lons[0], lons.at(-1)]).toEqual([from, to]);
+    }
   });
 
   it.each<[string, () => Response | Promise<Response>]>([
@@ -286,6 +370,16 @@ describe('climb and descent', () => {
     expect(climbOf([12, 12, 12])).toEqual({ climb: 0, descent: 0 });
   });
 
+  it('count a reversal from five metres, and none under', () => {
+    const saw = (metres: number) => Array.from({ length: 11 }, (_, i) => 20 + (i % 2) * metres);
+    expect(climbOf(saw(4))).toEqual({ climb: 0, descent: 0 });
+    expect(climbOf(saw(5))).toEqual({ climb: 25, descent: 25 });
+  });
+
+  it('leave out a small dip at either end', () => {
+    expect(climbOf([10, 8, 30, 27])).toEqual({ climb: 22, descent: 0 });
+  });
+
   it('of a real hill are its rises and falls, without the wobble on the way', () => {
     // 181 down to 60, up to 200 and down to 177. Every rise added up would say 154 up and 158 down.
     expect(climbOf(HILLS)).toEqual({ climb: 140, descent: 144 });
@@ -327,7 +421,7 @@ describe('a route in a conversation', () => {
     expect(reopened).toEqual(map);
     const page = drawn(reopened as MapDisplay);
     expect(page).toBe(drawn(map));
-    expect(page).toContain('Turn slight left onto 92nd Avenue');
+    expect(page).toContain('Turn slightly left onto 92nd Avenue');
     expect(page).toContain('class="route-climb-line"');
   });
 
@@ -347,6 +441,12 @@ describe('a route in a conversation', () => {
     const high = { ...result, map: { ...result.map, climb: 1000, descent: 0 } };
     expect(terminal(high)).toContain('    ↑ 3,281 ft ↓ 0 ft');
     for (const line of terminal(high)) expect(stringWidth(line)).toBeLessThanOrEqual(100);
+  });
+
+  it('says "at least" in the terminal for a ride too long to sample closely', async () => {
+    const result = await ride();
+    const far = { ...result, map: { ...result.map, distance: 100_000, climb: 900, descent: 850 } };
+    expect(terminal(far)).toContain('    At least ↑ 900 m ↓ 850 m');
   });
 
   it('has no such line without a climb, or for a failed call', async () => {

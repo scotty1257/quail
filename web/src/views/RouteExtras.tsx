@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { MapDisplay } from '../../../src/interaction/map';
 import { NavArrowDown, TURN_ICONS } from '../icons';
 import { climbView, PLOT, stepsView } from '../maproute';
@@ -14,13 +14,19 @@ export function RouteClimb({ map, miles }: { map: MapDisplay; miles: boolean }):
     <div className="route-climb">
       <p className="route-climb-head">
         <strong>Elevation</strong>
-        {view.climb && <span aria-hidden="true">{`↑ ${view.climb}\u2002↓ ${view.descent}`}</span>}
+        {view.climb && (
+          <span aria-hidden="true">{`${view.least ? 'At least ' : ''}↑ ${view.climb}\u2002↓ ${view.descent}`}</span>
+        )}
         <span className="sr-only">{view.words}</span>
       </p>
       <div className="route-climb-plot" aria-hidden="true">
         <span className="route-climb-scale">
-          <span>{view.top}</span>
-          <span>{view.bottom}</span>
+          {view.high && (
+            <span className="route-climb-high" style={{ '--route-high-at': `${view.highAt}%` } as CSSProperties}>
+              {view.high}
+            </span>
+          )}
+          <span className="route-climb-low">{view.low}</span>
         </span>
         <svg
           className="route-climb-drawing"

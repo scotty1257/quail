@@ -15,15 +15,23 @@ export const ELEVATION_TIMEOUT = 3000;
 const SQUARE = 90;
 
 /**
- * How far the ground must turn back, in metres, before it counts as a new climb or descent. The elevations are whole
- * metres, off by up to about four, and include trees and roofs, so adding up every rise would give a flat riverside
- * path a hill's climb. Five metres is just past that error, and under any hill a rider would mention.
+ * How far the ground must turn back, in metres, before it counts as a new climb or descent. Adding up every rise would
+ * give a flat riverside path a hill's climb, since the elevations are whole metres and include trees and roofs. Five
+ * is a judgement from one recorded line across Portland (test/route-steps.test.ts), which wobbles by about 1 m on the
+ * flat and 3 m on its slopes, and it is under any hill a rider would mention. It is no bound on the data's error:
+ * where that swings by five metres or more from one sample to the next, some of it is still counted.
  */
 const REVERSAL = 5;
 
 type Vertex = [lat: number, lon: number];
 
 const metresBetween = (a: Vertex, b: Vertex) => haversine({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] });
+
+/**
+ * The same longitude, or difference of two, between -180 and 180. A line over the 180th meridian goes from 179.9 to
+ * -179.9, which read as plain numbers is the long way round the world.
+ */
+const wrapped = (degrees: number) => (degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees);
 
 /**
  * Points at equal distances along the line, both ends included: one for each square of the elevation data the route
@@ -43,11 +51,15 @@ function evenlySpaced(route: Vertex[]): Vertex[] {
     while (leg < lengths.length - 1 && before + lengths[leg] < at) before += lengths[leg++];
     const [a, b] = [route[leg], route[leg + 1]];
     const part = lengths[leg] === 0 ? 0 : (at - before) / lengths[leg];
-    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+    return [a[0] + (b[0] - a[0]) * part, wrapped(a[1] + wrapped(b[1] - a[1]) * part)];
   });
 }
 
-/** The elevations where the ground turns from up to down or back, with both ends; none when it never leaves level. */
+/**
+ * The elevations where the ground turns from up to down or back, from the first climb or descent's foot or top to the
+ * last one's; none when it never leaves level. Those two are not always the route's ends: a dip or a rise smaller than
+ * REVERSAL before the first or after the last is left out, as it is anywhere else.
+ */
 function turningPoints(profile: number[]): number[] {
   const turns: number[] = [];
   let low = profile[0];

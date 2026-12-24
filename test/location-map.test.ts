@@ -308,7 +308,7 @@ describe('route', () => {
       distance: 2140,
       duration: 420,
       steps: [
-        { text: 'Head north on Southwest Broadway', distance: 300, turn: 'depart' },
+        { text: 'Start on Southwest Broadway', distance: 300, turn: 'depart' },
         { text: 'Turn left onto West Burnside Street', distance: 1840, turn: 'left' },
         { text: 'Arrive', distance: 0, turn: 'arrive' },
       ],

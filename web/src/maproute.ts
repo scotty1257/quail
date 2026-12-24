@@ -2,7 +2,7 @@
  * What the page says about a route under its map, worked out from the map alone (views/RouteExtras.tsx draws it): the
  * climb as a line to draw and as words, and the steps as rows.
  */
-import { heightText, type MapDisplay, type MapStep } from '../../src/interaction/map';
+import { climbIsLeast, heightText, type MapDisplay, type MapStep } from '../../src/interaction/map';
 import { formatDistance } from './map';
 
 /** The plot's own units, stretched to the width it is given. Its line keeps clear of the top and bottom edges. */
@@ -21,12 +21,17 @@ export interface ClimbView {
   /** The profile's line, and the area from it down to the plot's foot, as SVG paths in PLOT's units. */
   line: string;
   area: string;
-  /** What the scale's two ends say, and the length at the far end of the line. */
-  top: string;
-  bottom: string;
+  /** The lowest point, at the foot of the scale, and the highest, left out when the two read the same. */
+  low: string;
+  high?: string;
+  /** How far down the plot the highest point is drawn, in percent, for its label: flat ground does not reach the top. */
+  highAt: number;
+  /** What the far end of the line says: the route's length. */
   length: string;
   climb?: string;
   descent?: string;
+  /** Whether the climb and descent are only the least they can be (climbIsLeast). */
+  least: boolean;
   /** The whole of it in a sentence or two, for a reader who cannot see the drawing. */
   words: string;
 }
@@ -39,16 +44,29 @@ const spoken = (metres: number, feet: boolean) => {
 
 const hundredth = (v: number) => Math.round(v * 100) / 100;
 
-/** The profile's line across the plot, on a scale from `low` up through `span` metres. */
-function profileLine(profile: number[], low: number, span: number): string {
-  const room = PLOT.height - PLOT_INSET - PLOT_BASE;
-  return profile
+/** How far down the plot a height is drawn, on a scale from `low` up through `span` metres. */
+const plotted = (height: number, low: number, span: number) =>
+  hundredth(PLOT.height - PLOT_INSET - ((height - low) / span) * (PLOT.height - PLOT_INSET - PLOT_BASE));
+
+/** The profile's line across the plot, on the same scale. */
+const profileLine = (profile: number[], low: number, span: number) =>
+  profile
     .map((height, i) => {
       const x = hundredth((i / (profile.length - 1)) * PLOT.width);
-      const y = hundredth(PLOT.height - PLOT_INSET - ((height - low) / span) * room);
-      return `${i === 0 ? 'M' : 'L'}${x} ${y}`;
+      return `${i === 0 ? 'M' : 'L'}${x} ${plotted(height, low, span)}`;
     })
     .join('');
+
+/** What a route gains, loses and lies between, in full sentences. */
+function climbWords(map: MapDisplay, low: number, high: number, miles: boolean): string {
+  const [lowest, highest] = [spoken(low, miles), spoken(high, miles)];
+  const ends =
+    lowest === highest
+      ? `The route stays at ${lowest}.`
+      : `The lowest point is at ${lowest} and the highest at ${highest}.`;
+  if (map.climb === undefined || map.descent === undefined) return ends;
+  const least = climbIsLeast(map) ? 'at least ' : '';
+  return `Climbs ${least}${spoken(map.climb, miles)} and drops ${least}${spoken(map.descent, miles)}. ${ends}`;
 }
 
 /** The climb of a bike or foot route, or undefined for a map without a profile. */
@@ -59,15 +77,17 @@ export function climbView(map: MapDisplay, miles: boolean): ClimbView | undefine
   const span = Math.max(high - low, FLAT_SPAN);
   const line = profileLine(profile, low, span);
   const known = climb !== undefined && descent !== undefined;
-  const ends = `The lowest point is at ${spoken(low, miles)} and the highest at ${spoken(high, miles)}.`;
+  const [lowest, highest] = [heightText(low, miles), heightText(high, miles)];
   return {
     line,
     area: `${line}L${PLOT.width} ${PLOT.height}L0 ${PLOT.height}Z`,
-    top: heightText(low + span, miles),
-    bottom: heightText(low, miles),
+    low: lowest,
+    ...(highest === lowest ? {} : { high: highest }),
+    highAt: hundredth((plotted(high, low, span) / PLOT.height) * 100),
     length: map.distance === undefined ? 'End' : formatDistance(map.distance, miles),
     ...(known ? { climb: heightText(climb, miles), descent: heightText(descent, miles) } : {}),
-    words: known ? `Climbs ${spoken(climb, miles)} and drops ${spoken(descent, miles)}. ${ends}` : ends,
+    least: climbIsLeast(map),
+    words: climbWords(map, low, high, miles),
   };
 }
 

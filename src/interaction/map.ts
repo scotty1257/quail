@@ -453,8 +453,26 @@ export function heightText(metres: number, feet: boolean): string {
   return `${whole.toLocaleString('en')} ${feet ? 'ft' : 'm'}`;
 }
 
-/** The terminal's line for a route's climb ("↑ 240 m ↓ 180 m"), or undefined for a map that does not state both. */
+/**
+ * How far apart, in metres, a profile's samples may be before the hills between them go missing. A profile has 100 at
+ * most, so this is a ride of about 20 km.
+ */
+const CLOSE_SAMPLES = 200;
+
+/**
+ * Whether a route's climb and descent are only the least they can be: its samples are too far apart to see every hill,
+ * so what is shown says "at least". False for a map that does not give its length or its profile.
+ */
+export function climbIsLeast({ distance, profile }: MapDisplay): boolean {
+  return distance !== undefined && profile !== undefined && distance / (profile.length - 1) > CLOSE_SAMPLES;
+}
+
+/**
+ * The terminal's line for a route's climb ("↑ 240 m ↓ 180 m", after "At least" on a long ride), or undefined for a map
+ * that does not state both.
+ */
 export function climbText(map: MapDisplay, feet: boolean): string | undefined {
   if (map.climb === undefined || map.descent === undefined) return undefined;
-  return `↑ ${heightText(map.climb, feet)} ↓ ${heightText(map.descent, feet)}`;
+  const least = climbIsLeast(map) ? 'At least ' : '';
+  return `${least}↑ ${heightText(map.climb, feet)} ↓ ${heightText(map.descent, feet)}`;
 }

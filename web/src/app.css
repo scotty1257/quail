@@ -7044,9 +7044,21 @@ button.row-title:disabled {
 .route-climb-scale {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   text-align: end;
   line-height: 1;
+}
+
+/*
+ * The highest point's label stands level with where it is drawn (--route-high-at), which on flat ground is low in the
+ * plot, but never past the top nor over the lowest point's label at the foot.
+ */
+.route-climb-high {
+  position: relative;
+  inset-block-start: clamp(0px, calc(var(--route-high-at) - 0.5em), calc(100% - 2em));
+}
+
+.route-climb-low {
+  margin-block-start: auto;
 }
 
 /* The drawing is stretched to the box's width; its strokes are not (vector-effect). */

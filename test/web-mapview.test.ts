@@ -418,7 +418,7 @@ describe('the steps and climb of a route', () => {
       { text: 'Turn left onto Burnside Street', distance: 1840, turn: 'left' },
       { text: 'Arrive', distance: 0, turn: 'arrive' },
     ],
-    profile: [10, 60, 30],
+    profile: [10, 20, 40, 60, 50, 45, 40, 35, 32, 31, 30, 30],
     climb: 50,
     descent: 30,
   };
@@ -444,6 +444,16 @@ describe('the steps and climb of a route', () => {
       /<span class="sr-only">Climbs 50 metres and drops 30 metres\. [^<]*10 metres[^<]*60 metres\.</,
     );
     expect(climb).toMatch(/<div class="route-climb-plot" aria-hidden="true">/);
+  });
+
+  it('says "at least" before a long ride\'s climb, and labels a flat one with one height', () => {
+    const far = draw({ ...ride, distance: 80_000 });
+    expect(far).toContain('<span aria-hidden="true">At least ↑ 50 m\u2002↓ 30 m</span>');
+    expect(far).toContain('Climbs at least 50 metres and drops at least 30 metres.');
+    expect(out).toMatch(/class="route-climb-high"[^>]*>60 m</);
+    const flat = draw({ ...ride, profile: [12, 12], distance: 150 });
+    expect(flat).not.toContain('route-climb-high');
+    expect(flat).toContain('<span class="route-climb-low">12 m</span>');
   });
 
   it('folds the steps into a real ordered list, each with its turn drawn and hidden from a screen reader', () => {
