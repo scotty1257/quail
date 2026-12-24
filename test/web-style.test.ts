@@ -1419,7 +1419,9 @@ describe('the browser stylesheet', () => {
     const capped = () =>
       rulesOf(CSS)
         .filter((r) => decls(r.body).some(([, v]) => v.includes('--quail-measure')))
-        .flatMap((r) => r.selectors);
+        .flatMap((r) => r.selectors)
+        // A tool card's description and notes are prose too, in a box of their own.
+        .filter((s) => !s.startsWith('.card-'));
 
     it('leaves code blocks, tables and rules the whole column, since they read across', () => {
       // A whole list or quote is never capped: a code block inside it would be cut short with it.

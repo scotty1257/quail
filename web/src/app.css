@@ -6683,6 +6683,11 @@ button.row-title:disabled {
   border-radius: var(--radius-element);
 }
 
+/* The whole call, above the card of a row that cuts it short. */
+.tool-more + .tool-card {
+  margin-block-start: var(--spacing-1);
+}
+
 /* Under a tool row (code and work) the card stands a little clear of the rows above and below it, as a map does. */
 .tools > .tool-card {
   margin-block: var(--spacing-2);
@@ -6777,7 +6782,15 @@ button.row-title:disabled {
 /* The box holds the hidden words of its gaps too, which would else widen the page by as much as the table scrolls. */
 .card-table {
   position: relative;
+  isolation: isolate;
   overflow-x: auto;
+}
+
+/* What scrolls sideways fades at its end while there is more to see: a sum cut at the edge would read as another. */
+.card-table[data-more],
+.card-json[data-more],
+.card-calc-expression[data-more] {
+  mask-image: linear-gradient(to right, var(--color-text-primary) calc(100% - var(--spacing-8)), transparent);
 }
 
 /* Past 20 rows an opened table would push the answer off the screen, so it scrolls under its header. */
@@ -6807,10 +6820,10 @@ button.row-title:disabled {
 .card-sort-button {
   --card-arrow: 0;
   --card-arrow-turn: 0deg;
+  --card-arrow-side: 100% auto;
 
   display: flex;
   align-items: center;
-  gap: var(--spacing-1);
   width: 100%;
   min-block-size: var(--spacing-8);
   padding: 0 var(--spacing-3);
@@ -6839,8 +6852,16 @@ button.row-title:disabled {
   --card-arrow-turn: 180deg;
 }
 
-.card-sort-button > svg {
-  flex: none;
+/* The arrow sits in the button's padding, after a word and before a number, so no column is wider for it. */
+.card-sort-name {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.card-sort-name > svg {
+  position: absolute;
+  inset-inline: var(--card-arrow-side);
   width: var(--spacing-3);
   height: var(--spacing-3);
   opacity: var(--card-arrow);
@@ -6864,7 +6885,9 @@ button.row-title:disabled {
 }
 
 .card-table [data-look="number"] > .card-sort-button {
-  flex-direction: row-reverse;
+  --card-arrow-side: auto 100%;
+
+  justify-content: flex-end;
 }
 
 .card-table :is([data-look="short"], [data-look="code"]) {
@@ -6957,7 +6980,7 @@ button.row-title:disabled {
 }
 
 .card-page-about {
-  max-width: calc(var(--spacing-8) * 15);
+  max-width: var(--quail-measure);
   overflow-wrap: anywhere;
 }
 
@@ -7132,7 +7155,7 @@ button.row-title:disabled {
 }
 
 .card-saved-text {
-  max-width: calc(var(--spacing-8) * 15);
+  max-width: var(--quail-measure);
 }
 
 .card-saved[data-changed] > .tool-card-quiet {
@@ -7415,6 +7438,7 @@ button.row-title:disabled {
 
 /* The card clips what leaves it, so the rings of what fills it to the edge are drawn inside. */
 .tool-card-output:focus-visible,
+.card-calc-expression:focus-visible,
 .card-table:focus-visible,
 .card-path-button:focus-visible,
 .card-json-branch:focus-visible {

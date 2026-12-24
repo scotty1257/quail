@@ -6,6 +6,7 @@ import type { MapDisplay } from '../../src/interaction/map';
 import type { ModelChoice } from '../../src/interaction/models';
 import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats';
 import type { WeatherDisplay } from '../../src/interaction/weather';
+import { countOf } from '../../src/util/count';
 import { duration } from '../../src/util/duration';
 import {
   type Activity,
@@ -154,6 +155,8 @@ export interface OutputRow {
  */
 export interface DetailCard {
   card: CardDisplay;
+  /** The call and what it reported, for one the row cuts short: written above the card, without the output. */
+  call?: string;
   output?: string;
   changes?: TurnChanges;
 }
@@ -830,7 +833,7 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
       ? (block.progress ?? 'running')
       : stopped
         ? block.summary?.replace(/^interrupted/, 'stopped')
-        : block.summary;
+        : summaryOf(block);
   return {
     id: block.id,
     name: block.name,
@@ -843,22 +846,35 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
     detail,
     time: toolTime(block.ms),
     more: toolHasMore(block, detail, output) ? toolMore(block, detail, output) : undefined,
-    ...detailCard(block, ctx),
+    ...detailCard(block, detail, ctx),
   };
 }
 
 /**
  * The card a call's row opens to (DetailCard), for one that belongs to the work and not the answer (cardPlacement).
- * With no `output` (the call printed nothing, or the conversation was reopened, whose save keeps no output) the row
- * has the card alone: a button to show what the page does not have would open to nothing.
+ * With no `output` (the call printed nothing, or it came in a replay, which leaves the output out) the row has the
+ * card alone: a button to show what the page does not have would open to nothing.
  */
-function detailCard(block: ToolBlock, ctx: Context): { detailCard?: DetailCard } {
+function detailCard(block: ToolBlock, detail: string | undefined, ctx: Context): { detailCard?: DetailCard } {
   const { card } = block;
   if (!card || cardPlacement(card, block.name) !== 'detail') return {};
   const output = ctx.input.cardOutputs?.[block.id];
   const namesFiles = card.kind === 'matches' || card.kind === 'problems';
   const changes = namesFiles ? ctx.changes.get(block.turnId) : undefined;
-  return { detailCard: { card, ...(output ? { output } : {}), ...(changes ? { changes } : {}) } };
+  return {
+    detailCard: {
+      card,
+      ...(toolHasMore(block, detail, undefined) ? { call: toolMore(block, detail, undefined) } : {}),
+      ...(output ? { output } : {}),
+      ...(changes ? { changes } : {}),
+    },
+  };
+}
+
+/** What a call reported. A search whose card says its count is only a floor must not have an exact one in its row. */
+function summaryOf({ summary, card }: ToolBlock): string | undefined {
+  const exact = summary !== undefined && /^\d+ \w+$/.test(summary);
+  return card?.kind === 'matches' && card.partial && exact ? countOf(card.total, 'match', 'matches', true) : summary;
 }
 
 /**

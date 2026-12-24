@@ -62,6 +62,20 @@ describe('a table card', () => {
     expect(nextSort(STATES, down, 0)).toEqual({ column: 0, descending: false });
   });
 
+  it('sorts every row of a long table, not only the ones on show', () => {
+    expect(column(many(14), 0, { column: 0, descending: true })[0]).toBe('13');
+  });
+
+  it('puts numbers before text, and orders numbers written as text by their value', () => {
+    const sorted = (...cells: Cell[]) =>
+      column({ kind: 'table', columns: [{ label: 'V' }], rows: cells.map((c) => [c]) }, 0, {
+        column: 0,
+        descending: false,
+      });
+    expect(sorted('x', -3, '10', '-5', 2, 'a', '-4')).toEqual(['-5', '-4', '-3', '2', '10', 'a', 'x']);
+    expect(sorted('1.5', '1.25', '1.3')).toEqual(['1.25', '1.3', '1.5']);
+  });
+
   it('keeps the order of the tool for equal rows, both ways', () => {
     const card: TableCard = {
       ...STATES,
@@ -148,7 +162,7 @@ describe('a calculation card', () => {
     const line = { expression: '1+1', result: '2' };
     expect(calcView({ kind: 'calc', lines: [line] }).name).toBe('Calculation');
     const view = calcView({ kind: 'calc', lines: [line, line], more: 3 });
-    expect([view.name, view.left]).toEqual(['2 calculations', '3 more calculations were left out.']);
+    expect([view.name, view.left]).toEqual(['2 calculations', '3 more calculations']);
   });
 });
 
@@ -290,7 +304,23 @@ describe('a matches card', () => {
     };
     const view = matchesView(card);
     expect(view.files.map((f) => f.count)).toEqual(['2 matches', '1 match']);
-    expect([view.name, view.left]).toEqual(['Matches for x', '2 more matches were left out.']);
+    expect([view.name, view.left]).toEqual(['Matches for x', ['2 more matches were left out.']]);
+  });
+
+  it('gives only a floor for a search that stopped counting or skipped a file', () => {
+    const hit = { line: 1, text: 'x' };
+    const card: MatchesCard = {
+      kind: 'matches',
+      files: [{ path: 'a', hits: [hit, hit] }],
+      total: 7,
+      more: 5,
+      partial: true,
+    };
+    const why = 'Quail stopped counting or could not read every file.';
+    expect(matchesView(card).left).toEqual(['7+ matches, at least 5 not shown', why]);
+    expect(matchesView(card).files[0].count).toBe('2+ matches');
+    const all = matchesView({ ...card, files: [{ path: 'a', hits: [hit] }], total: 1, more: undefined });
+    expect([all.left, all.files[0].count]).toEqual([['1+ matches', why], '1+ matches']);
   });
 });
 
@@ -320,6 +350,22 @@ describe('a path that opens in the Changes pane', () => {
     expect(changedFile('src/a.ts', ['/work/src/a.ts'], '/work')).toBe('src/a.ts');
     expect(changedFile('/work/src/a.ts', ['src/a.ts'], '/work')).toBe('src/a.ts');
     expect(changedFile('src/b.ts', ['src/a.ts'], '/work')).toBeUndefined();
+  });
+
+  it('is never a file of the same name in another folder', () => {
+    expect(changedFile('package.json', ['web/package.json'], '/work')).toBeUndefined();
+    expect(changedFile('src/index.ts', ['web/src/index.ts'], '/work')).toBeUndefined();
+    expect(changedFile('web/package.json', ['package.json'], '/work', 'any')).toBeUndefined();
+  });
+
+  it('may be the end of a changed path for a compiler, which can run in a folder of the project', () => {
+    const of = (path: string, ...changed: string[]) => changedFile(path, changed, '/work', 'any');
+    expect(of('src/index.ts', 'web/src/index.ts')).toBe('web/src/index.ts');
+    expect(of('src/index.ts', 'web/src/index.ts', 'src/index.ts')).toBe('src/index.ts');
+    // Two could be meant, or the name alone says nothing of where: then none is opened.
+    expect(of('src/index.ts', 'web/src/index.ts', 'app/src/index.ts')).toBeUndefined();
+    expect(of('index.ts', 'web/index.ts')).toBeUndefined();
+    expect(of('/other/src/index.ts', 'src/index.ts')).toBeUndefined();
   });
 });
 
@@ -604,6 +650,24 @@ describe('the cards’ stylesheet', () => {
 
   it('holds a table’s hidden words in the box that scrolls, so they never widen the page', () => {
     expect(declared('.card-table', 'position')).toBe('relative');
+    expect(declared('.card-table', 'isolation')).toBe('isolate');
+  });
+
+  it('keeps the sort arrow out of the width of its column, in the padding before a number and after a word', () => {
+    // Placed from the name, so in a wide column it is not at the far edge, beside the next column's arrow.
+    expect(declared('.card-sort-name', 'position')).toBe('relative');
+    expect(declared('.card-sort-name > svg', 'position')).toBe('absolute');
+    expect(declared('.card-sort-name > svg', 'inset-inline')).toBe('var(--card-arrow-side)');
+    expect(declared('.card-sort-button', '--card-arrow-side')).toBe('100% auto');
+    expect(draw(STATES)).toMatch(/<span class="card-sort-name">State<svg/);
+    expect(declared('.card-table [data-look="number"] > .card-sort-button', '--card-arrow-side')).toBe('auto 100%');
+  });
+
+  it('fades the end of what scrolls sideways only while it is marked as having more', () => {
+    for (const box of ['.card-table', '.card-json', '.card-calc-expression']) {
+      expect(declared(`${box}[data-more]`, 'mask-image'), box).toMatch(/^linear-gradient\(to right,.*transparent\)$/);
+      expect(declared(box, 'mask-image'), box).toBeUndefined();
+    }
   });
 });
 

@@ -935,6 +935,43 @@ describe('the cards of a turn', () => {
     expect(detail(rows([user, call('m1', 'mcp_db_query', TABLE), reply]))).toEqual([undefined]);
   });
 
+  it('comes after the turn’s finance cards', () => {
+    const finance = { kind: 'company', symbol: 'AAPL' };
+    const priced = tool({ id: 'q1', callId: 'q1', name: 'company', label: 'apple', finance });
+    expect(kinds(chat([user, call('m1', 'mcp_db_query', TABLE), priced, reply]))).toEqual([
+      'user',
+      'activity',
+      'finance',
+      'card',
+      'assistant',
+    ]);
+  });
+
+  it('keeps its id, and so its place, when a later call of it ends first', () => {
+    const later = call('f2', 'web_fetch', page(2));
+    const fetching = tool({ id: 'f1', callId: 'f1', name: 'web_fetch', label: 'f1', state: 'running' });
+    const ids = (...blocks: Block[]) => ofKind(chat([user, ...blocks, reply]), 'card').map((row) => row.toolId);
+    expect(ids(fetching, later)).toEqual(['f1']);
+    expect(ids(call('f1', 'web_fetch', page(1)), later)).toEqual(['f1']);
+    // A running call of another tool, or a sum past another card, is not part of it.
+    const other = tool({ id: 'g1', callId: 'g1', name: 'grep', label: 'g1', state: 'running' });
+    expect(ids(other, later)).toEqual(['f2']);
+    const adding = tool({ id: 'c1', callId: 'c1', name: 'calculate', label: 'c1', state: 'running' });
+    expect(ids(adding, call('m1', 'q', TABLE), call('c2', 'calculate', sum(2)))).toEqual(['m1', 'c2']);
+    expect(ids(adding, call('c2', 'calculate', sum(2)))).toEqual(['c1']);
+  });
+
+  it('gives no exact count in the row of a search that found at least so many', () => {
+    const row = (summary: string, partial?: true) => {
+      const card = { ...MATCHES, ...(partial ? { partial } : {}) } as CardDisplay;
+      return onlyCall(rows([call('g1', 'grep', card, { summary })])).detail;
+    };
+    expect(row('1 match', true)).toBe('1+ matches');
+    expect(row('200+ matches', true)).toBe('200+ matches');
+    expect(row('text matches', true)).toBe('text matches');
+    expect(row('1 match')).toBe('1 match');
+  });
+
   it('has the output it stands in for, where the page still holds it', () => {
     const blocks = [user, call('g1', 'grep', MATCHES), reply];
     expect(detail(rows(blocks, { cardOutputs: { g1: 'src/parser.ts:1:x' } }))).toEqual([

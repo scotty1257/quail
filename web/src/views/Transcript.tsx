@@ -1111,26 +1111,30 @@ function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): R
   return <ToolLine call={call} arrived={drawing.arrived.has(call.id)} drawing={drawing} />;
 }
 
-/** Opens a path in the conversation's Changes pane, for the files `changes` holds (see changedFile). */
-function openerIn(changes: TurnChanges | undefined, { session, folder }: Drawing): FileOpener | undefined {
+/** Opens a path of a row's card in the conversation's Changes pane, for the files the turn changed (changedFile). */
+function openerIn({ card, changes }: DetailCard, { session, folder }: Drawing): FileOpener | undefined {
   if (!changes) return undefined;
+  const from = card.kind === 'problems' ? 'any' : 'same';
   const paths = changes.files.map((file) => file.path);
   return (path) => {
-    const file = changedFile(path, paths, folder);
+    const file = changedFile(path, paths, folder, from);
     return file === undefined ? undefined : () => showDiffFile(session, file, changes.scope);
   };
 }
 
-/** The card an opened tool row shows in place of its text. */
+/** The card an opened tool row shows in place of its text, under the whole call when the row cuts that short. */
 function RowCard({ detail, drawing }: { detail: DetailCard; drawing: Drawing }): ReactNode {
   return (
-    <CardView
-      card={detail.card}
-      slot={{ place: 'detail', output: detail.output }}
-      openerFor={openerIn(detail.changes, drawing)}
-      now={drawing.row.now}
-      locale={drawing.row.locale}
-    />
+    <>
+      {detail.call && <pre className="tool-more">{detail.call}</pre>}
+      <CardView
+        card={detail.card}
+        slot={{ place: 'detail', output: detail.output }}
+        openerFor={openerIn(detail, drawing)}
+        now={drawing.row.now}
+        locale={drawing.row.locale}
+      />
+    </>
   );
 }
 

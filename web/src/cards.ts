@@ -15,7 +15,8 @@ import type {
 } from '../../src/interaction/card';
 import { isPlainNumberColumn, minutesAhead } from '../../src/interaction/cardwords';
 import { isSourceUrl } from '../../src/interaction/citations';
-import { inFolder, matchDiffPath } from './diffpane';
+import { countOf } from '../../src/util/count';
+import { inFolder } from './diffpane';
 import { type CardClock, dayAndTime, STALE_MS } from './weather';
 
 /**
@@ -81,8 +82,17 @@ export interface TableView {
 const isGap = (cell: Cell) => cell === null || cell === '';
 const byText = new Intl.Collator('en', { numeric: true });
 
+/** The value of a cell that is a number, or text that is only one ("-4", "1.25"); undefined for any other. */
+function numberIn(cell: Cell): number | undefined {
+  if (typeof cell === 'number') return cell;
+  return typeof cell === 'string' && /^-?\d+(\.\d+)?$/.test(cell) ? Number(cell) : undefined;
+}
+
+/** Numbers by their value, before text, which is by its letters: one order for a column that mixes them. */
 function compareCells(a: Cell, b: Cell): number {
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const [x, y] = [numberIn(a), numberIn(b)];
+  if (x !== undefined && y !== undefined) return x - y;
+  if (x !== undefined || y !== undefined) return x !== undefined ? -1 : 1;
   return byText.compare(String(a), String(b));
 }
 
@@ -210,7 +220,7 @@ const calcLineView = ({ expression, result }: CalcLine): CalcLineView => ({
 export const calcView = (card: CalcCard): CalcView => ({
   name: card.lines.length > 1 ? `${card.lines.length} calculations` : 'Calculation',
   lines: card.lines.map(calcLineView),
-  left: leftOut(card.more, 'calculation'),
+  left: card.more ? `${whole.format(card.more)} more ${card.more === 1 ? 'calculation' : 'calculations'}` : undefined,
 });
 
 // ── pages ───────────────────────────────────────────────────────────────────
@@ -367,7 +377,8 @@ export interface MatchFileView {
 export interface MatchesView {
   name: string;
   files: MatchFileView[];
-  left?: string;
+  /** What is not shown, a sentence each; none when every match is. */
+  left: string[];
 }
 
 const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
@@ -391,14 +402,27 @@ function lineParts({ text, spans = [] }: MatchHit): LinePart[] {
   return parts;
 }
 
+/**
+ * What a matches card does not show, in the terminal's words (unshownMatches in src/ui/cardlines.ts). A search that
+ * stopped at a cap or skipped a file has only a floor for its total, so nothing is counted exactly.
+ */
+function unshownMatches({ partial, total, more }: MatchesCard): string[] {
+  if (partial) {
+    const least = more ? `, at least ${whole.format(more)} not shown` : '';
+    return [`${whole.format(total)}+ matches${least}`, 'Quail stopped counting or could not read every file.'];
+  }
+  const left = leftOut(more, 'match', 'matches');
+  return left ? [left] : [];
+}
+
 export const matchesView = (card: MatchesCard): MatchesView => ({
   name: card.query ? `Matches for ${card.query}` : 'Matches',
   files: card.files.map(({ path, hits }) => ({
     path,
-    count: counted(hits.length, 'match', 'matches'),
+    count: countOf(hits.length, 'match', 'matches', card.partial),
     lines: hits.map((hit) => ({ line: hit.line, parts: lineParts(hit) })),
   })),
-  left: leftOut(card.more, 'match', 'matches'),
+  left: unshownMatches(card),
 });
 
 export interface ProblemView {
@@ -444,13 +468,23 @@ export function problemsView(card: ProblemsCard): ProblemsView {
 
 /**
  * The changed file a card's path names, as the Changes pane is asked for it (showDiffFile), or undefined when this
- * turn did not change it: a path that opens nothing must not look as if it did.
+ * turn did not change it: a path must not open another file of the same name. A search names a file from the
+ * conversation's folder, so its path is the `same` or none. A compiler may run in a folder of the project and name a
+ * file from there: `any` also takes the end of a changed path, when the path given has a folder of its own and only
+ * one changed file ends so.
  */
-export function changedFile(path: string, changed: readonly string[], folder?: string): string | undefined {
-  return matchDiffPath(
-    changed.map((file) => inFolder(file, folder)),
-    inFolder(path, folder),
-  );
+export function changedFile(
+  path: string,
+  changed: readonly string[],
+  folder?: string,
+  from: 'same' | 'any' = 'same',
+): string | undefined {
+  const files = [...new Set(changed.map((file) => inFolder(file, folder)))];
+  const wanted = inFolder(path, folder);
+  if (files.includes(wanted)) return wanted;
+  if (from === 'same' || wanted.startsWith('/') || !wanted.includes('/')) return undefined;
+  const ends = files.filter((file) => file.endsWith(`/${wanted}`));
+  return ends.length === 1 ? ends[0] : undefined;
 }
 
 // ── JSON ────────────────────────────────────────────────────────────────────

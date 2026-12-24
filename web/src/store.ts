@@ -75,7 +75,8 @@ export interface ConversationState {
   /**
    * What each tool call with a card in its row printed (a search's matches, a compiler's problems), by its block's id,
    * so the opened row can show the text its card stands in for. Only those: an answer's card shows no output, and
-   * keeping what every tool printed would hold a long conversation twice. A saved conversation keeps none.
+   * keeping what every tool printed would hold a long conversation twice. A replay leaves the output out, so a reopened
+   * conversation has none until its next call. The oldest go first (trimOutputs).
    */
   cardOutputs: Readonly<Record<string, string>>;
   /**
@@ -234,7 +235,19 @@ function withCardOutput(s: ConversationState, callId: string, output: string): C
   const block = s.transcript.blocks.findLast((b) => b.kind === 'tool' && b.callId === callId);
   if (output === '' || block?.kind !== 'tool' || !block.card) return s.cardOutputs;
   if (cardPlacement(block.card, block.name) !== 'detail') return s.cardOutputs;
-  return { ...s.cardOutputs, [block.id]: output };
+  return trimOutputs({ ...s.cardOutputs, [block.id]: output });
+}
+
+/** The most characters of output a conversation keeps for its cards; past it the oldest rows lose Show output. */
+export const MAX_CARD_OUTPUT_CHARS = 2_000_000;
+
+/** The outputs within their limit: the oldest go first, and the newest always stays. */
+export function trimOutputs(outputs: ConversationState['cardOutputs']): ConversationState['cardOutputs'] {
+  const kept = Object.entries(outputs);
+  let total = kept.reduce((sum, [, output]) => sum + output.length, 0);
+  let drop = 0;
+  while (total > MAX_CARD_OUTPUT_CHARS && drop < kept.length - 1) total -= kept[drop++][1].length;
+  return drop > 0 ? Object.fromEntries(kept.slice(drop)) : outputs;
 }
 
 /**

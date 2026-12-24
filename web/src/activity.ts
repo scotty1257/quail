@@ -547,7 +547,9 @@ export function turnFinances(steps: Step[]): TurnFinance[] {
  * The display cards a turn shows, from every one of its finished calls: those that are part of the answer
  * (cardPlacement), with its pages in one card and calculations that follow one another in one (mergeCards). A card
  * that belongs to the work (a search's matches, a command's output) stays in its tool row. Given the whole turn, since
- * an aside or an approval can part it into groups; the caller draws each card after the call whose id it has.
+ * an aside or an approval can part it into groups; the caller draws each card after the call whose id it has. Calls
+ * run side by side, so a card that merges takes the id of the first call that is part of it or, still running, may
+ * yet be: were it to change when that call ends, the card would jump and be drawn anew.
  */
 export function turnCards(steps: Step[]): MergedCard[] {
   const cards = steps.flatMap((step) =>
@@ -555,7 +557,24 @@ export function turnCards(steps: Step[]): MergedCard[] {
       ? [{ id: step.id, card: step.card }]
       : [],
   );
-  return mergeCards(cards);
+  const taken = new Set(cards.map((card) => card.id));
+  return mergeCards(cards).map(({ id, card }) => ({ id: firstCallOf(id, card.kind, steps, taken), card }));
+}
+
+/**
+ * The first call of a merged card that has `id` so far: a call of the same tool still running before it. Pages merge
+ * across the whole turn; sums only with their neighbours, so no further back than another card (`taken`).
+ */
+function firstCallOf(id: string, kind: MergedCard['card']['kind'], steps: Step[], taken: ReadonlySet<string>): string {
+  if (kind !== 'page' && kind !== 'pages' && kind !== 'calc') return id;
+  const at = steps.findIndex((step) => step.id === id);
+  const before = steps.slice(0, at);
+  const reach = kind === 'calc' ? before.slice(before.findLastIndex((step) => taken.has(step.id)) + 1) : before;
+  const own = steps[at];
+  const first = reach.find(
+    (step) => step.kind === 'tool' && step.state === 'running' && own.kind === 'tool' && step.name === own.name,
+  );
+  return first?.id ?? id;
 }
 
 /** A picture a tool showed: where it was saved and its type. Taken from the block, as the page imports no tool code. */

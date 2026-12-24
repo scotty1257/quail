@@ -1,8 +1,9 @@
 import { Button } from '@astryxdesign/core/Button';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 import type { JsonCard } from '../../../src/interaction/card';
 import { JSON_PAGE, type JsonNode, jsonTree } from '../cards';
 import { NavArrowRight } from '../icons';
+import { useSidewaysRoom } from '../usemore';
 import { CardFrame, type CardSlot } from './CardFrame';
 
 /** A value's name, and the colon after it. An empty name shows its quotes, or the colon would stand alone. */
@@ -66,10 +67,12 @@ function Value({ node, startsOpen }: { node: JsonNode; startsOpen?: boolean }): 
 
 /** A command's JSON as a tree, opened at its top. */
 export function JsonCardView({ card, slot }: { card: JsonCard; slot: CardSlot }): ReactNode {
+  const box = useRef<HTMLDivElement>(null);
+  const { more } = useSidewaysRoom(box);
   const tree = useMemo(() => jsonTree(card.text), [card]);
   return (
     <CardFrame name="JSON" slot={slot}>
-      <div className="card-json">
+      <div className="card-json" ref={box} data-more={more ? '' : undefined}>
         <Value node={tree} startsOpen />
       </div>
     </CardFrame>

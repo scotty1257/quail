@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useRef, useState } from 'react';
 import type { TableCard } from '../../../src/interaction/card';
 import { type ColumnView, nextSort, type TableSort, tableView } from '../cards';
 import { ArrowUp } from '../icons';
+import { useSidewaysRoom } from '../usemore';
 import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
 
 /** A column's name, which sorts by it: once, the other way, then back to the tool's own order. */
@@ -10,8 +11,10 @@ function SortHeader({ column, onSort }: { column: ColumnView; onSort: () => void
   return (
     <th scope="col" data-look={column.look} aria-sort={column.sort}>
       <button type="button" className="card-sort-button" onClick={onSort}>
-        {column.label}
-        <ArrowUp aria-hidden="true" />
+        <span className="card-sort-name">
+          {column.label}
+          <ArrowUp aria-hidden="true" />
+        </span>
       </button>
     </th>
   );
@@ -33,6 +36,7 @@ const NO_VALUE = (
  */
 export function TableCardView({ card, slot }: { card: TableCard; slot: CardSlot }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
+  const { more } = useSidewaysRoom(box);
   const [sort, setSort] = useState<TableSort | undefined>();
   const [open, setOpen] = useState(false);
   const view = useMemo(() => tableView(card, sort, open), [card, sort, open]);
@@ -56,6 +60,7 @@ export function TableCardView({ card, slot }: { card: TableCard; slot: CardSlot 
         // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, and only a focused box scrolls by the keyboard.
         tabIndex={0}
         aria-label={`${view.name}, rows`}
+        data-more={more ? '' : undefined}
         data-scrolls={view.scrolls ? '' : undefined}
       >
         <table>

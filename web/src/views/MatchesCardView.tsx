@@ -15,7 +15,11 @@ export function MatchesCardView({
 }): ReactNode {
   const view = useMemo(() => matchesView(card), [card]);
   return (
-    <CardFrame name={view.name} slot={slot} foot={view.left && <LeftOut text={view.left} />}>
+    <CardFrame
+      name={view.name}
+      slot={slot}
+      foot={view.left.length > 0 && view.left.map((text) => <LeftOut key={text} text={text} />)}
+    >
       {view.files.map((file, f) => (
         <div key={f} className="card-match-file">
           <p className="card-match-head">
