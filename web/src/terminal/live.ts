@@ -69,10 +69,14 @@ export function terminalRegistry<T extends Owned>(): TerminalRegistry<T> {
   };
 }
 
-/** Where a pane is: drawing, running a shell, showing a shell that ended, or saying why it couldn't start. */
+/**
+ * Where a pane is: drawing, running a shell, showing a shell that ended, or saying why it couldn't start. `lost` is a
+ * shell that still runs with an emulator that failed, so nobody sees what it prints.
+ */
 export type Phase =
   | { kind: 'starting' }
   | { kind: 'running' }
+  | { kind: 'lost' }
   | { kind: 'exited'; code: number }
   | { kind: 'failed'; error: string };
 
@@ -112,7 +116,7 @@ export async function commandsRunningIn(
 
 /** Who else in the window has a shell, shown or not, for the owner whose own could not start because of them. */
 export function shellsElsewhere(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): string[] {
-  const hasShell = (other: string) => ['starting', 'running'].includes(registry.get(other)?.phase.kind ?? '');
+  const hasShell = (other: string) => ['starting', 'running', 'lost'].includes(registry.get(other)?.phase.kind ?? '');
   return registry.owners().filter((other) => other !== owner && hasShell(other));
 }
 
@@ -120,21 +124,25 @@ export function shellsElsewhere(owner: string, registry: TerminalRegistry<Owned>
 const asking = new Set<Owned>();
 
 /**
- * Closes the owner's pane and ends its shell, unless a command runs in it and the owner says to keep it. A question
- * that fails keeps it too. Every way to close or hide the pane comes here.
+ * Ends the owner's shell, unless a command runs in it and the owner says to keep it, and returns whether none is left.
+ * A question that fails keeps it too.
  */
-export async function closeTerminal(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): Promise<void> {
+export async function endTerminal(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): Promise<boolean> {
   const terminal = registry.get(owner);
-  if (terminal) {
-    if (asking.has(terminal)) return;
-    asking.add(terminal);
-    const may = await terminal.mayEnd().catch(() => false);
-    asking.delete(terminal);
-    // Home's may have moved to a conversation while the question was up.
-    if (!may || registry.get(owner) !== terminal) return;
-    registry.end(owner);
-  }
-  setTerminalOpen(owner, false);
+  if (!terminal) return true;
+  if (asking.has(terminal)) return false;
+  asking.add(terminal);
+  const may = await terminal.mayEnd().catch(() => false);
+  asking.delete(terminal);
+  // Home's may have moved to a conversation while the question was up.
+  if (!may || registry.get(owner) !== terminal) return false;
+  registry.end(owner);
+  return true;
+}
+
+/** Closes the owner's pane and ends its shell, if it may end (endTerminal). Every way to close the pane comes here. */
+export async function closeTerminal(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): Promise<void> {
+  if (await endTerminal(owner, registry)) setTerminalOpen(owner, false);
 }
 
 /** Shows the owner's terminal, or closes the one it shows (View ▸ Terminal, the toolbar button). */

@@ -980,4 +980,182 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.topAfter).toBe(got.topRow);
     expect(got.gone).toBe('');
   }, 60_000);
+
+  it('a new terminal is empty and takes any text, however many were closed before it', async () => {
+    const got = await inTerminal(`
+      const text = 'é e\\u0301 \\u2714\\ufe0f 👍🏽 日本';
+      const seen = [];
+      for (let i = 0; i < 6; i++) {
+        const { emu: next, box: at } = await another();
+        const empty = next.text().screen.join('') === '';
+        next.write((text + ' line of terminal ' + i + '\\r\\n').repeat(200));
+        seen.push([empty, next.text(0).screen[0]]);
+        next.dispose();
+        at.remove();
+      }
+      emu.write(text);
+      return { seen, first: emu.text().screen[0], text };
+    `);
+    const line = (i: number) => `${got.text} line of terminal ${i}`;
+    expect(got.seen).toEqual([0, 1, 2, 3, 4, 5].map((i) => [true, line(i)]));
+    expect(got.first).toBe(got.text);
+  }, 60_000);
+
+  it.each(['ghostty_terminal_write', 'ghostty_terminal_resize', 'ghostty_render_state_update'])(
+    'says once that the library failed (%s), and asks nothing more of it',
+    async (failing) => {
+      const got = await inTerminal(`
+        const instantiate = WebAssembly.instantiate;
+        let broken = false;
+        let calls = 0;
+        WebAssembly.instantiate = async (...from) => {
+          const { exports } = await instantiate(...from);
+          const fails = (...with_) => {
+            if (!broken) return exports.${failing}(...with_);
+            calls++;
+            throw new WebAssembly.RuntimeError('memory access out of bounds');
+          };
+          return { exports: { ...exports, ${failing}: fails } };
+        };
+        const failures = [];
+        const { emu: next, box: at } = await another((e) => failures.push(e.message));
+        next.write('before');
+        broken = true;
+        next.write(' after');
+        at.style.width = '300px';
+        next.fit();
+        await wait();
+        const { length } = failures;
+        const asked = calls;
+        next.write('more');
+        next.setColors(c);
+        next.fit();
+        await wait();
+        const later = calls - asked;
+        next.dispose();
+        return { failures, length, later };
+      `);
+      expect(got).toEqual({ failures: ['memory access out of bounds'], length: 1, later: 0 });
+    },
+    60_000,
+  );
+
+  it('lets go of the memory of a closed terminal', async () => {
+    const got = await inTerminal(`
+      const memories = [];
+      const instantiate = WebAssembly.instantiate;
+      WebAssembly.instantiate = async (...from) => {
+        const made = await instantiate(...from);
+        memories.push(new WeakRef((made.instance ?? made).exports.memory));
+        return made;
+      };
+      for (let i = 0; i < 50; i++) {
+        const { emu: next, box: at } = await another();
+        next.write('a line of output that a command printed\\r\\n'.repeat(5000));
+        next.dispose();
+        at.remove();
+      }
+      await wait();
+      gc();
+      await wait();
+      gc();
+      return { opened: memories.length, kept: memories.filter((m) => m.deref()).length };
+    `);
+    expect(got.opened).toBe(50);
+    // The last one may still be on the stack.
+    expect(got.kept).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  /* Characters of several code points, by what the library stores for each: one cell, one or two columns wide. */
+  const CLUSTERS = {
+    accents: 'e\u0301te\u0301 a\u0300 o\u0302',
+    ticks: '\u2714\ufe0f 1\ufe0f\u20e3 \u26a0\ufe0f',
+    people: '👩‍👩‍👧 👍🏽 🇸🇪🇳🇴',
+    hindi: 'नमस्ते क्षि',
+    thai: 'สวัสดีที่',
+    many: 'x\u0301\u0302\u0303\u0304\u0305',
+    // Two of the characters that stand for a cluster in the grid, printed by a program itself.
+    standIns: '\u{34000} \u{100000}',
+  };
+
+  it.each(Object.entries(CLUSTERS))(
+    'keeps %s on every line of a long output, and in a pane of another width',
+    async (_name, cluster) => {
+      const got = await inTerminal(
+        `${HELPERS}
+        const cluster = ${JSON.stringify(cluster)};
+        const wrong = [];
+        const check = (when) => {
+          const { scrollback, screen } = emu.text();
+          const all = [...scrollback, ...screen].filter(Boolean);
+          all.forEach((l, i) => l === cluster + ' ' + i || wrong.push([when, i, l]));
+          return all.length;
+        };
+        const print = (from, n) => {
+          for (let i = from; i < from + n; i += 50)
+            emu.write(Array.from({ length: 50 }, (_, k) => cluster + ' ' + (i + k) + '\\r\\n').join(''));
+        };
+        print(0, 3000);
+        const counts = [check('written')];
+        for (const width of [600, 330, 500, 280]) {
+          box.style.width = width + 'px';
+          Object.assign(size, emu.fit());
+          counts.push(check(width));
+        }
+        print(3000, 1000);
+        counts.push(check('more'));
+        return { counts, wrong: wrong.slice(0, 3) };
+      `,
+        { width: 400 },
+      );
+      expect(got).toEqual({ counts: [3000, 3000, 3000, 3000, 3000, 4000], wrong: [] });
+    },
+    60_000,
+  );
+
+  it('draws a character of several code points where it stands, scrolled up too', async () => {
+    const got = await inTerminal(`
+      let drawn = [];
+      const real = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...at) {
+        if (text !== ' ') drawn.push(text);
+        return real.call(this, text, ...at);
+      };
+      box.remove();
+      const { emu: next, box: at } = await another();
+      const canvas = at.querySelector('canvas');
+      next.write('\\u2714\\ufe0f e\\u0301 👩‍👩‍👧\\r\\n');
+      drawn = [];
+      next.setColors(c);
+      const onScreen = [...drawn];
+      next.write('xxxxxxxx\\r\\n'.repeat(60));
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -1e6, bubbles: true, cancelable: true }));
+      drawn = [];
+      next.setColors(c);
+      return { onScreen, scrolledUp: drawn.slice(0, 4) };
+    `);
+    expect(got.onScreen).toEqual(['\u2714\ufe0f', 'e\u0301', '👩‍👩‍👧']);
+    expect(got.scrolledUp).toEqual(['\u2714\ufe0f', 'e\u0301', '👩‍👩‍👧', 'x']);
+  }, 60_000);
+
+  it('reads output cut anywhere: inside an escape code, a title or a character', async () => {
+    const got = await inTerminal(`
+      const whole = '\\x1b]0;\\u2714\\ufe0f title\\x07\\x1b[1me\\u0301\\x1b[31m\\u0301 \\u2714\\ufe0f 👩‍👧 🇸🇪🇳🇴 \\x1b[0mend';
+      const points = [...whole];
+      const lines = [];
+      for (let cut = 0; cut <= points.length; cut++) {
+        emu.write('\\x1b[2J\\x1b[H');
+        emu.write(points.slice(0, cut).join(''));
+        emu.write(points.slice(cut).join(''));
+        emu.write('\\x1b[6n');
+        lines.push(emu.text().screen[0] + sent.pop());
+      }
+      emu.write('\\x1b[2J\\x1b[H');
+      for (const point of points) emu.write(point);
+      emu.write('\\x1b[6n');
+      return [...new Set([...lines, emu.text().screen[0] + sent.pop()])];
+    `);
+    // The same text, and the cursor after 1 + 1 + 2 + 1 + 2 + 1 + 4 + 1 + 3 columns, whichever way it came.
+    expect(got).toEqual(['e\u0301\u0301 \u2714\ufe0f 👩‍👧 🇸🇪🇳🇴 end\x1b[1;17R']);
+  }, 60_000);
 });

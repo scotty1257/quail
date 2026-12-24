@@ -47,6 +47,11 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
 - **Scrollback:** at least 10,000 lines at up to 300 columns, more in a narrower pane; up to 40 MB for each terminal,
   taken as it fills. The library drops the oldest rows some hundreds at a time and doesn't say which rows had wrapped,
   so `web/src/terminal/history.ts` follows them. A terminal no page shows draws nothing.
+- **What the library can't hold:** each terminal has a WASM instance of its own, since a new terminal in a shared one got
+  a closed one's memory with its text; the memory goes with the terminal. A character of several code points (an accent
+  on its letter, ✔️, a flag, most of Hindi) is kept as a stand-in of one code point (`web/src/terminal/clusters.ts`),
+  because some hundreds of the real ones made every write fail. When the library fails all the same, the pane keeps its
+  last picture and the shell, says so, and offers Restart, which asks first while a command runs.
 - **Links:** a ⌘-click opens http and https addresses only, through the existing link handler. After the pane's width
   changes, nobody can say which of the rows already in the scrollback ran on into the next, so an address that may or
   may not go on past the pane's edge there is no link: a wrong address is worse than none.

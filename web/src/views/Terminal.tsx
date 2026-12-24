@@ -10,13 +10,21 @@ import { quoted } from '../sessions';
 import { ATTACH_SCROLLBACK_LINES, attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
 import { HOME_TERMINAL } from '../terminal/home';
-import { closeTerminal, type LiveTerminal, liveTerminals, type Phase, shellsElsewhere } from '../terminal/live';
+import {
+  closeTerminal,
+  endTerminal,
+  type LiveTerminal,
+  liveTerminals,
+  type Phase,
+  shellsElsewhere,
+} from '../terminal/live';
 import {
   coalescedResize,
   exitLine,
   PORT_NEVER_CAME,
   portRendezvous,
   readPortMessage,
+  TERMINAL_LOST,
   TERMINAL_MODULE,
   terminalKeyAction,
   terminalOpen,
@@ -98,7 +106,12 @@ function startTerminal(
     const fontFamily = codeFont(element);
     await document.fonts?.load(`${TERMINAL_FONT_SIZE}px ${fontFamily}`).catch(() => {});
     if (gone) return;
-    const emu = await createEmulator(element, { colors: colors(), fontFamily, fontSize: TERMINAL_FONT_SIZE });
+    const onFail = (e: unknown) => {
+      console.error('The terminal emulator failed.', e);
+      emulator = undefined;
+      setPhase({ kind: 'lost' });
+    };
+    const emu = await createEmulator(element, { colors: colors(), fontFamily, fontSize: TERMINAL_FONT_SIZE, onFail });
     if (gone) return emu.dispose();
     emulator = emu;
     undo.push(() => {
@@ -246,6 +259,17 @@ export function TerminalPane({
   useEffect(() => live?.emulator()?.setColors(terminalColors(theme)), [theme, live]);
 
   const shellShown = phase.kind === 'running' || phase.kind === 'exited';
+  const restart = (
+    <Button
+      size="sm"
+      variant="secondary"
+      label="Restart"
+      icon={<Icon icon={Refresh} />}
+      onClick={async () => {
+        if (await endTerminal(owner)) setRun((n) => n + 1);
+      }}
+    />
+  );
   return (
     <section className="terminal-pane" aria-label="Terminal">
       <div className="terminal-bar">
@@ -271,19 +295,16 @@ export function TerminalPane({
           {phase.error}
         </p>
       )}
+      {phase.kind === 'lost' && (
+        <div className="terminal-exited">
+          <span role="alert">{TERMINAL_LOST}</span>
+          {restart}
+        </div>
+      )}
       {phase.kind === 'exited' && (
         <div className="terminal-exited" role="status">
           <span>{exitLine(phase.code)}</span>
-          <Button
-            size="sm"
-            variant="secondary"
-            label="Restart"
-            icon={<Icon icon={Refresh} />}
-            onClick={() => {
-              liveTerminals.end(owner);
-              setRun((n) => n + 1);
-            }}
-          />
+          {restart}
         </div>
       )}
       <div className="terminal-host" ref={host} />

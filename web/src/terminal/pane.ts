@@ -159,6 +159,10 @@ export function windowFull(error: string, names: string[]): string {
   return names.length === 0 ? error : `${error} They are in ${listed(names)}.`;
 }
 
+/** What the pane says when the emulator failed: a fault of the library's, which has no way to go on after one. */
+export const TERMINAL_LOST =
+  'This terminal failed on some output and can show no more. Its shell keeps running until you restart it.';
+
 /** What the main process posts on a terminal's port: output as a string, or once, the shell's exit. */
 export type PortMessage = { output: string } | { exit: number } | undefined;
 

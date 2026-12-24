@@ -398,7 +398,7 @@ const CONVERSATION_PAGE = {
         Object.assign(shell, {
           end: () => { shell.ended = true; element.remove(); },
           mayEnd: async () => shell.may,
-          watch: (fn) => { fn(shell.phase); return () => {}; },
+          watch: (fn) => { shell.change = (phase) => fn((shell.phase = phase)); fn(shell.phase); return () => {}; },
           emulator: () => undefined,
           onAttach: () => {},
         });
@@ -459,6 +459,36 @@ describe.runIf(process.platform === 'darwin')('leaving a conversation and closin
       refused: [false, true],
       refusedAgain: [false, true],
       closed: [true, false],
+    });
+  }, 60_000);
+
+  it('says when a terminal can show no more, and starts a new one only when its shell may end', async () => {
+    const got = await inPage({
+      entry: CONVERSATION_PAGE,
+      body: '<div id="root" style="width:800px;height:600px"></div>',
+      script: `
+        const { shell, show } = T.start(document.getElementById('root'));
+        show('s');
+        await wait();
+        shell.change({ kind: 'lost' });
+        await wait();
+        const says = document.querySelector('.terminal-pane [role="alert"]')?.textContent;
+        const attach = document.querySelector('[aria-label^="Attach to message"]');
+        const restart = async () => {
+          [...document.querySelectorAll('.terminal-pane button')].find((b) => b.textContent === 'Restart')?.click();
+          await wait();
+          return shell.ended;
+        };
+        shell.may = false;
+        const refused = await restart();
+        shell.may = true;
+        return { says, attach: attach.disabled || attach.getAttribute('aria-disabled') === 'true', refused, ended: await restart() };`,
+    });
+    expect(got).toEqual({
+      says: 'This terminal failed on some output and can show no more. Its shell keeps running until you restart it.',
+      attach: true,
+      refused: false,
+      ended: true,
     });
   }, 60_000);
 });

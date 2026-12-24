@@ -43,6 +43,8 @@ export async function inPage({ entry, body, css = '', script }: PageRun): Promis
     `const { app, BrowserWindow } = require('electron');
 app.setPath('userData', ${JSON.stringify(join(dir, 'ud'))});
 app.dock?.hide();
+// So a script can call gc() and see what is really let go.
+app.commandLine.appendSwitch('js-flags', '--expose-gc');
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 800, height: 600 });
   await win.loadFile(${JSON.stringify(join(dir, 'index.html'))});
@@ -69,6 +71,7 @@ app.whenReady().then(async () => {
  * Runs web/src/terminal/emulator.ts, the real one with the real ghostty WASM: `script` runs in the page with `emu`,
  * `size` (its columns and rows), `box` (its element) and `sent`, what it has sent the shell so far. `mouse(type, col, row)`
  * sends a mouse event to whatever is over that cell of the screen, as the real mouse would. The page's clipboard is a stub that records into `copies`: a test must never touch the clipboard of the Mac it runs on.
+ * `another(onFail)` opens a second emulator like it in an element of its own, `{ emu, box }`.
  * `scrollback` is the emulator's own option, and `width` the pane's, in pixels.
  */
 export function inTerminal(script: string, o: { scrollback?: number; width?: number } = {}): Promise<any> {
@@ -83,7 +86,17 @@ export function inTerminal(script: string, o: { scrollback?: number; width?: num
     const named = ansi.flatMap((name) => [name, 'bright' + name[0].toUpperCase() + name.slice(1)]);
     const c = { ...Object.fromEntries(named.map((name) => [name, '#777777'])), red: '#cc0000', foreground: '#000000', background: '#ffffff', cursor: '#000000', cursorAccent: '#ffffff', selectionBackground: '#cccccc', selectionForeground: '#000000' };
     const box = document.getElementById('t');
-    const emu = await T.createEmulator(box, { colors: c, fontFamily: 'Menlo', fontSize: 13, scrollback: ${o.scrollback} });
+    // A failure of the library fails the test, unless the test asks to hear of it.
+    const open = (at, onFail = (e) => { throw e; }) =>
+      T.createEmulator(at, { colors: c, fontFamily: 'Menlo', fontSize: 13, scrollback: ${o.scrollback}, onFail });
+    const another = async (onFail) => {
+      const at = box.cloneNode(false);
+      document.body.appendChild(at);
+      const made = await open(at, onFail);
+      made.fit();
+      return { emu: made, box: at };
+    };
+    const emu = await open(box);
     const size = emu.fit();
     const sent = [];
     emu.onData((data) => sent.push(data));

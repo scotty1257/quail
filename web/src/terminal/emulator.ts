@@ -11,6 +11,7 @@
 
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
+import { type Clusters, clusterTable, type LaidOut } from './clusters';
 import { colorSlots, themed } from './colors';
 import { followRows, type History } from './history';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
@@ -54,6 +55,8 @@ export interface EmulatorOptions {
   fontSize: number;
   /** Lines to keep above the screen, at least: the oldest go some hundreds at a time. */
   scrollback?: number;
+  /** Called once when the library fails: the emulator then shows what it last drew, and does nothing any more. */
+  onFail(e: unknown): void;
 }
 
 /**
@@ -62,37 +65,67 @@ export interface EmulatorOptions {
  */
 const BYTES_PER_LINE = 4000;
 
-let ghostty: Promise<Ghostty> | undefined;
+let compiled: Promise<WebAssembly.Module> | undefined;
 
-/** The WASM, compiled once per page and shared by every terminal in it. */
-function loadGhostty(): Promise<Ghostty> {
-  ghostty ??= WebAssembly.instantiate(wasm as Uint8Array<ArrayBuffer>, {
-    // The library's debug log, which a release build doesn't write; nothing reads it here.
-    env: { log: () => {} },
-  }).then(({ instance }) => new Ghostty(instance));
-  return ghostty;
+/**
+ * The WASM, compiled once per page, in an instance for one terminal. In a shared one the library gives a new terminal
+ * the memory of a closed one as it was: it showed the closed one's text, and failed for good on an emoji.
+ */
+async function loadGhostty(): Promise<Ghostty> {
+  compiled ??= WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
+  // The library's debug log, which a release build doesn't write; nothing reads it here.
+  return new Ghostty(await WebAssembly.instantiate(await compiled, { env: { log: () => {} } }));
+}
+
+let clusters: Promise<Clusters> | undefined;
+
+/** The stand-ins for characters of several code points, the same for every terminal in the page (clusters.ts). */
+function loadClusters(): Promise<Clusters> {
+  clusters ??= loadGhostty().then((ghostty) => clusterTable(layOut(ghostty)));
+  return clusters;
+}
+
+/** What ghostty makes of a few characters at the start of a row, tried in a small terminal that nobody sees. */
+function layOut(ghostty: Ghostty): (text: string) => LaidOut[] | undefined {
+  const cols = 200;
+  const grid = ghostty.createTerminal(cols, 2);
+  return (text) => {
+    // At two columns for each code point it is sure to fit.
+    if (text.length * 2 >= cols) return undefined;
+    grid.write(`\x1b[2J\x1b[H${text}`);
+    const cells = grid.getLine(0)?.slice(0, grid.getCursor().x) ?? [];
+    const whole = cells.map((cell, x) => ({
+      text: cellText(cell, () => grid.getGraphemeString(0, x)),
+      width: cell.width,
+    }));
+    return whole.filter((cell) => cell.width > 0);
+  };
 }
 
 /**
  * The WASM, making a terminal whose cells come in the colours `setColors` was last given (colors.ts) and whose rows
- * are followed into the scrollback (history.ts). The library can do neither, but lets a page hand it the `Ghostty`
- * that makes its terminal, which it does as it opens.
+ * are followed into the scrollback (history.ts), and which gets stand-ins for some characters (clusters.ts). The
+ * library can do none of it, but lets a page hand it the `Ghostty` that makes its terminal, which it does as it opens.
  */
 function ownGrid(
-  shared: Ghostty,
+  library: Ghostty,
+  clusters: Clusters,
   colors: TerminalColors,
 ): { ghostty: Ghostty; setColors(colors: TerminalColors): void; history(): History } {
   let recolor = themed(colors);
   let history: History | undefined;
-  const ghostty: Ghostty = Object.create(shared);
+  const ghostty: Ghostty = Object.create(library);
   ghostty.createTerminal = (cols, rows, config) => {
-    const grid = shared.createTerminal(cols, rows, { ...config, ...colorSlots() });
+    const grid = library.createTerminal(cols, rows, { ...config, ...colorSlots() });
     const getLine = grid.getLine.bind(grid);
     const getScrollbackLine = grid.getScrollbackLine.bind(grid);
     // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
     grid.getLine = (y) => getLine(y)?.map(recolor) ?? null;
     grid.getScrollbackLine = (y) => getScrollbackLine(y)?.map(recolor) ?? null;
     history = followRows(grid);
+    const write = grid.write;
+    const withStandIns = clusters.writer();
+    grid.write = (data) => write(typeof data === 'string' ? withStandIns(data) : data);
     return grid;
   };
   return {
@@ -109,7 +142,8 @@ function ownGrid(
 
 /** Draws a terminal in `parent`, sized to it. */
 export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): Promise<Emulator> {
-  const grid = ownGrid(await loadGhostty(), o.colors);
+  const clusters = await loadClusters();
+  const grid = ownGrid(await loadGhostty(), clusters, o.colors);
   const term = new Terminal({
     ghostty: grid.ghostty,
     theme: o.colors,
@@ -121,18 +155,31 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   const fitter = new FitAddon();
   term.loadAddon(fitter);
   withoutOwnScrollbar(term);
-  term.open(parent);
+  const forgetListeners = documentListeners(() => term.open(parent));
   // The library makes the pane editable to hear the keyboard; the browser's caret in it is not the terminal's cursor.
   parent.style.caretColor = 'transparent';
+  let failed = false;
+  /** Does what the library may fail at. Once it has, its memory holds anything, so it is asked for nothing more. */
+  const attempt = (what: () => void): void => {
+    if (failed) return;
+    try {
+      what();
+    } catch (e) {
+      failed = true;
+      o.onFail(e);
+    }
+  };
   const history = grid.history();
-  const selection = addSelection(term, parent, (y) => rowCells(term, y));
+  const cellsOf = (y: number) => rowCells(term, y).map(clusters.restore);
+  drawClusters(parent, clusters);
+  const selection = addSelection(term, parent, cellsOf);
   const scrollbar = addScrollbar(term, parent);
-  drawOnlyWhileShown(term, parent, scrollbar.update);
+  drawOnlyWhileShown(term, parent, attempt, scrollbar.update);
   takePastes(term, parent);
   takeInsertedText(term, parent);
   takeWheel(term);
   addLinks(term, parent, {
-    cells: (y) => rowCells(term, y),
+    cells: cellsOf,
     continues: (y) => continues(term, history, y),
     guessed: (y) => inScrollback(term, y) && history.runsOn(y) === undefined,
   });
@@ -141,7 +188,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     const span = selection.span();
     if (!span) return '';
     return selectedText(span.start, span.end, {
-      cells: (y, from, to) => rowCells(term, y).slice(from, to).join(''),
+      cells: (y, from, to) => cellsOf(y).slice(from, to).join(''),
       continues: (y) => continues(term, history, y),
     });
   };
@@ -172,7 +219,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     if (!writing) term.scrollToBottom();
   });
   return {
-    write,
+    write: (data) => attempt(() => write(data)),
     onData(fn) {
       const listening = term.onData(fn);
       return () => listening.dispose();
@@ -182,8 +229,10 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       // directly from the addon's proposal instead.
       const wanted = fitter.proposeDimensions();
       if (wanted && wanted.cols > 0 && wanted.rows > 0 && (wanted.cols !== term.cols || wanted.rows !== term.rows)) {
-        term.resize(wanted.cols, wanted.rows);
-        followDropped();
+        attempt(() => {
+          term.resize(wanted.cols, wanted.rows);
+          followDropped();
+        });
       }
       return { cols: term.cols, rows: term.rows };
     },
@@ -200,7 +249,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       }
       const rows: Row[] = [];
       for (let y = first; y < buffer.length; y++) {
-        rows.push({ text: rowCells(term, y).join(''), continues: continues(term, history, y) });
+        rows.push({ text: cellsOf(y).join(''), continues: continues(term, history, y) });
       }
       const lines = joinRows(rows);
       // A line that starts in the scrollback and runs onto the screen stays in the scrollback.
@@ -221,14 +270,13 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       while (start > top && buffer.getLine(start)?.isWrapped) start--;
       let end = cursorRow;
       while (end < buffer.length - 1 && buffer.getLine(end + 1)?.isWrapped) end++;
-      write(
-        clearSequence({
-          rows: term.rows,
-          lineStart: start - top,
-          lineEnd: end - top,
-          cursor: { row: buffer.cursorY, col: buffer.cursorX },
-        }),
-      );
+      const sequence = clearSequence({
+        rows: term.rows,
+        lineStart: start - top,
+        lineEnd: end - top,
+        cursor: { row: buffer.cursorY, col: buffer.cursorX },
+      });
+      attempt(() => write(sequence));
     },
     focus: () => term.focus(),
     setColors(colors) {
@@ -244,8 +292,35 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     dispose() {
       selection.dispose();
       scrollbar.dispose();
-      term.dispose();
+      forgetListeners();
+      try {
+        term.dispose();
+      } catch (e) {
+        // After a failure the library may fail again as it frees its memory, which goes with the terminal anyway.
+        if (!failed) throw e;
+      }
     },
+  };
+}
+
+/**
+ * Does `open`, and returns the way to take back the listeners it adds to the document. ghostty-web leaves two of them
+ * there when it is disposed, and each keeps the closed terminal with all its memory.
+ */
+function documentListeners(open: () => void): () => void {
+  const added: Parameters<typeof document.removeEventListener>[] = [];
+  document.addEventListener = (...listener: Parameters<typeof document.addEventListener>) => {
+    added.push(listener);
+    EventTarget.prototype.addEventListener.apply(document, listener);
+  };
+  try {
+    open();
+  } finally {
+    // Its own method again, from its prototype.
+    Reflect.deleteProperty(document, 'addEventListener');
+  }
+  return () => {
+    for (const listener of added) document.removeEventListener(...listener);
   };
 }
 
@@ -351,11 +426,16 @@ function giveCopies(parent: HTMLElement, selected: () => string): void {
 }
 
 /**
- * Lets the renderer work only while `parent` is in the page. ghostty-web asks it to draw on every frame, and scrolled
+ * Lets the renderer work only while `parent` is in the page, and through `attempt`. ghostty-web asks it to draw on every frame, and scrolled
  * up it draws every row each time, though the terminal of another conversation shows nowhere. Once back in the page,
  * everything is drawn, since only the rows that changed would be, and `shown` is called.
  */
-function drawOnlyWhileShown(term: Terminal, parent: HTMLElement, shown: () => void): void {
+function drawOnlyWhileShown(
+  term: Terminal,
+  parent: HTMLElement,
+  attempt: (what: () => void) => void,
+  shown: () => void,
+): void {
   const renderer = term.renderer;
   if (!renderer) return;
   const render = renderer.render.bind(renderer);
@@ -365,10 +445,20 @@ function drawOnlyWhileShown(term: Terminal, parent: HTMLElement, shown: () => vo
       missed = true;
       return;
     }
-    render(grid, all || missed, ...view);
-    if (missed) shown();
-    missed = false;
+    attempt(() => {
+      render(grid, all || missed, ...view);
+      if (missed) shown();
+      missed = false;
+    });
   };
+}
+
+/** Has the renderer, which draws a cell at a time, draw the characters themselves in place of their stand-ins. */
+function drawClusters(parent: HTMLElement, clusters: Clusters): void {
+  const context = parent.querySelector('canvas')?.getContext('2d');
+  if (!context) return;
+  const { fillText } = CanvasRenderingContext2D.prototype;
+  context.fillText = (text, ...at) => fillText.call(context, clusters.restore(text), ...at);
 }
 
 /** Whether row y of the active buffer is above the screen. A full-screen program's has no such rows. */
