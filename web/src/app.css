@@ -1633,6 +1633,11 @@ button.context-meter[aria-expanded="true"] {
   min-width: 0;
 }
 
+/* What became of the form goes on a line of its own, under its fields. */
+.inline-form > .field-line {
+  flex-basis: 100%;
+}
+
 /*
  * The egg in the nest: a page's main action, centred over its list. The drawing scales with the window in whole art
  * pixels, from 3px to 8px: by the page's width (the nest is 48 wide, and 100cqi / 88 leaves it a little over half the

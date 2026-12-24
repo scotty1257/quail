@@ -12,7 +12,17 @@ import { Confirm, useConfirmedDelete } from './Confirm';
 import { FolderPath } from './FolderPath';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
-import { ErrorLine, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
+import {
+  ErrorLine,
+  LoadError,
+  Loading,
+  Page,
+  type Request,
+  ResultLine,
+  useLoad,
+  usePending,
+  useTypedSince,
+} from './page';
 
 /** projects.clone's params: the address, and a folder name only when one was given. */
 export function cloneParams(url: string, name: string): { url: string; name?: string } {
@@ -128,27 +138,28 @@ function refusedField(sentence = ''): HTMLElement | undefined {
   return /\b(folder|project|another) name\b/.test(sentence) ? folderName : address;
 }
 
+/** What the clone form says when it stayed open because more was typed while the clone ran (useTypedSince). */
+export const CLONED_SINCE_TEXT = 'Cloned, but not what you typed since. Press Clone again to clone that too.';
+
+/** Clones what the form holds. Once that worked, `unlessTyped` runs what shuts the form, unless more was typed since. */
+type Clone = (url: string, name: string, unlessTyped: (shut: () => void) => void) => Promise<void>;
+
 /**
  * The clone form: a repository's address and, if wanted, a folder name. It opens with the address field focused,
  * since pressing the egg was a request to type one. What was typed stays while a clone runs and after one fails; a
- * clone that works shuts the form.
+ * clone that works shuts the form, unless more was typed in it meanwhile.
  */
-function CloneForm({
-  cloning,
-  onClone,
-}: {
-  cloning: boolean;
-  onClone: (url: string, name: string) => Promise<void>;
-}): ReactNode {
+function CloneForm({ cloning, onClone }: { cloning: boolean; onClone: Clone }): ReactNode {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
+  const { typedSince, sent } = useTypedSince(JSON.stringify([url, name]));
   return (
     <form
       id={CLONE_FORM_ID}
       className="inline-form nest-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!cloning) void onClone(url, name);
+        if (!cloning) void onClone(url, name, sent());
       }}
     >
       <TextInput
@@ -165,6 +176,7 @@ function CloneForm({
         label={cloning ? 'Cloning…' : 'Clone'}
         isDisabled={!url.trim() || cloning}
       />
+      <ResultLine text={typedSince ? CLONED_SINCE_TEXT : undefined} />
     </form>
   );
 }
@@ -173,6 +185,8 @@ function CloneForm({
 export interface CloneSteps {
   clone: () => Promise<unknown>;
   setCloning: (cloning: boolean) => void;
+  /** Runs what shuts the form, unless more was typed in it while the clone ran. */
+  unlessTyped: (shut: () => void) => void;
   /** Shuts the clone form. */
   shut: () => void;
   /** Puts the keyboard's focus on the egg. */
@@ -184,15 +198,17 @@ export interface CloneSteps {
 /**
  * Clones a repository. When it works the form shuts, and the focus goes back to the egg that opened it: the field or
  * button that had the focus is gone with the form, and a focus left on nothing starts the next Tab from the top of
- * the page. Then the list reloads, where the new row is the answer. When it fails the form stays as it was, with the
- * reason over the list.
+ * the page. A form that was typed in meanwhile stays, and so does the focus. Then the list reloads, where the new row
+ * is the answer. When it fails the form stays as it was, with the reason over the list.
  */
 export async function cloneProject(steps: CloneSteps): Promise<void> {
   steps.setCloning(true);
   try {
     await steps.clone();
-    steps.shut();
-    steps.focusEgg();
+    steps.unlessTyped(() => {
+      steps.shut();
+      steps.focusEgg();
+    });
     steps.reload();
   } catch (e) {
     steps.fail(e as Error);
@@ -222,7 +238,7 @@ export function ProjectsView({
   cloneOpen: boolean;
   onToggleClone: () => void;
   cloning: boolean;
-  onClone: (url: string, name: string) => Promise<void>;
+  onClone: Clone;
   onOpen: (project: ProjectRow, mode: ProjectMode) => Promise<void>;
   onRemove: (project: ProjectRow) => Promise<void>;
   eggRef?: RefObject<HTMLButtonElement | null>;
@@ -272,10 +288,11 @@ export function ProjectsPage({
   const egg = useRef<HTMLButtonElement>(null);
   const projects = useLoad(async () => (await request('projects.list', {})).projects, []);
   const fail = (e: Error) => setError(e.message);
-  const clone = (url: string, name: string) =>
+  const clone: Clone = (url, name, unlessTyped) =>
     cloneProject({
       clone: () => request('projects.clone', cloneParams(url, name)),
       setCloning,
+      unlessTyped,
       shut: () => setCloneOpen(false),
       focusEgg: () => egg.current?.focus(),
       reload: projects.reload,

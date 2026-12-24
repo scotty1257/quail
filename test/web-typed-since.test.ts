@@ -2,6 +2,7 @@ import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KeySaved } from '../web/src/desktop';
+import { CLONED_SINCE_TEXT } from '../web/src/views/Projects';
 import { TYPED_SINCE_TEXT } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -29,10 +30,12 @@ vi.stubGlobal('MutationObserver', Observer);
 
 let createRoot: typeof import('react-dom/client').createRoot;
 let KeyRow: typeof import('../web/src/views/Settings').KeyRow;
+let ProjectsPage: typeof import('../web/src/views/Projects').ProjectsPage;
 let root: Root | undefined;
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ KeyRow } = await import('../web/src/views/Settings'));
+  ({ ProjectsPage } = await import('../web/src/views/Projects'));
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -50,7 +53,7 @@ async function mount(element: ReactElement) {
   await act(async () => root?.render(element));
   await settle();
   const button = (words: string) => node.querySelectorAll('button').find((b: FakeNode) => b.textContent === words);
-  const field = () => node.querySelector('input') as FakeNode & { value: string };
+  const field = (nth = 0) => node.querySelectorAll('input')[nth] as FakeNode & { value: string };
   return {
     text: () => node.textContent,
     field,
@@ -60,8 +63,8 @@ async function mount(element: ReactElement) {
       if (!found) throw new Error(`no button ${words}`);
       await act(async () => void found.dispatchEvent(new FakeEvent('click')));
     },
-    type: async (text: string) => {
-      const box = field();
+    type: async (text: string, nth = 0) => {
+      const box = field(nth);
       box.value = text;
       await act(async () => void box.dispatchEvent(new FakeEvent('input')));
     },
@@ -122,5 +125,48 @@ describe('a key in Settings', () => {
     await remove.answer();
     expect(page.field().value).toBe('new');
     expect(page.text()).toContain(`${NAME} is removed from your Keychain.`);
+  });
+});
+
+describe('the clone form on Projects', () => {
+  const FIRST = 'https://github.com/you/first.git';
+  const SECOND = 'https://github.com/you/second.git';
+  async function cloning() {
+    const clone = held({});
+    const projects = [{ name: 'demo', path: '/projects/demo' }];
+    const request = (method: string, params: unknown) =>
+      method === 'projects.clone' ? clone.call(params) : Promise.resolve({ projects });
+    const page = await mount(createElement(ProjectsPage, { request: request as never, onOpen: async () => {} }));
+    await page.press('Clone a repository');
+    await page.type(FIRST);
+    await page.submit();
+    return { page, clone };
+  }
+
+  it('keeps an address typed while another is cloned, says so, and clones it next', async () => {
+    const { page, clone } = await cloning();
+    await page.type(SECOND);
+    await clone.answer();
+    expect(page.field().value).toBe(SECOND);
+    expect(page.text()).toContain(CLONED_SINCE_TEXT);
+    await page.submit();
+    expect(page.text()).not.toContain(CLONED_SINCE_TEXT);
+    await clone.answer();
+    expect(clone.calls).toEqual([[{ url: FIRST }], [{ url: SECOND }]]);
+    expect(page.isOpen()).toBe(false);
+  });
+
+  it('keeps a folder name typed since', async () => {
+    const { page, clone } = await cloning();
+    await page.type('first-2', 1);
+    await clone.answer();
+    expect(page.field(1).value).toBe('first-2');
+    expect(page.text()).toContain(CLONED_SINCE_TEXT);
+  });
+
+  it('shuts when nothing was typed since', async () => {
+    const { page, clone } = await cloning();
+    await clone.answer();
+    expect(page.isOpen()).toBe(false);
   });
 });

@@ -166,6 +166,7 @@ describe('the Projects page', () => {
             return clone();
           },
           setCloning: (on: boolean) => void did.push(on ? 'busy' : 'idle'),
+          unlessTyped: (shut: () => void) => shut(),
           shut: () => void did.push('shut'),
           focusEgg: () => void did.push('focus the egg'),
           reload: () => void did.push('reload'),
