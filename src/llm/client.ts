@@ -6,10 +6,10 @@ import {
   BackendError,
   type DraftedCall,
   isAbort,
-  providerStop,
   type RequestMetrics,
   type Sampling,
   type Think,
+  wasCut,
 } from './backend';
 import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
@@ -175,7 +175,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       }
       const m = ev.metrics;
       // A reply the length limit or the provider cut may lack more of a call than its last bracket.
-      const ended = m.doneReason !== 'length' && !providerStop(m.doneReason);
+      const ended = !wasCut(m.doneReason);
       const { message, recovered, thoughtOf } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
       const tail = filter?.finish(recovered > 0, ended, !ev.thinking);
       if (tail) yield { type: 'text', text: tail };
@@ -263,10 +263,14 @@ function assistantMessage(
   return { message, recovered, thoughtOf };
 }
 
-/** Non-streaming helper for background jobs (titles, summaries, memory extraction). */
+/**
+ * Non-streaming helper for background jobs (titles, summaries, memory extraction). '' for a reply that the length limit
+ * or the provider cut: half a summary or half a command would pass for a whole one.
+ */
 export async function complete(host: string, o: Omit<ChatOptions, 'tools'>): Promise<string> {
   let out = '';
-  for await (const ev of chatStream(host, { ...o, think: false })) if (ev.type === 'done') out = ev.message.content;
+  for await (const ev of chatStream(host, { ...o, think: false }))
+    if (ev.type === 'done' && !wasCut(ev.stats.metrics.doneReason)) out = ev.message.content;
   return out.trim();
 }
 

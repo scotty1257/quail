@@ -7,7 +7,7 @@ import type { AgentEvent } from '../src/agent/session';
 import { Watchdog } from '../src/agent/watchdog';
 import { type Config, DEFAULTS } from '../src/config';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
-import { chatStream } from '../src/llm/client';
+import { chatStream, complete } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { onTelemetry, setTelemetry, type TelemetryRecord } from '../src/telemetry';
 import type { Reply } from './fake-ollama';
@@ -197,6 +197,14 @@ describe('a reply the provider stopped', () => {
     expect(stored(s)).toEqual(['hi', 'done']);
     await expect(run(s, 'again')).rejects.toThrow(/content filter stopped the reply in the middle of a tool call/);
     for (const name of ['a.txt', 'b.txt']) expect(() => readFileSync(join(s.cwd, name))).toThrow();
+  });
+
+  it.each(['length', 'error', 'content_filter'])('is no answer to a background job: %s', async (doneReason) => {
+    await session();
+    const ask = () => complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'hi' }] });
+    hosted.script = [{ content: 'rm -rf build', doneReason }, { content: 'rm -rf build/tmp' }];
+    expect(await ask()).toBe('');
+    expect(await ask()).toBe('rm -rf build/tmp');
   });
 
   it('is no answer to a side request: half a summary is not stored', async () => {

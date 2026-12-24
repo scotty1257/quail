@@ -1,6 +1,6 @@
 import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
-import { BackendError, providerStop } from '../llm/backend';
+import { BackendError, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
@@ -103,7 +103,7 @@ async function jsonReply(
         continue;
       }
       const { doneReason } = ev.stats.metrics;
-      raw = doneReason === 'length' || providerStop(doneReason) ? undefined : ev.message.content;
+      raw = wasCut(doneReason) ? undefined : ev.message.content;
       if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model);
       else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }

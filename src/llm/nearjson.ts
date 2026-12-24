@@ -75,24 +75,73 @@ export function jsonEnd(s: string, start: number): number {
   return scan.open.length ? -1 : end;
 }
 
+/**
+ * Escapes in a repaired text that may be JSON's or may be backslashes of the text's own, as `\n` in `'\s\n'`: a model
+ * that forgot to double one backslash may have forgotten them all.
+ */
+export interface Doubt {
+  /** The text they are in, as the model wrote it. */
+  text: string;
+  escapes: string[];
+  /** Too doubtful for the arguments of any tool; otherwise only for a command, where a near miss is another command. */
+  anywhere: boolean;
+}
+
+/**
+ * The doubt about each object read from a repaired text. Kept beside the value, because whether it matters depends on
+ * the tool, and a call written as text names its tool in the same JSON.
+ */
+const doubts = new WeakMap<object, Doubt>();
+
+/** The doubt about a value parseNearJson or readArguments gave, or about an object inside it. */
+export const doubtIn = (value: unknown): Doubt | undefined =>
+  value && typeof value === 'object' ? doubts.get(value) : undefined;
+
+/** The one that keeps more from running. */
+export const strongerDoubt = (a: Doubt | undefined, b: Doubt | undefined): Doubt | undefined =>
+  b?.anywhere ? b : (a ?? b);
+
+/** Says that `value`, and all that is in it, was read from a text with this doubt. */
+export function markDoubt(value: unknown, doubt: Doubt | undefined): void {
+  if (!doubt || !value || typeof value !== 'object') return;
+  doubts.set(value, strongerDoubt(doubts.get(value), doubt) ?? doubt);
+  for (const inner of Object.values(value)) markDoubt(inner, doubt);
+}
+
+/** What a text says, with the doubt about it: a string can't be marked. */
+interface Reading {
+  value: unknown;
+  doubt?: Doubt;
+}
+
 /** JSON.parse, or, when that fails, JSON.parse of the repaired text (see repairJson). Throws when both fail. */
-export function parseNearJson(text: string): unknown {
+export const parseNearJson = (text: string): unknown => readNearJson(text).value;
+
+function readNearJson(text: string): Reading {
   try {
-    return JSON.parse(text);
+    return { value: JSON.parse(text) };
   } catch {
-    return JSON.parse(repairJson(text));
+    return readRepaired(text);
   }
+}
+
+function readRepaired(text: string, o: { singleQuotes?: boolean } = {}): Reading {
+  const { json, doubt } = repairJson(text, o);
+  const value = JSON.parse(json);
+  markDoubt(value, doubt);
+  return { value, doubt };
 }
 
 /**
  * The JSON object in a reply that was asked for as JSON (a summary, a report), tolerating a code fence or stray text
  * around it and near-JSON (parseNearJson). Undefined when there is none, or when the reply was cut off inside it: not
- * even a last bracket is added, as readArguments does, because half a summary would be stored as a whole one.
+ * even a last bracket is added, as readArguments does, because half a summary would be stored as a whole one. A
+ * second object that was cut off counts too: the model had more to say than the first.
  */
 export function jsonObjectIn(reply: string): Record<string, unknown> | undefined {
   const start = reply.indexOf('{');
   const end = reply.lastIndexOf('}');
-  if (start < 0 || end <= start) return undefined;
+  if (start < 0 || end <= start || reply.includes('{', end)) return undefined;
   try {
     return parseNearJson(reply.slice(start, end + 1)) as Record<string, unknown>;
   } catch {
@@ -104,35 +153,48 @@ export function jsonObjectIn(reply: string): Record<string, unknown> | undefined
  * The arguments object in the raw text of a tool call, or undefined when it can't be read without guessing: the model
  * is then told, and shown what it wrote. Read here, beside near-JSON: an object in a string, a last bracket left out,
  * the same object written twice, an empty one before the real one, and Python's single quotes. A string left open is
- * never closed, because its value was cut off, and finishing it would write half a file as if it were whole.
+ * never closed, because its value was cut off, and finishing it would write half a file as if it were whole. Escapes
+ * too doubtful for any tool are not guessed at (doubtAbout names them); doubtIn tells of those a command can't have.
  */
 export function readArguments(raw: string): Record<string, unknown> | undefined {
+  const { args, doubt } = argumentsIn(raw);
+  return doubt?.anywhere ? undefined : args;
+}
+
+/** What keeps the raw text of a tool call's arguments from having one meaning, when it can be read at all. */
+export const doubtAbout = (raw: string): Doubt | undefined => argumentsIn(raw).doubt;
+
+function argumentsIn(raw: string): { args?: Record<string, unknown>; doubt?: Doubt } {
   const text = raw.trim();
-  if (!text) return {};
-  const value = firstRead(text, [parseNearJson, parseUnclosed, parseRepeated, parseSingleQuoted]);
-  if (value === null) return {};
-  if (typeof value === 'string') return /^\s*\{/.test(value) ? readArguments(value) : undefined;
-  return typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  if (!text) return { args: {} };
+  const { value, doubt } = firstRead(text, [readNearJson, readUnclosed, readRepeated, readSingleQuoted]);
+  if (value === null) return { args: {} };
+  if (typeof value === 'string') {
+    const { args, doubt: inner } = /^\s*\{/.test(value) ? argumentsIn(value) : {};
+    markDoubt(args, doubt);
+    return args ? { args, doubt: strongerDoubt(inner, doubt) } : {};
+  }
+  return typeof value === 'object' && !Array.isArray(value) ? { args: value as Record<string, unknown>, doubt } : {};
 }
 
 /** What the first reader that can read `text` makes of it. */
-function firstRead(text: string, readers: ((text: string) => unknown)[]): unknown {
+function firstRead(text: string, readers: ((text: string) => Reading)[]): Reading {
   for (const read of readers) {
     try {
       return read(text);
     } catch {}
   }
-  return undefined;
+  return { value: undefined };
 }
 
-function parseUnclosed(text: string): unknown {
+function readUnclosed(text: string): Reading {
   const scan = scanFrom(0);
   scanJson(text, scan);
-  return parseNearJson(text + missing(scan));
+  return readNearJson(text + missing(scan));
 }
 
 /** The one object a text of several whole ones says: it is there twice, or beside empty ones. Throws otherwise. */
-function parseRepeated(text: string): unknown {
+function readRepeated(text: string): Reading {
   const objects = new Map<string, unknown>();
   for (let at = 0; at < text.length; at = nextNonSpace(text, at)) {
     const end = text[at] === '{' ? jsonEnd(text, at) : -1;
@@ -142,10 +204,11 @@ function parseRepeated(text: string): unknown {
     at = end;
   }
   if (objects.size > 1) throw new SyntaxError('Several different objects');
-  return [...objects.values()][0] ?? {};
+  const value = [...objects.values()][0] ?? {};
+  return { value, doubt: doubtIn(value) };
 }
 
-const parseSingleQuoted = (text: string): unknown => JSON.parse(repairJson(text, { singleQuotes: true }));
+const readSingleQuoted = (text: string): Reading => readRepaired(text, { singleQuotes: true });
 
 /** A control character as JSON writes it inside a string: a newline as `\n`. */
 const escaped = (c: string) => JSON.stringify(c).slice(1, -1);
@@ -159,11 +222,12 @@ const escaped = (c: string) => JSON.stringify(c).slice(1, -1);
  * ToolCallFilter holds back an object in a reply's text only when its first key is double-quoted, so a single-quoted
  * call would show on screen and then run.
  */
-function repairJson(text: string, o: { singleQuotes?: boolean } = {}): string {
+function repairJson(text: string, o: { singleQuotes?: boolean }): { json: string; doubt?: Doubt } {
   const word = /[A-Za-z_]\w*/y;
   const literals: Record<string, string> = { True: 'true', False: 'false', None: 'null' };
   /** The braces open here, innermost last; true for the outer one of a doubled pair, which is dropped at both ends. */
   const doubled: boolean[] = [];
+  const unsure = { command: new Set<string>(), anywhere: new Set<string>() };
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -172,7 +236,7 @@ function repairJson(text: string, o: { singleQuotes?: boolean } = {}): string {
     if (c === '"' || (c === "'" && o.singleQuotes)) {
       const end = stringEnd(text, i);
       // One left open gets no closing quote, so it still doesn't parse.
-      out += `"${repairString(text.slice(i + 1, end))}${end < text.length ? '"' : ''}`;
+      out += `"${repairString(text.slice(i + 1, end), unsure)}${end < text.length ? '"' : ''}`;
       i = end;
     } else if (/[A-Za-z_]/.test(c)) {
       word.lastIndex = i;
@@ -186,7 +250,8 @@ function repairJson(text: string, o: { singleQuotes?: boolean } = {}): string {
       out += c;
     }
   }
-  return out;
+  const escapes = [...unsure.anywhere, ...unsure.command];
+  return { json: out, ...(escapes.length ? { doubt: { text, escapes, anywhere: unsure.anywhere.size > 0 } } : {}) };
 }
 
 /** The index of the quote that closes the string opened at `text[start]`; text.length when none does. */
@@ -202,16 +267,30 @@ const JSON_ESCAPE = /^(?:["\\/bfnrt]|u[0-9a-fA-F]{4})$/;
 /**
  * The text of a string with what JSON doesn't allow in one written as it does: a raw newline, tab or other control
  * character, a bare double quote, and a backslash that starts no JSON escape. That one is the string's own (a regex's
- * `\d`, a shell's line continuation, a Windows path), and in such a string `\b` and `\f` are too: a regex means a word
- * boundary, not a backspace. `\'` is an apostrophe, as other languages have it.
+ * `\d`, a shell's line continuation, a Windows path), and in such a string `\b`, `\f` and `\/` are too: a regex means a
+ * word boundary, not a backspace. `\'` is an apostrophe, as other languages have it.
+ *
+ * Whoever wrote one thing as it is may have written the rest so, and then an escape JSON does have is not one. Those go
+ * into `unsure`: `anywhere` for a line break or tab beside a backslash of the string's own or a raw line break, since
+ * either reading is likely; `command` for the rest, whose usual reading does for a file or a pattern. `\"` is never
+ * unsure: JSON has no other way to write a quote.
  */
-function repairString(body: string): string {
+function repairString(body: string, unsure: { command: Set<string>; anywhere: Set<string> }): string {
   const escapes = [...body.matchAll(/\\(u[0-9a-fA-F]{4}|[\s\S])/g)].map((m) => m[1]);
-  const hasOwnBackslashes = escapes.some((e) => e !== "'" && !JSON_ESCAPE.test(e));
+  const ownBackslashes = escapes.some((e) => e !== "'" && !JSON_ESCAPE.test(e));
+  const asItIs = ownBackslashes || /[\u0000-\u001f]/.test(body);
+  for (const e of escapes) {
+    if (e === "'") unsure.command.add("\\'");
+    else if (!asItIs || !JSON_ESCAPE.test(e) || /^["bf]$/.test(e) || (e === '/' && ownBackslashes)) continue;
+    else if (/^[nrt]$/.test(e) && (ownBackslashes || body.includes('\n'))) unsure.anywhere.add(`\\${e}`);
+    else unsure.command.add(`\\${e}`);
+  }
+  // The quote after it may be the string's own, its backslash forgotten: then the text goes on where this one ends.
+  if (escapes.at(-1) === '\\' && body.endsWith('\\\\')) unsure.command.add('\\\\');
+  const own = (e: string) => !JSON_ESCAPE.test(e) || (asItIs && /^[bf]$/.test(e)) || (ownBackslashes && e === '/');
   return body.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])|["\u0000-\u001f]/g, (all, after?: string) => {
     if (after === undefined) return escaped(all);
     if (after === "'") return after;
-    if (!JSON_ESCAPE.test(after)) return `\\\\${after < ' ' ? escaped(after) : after}`;
-    return hasOwnBackslashes && /[bf]/.test(after) ? `\\\\${after}` : all;
+    return own(after) ? `\\\\${after < ' ' ? escaped(after) : after}` : all;
   });
 }

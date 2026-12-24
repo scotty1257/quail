@@ -1,6 +1,7 @@
 import type { ToolCall } from 'ollama';
 import { refusalIn } from '../interaction/refusals';
 import { withoutReminder } from '../interaction/strip';
+import { doubtIn } from '../llm/nearjson';
 import { resolveToolName } from '../llm/toolnames';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
@@ -193,7 +194,7 @@ export function admitCall(
       },
     };
   }
-  const parsed = parseArgs(tool, raw);
+  const parsed = parseArgs(tool, raw, doubtIn(call.function.arguments));
   if (!parsed.ok) return { name, refusal: badArguments(parsed.error) };
   // Repaired before the label and the permission checks, so they see the arguments the tool will run with.
   const args = tool.fixArgs ? tool.fixArgs(parsed.args as never) : parsed.args;

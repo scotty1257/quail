@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
@@ -24,7 +24,7 @@ describe('readArguments', () => {
       ['{}', {}],
       [String.raw`{"command":"grep -E '\d+\.\w' a.txt"}`, grep],
       [String.raw`{"command":"grep -E '\bfoo\d' a.txt"}`, { command: String.raw`grep -E '\bfoo\d' a.txt` }],
-      [String.raw`{"command":"echo \"\d\" \\ \n"}`, { command: 'echo "\\d" \\ \n' }],
+      [String.raw`{"text":"echo \"\d\" \\ "}`, { text: 'echo "\\d" \\ ' }],
       [String.raw`{"path":"C:\users\me"}`, { path: String.raw`C:\users\me` }],
       [String.raw`{"text":"it\'s"}`, { text: "it's" }],
       [String.raw`{"text":"caf\u00e9 \d"}`, { text: String.raw`café \d` }],
@@ -51,6 +51,7 @@ describe('readArguments', () => {
 
   it('gives up where it would have to guess or finish a value', () => {
     for (const raw of [
+      String.raw`{"command":"echo \"\d\" \\ \n"}`,
       '{"path":"a.txt","content":"half of the fi',
       '{"path":"a.txt","content":',
       '{"path":"a.txt","content":"x\\',
@@ -131,20 +132,25 @@ describe('a session with such a call', () => {
   });
 
   /** One turn in a folder with an a.txt, where the model's first reply calls `name` with `raw` as its arguments. */
-  async function turn(name: string, raw: string, then: object[] = [{ content: 'done' }]) {
+  function turn(name: string, raw: string, then: object[] = [{ content: 'done' }]) {
+    return turnOf([{ tool_calls: [{ function: { name, arguments: {} } }], cutArguments: raw }, ...then]);
+  }
+
+  /** One turn in such a folder with these replies. */
+  async function turnOf(script: object[]) {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-broken-args-'));
     writeFileSync(join(cwd, 'a.txt'), 'one 1\n');
     const models = { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' };
     const config: Config = { ...structuredClone(DEFAULTS), grounding: 'off', checkpoints: false, models };
     const s = createSession({ config, mode: 'code', cwd, model: 'fake/m' });
-    llama.script = [{ tool_calls: [{ function: { name, arguments: {} } }], cutArguments: raw }, ...then];
+    llama.script = script;
     const evs: AgentEvent[] = [];
     const o = { signal: new AbortController().signal, approve: async () => 'yes' as const };
     for await (const e of s.run('go', o)) evs.push(e);
     const ends = evs.flatMap((e) => (e.type === 'tool_end' ? [e] : []));
     const messages: readonly Message[] = s.conversation.view.messages;
-    return { ends, result: messages.find((m) => m.role === 'tool')?.content ?? '', messages };
+    return { ends, result: messages.find((m) => m.role === 'tool')?.content ?? '', messages, cwd };
   }
 
   it.each([
@@ -174,6 +180,19 @@ describe('a session with such a call', () => {
     const call = messages.find((m) => m.role === 'assistant')?.tool_calls?.[0];
     expect(call).toEqual({ function: { name: 'write_file', arguments: {} } });
     expect(records[0].parseFailures).toBe(1);
+  });
+
+  it.each([
+    String.raw`{"command":"echo 'a'\''; echo ran > out.txt; echo '\''b'"}`,
+    String.raw`{"command":"printf 'x\s' | tr '\s' '\n' > out.txt"}`,
+  ])('runs no command that can be read in two ways, native or written as text: %s', async (raw) => {
+    const asText = { content: `<tool_call>{"name":"run_command","arguments":${raw}}</tool_call>` };
+    for (const { ends, result, cwd } of [await turn('run_command', raw), await turnOf([asText, { content: 'done' }])]) {
+      expect(ends.map((e) => [e.name, e.result.summary])).toEqual([['run_command', 'bad arguments']]);
+      expect(result).toMatch(/run_command call can be read in two ways/);
+      expect(result).toContain(raw);
+      expect(existsSync(join(cwd, 'out.txt'))).toBe(false);
+    }
   });
 
   it('shows the start and the end of a long one, not all of it', async () => {

@@ -6,7 +6,7 @@ import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
 import type { WeatherDisplay } from '../interaction/weather';
-import { readArguments } from '../llm/nearjson';
+import { type Doubt, doubtAbout, doubtIn, readArguments, strongerDoubt } from '../llm/nearjson';
 import { ARGUMENT_KEYS, renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
@@ -408,16 +408,21 @@ function isNonEmptyStringArray(v: unknown): v is string[] {
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
  * `repairs` lists what was repaired (`file_path→path`, `command array`); it is left out when nothing was.
+ * `doubt` is the one about the call `raw` comes from, when that is more than `raw` itself. Arguments that can be read
+ * in two ways are refused, for a tool that takes a command at the least doubt.
  */
 export function parseArgs(
   t: ToolDef,
   raw: unknown,
+  doubt: Doubt | undefined = doubtIn(raw),
 ): { ok: true; args: Record<string, unknown>; repairs?: string[] } | { ok: false; error: string } {
   const written = typeof raw === 'string' ? readArguments(raw) : ((raw ?? {}) as Record<string, unknown>);
   if (!written) return { ok: false, error: unreadableArguments(t, raw as string) };
   const shape = t.schema.shape as Record<string, z.ZodType>;
   const required = requiredArguments(t);
   const inner = innerArguments(written, shape);
+  const unsure = [doubtIn(written), doubtIn(inner)].reduce(strongerDoubt, doubt);
+  if (unsure && (unsure.anywhere || 'command' in shape)) return { ok: false, error: doubtfulArguments(t, unsure) };
   const repairs: string[] = inner ? ['arguments in arguments'] : [];
   const named = renameAliases(inner ?? written, shape, required, repairs);
   const first = t.schema.safeParse(named);
@@ -476,6 +481,8 @@ const UNREADABLE_SHOWN = 1500;
  * conversation keeps the call with empty arguments (a server refuses invalid JSON there).
  */
 export function unreadableArguments(t: ToolDef, raw: string): string {
+  const doubt = doubtAbout(raw);
+  if (doubt) return doubtfulArguments(t, { ...doubt, text: raw });
   let problem = 'are not a JSON object';
   try {
     JSON.parse(raw);
@@ -486,7 +493,21 @@ export function unreadableArguments(t: ToolDef, raw: string): string {
     `The arguments of this ${t.name} call ${problem}. Nothing was run. You sent:`,
     truncate(raw, UNREADABLE_SHOWN),
     `Expected: ${signature(t)}`,
-    'Send the call again with its arguments as one JSON object. In a string, write a backslash as \\\\, a double quote as \\" and a line break as \\n.',
+    SEND_AGAIN,
+  ].join('\n');
+}
+
+const SEND_AGAIN =
+  'Send the call again with its arguments as one JSON object. In a string, write a backslash as \\\\, a double quote as \\" and a line break as \\n.';
+
+/** What the model is told about arguments whose backslashes leave open what they say (see Doubt). */
+function doubtfulArguments(t: ToolDef, doubt: Doubt): string {
+  const escapes = doubt.escapes.join(', ');
+  return [
+    `The arguments of this ${t.name} call can be read in two ways: ${escapes} may be an escape or a backslash that belongs to the text. Nothing was run. You sent:`,
+    truncate(doubt.text, UNREADABLE_SHOWN),
+    `Expected: ${signature(t)}`,
+    `${SEND_AGAIN} An apostrophe needs no backslash.`,
   ].join('\n');
 }
 

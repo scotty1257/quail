@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Config } from '../config';
-import { jsonObjectIn } from '../llm/nearjson';
+import { doubtIn, jsonObjectIn } from '../llm/nearjson';
 import { completeFast } from '../util/llm';
 
 /** Turn a natural-language request into one shell command (for the `??` shell widget). */
@@ -46,17 +46,22 @@ Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing ||
   return readSuggestion(raw);
 }
 
-/** The start of a reply that is JSON: a shell command never opens this way. */
-const JSON_OBJECT = /^\s*\{\s*["}]/;
+/** A reply with the answer's JSON in it, whole or not: a shell command holds no such thing. */
+const JSON_ANSWER = /^\s*\{\s*["}]|\{\s*["']?(?:command|explanation)["']?\s*:/;
+/** The start of a JSON array. The shell's own `[ "$a" = b ]` has a space after the bracket, and no comma. */
+const JSON_ARRAY = /^\s*\[(?:["'{\]\n]|\["|\s*\{|\s*"[^"]*"\s*,)/;
 
 /**
  * The command in the model's reply. A server that ignores `format` can answer with the command itself, perhaps in a
- * code fence; JSON that can't be read gives no command, so that neither it nor half a command lands on the line.
+ * code fence; JSON that can't be read gives no command, so that neither it nor half a command lands on the line. The
+ * same for JSON whose backslashes can be read in two ways: a command that is nearly the right one is another command.
  */
 function readSuggestion(raw: string): { command: string; explanation: string } {
   const text = raw.trim().replace(/^```\w*\n?|```$/g, '');
-  if (!JSON_OBJECT.test(text)) return { command: text.trim().split('\n')[0], explanation: '' };
-  const j = jsonObjectIn(text);
+  if (JSON_ARRAY.test(text)) return { command: '', explanation: '' };
+  if (!JSON_ANSWER.test(text)) return { command: text.trim().split('\n')[0], explanation: '' };
+  const read = jsonObjectIn(text);
+  const j = doubtIn(read) ? undefined : read;
   const field = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   return { command: field(j?.command), explanation: field(j?.explanation) };
 }

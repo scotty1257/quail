@@ -1,6 +1,15 @@
 import type { ToolCall } from 'ollama';
 import { CodeReader } from './markdown';
-import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
+import {
+  doubtIn,
+  type JsonScan,
+  markDoubt,
+  missing,
+  nextNonSpace,
+  parseNearJson,
+  scanFrom,
+  scanJson,
+} from './nearjson';
 import { finder, lastPossibleClose, taggedReasoning } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, valueEnds, xmlCall } from './xmlcall';
@@ -101,6 +110,7 @@ function readJson(
   };
   // Brackets the model forgot are added only behind a marker, which says this is a call it had finished.
   const value = lacks && !placed().marked ? undefined : nearJson(s.slice(start, end) + lacks);
+  if (endsEarly(s, start, end)) markDoubt(value, { text: s.slice(start), escapes: ['\\\\'], anywhere: true });
   const calls = value === undefined ? [] : callsIn(value, known, placed);
   // Text in brackets that is not JSON may hold a call, as in "the { bug: <function=…".
   const isText = !!lacks || (value === undefined && s.slice(start, end).includes(FUNCTION_TAG));
@@ -108,6 +118,13 @@ function readJson(
   reply.countInVain(end - start);
   return notOne;
 }
+
+/**
+ * Whether the value at `s[start, end)` may stop inside a string: at a quote whose own backslash the model forgot
+ * (`echo \"${x}\"` written as `echo \\"${x}\\"`), with the string's real end still to come.
+ */
+const endsEarly = (s: string, start: number, end: number): boolean =>
+  /\\\\"[\s}\]]*$/.test(s.slice(start, end)) && /"\s*[}\]]/.test(s.slice(end));
 
 /** What near-JSON text says; undefined when it can't be read. */
 function nearJson(text: string): unknown {
@@ -733,6 +750,8 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
     }
   }
   if (typeof args !== 'object' || args === null) return;
+  // Arguments that stood in a string, or beside the name, are another object than the one that was read.
+  markDoubt(args, doubtIn(o));
   const made = isMade({
     args: args as Record<string, unknown>,
     shape,

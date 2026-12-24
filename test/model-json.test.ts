@@ -199,12 +199,32 @@ describe('a command for ??', () => {
     });
   });
 
-  it('is nothing when the JSON was cut off, never half a command', async () => {
-    expect((await suggested('{"command": "rm -rf build')).command).toBe('');
+  it.each([
+    '{"command": "rm -rf build',
+    'Here you go: {"command": "rm -rf build',
+    'Sure!\n{ "explanation": "x", "command": "rm -rf build',
+    '{command: rm -rf build',
+    '["rm", "-rf", "build"]',
+    '["rm", "-rf',
+    '[{"command": "rm -rf build"}]',
+    '{"command": "rm -rf build"}\n{"command": "rm -rf /',
+  ])('is nothing when the JSON was cut off or is no answer, never half a command: %s', async (reply) => {
+    expect((await suggested(reply)).command).toBe('');
+  });
+
+  it('is nothing when the backslashes in it may make another command of it', async () => {
+    const reply = String.raw`{"command": "echo 'it'\''s; rm x'", "explanation": ""}`;
+    expect((await suggested(reply)).command).toBe('');
+    expect((await suggested(String.raw`{"command": "tr '\s' '\n'", "explanation": ""}`)).command).toBe('');
   });
 
   it('is the text itself when the model wrote no JSON', async () => {
-    for (const command of [String.raw`find . -name '*.ts' -exec wc -l {} \;`, "awk '{print $1}' log.txt"])
+    for (const command of [
+      String.raw`find . -name '*.ts' -exec wc -l {} \;`,
+      "awk '{print $1}' log.txt",
+      '[ "$a" = "$b" ] && echo same',
+      '[[ -f x ]] && { command -v node; }',
+    ])
       expect((await suggested(`\`\`\`sh\n${command}\n\`\`\``)).command).toBe(command);
   });
 });

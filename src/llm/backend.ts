@@ -120,6 +120,9 @@ export type ProviderStop = 'error' | 'content_filter';
 export const providerStop = (reason?: string): ProviderStop | undefined =>
   reason === 'error' || reason === 'content_filter' ? reason : undefined;
 
+/** Whether something other than the model ended a reply: the length limit, or the provider. */
+export const wasCut = (doneReason?: string): boolean => doneReason === 'length' || !!providerStop(doneReason);
+
 /** Whether a request's numbers can show that the server read again what it had cached. */
 export const measuresCache = (m: RequestMetrics) => !m.promptEstimated && !m.cacheUnknown;
 
