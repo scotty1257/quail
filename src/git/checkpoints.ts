@@ -1417,7 +1417,7 @@ export class Checkpoints {
     await this.noteNestedRepos();
     // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
     const diff = async () =>
-      rawChanges((await this.git(['diff', '--cached', '--raw', '--no-renames', '-z', cp.sha])).stdout);
+      rawChanges((await this.git(['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '-z', cp.sha])).stdout);
     const changes = await diff();
     // An index can still hold both names of one file: from an older quail, or a rename in the middle of a staging.
     const added = changes.filter((c) => c.status === 'A').map((c) => c.path);
@@ -1651,6 +1651,7 @@ export class Checkpoints {
     const rewinding = touched.map((c) => c.path);
     const outside = [await this.changedOutside(cp)];
     const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
+    for (const path of sameWords(touched, conflicts)) conflicts.add(path);
     this.planned.set(cp.sha, new Set(rewinding));
     return { changed, conflicts: [...conflicts], untouched };
   }
@@ -2365,6 +2366,17 @@ function chunks(paths: string[], size = 200): string[][] {
 export function rewindConflicts(rewinding: string[], outside: string[][]): string[] {
   const touched = new Set(outside.flat());
   return rewinding.filter((p) => touched.has(p));
+}
+
+/**
+ * The other paths that hold now what the checkpoint has under one of the `asked` paths. Quail renamed a file, and the
+ * owner used its old name again: when they keep that one, the rewind does not put the old file back, so it must not
+ * delete it under its new name either (#494).
+ */
+function sameWords(changes: Change[], asked: Set<string>): string[] {
+  const words = new Set(changes.filter((c) => asked.has(c.path) && c.status !== 'A').map((c) => c.wasId));
+  words.delete(EMPTY_BLOB);
+  return changes.filter((c) => c.status !== 'D' && !asked.has(c.path) && words.has(c.nowId)).map((c) => c.path);
 }
 
 /** At most this many restored files are listed after a rewind; deleted ones are always listed (see rewindReport). */

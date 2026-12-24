@@ -159,6 +159,21 @@ describe("a rewind asks about the owner's words under the name quail gave them",
     expect(p.read('ideas.md')).toBe('mine');
   });
 
+  it('a file whose old name the owner used again, or used and freed', async () => {
+    for (const freed of [false, true]) {
+      const p = new Project({ 'notes.md': 'v1' });
+      const first = await p.turn(() => p.move('notes.md', 'ideas.md'));
+      p.write('notes.md', 'new');
+      if (freed) {
+        await p.turn(() => p.write('a.txt', 'a1'));
+        rmSync(p.at('notes.md'));
+      }
+      expect(await p.rewindKeeping(first)).toEqual(['ideas.md', 'notes.md']);
+      expect(p.read('ideas.md')).toBe('v1');
+      expect(p.read('notes.md')).toBe(freed ? 'MISSING' : 'new');
+    }
+  });
+
   it('a file made, renamed and changed within one turn', async () => {
     const p = new Project();
     const first = await p.turnStarts();

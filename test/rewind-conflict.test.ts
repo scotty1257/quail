@@ -272,14 +272,15 @@ describe('/rewind asks before it puts a file back where an ignored one stands no
       writeFileSync(join(cwd, 'config.json'), 'my own keys\n');
       if (when === 'during the turn') await cps.settle();
       const { conflicts } = await cps.planRestore(cp);
-      expect(conflicts).toEqual(['config.json']);
+      // The old words are under the new name only: with config.json kept, they would be nowhere (#494).
+      expect(conflicts).toEqual(['config.json', 'config.example.json']);
       const [shown] = await cps.conflicts(cp, conflicts);
       expect(shown.now).toEqual({ kind: 'file', bytes: Buffer.from('my own keys\n') });
       expect(shown.restored).toEqual({ kind: 'file', bytes: Buffer.from('old\n') });
       await cps.restore(cp, { keep: conflicts });
       expect(readFileSync(join(cwd, 'config.json'), 'utf8')).toBe('my own keys\n');
       expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
-      expect(existsSync(join(cwd, 'config.example.json'))).toBe(false);
+      expect(readFileSync(join(cwd, 'config.example.json'), 'utf8')).toBe('old\n');
     });
 
   it('a folder with an ignored file in it, where the checkpoint has a file', async () => {
