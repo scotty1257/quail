@@ -5,6 +5,7 @@ import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer,
 import type { Block } from '../../../src/interaction/blocks';
 import type { ComposerController } from '../composing';
 import type { Connection } from '../connection';
+import { messageBox, type Next, takeOver } from '../focus';
 import { EditPencil, Restart, Trash } from '../icons';
 import {
   deleteQuestion,
@@ -105,6 +106,34 @@ export function EditingBar({ onCancel, line }: { onCancel: () => void; line: str
 /** The part of the composer Edit works through: it fills the box, sends in its place, and hears the box change. */
 export type EditingComposer = Pick<ComposerController, 'fill' | 'divert' | 'subscribe' | 'getSnapshot'>;
 
+/** The first button under each message, in the transcript's order; a message with none has none here. */
+const messageButtons = (): HTMLElement[] =>
+  [...document.querySelectorAll('[data-message]')].flatMap((row) => firstButton(row) ?? []);
+const firstButton = (row: Element) => row.querySelector<HTMLElement>('.message-action');
+
+/**
+ * Keeps the focus through a revision, whose button goes away with the message or the question it was in. `hold` is
+ * called as the revision is sent, and what it returns once the engine has answered: refused, the same message takes
+ * the focus back; made, `next` takes it, but only when the rebuilt transcript is drawn (`caughtUp`), since the reset
+ * draws an empty one first. Nothing moves when the focus was elsewhere, as for an edit sent from the composer.
+ */
+function useFocusAfterRevision(caughtUp: boolean, sessionId: string) {
+  const waiting = useRef<{ sessionId: string; next: Next }>(undefined);
+  useEffect(() => {
+    if (!caughtUp || !waiting.current) return;
+    if (waiting.current.sessionId === sessionId) takeOver(waiting.current.next);
+    waiting.current = undefined;
+  });
+  return (next: Next) => {
+    // No document in a test that drives the hook without a browser.
+    const row = globalThis.document?.activeElement?.closest('[data-message]');
+    return (refused: boolean) => {
+      if (row && refused) takeOver(() => firstButton(row));
+      else if (row) waiting.current = { sessionId, next };
+    };
+  };
+}
+
 /** Whether a step changed anything drawn: the row of buttons, the question, the bar. What the box holds is not. */
 const redrawn = (a: Revising, b: Revising) =>
   a.editing !== b.editing || a.confirming !== b.confirming || a.pending !== b.pending || a.refocus !== b.refocus;
@@ -127,6 +156,7 @@ export function useRevisions({
   onError,
   onSending,
   composer,
+  caughtUp,
 }: {
   connection: Pick<Connection, 'request'>;
   sessionId: string;
@@ -137,6 +167,8 @@ export function useRevisions({
   onSending?: () => () => void;
   /** The conversation's composer, which this fills and sends through while a message is edited. */
   composer: EditingComposer;
+  /** The transcript is whole: no replay, and no rebuild after a revision, is still arriving. */
+  caughtUp: boolean;
 }) {
   const store = useRef<Revising>(revising(sessionId));
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -183,7 +215,11 @@ export function useRevisions({
   // the conversation it was made in.
   useEffect(() => step({ type: 'session', sessionId }), [step, sessionId]);
 
+  const holdFocus = useFocusAfterRevision(caughtUp, sessionId);
   const revise = async (action: Revision, turn: number, text?: string) => {
+    // A deleted message takes everything after it along, so the last one left is its neighbour. A retried answer is
+    // on its way again, and what the owner does meanwhile is write.
+    const focus = holdFocus(action === 'delete' ? () => messageButtons().at(-1) ?? messageBox() : messageBox);
     step({ type: 'pending', on: true });
     const taken = onSending?.();
     const { sessionId } = store.current;
@@ -200,6 +236,7 @@ export function useRevisions({
         resend?.answered();
         taken?.();
       }
+      focus(refused !== undefined);
       return refused;
     } finally {
       step({ type: 'pending', on: false });

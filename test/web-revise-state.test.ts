@@ -280,6 +280,7 @@ function drive(
     busy: o.busy ?? false,
     onError: (m: string) => errors.push(m),
     composer,
+    caughtUp: true,
   };
   renderToStaticMarkup(
     createElement(Probe, {

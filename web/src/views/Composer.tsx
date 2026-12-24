@@ -810,6 +810,8 @@ export function Composer({
       { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
       { text, busy, menu, held, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
     );
+    // An Enter that answered a question or ran a command is still down as the box gets the focus: held, it only adds lines.
+    if (e.repeat && e.key === 'Enter' && !composing && action.type !== 'newline') return e.preventDefault();
     switch (action.type) {
       case 'indent':
       case 'outdent': {

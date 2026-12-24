@@ -28,20 +28,26 @@ export interface MountedPage {
   controls: (name: string) => FakeNode[];
   /** Focuses the control with this name (the `nth`, from 0) and presses it, as Enter on it does. */
   press: (name: string, nth?: number) => Promise<void>;
-  /** Presses a key where the focus is. */
-  key: (key: string) => Promise<FakeEvent>;
+  /** Presses a key where the focus is; `repeat` for one the browser sends while it is held down. */
+  key: (key: string, repeat?: boolean) => Promise<FakeEvent>;
   /** Submits the form the focus is in, as Enter in a field or a press of its button does. */
   submit: () => Promise<void>;
-  /** The focused control's name, with its place when others share it ("Edit #2"), or 'nothing' when none has it. */
+  /** The focused control's words or label, with its place when others share it ("Edit #2"), or 'nothing' when none has it. */
   focused: () => string;
   text: () => string;
 }
 
-/** What a screen reader calls a control: its label, the label tied to it, or its words. */
-function nameOf(win: FakeWindow, node: FakeNode): string {
+/** An element's words, without what a screen reader skips (a key's hint inside a button). */
+function words(node: FakeNode): string {
+  if (node.getAttribute('aria-hidden') === 'true') return '';
+  return node.nodeValue ?? node.childNodes.map(words).join('');
+}
+
+/** The names a control answers to: its label, the label tied to it, and the words on it. */
+function namesOf(win: FakeWindow, node: FakeNode): string[] {
   const id = node.getAttribute('id');
   const label = id && win.document.querySelectorAll('label').find((l) => l.getAttribute('for') === id);
-  return node.getAttribute('aria-label') ?? (label ? label.textContent : node.textContent) ?? '';
+  return [words(node), label ? words(label) : '', node.getAttribute('aria-label') ?? ''].filter(Boolean);
 }
 
 /** Installs the fake page. */
@@ -62,7 +68,7 @@ export function fakePage(): MountedPage {
   };
   const active = () => win.document.activeElement ?? win.document.body;
   const controls = (name: string) =>
-    win.document.querySelectorAll('button, a, input, textarea').filter((n) => nameOf(win, n) === name);
+    win.document.querySelectorAll('button, a, input, textarea').filter((n) => namesOf(win, n).includes(name));
   return {
     win,
     controls,
@@ -89,8 +95,8 @@ export function fakePage(): MountedPage {
         control.dispatchEvent(new FakeEvent('click'));
       });
     },
-    async key(key) {
-      const event = new FakeEvent('keydown', { key });
+    async key(key, repeat = false) {
+      const event = new FakeEvent('keydown', { key, repeat });
       await settled(() => void active().dispatchEvent(event));
       return event;
     },
@@ -101,7 +107,7 @@ export function fakePage(): MountedPage {
     },
     focused() {
       if (active() === win.document.body) return 'nothing';
-      const name = nameOf(win, active());
+      const name = namesOf(win, active())[0] ?? '';
       const same = controls(name);
       return same.length > 1 ? `${name} #${same.indexOf(active()) + 1}` : name;
     },

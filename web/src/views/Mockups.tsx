@@ -4,9 +4,10 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
+import { useFocusAfter } from '../focus';
 import { Xmark } from '../icons';
 import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepEscape, keepLine } from '../mockup/keep';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
@@ -201,14 +202,9 @@ export function MockupsPane({
 }
 
 /**
- * Keep…: saves the shown version as an HTML file in the conversation's folder. A path field starts at the set's safe
- * default name; Save sends it, and when a file is there already the form asks before Replace sends it again with
- * overwrite. The engine decides where a file may go (write_file's rules) and its words are shown as they are. Only
- * these buttons call keep: nothing the mockup's frame sends reaches this form.
- *
- * Open, the form owns Escape (`data-keeps-escape`, see web/src/approval.ts): even with the field empty, Escape closes
- * the form, or on Replace? goes back to the field, and never declines an approval waiting in the transcript. Replace?
- * puts the focus on Cancel, so a stray Enter replaces nothing. `start` is where the form begins, closed unless given.
+ * Keep…: saves the shown version as an HTML file in the conversation's folder. The button opens a form in its place
+ * (KeepFields), and takes the focus back when the form closes holding it. `start` is where the form begins, closed
+ * unless given.
  */
 export function KeepForm({
   source,
@@ -221,10 +217,63 @@ export function KeepForm({
   letter: Letter;
   start?: { path: string; step?: KeepStep };
 }): ReactNode {
-  const [path, setPath] = useState<string | undefined>(start?.path);
-  const [step, setStep] = useState<KeepStep | undefined>(start?.step);
+  const [open, setOpen] = useState(start);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  if (open)
+    return (
+      <KeepFields
+        source={source}
+        set={set}
+        letter={letter}
+        start={open}
+        opener={keepButton}
+        onClose={() => setOpen(undefined)}
+      />
+    );
+  return (
+    <div className="mockups-keep">
+      <Button
+        ref={keepButton}
+        size="sm"
+        variant="ghost"
+        label="Keep…"
+        onClick={() => setOpen({ path: defaultKeepPath(set, letter) })}
+      />
+    </div>
+  );
+}
+
+/**
+ * The open Keep form. A path field starts at the set's safe default name; Save sends it, and when a file is there
+ * already the form asks before Replace sends it again with overwrite. The engine decides where a file may go
+ * (write_file's rules) and its words are shown as they are. Only these buttons call keep: nothing the mockup's frame
+ * sends reaches this form.
+ *
+ * The form owns Escape (`data-keeps-escape`, see web/src/approval.ts): even with the field empty, Escape closes the
+ * form, or on Replace? goes back to the field, and never declines an approval waiting in the transcript. Replace? puts
+ * the focus on Cancel, so a stray Enter replaces nothing.
+ */
+function KeepFields({
+  source,
+  set,
+  letter,
+  start,
+  opener,
+  onClose,
+}: {
+  source: MockupSource;
+  set: string;
+  letter: Letter;
+  start: { path: string; step?: KeepStep };
+  opener: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+}): ReactNode {
+  const [path, setPath] = useState(start.path);
+  const [step, setStep] = useState<KeepStep | undefined>(start.step);
   const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFieldSetElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  useFocusAfter(form, () => opener.current);
   const confirming = step?.kind === 'confirming';
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
@@ -240,28 +289,18 @@ export function KeepForm({
       )
       .finally(() => setBusy(false));
   };
-  const close = () => {
-    setPath(undefined);
-    setStep(undefined);
-  };
   const onKeyDown = (e: { key: string; preventDefault(): void }) => {
     if (e.key !== 'Escape') return;
     e.preventDefault();
     if (keepEscape(step) === 'back') setStep(undefined);
-    else close();
+    else onClose();
   };
-
-  if (path === undefined)
-    return (
-      <div className="mockups-keep">
-        <Button size="sm" variant="ghost" label="Keep…" onClick={() => setPath(defaultKeepPath(set, letter))} />
-      </div>
-    );
 
   const line = step && keepLine(step);
   if (confirming)
     return (
       <fieldset
+        ref={form}
         className="mockups-keep"
         aria-label={`Keep ${set} ${letter}`}
         data-keeps-escape=""
@@ -281,7 +320,13 @@ export function KeepForm({
     if (canKeep(path) && !busy) send(path, false);
   };
   return (
-    <fieldset className="mockups-keep" aria-label={`Keep ${set} ${letter}`} data-keeps-escape="" onKeyDown={onKeyDown}>
+    <fieldset
+      ref={form}
+      className="mockups-keep"
+      aria-label={`Keep ${set} ${letter}`}
+      data-keeps-escape=""
+      onKeyDown={onKeyDown}
+    >
       <div className="mockups-keep-field">
         <TextInput
           label={`Save ${set} ${letter} as`}
@@ -297,7 +342,7 @@ export function KeepForm({
       </div>
       <div className="mockups-keep-buttons">
         <Button size="sm" variant="primary" label="Save" isDisabled={busy || !canKeep(path)} onClick={save} />
-        <Button size="sm" variant="ghost" label={step?.kind === 'saved' ? 'Close' : 'Cancel'} onClick={close} />
+        <Button size="sm" variant="ghost" label={step?.kind === 'saved' ? 'Close' : 'Cancel'} onClick={onClose} />
       </div>
       {line && (
         <p className="mockups-keep-line" role="status">

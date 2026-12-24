@@ -27,6 +27,7 @@ import {
   reasonSentence,
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
+import { messageBox, useFocusAfter } from '../focus';
 import { NavArrowDown } from '../icons';
 import { Markdown } from '../markdown';
 import { folderName } from './page';
@@ -71,7 +72,8 @@ export type KeepCard = (decisionId: string, keep: boolean) => void;
  * asks, and a row of buttons holding exactly the answers the engine offered, the rarer ones under More.
  * Enter never allows from outside the card; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting
  * card (`autoFocus`, which owns those window-wide keys, names them on its buttons, and never moves the focus). Only a
- * form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box. A card
+ * form the owner opens (Edit, the note, a question's own answer) takes the focus, into its box, and Back gives it to
+ * the button that opened the form. Answered while it holds the focus, the card hands it to the message box. A card
  * sends one answer: its buttons fold away, and the answered line shows once the engine's frame says
  * how the decision was answered, never before. Answered in another tab or on the Mac, the buttons give way to the
  * answer at once.
@@ -113,6 +115,8 @@ export function ApprovalCard({
   const { decisionId, question } = block;
   const waiting = block.answer === undefined;
   const mine = given?.decisionId === decisionId ? given : undefined;
+  const card = useRef<HTMLElement>(null);
+  useFocusAfter(card, messageBox, mine !== undefined);
 
   const send = useCallback(
     (answer: Answer) => {
@@ -217,6 +221,7 @@ export function ApprovalCard({
   return (
     // A named section is a region, which a screen reader lists among the page's landmarks.
     <section
+      ref={card}
       className={`approval${question ? ' question' : ''} risk-${block.risk}${rises ? ' rise-card' : ''}`}
       data-answered={settled ? '' : undefined}
       aria-label={question ? 'Question from Quail' : `Approve ${block.tool}`}
@@ -238,18 +243,7 @@ export function ApprovalCard({
         >
           <div className="approval-ask">
             {open ? (
-              <form
-                className="approval-note"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendText();
-                }}
-                // Escape in the box is the box's. Docked, the card sits in the composer's column, where Escape
-                // leaves a message edit (revise.ts), which the owner, writing here, does not mean to.
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') e.stopPropagation();
-                }}
-              >
+              <AnswerForm opener={() => card.current?.querySelector(`[data-opens="${open}"]`)} onSend={sendText}>
                 <TextArea
                   label={form.label}
                   isLabelHidden
@@ -266,7 +260,7 @@ export function ApprovalCard({
                   <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
                   <Button type="submit" variant={form.variant} label={form.send} isDisabled={!text.trim()} />
                 </div>
-              </form>
+              </AnswerForm>
             ) : question ? (
               <QuestionActions buttons={questionButtons(block)} onChoose={choose} />
             ) : (
@@ -306,6 +300,42 @@ function diffLines(text: string): ReactNode[] {
     );
   });
 }
+
+/** The form an answer opened in place of the card's buttons. When it closes holding the focus, `opener` takes it. */
+function AnswerForm({
+  opener,
+  onSend,
+  children,
+}: {
+  /** Finds the button that opened the form, which is drawn again as the form goes. */
+  opener: () => HTMLElement | null | undefined;
+  onSend: () => void;
+  children: ReactNode;
+}): ReactNode {
+  const form = useRef<HTMLFormElement>(null);
+  useFocusAfter(form, opener);
+  return (
+    <form
+      ref={form}
+      className="approval-note"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSend();
+      }}
+      // Escape in the box is the box's. Docked, the card sits in the composer's column, where Escape leaves a message
+      // edit (revise.ts), which the owner, writing here, does not mean to.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation();
+      }}
+    >
+      {children}
+    </form>
+  );
+}
+
+/** The form a button opens, as the attribute AnswerForm's `opener` finds it by; none for one that answers at once. */
+const opens = (answer: ButtonAnswer | { pick: number }) =>
+  answer === 'edit' || answer === 'feedback' ? { 'data-opens': answer } : {};
 
 /** What a card's form says: its field's name and placeholder, and its send button's words and look. */
 interface FormWords {
@@ -369,6 +399,7 @@ function QuestionActions({
               key={other.label}
               variant={other.answer === 'no' ? 'ghost' : 'secondary'}
               label={other.label}
+              {...opens(other.answer)}
               onClick={() => onChoose(other.answer)}
             />
           ))}
@@ -422,7 +453,14 @@ function Actions({
               onClick: () => onChoose(item.answer),
             }))}
             renderTrigger={(trigger) => (
-              <Button variant="ghost" label="More answers" endContent={<Icon icon={NavArrowDown} />} {...trigger}>
+              <Button
+                variant="ghost"
+                label="More answers"
+                endContent={<Icon icon={NavArrowDown} />}
+                // The note opens from the menu, which has closed by the time the form does.
+                {...opens('feedback')}
+                {...trigger}
+              >
                 More
               </Button>
             )}
@@ -455,6 +493,7 @@ function ActionButton({
       label={action.label}
       tooltip={action.wording}
       aria-keyshortcuts={hint ? SHORTCUTS[action.answer] : undefined}
+      {...opens(action.answer)}
       endContent={
         hint && (
           <span className="approval-key" aria-hidden="true">

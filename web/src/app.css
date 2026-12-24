@@ -2318,6 +2318,17 @@ button.row-title:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * A row's controls take the focus clear of the selection row, which covered the ones Shift+Tab reached going up the
+ * list: a row could be ticked or opened unseen. The room is that row's height with its count on two lines, and the
+ * strip over it. As scroll-margin on the controls, not scroll-padding on the page, so nothing else moves: a press on a
+ * row scrolls nothing.
+ */
+.session-row :is(a, button, input) {
+  scroll-margin-block-start: calc(var(--spacing-8) * 3);
+  scroll-margin-block-end: var(--spacing-4);
+}
+
 /* The button keeps its width; the count beside it is what gives way. */
 .session-delete {
   flex: none;

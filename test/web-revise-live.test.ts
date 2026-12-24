@@ -34,6 +34,7 @@ function Probe(p: { connection: unknown; composer: ComposerController; keep: (r:
       busy: false,
       onError: () => {},
       composer: p.composer,
+      caughtUp: true,
     }),
   );
   return null;

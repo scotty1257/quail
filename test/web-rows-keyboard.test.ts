@@ -145,7 +145,8 @@ describe('an editor on the Extensions page', () => {
     expect(page.focused()).toBe('Add a skill');
     await page.press('Edit the two server');
     await page.press('Cancel');
-    expect(page.focused()).toBe('Edit the two server');
+    // The page's Edits: the pdf skill's, then each server's.
+    expect(page.focused()).toBe('Edit #3');
   });
 
   it('moves the focus to the next server when one is removed', async () => {
@@ -153,6 +154,7 @@ describe('an editor on the Extensions page', () => {
     await page.press('Edit the one server');
     await page.press('Remove');
     await page.press('Remove');
-    expect(page.focused()).toBe('Edit the two server');
+    expect(page.controls('Edit the one server')).toHaveLength(0);
+    expect(page.focused()).toBe('Edit #2');
   });
 });

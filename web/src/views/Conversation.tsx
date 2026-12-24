@@ -176,6 +176,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     onError: setError,
     onSending: leaving,
     composer,
+    caughtUp: state?.caughtUp ?? false,
   });
   useEditedInSight(revisions.editing, follow.show);
 

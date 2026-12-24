@@ -8,26 +8,34 @@ import { coarsePointer } from './viewport';
  */
 
 /** What can take the focus next, looked up once the part has gone; nothing when there is no such control. */
-type Next = () => HTMLElement | null | undefined;
+export type Next = () => HTMLElement | null | undefined;
 
 /** A part of the page as a ref holds it. */
 type Part = RefObject<HTMLElement | null>;
 
+/** The conversation's message box, where the owner's next words go: what takes over when there is nothing nearer. */
+export const messageBox: Next = () => document.querySelector<HTMLElement>('.composer-text');
+
 /**
- * Hands the focus from `part`, which is about to go, to `next`. It waits for the page to be redrawn, and does nothing
- * when something else has taken the focus by then (a form that opens in the part's place). On a touch screen a text
- * field is passed over: the on-screen keyboard would rise after a tap that asked for no such thing.
+ * Gives a dropped focus to `next`. Does nothing when something has the focus, unless that is `leaving`, a control that
+ * is still drawn but on its way out. On a touch screen a text field is passed over: the on-screen keyboard would rise
+ * after a tap that asked for no such thing.
+ */
+export function takeOver(next: Next, leaving?: Element): void {
+  const now = document.activeElement;
+  if (now && now !== document.body && now !== leaving) return;
+  const to = next();
+  if (!to?.isConnected || (coarsePointer() && to.matches('input, textarea'))) return;
+  to.focus();
+}
+
+/**
+ * Hands the focus from `part`, which is about to go, to `next`, once the page has been redrawn: a form that opens in
+ * the part's place takes the focus itself, and keeps it.
  */
 export function handOn(part: HTMLElement | null, next: Next): void {
   const held = document.activeElement;
-  if (!held || !part?.contains(held)) return;
-  queueMicrotask(() => {
-    const now = document.activeElement;
-    if (now && now !== document.body && now !== held) return;
-    const to = next();
-    if (!to?.isConnected || (coarsePointer() && to.matches('input, textarea'))) return;
-    to.focus();
-  });
+  if (held && part?.contains(held)) queueMicrotask(() => takeOver(next, held));
 }
 
 /**
