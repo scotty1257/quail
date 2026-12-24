@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
 
@@ -619,6 +619,33 @@ describe('the record of what a checkpoint held', () => {
     writeFileSync(join(cwd, 'a.txt'), 'two');
     await cps.restore(first);
     expect(readdirSync(held)).not.toContain(`${second!.time}.index`);
+  });
+});
+
+describe('a rewind that keeps many files', () => {
+  // It compared every change with every kept name: 6,000 files un-ignored at once took it 2 to 8 seconds. The work is
+  // counted, not timed: each comparison normalizes the names.
+  it('does not compare every change with every kept file', async () => {
+    const files = 400;
+    const { cwd, cps, first } = await project('lo-many', (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), 'gen/\n');
+      mkdirSync(join(cwd, 'gen'));
+      writeFileSync(join(cwd, 'gen', 'seed'), 'x');
+    });
+    await toolCall(cps, () => {
+      for (let i = 0; i < files; i++) writeFileSync(join(cwd, 'gen', `f${i}`), `${i}`);
+      writeFileSync(join(cwd, '.gitignore'), '');
+    });
+    await cps.settle();
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    try {
+      expect((await cps.planRestore(first)).untouched.leftOut).toHaveLength(files);
+      expect((await cps.restore(first)).untouched.leftOut).toHaveLength(files);
+      expect(normalize.mock.calls.length).toBeLessThan(files * 40);
+    } finally {
+      normalize.mockRestore();
+    }
+    expect(readdirSync(join(cwd, 'gen'))).toHaveLength(files + 1);
   });
 });
 

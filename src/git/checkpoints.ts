@@ -583,7 +583,7 @@ export class Checkpoints {
       // git also lists a folder that merely holds nothing but ignored files, with those files right after it. The
       // folder itself is not ignored, so a new file in it was made since.
       const ignored = names.filter((name, i) => !(name.endsWith('/') && names[i + 1]?.startsWith(name)));
-      return new Set(ignored.map((name) => replacedKey(name).replace(/\/$/, '')));
+      return new Set(ignored.map(nameKey));
     } catch {
       return undefined;
     }
@@ -1255,6 +1255,7 @@ export class Checkpoints {
       // Left out of the staging a moment ago, so not in the copy a rewind saves first: restoring over one loses it.
       tooBig: changes.map((c) => c.path).filter((path) => this.tooBig.includes(path)),
     };
+    const inFolders = keptTest(untouched);
     const leftOut = new Set<string>();
     const older: { path: string; inode: number }[] = [];
     const newer: string[] = [];
@@ -1263,7 +1264,7 @@ export class Checkpoints {
     const ignored = this.readIgnored(cp);
     let held: Set<number> | undefined;
     for (const c of changes) {
-      if (c.status !== 'A' || inUntouched(c.path, untouched)) continue;
+      if (c.status !== 'A' || inFolders(c.path)) continue;
       const name = cp.leftOut?.find((skipped) => isUnder(c.path, skipped));
       if (name) {
         leftOut.add(name);
@@ -1429,7 +1430,8 @@ export class Checkpoints {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
     // What the rewind leaves alone it can't overwrite, so there is nothing to ask about there.
-    const touched = changes.filter((c) => !inUntouched(c.path, untouched) && !this.isExport(c));
+    const isKept = keptTest(untouched);
+    const touched = changes.filter((c) => !isKept(c.path) && !this.isExport(c));
     const changed = touched.map(statusLine);
     const rewinding = touched.map((c) => c.path);
     const at = this.list.indexOf(cp);
@@ -1538,8 +1540,8 @@ export class Checkpoints {
   private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
-    const isLeft = (c: Change) => inUntouched(c.path, untouched) || this.isExport(c);
-    const guarded = changes.filter(isLeft).map((c) => c.path);
+    const isKept = keptTest(untouched);
+    const guarded = changes.filter((c) => isKept(c.path) || this.isExport(c)).map((c) => c.path);
     // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
     const keep = new Set([...keepPaths, ...guarded]);
     // So does the checkpoint's own name for a kept file that was renamed by case only: writing it would replace that
@@ -1759,7 +1761,10 @@ const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();
 /** The key two spellings of a name share when they may be one file: upper case last, since `ς` and `σ` share `Σ`. */
 const foldedKey = (path: string) => replacedKey(path).toUpperCase();
 
-/** Whether a project-relative path is one of `names` or inside one. The names are replacedKeys, no slash at the end. */
+/** A file or folder name as isUnderAny looks it up: its replacedKey, without the slash git puts after a folder. */
+const nameKey = (name: string) => replacedKey(name).replace(/\/+$/, '');
+
+/** Whether a project-relative path is one of `names` (as nameKey has them) or inside one. */
 function isUnderAny(path: string, names: Set<string>): boolean {
   const parts = replacedKey(path).split('/');
   return parts.some((_, i) => names.has(parts.slice(0, i + 1).join('/')));
@@ -1801,14 +1806,14 @@ export interface Restored {
 }
 
 /**
- * Whether a path is one of the untouched folders or files, or lies inside one. Compared as isUnder does, without
- * case: on the Mac's file system `app/src` is inside a folder the checkpoint knew as `App`, and a wrong yes only
- * keeps a file.
+ * A test for whether a path is one of the untouched folders or files, or lies inside one. Compared as isUnder does,
+ * without case: on the Mac's file system `app/src` is inside a folder the checkpoint knew as `App`, and a wrong yes
+ * only keeps a file. The names are prepared once, since a rewind can keep thousands of files among as many changes.
  */
-function inUntouched(path: string, u: Untouched): boolean {
-  return [...u.nested, ...u.former, ...u.lost, ...u.leftOut, ...u.older, ...u.tooBig].some((kept) =>
-    isUnder(path, kept),
-  );
+function keptTest(u: Untouched): (path: string) => boolean {
+  const kept = [...u.nested, ...u.former, ...u.lost, ...u.leftOut, ...u.older, ...u.tooBig];
+  const names = new Set(kept.map(nameKey));
+  return (path) => isUnderAny(path, names);
 }
 
 /**
