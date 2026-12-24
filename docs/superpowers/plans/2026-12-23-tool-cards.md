@@ -178,7 +178,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     cell with `\x1b[31m`, a `javascript:` URL, a `spans` pair past the text's end, an unknown `timeZone`, an extra
     key); Review focus 1 (builders on 10,000 rows and 200 columns trim and set `more`) and 2 (one case per rule).
 
-- [ ] **2. Engine path and protocol.** Modify `src/tools/registry.ts` (`ToolResult.card`, with a doc comment like
+- [x] **2. Engine path and protocol.** Modify `src/tools/registry.ts` (`ToolResult.card`, with a doc comment like
   `weather`'s), `src/agent/toolcall.ts` (`ShownBeside`), `src/agent/toolrunner.ts` (copy; on a failed call drop it
   unless `cardSurvivesFailure`), `src/agent/request.ts` (`StoredMessage.card`, `shownCard()`, left out by
   `canonicalMessage`), `src/engine/protocol/events.ts` (`cardDisplaySchema`, a `z.discriminatedUnion('kind', …)` of
