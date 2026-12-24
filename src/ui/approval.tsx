@@ -139,7 +139,7 @@ export function Approval({
     typing: typing && {
       hint: typingHint(typing, req),
       // Two boxes' edges, the prompt sign and its space, and a last column for the cursor.
-      lines: typing === 'edit' ? textRows([`${command} `], width - PANEL_EDGE * 2 - 2) : 1,
+      lines: typing === 'edit' ? textRows([`${edited ?? command} `], width - PANEL_EDGE * 2 - 2) : 1,
       edits: typing === 'edit',
       note: unseen && `▲ ${unseen}`,
     },

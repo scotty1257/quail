@@ -271,6 +271,14 @@ describe('a command that is edited first', () => {
     box.app.unmount();
   });
 
+  it('gives a command that grew in the box the rows the one before it had above', async () => {
+    const box = await editing('echo a\necho b\necho c\necho d', 18);
+    await box.press(`\x1b[200~${Array.from({ length: 9 }, (_, i) => `\recho ${i + 1}`).join('')}\x1b[201~`);
+    expect(box.said()).toMatch(/\$ echo a echo b echo c echo d echo 1 .*echo 9/);
+    expect(box.screen().length).toBeLessThanOrEqual(19);
+    box.app.unmount();
+  });
+
   it('keeps that line in a window too short for the command', async () => {
     const box = await editing(`${'echo one\n'.repeat(40)}ls a${REVERSED}b`, 9);
     expect(box.said()).toContain('This command holds characters that don’t show: \\u202e');
