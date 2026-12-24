@@ -4,7 +4,9 @@ import {
   buildMapDisplay,
   MAP_MAX_LABEL,
   MAP_MAX_POINTS,
+  MAP_MAX_PROFILE,
   MAP_MAX_ROUTE,
+  MAP_MAX_STEPS,
   type MapDisplay,
   mapsLinkText,
   mapsTarget,
@@ -486,5 +488,80 @@ describe('the link that opens a map in Apple Maps', () => {
         ],
       }),
     ).toBe("Open in Maps: the route to Powell's City of Books");
+  });
+});
+
+describe('a route with steps and a climb', () => {
+  const route: [number, number][] = [
+    [45, -122],
+    [45.01, -122.01],
+  ];
+  const step = { text: 'Turn left onto Burnside Street', distance: 120, turn: 'left' } as const;
+  const full = {
+    kind: 'map',
+    points: [cafe],
+    route,
+    steps: [step, { text: 'Arrive', distance: 0, turn: 'arrive' }],
+    profile: [12, 30.5, -2],
+    climb: 18,
+    descent: 0,
+  };
+
+  it('reads all three additions as a fresh copy', () => {
+    const read = readMapDisplay(full);
+    expect(read).toEqual(full);
+    expect(read?.steps?.[0]).not.toBe(step);
+    expect(read?.profile).not.toBe(full.profile);
+  });
+
+  it.each([
+    ['too many steps', { steps: Array.from({ length: MAP_MAX_STEPS + 1 }, () => step) }],
+    ['an empty step', { steps: [{ ...step, text: '' }] }],
+    ['a long step', { steps: [{ ...step, text: 'x'.repeat(121) }] }],
+    ['a step with an escape', { steps: [{ ...step, text: 'a\u001bb' }] }],
+    ['an unknown turn', { steps: [{ ...step, turn: 'jump' }] }],
+    ['a negative step distance', { steps: [{ ...step, distance: -1 }] }],
+    ['an extra key on a step', { steps: [{ ...step, href: 'x' }] }],
+    ['a profile of one', { profile: [1] }],
+    ['a profile over the cap', { profile: Array.from({ length: MAP_MAX_PROFILE + 1 }, () => 1) }],
+    ['an elevation that is not finite', { profile: [1, Number.NaN] }],
+    ['a profile without a route', { route: undefined }],
+    ['a negative climb', { climb: -1 }],
+    ['a negative descent', { descent: -1 }],
+  ])('refuses %s', (_name, over) => {
+    expect(readMapDisplay({ ...full, ...over })).toBeUndefined();
+  });
+
+  it('builds them tidy, trimmed to the caps and only beside a route', () => {
+    const profile = Array.from({ length: 500 }, (_, i) => i);
+    const map = buildMapDisplay({
+      points: [cafe],
+      route,
+      steps: Array.from({ length: 40 }, () => ({ ...step, text: 'Turn\nleft', distance: 120.4 })),
+      profile,
+      climb: 499.4,
+      descent: 0,
+    });
+    expect(map?.steps).toHaveLength(MAP_MAX_STEPS);
+    expect(map?.steps?.[0]).toEqual({ ...step, text: 'Turn left' });
+    expect(map?.profile).toHaveLength(MAP_MAX_PROFILE);
+    expect(map?.profile?.[0]).toBe(0);
+    expect(map?.profile?.at(-1)).toBe(499);
+    expect(map).toMatchObject({ climb: 499, descent: 0 });
+    expect(buildMapDisplay({ points: [cafe], steps: [step], profile, climb: 1 })).toEqual({
+      kind: 'map',
+      points: [cafe],
+    });
+  });
+
+  it('leaves out an addition it cannot show and keeps the map', () => {
+    const map = buildMapDisplay({
+      points: [cafe],
+      route,
+      steps: [step, { ...step, text: ' ' }],
+      profile: [1, Number.NaN],
+      climb: -3,
+    });
+    expect(map).toEqual({ kind: 'map', points: [cafe], route });
   });
 });

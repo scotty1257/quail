@@ -24,6 +24,14 @@ export const MAP_MAX_ROUTE = 500;
 export const MAP_MAX_LABEL = 80;
 /** The longest route, in metres, and the longest time, in seconds, a map says: past any road there is. */
 export const MAP_MAX_MEASURE = 1e8;
+/** The most directions a route lists. */
+export const MAP_MAX_STEPS = 25;
+/** The longest direction, in UTF-16 units. */
+export const MAP_MAX_STEP_TEXT = 120;
+/** The most elevations a profile samples: what one Open-Meteo elevation request takes. */
+export const MAP_MAX_PROFILE = 100;
+/** The highest or lowest elevation, in metres: past anywhere on Earth, so a garbled reply draws no profile. */
+export const MAP_MAX_ELEVATION = 20_000;
 
 /** A place on the map. `label` is plain text of one line: no control characters, at most MAP_MAX_LABEL long. */
 export interface MapPoint {
@@ -43,11 +51,24 @@ export interface MapOrigin extends Omit<MapPoint, 'details'> {
 export type MapTravel = 'car' | 'bike' | 'foot';
 const TRAVEL: readonly string[] = ['car', 'bike', 'foot'];
 
+const TURNS = ['depart', 'left', 'right', 'straight', 'uturn', 'roundabout', 'merge', 'arrive'] as const;
+/** Which way one direction of a route goes, for its arrow. */
+export type MapTurn = (typeof TURNS)[number];
+
+/** One direction of a route: a plain line of what to do, and how far in metres it then goes. */
+export interface MapStep {
+  text: string;
+  distance: number;
+  turn: MapTurn;
+}
+
 /**
  * What a place or route result shows on a map. `points` are numbered in order, as the tool's text numbers them.
  * `origin` is drawn as a dot of its own and is what the legend's distances are from; without one they are from the
  * first point. `route` is the line travelled, as [lat, lon] pairs, from the first point to the last; `distance` (in
  * metres) and `duration` (in seconds) are the route's own, along the road, as the routing server gave them.
+ * `steps` are its directions; `profile` is elevations in metres, evenly spaced along `route`, with the metres gained
+ * (`climb`) and lost (`descent`).
  */
 export interface MapDisplay {
   kind: 'map';
@@ -57,6 +78,10 @@ export interface MapDisplay {
   travel?: MapTravel;
   distance?: number;
   duration?: number;
+  steps?: MapStep[];
+  profile?: number[];
+  climb?: number;
+  descent?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -94,6 +119,17 @@ function readVertex(v: unknown): [number, number] | undefined {
   return Array.isArray(v) && v.length === 2 && isLat(v[0]) && isLon(v[1]) ? [v[0], v[1]] : undefined;
 }
 
+const isTurn = (v: unknown): v is MapTurn => (TURNS as readonly unknown[]).includes(v);
+const isElevation = (v: unknown): v is number => inRange(v, MAP_MAX_ELEVATION);
+const readElevation = (v: unknown) => (isElevation(v) ? v : undefined);
+
+function readStep(v: unknown): MapStep | undefined {
+  if (!isRecord(v) || !onlyKeys(v, ['text', 'distance', 'turn'])) return undefined;
+  const { text, distance, turn } = v;
+  if (!isPlainLine(text, MAP_MAX_STEP_TEXT) || !text) return undefined;
+  return isMeasure(distance) && isTurn(turn) ? { text, distance, turn } : undefined;
+}
+
 /** Every item read, or undefined when the list is too long or any one item cannot be read. */
 function readList<T>(v: unknown, max: number, read: (item: unknown) => T | undefined): T[] | undefined {
   if (!Array.isArray(v) || v.length > max) return undefined;
@@ -114,7 +150,8 @@ function readList<T>(v: unknown, max: number, read: (item: unknown) => T | undef
  */
 export function readMapDisplay(value: unknown): MapDisplay | undefined {
   if (!isRecord(value) || value.kind !== 'map') return undefined;
-  if (!onlyKeys(value, ['kind', 'points', 'origin', 'route', 'travel', 'distance', 'duration'])) return undefined;
+  const keys = ['kind', 'points', 'origin', 'route', 'travel', 'distance', 'duration'];
+  if (!onlyKeys(value, [...keys, 'steps', 'profile', 'climb', 'descent'])) return undefined;
   const points = readList(value.points, MAP_MAX_POINTS, readNumbered);
   if (!points) return undefined;
   const map: MapDisplay = { kind: 'map', points };
@@ -132,7 +169,17 @@ export function readMapDisplay(value: unknown): MapDisplay | undefined {
     if (typeof value.travel !== 'string' || !TRAVEL.includes(value.travel)) return undefined;
     map.travel = value.travel as MapTravel;
   }
-  for (const key of ['distance', 'duration'] as const) {
+  if (value.steps !== undefined) {
+    const steps = readList(value.steps, MAP_MAX_STEPS, readStep);
+    if (!steps) return undefined;
+    map.steps = steps;
+  }
+  if (value.profile !== undefined) {
+    const profile = readList(value.profile, MAP_MAX_PROFILE, readElevation);
+    if (!map.route || !profile || profile.length < 2) return undefined;
+    map.profile = profile;
+  }
+  for (const key of ['distance', 'duration', 'climb', 'descent'] as const) {
     const measure = value[key];
     if (measure === undefined) continue;
     if (!isMeasure(measure)) return undefined;
@@ -269,6 +316,11 @@ export interface MapInput {
   /** The route's length along the road in metres, and how long it takes in seconds. */
   distance?: number;
   duration?: number;
+  steps?: MapStep[];
+  /** Elevations in metres, evenly spaced along the route. */
+  profile?: number[];
+  climb?: number;
+  descent?: number;
 }
 
 const placed = (p: { lat: number; lon: number }) => isLat(p.lat) && isLon(p.lon);
@@ -282,6 +334,40 @@ const tidyNumbered = (p: MapPoint): MapPoint => {
   const details = p.details && buildPlaceDetails(p.details);
   return { ...tidy(p), ...(details ? { details } : {}) };
 };
+
+/**
+ * The first MAP_MAX_STEPS directions made plain, or undefined when any of them cannot be shown: a list with a hole in
+ * it would send someone the wrong way, where no list at all does not.
+ */
+function tidySteps(steps: MapStep[]): MapStep[] | undefined {
+  const tidied = steps.slice(0, MAP_MAX_STEPS).map((step) => ({
+    text: plainLabel(step.text, MAP_MAX_STEP_TEXT),
+    distance: Math.round(step.distance),
+    turn: step.turn,
+  }));
+  return tidied.every(readStep) ? tidied : undefined;
+}
+
+/**
+ * At most MAP_MAX_PROFILE elevations, taken at even intervals with both ends so they stay evenly spaced along the
+ * route, or undefined when there is no profile to draw.
+ */
+function tidyProfile(profile: number[]): number[] | undefined {
+  if (profile.length < 2 || !profile.every(isElevation)) return undefined;
+  if (profile.length <= MAP_MAX_PROFILE) return [...profile];
+  const stride = (profile.length - 1) / (MAP_MAX_PROFILE - 1);
+  return Array.from({ length: MAP_MAX_PROFILE }, (_, i) => profile[Math.round(i * stride)]);
+}
+
+/** Puts a route's directions and climb on its map, each left off when it cannot be shown. */
+function addRouteExtras(map: MapDisplay, input: MapInput): void {
+  const steps = input.steps && tidySteps(input.steps);
+  if (steps?.length) map.steps = steps;
+  const profile = input.profile && tidyProfile(input.profile);
+  if (profile) map.profile = profile;
+  if (isMeasure(input.climb)) map.climb = Math.round(input.climb);
+  if (isMeasure(input.descent)) map.descent = Math.round(input.descent);
+}
 
 /**
  * The map for a tool result, from what the tool found: points it cannot place are dropped, coordinates are rounded
@@ -303,6 +389,7 @@ export function buildMapDisplay(input: MapInput): MapDisplay | undefined {
   // A route's length and time describe its line, so they go with it or not at all, in whole metres and seconds.
   if (map.route && isMeasure(input.distance)) map.distance = Math.round(input.distance);
   if (map.route && isMeasure(input.duration)) map.duration = Math.round(input.duration);
+  if (map.route) addRouteExtras(map, input);
   // The reader is the one definition of a valid map, so what a tool attaches is what a client will accept.
   return readMapDisplay(map);
 }

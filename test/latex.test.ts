@@ -106,3 +106,9 @@ describe('latexToUnicode', () => {
     expect(latexToUnicode('a \\not= b')).toBe('a ≠ b');
   });
 });
+
+describe('text inside math', () => {
+  it('drops the braces of a nested group and draws an escaped backslash', () => {
+    expect(latexToUnicode('\\text{a{b}c \\^{} \\textbackslash{}d \\{e\\}}')).toBe('abc ^ \\d {e}');
+  });
+});
