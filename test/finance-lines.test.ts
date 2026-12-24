@@ -1,7 +1,7 @@
 import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanyDisplay, FinanceDisplay, FinanceRange, Quote, QuoteDisplay } from '../src/interaction/finance';
 import { ToolLine } from '../src/ui/components';
 import { brailleChart, type FinanceLine, financeCard } from '../src/ui/financelines';
@@ -14,6 +14,14 @@ const toneOf = (card: FinanceLine[], part: string) => card.flat().find((s) => s.
 /** Wednesday 23 December 2026, 5:14 PM on the clock of whoever runs the test, as the card prints it. */
 const AT = new Date(2026, 11, 23, 17, 14).getTime();
 const CLOSE = new Date(2026, 11, 23, 16, 0).getTime();
+
+// The card names the year of a price from another year, so the clock is held.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(AT);
+});
+afterEach(() => void vi.useRealTimers());
+
 const series = (range: FinanceRange, c: number[]) => ({ range, t: c.map((_, i) => 1_798_036_200 + i * 300), c });
 
 const apple: Quote = {
@@ -318,6 +326,13 @@ describe('the comparison card', () => {
     expect(card[3]).toBe('Fetched Wed 23 Dec, 5:14 PM');
   });
 
+  it('keeps names shorter than the least a long one is cut to', () => {
+    const tesla = { ...nvidia, symbol: 'TSLA', name: 'Tesla, Inc.' };
+    const card = lines({ ...comparison, quotes: [{ ...nvidia, symbol: 'AAPL', name: 'Apple Inc.' }, tesla] }, 80);
+    expect(card[1]).toMatch(/^AAPL {2}Apple Inc\. {3}150\.00 USD /);
+    expect(card[2]).toMatch(/^TSLA {2}Tesla, Inc\. {2}150\.00 USD /);
+  });
+
   it('says which day a 1d change is about, whichever markets are open', () => {
     const title = (...states: Quote['state'][]) =>
       lines({ ...comparison, range: '1d', quotes: states.map((state) => ({ ...nvidia, state })) }, 80)[0];
@@ -344,6 +359,26 @@ describe('the company card', () => {
       '▲ 0.89 (+0.26%) since last close',
       'Fetched Wed 23 Dec, 5:14 PM',
     ]);
+  });
+});
+
+describe('when the numbers are from', () => {
+  const last = (d: FinanceDisplay, plain: boolean) => lines(d, 80, plain).at(-1);
+
+  it('leaves the year out while it is still that year', () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    expect(last(quote(), false)).toBe('As of Wed 23 Dec, 4:00 PM');
+    expect(last(company, false)).toBe('Fetched Wed 23 Dec, 5:14 PM');
+  });
+
+  it('names the year on a card reopened in another one, drawn or in sentences', () => {
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+    for (const plain of [false, true]) {
+      const stop = plain ? '.' : '';
+      expect(last(quote(), plain)).toBe(`As of Wed 23 Dec 2026, 4:00 PM${stop}`);
+      expect(last(comparison, plain)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
+      expect(last(company, plain)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
+    }
   });
 });
 

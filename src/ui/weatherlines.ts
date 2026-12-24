@@ -102,12 +102,16 @@ export function dayName(date: string, today: boolean): string {
 /** A forecast older than this says when it was fetched, as the page's card does. */
 const STALE_MS = 60 * 60_000;
 
-/** A time in the viewer's own zone, as the cards say when they were fetched: "Sun 20 Dec, 9:14 AM". */
-export function fetchedAt(at: number): string {
+/**
+ * A time in the viewer's own zone, as the cards say when they were fetched: "Sun 20 Dec, 9:14 AM". Given `now`, a time
+ * from another year names it, "Sun 20 Dec 2026, 9:14 AM".
+ */
+export function fetchedAt(at: number, now?: number): string {
   const d = new Date(at);
   const h = d.getHours();
   const clock = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
-  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}, ${clock}`;
+  const year = now === undefined || new Date(now).getFullYear() === d.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year}, ${clock}`;
 }
 
 /** The widest a day row's bar gets, as in the mockup; a narrower terminal gets a shorter one. */

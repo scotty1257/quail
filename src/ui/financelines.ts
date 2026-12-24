@@ -126,6 +126,9 @@ function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
 const spokenRange = (range: FinanceRange, quotes: readonly Quote[]) =>
   `${range === '1d' || range === 'ytd' ? '' : 'over '}${rangeWords(range, quotes)}`;
 
+/** When a price is from, with the year when it is not this one: a card reopened a year on must not read as current. */
+const timeOf = (at: number) => fetchedAt(at, Date.now());
+
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
@@ -252,7 +255,7 @@ function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[]
     ...header({ ...q, price: priceOf(q) }, width),
     ...changeAndYear(changed, yearRange(q.price, q.decimals, q.yearLow, q.yearHigh), width),
     ...chart.map((row) => [seg(' '.repeat(CHART_INDENT)), seg(row, tone)]),
-    [seg(`As of ${fetchedAt(q.marketTime)}`, 'faint')],
+    [seg(`As of ${timeOf(q.marketTime)}`, 'faint')],
   ];
 }
 
@@ -270,7 +273,7 @@ function quoteSentences(q: Quote, range: FinanceRange): string[] {
       `${capitalized(when)}: from a low of ${price(Math.min(...closes))} to a high of ${price(Math.max(...closes))}.`,
     );
   sentences.push(...yearSentence(yearRange(q.price, q.decimals, q.yearLow, q.yearHigh)));
-  return [...sentences, `As of ${fetchedAt(q.marketTime)}.`];
+  return [...sentences, `As of ${timeOf(q.marketTime)}.`];
 }
 
 const changeSentence = (abs: number, pct: number, decimals: number, when: string) =>
@@ -321,8 +324,9 @@ function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
   const changeW = widest(changes);
   const withPrice = symbolW + priceW + changeW + 2 * GAP <= width;
   const room = width - symbolW - changeW - GAP - (withPrice ? priceW + GAP : 0);
-  const nameRoom = Math.min(COMPARISON_NAME_MAX, widest(d.quotes.map((q) => q.name)), room - BAR_MIN - 2 * GAP);
-  const nameW = nameRoom >= NAME_MIN ? nameRoom : 0;
+  const longest = widest(d.quotes.map((q) => q.name));
+  const nameRoom = Math.min(COMPARISON_NAME_MAX, longest, room - BAR_MIN - 2 * GAP);
+  const nameW = nameRoom >= Math.min(NAME_MIN, longest) ? nameRoom : 0;
   const barRoom = Math.min(COMPARISON_BAR_MAX, room - GAP - (nameW ? nameW + GAP : 0));
   const gap = seg(' '.repeat(GAP));
   const drawn = rows.map(({ q, pct, move }, i): FinanceLine => {
@@ -336,7 +340,7 @@ function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
   return [
     [seg(`Percent change, ${rangeWords(d.range, d.quotes)}`, 'muted')],
     ...drawn,
-    [seg(`Fetched ${fetchedAt(d.at)}`, 'faint')],
+    [seg(`Fetched ${timeOf(d.at)}`, 'faint')],
   ];
 }
 
@@ -345,7 +349,7 @@ function comparisonSentences(d: QuoteDisplay): string[] {
     const change = pct === undefined ? NO_HISTORY : `${move.word}${signedPercent(pct)}`;
     return `${q.name} (${q.symbol}): ${priceOf(q)}, ${change}.`;
   });
-  return [`Percent change, ${rangeWords(d.range, d.quotes)}.`, ...rows, `Fetched ${fetchedAt(d.at)}.`];
+  return [`Percent change, ${rangeWords(d.range, d.quotes)}.`, ...rows, `Fetched ${timeOf(d.at)}.`];
 }
 
 // ── a company ───────────────────────────────────────────────────────────────
@@ -448,7 +452,7 @@ function companyLines(d: CompanyDisplay, width: number): FinanceLine[] {
   if (about.length) lines.push([seg(about.join(' · '), 'muted')]);
   lines.push(...factLines(d, width));
   if (d.years.length) lines.push([seg(yearsTitle(d), 'muted')], ...yearLines(d.years, width));
-  return [...lines, [seg(`Fetched ${fetchedAt(d.at)}`, 'faint')]];
+  return [...lines, [seg(`Fetched ${timeOf(d.at)}`, 'faint')]];
 }
 
 function companySentences(d: CompanyDisplay): string[] {
@@ -464,7 +468,7 @@ function companySentences(d: CompanyDisplay): string[] {
   sentences.push(
     ...d.years.map((y) => `${y.label}: revenue ${formatBig(y.revenue)}, earnings ${formatBig(y.earnings)}.`),
   );
-  return [...sentences, `Fetched ${fetchedAt(d.at)}.`];
+  return [...sentences, `Fetched ${timeOf(d.at)}.`];
 }
 
 // ── the card ────────────────────────────────────────────────────────────────

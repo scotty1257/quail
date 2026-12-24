@@ -8,6 +8,7 @@ import {
   type AssetKind,
   type CompanyDisplay,
   type CompanyPeriod,
+  currencyDecimals,
   FINANCE_MAX_DECIMALS,
   FINANCE_MAX_EXCHANGE,
   FINANCE_MAX_NAME,
@@ -225,7 +226,8 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
       ASSET_WORDS[asset],
     asset,
     currency,
-    decimals: Math.min(count(at(meta, 'priceHint')) ?? 2, FINANCE_MAX_DECIMALS),
+    // Yahoo hints 2 for Tokyo shares, but yen has no smaller unit, and the company card writes it whole.
+    decimals: currencyDecimals(currency) && Math.min(count(at(meta, 'priceHint')) ?? 2, FINANCE_MAX_DECIMALS),
     price,
     // A listing from today has no close before it, and shows as unchanged.
     previousClose: previousClose(meta, range, isPrice) ?? price,

@@ -264,6 +264,16 @@ describe('fetchChart', () => {
   });
 });
 
+describe('a price in a currency with no minor unit', () => {
+  it('is written whole, whatever Yahoo hints', async () => {
+    // Yahoo hints 2 for Tokyo shares, which would print 3,586.00 JPY beside a company card saying 3,586 JPY.
+    const toyota = fixture('chart-7203t-1y');
+    expect(toyota.chart.result[0].meta.priceHint).toBe(2);
+    chart = () => json(toyota);
+    expect((await fetchChart('7203.T', '1y', signal)).meta.decimals).toBe(0);
+  });
+});
+
 describe('a card without an exchange name', () => {
   it.each([
     ['EQUITY', 'Stock'],
