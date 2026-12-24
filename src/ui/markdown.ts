@@ -7,6 +7,7 @@ import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
 import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
+import { decodeEntities, isLineBreak } from '../util/mdtext';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
@@ -55,16 +56,6 @@ const endsAtRoot = (code: string, language: string) => {
 };
 
 const hex = (h: string) => chalk.hex(h);
-
-const ENTITIES: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-  '&nbsp;': ' ',
-};
-const decodeEntities = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 
 /** Math drawn in the terminal: its Unicode approximation, in the cream bold text uses, a shade apart from the words. */
 const mathStyle = (s: string) => hex(theme.cream)(s);
@@ -127,14 +118,14 @@ function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: r
           const label = inline(t.tokens, (s) => hex(theme.link).underline(s));
           return t.text === t.href || t.href.startsWith('mailto:')
             ? label
-            : `${label}${hex(theme.faint)(` (${t.href})`)}`;
+            : `${label}${hex(theme.faint)(` (${decodeEntities(t.href)})`)}`;
         }
         case 'image':
-          return hex(theme.muted)(`[image: ${t.text || t.href}]`);
+          return hex(theme.muted)(`[image: ${decodeEntities(t.text || t.href)}]`);
         case 'br':
           return '\n';
         case 'html':
-          return base(t.text);
+          return isLineBreak(t.text) ? '\n' : base(t.text);
         case 'checkbox':
           // list() draws a task's box as its marker; in a list with blank lines the box is in the paragraph as well.
           return '';
@@ -346,7 +337,9 @@ export const COLUMN_MIN = 6;
  * short columns keep their natural width. Columns are not shrunk under COLUMN_MIN, so many of them can still be wider.
  */
 export function columnWidths(rows: string[][], width: number): number[] {
-  const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => stringWidth(r[i] ?? ''))));
+  // A cell with a <br> in it has more than one line, and is as wide as its longest.
+  const cellWidth = (cell: string) => Math.max(...cell.split('\n').map((l) => stringWidth(l)));
+  const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => cellWidth(r[i] ?? ''))));
   let excess = widths.reduce((a, b) => a + b, 0) + widths.length * 3 + 1 - width;
   while (excess > 0) {
     const widest = widths.indexOf(Math.max(...widths));
@@ -431,7 +424,7 @@ function listItem(item: Tokens.ListItem, marker: string, width: number, depth: n
     else if (child.type === 'text' || child.type === 'paragraph') {
       const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
       parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad));
-    } else if (child.type === 'checkbox') continue;
+    } else if (child.type === 'checkbox' || child.type === 'def') continue;
     else parts.push(blocks([child], width - pad.length, depth + 1, o).replace(/^/gm, pad));
   }
   return `${marker} ${parts.join('\n').replace(/^\s+/, '')}`;
@@ -472,8 +465,10 @@ function block(t: Token, width: number, depth: number, o: RenderOptions): string
     case 'hr':
       return gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]);
     case 'html':
-      return hex(theme.muted)(t.text.trim());
+      return isLineBreak(t.text) ? '' : hex(theme.muted)(t.text.trim());
     case 'space':
+    // A link definition (`[d]: https://…`): marked has already put its address on the links that use it.
+    case 'def':
       return '';
     default:
       return 'raw' in t ? String(t.raw).trim() : '';

@@ -1,0 +1,113 @@
+import { stripVTControlCharacters } from 'node:util';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { markdownToHtml } from '../src/interaction/share';
+import { renderMarkdown } from '../src/ui/markdown';
+import type { Cut } from '../web/src/arrive';
+import { Markdown } from '../web/src/markdown';
+
+/*
+ * One answer, three renderers: the terminal's, the page's and the share export's. Each reads marked's tokens for
+ * itself, so what a model writes besides plain Markdown (an entity, a <br>, a link definition) is held here to read
+ * the same on all three.
+ */
+
+const page = (text: string, cuts?: Cut[]) => renderToStaticMarkup(createElement(Markdown, { text, cuts }));
+
+/** React's and the export's own escapes. */
+const ESCAPED: Record<string, string> = { lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'", amp: '&' };
+
+/** What a browser shows of static markup: a line break as a new line, the tags dropped, one layer of escapes undone. */
+const shown = (markup: string) =>
+  markup
+    .replace(/<br\/?>/g, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(lt|gt|quot|#39|#x27|amp);/g, (_, name) => ESCAPED[name])
+    .trim();
+
+const SURFACES: [string, (text: string) => string][] = [
+  ['the page', (text) => shown(page(text))],
+  ['the terminal', (text) => stripVTControlCharacters(renderMarkdown(text, 80)).trim()],
+  ['a shared page', (text) => shown(markdownToHtml(text))],
+];
+
+describe.each(SURFACES)('an answer on %s', (_, read) => {
+  it.each([
+    ['R&amp;D', 'R&D'],
+    ['List&lt;String&gt;', 'List<String>'],
+    ['It&#39;s &quot;here&quot;&nbsp;now', 'It\'s "here" now'],
+    ['- a list&#39;s item', "a list's item"],
+  ])('reads the entities in %s', (text, expected) => {
+    expect(read(text).replace(/^• /, '')).toBe(expected);
+  });
+
+  it('decodes an entity once, so one written about stays as written', () => {
+    expect(read('Write &amp;lt; for it')).toBe('Write &lt; for it');
+  });
+
+  it('leaves inline code and raw HTML as they were written', () => {
+    expect(read('Type `&lt;br&gt;` or <b>bold</b>')).toBe('Type &lt;br&gt; or <b>bold</b>');
+    expect(read('&lt;script&gt;alert(1)&lt;/script&gt;')).toBe('<script>alert(1)</script>');
+  });
+
+  it('breaks the line at a bare <br>, and shows one that carries anything else', () => {
+    expect(read('one<br>two<BR/>three<br />four')).toBe('one\ntwo\nthree\nfour');
+    expect(read('one<br onclick="x()">two')).toBe('one<br onclick="x()">two');
+    expect(read('above\n\n<br>\n\nbelow').replace(/\s+/g, ' ')).toBe('above below');
+  });
+
+  it('follows a link definition and leaves it out', () => {
+    const text = read('See [the docs][d].\n\n[d]: https://example.com/docs');
+    expect(text).toMatch(/^See the docs/);
+    expect(text).not.toContain('[d]');
+  });
+});
+
+describe('a link whose address holds an entity', () => {
+  it('goes where the address says on the page and in a shared page', () => {
+    // React and the export escape the attribute once, which the browser undoes: the address itself holds a bare &.
+    const href = 'href="https://example.com/?a=1&amp;b=2"';
+    expect(page('[x](https://example.com/?a=1&amp;b=2)')).toContain(href);
+    expect(markdownToHtml('[x](https://example.com/?a=1&amp;b=2)')).toContain(href);
+  });
+
+  it('is named so in the terminal', () => {
+    expect(stripVTControlCharacters(renderMarkdown('[x](https://example.com/?a=1&amp;b=2)', 80))).toContain(
+      '(https://example.com/?a=1&b=2)',
+    );
+  });
+});
+
+describe('a table cell with a line break', () => {
+  const TABLE = '| Step | Do |\n|---|---|\n| 1 | Open Settings<br>Choose Memory |';
+
+  it('takes two lines in the terminal, in a column as wide as the longer one', () => {
+    expect(stripVTControlCharacters(renderMarkdown(TABLE, 80)).split('\n').slice(3)).toEqual([
+      '│ 1    │ Open Settings │',
+      '│      │ Choose Memory │',
+      '╰──────┴───────────────╯',
+    ]);
+  });
+
+  it('takes two lines on the page', () => {
+    expect(page(TABLE)).toContain('<td>Open Settings<br/>Choose Memory</td>');
+  });
+});
+
+describe('a column aligned by its rule', () => {
+  it('is marked right or centred on the page, header and cells, and otherwise left to the page', () => {
+    const out = page('| a | b | c | d |\n|---|--:|:-:|:--|\n| 1 | 2 | 3 | 4 |');
+    expect(out).toContain('<th>a</th><th data-align="right">b</th><th data-align="center">c</th><th>d</th>');
+    expect(out).toContain('<td>1</td><td data-align="right">2</td><td data-align="center">3</td><td>4</td>');
+  });
+});
+
+describe('an answer that streams in with entities and line breaks', () => {
+  it('fades in the words that arrived, counted as the page shows them', () => {
+    const before = 'R&amp;D<br>is &lt;here&gt;';
+    const at = shown(page(before)).replace('\n', '').length;
+    const out = page(`${before} now`, [{ at, t: Date.now() }]);
+    expect(out).toMatch(/is &lt;here&gt;<span class="arrive"[^>]*> now<\/span>/);
+  });
+});

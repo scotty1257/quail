@@ -5771,6 +5771,15 @@ button.row-title:disabled {
   text-align: start;
 }
 
+/* A column's alignment as the table's rule gives it (`---:`, `:---:`), as the terminal and a shared page draw it. */
+.md [data-align="right"] {
+  text-align: right;
+}
+
+.md [data-align="center"] {
+  text-align: center;
+}
+
 /*
  * An answer's prose stops at a comfortable line length (--quail-measure) though the column is wider. Code blocks,
  * tables and rules keep the whole column: they are read across, and a code line cut short would wrap or scroll.

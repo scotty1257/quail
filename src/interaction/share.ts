@@ -11,6 +11,7 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
+import { decodeEntities, isLineBreak } from '../util/mdtext';
 import { harnessNoteLine, INTERRUPTED, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
@@ -312,7 +313,7 @@ function inlinesHtml(tokens: Token[] | undefined): string {
 function inlineHtml(token: Token): string {
   switch (token.type) {
     case 'text':
-      return token.tokens ? inlinesHtml(token.tokens) : escapeHtml(token.text);
+      return token.tokens ? inlinesHtml(token.tokens) : proseHtml(token.text);
     case 'escape':
       return escapeHtml(token.text);
     case 'strong':
@@ -332,12 +333,16 @@ function inlineHtml(token: Token): string {
     case 'image':
       return imageHtml(token as Tokens.Image);
     case 'html':
-      // Local models write <br> for a line break inside a table cell. It is the one tag let through, and only bare.
-      return /^<br\s*\/?>$/i.test(token.raw.trim()) ? '<br>' : escapeHtml(token.raw.trim());
+      return isLineBreak(token.raw) ? '<br>' : escapeHtml(token.raw.trim());
     default:
       // Anything marked adds later: shown as the text that was typed.
       return escapeHtml(token.raw.trim());
   }
+}
+
+/** A run of the message's own words: its entities as the characters they stand for, then escaped as all text is. */
+function proseHtml(text: string): string {
+  return escapeHtml(decodeEntities(text));
 }
 
 /**
@@ -347,9 +352,9 @@ function inlineHtml(token: Token): string {
 const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s\p{Cc}\p{Cf}]+$/iu;
 
 function linkHtml(link: Tokens.Link): string {
-  const href = link.href.trim();
+  const href = decodeEntities(link.href).trim();
   if (!SAFE_HREF.test(href)) return escapeHtml(link.raw);
-  const title = link.title ? ` title="${escapeHtml(link.title)}"` : '';
+  const title = link.title ? ` title="${proseHtml(link.title)}"` : '';
   return `<a href="${escapeHtml(href)}"${title} rel="noopener noreferrer">${inlinesHtml(link.tokens)}</a>`;
 }
 
@@ -357,6 +362,6 @@ function linkHtml(link: Tokens.Link): string {
 const INLINE_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/;
 
 function imageHtml(image: Tokens.Image): string {
-  if (INLINE_IMAGE.test(image.href)) return `<img src="${image.href}" alt="${escapeHtml(image.text)}">`;
-  return image.text.trim() ? `[image: ${escapeHtml(image.text)}]` : '[image]';
+  if (INLINE_IMAGE.test(image.href)) return `<img src="${image.href}" alt="${proseHtml(image.text)}">`;
+  return image.text.trim() ? `[image: ${proseHtml(image.text)}]` : '[image]';
 }

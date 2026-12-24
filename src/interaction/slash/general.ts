@@ -51,7 +51,7 @@ export function cmdHelp(ctx: CommandContext) {
       '**Commands**',
       ...host.commands().map(([name, d]) => `- \`${name}\` — ${d}`),
       '',
-      `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
+      `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`\` !\`shell\` \`\`)._`,
       `_Skills: a folder holding a \`SKILL.md\` in ${userSkills}, or a project's ${projectSkills}; run one as \`/name [request]\`._`,
       '',
       '**Shortcuts**',

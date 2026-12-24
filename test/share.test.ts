@@ -278,9 +278,7 @@ describe('markdownToHtml', () => {
     expect(markdownToHtml('| a |\n|---|\n| one<br>two<BR/>three<br />four |')).toContain(
       '<td>one<br>two<br>three<br>four</td>',
     );
-    expect(markdownToHtml('a<br onclick="x()">b &amp; c')).toBe(
-      '<p>a&lt;br onclick=&quot;x()&quot;&gt;b &amp;amp; c</p>',
-    );
+    expect(markdownToHtml('a<br onclick="x()">b')).toBe('<p>a&lt;br onclick=&quot;x()&quot;&gt;b</p>');
   });
 
   it('refuses a link whose address hides direction or format characters', () => {

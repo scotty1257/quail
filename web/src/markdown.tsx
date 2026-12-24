@@ -2,6 +2,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
+import { decodeEntities, isLineBreak } from '../../src/util/mdtext';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
@@ -40,7 +41,8 @@ interface Draw {
 /**
  * Markdown from the model or a tool, drawn as React elements from marked's tokens. React escapes every string it
  * renders and nothing here sets HTML, so raw HTML in the text (a script, an onerror attribute) shows as the text it
- * is. Images are shown as their alt text: a picture URL from a model could track the reader.
+ * is, but for a bare <br>, which breaks the line. Images are shown as their alt text: a picture URL from a model could
+ * track the reader.
  *
  * `cuts` (a streaming answer the page watches live, see useArrivals) splits each text leaf where it grew: the new part
  * is a `<span class="arrive">` that fades in from its age, and a code block that starts after a cut rises into place.
@@ -94,10 +96,12 @@ function leaf(text: string, d: Draw, key?: number): ReactNode {
 }
 
 /**
- * A run of prose: a leaf, with its citations drawn as links when the answer has sources. Every piece is still counted
- * through leaf, in order, so the offsets the cuts are measured against don't move.
+ * A run of prose: a leaf, its entities as the characters they stand for, with its citations drawn as links when the
+ * answer has sources. Every piece is still counted through leaf, in order, so the offsets the cuts are measured
+ * against don't move.
  */
-function prose(text: string, d: Draw, key?: number): ReactNode {
+function prose(source: string, d: Draw, key?: number): ReactNode {
+  const text = decodeEntities(source);
   const sources = d.inLink ? undefined : d.sources;
   if (!sources?.length) return leaf(text, d, key);
   const segments = findCitations(text, sources.length);
@@ -167,9 +171,11 @@ function block(t: Token, key: number, d: Draw): ReactNode {
     case 'hr':
       return <hr key={key} />;
     case 'space':
+    // A link definition (`[d]: https://…`): marked has already put its address on the links that use it.
+    case 'def':
       return null;
     case 'html':
-      return <p key={key}>{leaf(t.text, d)}</p>;
+      return <p key={key}>{isLineBreak(t.text) ? <br /> : leaf(t.text, d)}</p>;
     case 'text':
       return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.text, d)}</p>;
     default:
@@ -215,6 +221,10 @@ function list(t: Tokens.List, key: number, d: Draw): ReactNode {
   );
 }
 
+/** How a table's column stands, for the stylesheet: right or centred when its rule says so (`---:`, `:---:`). */
+const columnAlign = (t: Tokens.Table, column: number) =>
+  t.align[column] === 'right' || t.align[column] === 'center' ? t.align[column] : undefined;
+
 function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
   return (
     <div key={key} className="table-scroll">
@@ -222,7 +232,9 @@ function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
         <thead>
           <tr>
             {t.header.map((cell, i) => (
-              <th key={i}>{inline(cell.tokens, d)}</th>
+              <th key={i} data-align={columnAlign(t, i)}>
+                {inline(cell.tokens, d)}
+              </th>
             ))}
           </tr>
         </thead>
@@ -230,7 +242,9 @@ function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
           {t.rows.map((row, r) => (
             <tr key={r}>
               {row.map((cell, c) => (
-                <td key={c}>{inline(cell.tokens, d)}</td>
+                <td key={c} data-align={columnAlign(t, c)}>
+                  {inline(cell.tokens, d)}
+                </td>
               ))}
             </tr>
           ))}
@@ -267,7 +281,7 @@ function span(t: Token, key: number, d: Draw): ReactNode {
     case 'br':
       return <br key={key} />;
     case 'link': {
-      const href = safeHref(t.href);
+      const href = safeHref(decodeEntities(t.href));
       const outer = d.inLink;
       d.inLink = true;
       const label = inline(t.tokens, d);
@@ -281,9 +295,9 @@ function span(t: Token, key: number, d: Draw): ReactNode {
       );
     }
     case 'image':
-      return <span key={key}>{leaf(t.text || t.href, d)}</span>;
+      return <span key={key}>{leaf(decodeEntities(t.text || t.href), d)}</span>;
     case 'html':
-      return leaf(t.text, d, key);
+      return isLineBreak(t.text) ? <br key={key} /> : leaf(t.text, d, key);
     case 'checkbox':
       // A task-list marker: a box that shows the state and cannot be changed, since the answer is not a form.
       return (
