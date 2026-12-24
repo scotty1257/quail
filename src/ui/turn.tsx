@@ -13,6 +13,7 @@ import { runShell } from '../settings';
 import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { countOf } from '../util/count';
+import { shownOutput } from '../util/text';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
@@ -440,7 +441,7 @@ export function useTurn({
     };
     try {
       const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
-      const out = `${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.trim();
+      const out = shownOutput(`${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`);
       const lines = out ? out.split('\n').length : 0;
       push({
         kind: 'tool',

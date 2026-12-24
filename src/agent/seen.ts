@@ -1,8 +1,10 @@
 import { basename } from 'node:path';
 import type { ToolCall } from 'ollama';
+import { shellRunOf } from '../attachments';
 import { realTarget, resolvePath } from '../pathutil';
 import { builtinTool, savedArgs, type ToolDef, traitsOf } from '../tools/registry';
 import { normalizeText } from '../util/text';
+import { kindOf } from './kind';
 import { canonicalArguments, type StoredMessage, unwrapCall } from './request';
 import { isCompacted, ranTool } from './storedcall';
 import { asAnswered } from './toolcall';
@@ -184,10 +186,10 @@ const attachedFiles = (content: string) =>
   [...content.matchAll(/<file path="([^"\n]*)">\n([\s\S]*?)\n<\/file>/g)].map(([, path, text]) => ({ path, text }));
 
 /**
- * What `messages` say of the file at real path `abs`: attached by the user, answered by a tool that was given its path,
- * or written there by the model. The same lines from another file or a script say nothing about this one: the model
- * doesn't know that they are in it (#489). It goes by what is in the conversation now, so a line cut short, a result
- * capped on its way there and a part lost to compaction are not known.
+ * What `messages` say of the file at real path `abs`: attached or printed by the user, answered by a tool that was
+ * given its path, or written there by the model. The same lines from another file or a script say nothing about this
+ * one: the model doesn't know that they are in it (#489). It goes by what is in the conversation now, so a line cut
+ * short, a result capped on its way there and a part lost to compaction are not known.
  */
 export function knownLines(
   abs: string,
@@ -208,6 +210,9 @@ export function knownLines(
       if (!call) continue;
       const { tool, args } = asItRan(call, m.content, tools);
       known = effectOf(tool, args, abs, isIt)?.(known, asAnswered(m.content), i < lastReply) ?? known;
+    } else if (kindOf(m) === 'shell') {
+      const run = shellRunOf(m.content);
+      if (run) known = commandEffect(run.command, abs, isIt)(known, run.output, true);
     } else if (m.role === 'user')
       for (const f of attachedFiles(m.content)) if (isIt(f.path)) known = withShown(known, plainLines(f.text, 1));
   }

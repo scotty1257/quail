@@ -147,10 +147,10 @@ const REREAD_MAX_LINES = 200;
 const REREAD_MAX_CHARS = 8000;
 
 /** How many lines read_file returns when the call gives no limit. */
-const READ_LIMIT = 400;
+export const READ_LIMIT = 400;
 
 /** The most characters read_file returns. */
-const READ_MAX_CHARS = 30_000;
+export const READ_MAX_CHARS = 30_000;
 
 /** The biggest file read_file loads whole. Of a bigger one it reads only up to the lines asked for. */
 const LOADED_MAX_BYTES = 5_000_000;

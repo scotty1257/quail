@@ -32,6 +32,12 @@ export function wellFormed(s: string): string {
 /** Whether `s` shows nothing: it has only spaces, control characters and ones without a shape (a zero-width space). */
 export const isBlank = (s: string): boolean => /^[\s\p{Cc}\p{Default_Ignorable_Code_Point}]*$/u.test(s);
 
+/**
+ * A command's output as the model is shown it: without the blank space it ends with, and '' when that is all there is.
+ * What it starts with stays: the first line of a printed part of a file can be blank or indented.
+ */
+export const shownOutput = (out: string): string => (out.trim() ? out.trimEnd() : '');
+
 /** Whether cutting `s` before index `at` would separate the two halves of a surrogate pair (an emoji, say). */
 export function splitsPair(s: string, at: number): boolean {
   if (at <= 0 || at >= s.length) return false;

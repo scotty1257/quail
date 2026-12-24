@@ -6,11 +6,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { StoredMessage } from '../src/agent/request';
 import { firstUnseenLine, knownLines } from '../src/agent/seen';
 import type { ApprovalAnswer, Session } from '../src/agent/session';
-import { expandMentions } from '../src/attachments';
+import { expandMentions, shellRunMessages } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { readFileTool } from '../src/tools/fs';
 import type { ToolContext, ToolDef } from '../src/tools/registry';
+import { shownOutput } from '../src/util/text';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -41,6 +42,8 @@ describe('write_file over a file that is there', () => {
     prompt?: (cwd: string) => string;
     setup?: (s: Session, cwd: string) => void;
     approve?: (cwd: string) => ApprovalAnswer;
+    /** The model's next reply after a tool's answer, once `replies` are used up; undefined ends the turn. */
+    next?: (answer: string) => ReturnType<typeof reply> | undefined;
   }
 
   /**
@@ -65,7 +68,7 @@ describe('write_file over a file that is there', () => {
     const s = createSession({ config, mode: 'code', cwd, model: 'small', skills: false });
     s.think = false;
     o.setup?.(s, cwd);
-    fake.script = [...replies, { content: 'done' }];
+    fake.script = o.next ? [...replies] : [...replies, { content: 'done' }];
     const asked: string[] = [];
     const notices: string[] = [];
     const approve = async (r: { tool: { name: string } }) => {
@@ -74,6 +77,8 @@ describe('write_file over a file that is there', () => {
     };
     for await (const e of s.run(o.prompt?.(cwd) ?? 'go', { signal: new AbortController().signal, approve }))
       if (e.type === 'notice') notices.push(e.text);
+      else if (e.type === 'tool_end' && o.next && !fake.script.length)
+        fake.script = [o.next(e.result.output) ?? { content: 'done' }];
     const sent = fake.requests.at(-1)!.messages;
     const answers = sent.filter((m) => m.role === 'tool').map((m) => m.content);
     return { after: readFileSync(file, 'utf8'), answers, asked, notices };
@@ -206,6 +211,51 @@ describe('write_file over a file that is there', () => {
     expect(done.after).toBe('x\n');
   });
 
+  /** Sends the same write until it goes through, reading what each refusal says to read. Returns the calls it took. */
+  async function followingEachAnswer(text: string) {
+    const answers: string[] = [];
+    const { after } = await turn(text, [reply(write('x\n'))], {
+      next: (answer) => {
+        answers.push(answer);
+        if (answer.startsWith('Wrote ') || answers.length > 20) return;
+        if (!answer.includes('already exists')) return reply(write('x\n'));
+        const part = /with read_file(?: \(offset (\d+)(?:, limit (\d+))?\))? first/.exec(answer);
+        return part ? reply(read({ offset: Number(part[1] ?? 1), limit: Number(part[2] ?? 400) })) : undefined;
+      },
+    });
+    return { after, answers };
+  }
+
+  it.each([
+    [38, 500],
+    [38, 700],
+    [3, 7900],
+  ])('gets past %i lines of %i characters by doing what each answer says', async (count, length) => {
+    const { after, answers } = await followingEachAnswer(`${'x'.repeat(length)}\n`.repeat(count));
+    expect(after).toBe('x\n');
+    expect(answers.length).toBeLessThan(12);
+  });
+
+  it.each([
+    [
+      'that is too big for the context',
+      `${'x'.repeat(3900)}\n`.repeat(38),
+      'It is too long to show whole (148,238 char',
+    ],
+    [
+      'with a line that is too long further down',
+      `a\n${'x'.repeat(20_000)}\n`,
+      'Line 2 is too long to show whole (20,000 char',
+    ],
+    ['with carriage returns inside its lines', 'a\rb\nc\n', 'It has carriage returns inside its lines'],
+  ])('offers only an edit for a file %s, which no read will show whole', async (_what, text, said) => {
+    const { after, answers } = await followingEachAnswer(text);
+    expect(after).toBe(text);
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toContain(said);
+    expect(answers[0]).toMatch(/: change it with edit_file or a command\.$/);
+  });
+
   it.each([
     ['in one read', [read()]],
     ['in parts', [read({ limit: 8 }), read({ offset: 9 })]],
@@ -213,12 +263,45 @@ describe('write_file over a file that is there', () => {
     ['through another name for the tool', [['Read', { file_path: './data.txt' }] as Call]],
     ['by a command that prints it', [run('cat -n data.txt')]],
     [
+      'by commands that print its parts',
+      [run('head -n 8 data.txt'), run("sed -n '9,20p' data.txt"), run('tail -n +21 data.txt')],
+    ],
+    [
       'by a read and an edit since',
       [read(), ['edit_file', { path: 'data.txt', old_string: '7', new_string: '7b' }] as Call],
     ],
   ])('replaces a file it was shown %s', async (_how, shown) => {
     const { after } = await turn(lines(1, 35), [...shown.map((c) => reply(c)), reply(write('new\n'))]);
     expect(after).toBe('new\n');
+  });
+
+  // The parts start on an indented line, on a blank one, and on both.
+  const code = `  if (a) {\n${lines(2, 12)}\n\n    b();\n${lines(16, 34)}  }\n`;
+
+  it.each([
+    ['cat', ['cat data.txt']],
+    ['its parts', ["sed -n '1,12p' data.txt", 'tail -n +13 data.txt']],
+    ['cat -n', ['cat -n data.txt']],
+  ])(
+    'replaces a file it was shown by %s, whichever spaces and blank lines a part starts with',
+    async (_how, commands) => {
+      expect((await turn(code, [...commands.map((c) => reply(run(c))), reply(write('new\n'))])).after).toBe('new\n');
+      // The owner's own `!` runs, as the terminal adds them.
+      const setup = (s: Session, cwd: string) => {
+        for (const command of commands) {
+          const output = shownOutput(execFileSync('sh', ['-c', command], { cwd, encoding: 'utf8' }));
+          s.conversation.apply({ kind: 'append', messages: shellRunMessages(command, output, 0) });
+        }
+      };
+      expect((await turn(code, [reply(write('new\n'))], { setup })).after).toBe('new\n');
+    },
+  );
+
+  it('does not take the end of a long output for the start of the file', async () => {
+    const text = `${'x'.repeat(500)}\n`.repeat(39);
+    const setup = (s: Session) =>
+      s.conversation.apply({ kind: 'append', messages: shellRunMessages('cat data.txt', text.trimEnd(), 0) });
+    expect((await turn(text, [reply(write('new\n'))], { setup })).after).toBe(text);
   });
 
   it.each([

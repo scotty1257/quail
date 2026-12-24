@@ -74,6 +74,11 @@ export interface ToolContext {
   inContext?: (tool: string, output: string) => boolean;
   /** The first line of `text`, the content of the file at real path `abs`, the model wasn't shown (src/agent/seen.ts). */
   firstUnseenLine?: (abs: string, text: string) => number | undefined;
+  /**
+   * Whether this much text fits in the answer of one tool call, or in the conversation as well when it is read in
+   * parts, before compaction takes the first of them out.
+   */
+  fits?: (text: string, place: 'answer' | 'context') => boolean;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
   /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */

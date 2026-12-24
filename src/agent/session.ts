@@ -1026,8 +1026,28 @@ export class Session {
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
   private promptEstimate(model: string): number {
     const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
-    const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model });
-    return prefix + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
+    return this.prefixTokens(model) + this.conversation.view.messages.reduce((a, m) => a + tokensOf(m), 0);
+  }
+
+  /** Estimated tokens of the frozen prefix, which every request on `model` starts with. */
+  private prefixTokens(model: string): number {
+    return estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model });
+  }
+
+  /** Whether a tool's result can hold `text` uncut, with a tenth to spare for line numbers. */
+  private fitsAnswer(text: string): boolean {
+    const { maxOutputTokens } = this.config.tools;
+    return maxOutputTokens <= 0 || estimateTokens(text, { model: this.model }) <= maxOutputTokens * 0.9;
+  }
+
+  /**
+   * Whether a compaction leaves room for `text` before the next one is due. The model can then read all of it in
+   * parts, a sixth of the room being for its calls, with one compaction on the way at most.
+   */
+  private fitsAfterCompaction(text: string): boolean {
+    const { trigger, target } = this.config.compaction;
+    const kept = Math.max(this.contextBudget * target, this.prefixTokens(this.model));
+    return estimateTokens(text, { model: this.model }) * 1.2 <= this.contextBudget * trigger - kept;
   }
 
   /** Whether the history fits `model`'s budget without crossing the compaction trigger. */
@@ -1429,6 +1449,7 @@ export class Session {
         heldInContext(this.conversation.view.messages, tool, normalizeText(output), this.model),
       firstUnseenLine: (abs, text) =>
         firstUnseenLine(text, knownLines(abs, this.conversation.view.messages, this.cwd, this.callable())),
+      fits: (text, place) => (place === 'answer' ? this.fitsAnswer(text) : this.fitsAfterCompaction(text)),
     };
   }
 

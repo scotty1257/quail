@@ -9,7 +9,7 @@ import {
   spawnSandboxed,
 } from '../sandbox';
 import { countOf } from '../util/count';
-import { tailText } from '../util/text';
+import { shownOutput, tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
 import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
@@ -372,7 +372,7 @@ export const runCommandTool = defineTool({
         const leftover = !run.stoppedFor && !!group?.stop();
         const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
-        const full = out.trim() || '(no output)';
+        const full = shownOutput(out) || '(no output)';
         // A long failing test run gives the model each failure's error and frame, not pages of stack traces; the
         // session saves the whole output and names the file. Only the command's own output is summarised: the notes
         // and hints below still read all of it and still reach the model.

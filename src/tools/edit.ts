@@ -15,7 +15,7 @@ import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { headText } from '../util/text';
 import { breaksBlocks } from './blocks';
-import { rel, writeAskReason } from './fs';
+import { READ_LIMIT, READ_MAX_CHARS, rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
 import { stubsIn } from './pystub';
@@ -1084,8 +1084,12 @@ const SHORT_FILE_CHARS = 8000;
  */
 const LONG_LINE_CHARS = 4000;
 
-/** A short file whole, with line numbers; undefined for a longer one. */
+/** A carriage return that doesn't end a line. Shown to the model, it looks like a line end. */
+const LONE_CR = /\r(?!\n)/;
+
+/** A short file whole, with line numbers; undefined for a longer one, and for one that can't be shown as it is. */
 function shortFile(text: string): string | undefined {
+  if (LONE_CR.test(text)) return;
   const lines = text.replace(/\n$/, '').split('\n');
   if (lines.length > SHORT_FILE_LINES || text.length > SHORT_FILE_CHARS) return;
   return lines.map((l, k) => `${String(k + 1).padStart(5)}  ${l}`).join('\n');
@@ -1455,17 +1459,44 @@ function appended(before: string, added: string): string {
   return before + (before.endsWith('\n') ? '' : eol) + asLineEnds(added, eol);
 }
 
+/** Whether one answer of read_file shows `text` whole. */
+const fitsAnswer = (text: string, ctx: ToolContext) =>
+  text.length <= READ_MAX_CHARS * 0.9 && ctx.fits?.(text, 'answer') !== false; // the rest is for the line numbers
+
+/** How many of `lines`, from the first on, one answer of read_file shows whole. */
+function linesPerAnswer(lines: string[], ctx: ToolContext): number {
+  const most = Math.min(lines.length, READ_LIMIT);
+  let count = 1;
+  while (count < most && fitsAnswer(lines.slice(0, count + 1).join('\n'), ctx)) count++;
+  return count;
+}
+
 /**
- * How the model gets to see line `line`, the first it hasn't been shown, which has `length` characters. Where that is
- * tells which lines before it the model has right, so it isn't said of a file that isn't `open` (mayShow).
+ * Why no reading shows all of a file with these `lines`, or undefined when it does: a line is longer than an answer,
+ * a carriage return is inside a line, or compaction takes the first parts out before the last is read (#508).
  */
-function howToRead(line: number, length: number, open: boolean): string {
-  const instead = 'first, or change only the parts that need it with edit_file.';
-  if (length > SHORT_FILE_CHARS)
-    return `Line ${line} is too long to show whole (${length.toLocaleString('en-US')} characters): change it with edit_file or a command.`;
-  if (length > LONG_LINE_CHARS)
-    return `Read line ${line} by itself with read_file (offset ${line}, limit 1) ${instead}`;
-  return `Read ${line === 1 || !open ? 'it with read_file' : `the rest with read_file (offset ${line})`} ${instead}`;
+function neverShownWhole(text: string, lines: string[], ctx: ToolContext): string | undefined {
+  const size = (chars: number) => `(${chars.toLocaleString('en-US')} characters)`;
+  const long = lines.findIndex((line) => !fitsAnswer(line, ctx));
+  if (long >= 0) return `Line ${long + 1} is too long to show whole ${size(lines[long].length)}`;
+  if (ctx.fits?.(text, 'context') === false) return `It is too long to show whole ${size(text.length)}`;
+  return LONE_CR.test(text) ? 'It has carriage returns inside its lines, which reading it does not show' : undefined;
+}
+
+/** What to do about a file whose line `line` is the first the model hasn't been shown; `open` says what mayShow does. */
+function howToRead(text: string, line: number, open: boolean, ctx: ToolContext): string {
+  const lines = text.replace(/\n$/, '').split('\n');
+  const never = neverShownWhole(text, lines, ctx);
+  if (never) return `${never}: change it with edit_file or a command.`;
+  const left = lines.slice(line - 1);
+  const next = linesPerAnswer(left, ctx);
+  let part = `lines ${line}-${line + next - 1} with read_file (offset ${line}, limit ${next})`;
+  if (next === 1) part = `line ${line} by itself with read_file (offset ${line}, limit 1)`;
+  if (next === left.length) part = `the rest with read_file (offset ${line})`;
+  // Where the unseen part starts tells which lines before it the model has right, so not for a file it may not be shown.
+  if (line === 1 ? next === left.length : !open && linesPerAnswer(lines, ctx) === lines.length)
+    part = 'it with read_file';
+  return `Read ${part} first, or change only the parts that need it with edit_file.`;
 }
 
 /**
@@ -1492,7 +1523,7 @@ function unseenProblem(path: string, abs: string, text: string, ctx: ToolContext
   const whole = open ? shortFile(text) : undefined;
   const next =
     whole === undefined
-      ? howToRead(line, (text.split('\n')[line - 1] ?? '').length, open)
+      ? howToRead(text, line, open, ctx)
       : `The whole file is:\n${whole}\nChange only the parts that need it with edit_file, or, to replace all of it, call write_file again with the complete new content.`;
   return {
     output: `${path} already exists, and you have not been shown all of it, so replacing it would lose the rest. ${next}`,

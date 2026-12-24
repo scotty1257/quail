@@ -469,9 +469,24 @@ function fileBlock(p: string, rel: string, cap: number): { text: string; chars: 
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };
 }
 
+/** How much of the output of a `!` run the model is given: the end of it. */
+const SHELL_OUTPUT_CHARS = 12_000;
+
 /** What the user ran with `!cmd`, as context for the next turn. */
 export function shellContext(command: string, output: string, code: number | null): string {
-  return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
+  return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-SHELL_OUTPUT_CHARS)}\n</user_shell>`;
+}
+
+/** The command and the output in a stored `!` run (shellContext); no output when only the end of it was kept. */
+export function shellRunOf(content: string): { command: string; output: string } | undefined {
+  const [, command, output] =
+    /^<user_shell command=("(?:[^"\\]|\\.)*")[^>\n]*>\n([\s\S]*)\n<\/user_shell>/.exec(
+      content.replace(LEADING_SUMMARY, ''),
+    ) ?? [];
+  if (command === undefined) return;
+  try {
+    return { command: JSON.parse(command), output: output.length < SHELL_OUTPUT_CHARS ? output : '' };
+  } catch {} // not as shellContext writes it: nothing is known of what ran
 }
 
 /**
