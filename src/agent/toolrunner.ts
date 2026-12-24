@@ -339,6 +339,10 @@ export class ToolRunner {
       );
       if (!result.isError && tool.changes?.(args)) state.repeats.changedOwn(name, admitted.args, result.moved);
       state.repeats.said(name, admitted.args, result.output, result.moved);
+      if (result.shows !== undefined) {
+        state.repeats.looked(name, admitted.args, result.shows);
+        result = { ...result, shows: undefined };
+      }
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {

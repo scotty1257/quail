@@ -57,8 +57,8 @@ const PNG = Buffer.from(
 
 /**
  * A stand-in helper: a Node script that appends its argv to calls.jsonl and answers from responses.json in its
- * folder (by command), so a test can change an answer between calls. `screenshot` writes the PNG to --out and answers
- * with that path.
+ * folder (by command), so a test can change an answer between calls. `screenshot` writes the PNG (or its answer's own
+ * `png`) to --out and answers with that path.
  */
 function fakeHelper(responses: Record<string, unknown> = {}) {
   const dir = temp('quail-screentool-');
@@ -89,8 +89,8 @@ function fakeHelper(responses: Record<string, unknown> = {}) {
       'let out = answers[argv[0]] ?? { ok: true };',
       'if (argv[0] === "screenshot" && !out.error) {',
       '  const file = argv[argv.indexOf("--out") + 1];',
-      `  fs.writeFileSync(file, Buffer.from(${JSON.stringify(PNG.toString('base64'))}, "base64"));`,
-      '  out = { ...out, path: file };',
+      `  fs.writeFileSync(file, Buffer.from(out.png ?? ${JSON.stringify(PNG.toString('base64'))}, "base64"));`,
+      '  out = { ...out, png: undefined, path: file };',
       '}',
       'process.stdout.write(JSON.stringify(out));',
     ].join('\n'),
@@ -678,6 +678,101 @@ describe('screen in a session', () => {
     fake.script = [...Array.from({ length: 3 }, () => call({ action: 'look', app: 'TextEdit' })), { content: 'done' }];
     await collect(s.run('look', { signal: sig(), approve: async () => 'yes' as const }));
     expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/already made this exact call/);
+  });
+
+  describe('a step made again and again (#485)', { timeout: 30_000 }, () => {
+    const look = { action: 'look', app: 'TextEdit' };
+    const scroll = { action: 'scroll', dy: 5 };
+    const tab = { action: 'key', keys: 'tab' };
+    const next = { action: 'click', element: 2 };
+    /** A look, then `n` rounds of these calls with a look after each one. */
+    const looking = (n: number, ...steps: Record<string, unknown>[]) => [
+      look,
+      ...Array.from({ length: n }, () => steps.flatMap((step) => [step, look])).flat(),
+    ];
+    type Tree = Omit<typeof TREE, 'elements'> & { elements: Record<string, unknown>[] };
+    const windowOf = (elements: Record<string, unknown>[]): Tree => ({ ...TREE, elements });
+    /** The same controls, `n` scrolls further up: a look lists the same lines. */
+    const scrolled = (n: number) => windowOf(TREE.elements.map((e) => ({ ...e, bounds: { ...bounds, y: -40 * n } })));
+    const focused = (n: number) =>
+      windowOf(
+        TREE.elements.concat(TREE.elements, TREE.elements, TREE.elements).map((e, i) => ({ ...e, focused: i === n })),
+      );
+    const page = (n: number) => windowOf(TREE.elements.map((e) => ({ ...e, title: `Step ${n}` })));
+    const clock = (n: number) => windowOf([...TREE.elements, { ...TREE.elements[2], n: 4, value: `12:00:0${n}` }]);
+    const still = () => TREE;
+
+    /**
+     * Runs a turn of these calls, in which TextEdit's window is `shownAfter(n)` once n steps have run (a look needs no
+     * approval, so it is none). Which calls, by position, were refused as repeats, and the turn's events.
+     */
+    async function refused(calls: Record<string, unknown>[], shownAfter: (n: number) => Tree) {
+      const h = fakeHelper({ tree: shownAfter(0) });
+      const s = await session('chat');
+      let steps = 0;
+      const approve = async () => {
+        steps++;
+        const png = Buffer.from(JSON.stringify(shownAfter(steps))).toString('base64');
+        h.set({
+          tree: shownAfter(steps),
+          screenshot: { width: 640, height: 400, scale: 0.5, origin: { x: 0, y: 0 }, png },
+        });
+        return 'yes' as const;
+      };
+      fake.script = [...calls.map(call), { content: 'done' }];
+      const events = await collect(s.run('work through it', { signal: sig(), approve }));
+      const results = s.conversation.view.messages.filter((m) => m.role === 'tool');
+      const at = results.flatMap((m, i) => (/already made this exact call/.test(m.content) ? [i] : []));
+      return { at, events };
+    }
+
+    it.each([
+      ['scroll', scroll, scrolled],
+      ['Tab', tab, focused],
+      ['click on Next', next, page],
+    ])('goes on while each look shows what the %s did', async (_, step, shownAfter) => {
+      const { at, events } = await refused(looking(8, step), shownAfter);
+      expect(at).toEqual([]);
+      // What a look compares stays with the guard: it is a whole window, and no client draws it.
+      expect(JSON.stringify(events)).not.toContain('"shows"');
+    });
+
+    it('goes on while each screenshot shows what it did', async () => {
+      fake.capabilities = ['completion', 'tools', 'vision'];
+      // Named, since only a look says which app a scroll goes to.
+      const inTextEdit = { ...scroll, app: 'TextEdit' };
+      const calls = looking(8, inTextEdit).map((c) => (c === look ? { ...look, action: 'screenshot' } : c));
+      expect((await refused(calls, scrolled)).at).toEqual([]);
+    });
+
+    it.each([
+      ['scroll', scroll],
+      ['Tab', tab],
+      ['click on Next', next],
+    ])('stops the third %s when the looks show the same screen', async (_, step) => {
+      expect((await refused(looking(3, step), still)).at).toEqual([5]);
+    });
+
+    it('stops the third one in a row made without a look, whatever it does', async () => {
+      expect((await refused([look, tab, tab, tab, look], focused)).at).toEqual([3]);
+    });
+
+    it('stops two steps that undo each other, and ends the turn', async () => {
+      const up = { action: 'scroll', dy: -5 };
+      const { at, events } = await refused(looking(12, scroll, up), (n) => scrolled(n % 2));
+      expect(at[0]).toBe(27);
+      expect(events.at(-1)).toMatchObject({ type: 'notice', ends: true });
+    });
+
+    it('stops the eleventh scroll of a page that never ends, and ends the turn', async () => {
+      const { at, events } = await refused(looking(14, scroll), scrolled);
+      expect(at[0]).toBe(21);
+      expect(events.at(-1)).toMatchObject({ type: 'notice', ends: true });
+    });
+
+    it('stops a step without effect after a few when only a clock on the screen moves', async () => {
+      expect((await refused(looking(7, tab), clock)).at).toEqual([13]);
+    });
   });
 
   it("tells a model that can't see images to use look", async () => {

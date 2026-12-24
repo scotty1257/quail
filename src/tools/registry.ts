@@ -106,6 +106,12 @@ export interface ToolResult {
    * same call again goes further. The repeated-call guard then counts it afresh, and no other tool's calls.
    */
   moved?: boolean;
+  /**
+   * With ToolDef.rereads: what this tool's steps act on, as the call found it (screen look: the window's controls and
+   * where they are). A step like a scroll can't say itself whether it did anything, so the repeated-call guard compares
+   * the looks before and after it. The guard reads it and nobody else: it never reaches the model or a client.
+   */
+  shows?: string;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**

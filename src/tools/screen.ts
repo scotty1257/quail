@@ -363,7 +363,12 @@ async function runAction(
       const app = await appNamedOrFront(a.app, o);
       const tree = await readTree({ pid: app.pid, max: LOOK_MAX_ELEMENTS }, o);
       state.look = { app, snapshot: tree.snapshot, elements: new Map(tree.elements.map((e) => [e.n, e])) };
-      return { output: formatLook(app, tree), summary: `${countOf(tree.elements.length, 'element')} in ${app.name}` };
+      return {
+        output: formatLook(app, tree),
+        summary: `${countOf(tree.elements.length, 'element')} in ${app.name}`,
+        // The elements, not the lines above: a document scrolled by a few lines lists the same controls, moved.
+        shows: JSON.stringify(tree.elements),
+      };
     }
     case 'screenshot': {
       if (!(await canSeeImages()))
@@ -389,6 +394,7 @@ async function runAction(
         output: `Screenshot of ${app.name}${title}, ${shot.width}x${shot.height} pixels. To click a point, give x and y in these pixels.`,
         summary: `${shot.width}x${shot.height}`,
         images: [image],
+        shows: image,
       };
     }
     case 'click': {

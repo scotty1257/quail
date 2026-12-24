@@ -24,10 +24,12 @@ export class RepeatedCalls {
   private changers = new Set<string>();
   /** Per exact call: how many `changers` there were when it last ran. */
   private changersSeen = new Map<string, number>();
-  /** Per exact call: how many of its runs this turn moved what its tool shows (ToolResult.moved). */
+  /** Per exact call: how many of its runs this turn moved what its tool shows (ToolResult.moved, or see `looked`). */
   private moves = new Map<string, number>();
   /** Calls recorded with `rereads`, whose totals a change resets. */
   private rereaders = new Set<string>();
+  /** Per exact look (see `looked`): a hash of what it showed last, and of all it showed this turn without timings. */
+  private shown = new Map<string, { last: string; all: Set<string> }>();
 
   /** Consecutive polls of a running job that returned nothing new, per exact call; new output clears them. */
   private idle = new Map<string, number>();
@@ -144,6 +146,30 @@ export class RepeatedCalls {
   }
 
   /**
+   * A look that `ran` just recorded found what this tool's steps act on as `shows` says (ToolResult.shows). Only now
+   * is it known whether the steps before it, a scroll or Tab, did anything. When the same look showed something else
+   * last time they did, so none of them is a repeat and they start counting again, up to MAX_MOVES of each. Their
+   * per-turn totals do only when this turn has not shown it before: steps that undo each other are still stopped, and
+   * so is one without effect while a clock ticks beside it.
+   */
+  looked(name: string, args: unknown, shows: string) {
+    const k = key(name, args);
+    const before = this.shown.get(k);
+    const last = digest(shows);
+    const seen = digest(withoutTimings(shows));
+    const isNew = !before?.all.has(seen);
+    this.shown.set(k, { last, all: (before?.all ?? new Set()).add(seen) });
+    if (!before || before.last === last) return;
+    const isStep = (call: string) => call.startsWith(`${name}:`) && !this.rereaders.has(call);
+    for (const [call, runs] of this.runs) {
+      if (!isStep(call)) continue;
+      this.moves.set(call, (this.moves.get(call) ?? 0) + runs);
+      this.runs.delete(call);
+    }
+    if (isNew) for (const call of this.totals.keys()) if (isStep(call)) this.totals.delete(call);
+  }
+
+  /**
    * What a call that `ran` just recorded returned. An output it has not given before this turn starts its per-turn
    * total again: the seventh run of the tests after a seventh edit is work, not a loop, while the failures change
    * (#347). One it gave earlier does not, so two edits that undo each other are still stopped. Nor does one that
@@ -154,7 +180,7 @@ export class RepeatedCalls {
     const k = key(name, args);
     const changed = moved || this.changers.size > (this.changersSeen.get(k) ?? 0);
     this.changersSeen.set(k, this.changers.size);
-    const hash = createHash('sha256').update(withoutTimings(output)).digest('base64');
+    const hash = digest(withoutTimings(output));
     const heard = this.heard.get(k) ?? new Set();
     if (changed && !heard.has(hash)) this.totals.set(k, 1);
     this.heard.set(k, heard.add(hash));
@@ -198,5 +224,7 @@ function withoutTimings(output: string): string {
     .replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?)\b/g, '')
     .replace(/\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?/g, '');
 }
+
+const digest = (text: string) => createHash('sha256').update(text).digest('base64');
 
 const key = (name: string, args: unknown) => `${name}:${JSON.stringify(args)}`;
