@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { type BigIntStats, closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Message, ToolCall } from 'ollama';
 import type { Config } from '../config';
 import { effectiveMcpServers } from '../extensions/mcpservers';
@@ -91,7 +91,7 @@ const sha256 = (data: string | Buffer) => createHash('sha256').update(data).dige
 function writtenFileNow(real: string): WrittenFile | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(real, 'r');
+    fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK); // a FIFO put there since would block the open
     const st = fstatSync(fd, { bigint: true });
     if (!st.isFile() || st.nlink !== 1n || st.size > OWNED_MAX_BYTES) return;
     const buf = Buffer.alloc(Number(st.size) + 1);

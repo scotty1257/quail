@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { extname, join } from 'node:path';
+import { readPlainFileSync } from '../util/plainfile';
 
 /**
  * A compact "code map": top-level symbols per file, extracted with per-language regexes.
@@ -136,7 +137,7 @@ export function codeMap(cwd: string, files: string[], budget = 6000): string {
     try {
       const p = join(cwd, f);
       if (statSync(p).size > 400_000) continue;
-      text = readFileSync(p, 'utf8');
+      text = readPlainFileSync(p).toString('utf8');
     } catch {
       continue;
     }

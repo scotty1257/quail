@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
@@ -10,16 +9,20 @@ import { resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
+import { readPlainFile, specialFileNote, specialKindAt } from '../util/plainfile';
 import { blockedFiles, rel, secretPathReason } from './fs';
 import { defineTool, givenNumber, type ToolContext, traitsFor, truncate } from './registry';
 
-async function readLines(abs: string): Promise<string[] | undefined> {
+/** A file's text, or undefined when it can't be read. */
+async function readText(abs: string): Promise<string | undefined> {
   try {
-    return (await readFile(abs, 'utf8')).split('\n');
+    return (await readPlainFile(abs)).toString('utf8');
   } catch {
     return undefined;
   }
 }
+
+const readLines = async (abs: string): Promise<string[] | undefined> => (await readText(abs))?.split('\n');
 
 /** Find where `symbol` appears in a file (near `line` when given). Small models are bad at columns, so we work them out. */
 export function locate(lines: string[], symbol: string, sentLine?: number): Position | undefined {
@@ -189,11 +192,14 @@ export const codeNavTool = defineTool({
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
     const overrides = ctx.config.lsp;
+    const special = a.path && (await specialKindAt(resolvePath(ctx.cwd, a.path)));
+    if (a.path && special)
+      return { output: specialFileNote(a.path, special), isError: true, summary: 'not a regular file' };
 
     if (a.action === 'outline') {
       if (!a.path) return { output: 'outline needs a path.', isError: true };
       const abs = resolvePath(ctx.cwd, a.path);
-      const text = await readFile(abs, 'utf8').catch(() => undefined);
+      const text = await readText(abs);
       if (text === undefined) return { output: `File not found: ${a.path}`, isError: true };
       const tags = await tagFile(abs, text);
       if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };

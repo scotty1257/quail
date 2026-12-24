@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
-import { access, chmod, link, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
@@ -9,6 +9,7 @@ import { type Conflict, type FileSide, readSide, sameSide } from '../git/filesid
 import { realTarget, resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
 import { type LineEnd, lineEnd } from '../util/lineend';
+import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, type ToolContext, traitsFor } from './registry';
@@ -32,8 +33,10 @@ type Loaded =
 async function load(abs: string, path: string): Promise<Loaded> {
   let bytes: Buffer;
   try {
-    bytes = await readFile(abs);
+    bytes = await readPlainFile(abs);
   } catch (e) {
+    if (e instanceof SpecialFileError)
+      return { state: 'unusable', error: specialFileNote(path, e.kind), summary: 'not a regular file' };
     const err = e as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') return { state: 'missing' };
     if (err.code === 'EISDIR')
@@ -161,7 +164,7 @@ class DamagedFile extends Error {}
  * throws DamagedFile.
  */
 async function writeInPlace(abs: string, data: Buffer): Promise<void> {
-  const old = await readFile(abs);
+  const old = await readPlainFile(abs);
   try {
     await writeFile(abs, data);
   } catch (e) {

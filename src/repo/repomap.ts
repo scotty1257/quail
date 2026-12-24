@@ -1,6 +1,7 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
+import { readPlainFileSync } from '../util/plainfile';
 import { MAX_MAPPED_FILES, codeMap as regexCodeMap } from './codemap';
 
 /**
@@ -253,7 +254,7 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
     try {
       const p = join(cwd, f);
       if (statSync(p).size > MAX_BYTES) continue;
-      text = readFileSync(p, 'utf8');
+      text = readPlainFileSync(p).toString('utf8');
     } catch {
       continue;
     }

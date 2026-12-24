@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   mkdtempSync,
@@ -183,6 +183,20 @@ describe('readDocument and saveDocument', () => {
     expect(readFileSync(file, 'utf8')).toBe('new');
     expect(statSync(file).mode & 0o777).toBe(0o444);
     expect(readdirSync(dir).filter((n) => n.includes('.tmp'))).toEqual([]);
+  });
+
+  it('refuses to save over a named pipe, without waiting on it (#321)', () => {
+    const path = join(dir, 'pipe.md');
+    execFileSync('mkfifo', [path]);
+    // Serves each open of the pipe, so a save that does read or copy it returns and fails here instead of hanging.
+    const serve = 'trap "" PIPE; while :; do printf piped > "$0"; sleep 0.2; done';
+    const writer = spawn('sh', ['-c', serve, path], { stdio: 'ignore' });
+    try {
+      expect(saveDocument(path, 'new\n', undefined, true)).toEqual({ ok: false, error: `${path} is not a file.` });
+      expect(statSync(path).isFIFO()).toBe(true);
+    } finally {
+      writer.kill('SIGKILL');
+    }
   });
 
   it('writes through a symlink to the real file, leaving the link in place', () => {

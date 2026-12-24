@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { lstat, readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
+import { readPlainFile, specialFileNote, specialKind, specialKindAt } from '../util/plainfile';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -130,8 +131,10 @@ export const readFileTool = defineTool({
       return { output: `File not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
     if (info.isDirectory())
       return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
+    const special = specialKind(info);
+    if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
     if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };
-    const text = await readFile(abs, 'utf8');
+    const text = (await readPlainFile(abs)).toString('utf8');
     if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
     // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
     const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
@@ -284,6 +287,9 @@ export const grepTool = defineTool({
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
+    // rg passes over a pipe or device it meets in a folder, but reads one it is given, and never comes back.
+    const special = await specialKindAt(target);
+    if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
     const blocked = blockedFiles(ctx);
     const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
     if (glob) args.push(`--glob=${glob}`);
@@ -617,8 +623,11 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (!s || s.isSymbolicLink()) return;
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-      } else if (s.size < 2_000_000 && !blocked.test(p)) {
-        const text = await readFile(p, 'utf8').catch(() => '');
+      } else if (s.isFile() && s.size < 2_000_000 && !blocked.test(p)) {
+        const text = await readPlainFile(p).then(
+          (bytes) => bytes.toString('utf8'),
+          () => '',
+        );
         for (const [i, l] of text.split('\n').entries())
           if (search.test(l) && hits.length <= TOTAL_CAP) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
       }
