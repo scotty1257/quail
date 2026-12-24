@@ -51,6 +51,8 @@ export interface InputProps {
   mask?: boolean;
   /** Text the box starts with (cursor at the end). */
   initialValue?: string;
+  /** Gets what was typed, pastes in full, when another box takes this one's place. */
+  draft?: RefObject<string>;
   /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
   escClears?: boolean;
   /** Treat a leading "!" as a shell command (changes the prompt). */
@@ -145,6 +147,7 @@ export function TextInput({
   shellPrefix,
   escClears,
   initialValue = '',
+  draft,
   mask,
   recall,
   putBack,
@@ -239,6 +242,12 @@ export function TextInput({
 
   const pastes = useRef(new Map<number, string>());
   const pasteId = useRef(0);
+  useEffect(
+    () => () => {
+      if (draft) draft.current = expandPastes(v.current, pastes.current);
+    },
+    [draft],
+  );
   const onPaste = (raw: string) => {
     const text = promptText(raw);
     const searching = searchNow();

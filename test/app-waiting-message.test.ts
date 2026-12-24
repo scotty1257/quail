@@ -278,6 +278,25 @@ describe('a message with an image that is sent again', { timeout: 30_000 }, () =
     }
   });
 
+  it('with /edit keeps what was typed while it waited', async () => {
+    const a = await answered();
+    try {
+      await a.run('/edit');
+      await until(() => a.has('Editing message 1'), 'the edit box');
+      await a.press('striped');
+      await a.press('\r');
+      await until(() => a.has(ASKING), 'the edit to wait on screen');
+      await a.press('a draft');
+      await a.press(ESC);
+      await until(() => a.has('Editing message 1'), 'the edit box again');
+      expect(a.has('a draft')).toBe(false);
+      await a.press(ESC);
+      await until(() => a.has('› a draft'), 'the draft in the prompt');
+    } finally {
+      a.end();
+    }
+  });
+
   it('says that a hook is running, and esc ends that too', async () => {
     const a = await answered();
     a.release();

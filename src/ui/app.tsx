@@ -233,6 +233,8 @@ export function App({
     return back;
   };
   const putBack = useRef<(text: string) => void>(null);
+  /** What was typed while an /edit waited, for when its box, back after Esc, has closed. */
+  const draft = useRef('');
   /** Whether quail would be idle but for a message or command that is still being readied. */
   const isReadying = () => !oneShot && !isBusy() && !!queue.current.readying?.waitsFor;
   /** Puts that message or command back in the prompt, to edit or leave. */
@@ -743,9 +745,10 @@ export function App({
               </Text>
             ) : null}
             <TextInput
-              // A new box per edit, so it opens holding the message; the usual prompt comes back empty after it.
+              // A new box per edit, so it opens holding the message; the usual prompt comes back after it as it was.
               key={editing ? `edit:${editing.id}:${editRedraws}` : 'prompt'}
-              initialValue={editing?.text}
+              initialValue={editing ? editing.text : draft.current}
+              draft={editing ? undefined : draft}
               active={!boxOpen && phase !== 'remembering'}
               width={boxWidth}
               // Under an open panel a long draft folds to one row, which leaves the panel the rows it was counted.
