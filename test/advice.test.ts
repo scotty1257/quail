@@ -260,6 +260,12 @@ describe('the messages take them where they are read', () => {
   });
 
   it('an empty reply that the heavy model can’t retry, /config and /perf', async () => {
+    // quail asks OpenRouter for a model's context size, key or no key; here it is out of reach.
+    const { fetch } = globalThis;
+    vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
+      if (String(url).startsWith('https://openrouter.ai/')) throw new TypeError('fetch failed');
+      return fetch(url, init);
+    });
     const fake = new FakeOllama();
     await fake.start();
     try {
