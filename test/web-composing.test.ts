@@ -858,6 +858,15 @@ describe('a queued message', () => {
     expect(p.focused()).toBe(1);
   });
 
+  it('stays in the queue, and the page says why, when the press did not reach quail', async () => {
+    const late = 'The connection was away for more than a minute, so Quail did not take the message out of the queue.';
+    const p = composer({ ctx: { queue: ['first'] }, answer: () => Promise.reject(new RequestError('late', late)) });
+    await p.c.takeQueued(0, { drop: true });
+    await p.c.recall();
+    expect(p.errors).toEqual([late, late]);
+    expect(p.snap().text).toBe('');
+  });
+
   it('joins what is already in the box rather than replacing it', async () => {
     const p = composer({ ctx: { queue: ['first'] }, answer: queueEngine(['first']) });
     p.c.type('a note');

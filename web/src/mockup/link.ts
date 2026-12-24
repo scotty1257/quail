@@ -1,6 +1,6 @@
 import type { MethodResult } from '../../../src/engine/protocol/results';
 import type { Letter, MockupSummary, WidthName } from '../../../src/mockup/limits';
-import { type Connection, untilAnswered } from '../connection';
+import { type Connection, saysLost, untilAnswered } from '../connection';
 import { sendPicture } from '../pictureanswer';
 
 /**
@@ -53,12 +53,14 @@ function remember(ids: string[], id: string): boolean {
  * The mockup source for one conversation of the app's connection. The summary comes from `stores` (which also takes
  * it from the open and attach replies, since mockups.changed is never replayed); without it, from mockups.changed
  * events alone. The owner's buttons fail quietly: the engine refuses a version that has gone, and the next summary
- * shows what holds. Keep is the exception: its answer is the pane's to show.
+ * shows what holds. A pick or a pointed element the engine never answered is `lost` out loud, as the pane looks the
+ * same without it. Keep's answer is the pane's to show.
  */
 export function sessionMockupSource(
   connection: MockupConnection,
   sessionId: string,
   stores?: MockupSummaries,
+  lost: (message: string) => void = () => {},
 ): MockupSource & { close(): void } {
   let current: MockupSummary | undefined = stores?.get(sessionId)?.mockups;
   const listeners = new Set<(m: MockupSummary | undefined) => void>();
@@ -103,6 +105,7 @@ export function sessionMockupSource(
   };
 
   const quietly = (p: Promise<unknown>) => void p.catch(() => {});
+  const orLost = (p: Promise<unknown>) => void p.catch(saysLost(lost));
 
   return {
     onMockups: (fn) => {
@@ -129,11 +132,9 @@ export function sessionMockupSource(
       sendPicture(() => connection.request('mockup.picture', answer));
     },
     open: (set, letter) => quietly(connection.request('mockup.open', { sessionId, set, letter })),
-    pick: (set, letter) => quietly(connection.request('mockup.pick', { sessionId, set, letter })),
+    pick: (set, letter) => orLost(connection.request('mockup.pick', { sessionId, set, letter })),
     point: (set, letter, el) =>
-      quietly(
-        connection.request('mockup.point', { sessionId, set, letter, tag: el.tag, text: el.text, path: el.path }),
-      ),
+      orLost(connection.request('mockup.point', { sessionId, set, letter, tag: el.tag, text: el.text, path: el.path })),
     keep: (set, letter, path, overwrite) =>
       connection.request('mockup.keep', { sessionId, set, letter, path, ...(overwrite ? { overwrite: true } : {}) }),
     /** Stops listening to the connection and the store: the pane that used it has gone. */

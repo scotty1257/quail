@@ -29,19 +29,20 @@ import { MockupFrame } from './MockupFrame';
 /**
  * The mockup source for one conversation of the app's connection, made once per conversation and closed when the
  * conversation's view goes. The pane and the Compare overlay share it, so a page fetched for one is not fetched again
- * for the other.
+ * for the other. `lost` hears of a pick or a pointed element that never reached the engine.
  */
 export function useMockupSource(
   connection: Connection,
   conversations: Conversations,
   sessionId: string,
+  lost: (message: string) => void,
 ): MockupSource | undefined {
   const [source, setSource] = useState<ReturnType<typeof sessionMockupSource>>();
   useEffect(() => {
-    const made = sessionMockupSource(connection, sessionId, conversations);
+    const made = sessionMockupSource(connection, sessionId, conversations, lost);
     setSource(made);
     return () => made.close();
-  }, [connection, conversations, sessionId]);
+  }, [connection, conversations, sessionId, lost]);
   return source;
 }
 

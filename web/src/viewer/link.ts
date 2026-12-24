@@ -2,7 +2,7 @@ import type { ViewerState } from '../../../src/engine/protocol/results';
 import type { Camera } from '../../../src/model3d/camera';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
-import { type Connection, untilAnswered } from '../connection';
+import { type Connection, saysLost, untilAnswered } from '../connection';
 import { PICTURE_WAIT_MS, sendPicture } from '../pictureanswer';
 import { snapshotError } from './snapshot';
 
@@ -47,12 +47,15 @@ const REMEMBERED_SNAPSHOTS = 64;
 /**
  * The viewer source for one conversation of the app's connection. The scene comes from `conversations` (which also
  * takes it from the open and attach replies, since viewer.scene is never replayed); without it, from viewer.scene
- * events alone. Owner actions fail quietly: the engine refuses a bad one and the next scene shows what holds.
+ * events alone. Owner actions fail quietly: the engine refuses a bad one and the next scene shows what holds. A flag
+ * the engine never answered is `lost` out loud, as the owner's words went with it; a camera, a clip or a selection
+ * only leaves the view as it was.
  */
 export function sessionViewerSource(
   connection: ViewerConnection,
   sessionId: string,
   conversations?: ViewerScenes,
+  lost: (message: string) => void = () => {},
 ): ViewerSource & { close(): void } {
   let current: ViewerState | undefined = conversations?.get(sessionId)?.viewer;
   let part: { meshId: string; promise: Promise<WirePart> } | undefined;
@@ -133,7 +136,7 @@ export function sessionViewerSource(
         () => {},
       ),
     sendSelection: (selection) => void connection.request('viewer.select', { sessionId, selection }).catch(() => {}),
-    sendFlag: (f) => void connection.request('viewer.flag', { sessionId, ...f }).catch(() => {}),
+    sendFlag: (f) => void connection.request('viewer.flag', { sessionId, ...f }).catch(saysLost(lost)),
     /** Stops listening to the connection and the store: the pane that used it has gone. */
     close: () => {
       stopStore?.();

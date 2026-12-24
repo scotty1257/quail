@@ -327,9 +327,9 @@ function ConversationView({
     (pane: SidePane): Next =>
     () =>
       corner.current[pane] ?? messageBox();
-  const viewerSource = useViewerSource(connection, conversations, sessionId, viewerAway);
+  const viewerSource = useViewerSource(connection, conversations, sessionId, viewerAway, setError);
   // Compare goes over the transcript when the owner asks.
-  const mockupSource = useMockupSource(connection, conversations, sessionId);
+  const mockupSource = useMockupSource(connection, conversations, sessionId, setError);
   usePictureTaker(mockupSource);
   const [comparing, setComparing] = useState<string>();
   const stopComparing = useCallback(() => setComparing(undefined), []);

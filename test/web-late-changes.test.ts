@@ -4,9 +4,11 @@ import { type Method, methodSchemas } from '../src/engine/protocol/intents';
 import type { ListCard } from '../src/interaction/card';
 import { Connection, untilAnswered, type WebSocketLike } from '../web/src/connection';
 import { LATE } from '../web/src/late';
+import { sessionMockupSource } from '../web/src/mockup/link';
 import { sendPicture } from '../web/src/pictureanswer';
 import { sendStop } from '../web/src/stop';
 import { ticksOf, tickTodo } from '../web/src/ticks';
+import { sessionViewerSource } from '../web/src/viewer/link';
 
 /*
  * What becomes of a request made while the connection is away (web/src/late.ts): the page holds it, and the engine
@@ -195,6 +197,27 @@ describe('a request made while the connection is away', () => {
     await ticked;
     expect(ticks.read().get(7)).toMatchObject({ problem: late('change the todo', 'Press its box again') });
     expect(page.methods()).toEqual([]);
+  });
+
+  it('says that a flag, a pick or a pointed element was lost, and nothing of a view that only stayed as it was', async () => {
+    const page = away();
+    const said: string[] = [];
+    const viewer = sessionViewerSource(page.connection, 's1', undefined, (m) => said.push(m));
+    const mockups = sessionMockupSource(page.connection, 's1', undefined, (m) => said.push(m));
+    viewer.sendFlag({ target: 'f1', text: 'Too thin' });
+    mockups.pick('home', 'B');
+    mockups.point('home', 'B', { tag: 'h1', text: 'Hello', path: 'body > h1' });
+    void viewer.sendClip(null);
+    viewer.sendSelection(['f1']);
+    mockups.open('home', 'B');
+    page.back(HOUR);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(page.methods()).toEqual([]);
+    expect(said).toEqual([
+      late('change the flag', 'Do it again'),
+      late('take your pick', 'Press Use this again'),
+      late('take the element you pointed at', 'Point at it again'),
+    ]);
   });
 });
 

@@ -81,6 +81,13 @@ export function cameTooLate(e: unknown): boolean {
   return (e as { code?: unknown } | null | undefined)?.code === 'late';
 }
 
+/** For a request whose refusals are not the owner's to hear: says only that the engine never answered it. */
+export function saysLost(lost: (message: string) => void): (e: unknown) => void {
+  return (e) => {
+    if (connectionDropped(e) || cameTooLate(e)) lost((e as Error).message);
+  };
+}
+
 /**
  * Asks until the engine answers, yes or no: a request a dropped connection failed is made again, and waits for the
  * next socket. Only for requests that may be made twice (a read, an attach), as the engine may have heard the first.

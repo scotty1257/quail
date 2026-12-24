@@ -45,20 +45,22 @@ const VIEWS = [
  * The viewer source for one conversation of the app's connection, closed when the conversation's view goes. It is made
  * with the view, not with the pane: a model that opens a part and asks for a snapshot in one message asks before there
  * is a pane to hear it, and the source holds the request until the pane has drawn the part (heldSnapshots). While the
- * owner has the pane `away`, snapshots are drawn without it (answerUnseen), so the model still sees the part.
+ * owner has the pane `away`, snapshots are drawn without it (answerUnseen), so the model still sees the part. `lost`
+ * hears of a flag that never reached the engine.
  */
 export function useViewerSource(
   connection: Connection,
   conversations: Conversations,
   sessionId: string,
   away: boolean,
+  lost: (message: string) => void,
 ): ViewerSource | undefined {
   const [source, setSource] = useState<ViewerSource>();
   useEffect(() => {
-    const made = heldSnapshots(sessionViewerSource(connection, sessionId, conversations));
+    const made = heldSnapshots(sessionViewerSource(connection, sessionId, conversations, lost));
     setSource(made);
     return () => made.close();
-  }, [connection, conversations, sessionId]);
+  }, [connection, conversations, sessionId, lost]);
   useEffect(() => (source && away ? answerUnseen(source) : undefined), [source, away]);
   return source;
 }

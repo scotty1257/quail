@@ -269,6 +269,7 @@ const MOVED_UNSENT = 'A message was not sent, because its conversation is gone. 
 const HOME_UNSENT = 'Your message from New was not sent. It is back in the message box there.';
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
+const QUEUED_LEFT = 'A message in another conversation is still in its queue.';
 
 const MOVED_UNTOLD =
   'Quail can’t tell whether your last message arrived, and its conversation is gone. It is in the message box on New.';
@@ -278,6 +279,7 @@ const UNTOLD: Readonly<Record<string, string>> = {
     'Quail can’t tell whether a message in another conversation arrived. It is back in that conversation’s message box.',
   [EDIT_UNSENT]: 'Quail can’t tell whether an edit in another conversation went through.',
   [QUEUED_UNSENT]: 'Quail can’t tell whether a queued message in another conversation was sent.',
+  [QUEUED_LEFT]: 'Quail can’t tell whether a message in another conversation was taken out of its queue.',
 };
 
 /** What is said of an Enter that was still waiting for pictures when the owner left (UnsentStore.fail). */
@@ -327,7 +329,7 @@ function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
 
 /** What another conversation's box, or New's, says of a send that failed; `what` names it (UnsentStore.fail). */
 function saidElsewhere(unsent: UnsentStore, sessionId: string | undefined, e: unknown, what: string): string {
-  const followed = what !== QUEUED_UNSENT && unsent.moved(sessionId);
+  const followed = what !== QUEUED_UNSENT && what !== QUEUED_LEFT && unsent.moved(sessionId);
   const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${(e as Error).message}`, UNTOLD[what]];
   return mayHaveArrived(e) && untold ? untold : said;
 }
@@ -773,9 +775,13 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return fits;
   }
 
-  /** What a recall brought back, or undefined when nothing was queued or the request failed. */
+  /** What a recall brought back, or undefined when nothing was queued or the request failed, and the page said why. */
   async function recalled(params: { sessionId: string; index?: number; text?: string }) {
-    const back = recalledFrom(await connection.request('queue.recall', params).catch(() => undefined));
+    const reply = await connection.request('queue.recall', params).catch((e) => {
+      complain(e, QUEUED_LEFT);
+      return undefined;
+    });
+    const back = recalledFrom(reply);
     // The message will not show now, so its images are not on their way to it.
     if (back) sent.recalled(params.sessionId, back.text, back.images);
     return back;
