@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { Block } from '../src/interaction/blocks';
 import type { CardDisplay } from '../src/interaction/card';
 import { diffFocus, setDiffOpen } from '../web/src/diffpane';
-import type { TickTodo } from '../web/src/views/ListCardView';
+import type { TickTodo } from '../web/src/ticks';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -123,6 +123,42 @@ describe('an opened tool row with a card', () => {
   });
 });
 
+describe('a todo list in the transcript', () => {
+  const list = () => tool('l1', 'todos', { card: { kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] } });
+  const boxes = (node: FakeNode) => node.querySelectorAll('[role="checkbox"]');
+  const checked = (node: FakeNode) => boxes(node).map((box) => box.getAttribute('aria-checked'));
+
+  it('has boxes that work, in a finished conversation too, and only drawn ones where nothing can answer', async () => {
+    const onTick = vi.fn<TickTodo>(async () => true);
+    for (const mode of ['chat', 'work']) {
+      const node = await transcript([user, list(), reply], { mode, onTick });
+      await press(boxes(node)[0]);
+      expect(onTick).toHaveBeenLastCalledWith(7, true);
+      expect(checked(node)).toEqual(['true']);
+    }
+    expect(boxes(await transcript([user, list(), reply]))).toEqual([]);
+  });
+
+  it('keeps what was ticked while quail worked once the turn ends and its steps fold', async () => {
+    const steps = ['a', 'b', 'c', 'd', 'e'].map((id) => tool(id, 'read_file', {}));
+    const blocks = [user, list(), ...steps];
+    const props = { onAnswer: async () => true, mode: 'work', session: 's1', onTick: async () => true };
+    const node = win.document.createElement('div');
+    win.document.body.appendChild(node);
+    const root = createRoot(node as unknown as Element);
+    mounted.push(root);
+    const draw = (now: Block[], live: boolean) =>
+      act(async () => root.render(createElement(Transcript, { ...props, blocks: now, live })));
+    await draw(blocks.slice(0, 2), true);
+    const box = boxes(node)[0];
+    await press(box);
+    await draw([...blocks, reply], false);
+    // The fold draws the card again: this test is worth nothing unless it does.
+    expect(boxes(node)[0]).not.toBe(box);
+    expect(checked(node)).toEqual(['true']);
+  });
+});
+
 describe('a card on the page', () => {
   const show = (card: CardDisplay, over: Record<string, unknown> = {}) =>
     mount(
@@ -142,15 +178,6 @@ describe('a card on the page', () => {
     await press(button(node, 'Show card'));
     expect(node.textContent).toContain('inside');
     expect(node.querySelectorAll('details')[1]).toBe(branch);
-  });
-
-  it('sends one tick while the first is still on its way', async () => {
-    const onTick = vi.fn<TickTodo>(() => new Promise(() => {}));
-    const node = await show({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
-    const box = node.querySelector('[role="checkbox"]') as FakeNode;
-    await press(box);
-    await press(box);
-    expect(onTick).toHaveBeenCalledTimes(1);
   });
 
   /** Gives a box that scrolls sideways its widths, as a browser would, and tells the page it scrolled. */

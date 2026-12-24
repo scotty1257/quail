@@ -65,6 +65,8 @@ enum Methods {
         "memory.people": [],
         "memory.profile": [opt("rebuild", .bool)],
         "episodes.list": [opt("query", .string)],
+        // 1.24: tick a todo of the owner's list, or untick it, from its card.
+        "todos.set": [req("id", .sequence), req("done", .bool)],
         "config.fields": [],
         "config.set": [req("key", .nonEmptyString), req("value", .anyOf([.string, .number, .bool]))],
         "doctor.run": [],

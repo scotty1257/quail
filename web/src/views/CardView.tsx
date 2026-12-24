@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import type { MergedCard } from '../../../src/interaction/card';
+import type { TickTodo } from '../ticks';
 import { CalcCardView } from './CalcCardView';
 import type { CardSlot, FileOpener } from './CardFrame';
 import { ClockCardView } from './ClockCardView';
 import { type ReaderClock, useCardClock } from './FinanceParts';
 import { JsonCardView } from './JsonCardView';
-import { ListCardView, type TickTodo } from './ListCardView';
+import { ListCardView } from './ListCardView';
 import { MatchesCardView } from './MatchesCardView';
 import { PageCardView } from './PageCardView';
 import { ProblemsCardView } from './ProblemsCardView';

@@ -353,7 +353,7 @@ sees it, and a line replayed from a saved conversation carries the card its resu
 
 ## Protocol 1.24
 
-1.24 adds optional fields and changes no earlier shape.
+1.24 adds one method and optional fields, and changes no earlier shape.
 
 A `tool_end` event's `result` may carry a `card`, for a client to draw. It has one of eight shapes, named by `kind`:
 
@@ -389,3 +389,10 @@ A route's `map` (1.14) also gains `steps`, 0 to 25 of `{ text, distance, turn }`
 `distance` in metres, `turn` one of `depart`, `left`, `right`, `straight`, `uturn`, `roundabout`, `merge` and
 `arrive`); `profile`, 2 to 100 elevations in metres, between -20000 and 20000, evenly spaced along `route`, which it
 needs; and `climb` and `descent`, in metres, zero or more.
+
+`todos.set` (hub only, as the other data methods) ticks a todo of the user's list or unticks it, for the boxes of a
+`list` card of `todos`. It takes `id`, the card item's, a whole number of one or more, and `done`, true or false; both
+are required and no other key is taken. The reply is `{ todo: { id, text, due?, done } }`, the todo as the list has it
+now: show that `done`, not the one that was asked for. Asking for the state a todo is already in succeeds. An `id` that
+is not on the list is `notFound` and changes nothing; a deleted todo's id is never given to another. No event follows,
+and the model is not told: it sees the change the next time it lists the todos.

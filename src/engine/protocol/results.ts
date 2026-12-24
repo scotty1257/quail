@@ -326,6 +326,8 @@ export type MethodResults = {
   'memory.people': { people: MemoryEntity[] };
   'memory.profile': { profile: Profile | null };
   'episodes.list': { episodes: Episode[] };
+  /** The todo as the list has it after the change, which wins over what a card assumed. */
+  'todos.set': { todo: { id: number; text: string; due?: string; done: boolean } };
   'config.fields': { fields: FieldWithValue[] };
   'config.set': { saved: true; applies: 'now' | 'restart' };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };

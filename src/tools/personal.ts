@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
 import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
-import { buildClockCard } from '../interaction/card';
+import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
@@ -26,6 +26,32 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
   return `delete the ${kind} "${short}"`;
 }
+
+/**
+ * The text's closing line when a todo list or a notes search has a card: the list is already on screen, so the answer
+ * should say what matters about it rather than read it out again.
+ */
+export const LIST_CARD_LINE = 'The user sees this list on a card: say what matters about it without reading it back.';
+
+/** A list's text for the model, closed by LIST_CARD_LINE when the user has a card with something on it. */
+const listText = (lines: string[], none: string, card: ListCard | undefined): string =>
+  (card?.items.length ? [...lines, LIST_CARD_LINE] : lines).join('\n') || none;
+
+/**
+ * The open todos as a card, with the one an add or a done just touched marked. A todo just done is on this one card
+ * too, after the open ones, so the user sees it ticked off.
+ */
+function todosCard(open: store.Todo[], changed?: number): ListCard | undefined {
+  const touched = changed === undefined ? undefined : store.todoById(changed);
+  const items = touched?.done ? [...open, touched] : [...open];
+  const at = items.findIndex((t) => t.id === changed);
+  // On a list longer than a card, the todo this call is about takes the last place, not one among those left out.
+  if (at >= CARD_MAX_ITEMS) items.splice(CARD_MAX_ITEMS - 1, 0, ...items.splice(at, 1));
+  return buildListCard({ of: 'todos', items, changed });
+}
+
+/** The result with its card, or as it is when there is none to show. */
+const withCard = (result: ToolResult, card: ListCard | undefined): ToolResult => (card ? { ...result, card } : result);
 
 /**
  * The place a `now` call names, or undefined for the user's own time. A small model fills in an argument it does not
@@ -120,10 +146,13 @@ export const memoryTool = defineTool({
       lines.push('Past conversations:');
       for (const e of past) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
     }
-    return {
-      output: lines.join('\n') || 'Nothing found.',
-      summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
-    };
+    return withCard(
+      {
+        output: lines.join('\n') || 'Nothing found.',
+        summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
+      },
+      buildListCard({ of: 'memories', items: hits }),
+    );
   },
 });
 
@@ -132,10 +161,9 @@ const NOTE_ID = z.number().optional();
 /** Finds saved notes, the recent ones when there is no text. */
 function findNotes(text = ''): ToolResult {
   const hits = store.searchNotes(text);
-  return {
-    output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
-    summary: countOf(hits.length, 'note'),
-  };
+  const card = buildListCard({ of: 'notes', items: hits });
+  const lines = hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`);
+  return withCard({ output: listText(lines, 'No notes.', card), summary: countOf(hits.length, 'note') }, card);
 }
 
 /** Deletes a saved note and answers with `done`. */
@@ -231,19 +259,19 @@ export const todosTool = defineTool({
       // could never be compared ("tomorrow" stays "tomorrow" forever).
       if (day && !(/^\d{4}-\d{2}-\d{2}$/.test(day) && parseWhen(day)))
         return { output: `"${due}" isn't a date. Give due as YYYY-MM-DD, or leave it out.`, isError: true };
-      return { output: `Added todo #${store.addTodo(text, day || undefined)}.`, summary: 'added' };
+      const added = store.addTodo(text, day || undefined);
+      return withCard({ output: `Added todo #${added}.`, summary: 'added' }, todosCard(store.listTodos(), added));
     }
     if (action === 'done' || action === 'delete') {
       if (id === undefined) return { output: 'id is required.', isError: true };
-      const ok = action === 'done' ? store.completeTodo(id) : store.deleteTodo(id);
-      return ok
-        ? { output: `Todo #${id} ${action === 'done' ? 'completed' : 'deleted'}.`, summary: action }
-        : { output: `No todo #${id}.`, isError: true };
+      const ok = action === 'done' ? store.setTodoDone(id, true) : store.deleteTodo(id);
+      if (!ok) return { output: `No todo #${id}.`, isError: true };
+      if (action === 'delete') return { output: `Todo #${id} deleted.`, summary: action };
+      return withCard({ output: `Todo #${id} completed.`, summary: action }, todosCard(store.listTodos(), id));
     }
     const items = store.listTodos();
-    return {
-      output: items.map((t) => `#${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n') || 'No open todos.',
-      summary: `${items.length} open`,
-    };
+    const card = todosCard(items);
+    const lines = items.map((t) => `#${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
+    return withCard({ output: listText(lines, 'No open todos.', card), summary: `${items.length} open` }, card);
   },
 });

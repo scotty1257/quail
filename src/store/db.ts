@@ -50,6 +50,9 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS todos (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS deleted_todos (id INTEGER PRIMARY KEY);
+  CREATE TRIGGER IF NOT EXISTS todos_ad AFTER DELETE ON todos BEGIN
+    INSERT OR IGNORE INTO deleted_todos(id) VALUES (old.id); END;
 `;
 
 /**
@@ -990,10 +993,18 @@ export interface Todo {
   created: number;
 }
 
+/**
+ * Adds a todo and returns its id, one no todo has had before. SQLite would give a new row the id of the last one
+ * deleted, and a card in an old conversation, which knows a todo by its id alone, would then tick the wrong todo.
+ */
 export function addTodo(text: string, due?: string): number {
   return Number(
     getDb()
-      .prepare(`INSERT INTO todos (text, due, created) VALUES (?, ?, ?)`)
+      .prepare(
+        `INSERT INTO todos (id, text, due, created)
+         SELECT 1 + max(coalesce((SELECT max(id) FROM todos), 0), coalesce((SELECT max(id) FROM deleted_todos), 0)),
+           ?, ?, ?`,
+      )
       .run(text.trim(), due ?? null, Date.now()).lastInsertRowid,
   );
 }
@@ -1004,8 +1015,18 @@ export function listTodos(includeDone = false): Todo[] {
     .all() as unknown as Todo[];
 }
 
-export function completeTodo(id: number): boolean {
-  return getDb().prepare(`UPDATE todos SET done = 1 WHERE id = ?`).run(id).changes > 0;
+/** One todo, open or done; undefined when it is not on the list. */
+export function todoById(id: number): Todo | undefined {
+  return getDb().prepare(`SELECT * FROM todos WHERE id = ?`).get(id) as unknown as Todo | undefined;
+}
+
+/** Marks a todo done or open again. True when it is on the list, already in that state or not. */
+export function setTodoDone(id: number, done: boolean): boolean {
+  return (
+    getDb()
+      .prepare(`UPDATE todos SET done = ? WHERE id = ?`)
+      .run(done ? 1 : 0, id).changes > 0
+  );
 }
 
 export function deleteTodo(id: number): boolean {

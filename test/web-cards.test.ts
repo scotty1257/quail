@@ -19,7 +19,8 @@ import {
   TODO_GONE,
   tableView,
 } from '../web/src/cards';
-import type { TickTodo } from '../web/src/views/ListCardView';
+import { RequestError } from '../web/src/connection';
+import { type TickTodo, tickTodo } from '../web/src/ticks';
 import { declared } from './css';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -567,30 +568,89 @@ describe('the cards as drawn', () => {
     expect(out).not.toContain('<button');
   });
 
+  const FEED: ListCard = { kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] };
+  const boxOf = (node: FakeNode) => node.querySelector('[role="checkbox"]') as FakeNode;
+  const checked = (node: FakeNode) => boxOf(node).getAttribute('aria-checked');
+
   it('ticks a todo where it can, and says when it is no longer on the list', async () => {
-    const said: Awaited<ReturnType<TickTodo>>[] = ['ok', 'gone'];
-    const onTick = vi.fn<TickTodo>(async () => said.shift() ?? 'ok');
-    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
-    const box = () => node.querySelector('[role="checkbox"]');
-    await press(box() as FakeNode);
+    const said: Awaited<ReturnType<TickTodo>>[] = [true, 'gone'];
+    const onTick = vi.fn<TickTodo>(async () => said.shift() ?? true);
+    const node = await mount({ ...FEED }, { onTick });
+    const box = boxOf(node);
+    await press(box);
     expect(onTick).toHaveBeenLastCalledWith(7, true);
-    expect(box()?.getAttribute('aria-checked')).toBe('true');
-    box()?.focus();
-    await press(box() as FakeNode);
+    expect(checked(node)).toBe('true');
+    box.focus();
+    await press(box);
     expect(onTick).toHaveBeenLastCalledWith(7, false);
-    expect(node.textContent).toContain(TODO_GONE);
+    expect(node.querySelector('[role="status"]')?.textContent).toBe(TODO_GONE);
     // The box stays, and the focus on it, but does nothing more.
-    expect(win.document.activeElement).toBe(box());
-    expect(box()?.getAttribute('aria-disabled')).toBe('true');
-    await press(box() as FakeNode);
+    expect(win.document.activeElement).toBe(boxOf(node));
+    expect(box.getAttribute('aria-disabled')).toBe('true');
+    await press(box);
     expect(onTick).toHaveBeenCalledTimes(2);
   });
 
-  it('puts a tick back when the engine refuses it', async () => {
-    const onTick = vi.fn<TickTodo>(async () => Promise.reject(new Error('offline')));
-    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
-    await press(node.querySelector('[role="checkbox"]') as FakeNode);
-    expect(node.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+  it('puts a tick back when the engine refuses it, says why, and keeps the focus on the box', async () => {
+    let fail = true;
+    const onTick = vi.fn<TickTodo>(async () => {
+      if (fail) throw new Error('The connection dropped.');
+      return true;
+    });
+    const node = await mount({ ...FEED }, { onTick });
+    const box = boxOf(node);
+    // There before it has anything to say, so a screen reader hears it change.
+    const status = node.querySelector('[role="status"]') as FakeNode;
+    expect(status.textContent).toBe('');
+    box.focus();
+    await press(box);
+    expect(checked(node)).toBe('false');
+    expect(status.textContent).toBe('Could not confirm the change. The connection dropped. Try again.');
+    expect(win.document.activeElement).toBe(box);
+    fail = false;
+    await press(box);
+    expect(checked(node)).toBe('true');
+    expect(status.textContent).toBe('');
+  });
+
+  it('shows the state the engine answers with over the one it assumed', async () => {
+    const node = await mount({ ...FEED }, { onTick: async () => false });
+    await press(boxOf(node));
+    expect(checked(node)).toBe('false');
+    expect(node.querySelector('[role="status"]')?.textContent).toBe('');
+  });
+
+  it('holds a second tick on a row until the first is answered, and leaves the other rows usable', async () => {
+    const answers: ((done: boolean) => void)[] = [];
+    const onTick = vi.fn<TickTodo>(() => new Promise((resolve) => answers.push(resolve)));
+    const card: ListCard = { ...FEED, items: [...FEED.items, { id: 8, text: 'Clean' }] };
+    const node = await mount(card, { onTick });
+    const [first, second] = node.querySelectorAll('[role="checkbox"]');
+    // Both in one go, before the page has drawn the first.
+    await act(async () => {
+      first.dispatchEvent(new FakeEvent('click'));
+      first.dispatchEvent(new FakeEvent('click'));
+      second.dispatchEvent(new FakeEvent('click'));
+    });
+    expect(onTick.mock.calls).toEqual([
+      [7, true],
+      [8, true],
+    ]);
+    await act(async () => answers[0](true));
+    await press(first);
+    expect(onTick).toHaveBeenLastCalledWith(7, false);
+  });
+
+  it('asks the engine by todos.set, and tells a todo that is gone from a request that failed', async () => {
+    const request = vi.fn();
+    const tick = tickTodo({ request });
+    request.mockResolvedValueOnce({ todo: { id: 7, text: 'Feed', done: true } });
+    expect(await tick(7, true)).toBe(true);
+    expect(request).toHaveBeenCalledWith('todos.set', { id: 7, done: true });
+    request.mockRejectedValueOnce(new RequestError('notFound', 'gone'));
+    expect(await tick(7, true)).toBe('gone');
+    request.mockRejectedValueOnce(new RequestError('offline', 'The connection dropped.'));
+    await expect(tick(7, true)).rejects.toThrow('The connection dropped.');
   });
 
   it('makes a button of a path only where it opens something', async () => {

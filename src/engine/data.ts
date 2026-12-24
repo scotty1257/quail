@@ -61,6 +61,7 @@ export const DATA_METHODS = [
   'memory.people',
   'memory.profile',
   'episodes.list',
+  'todos.set',
   'config.fields',
   'config.set',
   'doctor.run',
@@ -180,6 +181,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok<'episodes.list'>({
         episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20),
       });
+    case 'todos.set':
+      return todosSet(frame.params.id, frame.params.done);
     case 'config.fields':
       return ok<'config.fields'>({
         fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f, ctx.operator === true)),
@@ -433,6 +436,18 @@ function memoryList(params: { kind?: string; query?: string; entity?: number }):
 function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataResult {
   const record = recordByUid(uid);
   return record ? then(record) : failure('notFound', 'No memory has that id. Reload the memory page.');
+}
+
+/**
+ * Ticks or unticks one todo, as the todos tool's own done does, and answers with the todo read back, so a page shows
+ * what the list holds. Any client may, as any may edit the memories; no conversation is told (the model sees it the
+ * next time it lists). An id not on the list changes nothing, and no reply quotes a todo that is gone.
+ */
+function todosSet(id: number, done: boolean): DataResult {
+  const todo = store.setTodoDone(id, done) ? store.todoById(id) : undefined;
+  if (!todo) return failure('notFound', 'This todo is no longer on your list.');
+  const { text, due } = todo;
+  return ok<'todos.set'>({ todo: { id, text, ...(due ? { due } : {}), done: todo.done === 1 } });
 }
 
 /** A setting as the settings page shows it: its value, and whether this client may change it. */
