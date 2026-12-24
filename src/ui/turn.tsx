@@ -1,5 +1,5 @@
-import { Box, type DOMElement, Text, useBoxMetrics } from 'ink';
-import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
+import { Box, type DOMElement, Text, useBoxMetrics, useStdout } from 'ink';
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
@@ -539,12 +539,22 @@ export function InlineFrame({
   boxOpen: boolean;
   children: ReactNode;
 }) {
+  const frame = useRef<DOMElement>(null!);
   const below = useRef<DOMElement>(null!);
   const { height } = useBoxMetrics(below);
-  const room = Math.max(1, rows - 1);
-  const plain = !boxOpen && height <= PLAIN_ROWS;
+  const stdout = useStdout().stdout as NodeJS.WriteStream;
+  const least = !boxOpen && height <= PLAIN_ROWS ? 1 : height;
+  // When the window changes, Ink draws the frame once more before quail hears of the new size. Still as tall as the
+  // old window, that frame left a copy of its first rows in the scrollback, so its height is set before Ink's turn.
+  useEffect(() => {
+    const resized = () => frame.current?.yogaNode?.setMaxHeight(Math.max(least, stdout.rows - 1));
+    stdout.prependListener('resize', resized);
+    return () => {
+      stdout.off('resize', resized);
+    };
+  }, [stdout, least]);
   return (
-    <Box flexDirection="column" maxHeight={plain ? room : Math.max(room, height)}>
+    <Box ref={frame} flexDirection="column" maxHeight={Math.max(least, rows - 1)}>
       <Box flexDirection="column" flexShrink={1} overflow="hidden" justifyContent="flex-end">
         <Box flexDirection="column" flexShrink={0}>
           {live}

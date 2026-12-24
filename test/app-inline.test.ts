@@ -39,7 +39,8 @@ afterAll(async () => {
 });
 
 /** A terminal for Ink to draw to and read keys from, and every line it holds, the scrollback's first. */
-function terminal(columns: number, rows: number) {
+function terminal(columns: number, height: number) {
+  let rows = height;
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   stdin.isTTY = true;
   stdin.setRawMode = () => stdin;
@@ -68,7 +69,16 @@ function terminal(columns: number, rows: number) {
   };
   /** The lines a person sees without scrolling. */
   const screen = () => lines().slice(-rows);
-  return { stdin, stdout, lines, screen };
+  /** Makes the window `to` rows high. Returns how many rows the terminal itself then keeps above it. */
+  const resize = (to: number) => {
+    rows = to;
+    vt.resize(columns, to);
+    const above = lines().length - to;
+    stdout.rows = to;
+    stdout.emit('resize');
+    return above;
+  };
+  return { stdin, stdout, lines, screen, resize };
 }
 
 /** An inline quail in a terminal of its own that has just been asked something; `reply` answers its requests. */
@@ -77,6 +87,7 @@ function open(
   columns: number,
   rows: number,
   reply: (req: FakeRequest) => Reply,
+  ui: Partial<Config['ui']> = {},
 ): ReturnType<typeof terminal> & { close: () => void } {
   // The conversation's title is asked for too, in a request without tools.
   fake.responder = (req) => (req.tools?.length ? reply(req) : { content: 'A title' });
@@ -88,7 +99,7 @@ function open(
     local: { ...DEFAULTS.local, start: false },
     memory: { ...DEFAULTS.memory, capture: 'off' },
     models: { ...DEFAULTS.models, [mode]: 'small', fast: 'small', heavy: 'small' },
-    ui: { ...DEFAULTS.ui, notify: false },
+    ui: { ...DEFAULTS.ui, notify: false, ...ui },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-inline-cwd-'));
   const session = createSession({ config, mode, cwd, model: 'small' });
@@ -177,6 +188,45 @@ describe('a streamed answer with --inline', { timeout: 30_000 }, () => {
     } finally {
       quail.close();
     }
+  });
+});
+
+describe('a window made shorter while an answer streams, with --inline', { timeout: 30_000 }, () => {
+  const items = Array.from({ length: 60 }, (_, i) => `item ${i + 1} with some words`);
+  const list = (part: string[]) => part.map((item) => `- ${item}\n`).join('');
+
+  /** Streams 50 items in a window of 40 rows, hands the terminal over, then streams the rest. */
+  async function streamed(ui: Partial<Config['ui']>, during: (quail: ReturnType<typeof open>) => Promise<void>) {
+    const { until, release } = held();
+    const reply = { first: list(items.slice(0, 50)), until, content: list(items.slice(50)) };
+    const quail = open('chat', 100, 40, () => reply, ui);
+    try {
+      await soon(() => expect(quail.screen().join('\n')).toContain('item 50 '));
+      await during(quail);
+      release();
+      await soon(() => expect(finished(quail.lines())).toBe(true));
+      const printed = quail.lines().map((line) => line.replace('◆', ' ').trim());
+      return items.map((item) => printed.filter((line) => line === `• ${item}`).length);
+    } finally {
+      quail.close();
+    }
+  }
+
+  it('leaves no copies but the rows that the terminal itself moves into its scrollback', async () => {
+    let moved = 0;
+    const copies = await streamed({}, async (quail) => {
+      moved = quail.resize(24);
+    });
+    expect(copies.reduce((sum, times) => sum + times - 1, 0)).toBeLessThanOrEqual(moved);
+  });
+
+  it('leaves each line once when quail may wipe the scrollback', async () => {
+    const copies = await streamed({ preserveScrollback: false }, async (quail) => {
+      const above = quail.resize(24);
+      expect(above).toBeGreaterThan(0);
+      await soon(() => expect(quail.lines().length - 24).toBeLessThan(above));
+    });
+    expect(copies).toEqual(items.map(() => 1));
   });
 });
 
