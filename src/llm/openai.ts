@@ -387,6 +387,7 @@ function isWhole(call: StreamedCall): boolean {
  * `index` on every delta, but some servers give every parallel call the same one, and some omit it, sending `id` and
  * `name` once and then bare argument pieces. So a piece with a name and a new id starts a call too, unless it repeats
  * the name of one whose arguments aren't whole yet: some servers make up an id for every piece and name the tool again.
+ * Without an id to compare, a name starts a call once the arguments of the one before are whole.
  */
 function deltaSlot(
   tc: { index?: number; id?: string; function?: { name?: string } },
@@ -396,7 +397,7 @@ function deltaSlot(
   const call = calls[at];
   if (!call) return calls.length;
   const name = tc.function?.name;
-  const isSame = tc.index === undefined ? !!tc.id && tc.id === call.id : !tc.id || !call.id || tc.id === call.id;
+  const isSame = tc.id && call.id ? tc.id === call.id : tc.index !== undefined && !isWhole(call);
   if (!name || isSame || (name === call.name && !isWhole(call))) return at;
   return calls.length;
 }

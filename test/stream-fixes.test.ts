@@ -530,6 +530,26 @@ describe('#45: streamed tool calls keep their arguments', () => {
     });
   });
 
+  it('keeps two calls apart that a server streams under one index without any id (#490)', async () => {
+    const piece = (args: string, name?: string) => ({
+      tool_calls: [{ index: 0, function: { name, arguments: args } }],
+    });
+    const both = {
+      toolCalls: [
+        { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+        { function: { name: 'read_file', arguments: { path: 'b.ts' } } },
+      ],
+    };
+    expect(
+      await toolCallsFrom([piece('{"path":', 'read_file'), piece('"a.ts"}'), piece('{"path":"b.ts"}', 'read_file')]),
+    ).toMatchObject(both);
+    // One that names the tool on every piece, and once more at the end.
+    const named = ['{"path":', '"a.ts"}', '{"path":"b', '.ts"}', ''].map((args) => piece(args, 'read_file'));
+    const done = await toolCallsFrom(named);
+    expect(done).toMatchObject(both);
+    expect((done as { toolCalls: unknown[] }).toolCalls).toHaveLength(2);
+  });
+
   it('keeps one call whole when its pieces bring new ids but no name, or its id comes late (#362)', async () => {
     for (const ids of [
       ['a', 'b', 'c'],
