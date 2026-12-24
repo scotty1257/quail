@@ -278,7 +278,8 @@ export type Exported =
  * dragged is black, and a highlight being drawn or a label being moved is where the screen shows it (Done can be
  * chosen from the keyboard, or by a second finger, in the middle of a drag). A crop waiting for Apply is not: the
  * screen still shows what it would cut, so Done is refused until it is applied or cancelled. The canvas is drawn
- * again for each kind of encoding tried (drawingFor), and an image that fits no encoding is refused. One that fits
+ * again for each kind of encoding tried (drawingFor), and an image that fits none at its full size is saved smaller,
+ * from the finished drawing, so its black-outs shrink with it and still have nothing under them. One that fits
  * only on coarser blocks than the screen drew its black-outs on is not saved yet (`widened`): the screen shows those
  * blocks first.
  */

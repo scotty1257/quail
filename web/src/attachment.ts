@@ -14,10 +14,25 @@ export interface Attachment {
   data: string;
   /** Marked up in the viewer: the thumbnail says so. */
   edited?: boolean;
+  /**
+   * The picture `data` is a smaller copy of, when it had to be made smaller to fit the message (fitpictures.ts). A
+   * later fit starts from it again, and the viewer opens it, so a crop keeps its detail. An edited picture never has
+   * the one from before the edit: that one has no black-outs.
+   */
+  whole?: { mime: string; file: Blob };
 }
 
 /** What the viewer shows and hands back: an attachment without its place in the composer. */
-export type Picture = Omit<Attachment, 'id'>;
+export type Picture = Omit<Attachment, 'id' | 'whole'> & {
+  /** The picture's own bytes, when `data` is a smaller copy of them. */
+  file?: Blob;
+};
+
+/** An attachment as the viewer opens it: the whole picture, also when a smaller copy of it is what is sent. */
+export function openedPicture(attachment: Attachment): Picture {
+  const { id: _, whole, ...picture } = attachment;
+  return whole ? { ...picture, mime: whole.mime, file: whole.file } : picture;
+}
 
 /** How each type's base64 starts: the same magic bytes a decoder checks, three bytes to four characters. */
 const SIGNATURES: [prefix: string, mime: string][] = [
@@ -106,7 +121,25 @@ export function workingSize(natural: Size, cap = MAX_WORKING_EDGE): Size & { sca
 /** What the viewer says when it had to scale an image down to work on it; nothing when it did not. */
 export function scaledNotice(natural: Size, working: Size & { scaled: boolean }): string | undefined {
   if (!working.scaled) return undefined;
-  return `This image is ${natural.width} × ${natural.height} px. It is shown and saved at ${working.width} × ${working.height} px.`;
+  return `This image is ${natural.width} × ${natural.height} px. It is shown at ${working.width} × ${working.height} px and sent no larger.`;
+}
+
+/**
+ * The most pixels a picture made smaller for the message keeps. Measured with llama.cpp 1.2.0: the vision input of
+ * Ornith-1.5-35B (and of Qwen4) takes at most 2116 tokens of 32 × 32 px, 2.17 million pixels, and scales a larger
+ * picture down itself: a 4032 × 3024 photo is read at 1696 × 1248. This is about twice that, so nothing the local
+ * model could read is lost, the second scaling has pixels to work from, and a hosted model with a larger input gets
+ * more.
+ */
+export const MAX_SENT_PIXELS = 2048 * 2048;
+
+/** The size a picture is drawn at to make it smaller: its own, or its shape with MAX_SENT_PIXELS. */
+export function sentSize(natural: Size, cap = MAX_SENT_PIXELS): Size {
+  const ratio = Math.min(1, Math.sqrt(cap / (natural.width * natural.height)));
+  return {
+    width: Math.max(1, Math.round(natural.width * ratio)),
+    height: Math.max(1, Math.round(natural.height * ratio)),
+  };
 }
 
 /** How many base64 characters `bytes` bytes become. */
@@ -116,18 +149,56 @@ export function base64Length(bytes: number): number {
 
 /**
  * Kept free in a message's frame for everything that is not an image: the words typed, the conversation's id and the
- * frame's own JSON. A message longer than this with a full set of images is refused by the engine, as it is today.
+ * frame's own JSON. Words longer than this take their own room from the images' (messageRoom).
  */
 const FRAME_RESERVE_BYTES = 64 * 1024;
+/** What of a frame is neither words nor images: the ids and the JSON around them, with room to spare. */
+const FRAME_ENVELOPE_BYTES = 4 * 1024;
+
+/** What an image costs in a frame beside its base64: its quotes and a comma. */
+const IMAGE_JSON_CHARS = 3;
+
+/** How many characters of a frame images of these lengths take together. */
+export function sharesLength(lengths: number[]): number {
+  return lengths.reduce((sum, length) => sum + length + IMAGE_JSON_CHARS, 0);
+}
+
+/** How many characters of a frame these images take. */
+export function imagesLength(images: string[]): number {
+  return sharesLength(images.map((image) => image.length));
+}
 
 /**
- * How many base64 characters one image may be, beside the `others` already attached. The composer's only size limit
- * is the protocol's: a message and its images travel in one frame of at most MAX_FRAME_BYTES, and the engine refuses
- * a larger one. Each image also costs its quotes and a comma in the frame.
+ * How many characters a message's images may take together beside `words`. The composer's only size limit is the
+ * protocol's: a message and its images travel in one frame of at most MAX_FRAME_BYTES, and the engine refuses a larger
+ * one. Below zero when the words alone are too long for a frame.
  */
+export function messageRoom(words = ''): number {
+  const spoken = new TextEncoder().encode(JSON.stringify(words)).length + FRAME_ENVELOPE_BYTES;
+  return MAX_FRAME_BYTES - Math.max(FRAME_RESERVE_BYTES, spoken);
+}
+
+/** How many base64 characters one image may be, beside the `others` already attached. */
 export function imageRoom(others: string[]): number {
-  const taken = others.reduce((sum, image) => sum + image.length + 3, 0);
-  return Math.max(0, MAX_FRAME_BYTES - FRAME_RESERVE_BYTES - taken - 3);
+  return Math.max(0, messageRoom() - imagesLength(others) - IMAGE_JSON_CHARS);
+}
+
+/**
+ * How many base64 characters each picture of a message gets of `room`. One that wants less than an even share gets
+ * what it wants, and the rest share what it leaves; one that is `fixed` (its bytes cannot be made fewer) is served
+ * first.
+ */
+export function shareRoom(wants: readonly { size: number; fixed?: boolean }[], room: number): number[] {
+  const shares = wants.map(() => 0);
+  const order = wants.map((want, i) => ({ ...want, i }));
+  order.sort((a, b) => Number(b.fixed ?? false) - Number(a.fixed ?? false) || a.size - b.size);
+  let left = room;
+  order.forEach(({ i, size, fixed }, served) => {
+    const even = Math.floor(left / (order.length - served)) - IMAGE_JSON_CHARS;
+    shares[i] = fixed ? size : Math.max(0, Math.min(size, even));
+    left -= shares[i] + IMAGE_JSON_CHARS;
+  });
+  return shares;
 }
 
 /** One way of encoding the edited image. */
@@ -135,6 +206,8 @@ export interface Encoding {
   mime: 'image/png' | 'image/jpeg';
   /** A JPEG's quality, 0 to 1. */
   quality?: number;
+  /** The share of its width and height the image is saved at, below 1, when no encoding of it whole fits. */
+  scale?: number;
 }
 
 /**
@@ -179,18 +252,33 @@ export function redactionBlock(sourceMime: string): number {
 
 export const TOO_LARGE_AFTER_EDIT = 'That image is too large to attach after editing. Crop it or attach a smaller one.';
 
+/** An image saved at less than this share of its width and height would say nothing. */
+const LEAST_SCALE = 0.1;
+
 /**
- * How to save an edited image so it fits in `room` base64 characters, or undefined when no way does (see
- * exportAttempts for the order). `sizeOf` encodes on demand and says how many bytes came out; it is asked for an
- * encoding only once the ones before it were turned down, since encoding a large image is slow.
+ * How to save an image so it fits in `room` base64 characters: the first encoding that fits at its full size (see
+ * exportAttempts for the order), else the last of them at the largest scale that fits. Undefined when even a tenth of
+ * its size does not. `sizeOf` encodes on demand and says how many bytes came out; it is asked for an encoding only
+ * once the ones before it were turned down, since encoding a large image is slow.
  */
 export async function pickExport(
   sourceMime: string,
   room: number,
   sizeOf: (encoding: Encoding) => number | Promise<number>,
 ): Promise<Encoding | undefined> {
-  for (const encoding of exportAttempts(sourceMime)) {
-    if (base64Length(await sizeOf(encoding)) <= room) return encoding;
+  const attempts = exportAttempts(sourceMime);
+  let size = 0;
+  for (const encoding of attempts) {
+    size = base64Length(await sizeOf(encoding));
+    if (size <= room) return encoding;
   }
-  return undefined;
+  let scale = 1;
+  for (;;) {
+    // A JPEG's bytes shrink a little slower than its area does, so the power is above a half: the next one mostly fits.
+    scale *= Math.min(0.95, (room / size) ** 0.6);
+    if (scale < LEAST_SCALE) return undefined;
+    const smaller = { ...attempts[attempts.length - 1], scale };
+    size = base64Length(await sizeOf(smaller));
+    if (size <= room) return smaller;
+  }
 }

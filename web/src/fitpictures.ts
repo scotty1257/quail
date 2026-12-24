@@ -1,0 +1,118 @@
+import { type Attachment, base64Bytes, shareRoom, sharesLength } from './attachment';
+
+/*
+ * Making a message's pictures fit one frame together. A picture that fits is sent byte for byte; one that does not is
+ * made smaller, from the file it came as, into its share of the frame (shareRoom). The canvas work is in
+ * picturecanvas.ts, so this runs in a test without a browser.
+ */
+
+/**
+ * Encodes a picture again in at most `room` base64 characters, or resolves with undefined when it cannot be made that
+ * small. Rejects when the browser cannot read the picture.
+ */
+export type Shrink = (file: Blob, mime: string, room: number) => Promise<Pick<Attachment, 'mime' | 'data'> | undefined>;
+
+/** A picture that was not attached, and why: the message is full, or the browser cannot read it. */
+export interface Refused {
+  name: string;
+  why: 'full' | 'unreadable';
+}
+
+/**
+ * The least room a picture is made to fit, in base64 characters: about 900 × 700 px of a photo, where print can still
+ * be read. A message holds ten pictures of this size, and the next one is refused rather than all made smaller again.
+ */
+export const LEAST_SHARE = 90_000;
+
+/** The pictures of a message once they fit it together. */
+export interface Fitted {
+  /** What was attached before, in its order; the same objects where nothing changed. */
+  box: Attachment[];
+  /** The new ones there is room for. */
+  added: Attachment[];
+  refused: Refused[];
+  /** False when what was attached before does not fit even with nothing new beside it. */
+  fits: boolean;
+}
+
+/**
+ * Fits what is attached (`box`) and what is being attached (`added`) into `room` characters of one frame. New pictures
+ * the frame has no room for, and those the browser cannot read, are left out and named; one attached before stays, as
+ * small as it must be.
+ */
+export async function fitTogether(
+  box: Attachment[],
+  added: Attachment[],
+  room: number,
+  shrink: Shrink,
+): Promise<Fitted> {
+  const refused: Refused[] = [];
+  /** Pictures attached before that the browser cannot make smaller: they keep their bytes. */
+  const fixed = new Set<string>();
+  let coming = added;
+  for (;;) {
+    const all = [...box, ...coming];
+    const shares = shareRoom(
+      all.map((a) => ({ size: a.data.length, fixed: fixed.has(a.id) })),
+      room,
+    );
+    const crowded = shares.some((share, i) => share < Math.min(all[i].data.length, LEAST_SHARE));
+    if (crowded || sharesLength(shares) > room) {
+      const last = coming.at(-1);
+      if (!last) return { box, added: [], refused, fits: false };
+      refused.unshift({ name: last.name, why: 'full' });
+      coming = coming.slice(0, -1);
+      continue;
+    }
+    const fitted = await fitEach(all, shares, shrink);
+    if (Array.isArray(fitted)) {
+      return { box: fitted.slice(0, box.length), added: fitted.slice(box.length), refused, fits: true };
+    }
+    // One could not be read: a new one is left out, one attached before keeps its bytes, and the rest share again.
+    if (box.includes(fitted.failed)) fixed.add(fitted.failed.id);
+    else {
+      refused.push({ name: fitted.failed.name, why: 'unreadable' });
+      coming = coming.filter((a) => a !== fitted.failed);
+    }
+  }
+}
+
+/** Each picture in its share, one after another so only one is decoded at a time; or the first that failed. */
+async function fitEach(
+  all: Attachment[],
+  shares: number[],
+  shrink: Shrink,
+): Promise<Attachment[] | { failed: Attachment }> {
+  const fitted: Attachment[] = [];
+  for (const [i, a] of all.entries()) {
+    if (a.data.length <= shares[i]) {
+      fitted.push(a);
+      continue;
+    }
+    const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
+    const smaller = await shrink(whole.file, whole.mime, shares[i]).catch(() => undefined);
+    if (!smaller) return { failed: a };
+    fitted.push({ ...a, ...smaller, whole });
+  }
+  return fitted;
+}
+
+/** What the page says about pictures that were not attached; undefined when all were. */
+export function refusalLine(refused: Refused[]): string | undefined {
+  const lines = (['unreadable', 'full'] as const).flatMap((why) => {
+    const names = refused.filter((r) => r.why === why).map((r) => r.name);
+    return names.length ? [NOT_ATTACHED[why](names)] : [];
+  });
+  return lines.length ? lines.join(' ') : undefined;
+}
+
+const NOT_ATTACHED: Record<Refused['why'], (names: string[]) => string> = {
+  unreadable: (names) =>
+    names.length === 1
+      ? `“${names[0]}” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.`
+      : `${names.length} pictures were not attached, because this browser could not read them. Save them as JPEG or PNG and attach those.`,
+  full: (names) =>
+    names.length === 1
+      ? `“${names[0]}” was not attached, because this message has no room for another picture. Send it in the next one.`
+      : `${names.length} pictures were not attached, because this message has no room for more. Send them in the next one.`,
+};

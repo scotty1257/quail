@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type ComposerContext, type ComposerDeps, createComposer, forgetCommands } from '../web/src/composing';
+import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
+import {
+  type ComposerContext,
+  type ComposerDeps,
+  createComposer,
+  forgetCommands,
+  PICTURES_TOO_LARGE,
+  TEXT_TOO_LONG,
+} from '../web/src/composing';
 import { RequestError } from '../web/src/connection';
 import { setDraft, suggest, takeDraft } from '../web/src/draft';
+import type { Shrink } from '../web/src/fitpictures';
 import { rememberSent, sentImages } from '../web/src/sent';
 
 /*
@@ -718,5 +727,120 @@ describe('images attached to the message', () => {
     expect(p.snap().text).toBe('three');
     p.c.fill({ text: 'four', images: [] }, { append: true });
     expect(p.snap().text).toBe('three\n\nfour');
+  });
+});
+
+describe('pictures larger than a message', () => {
+  /** Files whose names say how many base64 characters they hold, and a canvas that fills the room it is given. */
+  const photo = (chars: number) => file(`${chars}.png`);
+  const readFile = async (f: File) => 'iVBORw0KGgo'.padEnd(Number.parseInt(f.name, 10), 'A');
+  const shrink: Shrink = async (_, mime, room) => ({ mime, data: 'iVBORw0KGgo'.padEnd(room, 'S') });
+  /** The bytes of the frame a send makes, near enough. */
+  const frame = (params: Record<string, unknown>) => JSON.stringify(params).length;
+
+  it('are made smaller as they are attached, and go in one frame with the words', async () => {
+    const p = composer({ deps: { readFile, shrink } });
+    await p.c.attach([photo(5_400_000)]);
+    await p.c.attach([photo(2_000_000), photo(3_000)]);
+    p.c.type('three pictures');
+    await p.c.submit();
+    const [sent] = p.sent('turn.submit');
+    expect(sent.images).toHaveLength(3);
+    expect(frame(sent)).toBeLessThan(MAX_FRAME_BYTES);
+    // The small one went as it came.
+    expect((sent.images as string[])[2]).toBe(await readFile(photo(3_000)));
+    expect(p.errors).toEqual([]);
+  });
+
+  it('wait for Enter: a message sent while one is still being made smaller goes with it, once', async () => {
+    let done = () => {};
+    const slow: Shrink = async (...a) => {
+      await new Promise<void>((resolve) => (done = resolve));
+      return shrink(...a);
+    };
+    const p = composer({ deps: { readFile, shrink: slow } });
+    const attaching = p.c.attach([photo(5_000_000)]);
+    p.c.type('look');
+    const sending = p.c.submit();
+    const again = p.c.submit();
+    await tick();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap().text).toBe('look');
+    done();
+    await Promise.all([attaching, sending, again]);
+    expect(p.sent('turn.submit')).toHaveLength(1);
+    expect(p.sent('turn.submit')[0].images).toHaveLength(1);
+    expect(p.snap()).toMatchObject({ text: '', attached: [] });
+  });
+
+  it('that cannot be read are named, and the message waiting for them stays in the box', async () => {
+    const p = composer({ deps: { readFile, shrink: async () => Promise.reject(new Error('no')) } });
+    const attaching = p.c.attach([photo(5_000_000)]);
+    p.c.type('look');
+    await Promise.all([attaching, p.c.submit()]);
+    expect(p.errors).toEqual([
+      '“5000000.png” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.',
+    ]);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap()).toMatchObject({ text: 'look', attached: [] });
+  });
+
+  it('say so when their file cannot be opened', async () => {
+    const p = composer({ deps: { readFile: () => Promise.reject(new Error('gone')), shrink } });
+    await p.c.attach([file('gone.png')]);
+    expect(p.errors[0]).toContain('“gone.png” was not attached');
+  });
+
+  it('that met in the box from two messages are made to fit as it is sent', async () => {
+    const p = composer({ deps: { shrink } });
+    const large = 'iVBORw0KGgo'.padEnd(700_000, 'A');
+    p.c.fill({ text: 'one', images: [large] });
+    p.c.fill({ text: 'two', images: [large] }, { append: true });
+    await p.c.submit();
+    const [sent] = p.sent('turn.submit');
+    expect(sent.images).toHaveLength(2);
+    expect(frame(sent)).toBeLessThan(MAX_FRAME_BYTES);
+  });
+
+  it('stay in the box with the words and a reason when they cannot be, and nothing is sent', async () => {
+    const p = composer({ deps: { shrink: async () => Promise.reject(new Error('no')) } });
+    const large = 'iVBORw0KGgo'.padEnd(700_000, 'A');
+    p.c.fill({ text: 'look', images: [large, large] });
+    await p.c.submit();
+    expect(p.errors).toEqual([PICTURES_TOO_LARGE]);
+    p.c.fill({ text: 'a'.repeat(MAX_FRAME_BYTES), images: [] }, { replace: true });
+    await p.c.submit();
+    expect(p.errors).toEqual([PICTURES_TOO_LARGE, TEXT_TOO_LONG]);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap().text).toHaveLength(MAX_FRAME_BYTES);
+  });
+
+  it('are shared out again when one is removed while another is being made smaller', async () => {
+    const waits: (() => void)[] = [];
+    const slow: Shrink = async (...a) => {
+      await new Promise<void>((resolve) => waits.push(resolve));
+      return shrink(...a);
+    };
+    const p = composer({ deps: { readFile, shrink: slow } });
+    p.c.fill({ text: '', images: [await readFile(photo(700_000))] });
+    const attaching = p.c.attach([photo(5_000_000)]);
+    await tick();
+    p.c.detach(p.snap().attached[0].id);
+    while (p.snap().attached.length === 0) {
+      waits.shift()?.();
+      await tick();
+    }
+    await attaching;
+    expect(p.snap().attached.map((a) => a.name)).toEqual(['5000000.png']);
+    expect(p.snap().images[0].length).toBeGreaterThan(900_000);
+  });
+
+  it('forget the picture they were made from once marked up, so black-outs are never undone by a later fit', async () => {
+    const p = composer({ deps: { readFile, shrink } });
+    await p.c.attach([photo(5_000_000)]);
+    const [a] = p.snap().attached;
+    expect(a.whole).toBeDefined();
+    p.c.replaceAttachment(a.id, { name: 'marked.png', mime: 'image/png', data: 'iVBORw0KGgoM' });
+    expect(p.snap().attached[0].whole).toBeUndefined();
   });
 });

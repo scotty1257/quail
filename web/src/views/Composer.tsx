@@ -20,7 +20,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { type Attachment, dataUrl, imageRoom } from '../attachment';
+import { type Attachment, dataUrl, imageRoom, openedPicture, type Picture } from '../attachment';
 import { attachItems, canCapture, imageFiles, pastedText, pasteSource } from '../capture';
 import {
   codeSegments,
@@ -564,9 +564,12 @@ export function Composer({
   const composer = useComposerController({ connection, onError, onDraftChange }, controller);
   composer.setContext({ sessionId, held, queue, queueIds, onSend });
   const { text, attached, menu, rows, sections, selected, sends, suggestion } = useComposerSnapshot(composer);
-  /** The attachment open in the viewer, by id. */
-  const [viewing, setViewing] = useState<string>();
-  const viewed = attached.find((a) => a.id === viewing);
+  /**
+   * The attachment open in the viewer, as it was when it opened: one made smaller meanwhile, for a picture attached
+   * since, must not move under the marks being drawn on it.
+   */
+  const [viewing, setViewing] = useState<{ id: string; picture: Picture }>();
+  const viewed = attached.some((a) => a.id === viewing?.id) ? viewing : undefined;
   const drawer = useRef<HTMLDivElement>(null);
   const menuId = useId();
   /** The composer, which the menu floats from: above it, over the page, or below it. */
@@ -787,8 +790,13 @@ export function Composer({
     };
   }, [menu, rows]);
 
+  function openViewer(id: string) {
+    const opened = attached.find((a) => a.id === id);
+    if (opened) setViewing({ id, picture: openedPicture(opened) });
+  }
+
   /** Closes the viewer and gives the keyboard back to the thumbnail it was opened from, when that is still there. */
-  function closeViewer(id = viewing) {
+  function closeViewer(id = viewing?.id) {
     setViewing(undefined);
     requestAnimationFrame(() => {
       const thumbnail = drawer.current?.querySelector<HTMLElement>(`[data-attachment="${id}"]`);
@@ -875,9 +883,10 @@ export function Composer({
       )}
       <ChatComposer
         value={text}
-        onChange={(value) => composer.type(value)}
-        // ChatComposer clears the box right after this call, but submit() has already cleared it itself and puts the
-        // text back only after its request fails, which is later, so the button behaves like Enter.
+        // ChatComposer clears the box right after its button's submit, and that is all it calls this for (the box below
+        // is our own). submit() empties the box itself, and keeps the words of a message that waits for a picture or
+        // does not fit, so the button behaves like Enter.
+        onChange={() => {}}
         onSubmit={() => void composer.submit()}
         onStop={stopTurn}
         isStopShown={busy}
@@ -889,7 +898,7 @@ export function Composer({
         drawer={
           attached.length > 0 && (
             <div ref={drawer} className="attachment-drawer">
-              <Attachments attachments={attached} onOpen={setViewing} onRemove={composer.detach} />
+              <Attachments attachments={attached} onOpen={openViewer} onRemove={composer.detach} />
             </div>
           )
         }
@@ -1007,7 +1016,7 @@ export function Composer({
       )}
       {viewed && (
         <ImageViewer
-          image={viewed}
+          image={viewed.picture}
           onClose={() => closeViewer()}
           onSave={(edited) => {
             composer.replaceAttachment(viewed.id, edited);

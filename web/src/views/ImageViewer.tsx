@@ -48,7 +48,7 @@ import {
   textFont,
   undo,
 } from '../annotate';
-import { base64Bytes, type Encoding, imageRoom, type Picture, scaledNotice, workingSize } from '../attachment';
+import { base64Bytes, imageRoom, type Picture, scaledNotice, workingSize } from '../attachment';
 import { MoreVert } from '../icons';
 import {
   type Box,
@@ -79,6 +79,7 @@ import {
   zoomAt,
   zoomLabel,
 } from '../imageview';
+import { canvasOf, decodePicture, encodeCanvas } from '../picturecanvas';
 import { AnnotateTools, stageKey, type ToolId, ToolOptions, ZoomControls } from './ImageTools';
 
 /** The image as the viewer works on it: drawn once onto a canvas of the working size. */
@@ -90,56 +91,20 @@ interface Base {
   notice?: string;
 }
 
-/**
- * Decodes an image's bytes and draws them onto a canvas of the working size. The bytes never leave the page: they
- * are decoded from a Blob, and the one object URL this may make (for a type only an <img> can decode) is revoked as
- * soon as the image has loaded. Decoding applies the photo's EXIF orientation, and the canvas carries no metadata.
- */
+/** Decodes an image (its own file, when what is attached is a smaller copy) onto a canvas of the working size. */
 async function loadBase(picture: Picture): Promise<Base> {
-  const blob = new Blob([base64Bytes(picture.data)], { type: picture.mime === 'image/*' ? '' : picture.mime });
-  const decoded = await decodeBlob(blob);
+  const type = picture.mime === 'image/*' ? '' : picture.mime;
+  const decoded = await decodePicture(picture.file ?? new Blob([base64Bytes(picture.data)], { type }));
   try {
     const natural = { width: decoded.width, height: decoded.height };
     if (!natural.width || !natural.height) throw new Error('The image has no size.');
     const size = workingSize(natural);
-    const source = document.createElement('canvas');
-    source.width = size.width;
-    source.height = size.height;
-    const ctx = source.getContext('2d');
-    if (!ctx) throw new Error('The browser gave no canvas to draw on.');
-    ctx.imageSmoothingQuality = 'high';
+    const { canvas, ctx } = canvasOf(size);
     ctx.drawImage(decoded.source, 0, 0, size.width, size.height);
-    return { source, width: size.width, height: size.height, notice: scaledNotice(natural, size) };
+    return { source: canvas, width: size.width, height: size.height, notice: scaledNotice(natural, size) };
   } finally {
     decoded.release();
   }
-}
-
-async function decodeBlob(blob: Blob): Promise<{ source: CanvasImageSource; release: () => void } & Size> {
-  try {
-    const bitmap = await createImageBitmap(blob);
-    return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
-  } catch {
-    const url = URL.createObjectURL(blob);
-    try {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      return { source: img, width: img.naturalWidth, height: img.naturalHeight, release: () => {} };
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-}
-
-function encode(canvas: HTMLCanvasElement, encoding: Encoding): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('The browser could not save the image.'))),
-      encoding.mime,
-      encoding.quality,
-    );
-  });
 }
 
 /**
@@ -157,12 +122,8 @@ interface Draft {
 
 /** A canvas of `size` to draw the export on, and its encoder (exportEdit). */
 function canvasEasel(size: Size): Easel {
-  const canvas = document.createElement('canvas');
-  canvas.width = size.width;
-  canvas.height = size.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('The browser gave no canvas to draw on.');
-  return { ctx, encode: async (encoding) => new Uint8Array(await (await encode(canvas, encoding)).arrayBuffer()) };
+  const { canvas, ctx } = canvasOf(size);
+  return { ctx, encode: (encoding) => encodeCanvas(canvas, encoding) };
 }
 
 /** A drag of the rectangle being placed, or of the text being typed, by its own handle. */

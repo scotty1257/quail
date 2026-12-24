@@ -305,8 +305,26 @@ describe('Done: the image that replaces the attachment', () => {
     expect(
       await exportEdit({ picture: PHOTO, ops: [redact()], base: BASE, room: imageRoom([]), easel: s.easel }),
     ).toEqual({ kind: 'refused', message: TOO_LARGE_AFTER_EDIT });
-    // Every step was tried before giving up.
-    expect(s.encoded.map((e) => e.encoding)).toEqual(EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg'));
+    // Every quality was tried, and then a smaller size, before giving up.
+    const jpegs = EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
+    expect(s.encoded.map((e) => e.encoding)).toEqual([...jpegs, { ...jpegs[2], scale: expect.any(Number) }]);
+  });
+
+  it('saves a photo that fits at no quality smaller, from the same drawing, black-outs included', async () => {
+    // A 12-megapixel photo: attached unedited it is made smaller to fit, so one mark must not get it refused.
+    const s = studio((e) => (e.quality ?? 1) * 3_000_000 * (e.scale ?? 1) ** 2);
+    const out = await exportEdit({
+      picture: PHOTO,
+      ops: [redact()],
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
+    expect(out).toMatchObject({ kind: 'saved', picture: { mime: 'image/jpeg' } });
+    const last = s.encoded[s.encoded.length - 1];
+    expect(last.encoding.scale).toBeGreaterThan(0.5);
+    expect(last.drawn).toEqual(s.encoded[0].drawn);
+    expect(black(last.drawn)).toHaveLength(1);
   });
 
   it('refuses when the other attachments have left no room', async () => {

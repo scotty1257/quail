@@ -1,5 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { type Attachment, attachmentFrom, type Picture } from './attachment';
+import { type Attachment, attachmentFrom, imagesLength, messageRoom, type Picture } from './attachment';
 import {
   type CommandEntry,
   completeMention,
@@ -11,6 +11,8 @@ import {
 } from './composer';
 import { type Connection, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
+import { type Fitted, fitTogether, refusalLine, type Shrink } from './fitpictures';
+import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 import { droppedLine, type Late, mergeLate, type Unsent, type UnsentStore, unsentStore } from './unsent';
@@ -93,6 +95,8 @@ export interface ComposerDeps {
   unsent?: UnsentStore;
   /** An image file as bare base64; FileReader by default. */
   readFile?: (file: File) => Promise<string>;
+  /** Makes a picture that does not fit the message smaller; on a canvas by default. */
+  shrink?: Shrink;
   /** Runs a draft's send later; one microtask by default (see connect). */
   defer?: (fn: () => void) => void;
   /** Where drafts wait for a composer; draft.ts by default. */
@@ -147,7 +151,10 @@ export interface ComposerView {
 export interface ComposerController {
   /** The owner typed: the box holds `text` with the caret at `caret` (the end when absent). */
   type: (text: string, caret?: number) => void;
-  /** Enter or Send: the box empties at once, and the line goes, to wait its turn while another runs. */
+  /**
+   * Enter or Send: the box empties at once, and the line goes, to wait its turn while another runs. A picture still on
+   * its way into the box is waited for, and what does not fit one message stays in the box with the reason.
+   */
   submit: () => Promise<void>;
   /** Up on an empty box while a turn runs: the newest queued message comes back. */
   recall: () => Promise<void>;
@@ -155,7 +162,10 @@ export interface ComposerController {
   takeQueued: (index: number, o?: { drop?: boolean }) => Promise<void>;
   /** The queued message at `index`, left waiting by a turn that was stopped, goes now. */
   sendQueued: (index: number) => Promise<void>;
-  /** Image files pasted, dropped or picked; anything else is ignored. */
+  /**
+   * Image files pasted, dropped or picked; anything else is ignored. A picture too large for the message beside the
+   * others is made smaller, and one that cannot be is left out and named in the error line.
+   */
   attach: (files: Iterable<File>) => Promise<void>;
   detach: (id: string) => void;
   /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
@@ -216,6 +226,13 @@ const MESSAGE_UNSENT = 'A message in another conversation was not sent. It is ba
 const HOME_UNSENT = 'Your message from New was not sent. It is back in the message box there.';
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
+const PICTURE_UNATTACHED = 'A picture for another conversation was not attached.';
+
+/** Said when a message does not fit one frame, before anything is sent: the words and pictures are still in the box. */
+export const TEXT_TOO_LONG =
+  'This message is too long to send. Shorten it, or save the text as a file and name the file in your message.';
+export const PICTURES_TOO_LARGE =
+  'These pictures do not fit in one message with this text. Remove one, or send the text on its own first.';
 
 /** Counts the lines sent on this page, so messages that fail together come back in the order they were typed. */
 let lines = 0;
@@ -224,6 +241,7 @@ let lines = 0;
 export function createComposer(deps: ComposerDeps): ComposerController {
   const { connection, onError } = deps;
   const readFile = deps.readFile ?? readImage;
+  const shrink = deps.shrink ?? shrinkPicture;
   const defer = deps.defer ?? queueMicrotask;
   const drafts = deps.drafts ?? { take: takeDraft, subscribe: subscribeDraft };
   const sent = deps.sent ?? { remember: rememberSent, recalled: recalledSent };
@@ -244,6 +262,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let connected = false;
   /** A queued message's Send is unanswered: pressed again, it would name a message already on its way. */
   let sendingQueued = false;
+  /** The pictures on their way into the box; each resolves with whether all of them were attached. */
+  const arriving = new Set<Promise<boolean>>();
+  /** Enter was pressed and waits for the pictures: a second Enter sends nothing more. */
+  let waiting = false;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -400,12 +422,83 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     taken?.();
   }
 
+  /** Whether what the box holds can go in one frame as it is. */
+  const fitsMessage = () => imagesLength(snap.images) <= messageRoom(snap.text);
+
+  /**
+   * Makes the box's pictures and the `added` ones fit one message, and says what came of it. Begun again when the
+   * box's pictures change meanwhile (one removed, marked up, or attached by another paste): the shares were for those.
+   */
+  async function makeRoom(added: Attachment[], room: number): Promise<Fitted> {
+    for (;;) {
+      const box = snap.attached;
+      const fitted = await fitTogether(box, added, room, shrink);
+      if (box !== snap.attached) continue;
+      if (fitted.box.some((a, i) => a !== box[i])) set({ attached: fitted.box });
+      return fitted;
+    }
+  }
+
+  /** Reads the files and adds them to the box they were picked for; false when one was left out. */
+  async function bringIn(pictures: File[]): Promise<boolean> {
+    const edit = diverted && edits;
+    const first = snap.attached.length;
+    const read = await Promise.all(pictures.map((file) => readFile(file).catch(() => '')));
+    const made = read.map((data, i) => attachmentFrom(data, first + i, pictures[i].name, pictures[i].type));
+    const unread = made.filter((a) => !a.data).map(({ name }) => ({ name, why: 'unreadable' as const }));
+    const room = await makeRoom(
+      made.filter((a) => a.data),
+      messageRoom(),
+    );
+    const { added } = room;
+    const refused = [...unread, ...room.refused];
+    const late = { text: '', attached: added, after: true };
+    if (diverted && edit === edits && !disposed) joinBox(late);
+    else join(late);
+    const refusal = refusalLine(refused);
+    if (refusal) complain(refusal, PICTURE_UNATTACHED);
+    return refusal === undefined;
+  }
+
+  /** Waits until what the box holds can go in one message; false when it can't, and the page has said why. */
+  async function readyToSend(): Promise<boolean> {
+    while (arriving.size) {
+      const all = await Promise.all(arriving);
+      if (all.includes(false)) return false;
+    }
+    if (fitsMessage()) return true;
+    const room = messageRoom(snap.text);
+    if (room <= 0) {
+      complain(TEXT_TOO_LONG, MESSAGE_UNSENT);
+      return false;
+    }
+    const { fits } = await makeRoom([], room);
+    if (!fits) complain(PICTURES_TOO_LARGE, MESSAGE_UNSENT);
+    return fits;
+  }
+
   /** What a recall brought back, or undefined when nothing was queued or the request failed. */
   async function recalled(params: { sessionId: string; index?: number; text?: string }) {
     const back = recalledFrom(await connection.request('queue.recall', params).catch(() => undefined));
     // The message will not show now, so its images are not on their way to it.
     if (back) sent.recalled(params.sessionId, back.text, back.images);
     return back;
+  }
+
+  /** Empties the box and sends what it held. One of quail's own commands takes no images: they stay in the box. */
+  async function sendBox() {
+    const line = snap.text.trim();
+    if (!line || ctx.held) return;
+    // Home and Edit take the line themselves, images included.
+    const keepsImages = !diverted && !ctx.onSend && takesNoImages(line);
+    const images = keepsImages ? [] : snap.images;
+    // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
+    change({ text: '', attached: keepsImages ? snap.attached : [], menu: 'none', sends: snap.sends + 1 });
+    looks += 1;
+    // The send starts first: a divert (Edit) hears it before it hears the box empty.
+    const delivering = deliver(line, images);
+    notify();
+    await delivering;
   }
 
   function fill(
@@ -430,18 +523,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     async submit() {
-      const line = snap.text.trim();
-      if (!line || ctx.held) return;
-      // Home and Edit take the line themselves, images included.
-      const keepsImages = !diverted && !ctx.onSend && takesNoImages(line);
-      const images = keepsImages ? [] : snap.images;
-      // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
-      change({ text: '', attached: keepsImages ? snap.attached : [], menu: 'none', sends: snap.sends + 1 });
-      looks += 1;
-      // The send starts first: a divert (Edit) hears it before it hears the box empty.
-      const delivering = deliver(line, images);
-      notify();
-      await delivering;
+      if (waiting) return;
+      if (arriving.size || !fitsMessage()) {
+        waiting = true;
+        const ready = await readyToSend().finally(() => {
+          waiting = false;
+        });
+        // A composer that has gone leaves its draft for the next one.
+        if (!ready || disposed) return;
+      }
+      await sendBox();
     },
 
     async recall() {
@@ -484,13 +575,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async attach(files) {
       const pictures = [...files].filter((f) => f.type.startsWith('image/'));
       if (!pictures.length || ctx.held) return;
-      const edit = diverted && edits;
-      const read = await Promise.all(pictures.map(readFile));
-      const first = snap.attached.length;
-      const attached = read.map((data, i) => attachmentFrom(data, first + i, pictures[i].name, pictures[i].type));
-      const late = { text: '', attached, after: true };
-      if (diverted && edit === edits && !disposed) joinBox(late);
-      else join(late);
+      const coming = bringIn(pictures);
+      arriving.add(coming);
+      await coming.finally(() => arriving.delete(coming));
     },
 
     detach(id) {

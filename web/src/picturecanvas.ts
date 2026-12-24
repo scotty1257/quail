@@ -1,0 +1,94 @@
+import type { Size } from './annotate';
+import { bytesBase64, type Encoding, pickExport, sentSize } from './attachment';
+import type { Shrink } from './fitpictures';
+
+/*
+ * Decoding a picture and encoding it again, on a canvas: the part of the image viewer and of attaching that needs a
+ * browser. The bytes never leave the page. Decoding applies a photo's EXIF orientation, and a canvas carries no
+ * metadata, so what is encoded here is upright and says nothing of where it was taken.
+ */
+
+/** A decoded picture, to draw on a canvas. `release` frees it. */
+export interface DecodedPicture extends Size {
+  source: CanvasImageSource;
+  release: () => void;
+}
+
+/**
+ * Decodes a picture; rejects when the browser cannot. The one object URL this may make (for a type only an <img> can
+ * decode) is revoked as soon as the image has loaded.
+ */
+export async function decodePicture(blob: Blob): Promise<DecodedPicture> {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
+  } catch {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return { source: img, width: img.naturalWidth, height: img.naturalHeight, release: () => {} };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
+/** A canvas of `size` and what draws on it. */
+export function canvasOf(size: Size): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('The browser gave no canvas to draw on.');
+  ctx.imageSmoothingQuality = 'high';
+  return { canvas, ctx };
+}
+
+/** The canvas as image bytes in `encoding`, drawn smaller first when that has a scale. */
+export async function encodeCanvas(canvas: HTMLCanvasElement, encoding: Encoding): Promise<Uint8Array> {
+  const drawn = encoding.scale === undefined ? canvas : scaledCanvas(canvas, encoding.scale);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    drawn.toBlob(
+      (made) => (made ? resolve(made) : reject(new Error('The browser could not save the image.'))),
+      encoding.mime,
+      encoding.quality,
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function scaledCanvas(canvas: HTMLCanvasElement, scale: number): HTMLCanvasElement {
+  const size = {
+    width: Math.max(1, Math.round(canvas.width * scale)),
+    height: Math.max(1, Math.round(canvas.height * scale)),
+  };
+  const smaller = canvasOf(size);
+  smaller.ctx.drawImage(canvas, 0, 0, size.width, size.height);
+  return smaller.canvas;
+}
+
+/**
+ * Makes a picture smaller for a message (fitpictures.ts): drawn upright at no more than MAX_SENT_PIXELS, on white,
+ * then encoded as sharp as `room` allows (pickExport). White, because a JPEG has no see-through pixels, and
+ * llama-server reads those of a PNG as black.
+ */
+export const shrinkPicture: Shrink = async (file, mime, room) => {
+  const decoded = await decodePicture(file);
+  const size = sentSize(decoded);
+  const { canvas, ctx } = canvasOf(size);
+  try {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size.width, size.height);
+    ctx.drawImage(decoded.source, 0, 0, size.width, size.height);
+  } finally {
+    decoded.release();
+  }
+  let saved = new Uint8Array();
+  const encoding = await pickExport(mime, room, async (attempt) => {
+    saved = new Uint8Array(await encodeCanvas(canvas, attempt));
+    return saved.length;
+  });
+  return encoding && { mime: encoding.mime, data: bytesBase64(saved) };
+};

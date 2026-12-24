@@ -82,7 +82,7 @@ describe('the working canvas', () => {
     expect(size).toEqual({ width: 4096, height: 3072, scaled: true });
     expect(workingSize({ width: 1000, height: 10000 })).toEqual({ width: 410, height: 4096, scaled: true });
     expect(scaledNotice({ width: 8000, height: 6000 }, size)).toBe(
-      'This image is 8000 × 6000 px. It is shown and saved at 4096 × 3072 px.',
+      'This image is 8000 × 6000 px. It is shown at 4096 × 3072 px and sent no larger.',
     );
     expect(scaledNotice({ width: 1280, height: 800 }, workingSize({ width: 1280, height: 800 }))).toBeUndefined();
   });
