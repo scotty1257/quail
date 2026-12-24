@@ -1,16 +1,25 @@
 import { Button } from '@astryxdesign/core/Button';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import type { TableCard } from '../../../src/interaction/card';
 import { type ColumnView, nextSort, type TableSort, tableView } from '../cards';
 import { ArrowUp } from '../icons';
 import { useSidewaysRoom } from '../usemore';
 import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
 
+/**
+ * Scrolls a button the keyboard reached wholly into view, clear of the held first column (the table's scroll padding).
+ * A browser leaves one that shows by 32px or more where it is, most of it under that column. Not for a press: the
+ * button would move from under the pointer, and the press be lost.
+ */
+function showWhole({ currentTarget }: FocusEvent<HTMLElement>): void {
+  if (currentTarget.matches(':focus-visible')) currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 /** A column's name, which sorts by it: once, the other way, then back to the tool's own order. */
 function SortHeader({ column, onSort }: { column: ColumnView; onSort: () => void }): ReactNode {
   return (
     <th scope="col" data-look={column.look} aria-sort={column.sort}>
-      <button type="button" className="card-sort-button" onClick={onSort}>
+      <button type="button" className="card-sort-button" onClick={onSort} onFocus={showWhole}>
         <span className="card-sort-name">
           {column.label}
           <ArrowUp aria-hidden="true" />

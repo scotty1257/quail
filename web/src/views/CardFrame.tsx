@@ -18,6 +18,12 @@ export interface CardSlot {
   output?: string;
 }
 
+/**
+ * The role of a card's lists, written out because Safari drops it when a list's markers are styled away, as every
+ * card's are.
+ */
+export const LIST_ROLE = 'list';
+
 /** Copies a tool's output. It says "Copied" with a tick for a moment, or in a sentence that the browser refused. */
 function CopyOutput({ output }: { output: string }): ReactNode {
   const [state, setState] = useState<'ready' | 'copied' | 'refused'>('ready');

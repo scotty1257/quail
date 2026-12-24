@@ -6659,6 +6659,29 @@ button.row-title:disabled {
   fill: var(--color-accent);
 }
 
+/* A loss is hatched as well as red and under the line. */
+.finance-hatch-ground {
+  fill: var(--quail-down);
+  fill-opacity: 0.22;
+}
+
+.finance-hatch {
+  stroke: var(--quail-down);
+  stroke-width: 2.5;
+}
+
+.finance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--spacing-0-5) var(--spacing-5);
+  padding: var(--spacing-2) var(--finance-inset) var(--spacing-1);
+}
+
+.finance-card > .finance-age:last-child {
+  padding-block-start: var(--spacing-1);
+}
+
 /*
  * The tool cards (views/CardView.tsx): a table, a calculation, the pages read, a list, a search's matches, a
  * compiler's problems, JSON and clocks. One in the answer stands as a forecast does; one in an opened tool row
@@ -6840,6 +6863,7 @@ button.row-title:disabled {
   background: none;
   color: var(--color-text-secondary);
   font: inherit;
+  text-align: inherit;
   cursor: pointer;
 }
 
@@ -7413,16 +7437,21 @@ button.row-title:disabled {
   color: var(--color-syntax-keyword);
 }
 
+/*
+ * How many clocks fit side by side depends on the card, so each has a line above it and before it, pulled out by the
+ * line's own width: those at the grid's edge are clipped, and those between two clocks are left, however they stand.
+ */
 .card-clock {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--spacing-8) * 4.5)), 1fr));
+  overflow: hidden;
 }
 
 .card-clock-zone {
+  margin-block-start: calc(var(--border-width) * -1);
+  margin-inline-start: calc(var(--border-width) * -1);
   padding: var(--spacing-3) var(--card-inset) var(--spacing-4);
-}
-
-.card-clock-zone + .card-clock-zone {
+  border-block-start: var(--card-line);
   border-inline-start: var(--card-line);
 }
 
@@ -7480,7 +7509,14 @@ button.row-title:disabled {
   --card-inset: var(--spacing-3);
 }
 
-/* Wider than a phone, a table scrolls sideways and its first column stays, so a figure keeps its row's name. */
+/*
+ * Wider than a phone, a table scrolls sideways and its first column stays, so a figure keeps its row's name. What the
+ * keyboard moves to scrolls clear of that column at its widest: its words' cap, the padding either side and its line.
+ */
+.tool-card[data-narrow] .card-table {
+  scroll-padding-inline-start: calc(var(--spacing-8) * 4 + var(--card-inset) + var(--spacing-3) + var(--border-width));
+}
+
 .tool-card[data-narrow] .card-table :is(th, td):first-child {
   position: sticky;
   z-index: 1;
@@ -7510,6 +7546,21 @@ button.row-title:disabled {
   display: inline-block;
   width: max-content;
   max-width: calc(var(--spacing-8) * 4);
+}
+
+/*
+ * The column's own name wraps at the same width, or a long one would hold most of a phone's card still. On several
+ * lines it is taller than its button's least height, so it brings its own room above and below.
+ */
+.tool-card[data-narrow] .card-table th:first-child .card-sort-name {
+  width: max-content;
+  max-width: calc(var(--spacing-8) * 4);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tool-card[data-narrow] .card-table th:first-child > .card-sort-button {
+  padding-block: var(--spacing-1);
 }
 
 /* On a phone a lone result goes under its expression when the two don't fit; those of several are always there. */
@@ -7598,27 +7649,29 @@ button.row-title:disabled {
   }
 }
 
-/* A loss is hatched as well as red and under the line. */
-.finance-hatch-ground {
-  fill: var(--quail-down);
-  fill-opacity: 0.22;
-}
+/*
+ * A tick box is three fills on one another, and forced colours make all three the page's. The system's text colour
+ * draws its edge and its tick instead, on the page's own. Astryx's tick boxes are drawn the same way (above).
+ */
+@media (forced-colors: active) {
+  .card-tick,
+  .card-tick[data-done],
+  .astryx-checkbox-indicator,
+  .astryx-checkbox-indicator[data-checked] {
+    background-color: CanvasText;
+  }
 
-.finance-hatch {
-  stroke: var(--quail-down);
-  stroke-width: 2.5;
-}
+  .card-tick::before,
+  .card-tick[data-done]::before,
+  .astryx-checkbox-indicator::before,
+  .astryx-checkbox-indicator[data-checked]::before {
+    background-color: Canvas;
+  }
 
-.finance-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--spacing-0-5) var(--spacing-5);
-  padding: var(--spacing-2) var(--finance-inset) var(--spacing-1);
-}
-
-.finance-card > .finance-age:last-child {
-  padding-block-start: var(--spacing-1);
+  /* An SVG keeps the colour it was given unless it is asked to be forced as well. */
+  .card-tick > svg {
+    forced-color-adjust: auto;
+  }
 }
 
 .map-frame {

@@ -2,7 +2,7 @@ import { type ReactNode, useMemo } from 'react';
 import type { ProblemsCard } from '../../../src/interaction/card';
 import { problemsView } from '../cards';
 import { WarningTriangle, XmarkCircle } from '../icons';
-import { CardFrame, CardPath, type CardSlot, type FileOpener, LeftOut } from './CardFrame';
+import { CardFrame, CardPath, type CardSlot, type FileOpener, LeftOut, LIST_ROLE } from './CardFrame';
 
 /** What a compiler said: how much of it, then each error and warning with where it is. */
 export function ProblemsCardView({
@@ -18,7 +18,7 @@ export function ProblemsCardView({
   return (
     <CardFrame name="Problems" slot={slot} foot={view.left && <LeftOut text={view.left} />}>
       <p className="card-problems-count">{view.count}</p>
-      <ol>
+      <ol role={LIST_ROLE}>
         {view.items.map((item, i) => {
           const Glyph = item.severity === 'error' ? XmarkCircle : WarningTriangle;
           return (
