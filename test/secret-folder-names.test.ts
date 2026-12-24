@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listProjectFiles, projectFiles } from '../src/repo/project';
 import { codeNavTool } from '../src/tools/code';
-import { listDirTool, readFileTool } from '../src/tools/fs';
+import { grepTool, listDirTool, readFileTool, secretPathReason } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
@@ -136,5 +136,23 @@ describe('the list of project files when the project holds a secret folder (#366
     expect(output).toContain('use.txt:1: auth_name is set elsewhere');
     expect(JSON.stringify(result)).not.toContain('s3cret'); // the card is made from the same lines
     expect(output).toMatch(/\n\(2 files left out: in a place that holds secrets\. .*\)$/);
+  });
+});
+
+describe('a secret folder by its other path on a Mac (#366)', () => {
+  const other = (path: string) => `/System/Volumes/Data${realpathSync(home)}/${path}`;
+
+  it('asks as for its usual path', () => {
+    expect(secretPathReason(other('.ssh/id_rsa'), proj)).toMatch(/SSH keys/);
+    expect(ask({ path: other('.ssh') })).toMatch(/SSH keys/);
+    expect(secretPathReason(other('proj/src/a.ts'), proj)).toBeUndefined();
+    const search = (path: string) => grepTool.alwaysAsk?.({ pattern: 'x', path } as never, toolCtx(proj) as never);
+    for (const path of [other(''), '/System/Volumes/Data', '/System/Volumes', '/System'])
+      expect(search(path), path).toMatch(/contains ~\/\.ssh/);
+    expect(search('/System/Library')).toBeUndefined();
+  });
+
+  it.runIf(process.platform === 'darwin')('leaves out what is in it when a folder above it is listed', async () => {
+    expect(await list({ path: other('') })).toBe(await list({ path: '~' }));
   });
 });

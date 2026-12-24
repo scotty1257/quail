@@ -19,6 +19,14 @@ import { TOOL_IMAGE_DIR } from './toolimages';
  */
 export const foldCase = (s: string) => s.toUpperCase().toLowerCase();
 
+/**
+ * A real path as the checks for secret locations compare it. macOS shows the folders of its data volume (/Users,
+ * /private) under a second path as well, and realpath gives back the one it was asked with. That volume, and the
+ * folders it is in, count as `/`: they hold everything too.
+ */
+const secretKey = (real: string) =>
+  foldCase(real).replace(/^\/system\/volumes\/data(?=\/)|^\/system(\/volumes(\/data)?)?$/, '') || '/';
+
 /** `abs` with the home folder shown as ~. */
 const tildePath = (abs: string) => {
   const home = homedir();
@@ -110,7 +118,7 @@ const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quai
 
 export interface SecretLocation {
   path: string;
-  /** The real path, case folded (foldCase). */
+  /** The real path, as secretKey compares it. */
   real: string;
   /** As the user would write it (`~/.ssh`). */
   shown: string;
@@ -126,7 +134,7 @@ function findSecretLocations(): SecretLocation[] {
   return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
-  ].map((l) => ({ ...l, real: foldCase(realTarget(l.path) ?? l.path) }));
+  ].map((l) => ({ ...l, real: secretKey(realTarget(l.path) ?? l.path) }));
 }
 
 /**
@@ -142,7 +150,7 @@ function whySecret(abs: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
-  const key = foldCase(real);
+  const key = secretKey(real);
   for (const loc of secretLocations()) {
     if (!within(loc.real, key)) continue;
     return shown === loc.shown
@@ -159,10 +167,10 @@ function whySecret(abs: string, cwd: string): string | undefined {
  * its listing was asked about, or the owner opened quail there.
  */
 export function secretsIn(root: string, cwd: string): (real: string) => boolean {
-  const [base, project] = [foldCase(realRoot(root)), realRoot(cwd)];
+  const [base, project] = [secretKey(realRoot(root)), realRoot(cwd)];
   const locations = secretLocations().filter((l) => !within(l.real, base));
   return (real) => {
-    const key = foldCase(real);
+    const key = secretKey(real);
     if (locations.some((l) => key === l.real || key.startsWith(l.real + sep))) return true;
     return ENV_FILE.test(basename(real)) && !within(project, real);
   };
@@ -258,7 +266,7 @@ export function searchSecretReason(root: string, cwd: string): string | undefine
   const direct = secretPathReason(root, cwd);
   if (direct) return direct;
   const real = realTarget(root);
-  const key = real === undefined ? undefined : foldCase(real);
+  const key = real === undefined ? undefined : secretKey(real);
   if (key === undefined) return;
   const [found, ...others] = secretLocations().filter((l) => within(key, l.real) && existsSync(l.path));
   if (!found) return;
