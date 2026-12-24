@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { colorSlots, themed } from '../web/src/terminal/colors';
+import { piecesOf } from '../web/src/terminal/history';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from '../web/src/terminal/input';
 import { cellText, clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
 import { linkAt } from '../web/src/terminal/links';
@@ -114,12 +115,12 @@ describe('the selection', () => {
 });
 
 describe('pastedText', () => {
-  it('leaves text with several lines, tabs and any script as it is', () => {
-    expect(pastedText('touch a\n\techo "é 日本 👩‍👩‍👧"\n')).toBe('touch a\n\techo "é 日本 👩‍👩‍👧"\n');
+  it('leaves tabs and any script as they are', () => {
+    expect(pastedText('\techo "é 日本 👩‍👩‍👧"')).toBe('\techo "é 日本 👩‍👩‍👧"');
   });
 
   it('takes out the code that ends a paste, however it is put together', () => {
-    expect(pastedText('safe\x1b[201~rm -rf x\n')).toBe('saferm -rf x\n');
+    expect(pastedText('safe\x1b[201~rm -rf x\n')).toBe('saferm -rf x\r');
     expect(pastedText('a\x1b[20\x1b[201~1~b')).not.toContain('\x1b');
     expect(pastedText('a\x9b201~b')).not.toContain('\x9b');
   });
@@ -128,12 +129,25 @@ describe('pastedText', () => {
     expect(pastedText('a\x00\x03\x04\x08\x15\x1b\x7f\x85b')).toBe('ab');
   });
 
-  it('makes a Windows or an old Mac line ending one line break', () => {
-    expect(pastedText('a\r\nb\rc')).toBe('a\nb\nc');
+  it('makes every line break the one Return types, which is what a program takes for a new line', () => {
+    expect(pastedText('a\nb\r\nc\rd\n')).toBe('a\rb\rc\rd\r');
   });
 });
 
 /* These run the real emulator and the real ghostty WASM in a hidden Electron window (test/terminal-harness.ts). */
+describe('piecesOf', () => {
+  it('cuts output so that each piece moves the screen by one row at most, and loses none of it', () => {
+    // Where the first piece starts in its row isn't known, so it may wrap before its line feed.
+    expect([...piecesOf('a\r\nbc\r\n', 4)]).toEqual(['a\r', '\n', 'bc\r\n']);
+    // So may a row with a tab or a code in it, which can move the cursor further than a cell.
+    expect([...piecesOf('\n\r\n\tab\r\n', 9)]).toEqual(['\n', '\r', '\n', '\tab\r', '\n']);
+    expect([...piecesOf('abcdefghij', 4)]).toEqual(['abcd', 'efgh', 'ij']);
+    expect([...piecesOf('👍👍', 3)]).toEqual(['👍', '👍']);
+    const mixed = '\x1b[32mok\x1b[0m 日本\r\n\n\r\x0bplain\r\n';
+    expect([...piecesOf(mixed, 7)].join('')).toBe(mixed);
+  });
+});
+
 describe('encodeKey', () => {
   const NONE = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
   const key = (name: string, mods: Partial<typeof NONE> = {}, code = '') =>
@@ -206,6 +220,7 @@ describe('linkAt', () => {
   const rows = {
     cells: (y: number) => [...(grid[y] ?? '')],
     continues: (y: number) => y === 0,
+    guessed: () => false,
   };
   const whole = { url: 'https://example.com/a?b=1#c', start: { col: 4, row: 0 }, end: { col: 14, row: 1 } };
 
@@ -222,15 +237,28 @@ describe('linkAt', () => {
   });
 
   it('counts a wide character as the two cells it takes', () => {
-    const wide = { cells: () => ['日', '', ' ', ...'https://x.io/abc'], continues: () => false };
+    const wide = { ...rows, cells: () => ['日', '', ' ', ...'https://x.io/abc'], continues: () => false };
     expect(linkAt({ col: 3, row: 0 }, wide)).toMatchObject({ url: 'https://x.io/abc', start: { col: 3, row: 0 } });
   });
 
-  it('takes mail and other addresses, and nothing that only looks like one', () => {
-    const only = (text: string) => ({ cells: () => [...text], continues: () => false });
-    expect(linkAt({ col: 0, row: 0 }, only('mailto:a@b.example'))?.url).toBe('mailto:a@b.example');
-    expect(linkAt({ col: 0, row: 0 }, only('example.com'))).toBeUndefined();
-    expect(linkAt({ col: 0, row: 0 }, only('https://'))).toBeUndefined();
+  it('takes web addresses only', () => {
+    const only = (text: string) => ({ ...rows, cells: () => [...text], continues: () => false });
+    expect(linkAt({ col: 0, row: 0 }, only('HTTP://a.example/b'))?.url).toBe('HTTP://a.example/b');
+    for (const other of ['mailto:a@b.example', 'hotel:5551234567', 'ssh://host', 'example.com', 'https://'])
+      expect(linkAt({ col: other.length - 1, row: 0 }, only(other))).toBeUndefined();
+  });
+
+  it('is nothing when the address may or may not go on in the next row', () => {
+    const unsure = { ...rows, guessed: (y: number) => y === 0 };
+    expect(linkAt({ col: 6, row: 0 }, unsure)).toBeUndefined();
+    // What comes next can't be part of an address, so this one ends at the edge either way.
+    const text = ['https://a.io/abc', '(see above) more'];
+    const ended = {
+      cells: (y: number) => [...(text[y] ?? '')],
+      continues: (y: number) => y === 0,
+      guessed: () => true,
+    };
+    expect(linkAt({ col: 6, row: 0 }, ended)?.url).toBe('https://a.io/abc');
   });
 });
 
@@ -503,7 +531,7 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.word).toEqual({ text: 'two', prevented: true });
   }, 60_000);
 
-  it('brackets a paste for a program that asked, once, and sends it as it is to one that did not', async () => {
+  it('brackets a paste for a program that asked, once, and sends it bare to one that did not', async () => {
     const got = await inTerminal(`
       const paste = (text, target = box) => {
         sent.length = 0;
@@ -520,10 +548,10 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       const hiddenField = paste('one\\ntwo', box.querySelector('textarea'));
       return { plain, bracketed, breakout, hiddenField, nothing: paste('\\x1b').sent };
     `);
-    expect(got.plain).toEqual({ sent: ['one\ntwo\n'], prevented: true });
-    expect(got.bracketed).toEqual({ sent: ['\x1b[200~one\ntwo\n\x1b[201~'], prevented: true });
-    expect(got.breakout.sent).toEqual(['\x1b[200~one\ntwo\n\x1b[201~']);
-    expect(got.hiddenField.sent).toEqual(['\x1b[200~one\ntwo\x1b[201~']);
+    expect(got.plain).toEqual({ sent: ['one\rtwo\r'], prevented: true });
+    expect(got.bracketed).toEqual({ sent: ['\x1b[200~one\rtwo\r\x1b[201~'], prevented: true });
+    expect(got.breakout.sent).toEqual(['\x1b[200~one\rtwo\r\x1b[201~']);
+    expect(got.hiddenField.sent).toEqual(['\x1b[200~one\rtwo\x1b[201~']);
     expect(got.nothing).toEqual([]);
   }, 60_000);
 
@@ -636,8 +664,8 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       return { lines: insert('touch a\\ntouch b\\n'), carriageReturn: insert('touch a\\rtouch b'), word: insert('é') };
     `);
     expect(got).toEqual({
-      lines: '\x1b[200~touch a\ntouch b\n\x1b[201~',
-      carriageReturn: '\x1b[200~touch a\ntouch b\x1b[201~',
+      lines: '\x1b[200~touch a\rtouch b\r\x1b[201~',
+      carriageReturn: '\x1b[200~touch a\rtouch b\x1b[201~',
       word: 'é',
     });
   }, 60_000);
@@ -781,5 +809,160 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.back).toEqual(got.size);
     expect(got.after.scrollback).toEqual(got.before.scrollback);
     expect(got.after.screen.at(-1)).toBe('line 59 and more');
+  }, 60_000);
+
+  /*
+   * Script for the tests below: numbered lines, the wheel turned by so many rows, a row's text, a ⌘-click, and how many
+   * lines are above the screen once `written` of them have been, by the number of the oldest.
+   */
+  const HELPERS = `
+    const line = (i) => 'line ' + i + '\\r\\n';
+    const lines = (from, n) => Array.from({ length: n }, (_, i) => line(from + i)).join('');
+    const canvas = box.querySelector('canvas');
+    const wheel = (rows) => {
+      const height = canvas.getBoundingClientRect().height / size.rows;
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: rows * height, bubbles: true, cancelable: true }));
+    };
+    const opened = [];
+    window.open = (url) => { opened.push(url); return null; };
+    const openAt = (col, row) => { opened.length = 0; click(col, row, { metaKey: true }); return opened[0]; };
+    const rowText = (row) => { drag([0, row], [size.cols - 1, row]); return emu.getSelection(); };
+    const above = (written) => {
+      wheel(-1e6);
+      const oldest = Number(rowText(0).replace('line ', ''));
+      wheel(1e6);
+      return written - oldest - (size.rows - 1);
+    };`;
+
+  it('draws nothing while no page shows it, and is up to date when one does', async () => {
+    const got = await inTerminal(`${HELPERS}
+      emu.write(lines(0, 100));
+      wheel(-30);
+      await wait();
+      const context = canvas.getContext('2d');
+      const fillRect = context.fillRect.bind(context);
+      let drawn = 0;
+      context.fillRect = (...at) => { drawn++; fillRect(...at); };
+      const during = async () => { drawn = 0; await wait(); return drawn; };
+      const shown = await during();
+      box.remove();
+      const away = await during();
+      emu.write(lines(100, 100));
+      const written = await during();
+      document.body.appendChild(box);
+      emu.fit();
+      const back = await during();
+      const thumb = document.querySelector('.terminal-scrollbar > div');
+      return { shown, away, written, back, thumb: !thumb.hidden, height: thumb.offsetHeight };
+    `);
+    expect(got).toMatchObject({ away: 0, written: 0, thumb: true });
+    expect(got.shown).toBeGreaterThan(0);
+    expect(got.back).toBeGreaterThan(0);
+    expect(got.height).toBeGreaterThan(0);
+  }, 60_000);
+
+  it.each([640, 2300])(
+    'scrolls back through 10,000 lines in a pane %i pixels wide',
+    async (width) => {
+      const got = await inTerminal(
+        `${HELPERS}
+      let fewest = Infinity;
+      emu.write(lines(0, 11_000));
+      // The library drops many lines at once when it is full, so the fewest it holds is what counts.
+      for (let from = 11_000; from < 50_000; from += 100) {
+        emu.write(lines(from, 100));
+        fewest = Math.min(fewest, above(from + 100));
+      }
+      const { scrollback, screen } = emu.text(200);
+      return { fewest, cols: size.cols, above: scrollback.length, joined: [...scrollback, ...screen].filter(Boolean) };
+    `,
+        { width },
+      );
+      expect(got.fewest).toBeGreaterThanOrEqual(10_000);
+      // Attaching reads the end of it only.
+      expect(got.above).toBe(200);
+      expect(got.joined.at(-1)).toBe('line 49999');
+      expect(got.joined[0]).toBe(`line ${50_000 - got.joined.length}`);
+    },
+    60_000,
+  );
+
+  it('opens just the address when it ends at the edge of the pane, in the scrollback too', async () => {
+    const got = await inTerminal(`${HELPERS}
+      const long = (n) => 'https://ex.com/' + 'a'.repeat(n - 15);
+      const edge = long(size.cols);
+      const wrapped = long(size.cols + 20);
+      emu.write([edge, 'next', wrapped, long(size.cols * 2), 'after'].join('\\r\\n') + '\\r\\n' + lines(0, 60));
+      const text = emu.text().scrollback.slice(0, 5).map((l) => l.length + l.slice(-4));
+      wheel(-1000);
+      const urls = [openAt(3, 0), openAt(3, 2), openAt(3, 3), openAt(3, 5)];
+      return {
+        cols: size.cols,
+        text,
+        right: [urls[0] === edge, urls[1] === wrapped, urls[2] === wrapped, urls[3] === long(size.cols * 2)],
+      };
+    `);
+    const { cols } = got;
+    expect(got.text).toEqual([`${cols}aaaa`, '4next', `${cols + 20}aaaa`, `${cols * 2}aaaa`, '5fter']);
+    expect(got.right).toEqual([true, true, true, true]);
+  }, 60_000);
+
+  it('opens nothing rather than a wrong address once a new width has wrapped the scrollback again', async () => {
+    const got = await inTerminal(`${HELPERS}
+      const narrow = size.cols - 20;
+      const edge = 'https://ex.com/' + 'a'.repeat(narrow - 15);
+      emu.write([edge, 'next', edge, '(next)', 'https://ex.com/short'].join('\\r\\n') + '\\r\\n' + lines(0, 60));
+      while (size.cols > narrow) {
+        box.style.width = box.clientWidth - 4 + 'px';
+        Object.assign(size, emu.fit());
+      }
+      wheel(-1000);
+      const now = [openAt(3, 0), openAt(3, 2), openAt(3, 4)];
+      emu.write([edge, 'next'].join('\\r\\n') + '\\r\\n' + lines(100, 40));
+      wheel(1000);
+      wheel(-(42 - (size.rows - 1)));
+      return { cols: size.cols - narrow, ends: [now[0], now[1] === edge, now[2]], later: [0, 1, 2, 3].map((y) => openAt(3, y)).filter(Boolean).map((u) => u === edge) };
+    `);
+    expect(got).toEqual({ cols: 0, ends: [null, true, 'https://ex.com/short'], later: [true] });
+  }, 60_000);
+
+  it('keeps the selection and the view on their text when old lines are dropped, and lets a dropped one go', async () => {
+    const got = await inTerminal(
+      `${HELPERS}
+      // Filled until the library has dropped lines once, then to a little before it does again.
+      let n = size.rows * 2;
+      emu.write(lines(0, n));
+      let kept = 0;
+      while (above(n) >= kept) {
+        kept = above(n);
+        emu.write(line(n++));
+      }
+      const page = kept + 1 - above(n);
+      emu.write(lines(n, page - 50));
+      n += page - 50;
+      const before = above(n);
+      wheel(-10);
+      const topRow = rowText(0);
+      drag([0, 3], [size.cols - 1, 4]);
+      const chosen = emu.getSelection();
+      // More than was dropped comes in the same write, so the scrollback is longer after it than before.
+      emu.write(lines(n, page + 40));
+      n += page + 40;
+      const after = emu.getSelection();
+      const topAfter = rowText(0);
+      const grew = above(n) - before;
+      wheel(-10);
+      drag([0, 3], [size.cols - 1, 4]);
+      emu.write(lines(n, page * 4));
+      return { page, grew, chosen, after, topRow, topAfter, gone: emu.getSelection() };
+    `,
+      { scrollback: 1 },
+    );
+    expect(got.page).toBeGreaterThan(100);
+    expect(got.grew).toBeGreaterThan(0);
+    expect(got.chosen).toMatch(/^line \d+\nline \d+$/);
+    expect(got.after).toBe(got.chosen);
+    expect(got.topAfter).toBe(got.topRow);
+    expect(got.gone).toBe('');
   }, 60_000);
 });

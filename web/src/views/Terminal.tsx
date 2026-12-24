@@ -7,7 +7,7 @@ import { TERMINAL_PORT_MESSAGE, type TerminalBridge } from '../desktop';
 import { setDraft } from '../draft';
 import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
 import { quoted } from '../sessions';
-import { attachBlock, homeOf, tildePath } from '../terminal/attach';
+import { ATTACH_SCROLLBACK_LINES, attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
 import { HOME_TERMINAL } from '../terminal/home';
 import { closeTerminal, type LiveTerminal, liveTerminals, type Phase, shellsElsewhere } from '../terminal/live';
@@ -210,7 +210,7 @@ export function TerminalPane({
     const emu = live?.emulator();
     if (!emu) return;
     const selection = emu.hasSelection() ? emu.getSelection() : undefined;
-    const block = attachBlock({ selection, ...emu.text() }, { cwd: where, home: homeOf(where) });
+    const block = attachBlock({ selection, ...emu.text(ATTACH_SCROLLBACK_LINES) }, { cwd: where, home: homeOf(where) });
     if (block) setDraft(block, draftFor, { append: true });
   }, [live, where, draftFor]);
   const attachNow = useRef(attach);

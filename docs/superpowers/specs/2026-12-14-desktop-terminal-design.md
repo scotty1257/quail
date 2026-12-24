@@ -43,7 +43,13 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
 - **The pane:** one terminal per conversation view, beside the transcript like the 3D viewer (below it when the
   window is narrow). View ▸ Terminal (⌃`) toggles it; it remembers being open per conversation for the window's life.
   Covey colours for both themes, the app's monospace font, fit-to-pane on resize, ⌘C copies a selection, ⌘V pastes,
-  ⌘K clears. Links open through the existing link handler.
+  ⌘K clears. A pasted line break is sent as Return, as Terminal.app does.
+- **Scrollback:** at least 10,000 lines at up to 300 columns, more in a narrower pane; up to 40 MB for each terminal,
+  taken as it fills. The library drops the oldest rows some hundreds at a time and doesn't say which rows had wrapped,
+  so `web/src/terminal/history.ts` follows them. A terminal no page shows draws nothing.
+- **Links:** a ⌘-click opens http and https addresses only, through the existing link handler. After the pane's width
+  changes, nobody can say which of the rows already in the scrollback ran on into the next, so an address that may or
+  may not go on past the pane's edge there is no link: a wrong address is worse than none.
 - **Reading it:** the pane's **Attach to message** button (⌘⇧A while it has focus) puts the selection, or the visible
   screen plus up to 200 lines of scrollback, into the composer as a fenced `text` block headed
   `Terminal (<cwd with ~>):`, escape codes and trailing blank lines stripped, capped at 16 KB (the start is cut and

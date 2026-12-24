@@ -115,6 +115,8 @@ export function wordAround(cells: string[], col: number): { from: number; to: nu
 export interface TerminalSelection {
   span(): Span | undefined;
   clear(): void;
+  /** Keeps the selection on its text once the oldest `count` rows are gone, or drops it when it began in them. */
+  rowsDropped(count: number): void;
   dispose(): void;
 }
 
@@ -227,6 +229,13 @@ export function addSelection(
   return {
     span: () => span,
     clear: () => select(undefined),
+    rowsDropped(count) {
+      if (count === 0) return;
+      const up = (cell: Cell): Cell => ({ ...cell, row: cell.row - count });
+      select(span && span.start.row >= count ? { start: up(span.start), end: up(span.end) } : undefined);
+      if (anchor && anchor.row < count) stopDragging();
+      else if (anchor) anchor = up(anchor);
+    },
     dispose() {
       stopDragging();
       document.removeEventListener('click', onClick);

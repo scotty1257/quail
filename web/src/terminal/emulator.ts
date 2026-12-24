@@ -12,6 +12,7 @@
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { colorSlots, themed } from './colors';
+import { followRows, type History } from './history';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addLinks } from './links';
@@ -31,9 +32,10 @@ export interface Emulator {
   getSelection(): string;
   /**
    * The screen, top to bottom, and the scrollback above it, oldest first, as plain text with trailing spaces gone.
-   * A line the program wrapped at the pane's width is one entry, not several.
+   * A line the program wrapped at the pane's width is one entry, not several. `above` is how many lines of the
+   * scrollback to read, the newest: all of them can take half a second.
    */
-  text(): { screen: string[]; scrollback: string[] };
+  text(above?: number): { screen: string[]; scrollback: string[] };
   /** Clears the scrollback and the screen above the line being typed, which moves to the top (⌘K). */
   clear(): void;
   focus(): void;
@@ -50,9 +52,15 @@ export interface EmulatorOptions {
   colors: TerminalColors;
   fontFamily: string;
   fontSize: number;
-  /** Lines kept above the screen. */
+  /** Lines to keep above the screen, at least: the oldest go some hundreds at a time. */
   scrollback?: number;
 }
+
+/**
+ * What a line of scrollback takes of ghostty, which counts its limit in bytes: about 13 for each column, used or not,
+ * so this is a line in a pane 300 columns wide. In one 80 wide the same room holds four times as many.
+ */
+const BYTES_PER_LINE = 4000;
 
 let ghostty: Promise<Ghostty> | undefined;
 
@@ -66,14 +74,16 @@ function loadGhostty(): Promise<Ghostty> {
 }
 
 /**
- * The WASM, making terminals whose cells come in the colours `setColors` was last given (colors.ts). The library has
- * no way to change a terminal's palette, but lets a page hand it the `Ghostty` that makes one.
+ * The WASM, making a terminal whose cells come in the colours `setColors` was last given (colors.ts) and whose rows
+ * are followed into the scrollback (history.ts). The library can do neither, but lets a page hand it the `Ghostty`
+ * that makes its terminal, which it does as it opens.
  */
-function themeable(
+function ownGrid(
   shared: Ghostty,
   colors: TerminalColors,
-): { ghostty: Ghostty; setColors(colors: TerminalColors): void } {
+): { ghostty: Ghostty; setColors(colors: TerminalColors): void; history(): History } {
   let recolor = themed(colors);
+  let history: History | undefined;
   const ghostty: Ghostty = Object.create(shared);
   ghostty.createTerminal = (cols, rows, config) => {
     const grid = shared.createTerminal(cols, rows, { ...config, ...colorSlots() });
@@ -82,10 +92,15 @@ function themeable(
     // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
     grid.getLine = (y) => getLine(y)?.map(recolor) ?? null;
     grid.getScrollbackLine = (y) => getScrollbackLine(y)?.map(recolor) ?? null;
+    history = followRows(grid);
     return grid;
   };
   return {
     ghostty,
+    history() {
+      if (!history) throw new Error('The terminal is not open yet.');
+      return history;
+    },
     setColors(next) {
       recolor = themed(next);
     },
@@ -94,13 +109,13 @@ function themeable(
 
 /** Draws a terminal in `parent`, sized to it. */
 export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): Promise<Emulator> {
-  const palette = themeable(await loadGhostty(), o.colors);
+  const grid = ownGrid(await loadGhostty(), o.colors);
   const term = new Terminal({
-    ghostty: palette.ghostty,
+    ghostty: grid.ghostty,
     theme: o.colors,
     fontFamily: o.fontFamily,
     fontSize: o.fontSize,
-    scrollback: o.scrollback ?? 10_000,
+    scrollback: (o.scrollback ?? 10_000) * BYTES_PER_LINE,
     cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
   const fitter = new FitAddon();
@@ -109,36 +124,47 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   term.open(parent);
   // The library makes the pane editable to hear the keyboard; the browser's caret in it is not the terminal's cursor.
   parent.style.caretColor = 'transparent';
+  const history = grid.history();
   const selection = addSelection(term, parent, (y) => rowCells(term, y));
   const scrollbar = addScrollbar(term, parent);
+  drawOnlyWhileShown(term, parent, scrollbar.update);
   takePastes(term, parent);
   takeInsertedText(term, parent);
   takeWheel(term);
-  addLinks(term, parent, { cells: (y) => rowCells(term, y), continues: (y) => continues(term, y) });
+  addLinks(term, parent, {
+    cells: (y) => rowCells(term, y),
+    continues: (y) => continues(term, history, y),
+    guessed: (y) => inScrollback(term, y) && history.runsOn(y) === undefined,
+  });
   const keys = takeKeys(term, parent);
   const selected = () => {
     const span = selection.span();
     if (!span) return '';
     return selectedText(span.start, span.end, {
       cells: (y, from, to) => rowCells(term, y).slice(from, to).join(''),
-      continues: (y) => continues(term, y),
+      continues: (y) => continues(term, history, y),
     });
   };
   giveCopies(parent, selected);
+  let dropped = 0;
+  /** A selection counts its rows from the oldest one kept, so it moves up by those that were dropped. */
+  const followDropped = () => {
+    selection.rowsDropped(history.dropped() - dropped);
+    dropped = history.dropped();
+  };
   let writing = false;
   const write = (data: string) => {
-    const before = { screen: term.buffer.active.type, scrollback: term.getScrollbackLength(), up: term.getViewportY() };
+    const before = { screen: term.buffer.active.type, added: history.added(), up: term.getViewportY() };
     writing = true;
     term.write(data);
     writing = false;
     const sameScreen = term.buffer.active.type === before.screen;
-    const added = term.getScrollbackLength() - before.scrollback;
-    // A selection counts its rows from the oldest line kept: once some are dropped, or another screen shows, the same
-    // rows hold other text.
-    if (!sameScreen || added < 0) selection.clear();
-    // ghostty-web goes to the bottom on every write. The view counts from there, so the lines that came are added to
+    // Another screen has other text in the same rows.
+    if (!sameScreen) selection.clear();
+    followDropped();
+    // ghostty-web goes to the bottom on every write. The view counts from there, so the rows that came are added to
     // stay on the same text. Nothing is drawn in between.
-    if (sameScreen && before.up > 0) term.scrollToLine(before.up + Math.max(0, added));
+    if (sameScreen && before.up > 0) term.scrollToLine(before.up + history.added() - before.added);
     scrollbar.update();
   };
   // What is sent while output is written is the emulator's answer to a program, and not the owner's typing.
@@ -157,22 +183,28 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       const wanted = fitter.proposeDimensions();
       if (wanted && wanted.cols > 0 && wanted.rows > 0 && (wanted.cols !== term.cols || wanted.rows !== term.rows)) {
         term.resize(wanted.cols, wanted.rows);
+        followDropped();
       }
       return { cols: term.cols, rows: term.rows };
     },
     hasSelection: () => selection.span() !== undefined,
     getSelection: selected,
-    text() {
+    text(above = Number.POSITIVE_INFINITY) {
       // The active buffer: a full-screen program (vim, less) draws on the alternate one, which has no scrollback.
       const buffer = term.buffer.active;
-      const rows: Row[] = [];
-      for (let y = 0; y < buffer.length; y++) {
-        rows.push({ text: rowCells(term, y).join(''), continues: continues(term, y) });
+      const top = Math.max(0, buffer.length - term.rows);
+      let first = top;
+      for (let lines = 0; first > 0 && lines < above; ) {
+        first--;
+        if (first === 0 || !continues(term, history, first - 1)) lines++;
       }
-      const top = Math.max(0, rows.length - term.rows);
+      const rows: Row[] = [];
+      for (let y = first; y < buffer.length; y++) {
+        rows.push({ text: rowCells(term, y).join(''), continues: continues(term, history, y) });
+      }
       const lines = joinRows(rows);
       // A line that starts in the scrollback and runs onto the screen stays in the scrollback.
-      const firstOnScreen = lines.findIndex((line) => line.start >= top);
+      const firstOnScreen = lines.findIndex((line) => first + line.start >= top);
       const split = firstOnScreen < 0 ? lines.length : firstOnScreen;
       return {
         scrollback: lines.slice(0, split).map((l) => l.text),
@@ -200,7 +232,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     },
     focus: () => term.focus(),
     setColors(colors) {
-      palette.setColors(colors);
+      grid.setColors(colors);
       // Changing options.theme after open() isn't supported yet; the renderer takes a new one for the cursor and the
       // selection, and draws every row again.
       term.renderer?.setTheme(colors);
@@ -250,7 +282,7 @@ function takeInsertedText(term: Terminal, parent: HTMLElement): void {
   const insert = (e: InputEvent) => {
     if (e.isComposing || (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText')) return;
     const text = pastedText(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
-    if (text.includes('\n')) term.paste(text);
+    if (text.includes('\r')) term.paste(text);
     else if (text) term.input(text, true);
   };
   parent.addEventListener('beforeinput', insert, { capture: true });
@@ -308,15 +340,44 @@ function giveCopies(parent: HTMLElement, selected: () => string): void {
 }
 
 /**
- * Whether row y of the active buffer runs on into the next. On the screen ghostty says so (its `isWrapped` is true
- * for a row that continues the one above, as in xterm.js). It keeps no such flag once a row has scrolled into the
- * scrollback, so there a row is taken to continue when its last cell holds something, or the empty half (width 0) of a
- * wide character that ended there or went to the next row: a line that fills the width exactly and then ends is joined
- * to the next, which is rarer than a long URL wrapped at the pane's edge.
+ * Lets the renderer work only while `parent` is in the page. ghostty-web asks it to draw on every frame, and scrolled
+ * up it draws every row each time, though the terminal of another conversation shows nowhere. Once back in the page,
+ * everything is drawn, since only the rows that changed would be, and `shown` is called.
  */
-function continues(term: Terminal, y: number): boolean {
+function drawOnlyWhileShown(term: Terminal, parent: HTMLElement, shown: () => void): void {
+  const renderer = term.renderer;
+  if (!renderer) return;
+  const render = renderer.render.bind(renderer);
+  let missed = false;
+  renderer.render = (grid, all, ...view) => {
+    if (!parent.isConnected) {
+      missed = true;
+      return;
+    }
+    render(grid, all || missed, ...view);
+    if (missed) shown();
+    missed = false;
+  };
+}
+
+/** Whether row y of the active buffer is above the screen. A full-screen program's has no such rows. */
+function inScrollback(term: Terminal, y: number): boolean {
   const buffer = term.buffer.active;
-  if (buffer.type !== 'normal' || y >= buffer.length - term.rows) return buffer.getLine(y + 1)?.isWrapped === true;
+  return buffer.type === 'normal' && y < buffer.length - term.rows;
+}
+
+/**
+ * Whether row y of the active buffer runs on into the next. On the screen ghostty says so (its `isWrapped` is true
+ * for a row that continues the one above, as in xterm.js), and `history` says it for the scrollback. Where that can't,
+ * a row is taken to run on when its last cell holds something, or the empty half (width 0) of a wide character that
+ * ended there or went to the next row: a line that fills the width exactly and then ends is joined to the next, which
+ * is rarer than a long line wrapped at the pane's edge.
+ */
+function continues(term: Terminal, history: History, y: number): boolean {
+  const buffer = term.buffer.active;
+  if (!inScrollback(term, y)) return buffer.getLine(y + 1)?.isWrapped === true;
+  const known = history.runsOn(y);
+  if (known !== undefined) return known;
   const last = buffer.getLine(y)?.getCell(term.cols - 1);
   return last !== undefined && (last.getCodepoint() !== 0 || last.getWidth() === 0);
 }

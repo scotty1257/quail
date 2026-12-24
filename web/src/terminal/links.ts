@@ -11,21 +11,27 @@ export interface Link extends Span {
   url: string;
 }
 
-/** The rows of the active buffer: their text, a string for each cell, and whether each runs on into the next. */
+/** The rows of the active buffer. */
 export interface LinkRows {
+  /** A row's text, a string for each cell. */
   cells(row: number): string[];
+  /** Whether a row runs on into the next. */
   continues(row: number): boolean;
+  /** Whether that is only a guess, from a row that is full to its last cell. */
+  guessed(row: number): boolean;
 }
 
-/** What ghostty-web takes for an address, less the punctuation that ends the sentence around it. */
-const ADDRESS =
-  /(?:https?:\/\/|mailto:|ftp:\/\/|ssh:\/\/|git:\/\/|tel:|magnet:|gemini:\/\/|gopher:\/\/|news:)[\w\-.~:/?#@!$&*+,;=%]+/gi;
+/** A web address that is no part of a longer word, less the punctuation that ends the sentence around it. */
+const ADDRESS = /(?<!\w)https?:\/\/[\w\-.~:/?#@!$&*+,;=%]+/gi;
 const SENTENCE_END = /[.,;!?)\]]+$/;
 
 /** How many rows above and below the pointer a line is read: longer than any address, and quick on every move. */
 const MAX_ROWS = 100;
 
-/** The address at a cell, whole, whichever of its rows the cell is on. */
+/**
+ * The address at a cell, whole, whichever of its rows the cell is on. Undefined too when it is only a guess that the
+ * address goes on in the next row: half an address, or one with the next line's first word on its end, is another one.
+ */
 export function linkAt(at: Cell, rows: LinkRows): Link | undefined {
   let first = at.row;
   while (first > 0 && at.row - first < MAX_ROWS && rows.continues(first - 1)) first--;
@@ -46,7 +52,10 @@ export function linkAt(at: Cell, rows: LinkRows): Link | undefined {
   for (const match of line.matchAll(ADDRESS)) {
     const url = match[0].replace(SENTENCE_END, '');
     const end = match.index + url.length - 1;
-    if (pointed >= match.index && pointed <= end) return { url, start: cellOf[match.index], end: cellOf[end] };
+    if (pointed < match.index || pointed > end) continue;
+    const link = { url, start: cellOf[match.index], end: cellOf[end] };
+    for (let row = link.start.row; row < link.end.row; row++) if (rows.guessed(row)) return undefined;
+    return link;
   }
   return undefined;
 }
