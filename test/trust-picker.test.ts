@@ -90,10 +90,10 @@ describe('what a project needs trust for, as data', () => {
 });
 
 describe('the names a project gives its files', () => {
-  it('are shown on one line, without the marks that turn a sentence round', () => {
+  it('are shown on one line, what can’t be seen in them written out', () => {
     const s = settingsOf(project({ '.quail/commands/x\u202Egpj\nb.md': 'Do: !`ls`\n' }));
-    expect(s.untrusted).toMatch(/^\.quail\/commands\/xgpj b\.md runs shell commands\. They stay off/);
-    expect(s.trustNeeds?.needs).toEqual(['.quail/commands/xgpj b.md runs shell commands']);
+    expect(s.untrusted).toMatch(/^\.quail\/commands\/x\\u202egpj\\nb\.md runs shell commands\. They stay off/);
+    expect(s.trustNeeds?.needs).toEqual(['.quail/commands/x\\u202egpj\\nb.md runs shell commands']);
   });
 
   it('are shown that way once they are trusted too, which `quail trust` prints in a shell', () => {
@@ -102,7 +102,7 @@ describe('the names a project gives its files', () => {
       '.agents/skills/a\u202Eb/SKILL.md': '---\nname: ab\ndescription: x\n---\n',
     });
     expect(trustedSummary(trustProject(dir), dir)).toMatch(
-      /^Trusted \.quail\/commands\/xgpj\.md, skill ab as they are now/,
+      /^Trusted \.quail\/commands\/x\\u001b\[2J\\u202egpj\.md, skill a\\u202eb as they are now/,
     );
   });
 });

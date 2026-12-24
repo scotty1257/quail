@@ -348,7 +348,7 @@ describe('the rest of Health', () => {
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'SKILL.md'), '---\nname: x\ndescription: x\n---\n');
     const { detail, fix } = skillsCheck(cwd, 'terminal');
-    expect(detail).toContain('.quail/skills/x ✓ Skills all fine/SKILL.md waits for /trust');
+    expect(detail).toContain('.quail/skills/x\\u202e\\n✓ Skills all fine/SKILL.md waits for /trust');
     expect(`${detail}${fix}`).not.toMatch(/[\n\u202E]/);
   });
 

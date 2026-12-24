@@ -2,6 +2,7 @@ import { basename, dirname, relative } from 'node:path';
 import { descriptorFor } from '../interaction/commands';
 import { MAX_TRUST_FILE } from '../settings';
 import { readSmallFile } from '../util/smallfile';
+import { inOneLine } from '../util/text';
 import type { CustomCommand } from './commands';
 import { parseFrontmatter, type Skill } from './skills';
 
@@ -66,7 +67,7 @@ export function waitingSkillNotice(cmd: string, waiting: string[], cwd: string):
   if (!file) return undefined;
   return [
     `The project skill ${word} isn't trusted as it is now:`,
-    `read ${relative(cwd, file)}, then run /trust (or \`quail trust\`) to use it.`,
+    `read ${inOneLine(relative(cwd, file))}, then run /trust (or \`quail trust\`) to use it.`,
   ].join(' ');
 }
 

@@ -4,7 +4,7 @@ import { hiddenSkills } from '../custom/skillcommand';
 import { scanSkills } from '../custom/skills';
 import { trustChanges } from '../settings';
 import { surface } from '../util/surface';
-import { displayText } from '../util/text';
+import { inOneLine } from '../util/text';
 import type { Check } from './check';
 
 /**
@@ -17,7 +17,7 @@ export function skillsCheck(cwd: string, at = surface()): Check {
   // The names are the project's own words, so each is shown on one line, as plain text.
   const shown = (file: string) => {
     const rel = relative(cwd, file);
-    return displayText(rel.startsWith('..') ? file : rel);
+    return inOneLine(rel.startsWith('..') ? file : rel);
   };
   const project = skills.filter((s) => s.source === 'project').length;
   const plugin = skills.filter((s) => s.source === 'plugin').length;
@@ -26,14 +26,14 @@ export function skillsCheck(cwd: string, at = surface()): Check {
   const parts = [skills.length ? `${skills.length} loaded (${counts})` : 'none'];
   const fixes: string[] = [];
   if (skipped.length) {
-    parts.push(`skipped ${skipped.map((s) => `${displayText(s.folder)} (${s.reason})`).join(', ')}`);
+    parts.push(`skipped ${skipped.map((s) => `${inOneLine(s.folder)} (${s.reason})`).join(', ')}`);
     fixes.push(`Fix the SKILL.md of ${skipped.map((s) => shown(s.file)).join(', ')}`);
   }
   if (waiting.length) {
     const one = waiting.length === 1;
     parts.push(`${waiting.map(shown).join(', ')} ${one ? 'waits' : 'wait'} for /trust`);
     const changed = trustChanges(cwd).filter((p) => /\/skills\//.test(p));
-    if (changed.length) parts.push(`${changed.map(displayText).join(', ')} changed since /trust`);
+    if (changed.length) parts.push(`${changed.map(inOneLine).join(', ')} changed since /trust`);
     const how = at === 'terminal' ? '/trust (or `quail trust`)' : '/trust in a conversation there';
     fixes.push(`Read ${one ? 'it' : 'them'}, then run ${how} to load project skills`);
   }

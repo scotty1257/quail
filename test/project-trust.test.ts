@@ -33,6 +33,9 @@ const fakeHome = await vi.hoisted(async () => {
 import { shellInit } from '../src/cli/shellcmd';
 import { DEFAULTS } from '../src/config';
 import { type CustomCommand, expandCommand, loadCommands } from '../src/custom/commands';
+import { waitingSkillNotice } from '../src/custom/skillcommand';
+import { scanSkills } from '../src/custom/skills';
+import { skillsCheck } from '../src/doctor/skills';
 import { installHint, serverFor } from '../src/lsp/servers';
 import {
   decide,
@@ -300,6 +303,26 @@ describe('a settings.toml with a mistake in its rules', () => {
     expect(broken.rules).toEqual(held.rules);
     expect(broken.mistakes).toMatch(/can't read/);
     expect(withAddedRules(broken, fixed).rules.deny).toEqual(['run_command(rm *)']);
+  });
+});
+
+describe('the names of a project’s files, where trust is asked for and given', () => {
+  it('stand on one line, what can’t be seen in them written out', () => {
+    const skill = '---\nname: abc\ndescription: d\n---\nbody';
+    const dir = project({
+      '.claude/skills/a\n✓ b\u202e/SKILL.md': skill,
+      '.quail/commands/c\nd.md': 'date: !`date`',
+    });
+    const s = loadSettings(structuredClone(DEFAULTS), dir);
+    const names = ['.quail/commands/c\\nd.md', 'a\\n✓ b\\u202e'];
+    const said = [s.untrusted, waitingSkillNotice('/abc', scanSkills(dir).waiting, dir), skillsCheck(dir).detail];
+    for (const text of [...said, trustedSummary(trustProject(dir), dir)]) {
+      expect(text).toContain(names[1]);
+      expect(text).not.toMatch(/[\n\u202e]/);
+    }
+    expect(s.untrusted).toContain(names[0]);
+    writeFileSync(join(dir, '.claude/skills/a\n✓ b\u202e/SKILL.md'), `${skill} changed`);
+    expect(loadSettings(structuredClone(DEFAULTS), dir).untrusted).not.toMatch(/[\n\u202e]/);
   });
 });
 

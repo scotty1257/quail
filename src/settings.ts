@@ -29,7 +29,7 @@ import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
 import { surface } from './util/surface';
-import { displayText, nameSlug, tailText } from './util/text';
+import { inOneLine, nameSlug, tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -569,9 +569,12 @@ const SETTINGS_NEED = '.quail/settings.toml has hooks, checks or allow rules';
 const SCRIPTS_CAVEAT =
   "Trusting runs these hooks and checks as written; the scripts they call aren't checked again when they change.";
 
-const listed = (cwd: string, paths: string[]) => paths.map((p) => displayText(relative(cwd, p) || p)).join(', ');
+const listed = (cwd: string, paths: string[]) => paths.map((p) => inOneLine(relative(cwd, p) || p)).join(', ');
 
-/** Trusted files as a reader wants them: one entry per skill folder (`skill name (N files)`), other files by path. */
+/**
+ * Trusted files as a reader wants them: one entry per skill folder (`skill name (N files)`), other files by path. Each
+ * on one line, what can't be seen in it written out: the project chose the names.
+ */
 function trustedNames(files: string[]): string[] {
   const skills = new Map<string, number>();
   const names: string[] = [];
@@ -586,9 +589,9 @@ function trustedNames(files: string[]): string[] {
     skills.set(skill, (skills.get(skill) ?? 0) + 1);
   }
   return names.map((n) => {
-    if (!n.startsWith('\0')) return displayText(n);
+    if (!n.startsWith('\0')) return inOneLine(n);
     const count = skills.get(n.slice(1)) ?? 1;
-    return `skill ${displayText(n.slice(1))}${count > 1 ? ` (${count} files)` : ''}`;
+    return `skill ${inOneLine(n.slice(1))}${count > 1 ? ` (${count} files)` : ''}`;
   });
 }
 
@@ -769,8 +772,8 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     const needs = changed.length
       ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
       : needsTrust;
-    // The names are the project's own words, so they are shown as plain text.
-    const shown = needs.map(displayText);
+    // Names from a project that isn't trusted yet: none may start a line that reads as quail's own.
+    const shown = needs.map(inOneLine);
     const again = trusted || recordHere(cwd) !== undefined;
     const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
     const note = oldTrustNote();
