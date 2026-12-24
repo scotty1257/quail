@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildMapDisplay,
+  MAP_MAX_ELEVATION,
   MAP_MAX_LABEL,
   MAP_MAX_POINTS,
   MAP_MAX_PROFILE,
@@ -526,6 +527,8 @@ describe('a route with steps and a climb', () => {
     ['a profile over the cap', { profile: Array.from({ length: MAP_MAX_PROFILE + 1 }, () => 1) }],
     ['an elevation that is not finite', { profile: [1, Number.NaN] }],
     ['a profile without a route', { route: undefined }],
+    ['an elevation past anywhere', { profile: [0, MAP_MAX_ELEVATION + 1] }],
+    ['a depth past anywhere', { profile: [-MAP_MAX_ELEVATION - 1, 0] }],
     ['a negative climb', { climb: -1 }],
     ['a negative descent', { descent: -1 }],
   ])('refuses %s', (_name, over) => {

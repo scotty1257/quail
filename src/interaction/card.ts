@@ -16,17 +16,27 @@ import { isSourceUrl } from './citations';
 import { isPlainLine, plainLabel } from './plainline';
 import { isWeatherDate } from './weather';
 
+/** The most rows a table carries: more than anyone reads in a conversation. */
 export const CARD_MAX_ROWS = 200;
+/** The most columns a table carries: past this a grid no longer fits a screen, so JSON stays a tree. */
 export const CARD_MAX_COLUMNS = 12;
 /** The longest string cell, in UTF-16 units, as every length here is measured. */
 export const CARD_MAX_CELL = 200;
 /** All string cells of one table together: a full grid of the longest cells would not fit a frame. */
 export const CARD_MAX_TABLE_TEXT = 100_000;
+/** The most todos, notes or memories one list shows. */
 export const CARD_MAX_ITEMS = 50;
+/** The most files one search result shows. */
 export const CARD_MAX_FILES = 30;
+/** The most matched lines one search result shows, over all its files. */
 export const CARD_MAX_HITS = 200;
+/** The most compiler problems one card lists: the first ones are what gets fixed. */
 export const CARD_MAX_PROBLEMS = 50;
+/** The longest JSON a card carries, so the tree stays quick to draw and well inside a frame. */
 export const CARD_MAX_JSON = 65_536;
+/** How deep a card's JSON may nest: a tree is drawn by recursion, and a deeper one would overflow the drawer. */
+export const CARD_MAX_JSON_DEPTH = 100;
+/** The most calculations one card holds. */
 export const CARD_MAX_CALC_LINES = 8;
 const MAX_ZONES = 3;
 /** A table's title and a clock zone's label. */
@@ -52,6 +62,7 @@ export interface TableCard {
   more?: number;
 }
 
+/** One calculation as the calculator wrote it: the expression and what it came to. */
 export interface CalcLine {
   expression: string;
   result: string;
@@ -75,6 +86,7 @@ export interface PageCard {
   cut?: true;
 }
 
+/** A todo, note or memory on a list card. `created` is ms since 1970. */
 export interface ListItem {
   id: number;
   text: string;
@@ -104,7 +116,7 @@ export interface MatchFile {
   hits: MatchHit[];
 }
 
-/** `total` is every match found, `more` those this card leaves out. */
+/** `total` is every match found, `more` those this card leaves out: `total` less the hits shown. */
 export interface MatchesCard {
   kind: 'matches';
   query?: string;
@@ -113,6 +125,7 @@ export interface MatchesCard {
   more?: number;
 }
 
+/** One compiler error or warning, `line` and `column` counted from 1. */
 export interface Problem {
   file: string;
   line?: number;
@@ -167,6 +180,7 @@ export interface MergedCalcCard extends CalcCard {
   more?: number;
 }
 
+/** One card of a turn as it is drawn, under the id of the first result it came from. */
 export interface MergedCard {
   id: string;
   card: CardDisplay | MergedCalcCard | PagesCard;
@@ -308,7 +322,7 @@ function readMatches(v: Record<string, unknown>): MatchesCard | undefined {
   if (!maybe(v.query, (q) => isText(q, MAX_LINE)) || !maybe(v.more, isPositive)) return undefined;
   const files = readList(v.files, 1, CARD_MAX_FILES, readFile);
   if (!files || hitCount(files) > CARD_MAX_HITS) return undefined;
-  if (!isCount(v.total) || v.total < hitCount(files)) return undefined;
+  if (!isCount(v.total) || v.total - hitCount(files) !== ((v.more as number | undefined) ?? 0)) return undefined;
   return defined({ ...(v as unknown as MatchesCard), files });
 }
 
@@ -343,10 +357,22 @@ function isJson(text: string): boolean {
 const hasPlainStrings = (json: string) =>
   (json.match(JSON_STRING) ?? []).every((token) => isPlainLine(JSON.parse(token), Number.POSITIVE_INFINITY));
 
+/** How deep the arrays and objects of valid JSON nest, counted in one pass rather than by walking the value. */
+function jsonDepth(json: string): number {
+  let depth = 0;
+  let deepest = 0;
+  for (const char of json.replace(JSON_STRING, '')) {
+    if (char === '[' || char === '{') deepest = Math.max(deepest, ++depth);
+    else if (char === ']' || char === '}') depth--;
+  }
+  return deepest;
+}
+
 function readJson(v: Record<string, unknown>): JsonCard | undefined {
   const { text } = v;
   if (!onlyKeys(v, ['kind', 'text']) || typeof text !== 'string' || text.length > CARD_MAX_JSON) return undefined;
-  return isJson(text) && hasPlainStrings(text) ? { kind: 'json', text } : undefined;
+  if (!isJson(text) || jsonDepth(text) > CARD_MAX_JSON_DEPTH) return undefined;
+  return hasPlainStrings(text) ? { kind: 'json', text } : undefined;
 }
 
 function isTimeZone(v: unknown): v is string {
@@ -403,6 +429,20 @@ const optionalLabel = (text: string | null | undefined, max: number) => plainLab
 
 /** How many were left out altogether, or undefined for none, which a card does not say. */
 const leftOut = (dropped: number, already = 0) => dropped + already || undefined;
+
+/**
+ * The first `max` inputs that make a readable item, so one bad item costs itself and not the card. The caller counts
+ * every input not kept in `more`.
+ */
+function firstReadable<I, T>(inputs: I[], max: number, make: (input: I) => T | undefined): T[] {
+  const kept: T[] = [];
+  for (const input of inputs) {
+    if (kept.length === max) break;
+    const item = make(input);
+    if (item !== undefined) kept.push(item);
+  }
+  return kept;
+}
 
 /** A value's JSON, or undefined when it has none (a cycle, a bigint, a function, nesting too deep). */
 function jsonOf(value: unknown): string | undefined {
@@ -482,6 +522,7 @@ function canonicalUrl(raw: string): string {
   }
 }
 
+/** The card for a fetched page: its address as a URL parser writes it, and a date only when it is a real one. */
 export function buildPageCard(input: Omit<PageCard, 'kind'>): PageCard | undefined {
   return checked(
     defined({
@@ -507,13 +548,8 @@ export interface ListItemInput {
   created?: number;
 }
 
-export function buildListCard(input: {
-  of: ListCard['of'];
-  items: ListItemInput[];
-  changed?: number;
-  more?: number;
-}): ListCard | undefined {
-  const items = input.items.slice(0, CARD_MAX_ITEMS).map((item) =>
+function tidyItem(item: ListItemInput): ListItem | undefined {
+  return readItem(
     defined({
       id: item.id,
       text: plainLabel(item.text, MAX_ITEM_TEXT),
@@ -522,6 +558,20 @@ export function buildListCard(input: {
       created: item.created,
     }),
   );
+}
+
+/**
+ * The card for a list of todos, notes or memories. An item that cannot be shown is counted in `more`; a list that had
+ * items and can show none of them is undefined, where a list with none to begin with says so.
+ */
+export function buildListCard(input: {
+  of: ListCard['of'];
+  items: ListItemInput[];
+  changed?: number;
+  more?: number;
+}): ListCard | undefined {
+  const items = firstReadable(input.items, CARD_MAX_ITEMS, tidyItem);
+  if (items.length === 0 && input.items.length > 0) return undefined;
   const more = leftOut(input.items.length - items.length, input.more);
   return checked(defined<ListCard>({ kind: 'list', of: input.of, items, changed: input.changed, more }));
 }
@@ -544,44 +594,59 @@ const endIn = (raw: string, at: number) => plainLabel(raw.slice(0, at), Number.P
  * space and hidden marks are taken out. A span that reaches past what was kept, or overlaps the one before it, is
  * dropped: a highlight is right or absent.
  */
-function movedSpans(raw: string, text: string, spans: [number, number][]): [number, number][] | undefined {
-  const whole = plainLabel(raw, Number.POSITIVE_INFINITY);
-  const kept = whole === text ? text.length : text.length - 1;
+function movedSpans(raw: string, text: string, cut: boolean, spans: [number, number][]) {
+  const whole = !cut && plainLabel(raw, Number.POSITIVE_INFINITY) === text;
+  const kept = whole ? text.length : text.length - 1;
   const moved: [number, number][] = [];
   let from = 0;
   for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
     if (start < 0 || end <= start || end > raw.length) continue;
     const span: [number, number] = [startIn(raw, start), endIn(raw, end)];
-    if (span[0] < from || span[1] <= span[0] || span[1] > kept) continue;
     // Sorted, so no later span lands on the card either: a line can have thousands.
     if (span[0] >= kept) break;
+    if (span[0] < from || span[1] <= span[0] || span[1] > kept) continue;
     moved.push(span);
     from = span[1];
   }
   return moved.length > 0 ? moved : undefined;
 }
 
-function tidyHit(hit: MatchHit): MatchHit {
-  const raw = hit.text.slice(0, RAW_LINE);
-  const text = plainLabel(raw, MAX_DESCRIPTION);
-  return defined({ line: hit.line, text, spans: hit.spans && movedSpans(raw, text, hit.spans) });
+/**
+ * One matched line made plain. Its indentation goes before the line is cut, so that a deeply indented match is not
+ * cut away with it, and a line that was cut ends in an ellipsis even when what was kept would fit the card.
+ */
+function tidyHit(hit: MatchHit): MatchHit | undefined {
+  const indent = hit.text.length - hit.text.trimStart().length;
+  const raw = hit.text.slice(indent, indent + RAW_LINE);
+  const cut = hit.text.length > indent + RAW_LINE;
+  const text = plainLabel(cut ? `${raw}…` : raw, MAX_DESCRIPTION);
+  // A span that starts in the indentation starts with the line; one that was never on the line stays unusable.
+  const spans = hit.spans?.map(([start, end]): [number, number] => [
+    start < 0 ? start : Math.max(0, start - indent),
+    end - indent,
+  ]);
+  return readHit(defined({ line: hit.line, text, spans: spans && movedSpans(raw, text, cut, spans) }));
 }
 
-/** The first files and hits that fit both caps; a file with no hit to show is left out. */
+/** The first files and hits that fit both caps; a file with no path or no hit to show is left out. */
 function fittingFiles(files: MatchFile[]): MatchFile[] {
   const kept: MatchFile[] = [];
   let room = CARD_MAX_HITS;
   for (const file of files) {
     if (kept.length === CARD_MAX_FILES || room === 0) break;
-    const hits = file.hits.slice(0, room).map(tidyHit);
+    const path = plainLabel(file.path, MAX_PATH);
+    const hits = path ? firstReadable(file.hits, room, tidyHit) : [];
     if (hits.length === 0) continue;
-    kept.push({ path: plainLabel(file.path, MAX_PATH), hits });
+    kept.push({ path, hits });
     room -= hits.length;
   }
   return kept;
 }
 
-/** `total` and `more` are the caller's, for matches it never handed over; without a `total`, the hits are counted. */
+/**
+ * The card for search matches. `total` and `more` are the caller's, for matches it never handed over; the card's
+ * `total` is whichever of the two says more, and its `more` is what of that total it does not show.
+ */
 export function buildMatchesCard(input: {
   query?: string;
   files: MatchFile[];
@@ -589,36 +654,39 @@ export function buildMatchesCard(input: {
   more?: number;
 }): MatchesCard | undefined {
   const files = fittingFiles(input.files);
-  const given = hitCount(input.files);
-  return checked(
-    defined({
-      kind: 'matches',
-      query: optionalLabel(input.query, MAX_LINE),
-      files,
-      total: Math.max(input.total ?? 0, given + (input.more ?? 0)),
-      more: leftOut(given - hitCount(files), input.more),
-    }),
-  );
+  const total = Math.max(input.total ?? 0, hitCount(input.files) + (input.more ?? 0));
+  const more = leftOut(total - hitCount(files));
+  const query = optionalLabel(input.query, MAX_LINE);
+  return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more }));
 }
 
-export function buildProblemsCard(input: { items: Problem[]; more?: number }): ProblemsCard | undefined {
-  const items = input.items.slice(0, CARD_MAX_PROBLEMS).map((item) =>
+/** A line or column number, or undefined when it is not one, so a garbled position costs only itself. */
+const position = (n: number | undefined) => (isPositive(n) ? n : undefined);
+
+function tidyProblem(item: Problem): Problem | undefined {
+  return readProblem(
     defined({
       file: plainLabel(item.file, MAX_PATH),
-      line: item.line,
-      column: item.column,
+      line: position(item.line),
+      column: position(item.column),
       severity: item.severity,
       message: plainLabel(item.message, MAX_DESCRIPTION),
       code: optionalLabel(item.code, MAX_CODE),
     }),
   );
+}
+
+/** The card for what a compiler said. A problem that cannot be shown is counted in `more`. */
+export function buildProblemsCard(input: { items: Problem[]; more?: number }): ProblemsCard | undefined {
+  const items = firstReadable(input.items, CARD_MAX_PROBLEMS, tidyProblem);
   const more = leftOut(input.items.length - items.length, input.more);
   return checked(defined<ProblemsCard>({ kind: 'problems', items, more }));
 }
 
 /**
  * Every string and key made plain where it stands, so numbers too long for a double and the layout stay as written.
- * Undefined for text that is not JSON or is over the cap: JSON cannot be trimmed and stay JSON.
+ * Undefined for text that is not JSON, is over the length cap or nests too deep: JSON cannot be trimmed and stay
+ * JSON.
  */
 export function buildJsonCard(text: string): JsonCard | undefined {
   if (text.length > CARD_MAX_JSON || !isJson(text)) return undefined;
@@ -628,6 +696,7 @@ export function buildJsonCard(text: string): JsonCard | undefined {
   return checked({ kind: 'json', text: plain });
 }
 
+/** The card for the time somewhere else: the first three places asked about. */
 export function buildClockCard(input: { at: number; zones: ClockZone[] }): ClockCard | undefined {
   const zones = input.zones
     .slice(0, MAX_ZONES)
@@ -664,6 +733,7 @@ function wrappedArray(value: unknown): [string, unknown] | undefined {
 /**
  * JSON that is really a table: two or more objects, alone or as the only array an object holds (then titled by its
  * key). Anything else is undefined, for the caller to show as a tree or as text rather than as a half-filled grid.
+ * So is a value with an empty key, or with a number too large to hold (1e999) in a row the table would show.
  */
 export function tableFromJson(value: unknown, title?: string): TableCard | undefined {
   const [key, rows] = wrappedArray(value) ?? [title, value];
@@ -696,17 +766,16 @@ function joinedCalc(into: MergedCalcCard, next: CalcCard): MergedCalcCard {
 }
 
 /**
- * One turn's cards as they are drawn: calc cards next to each other become one, and all its page cards become one
- * where the first was, so a research turn with eight fetches gets one card. The merged card keeps the first id.
+ * One turn's cards as they are drawn: all its page cards become one where the first was, so a research turn with
+ * eight fetches gets one card, and calc cards then next to each other become one. The merged card keeps the first id.
  */
 export function mergeCards(cards: { id: string; card: CardDisplay }[]): MergedCard[] {
   const pages = cards.flatMap(({ card }) => (card.kind === 'page' ? [card] : []));
   const merged: MergedCard[] = [];
   let placedPages = false;
-  let previous: CardDisplay['kind'] | undefined;
   for (const { id, card } of cards) {
     const last = merged.at(-1);
-    if (card.kind === 'calc' && previous === 'calc' && last) {
+    if (card.kind === 'calc' && last?.card.kind === 'calc') {
       last.card = joinedCalc(last.card as MergedCalcCard, card);
     } else if (card.kind !== 'page') {
       merged.push({ id, card });
@@ -714,219 +783,6 @@ export function mergeCards(cards: { id: string; card: CardDisplay }[]): MergedCa
       merged.push({ id, card: pages.length > 1 ? { kind: 'pages', pages } : card });
       placedPages = true;
     }
-    previous = card.kind;
   }
   return merged;
-}
-
-/** The functions TeX has a name of its own for; any other is set upright by \operatorname. */
-const TEX_FUNCTIONS: Record<string, string> = {
-  exp: '\\exp',
-  ln: '\\ln',
-  log: '\\log',
-  log10: '\\log_{10}',
-  log2: '\\log_{2}',
-  sin: '\\sin',
-  cos: '\\cos',
-  tan: '\\tan',
-  asin: '\\arcsin',
-  acos: '\\arccos',
-  atan: '\\arctan',
-  min: '\\min',
-  max: '\\max',
-};
-const OPERATOR_NAMES = new Set(['round', 'trunc', 'atan2', 'pow', 'hypot']);
-/** How many arguments a function takes, [least, most], where that is not exactly one. */
-const ARITY: Record<string, [number, number]> = {
-  round: [1, 2],
-  log: [1, 2],
-  atan2: [2, 2],
-  pow: [2, 2],
-  min: [1, Number.POSITIVE_INFINITY],
-  max: [1, Number.POSITIVE_INFINITY],
-  hypot: [1, Number.POSITIVE_INFINITY],
-};
-const TEX_CONSTANTS: Record<string, string> = { pi: '\\pi', tau: '\\tau', e: 'e' };
-/** The functions drawn as a shape around their one argument. */
-const WRAPPED: Record<string, [string, string]> = {
-  sqrt: ['\\sqrt{', '}'],
-  cbrt: ['\\sqrt[3]{', '}'],
-  abs: ['\\left|', '\\right|'],
-  floor: ['\\left\\lfloor ', '\\right\\rfloor'],
-  ceil: ['\\left\\lceil ', '\\right\\rceil'],
-};
-
-/** How a comma inside a number reads, as in src/tools/calc.ts evaluate(): by the function it is an argument of. */
-type Commas = 'thousands' | 'decimal' | 'separate';
-
-function commasIn(name: string): Commas {
-  if (name === 'round' || name === 'log') return 'decimal';
-  return ['min', 'max', 'pow', 'atan2', 'hypot'].includes(name) ? 'separate' : 'thousands';
-}
-
-/** A part of an expression as TeX, `bare` being the same without the parentheses it was written in. */
-interface Tex {
-  tex: string;
-  bare?: string;
-}
-
-/**
- * The grammar of evaluate() in src/tools/calc.ts, writing TeX where that computes a number (it is not imported: it
- * would bring zod to the page). Throws on anything that grammar refuses.
- */
-function toTex(source: string): string {
-  const src = source.replace(/−/g, '-');
-  let at = 0;
-  let commas: Commas = 'thousands';
-
-  const match = (pattern: RegExp): RegExpExecArray | null => {
-    while (src[at] === ' ' || src[at] === '\t') at++;
-    pattern.lastIndex = at;
-    const found = pattern.exec(src);
-    if (found) at = pattern.lastIndex;
-    return found;
-  };
-  const eat = (token: string) => {
-    while (src[at] === ' ' || src[at] === '\t') at++;
-    if (!src.startsWith(token, at)) return false;
-    at += token.length;
-    return true;
-  };
-  const expect = (token: string) => {
-    if (!eat(token)) throw new Error(`Expected ${token}`);
-  };
-
-  function expression(): string {
-    let tex = term();
-    for (;;) {
-      if (eat('+')) tex += ` + ${term()}`;
-      else if (eat('-')) tex += ` - ${term()}`;
-      else return tex;
-    }
-  }
-  function term(): string {
-    let tex = unary();
-    for (;;) {
-      const op = match(/\*(?!\*)|[×/÷%]/y)?.[0];
-      if (!op) return tex;
-      const sign = op === '/' ? '/' : op === '÷' ? '\\div' : op === '%' ? '\\bmod' : '\\times';
-      tex += ` ${sign} ${unary()}`;
-    }
-  }
-  function unary(): string {
-    if (eat('-')) return `-${unary()}`;
-    if (eat('+')) return `+${unary()}`;
-    return power();
-  }
-  function power(): string {
-    const base = postfix();
-    if (!eat('^') && !eat('**')) return base;
-    // The superscript groups its exponent, so parentheses written round it say nothing more.
-    const exponent = exponentTex();
-    return `${base}^{${exponent}}`;
-  }
-  function exponentTex(): string {
-    const from = at;
-    const open = eat('(');
-    at = from;
-    const tex = unary();
-    return open && wholeGroup(src.slice(from, at).trim()) ? tex.slice('\\left('.length, -'\\right)'.length) : tex;
-  }
-  function postfix(): string {
-    let tex = primary().tex;
-    while (eat('!')) tex += '!';
-    return tex;
-  }
-  function primary(): Tex {
-    if (eat('(')) {
-      const outer = commas;
-      commas = 'thousands';
-      const inner = expression();
-      commas = outer;
-      expect(')');
-      return { tex: `\\left(${inner}\\right)`, bare: inner };
-    }
-    const number = grouped() ?? match(/(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/iy)?.[0];
-    if (number) return { tex: numberTex(number) };
-    return { tex: named() };
-  }
-  function grouped(): string | undefined {
-    if (commas === 'separate') return undefined;
-    const from = at;
-    const found = match(/\d{1,3}(?:,\d{3})+(?!\d)(\.\d*)?(?:e[+-]?\d+)?/iy);
-    if (!found || (commas === 'decimal' && !found[1])) {
-      at = from;
-      return undefined;
-    }
-    return found[0];
-  }
-  function named(): string {
-    const word = match(/[a-z_][a-z0-9_]*/iy)?.[0];
-    if (!word) throw new Error('Unexpected input');
-    const name = word.toLowerCase();
-    if (Object.hasOwn(TEX_CONSTANTS, name)) return TEX_CONSTANTS[name];
-    const operator = OPERATOR_NAMES.has(name) ? `\\operatorname{${name}}` : undefined;
-    const head = Object.hasOwn(TEX_FUNCTIONS, name) ? TEX_FUNCTIONS[name] : operator;
-    if (!head && !Object.hasOwn(WRAPPED, name)) throw new Error(`Unknown name ${word}`);
-    expect('(');
-    const list = args(commasIn(name));
-    const [least, most] = Object.hasOwn(ARITY, name) ? ARITY[name] : [1, 1];
-    if (list.length < least || list.length > most) throw new Error(`Wrong number of arguments for ${name}`);
-    if (!head) {
-      return `${WRAPPED[name][0]}${list[0]}${WRAPPED[name][1]}`;
-    }
-    return `${head}\\left(${list.join(', ')}\\right)`;
-  }
-  function args(mode: Commas): string[] {
-    const list: string[] = [];
-    if (eat(')')) return list;
-    const outer = commas;
-    commas = mode;
-    do list.push(expression());
-    while (eat(','));
-    commas = outer;
-    expect(')');
-    return list;
-  }
-
-  const tex = expression();
-  if (at < src.trimEnd().length) throw new Error('Unexpected input');
-  return tex;
-}
-
-/** Whether text is one parenthesised group, as "(1+2)" is and "(1)!" or "(1)^(2)" are not. */
-function wholeGroup(text: string): boolean {
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '(') depth++;
-    else if (text[i] === ')' && --depth === 0) return i === text.length - 1;
-  }
-  return false;
-}
-
-/** A number as written: braces keep TeX from spacing a thousands comma, and an exponent's sign from being a minus. */
-function numberTex(number: string): string {
-  return number.replace(/,/g, '{,}').replace(/e([+-]?)(\d+)$/i, (_, sign, digits) => {
-    return `\\mathrm{e}${sign ? `{${sign}}` : ''}${digits}`;
-  });
-}
-
-/** The characters TeX reads as commands in text, each written as itself. */
-const TEX_ESCAPES: Record<string, string> = {
-  '\\': '\\textbackslash{}',
-  '^': '\\^{}',
-  '~': '\\~{}',
-};
-const escapeTex = (text: string) => text.replace(/[\\{}$&#^_%~]/g, (c) => TEX_ESCAPES[c] ?? `\\${c}`);
-
-/**
- * A calculator expression as TeX, for KaTeX on the page and latexToUnicode in the terminal. One evaluate() would
- * refuse is returned whole as text, escaped so that nothing in it runs as a command.
- */
-export function calcTex(expression: string): string {
-  try {
-    return toTex(expression);
-  } catch {
-    return `\\text{${escapeTex(plainLabel(expression, Number.POSITIVE_INFINITY))}}`;
-  }
 }

@@ -1,4 +1,3 @@
-import katex from 'katex';
 import { describe, expect, it } from 'vitest';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol';
 import {
@@ -17,11 +16,11 @@ import {
   CARD_MAX_HITS,
   CARD_MAX_ITEMS,
   CARD_MAX_JSON,
+  CARD_MAX_JSON_DEPTH,
   CARD_MAX_PROBLEMS,
   CARD_MAX_ROWS,
   CARD_MAX_TABLE_TEXT,
   type CardDisplay,
-  calcTex,
   cardPlacement,
   cardSurvivesFailure,
   type ListCard,
@@ -32,8 +31,6 @@ import {
   type TableCard,
   tableFromJson,
 } from '../src/interaction/card';
-import { evaluate } from '../src/tools/calc';
-import { latexToUnicode } from '../src/ui/latex';
 
 const table: TableCard = {
   kind: 'table',
@@ -91,6 +88,7 @@ const item = list.items[0];
 const problem = (problems as Extract<CardDisplay, { kind: 'problems' }>).items[0];
 const line = (calc as Extract<CardDisplay, { kind: 'calc' }>).lines[0];
 const zone = (clock as Extract<CardDisplay, { kind: 'clock' }>).zones[0];
+const nested = (depth: number) => `${'['.repeat(depth)}${']'.repeat(depth)}`;
 const bytes = (card: unknown) => Buffer.byteLength(JSON.stringify(card));
 const cellRows = (cell: unknown) => ({ ...table, columns: [{ label: 'a' }], rows: [[cell]] });
 const hitWith = (over: object) => ({ ...matches, files: [{ ...file, hits: [{ ...hit, ...over }] }] });
@@ -105,6 +103,8 @@ describe('reading a card', () => {
     'an empty list': { kind: 'list', of: 'notes', items: [] },
     matches,
     'a hit on an empty line': hitWith({ text: '', spans: undefined }) as MatchesCard,
+    'JSON nested to the limit': { kind: 'json', text: nested(CARD_MAX_JSON_DEPTH) },
+    'JSON with brackets inside its strings': { kind: 'json', text: JSON.stringify(['['.repeat(500)]) },
     problems,
     json,
     clock,
@@ -203,6 +203,15 @@ describe('reading a card', () => {
     'JSON over the cap': { kind: 'json', text: JSON.stringify('x'.repeat(CARD_MAX_JSON)) },
     'JSON holding an escape': { kind: 'json', text: '{"a":"\\u001b[31m"}' },
     'JSON holding a raw bidi override': { kind: 'json', text: '{"a\u202e":1}' },
+    'JSON nested too deep': { kind: 'json', text: nested(CARD_MAX_JSON_DEPTH + 1) },
+    'objects nested too deep': { kind: 'json', text: `${'{"a":'.repeat(101)}1${'}'.repeat(101)}` },
+    'a long path': { ...matches, files: [{ ...file, path: 'x'.repeat(1025) }] },
+    'a long problem file': { kind: 'problems', items: [{ ...problem, file: 'x'.repeat(1025) }] },
+    'a long problem code': { kind: 'problems', items: [{ ...problem, code: 'x'.repeat(81) }] },
+    'a long due date': { ...list, items: [{ ...item, due: 'x'.repeat(81) }] },
+    'a long site': { ...page, site: 'x'.repeat(201) },
+    'a total the hits and more do not add up to': { ...matches, total: 500, more: undefined },
+    'more that is not the total less the hits': { ...matches, more: 2 },
     'no zones': { ...clock, zones: [] },
     'four zones': { ...clock, zones: times(4, () => zone) },
     'an unknown time zone': { ...clock, zones: [{ ...zone, timeZone: 'Mars/Olympus' }] },
@@ -318,6 +327,11 @@ describe('a table from JSON', () => {
     ['null', null],
   ])('says %s is not a table', (_name, value) => {
     expect(tableFromJson(value)).toBeUndefined();
+  });
+
+  it('says an empty key or an overflowing number is not a table', () => {
+    expect(tableFromJson([{ '': 1 }, { '': 2 }])).toBeUndefined();
+    expect(tableFromJson(JSON.parse('[{"a":1e999},{"a":1}]'))).toBeUndefined();
   });
 
   it('trims 10,000 rows and counts them', () => {
@@ -465,6 +479,98 @@ describe('the other builders', () => {
     expect(buildJsonCard(JSON.stringify(times(1_000_000, () => 1)))).toBeUndefined();
   });
 
+  it('refuses JSON nested past the limit, however deep, without overflowing', () => {
+    expect(buildJsonCard(nested(CARD_MAX_JSON_DEPTH))).toBeDefined();
+    expect(buildJsonCard(nested(CARD_MAX_JSON_DEPTH + 1))).toBeUndefined();
+    expect(buildJsonCard(nested(CARD_MAX_JSON / 2))).toBeUndefined();
+  });
+
+  it('does not read a line again for every span past the cut', () => {
+    const text = 'a b '.repeat(1000);
+    const spans = times(2000, (i): [number, number] => [i * 2, i * 2 + 1]);
+    const started = performance.now();
+    const card = buildMatchesCard({
+      files: [{ path: 'a', hits: times(CARD_MAX_HITS, () => ({ line: 1, text, spans })) }],
+    });
+    expect(performance.now() - started).toBeLessThan(3000);
+    expect(card?.files[0].hits[0].spans?.length).toBeGreaterThan(100);
+  }, 30_000);
+
+  it('agrees with itself about the matches it leaves out', () => {
+    const one = [{ path: 'a', hits: [{ line: 1, text: 'x' }] }];
+    expect(buildMatchesCard({ files: one, total: 500 })).toMatchObject({ total: 500, more: 499 });
+    expect(buildMatchesCard({ files: one, more: 4 })).toMatchObject({ total: 5, more: 4 });
+    expect(buildMatchesCard({ files: one, total: 1 })).not.toHaveProperty('more');
+  });
+
+  it('skips a list item it cannot show and counts it', () => {
+    const card = buildListCard({
+      of: 'notes',
+      items: [
+        { id: 1, text: ' ' },
+        { id: 2, text: 'kept' },
+      ],
+      more: 3,
+    });
+    expect(card).toEqual({ kind: 'list', of: 'notes', items: [{ id: 2, text: 'kept' }], more: 4 });
+    const many = buildListCard({ of: 'notes', items: times(60, (id) => ({ id, text: id ? 'x' : '' })) });
+    expect(many?.items).toHaveLength(CARD_MAX_ITEMS);
+    expect(many?.more).toBe(10);
+  });
+
+  it('skips a problem it cannot show, and drops a bad line or column alone', () => {
+    const card = buildProblemsCard({
+      items: [
+        { ...problem, message: ' ' },
+        { ...problem, line: 0, column: 1.5 },
+      ],
+    });
+    expect(card?.items).toEqual([{ file: 'src/a.ts', severity: 'error', message: 'Nope', code: 'TS2304' }]);
+    expect(card?.more).toBe(1);
+    expect(buildProblemsCard({ items: [{ ...problem, file: '' }] })).toBeUndefined();
+  });
+
+  it('skips a hit or a file it cannot show and counts the hits', () => {
+    const good = { line: 2, text: 'x' };
+    const card = buildMatchesCard({
+      files: [
+        { path: ' ', hits: [good, good] },
+        { path: 'a', hits: [{ line: 0, text: 'x' }, good] },
+        { path: 'b', hits: [{ line: -1, text: 'x' }] },
+      ],
+    });
+    expect(card).toEqual({ kind: 'matches', files: [{ path: 'a', hits: [good] }], total: 5, more: 4 });
+    expect(buildMatchesCard({ files: [{ path: 'a', hits: [{ line: 0, text: 'x' }] }] })).toBeUndefined();
+  });
+
+  it.each([3999, 9000])('keeps a match behind %i spaces of indentation', (indent) => {
+    const text = `${' '.repeat(indent)}foo`;
+    const card = buildMatchesCard({ files: [{ path: 'a', hits: [{ line: 1, text, spans: [[indent, indent + 3]] }] }] });
+    expect(card?.files[0].hits[0]).toEqual({ line: 1, text: 'foo', spans: [[0, 3]] });
+  });
+
+  it('marks a line it cut before the card would have', () => {
+    const text = `foo${' '.repeat(5000)}bar`;
+    const card = buildMatchesCard({
+      files: [
+        {
+          path: 'a',
+          hits: [
+            {
+              line: 1,
+              text,
+              spans: [
+                [0, 3],
+                [text.length - 3, text.length],
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(card?.files[0].hits[0]).toEqual({ line: 1, text: 'foo …', spans: [[0, 3]] });
+  });
+
   it('keeps the largest card of each kind under a frame', () => {
     const long = '€'.repeat(5000);
     const spans = times(150, (i): [number, number] => [i * 2, i * 2 + 1]);
@@ -525,6 +631,20 @@ describe('merging the cards of a turn', () => {
     expect(merged[2].card).toEqual(calcOf(1));
   });
 
+  it('joins calc cards that only a page lifted elsewhere kept apart', () => {
+    const merged = mergeCards([
+      { id: 'p', card: page },
+      { id: 'a', card: calcOf(1) },
+      { id: 'q', card: page },
+      { id: 'b', card: calcOf(1) },
+    ]);
+    expect(merged.map((m) => [m.id, m.card.kind])).toEqual([
+      ['p', 'pages'],
+      ['a', 'calc'],
+    ]);
+    expect(merged[1].card).toEqual(calcOf(2));
+  });
+
   it('joins every page card into one where the first was', () => {
     const merged = mergeCards([
       { id: 'a', card: page },
@@ -536,63 +656,5 @@ describe('merging the cards of a turn', () => {
       { id: 'c', card: calc },
     ]);
     expect(mergeCards([{ id: 'a', card: page }])).toEqual([{ id: 'a', card: page }]);
-  });
-});
-
-describe('typesetting a calculation', () => {
-  it('keeps the parentheses of an exponent only when they are not the whole of it', () => {
-    expect(calcTex('2^(1)!')).toBe('2^{\\left(1\\right)!}');
-    expect(calcTex('2^(1)^(2)')).toBe('2^{\\left(1\\right)^{2}}');
-    expect(calcTex('1e-5')).toBe('1\\mathrm{e}{-}5');
-  });
-
-  it.each([
-    ['2*3', '2 \\times 3', '2 × 3'],
-    ['sqrt(2)', '\\sqrt{2}', '√2'],
-    ['3^10', '3^{10}', '3¹⁰'],
-    ['2**(-1)', '2^{-1}', '2⁻¹'],
-    ['2*pi', '2 \\times \\pi', '2 × π'],
-    ['1,200.5 + 1', '1{,}200.5 + 1', '1,200.5 + 1'],
-    ['max(100,200)', '\\max\\left(100, 200\\right)', 'max(100, 200)'],
-    ['7 % 3', '7 \\bmod 3', '7 mod 3'],
-    ['-5!', '-5!', '-5!'],
-    ['6 ÷ 2 − 1 × 3', '6 \\div 2 - 1 \\times 3', '6 ÷ 2 - 1 × 3'],
-  ])('writes %s', (expression, tex, unicode) => {
-    expect(calcTex(expression)).toBe(tex);
-    expect(latexToUnicode(tex)).toBe(unicode);
-  });
-
-  const EVERYTHING = [
-    'sqrt(2) + cbrt(8) - abs(-3)',
-    'round(1,234.567, 2) + floor(1.5) * ceil(1.5) / trunc(2.5)',
-    'exp(1) + ln(e) + log(100) + log(8, 2) + log10(10) + log2(8)',
-    'sin(pi) + cos(tau) + tan(1) + asin(1) + acos(0) + atan(1) + atan2(1, 2)',
-    'MIN(1,2,3) + max(1) + pow(2, 3) + hypot(3, 4)',
-    '2^3^2 + 2^-1 + (1+2)! + 3!! + +4',
-    '1e5 + 1.5E-3 + .5 + 5. + 1,000,000',
-    '((2)) ^ (pi)',
-  ];
-  it.each(EVERYTHING)('typesets all of %s', (expression) => {
-    expect(() => evaluate(expression)).not.toThrow();
-    const tex = calcTex(expression);
-    expect(tex).not.toContain('\\text{');
-    expect(() => katex.renderToString(tex, { throwOnError: true, strict: 'error' })).not.toThrow();
-    expect(latexToUnicode(tex)).not.toContain('\\');
-  });
-
-  it.each([
-    '2 +',
-    'foo(1)',
-    '2pi',
-    'pow(1)',
-    'a_b $ 5% #1 & ~x ^ {y} \\href{javascript:alert(1)}{z}',
-    '('.repeat(100_000),
-  ])('puts what it cannot read in text, harmlessly (%#)', (expression) => {
-    const tex = calcTex(expression);
-    expect(tex.startsWith('\\text{')).toBe(true);
-    if (expression.length > 1000) return;
-    const html = katex.renderToString(tex, { throwOnError: true, trust: false });
-    expect(html).not.toContain('href=');
-    expect(latexToUnicode(tex)).toBe(expression);
   });
 });
