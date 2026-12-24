@@ -61,14 +61,23 @@ const COMMANDS = [
   { name: '/code', aliases: [], help: 'switch this conversation to code mode' },
   { name: '/model', aliases: [], help: 'switch model' },
 ];
+const RENAME = { name: '/rename', aliases: [], help: 'name this session: /rename <title>' };
 
 /**
  * A conversation's composer on the page, beside a button the focus can go to. `files` answers each path search: by
  * default at once, or later when the test settles it.
  */
-async function page({ files }: { files?: () => Promise<Record<string, unknown>> } = {}) {
-  const request = async (method: string) => {
-    if (method === 'command.list') return { commands: COMMANDS };
+async function page({
+  files,
+  commands = COMMANDS,
+}: {
+  files?: () => Promise<Record<string, unknown>>;
+  commands?: typeof COMMANDS;
+} = {}) {
+  const sent: string[] = [];
+  const request = async (method: string, params?: { line?: string }) => {
+    if (method === 'command.invoke') sent.push(params?.line ?? '');
+    if (method === 'command.list') return { commands };
     if (method === 'files.complete') return files ? files() : { paths: ['src/', 'README.md'] };
     return {};
   };
@@ -89,6 +98,8 @@ async function page({ files }: { files?: () => Promise<Record<string, unknown>> 
     });
   return {
     box,
+    /** The commands the composer sent. */
+    sent,
     elsewhere,
     options: () => container.querySelectorAll('[role="option"]'),
     listbox: () => container.querySelector('[role="listbox"]'),
@@ -128,6 +139,28 @@ describe("the composer's menu in the page", () => {
     expect(p.listbox()).toBeNull();
     expect(p.box.hasAttribute('aria-activedescendant')).toBe(false);
     expect(p.box.hasAttribute('aria-controls')).toBe(false);
+  });
+
+  it('sends a command typed in full with one Enter', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/model');
+    expect(p.listbox()).not.toBeNull();
+    await p.key('Enter');
+    expect(p.sent).toEqual(['/model']);
+    expect(p.listbox()).toBeNull();
+  });
+
+  it('puts the highlighted command in the box when more has to be typed, or another row is highlighted', async () => {
+    const p = await page({ commands: [...COMMANDS, RENAME] });
+    await p.focus(p.box);
+    await p.type('/mod');
+    await p.key('Enter');
+    expect((p.box as FakeNode & { value: string }).value).toBe('/model ');
+    await p.type('/rename');
+    await p.key('Enter');
+    expect((p.box as FakeNode & { value: string }).value).toBe('/rename ');
+    expect(p.sent).toEqual([]);
   });
 
   it('takes Enter in a blank box, which would add a line, and leaves Shift+Enter to the browser', async () => {

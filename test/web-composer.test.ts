@@ -50,6 +50,15 @@ describe('composerKey', () => {
     expect(composerKey(key('Escape'), state({ menu: 'commands' }))).toEqual({ type: 'closeMenu' });
   });
 
+  it('Enter sends a command typed in full from its open menu, and Tab still completes it', () => {
+    const typed = state({ text: '/export', menu: 'commands', complete: true });
+    expect(composerKey(key('Enter'), typed)).toEqual({ type: 'send' });
+    expect(composerKey(key('Enter'), { ...typed, busy: true })).toEqual({ type: 'queue' });
+    expect(composerKey(key('Enter', { shiftKey: true }), typed)).toEqual({ type: 'newline' });
+    expect(composerKey(key('Tab'), typed)).toEqual({ type: 'pick' });
+    expect(composerKey(key('Escape'), typed)).toEqual({ type: 'closeMenu' });
+  });
+
   it('Escape stops an Enter that waits for pictures, after an open menu', () => {
     expect(composerKey(key('Escape'), state({ waiting: true }))).toEqual({ type: 'stopSending' });
     expect(composerKey(key('Escape'), state({ waiting: true, inFence: true }))).toEqual({ type: 'stopSending' });

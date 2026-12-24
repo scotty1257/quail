@@ -32,6 +32,9 @@ const NEEDS_A_CONVERSATION = new Set([
   '/exit',
 ]);
 
+/** The built-ins that only say how they are used when nothing follows their name. */
+const NEEDS_WORDS = new Set(['/rename']);
+
 /** The commands the web engine never runs: it answers them by pointing at the Conversations page. */
 const NOT_ON_THE_WEB = new Set(['/resume', '/sessions']);
 
@@ -188,12 +191,23 @@ const placeOf = (c: CommandEntry) => (c.source ? undefined : ORDER.get(c.name)) 
  * The slash menu for what has been typed, in `place`. With only `/`, every command offered there, under its heading
  * (Modes, Model, This conversation, … Skills, Your commands, Help; see headingIn) in the web's order, the user's own in
  * the engine's, a heading with nothing under it left out. Once a name is being typed, the matches alone, with no
- * headings, in the engine's order; nothing when none match.
+ * headings, in the engine's order after the one typed in full; nothing when none match.
  */
 export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
   const matches = commandMatches(offeredCommands(list, place), typed);
-  const row = (c: CommandEntry): MenuRow => ({ value: `${c.name} `, label: c.name, hint: commandHint(c, place) });
-  if (typed !== '/') return matches.length ? [{ rows: matches.map(row) }] : [];
+  const inFull = (c: CommandEntry) => c.name === typed || c.aliases.includes(typed);
+  // The engine doesn't say whether one of the user's own needs words, so that one is completed first.
+  const needsWords = (c: CommandEntry) => c.source !== undefined || NEEDS_WORDS.has(c.name);
+  const row = (c: CommandEntry): MenuRow => ({
+    value: `${c.name} `,
+    label: c.name,
+    hint: commandHint(c, place),
+    ...(inFull(c) && !needsWords(c) ? { complete: true } : {}),
+  });
+  if (typed !== '/') {
+    const rows = [...matches].sort((a, b) => Number(inFull(b)) - Number(inFull(a))).map(row);
+    return rows.length ? [{ rows }] : [];
+  }
   const ordered = [...matches].sort((a, b) => placeOf(a) - placeOf(b));
   return GROUPS.map((group) => ({
     heading: headingIn(group, place),
@@ -206,6 +220,8 @@ export interface MenuRow {
   value: string;
   label: string;
   hint?: string;
+  /** What is typed is this command in full and it needs no words after it, so Enter sends it. */
+  complete?: boolean;
   /** Where the caret goes in `value`; the end when absent. A file picked mid-message leaves the rest after it. */
   caret?: number;
 }

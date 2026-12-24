@@ -240,6 +240,33 @@ describe('the order of the slash menu', () => {
     });
   });
 
+  it('marks the command that is typed in full, by its name or another of its names, and puts it first', () => {
+    const complete = (typed: string, list = ALL) =>
+      commandMenu(list, typed, 'conversation').flatMap((s) => s.rows.filter((r) => r.complete).map((r) => r.label));
+    expect(complete('/export')).toEqual(['/export']);
+    expect(complete('/compact')).toEqual(['/compact']);
+    expect(complete('/model')).toEqual(['/model']);
+    expect(complete('/quit')).toEqual(['/exit']);
+    expect(complete('/expor')).toEqual([]);
+    expect(complete('/')).toEqual([]);
+    const review = ['/review-pr', '/review'].map((name) => ({ name, aliases: [], help: name }));
+    const rows = commandMenu(review, '/review', 'conversation')[0].rows;
+    expect(rows.map((r) => [r.label, r.complete])).toEqual([
+      ['/review', true],
+      ['/review-pr', undefined],
+    ]);
+  });
+
+  it('does not mark one that still needs a word', () => {
+    const rename = commandMenu(ALL, '/rename', 'conversation')[0].rows;
+    expect(rename.map((r) => [r.label, r.complete])).toEqual([['/rename', undefined]]);
+  });
+
+  it('does not mark one of your own, which may need words', () => {
+    const fix = { name: '/fix', aliases: [], help: 'Fix an issue.', source: 'command' as const };
+    expect(commandMenu([fix], '/fix', 'conversation')[0].rows[0].complete).toBeUndefined();
+  });
+
   it('puts a command it has no heading for under More, before Help', () => {
     const added = { name: '/brew', aliases: [], help: 'make tea' };
     const menu = commandMenu([...ALL, added], '/', 'home');

@@ -900,7 +900,17 @@ export function Composer({
     tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none', composing }, leaves);
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
-      { text, busy, menu, held, waiting, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
+      {
+        text,
+        busy,
+        menu,
+        held,
+        waiting,
+        cycle: onCycleMode !== undefined,
+        inFence,
+        tabLeaves: leaves,
+        complete: rows[selected]?.complete,
+      },
     );
     // An Enter that answered a question or ran a command is still down as the box gets the focus, or is pressed twice:
     // held, or right after an answer, it only adds lines.
@@ -919,6 +929,7 @@ export function Composer({
       case 'send':
       case 'queue':
         e.preventDefault();
+        composer.closeMenu();
         return void composer.submit();
       case 'recall':
         e.preventDefault();
