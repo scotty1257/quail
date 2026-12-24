@@ -500,35 +500,58 @@ function copiesOf(text: string, oldStr: string): Span[] {
   return found.map(({ from, to }) => ({ from: inFile(from), to: inFile(to) }));
 }
 
+/** The line end at `at` in `text`, or '' when the text goes on (or stops) there. */
+const lineEndAt = (text: string, at: number): LineEnd | '' =>
+  text.startsWith('\r\n', at) ? '\r\n' : text[at] === '\n' ? '\n' : '';
+
+/** Text split at its line ends, whichever they are. */
+const linesOf = (text: string) => text.split(/\r?\n/);
+
 /**
- * The text that goes in the file in place of `found`. The lines `newStr` repeats from the start and end of `found` are
- * context the model copied, so they keep the line ends they have; every other line gets `eol`, the file's own. Neither
- * text's last line has its line end here: that follows the match in the file, and stays.
+ * The line end for each of `newLines`, which replace `oldLines`. `ends` are the ones `oldLines` have in the file, the
+ * last being what follows the match ('' when it stops inside a line or at the end of the file).
+ *
+ * The lines repeated from the start and end of `oldLines` are context the model copied, so they keep the ends they
+ * have; every other line gets `eol`, the file's own. The last line of a change keeps what followed the match, unless
+ * that went with a repeated line and only new lines come after it.
  */
-function replacementFor(found: string, newStr: string, eol: LineEnd): string {
-  const now = found.split('\n');
-  const next = newStr.split(/\r?\n/);
-  const same = (i: number, j: number) => now[i].replace(/\r$/, '') === next[j];
-  const shorter = Math.min(now.length, next.length);
+function lineEndsFor(oldLines: string[], ends: (LineEnd | '')[], newLines: string[], eol: LineEnd): string[] {
+  const shorter = Math.min(oldLines.length, newLines.length);
   let head = 0;
-  while (head < shorter - 1 && same(head, head)) head++;
+  while (head < shorter && oldLines[head] === newLines[head]) head++;
   let tail = 0;
-  while (tail < shorter - head && same(now.length - 1 - tail, next.length - 1 - tail)) tail++;
-  const lines = next.map((line, j) => {
-    if (j < head) return now[j];
-    if (j >= next.length - tail) return now[now.length - next.length + j];
-    return j < next.length - 1 && eol === '\r\n' ? `${line}\r` : line;
+  while (tail < shorter - head && oldLines.at(-1 - tail) === newLines.at(-1 - tail)) tail++;
+  const after = ends.at(-1) ?? '';
+  return newLines.map((_, j) => {
+    const fromEnd = newLines.length - j;
+    const own = j < head ? ends[j] : fromEnd <= tail ? ends.at(-fromEnd) : undefined;
+    if (fromEnd > 1) return own || eol;
+    if (!after) return '';
+    return own ?? (head === oldLines.length ? eol : after);
   });
-  return lines.join('\n');
 }
 
-/** `text` with `newStr` in place of each of `copies`. */
-function replaceCopies(text: string, copies: Span[], newStr: string, eol: LineEnd): string {
+/**
+ * `text` with `newLines` in place of each of `copies` of `oldLines`, each line with its end from lineEndsFor.
+ * `written` is what goes in the file for `newLines` when that isn't the same text: the lines with a new indent.
+ */
+function replaceCopies(
+  text: string,
+  copies: Span[],
+  oldLines: string[],
+  newLines: string[],
+  written = newLines,
+): string {
+  const eol = lineEnd(text);
   let out = '';
   let at = 0;
-  for (const { from, to } of copies) {
-    out += text.slice(at, from) + replacementFor(text.slice(from, to), newStr, eol);
-    at = to;
+  for (const [n, { from, to }] of copies.entries()) {
+    const inside = [...text.slice(from, to).matchAll(/\r?\n/g)].map((m) => m[0] as LineEnd);
+    // The line end after the match is replaced with it, except where the next copy starts with that line end.
+    const after = copies[n + 1]?.from === to ? '' : lineEndAt(text, to);
+    const ends = lineEndsFor(oldLines, [...inside, after], newLines, eol);
+    out += text.slice(at, from) + written.map((line, j) => line + ends[j]).join('');
+    at = to + after.length;
   }
   return out + text.slice(at);
 }
@@ -536,11 +559,10 @@ function replaceCopies(text: string, copies: Span[], newStr: string, eol: LineEn
 /** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
 export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
-  const eol = lineEnd(text);
   const copies = copiesOf(text, oldStr);
   const count = copies.length;
   if (count === 1 || (count > 1 && replaceAll))
-    return { ok: true, result: replaceCopies(text, copies, newStr, eol), fuzzy: false, count };
+    return { ok: true, result: replaceCopies(text, copies, linesOf(oldStr), linesOf(newStr)), fuzzy: false, count };
   if (count > 1)
     return {
       ok: false,
@@ -573,11 +595,17 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const body = newStr.replace(/\r?\n$/, '');
   if (body === '') lines.splice(i, want.length);
   else {
-    const indented = indentLines(actualIndent, givenIndent, oldStr, body.split(/\r?\n/)).join('\n');
-    const found = lines.slice(i, i + want.length).join('\n');
-    // The \r of the last matched line belongs to its line end, which stays (a file's last line may have neither).
-    const cr = found.endsWith('\r') ? '\r' : '';
-    lines.splice(i, want.length, replacementFor(found.slice(0, found.length - cr.length), indented, eol) + cr);
+    const from = lines.slice(0, i).join('\n').length + (i > 0 ? 1 : 0);
+    // Without the \r of the last matched line, which belongs to its line end.
+    const found = lines
+      .slice(i, i + want.length)
+      .join('\n')
+      .replace(/\r$/, '');
+    const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
+    const newLines = linesOf(body);
+    const indented = indentLines(actualIndent, givenIndent, oldStr, newLines);
+    const result = replaceCopies(text, [{ from, to: from + found.length }], oldLines, newLines, indented);
+    return { ok: true, result, fuzzy: true, count: 1 };
   }
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }

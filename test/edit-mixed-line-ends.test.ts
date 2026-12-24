@@ -55,6 +55,35 @@ describe('a file with both LF and CRLF lines (#320)', () => {
     expect(p.text()).toBe('one\n  two\r\n  THREE\n  four\r\nfive\nsix\n');
   });
 
+  it.each([
+    ['adding after it', 'a\nb\r\nd\ne\n', 'b', 'b\nc', 'a\nb\r\nc\nd\ne\n'],
+    ['adding after it, with lines around', 'a\nb\r\nd\ne\n', 'a\nb', 'a\nb\nc', 'a\nb\r\nc\nd\ne\n'],
+    ['adding after it, with its line end', 'a\nb\r\nd\ne\n', 'b\n', 'b\nc\n', 'a\nb\r\nc\nd\ne\n'],
+    ['adding before it', 'a\nb\r\nd\ne\n', 'b', 'c\nb', 'a\nc\nb\r\nd\ne\n'],
+    ['adding after it in a CRLF file', 'a\r\nb\nd\r\ne\r\n', 'b', 'b\nc', 'a\r\nb\nc\r\nd\r\ne\r\n'],
+    ['adding after it, ignoring whitespace', 'a\n  b\r\nd\ne\n', 'b  ', 'b  \nc', 'a\n  b  \r\n  c\nd\ne\n'],
+    ['removing the line after it', 'a\nb\r\nd\ne\n', 'b\nd', 'b', 'a\nb\r\ne\n'],
+    ['adding after it at the end of the file', 'a\nb\nc\r\nd', 'c\nd', 'c\nd\ne', 'a\nb\nc\r\nd\ne'],
+    ['changing it', 'a\nb\r\nd\ne\n', 'b', 'B', 'a\nB\r\nd\ne\n'],
+  ])('edit_file leaves the end of the odd line alone when %s', async (_, text, old_string, new_string, after) => {
+    const p = project(text);
+    await p.edit({ old_string, new_string });
+    expect(p.text()).toBe(after);
+  });
+
+  it('replace_all keeps the odd line end of each copy', async () => {
+    const p = project('b\nx\nb\r\ny\n\nb\nz\n');
+    await p.edit({ old_string: 'b', new_string: 'b\nc', replace_all: true });
+    expect(p.text()).toBe('b\nc\nx\nb\r\nc\ny\n\nb\nc\nz\n');
+  });
+
+  it('replace_all keeps copies that touch apart', async () => {
+    const p = project('a\nb\r\nb\r\nc\nd\ne\n');
+    await p.edit({ old_string: '\nb', new_string: '\nb\nx', replace_all: true });
+    expect(p.text().replace(/\r/g, '')).toBe('a\nb\nx\nb\nx\nc\nd\ne\n');
+    expect(p.text()).not.toMatch(/\r(?!\n)/);
+  });
+
   it('replace_all finds the copies with either line end', async () => {
     const p = project('a\r\nb\nx\na\nb\nx\n');
     const r = await p.edit({ old_string: 'a\nb', new_string: 'c\nd', replace_all: true });
@@ -92,6 +121,12 @@ describe('edit_file with a long old_string', () => {
 });
 
 describe('edit_file on a CRLF file', () => {
+  it('can take a carriage return off a line', async () => {
+    const p = project('a\nb\r\nc\n');
+    await p.edit({ old_string: 'b\r', new_string: 'b' });
+    expect(p.text()).toBe('a\nb\nc\n');
+  });
+
   it('replaces every copy at its own place when the lines before it end in CRLF', async () => {
     const p = project('a\r\nb\r\nx y\r\nc\nx y\r\nx y');
     await p.edit({ old_string: 'x y', new_string: 'z', replace_all: true });
