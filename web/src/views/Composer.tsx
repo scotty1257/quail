@@ -698,18 +698,20 @@ export function Composer({
     }
     e.preventDefault();
     if (from === 'event') return void composer.attach(files);
-    void (async () => {
-      const images = imageFiles(await bridge?.clipboardImages?.().catch(() => []));
-      if (images.length > 0) return composer.attach(images);
-      if (!text) return;
-      const now = composer.getSnapshot().text;
-      const next = pastedText(now, selection, words(now));
-      composer.type(next.value, next.caret);
+    const coming = Promise.resolve(bridge?.clipboardImages?.()).then(imageFiles, () => []);
+    let next: ReturnType<typeof pastedText> | undefined;
+    const pasted = composer.attachPasted(coming, (now) => {
+      next = text ? pastedText(now, selection, words(now)) : undefined;
+      return next;
+    });
+    void pasted.then(() => {
+      if (!next) return;
+      const { caret } = next;
       requestAnimationFrame(() => {
-        box.setSelectionRange(next.caret, next.caret);
+        box.setSelectionRange(caret, caret);
         showCaret(box, mirror.current);
       });
-    })();
+    });
   }
 
   /**

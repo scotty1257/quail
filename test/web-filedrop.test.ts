@@ -78,3 +78,24 @@ describe('a file dropped on the page outside the message box', () => {
     expect(taken).toEqual([]);
   });
 });
+
+describe('a link dropped on the page', () => {
+  const LINK = ['text/uri-list', 'text/plain', 'text/html'];
+
+  it('is refused, in the app too, so it does not open in place of the page', () => {
+    const taken = composer();
+    for (const app of [false, true]) {
+      const p = page({ app });
+      for (const type of ['dragover', 'drop'] as const) expect(p.drag(type, LINK)).toBe('none');
+    }
+    expect(taken).toEqual([]);
+  });
+
+  it('is left to a text field, which takes its address', () => {
+    const p = page();
+    const field = { closest: (selector: string) => (selector === ':read-write' ? field : null) };
+    const e = Object.defineProperty(dragged('drop', LINK), 'target', { value: field });
+    p.target.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
+  });
+});

@@ -175,6 +175,14 @@ export interface ComposerController {
    * smaller; one that cannot be, and a file that is no picture, is left out and named in the error line.
    */
   attach: (files: Iterable<File>) => Promise<void>;
+  /**
+   * A paste whose files the app is still reading (`coming`): attached as `attach` does, and an Enter meanwhile waits
+   * for them. When there are none after all, the box takes what `without` makes of its words, if anything.
+   */
+  attachPasted: (
+    coming: Promise<File[]>,
+    without: (now: string) => { value: string; caret: number } | undefined,
+  ) => Promise<void>;
   detach: (id: string) => void;
   /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
   replaceAttachment: (id: string, picture: Picture) => void;
@@ -257,6 +265,21 @@ export const PICTURES_TOO_LARGE =
  */
 const SEEN_AFTER_MS = 1000;
 
+/**
+ * How long a picked file may take to be read, in ms. One in iCloud that isn't on this Mac is downloaded first, and one
+ * on a server that has gone never comes: every later Enter would wait for it.
+ */
+const READ_LIMIT_MS = 30_000;
+
+/** What `reading` resolves with, or undefined once it has taken too long. */
+function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), READ_LIMIT_MS);
+  });
+  return Promise.race([reading, late]).finally(() => clearTimeout(timer));
+}
+
 /** Counts the lines sent on this page, so messages that fail together come back in the order they were typed. */
 let lines = 0;
 
@@ -299,7 +322,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   };
   /** Counts the Enters that waited for pictures and what stopped one, so each knows whether it still holds. */
   let enters = 0;
-  /** When this box last said that a file was not attached, and where, until an Enter has been held for it (refusedUnseen). */
+  /**
+   * When this box last said that a file was not attached, and where, until an Enter has been held for it
+   * (refusedUnseen).
+   */
   let lastRefusal: { sessionId?: string; at: number } | undefined;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
@@ -495,13 +521,22 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     }
   }
 
-  /** Reads the pictures and adds them to the box they were picked for; false when one was left out, or `others` were. */
-  async function bringIn(pictures: File[], others: Refused[]): Promise<boolean> {
-    const edit = diverted && edits;
+  /** The edit that is open, by its number: a picture picked now is for that one, or for the draft. */
+  const editNow = () => diverted && edits;
+
+  /**
+   * Reads the files and adds the pictures to the box they were picked for (`edit`, editNow as they were picked); false
+   * when one of the files was left out.
+   */
+  async function bringIn(files: File[], edit = editNow()): Promise<boolean> {
+    const pictures = files.filter(isPicture);
+    const others = files.filter((f) => !isPicture(f)).map(({ name }) => ({ name, why: 'other' as const }));
     const first = snap.attached.length;
-    const read = await Promise.all(pictures.map((file) => readFile(file).catch(() => '')));
-    const made = read.map((data, i) => attachmentFrom(data, first + i, pictures[i].name, pictures[i].type));
-    const unread = made.filter((a) => !a.data).map(({ name }) => ({ name, why: 'unreadable' as const }));
+    const read = await Promise.all(pictures.map((file) => inTime(readFile(file).catch(() => ''))));
+    const made = read.map((data, i) => attachmentFrom(data ?? '', first + i, pictures[i].name, pictures[i].type));
+    const unread = made.flatMap(({ name, data }, i): Refused[] =>
+      data ? [] : [{ name, why: read[i] === undefined ? 'slow' : 'unreadable' }],
+    );
     const room = await makeRoom(
       made.filter((a) => a.data),
       messageRoom(),
@@ -509,12 +544,25 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const { added } = room;
     const refused = [...unread, ...room.refused, ...others];
     const late = { text: '', attached: added, after: true };
-    if (diverted && edit === edits && !disposed) joinBox(late);
+    if (edit && edit === editNow() && !disposed) joinBox(late);
     else join(late);
     const refusal = refusalLine(refused);
     if (!refusal) return true;
     complainRefused(refusal);
     return false;
+  }
+
+  /** attachPasted's work: the paste's files, or the box's words with the paste in them when there were none. */
+  async function bringPasted(...[coming, without]: Parameters<ComposerController['attachPasted']>): Promise<boolean> {
+    const edit = editNow();
+    const files = await coming;
+    if (files.length) return bringIn(files, edit);
+    const words = disposed || ctx.held ? undefined : without(snap.text);
+    if (!words) return true;
+    // Not setText: an Enter that waits was pressed after the paste, so the words go with it and stop nothing.
+    set({ text: words.value });
+    void lookup(words.value, words.caret);
+    return true;
   }
 
   /** Gives the room of a picture that was removed to the ones made smaller beside it. An Enter waits for it. */
@@ -667,8 +715,13 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const all = [...files];
       if (!all.length || ctx.held) return;
       stopSending();
-      const others = all.filter((f) => !isPicture(f)).map(({ name }) => ({ name, why: 'other' as const }));
-      await awaited(bringIn(all.filter(isPicture), others));
+      await awaited(bringIn(all));
+    },
+
+    async attachPasted(coming, without) {
+      if (ctx.held) return;
+      stopSending();
+      await awaited(bringPasted(coming, without));
     },
 
     detach(id) {

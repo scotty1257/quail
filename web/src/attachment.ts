@@ -18,9 +18,9 @@ export interface Attachment {
    * The picture `data` is a copy of, when it had to be made smaller to fit the message or converted to a type models
    * read (fitpictures.ts), and the `room` the copy was made for. A later fit starts from it again, and the viewer
    * opens it, so a crop keeps its detail. An edited picture never has the one from before the edit: that one has no
-   * black-outs.
+   * black-outs. `most` is the length of the longest copy made of it: that of a drawing is many times its file's.
    */
-  whole?: { mime: string; file: Blob; room: number };
+  whole?: { mime: string; file: Blob; room: number; most?: number };
 }
 
 /** What the viewer shows and hands back: an attachment without its place in the composer. */

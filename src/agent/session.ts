@@ -100,7 +100,14 @@ import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import { announcesNextStep, browserTools, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE, tryItMessage } from './finishnudges';
 import { RequestRecorder } from './recorder';
-import { leaveOutAfterRefusal, leaveOutUnseen, pictureFault, unseenNotice, withPictureNews } from './refusedpicture';
+import {
+  leaveOutAfterRefusal,
+  leaveOutUnseen,
+  pictureFault,
+  refusedOutright,
+  unseenNotice,
+  withPictureNews,
+} from './refusedpicture';
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -225,6 +232,8 @@ export class Session {
   seed?: number;
   /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
   hostedRetryMs = 2000;
+  /** The model that last replied here since the conversation was opened: it has read the pictures it was sent. */
+  private answeredBy: string | undefined;
   tools: ToolDef[];
   /**
    * The history, its summary and pinned facts, positions and memos (see conversation.ts). Read it through `view`;
@@ -1263,7 +1272,7 @@ export class Session {
    */
   private afterRefusal(e: unknown): unknown {
     const fault = pictureFault(e);
-    const after = fault && leaveOutAfterRefusal(this.conversation.view.messages, fault, this.model);
+    const after = fault && leaveOutAfterRefusal(this.conversation.view.messages, fault, this.model, this.answeredBy);
     if (!after) return e;
     this.conversation.apply({ kind: 'rewrite', map: () => after.messages });
     return withPictureNews(e as BackendError, after.says);
@@ -1426,6 +1435,7 @@ export class Session {
       }
     } catch (e) {
       failure = e;
+      if (refusedOutright(e, this.conversation.view.messages)) throw e;
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
@@ -1608,6 +1618,7 @@ export class Session {
     // complete, for the transcript a client draws; it is never sent back.
     const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
     this.add(stored);
+    this.answeredBy = this.model;
     yield { type: 'assistant', message: m, stats };
   }
 

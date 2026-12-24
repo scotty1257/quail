@@ -16,6 +16,7 @@ import {
   pickExport,
   sentSize,
   shareRoom,
+  VECTOR_MIME,
   vectorSize,
 } from '../web/src/attachment';
 import { fitTogether, LEAST_SHARE, refusalLine, type Shrink } from '../web/src/fitpictures';
@@ -189,6 +190,22 @@ describe('fitting pictures in one message', () => {
     // Alone and too large with nothing to leave out.
     const alone = await fitTogether([picture('big.gif', 1_200_000, 'R0lGOD')], [], room, shrink);
     expect(alone.fits).toBe(false);
+  });
+});
+
+describe('a drawing whose file is much smaller than its picture', () => {
+  it('grows back like a photo when the picture it was made smaller for is removed', async () => {
+    const full = 700_000;
+    const shrink: Shrink = async (_, mime, share) => ({
+      mime: 'image/png',
+      data: 'iVBORw0KGgo'.padEnd(mime === VECTOR_MIME ? Math.min(full, share) : share, 'A'),
+    });
+    const svg = attachmentFrom(btoa('<svg xmlns="http://www.w3.org/2000/svg"/>'), 0, 'logo.svg', VECTOR_MIME);
+    const [alone] = (await fitTogether([], [svg], room, shrink)).added;
+    expect(alone.data).toHaveLength(full);
+    const { box } = await fitTogether([alone], [picture('photo.jpg', 5_000_000, '/9j/')], room, shrink);
+    expect(box[0].data.length).toBeLessThan(full * 0.8);
+    expect((await fitTogether(box, [], room, shrink)).box[0].data).toHaveLength(full);
   });
 });
 

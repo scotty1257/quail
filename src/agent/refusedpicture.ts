@@ -14,9 +14,9 @@ export type PictureFault = 'refused' | 'unexplained';
 
 /**
  * Why a message's pictures are left out of requests: a refusal (PictureFault), or the model named takes none. Those go
- * again to another model.
+ * again to another model. `tried`: that model refused them, whatever its server says of what it can see.
  */
-export type PicturesLeftOut = PictureFault | { unseenBy: string };
+export type PicturesLeftOut = PictureFault | { unseenBy: string; tried?: boolean };
 
 /**
  * Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image,
@@ -82,6 +82,17 @@ export function pictureFault(e: unknown): PictureFault | undefined {
   return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(e.message) ? 'unexplained' : undefined;
 }
 
+/** Whether a message's pictures go with requests. */
+const goes = (m: StoredMessage): boolean => !!m.images?.length && !m.picturesLeftOut;
+
+/**
+ * Whether a server refused the pictures it was sent with a 500, which would otherwise be asked again as a busy one's
+ * is. One that says it is busy (503, 529) may name pictures too, and is worth another try.
+ */
+export function refusedOutright(e: unknown, messages: readonly StoredMessage[]): boolean {
+  return e instanceof BackendError && e.status === 500 && pictureFault(e) === 'refused' && messages.some(goes);
+}
+
 /** A reply the model wrote, not only the note that the turn was stopped before it wrote one. */
 function isReply(m: Message): boolean {
   if (m.role !== 'assistant') return false;
@@ -110,17 +121,18 @@ export interface AfterRefusal {
 }
 
 /**
- * What a refusal leaves out of later requests: the owner's pictures no reply has followed. A picture a model has
- * answered was read, so a refusal without a reason is not about it (undefined: nothing changes); one that names
- * pictures, with no other to blame, means that `model` takes none, and all of them are left out for it.
+ * What a refusal leaves out of later requests: the owner's pictures no reply has followed. With none, all of them are
+ * left out for `model`, which takes none as it seems: when the refusal names pictures, or gives no reason and it was
+ * another model that answered them (`answeredBy`, the last to reply). Pictures the same model has answered were read,
+ * so its refusal without a reason is about something else (undefined: nothing changes).
  */
 export function leaveOutAfterRefusal(
   messages: readonly StoredMessage[],
   fault: PictureFault,
   model: string,
+  answeredBy = model,
 ): AfterRefusal | undefined {
   const answered = messages.findLastIndex(isReply);
-  const goes = (m: StoredMessage) => !!m.images?.length && !m.picturesLeftOut;
   const refused = messages.filter((m, i) => i > answered && m.role === 'user' && goes(m));
   if (refused.length) {
     const last = messages.findLast((m) => m.kind === 'owner');
@@ -133,12 +145,17 @@ export function leaveOutAfterRefusal(
       ),
     };
   }
-  if (fault !== 'refused' || !messages.some(goes)) return undefined;
-  return { messages: leaveOutUnseen(messages, model, false), says: UNSEEN_AFTER_ALL };
+  if ((fault === 'unexplained' && answeredBy === model) || !messages.some(goes)) return undefined;
+  const picturesLeftOut = { unseenBy: model, tried: true };
+  return { messages: messages.map((m) => (goes(m) ? { ...m, picturesLeftOut } : m)), says: UNSEEN_AFTER_ALL[fault] };
 }
 
-const UNSEEN_AFTER_ALL =
-  'The pictures sent earlier in this conversation are left out of the next messages, because the server refused them. Use /retry to send your message again.';
+const UNSEEN_AFTER_ALL: Record<PictureFault, string> = {
+  refused:
+    'The pictures sent earlier in this conversation are left out of the next messages, because the server refused them. Use /retry to send your message again.',
+  unexplained:
+    "The server didn't say why. It may be the pictures sent earlier in this conversation, so they are left out of what this model reads. Use /retry to send your message again.",
+};
 
 /** `inLast`: they came with the last message, the only one /retry sends again. */
 function refusedSays(fault: PictureFault, count: number, inLast: boolean): string {
@@ -158,8 +175,8 @@ export function withPictureNews(e: BackendError, says: string): BackendError {
 
 /**
  * The messages as `model` can take them; the same objects where nothing changed. A model that can't see (`sees` false)
- * gets no pictures, a tool's included, and one that can gets them back. When only trying can tell (undefined), they
- * stay out for a model that has refused them, and go to any other.
+ * gets no pictures, a tool's included, and one that can gets them back. They stay out for a model that has refused
+ * them, and for one that couldn't see them when nothing says that it can now (undefined).
  */
 export function leaveOutUnseen(
   messages: readonly StoredMessage[],
@@ -170,7 +187,8 @@ export function leaveOutUnseen(
     if (!m.images?.length) return m;
     const why = m.picturesLeftOut;
     if (sees === false) return why ? m : { ...m, picturesLeftOut: { unseenBy: model } };
-    if (typeof why !== 'object' || (sees === undefined && why.unseenBy === model)) return m;
+    if (typeof why !== 'object') return m;
+    if (why.unseenBy === model && (why.tried || sees === undefined)) return m;
     const { picturesLeftOut: _, ...seen } = m;
     return seen;
   });

@@ -23,10 +23,13 @@ import {
  */
 export type Shrink = (file: Blob, mime: string, room: number) => Promise<Pick<Attachment, 'mime' | 'data'> | undefined>;
 
-/** A file that was not attached, and why: the message is full, the browser cannot read it, or it is no picture. */
+/**
+ * A file that was not attached, and why: the message is full, the browser cannot read it, it took too long to come, or
+ * it is no picture.
+ */
 export interface Refused {
   name: string;
-  why: 'full' | 'unreadable' | 'other';
+  why: 'full' | 'unreadable' | 'slow' | 'other';
 }
 
 /**
@@ -38,8 +41,9 @@ export const LEAST_SHARE = 90_000;
 /** How much more room a picture needs than its copy was made for before it is made again: less would not show. */
 const GROWS_FROM = 1.25;
 
-/** What a picture could use of the frame: its own size, or its file's when it is a smaller copy of that. */
-const wanted = (a: Attachment) => Math.max(a.data.length, a.whole ? base64Length(a.whole.file.size) : 0);
+/** What a picture could use of the frame: its own size, or, for a copy, its file's or that of a longer copy before it. */
+const wanted = ({ data, whole }: Attachment) =>
+  whole ? Math.max(data.length, base64Length(whole.file.size), whole.most ?? 0) : data.length;
 
 /** Whether the picture is a copy that was made for much less than `share`: the ones beside it have gone. */
 const grows = (a: Attachment, share: number) => a.whole !== undefined && share > a.whole.room * GROWS_FROM;
@@ -124,9 +128,14 @@ async function fitEach(
 
 /** The picture in at most `room` characters, made from the file it came as; undefined when that cannot be done. */
 async function encodedAgain(a: Attachment, room: number, shrink: Shrink): Promise<Attachment | undefined> {
-  const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
+  const whole: NonNullable<Attachment['whole']> = a.whole ?? {
+    mime: a.mime,
+    file: new Blob([base64Bytes(a.data)], { type: a.mime }),
+    room,
+  };
   const made = await shrink(whole.file, whole.mime, room).catch(() => undefined);
-  return made && { ...a, ...made, whole: { ...whole, room } };
+  if (!made) return undefined;
+  return { ...a, ...made, whole: { ...whole, room, most: Math.max(whole.most ?? 0, made.data.length) } };
 }
 
 /**
@@ -147,7 +156,7 @@ async function upright(a: Attachment, room: number, shrink: Shrink): Promise<Att
 
 /** What the page says about files that were not attached; undefined when all were. */
 export function refusalLine(refused: Refused[]): string | undefined {
-  const lines = (['unreadable', 'full', 'other'] as const).flatMap((why) => {
+  const lines = (['unreadable', 'slow', 'full', 'other'] as const).flatMap((why) => {
     const names = refused.filter((r) => r.why === why).map((r) => r.name);
     return names.length ? [NOT_ATTACHED[why](names)] : [];
   });
@@ -159,6 +168,10 @@ const NOT_ATTACHED: Record<Refused['why'], (names: string[]) => string> = {
     names.length === 1
       ? `“${names[0]}” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.`
       : `${names.length} pictures were not attached, because this browser could not read them. Save them as JPEG or PNG and attach those.`,
+  slow: (names) =>
+    names.length === 1
+      ? `“${names[0]}” was not attached, because reading it took too long. If it is still downloading, wait for that, then attach it again.`
+      : `${names.length} pictures were not attached, because reading them took too long. If they are still downloading, wait for that, then attach them again.`,
   full: (names) =>
     names.length === 1
       ? `“${names[0]}” was not attached, because this message has no room for another picture. Send it in the next one.`

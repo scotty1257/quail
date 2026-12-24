@@ -109,6 +109,24 @@ describe('a picture the model server refused', TURNS, () => {
     expect(lastRequest()).toContain('base64,');
   });
 
+  it('is not asked for again and again when a hosted server names the picture in a 500', async () => {
+    const s = await session();
+    const blind = { error: { status: 500, message: 'image input is not supported by this model' } };
+    hosted.script = [blind, { content: 'Four.' }];
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/not supported.*left out of the next messages/);
+    expect(hosted.requests).toHaveLength(1);
+    await say(s, 'never mind, 2+2?');
+    // Without a picture in the request it is an error like any other, and one that says it is busy always is.
+    hosted.reset();
+    hosted.script = [blind, { content: 'Four.' }];
+    await say(s, 'and 3+3?');
+    expect(hosted.requests).toHaveLength(2);
+    hosted.reset();
+    hosted.script = [{ error: { status: 503, message: 'The vision model is overloaded' } }, { content: 'A pixel.' }];
+    await say(s, 'what is this?', [PNG]);
+    expect(hosted.requests).toHaveLength(2);
+  });
+
   it('keeps going to the model once a reply has followed it', async () => {
     const s = await session();
     const vague = { error: { status: 400, message: 'Provider returned error' } };
@@ -138,6 +156,24 @@ describe('a conversation with pictures on a model that can’t see them', TURNS,
     expect(lastRequest(local).startsWith(first.slice(0, -1))).toBe(true);
     s.model = 'fake/m';
     expect(await say(s, 'what colour was it?')).toEqual([]);
+    expect(lastRequest()).toContain('base64,');
+  });
+
+  it('goes on when a model switched to refuses them without a reason, which then keeps them out for it', async () => {
+    const s = await session();
+    const vague = { error: { status: 400, message: 'Provider returned error' } };
+    hosted.script = [{ content: 'A pixel.' }, vague, { content: 'Four.' }, { content: 'Six.' }, { content: 'Red.' }];
+    await say(s, 'what is this?', [PNG]);
+    s.model = 'fake/other';
+    await expect(say(s, '2+2?')).rejects.toThrow(/didn't say why.*may be the pictures sent earlier.*\/retry/);
+    await say(s, '2+2?');
+    expect(lastRequest()).not.toContain('base64,');
+    const first = lastRequest();
+    await say(s, '3+3?');
+    expect(lastRequest().startsWith(first.slice(0, -1))).toBe(true);
+    // The one that read them has them again.
+    s.model = 'fake/m';
+    await say(s, 'what colour was it?');
     expect(lastRequest()).toContain('base64,');
   });
 
@@ -281,6 +317,16 @@ describe('which pictures are left out', () => {
     expect(
       leaveOutAfterRefusal([owner('one', [PNG]), reply('Seen.'), owner('two')], 'unexplained', 'm'),
     ).toBeUndefined();
+  });
+
+  it('those a model has refused stay out for it, though its server says it can see', () => {
+    const history = [owner('one', [PNG]), reply('Seen.'), owner('two')];
+    const left = leaveOutAfterRefusal(history, 'unexplained', 'b', 'a')?.messages ?? [];
+    expect(leftOutNote(left[0])).toBeDefined();
+    expect(leaveOutUnseen(left, 'b', true)[0]).toBe(left[0]);
+    expect(leaveOutUnseen(left, 'a', undefined)[0].picturesLeftOut).toBeUndefined();
+    // The model that answered them has read them, so its refusal is about something else.
+    expect(leaveOutAfterRefusal(history, 'unexplained', 'a', 'a')).toBeUndefined();
   });
 
   it('all of them, a tool’s too, for a model that can’t see, until another model may', () => {

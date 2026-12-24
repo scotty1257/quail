@@ -1,5 +1,5 @@
 import type { Size } from './annotate';
-import { bytesBase64, type Encoding, pickExport, sentSize, VECTOR_MIME, vectorSize } from './attachment';
+import { bytesBase64, dataUrl, type Encoding, pickExport, sentSize, VECTOR_MIME, vectorSize } from './attachment';
 import type { Shrink } from './fitpictures';
 
 /*
@@ -15,15 +15,29 @@ export interface DecodedPicture extends Size {
 }
 
 /**
- * Decodes a picture; rejects when the browser cannot. An SVG is given the size to draw it at (vectorSize). The one object URL this may make (for a type only an <img> can
- * decode) is revoked as soon as the image has loaded.
+ * An address an <img> can decode a file from, and what lets go of it. An SVG goes in as a data: address: draw.io writes
+ * its labels as HTML inside the drawing (foreignObject), and a browser won't give back the pixels of a canvas such a
+ * drawing was put on from a blob: address.
+ */
+async function imageAddress(blob: Blob): Promise<{ url: string; release: () => void }> {
+  if (blob.type === VECTOR_MIME) {
+    const data = bytesBase64(new Uint8Array(await blob.arrayBuffer()));
+    return { url: dataUrl({ mime: VECTOR_MIME, data }), release: () => {} };
+  }
+  const url = URL.createObjectURL(blob);
+  return { url, release: () => URL.revokeObjectURL(url) };
+}
+
+/**
+ * Decodes a picture; rejects when the browser cannot. An SVG is given the size to draw it at (vectorSize). An address
+ * made for a type only an <img> can decode is let go as soon as the image has loaded.
  */
 export async function decodePicture(blob: Blob): Promise<DecodedPicture> {
   try {
     const bitmap = await createImageBitmap(blob);
     return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
   } catch {
-    const url = URL.createObjectURL(blob);
+    const { url, release } = await imageAddress(blob);
     try {
       const img = new Image();
       img.src = url;
@@ -33,7 +47,7 @@ export async function decodePicture(blob: Blob): Promise<DecodedPicture> {
       const size = blob.type === VECTOR_MIME ? vectorSize(natural) : natural;
       return { source: img, ...size, release: () => {} };
     } finally {
-      URL.revokeObjectURL(url);
+      release();
     }
   }
 }

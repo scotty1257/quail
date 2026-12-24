@@ -793,6 +793,52 @@ describe('the message box on the page', () => {
     });
   });
 
+  describe('pasted a file copied in Finder, in the app', () => {
+    /** The box with words in it, a paste of a file the page can't read, and Enter pressed at once. */
+    async function pasted(images: unknown[], words: string) {
+      let answer: (images: unknown[]) => void = () => {};
+      const clipboardImages = () => new Promise((resolve) => (answer = resolve));
+      vi.stubGlobal('quailDesktop', { clipboardImages, onCommand: () => () => {} });
+      const sent: { text?: string; images?: string[] }[] = [];
+      const request = async (method: string, params: object) => {
+        if (method === 'turn.submit') sent.push(params);
+        return {};
+      };
+      const p = await mount({ connection: { request } });
+      const box = p.node.querySelector('.composer-text') as FakeNode;
+      await act(async () => {
+        box.focus();
+        box.value = 'look at this ';
+        box.setSelectionRange(13, 13);
+        box.dispatchEvent(new FakeEvent('input'));
+      });
+      const clipboardData = { files: [], types: ['Files'], getData: () => words };
+      await act(async () => void box.dispatchEvent(Object.assign(new FakeEvent('paste'), { clipboardData })));
+      await act(async () => void box.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
+      expect(sent).toEqual([]);
+      await act(async () => {
+        answer(images);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      return { sent, box };
+    }
+
+    it('sends the picture with an Enter pressed at once', async () => {
+      const bytes = Buffer.from('iVBORw0KGgo=', 'base64');
+      const { sent } = await pasted(
+        [{ name: 'shot.png', type: 'image/png', bytes: new Uint8Array(bytes) }],
+        'shot.png',
+      );
+      expect(sent).toMatchObject([{ text: 'look at this', images: ['iVBORw0KGgo='] }]);
+    });
+
+    it('sends the words when the copied file was no picture', async () => {
+      const { sent, box } = await pasted([], 'report.pdf');
+      expect(sent).toMatchObject([{ text: 'look at this report.pdf' }]);
+      expect(box.value).toBe('');
+    });
+  });
+
   describe('with a message that waits for its pictures', () => {
     /** The app's menu as main.tsx wires it to the page, as far as Stop goes. */
     const menu: CommandHandlers = {

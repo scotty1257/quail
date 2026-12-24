@@ -912,6 +912,57 @@ describe('pictures larger than a message', () => {
   });
 });
 
+describe('a picture the app reads for a paste', () => {
+  /** A box with words, a paste whose files come when the test says, and Enter pressed at once. */
+  async function pasting(files: File[], without = (now: string) => ({ value: `${now} pasted`, caret: 0 })) {
+    const p = composer();
+    p.c.type('look at this');
+    let read: (files: File[]) => void = () => {};
+    const pasted = p.c.attachPasted(new Promise((resolve) => (read = resolve)), without);
+    const sending = p.c.submit();
+    expect(p.snap()).toMatchObject({ text: 'look at this', waiting: true });
+    read(files);
+    await Promise.all([pasted, sending]);
+    return p;
+  }
+
+  it('goes with an Enter pressed before it was there', async () => {
+    const p = await pasting([file('shot.png')]);
+    expect(p.sent('turn.submit')).toMatchObject([{ text: 'look at this', images: [pngNamed('shot.png')] }]);
+  });
+
+  it('is the words of the paste when there was none, which go too', async () => {
+    const p = await pasting([]);
+    expect(p.sent('turn.submit')).toMatchObject([{ text: 'look at this pasted' }]);
+    expect(p.snap()).toMatchObject({ text: '', sends: 1 });
+  });
+});
+
+describe('a file that never finishes reading', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('is given up in the end and named, so later messages go', async () => {
+    vi.useFakeTimers();
+    const p = composer({
+      deps: { readFile: (f) => (f.name === 'cloud.heic' ? new Promise(() => {}) : Promise.resolve(pngNamed(f.name))) },
+    });
+    p.c.type('look at these');
+    const attaching = p.c.attach([file('here.png'), file('cloud.heic', 'image/heic')]);
+    const sending = p.c.submit();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(p.snap().waiting).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await Promise.all([attaching, sending]);
+    expect(p.errors).toEqual([
+      '“cloud.heic” was not attached, because reading it took too long. If it is still downloading, wait for that, then attach it again.',
+    ]);
+    expect(p.snap()).toMatchObject({ text: 'look at these', waiting: false });
+    expect(p.snap().attached.map((a) => a.name)).toEqual(['here.png']);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+});
+
 describe('an Enter pressed just after a picture was refused', () => {
   afterEach(() => vi.useRealTimers());
 
