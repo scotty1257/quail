@@ -3,6 +3,7 @@ import { useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
+import { argsJson } from '../interaction/approvalargs';
 import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
 import { TextInput } from './input';
 import { useKeyInput, useShownFor } from './keyinput';
@@ -139,7 +140,7 @@ export function Approval({
         </Box>
       ) : (
         <Box marginY={1}>
-          <Text color={theme.faint}>{JSON.stringify(req.args).slice(0, 300)}</Text>
+          <Text color={theme.faint}>{argsJson(req.args, 300)}</Text>
         </Box>
       )}
       {blocked ? (

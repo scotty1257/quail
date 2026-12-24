@@ -537,6 +537,13 @@ describe('the browser stylesheet', () => {
     );
   });
 
+  it('sets the rows of an argument after its first in from the margin, wrapped ones too', () => {
+    // At the margin, a wrapped row such as "close_all_others: false" reads as an argument of its own.
+    const inset = declared('.approval-args > p', 'padding-inline-start');
+    expect(lengthPx(inset ?? '')).toBeGreaterThanOrEqual(16);
+    expect(declared('.approval-args > p', 'text-indent')).toBe(`calc(-1 * ${inset})`);
+  });
+
   it('colours a change on the card as the Changes pane does', () => {
     for (const kind of ['diff-add', 'diff-del']) {
       const inPane = declared(`.${kind} .diff-text`, 'color');

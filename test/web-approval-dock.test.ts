@@ -224,6 +224,20 @@ describe('the approval dock', () => {
     expect(p.inline()).toEqual(['step 1']);
   });
 
+  it('says beside its buttons that a preview goes on below, until the end is in view', async () => {
+    const p = await page([approval(1)]);
+    const line = () => p.dock()?.querySelector('.approval-actions')?.querySelector('.approval-below')?.textContent;
+    const box = p.dock()?.querySelector('.approval-preview');
+    if (!box) throw new Error('no preview');
+    expect(line()).toBeUndefined();
+    Object.assign(box, { scrollHeight: 900, clientHeight: 200, scrollTop: 0 });
+    await p.fire(box, 'scroll');
+    expect(line()).toBe('Scroll to see the rest');
+    Object.assign(box, { scrollTop: 700 });
+    await p.fire(box, 'scroll');
+    expect(line()).toBeUndefined();
+  });
+
   it('gives a card answered elsewhere straight to the transcript', async () => {
     const p = await page([approval(1)]);
     await p.render([approval(1, { answer: 'no' })]);

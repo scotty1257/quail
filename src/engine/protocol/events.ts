@@ -438,8 +438,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     agent: z.string().optional(),
     /**
      * 1.25: every argument of a call with no preview to show instead, one to a line (`name: value`), as plain text;
-     * the later lines of a value are indented. The label often names only the first. A long value is cut, and the text
-     * says by how much. Not sent for a command, a plan or a question, which show what they are another way.
+     * the later lines of a value are indented, and a client that wraps lines indents the wrapped rows too. The label
+     * often names only the first. A long value is cut, and the text says by how much. Not sent for a command, a plan
+     * or a question, which show what they are another way.
      */
     args: z.string().optional(),
     /** A command the user may edit before it runs ('edit' is offered): its exact text, which the label may decorate. */

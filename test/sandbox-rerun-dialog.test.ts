@@ -49,6 +49,17 @@ async function show(req: ApprovalRequest, auto = false) {
   return { ...t, answers, app };
 }
 
+describe('what the approval box shows of a call with no preview', () => {
+  it('says how much of its arguments is left out, with the short ones first', async () => {
+    const args = { body: 'x'.repeat(2000), close_all_others: true };
+    const tool = { ...runCommandTool, name: 'tracker_create_issue' };
+    const { text, app } = await show({ tool, label: 'acme/site', args, risk: 'network' });
+    app.unmount();
+    expect(text()).toContain('{"close_all_others":true,"body":"xxx');
+    expect(text().replace(/[\s┃]+/g, ' ')).toMatch(/x… 1,7\d\d more characters not shown/);
+  });
+});
+
 describe('why the approval box asks', () => {
   it('names auto mode only while it is on', async () => {
     const req = { ...request(), sandboxBlocked: undefined, reason: 'deletes files' };

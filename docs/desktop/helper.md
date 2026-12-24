@@ -390,9 +390,21 @@ its clipboard, so the engine no longer says "Copied answer" as it sends the text
 `copy.done` with the `copyId`, and the engine then sends that notice to every client, once (`accepted: false` when it
 already has). A client whose clipboard refused sends nothing and says so itself.
 
-Last, 1.25 adds one optional field to `approval.requested`: a request for a call with no `preview` carries `args`: every argument the call would send, one to a line as `name: value`, in plain text. Its `label` often names only
-the first, so a client shows `args` with the question, as text and never as HTML or Markdown. The later lines of a value
-are indented by two spaces, so a line at the margin always starts an argument. When the arguments are too long for one
-frame, the long values are cut and a line in the text says how many characters are not shown. It is not sent for a
-command, a plan or a question, or for a call with no arguments. The decision is what it is for: once the request is
-answered, a client need not keep showing it.
+1.25 also adds one optional field to `approval.requested`: for a call with no `preview` it carries `args`, every argument
+the call would send, one to a line as `name: value`, in plain text. Its `label` often names only the first, so a client
+shows `args` with the question, as text and never as HTML or Markdown. The model writes the names and the values, and
+neither may pass for another argument on a card someone approves from:
+
+- A line of the text that doesn't start with two spaces starts an argument. The later lines of a value are indented by
+  two spaces, and a name that is more than letters, digits and `_ $ . -` is quoted, with its line breaks as `\n`.
+- The indent covers only the lines in the text. A client that wraps long lines has to indent the wrapped rows too: the
+  page draws each argument as a block of its own, with every row after its first set in.
+- A character that draws nothing or moves the text around it (a control, bidirectional or zero-width character) is
+  written as an escape such as `\u202e`. More than three blank lines in a row are a line that says how many there were,
+  and more than 40 spaces in a row are `(400 spaces)`.
+- The arguments that take the fewest rows come first, not in the order of the call. A client that shows only part of the
+  text says that there is more: the page does, beside its buttons.
+
+When the arguments are too long for one frame, the long values are cut and a line in the text says how many characters
+are not shown. It is not sent for a command, a plan or a question, or for a call with no arguments. The decision is what
+it is for: once the request is answered, a client need not keep showing it.

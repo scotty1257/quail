@@ -243,7 +243,7 @@ export function approvalQuestion(block: Pick<Approval, 'tool' | 'label'>, folder
 /**
  * What the card's code block shows: a command as it would run, or else the preview (a diff, a plan), or else every
  * argument the call would send, unless the question already names the only one. Without any of those (an engine older
- * than protocol 1.24 sends no arguments), a tool the question doesn't name the target of shows its label. Undefined
+ * than protocol 1.25 sends no arguments), a tool the question doesn't name the target of shows its label. Undefined
  * when there is nothing to show beyond the question.
  */
 export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args'>): string | undefined {
@@ -256,6 +256,15 @@ export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview' 
 
 /** Whether the arguments (one to a line, `name: value`) are a single one, whose value is the label. */
 const isOnlyArgument = (args: string, label: string): boolean => args.slice(args.indexOf(': ') + 2) === label;
+
+/**
+ * Whether a preview has more under what is in view: further down its own scroll, or under the buttons the dock holds
+ * on its edge, which cover the box's last `covered` pixels. Give or take the fraction of a pixel a zoomed page leaves.
+ */
+export const hasMoreBelow = (
+  box: Pick<Element, 'scrollHeight' | 'clientHeight' | 'scrollTop'>,
+  covered: number,
+): boolean => box.scrollHeight - box.clientHeight - box.scrollTop > 1 || covered > 1;
 
 /** Which subagent asks, as a sentence under the question; undefined for the conversation's own call. */
 export const askedBy = (block: Pick<Approval, 'agent'>): string | undefined =>
@@ -278,9 +287,12 @@ export function diffLineKind(line: string): DiffLineKind | undefined {
 /** The tools whose preview is the engine's numbered diff. Only theirs is read for signs, never a command. */
 const DIFF_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 
-/** What a card shows under its question: a plan as Markdown, a change as a diff, anything else as plain code. */
+/**
+ * What a card shows under its question: a plan as Markdown, a change as a diff, a call's arguments each as a block,
+ * anything else as plain code.
+ */
 export interface ApprovalPreview {
-  kind: 'plan' | 'diff' | 'code';
+  kind: 'plan' | 'diff' | 'args' | 'code';
   text: string;
 }
 
@@ -291,6 +303,7 @@ export function approvalPreview(
   const text = approvalCode(block);
   if (text === undefined) return undefined;
   if (block.tool === 'exit_plan') return { kind: 'plan', text };
+  if (text === block.args) return { kind: 'args', text };
   return { kind: block.preview && DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };
 }
 

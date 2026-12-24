@@ -2,7 +2,18 @@ import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { splitArgs } from '../../../src/interaction/approvalargs';
 import type { Block } from '../../../src/interaction/blocks';
 import {
   type ApprovalAction,
@@ -20,6 +31,7 @@ import {
   type ButtonAnswer,
   diffLineKind,
   dockedApprovals,
+  hasMoreBelow,
   holdAllow,
   isAllowKey,
   keptWith,
@@ -173,13 +185,16 @@ export function ApprovalCard({
    * hidden), which React has no prop for. Either way it is done, so the card never waits on a fold that won't end.
    * An animation inside the fold (a button's own) is not the fold.
    */
+  const foldBox = useRef<HTMLDivElement>(null);
   const watchFold = useCallback((fold: HTMLDivElement | null) => {
+    foldBox.current = fold;
     if (!fold) return;
     const done = (e: Event) => {
       if (e.target === fold) setGiven((g) => g && { ...g, folded: true });
     };
     for (const type of ['animationend', 'animationcancel']) fold.addEventListener(type, done);
     return () => {
+      foldBox.current = null;
       for (const type of ['animationend', 'animationcancel']) fold.removeEventListener(type, done);
     };
   }, []);
@@ -209,6 +224,8 @@ export function ApprovalCard({
   const settled = !waiting && (mine === undefined || mine.folded);
   // A question has nothing to preview: its options are its buttons.
   const preview = question ? undefined : approvalPreview(block);
+  // A plan has no scroll of its own in the dock, and reads as going on where the buttons cut it.
+  const below = useMoreBelow(foldBox, !settled && preview !== undefined && preview.kind !== 'plan');
   const form = formWords(open, question !== undefined);
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
@@ -232,7 +249,7 @@ export function ApprovalCard({
         {question ? question.text : approvalQuestion(block, folder && folderName(folder))}
       </p>
       {block.agent && <p className="approval-agent">{askedBy(block)}</p>}
-      {preview && <Preview {...preview} />}
+      {preview && <Preview {...preview} box={below.box} />}
       {/* Answered, it says nothing of auto mode: the block doesn't keep whether it was on when quail asked. */}
       {block.reason && <p className="approval-reason">{reasonSentence(block.reason, auto && !settled)}</p>}
       {settled ? (
@@ -267,7 +284,7 @@ export function ApprovalCard({
             ) : question ? (
               <QuestionActions buttons={questionButtons(block)} onChoose={choose} />
             ) : (
-              <Actions actions={approvalActions(block)} ownsKeys={autoFocus} onChoose={choose} />
+              <Actions actions={approvalActions(block)} ownsKeys={autoFocus} moreBelow={below.more} onChoose={choose} />
             )}
           </div>
         </div>
@@ -278,17 +295,60 @@ export function ApprovalCard({
 
 /**
  * What would run or change, waiting or answered: a plan as an answer's Markdown is drawn, a change with its added and
- * removed lines in the Changes pane's colours (each keeps its sign, so colour is not the only cue), anything else as
- * it is.
+ * removed lines in the Changes pane's colours (each keeps its sign, so colour is not the only cue), a call's arguments
+ * each as a block of its own, anything else as it is.
  */
-export function Preview({ kind, text }: ApprovalPreview): ReactNode {
+export function Preview({
+  kind,
+  text,
+  box,
+}: ApprovalPreview & { box?: Ref<HTMLDivElement & HTMLPreElement> }): ReactNode {
   if (kind === 'plan')
     return (
       <div className="approval-preview approval-plan">
         <Markdown text={text} />
       </div>
     );
-  return <pre className="approval-preview">{kind === 'diff' ? diffLines(text) : text}</pre>;
+  if (kind === 'args')
+    return (
+      <div className="approval-preview approval-args" ref={box}>
+        {splitArgs(text).map((arg, i) => (
+          // By place: a request's arguments never change or move.
+          <p key={i}>{arg}</p>
+        ))}
+      </div>
+    );
+  return (
+    <pre className="approval-preview" ref={box}>
+      {kind === 'diff' ? diffLines(text) : text}
+    </pre>
+  );
+}
+
+/**
+ * Whether a card's preview goes on below what is in view (hasMoreBelow), over the fold with its buttons, and the ref
+ * for the preview's box. Looked at again as anything scrolls or either box changes size.
+ */
+function useMoreBelow(fold: RefObject<HTMLDivElement | null>, shown: boolean) {
+  const box = useRef<HTMLDivElement & HTMLPreElement>(null);
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const preview = box.current;
+    const buttons = fold.current;
+    if (!shown || !preview || !buttons) return;
+    const look = () =>
+      setMore(hasMoreBelow(preview, preview.getBoundingClientRect().bottom - buttons.getBoundingClientRect().top));
+    look();
+    addEventListener('scroll', look, { capture: true, passive: true });
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(look);
+    sizes?.observe(preview);
+    sizes?.observe(buttons);
+    return () => {
+      removeEventListener('scroll', look, { capture: true });
+      sizes?.disconnect();
+    };
+  }, [fold, shown]);
+  return { box, more };
 }
 
 /** A diff's lines, the changed ones each in a span of its kind; read together they are the text as it came. */
@@ -425,6 +485,9 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
  * keys, Allow once and No name theirs in a quiet hint, which a screen reader skips (`aria-keyshortcuts` says it) and a
  * touch screen hides (the stylesheet's `pointer: coarse`): a phone's keyboard has no ⌘ or Esc.
  *
+ * After the buttons, which the dock holds in view, a line says that the preview goes on below what is in view: a Mac
+ * shows no scroll bar until something scrolls. A screen reader skips it, since it reads the whole preview either way.
+ *
  * Under the row, a line says what Always allow (or the project's rule, in the row) grants, in the tooltip's words.
  * Only a touch screen shows it (the stylesheet's `pointer: coarse`): there a tap acts at once, and
  * Astryx opens no tooltip on a tap that acts, so the grant would otherwise go unread. A screen reader skips it, having
@@ -433,10 +496,12 @@ const keyHint = (answer: ButtonAnswer): string | undefined =>
 function Actions({
   actions,
   ownsKeys,
+  moreBelow,
   onChoose,
 }: {
   actions: ApprovalActions;
   ownsKeys: boolean;
+  moreBelow: boolean;
   onChoose: (answer: ButtonAnswer) => void;
 }): ReactNode {
   const grant = actions.buttons.find((b) => b.answer === 'always' || b.answer === 'project');
@@ -468,6 +533,11 @@ function Actions({
               </Button>
             )}
           />
+        )}
+        {moreBelow && (
+          <p className="approval-below" aria-hidden="true">
+            Scroll to see the rest
+          </p>
         )}
       </div>
       {grant?.wording && (

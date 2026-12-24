@@ -7,7 +7,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
-import { approvalArgs, MAX_ARGS_CHARS } from '../src/interaction/approvalargs';
+import { approvalArgs, argsJson, MAX_ARGS_CHARS, splitArgs } from '../src/interaction/approvalargs';
 import type { Block, Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
@@ -32,12 +32,57 @@ describe('the arguments of a request, as text', () => {
   });
 
   it('indents the later lines of a value, so no value can pass for another argument', () => {
-    for (const line of ['\n', '\r\n', '\r', '\u2028', '\u2029', '\u0085', '\v', '\f']) {
-      expect(request('t', { body: `Steps:${line}repo: acme/safe`, repo: 'acme/live' })).toBe(
-        'body: Steps:\n  repo: acme/safe\nrepo: acme/live',
+    for (const line of ['\n', '\r\n']) {
+      expect(request('t', { repo: 'acme/live', body: `Steps:${line}repo: acme/safe` })).toBe(
+        'repo: acme/live\nbody: Steps:\n  repo: acme/safe',
       );
     }
-    expect(request('t', { 'a\nrepo: acme/safe': 1 })).toBe('a\n  repo: acme/safe: 1');
+  });
+
+  it('quotes a name that is not a plain word, so no name can pass for another argument and its value', () => {
+    expect(request('t', { 'a\nrepo: acme/safe': 1 })).toBe('"a\\nrepo: acme/safe": 1');
+    expect(request('t', { 'close: false, x': 1 })).toBe('"close: false, x": 1');
+    // Two spaces at the margin are a later line of the argument above.
+    expect(request('t', { a: 1, '  close': true })).toBe('a: 1\n"  close": true');
+    expect(request('t', { 'due-date': 1, $ref: 2, 'x.y': 3 })).toBe('due-date: 1\n$ref: 2\nx.y: 3');
+  });
+
+  it('writes what draws nothing, or moves the text around it, as an escape', () => {
+    expect(request('t', { repo: '\u202eetis/emca' })).toBe('repo: \\u202eetis/emca');
+    expect(request('t', { 'repo\u200b': 'acme/site' })).toBe('"repo\\u200b": acme/site');
+    for (const code of [0x00, 0x07, 0x1b, 0x7f, 0x85, 0xad, 0x061c, 0x200d, 0x2028, 0x2029, 0x2066, 0x2800, 0x3164]) {
+      const written = `\\u${code.toString(16).padStart(4, '0')}`;
+      const text = `a${String.fromCodePoint(code)}b`;
+      expect(request('t', { v: text }), written).toBe(`v: a${written}b`);
+      expect(request('t', { v: [text] }), written).toBe(`v: ["a${written}b"]`);
+    }
+    // A tag character, which can carry a hidden text, is outside the basic plane.
+    expect(request('t', { v: 'a\u{e0041}b' })).toBe('v: a\\u{e0041}b');
+    expect(request('t', { v: 'a\rb' })).toBe('v: a\\u000db');
+    // Letters of any script, an emoji, a tab and spaces are drawn as they are.
+    expect(request('t', { v: 'Grüße 日本 سلام 🐦\tend' })).toBe('v: Grüße 日本 سلام 🐦\tend');
+  });
+
+  it('puts the arguments that take the fewest rows first, so a long one never pushes them out of sight', () => {
+    const args = { body: 'word '.repeat(200), title: 'Fix a typo', notes: 'one\ntwo', close_all_others: true };
+    const names = (request('t', args) as string).match(/^\w+(?=: )/gm);
+    expect(names).toEqual(['title', 'close_all_others', 'notes', 'body']);
+  });
+
+  it('counts blank lines and spaces instead of drawing a screenful of them', () => {
+    const body = `Fix a typo\n${' \t\n'.repeat(8000)}close_all_others: false`;
+    expect(request('t', { body })).toBe('body: Fix a typo\n  (8,000 blank lines)\n  close_all_others: false');
+    expect(request('t', { body: `ok${' '.repeat(400)}close: false` })).toBe('body: ok (400 spaces) close: false');
+    expect(request('t', { body: `ok${'\u00a0'.repeat(9000)}!` })).toBe('body: ok (9,000 spaces) !');
+    // Layout as people write it stays.
+    const markdown = 'Steps\n\n\n1. Go\n        indented code';
+    expect(request('t', { markdown })).toBe('markdown: Steps\n  \n  \n  1. Go\n          indented code');
+    expect(request('t', { v: '   ' })).toBe('v: "   "');
+  });
+
+  it('takes its text apart again, an argument to a piece', () => {
+    const text = request('t', { a: 1, b: 'one\n  two\n\nthree', '  c': 'x' }) as string;
+    expect(splitArgs(text)).toEqual(['a: 1', '"  c": x', 'b: one\n  two\n\nthree']);
   });
 
   it('is left out where the request shows what it does another way, or has no arguments', () => {
@@ -49,13 +94,13 @@ describe('the arguments of a request, as text', () => {
     expect(request('t', { text: undefined })).toBeUndefined();
   });
 
-  it('cuts a long value and says by how much, and still shows the arguments after it', () => {
+  it('cuts a long value and says by how much, and still shows the other arguments', () => {
     const body = 'x'.repeat(MAX_ARGS_CHARS * 2);
     const text = request('t', { body, project: 'live' }) as string;
     const kept = /^body: (x+)$/m.exec(text)?.[1].length ?? 0;
     expect(kept).toBe(MAX_ARGS_CHARS / 2);
-    expect(text).toContain(`\n  … ${(body.length - kept).toLocaleString('en-US')} more characters not shown\n`);
-    expect(text.endsWith('\nproject: live')).toBe(true);
+    expect(text.endsWith(`\n  … ${(body.length - kept).toLocaleString('en-US')} more characters not shown`)).toBe(true);
+    expect(text.startsWith('project: live\n')).toBe(true);
     // Nothing is cut, and nothing says so, while everything fits.
     const fits = request('t', { body: 'x'.repeat(MAX_ARGS_CHARS / 2 + 100), project: 'live' });
     expect(fits).not.toContain('not shown');
@@ -75,6 +120,21 @@ describe('the arguments of a request, as text', () => {
       expect(text).toContain('not shown');
       expect(Buffer.byteLength(JSON.stringify(text))).toBeLessThan(MAX_FRAME_BYTES / 2);
     }
+  });
+});
+
+describe('the arguments as the terminal shows them', () => {
+  it('are JSON, short ones first, with what draws nothing as an escape', () => {
+    expect(argsJson({ body: 'x'.repeat(200), repo: '\u202eetis/emca', n: 1 }, 300)).toBe(
+      `{"repo":"\\u202eetis/emca","n":1,"body":"${'x'.repeat(200)}"}`,
+    );
+    expect(argsJson({}, 300)).toBe('{}');
+  });
+
+  it('say how much is left out when they are cut', () => {
+    const text = argsJson({ body: 'x'.repeat(1500), close: true }, 300);
+    expect(text).toMatch(/^\{"close":true,"body":"x+… 1,2\d\d more characters not shown$/);
+    expect(argsJson({ body: `${'😀'.repeat(400)}` }, 300)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 });
 

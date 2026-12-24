@@ -17,6 +17,7 @@ import {
   approvalQuestion,
   diffLineKind,
   dockedApprovals,
+  hasMoreBelow,
   reasonSentence,
 } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
@@ -482,15 +483,29 @@ describe('a tool the card has no preview for', () => {
   it('shows every argument it would send, not only the first', () => {
     const html = card(issue());
     expect(html).toContain('Allow tracker_create_issue?');
-    expect(html).toContain(`<pre class="approval-preview">${ARGS}</pre>`);
+    expect(html).toContain(
+      '<div class="approval-preview approval-args"><p>repo: acme/site</p><p>title: Drop the users table</p><p>close_others: true</p></div>',
+    );
   });
 
   it('shows them as text, never as HTML, Markdown or a change', () => {
     const html = card(issue({ args: 'body: <img src=x onerror=alert(1)>\n  14 + **x**' }));
     expect(html).not.toContain('<img');
-    expect(html).toContain('body: &lt;img src=x onerror=alert(1)&gt;\n  14 + **x**</pre>');
+    // One block, whose later lines and wrapped ones are both set in from the margin (.approval-args).
+    expect(html).toContain('<p>body: &lt;img src=x onerror=alert(1)&gt;\n14 + **x**</p></div>');
     // An edit whose preview could not be made: its arguments are not a diff either.
     expect(card(issue({ tool: 'edit_file', label: 'a.ts', args: 'new:\n  14 + x' }))).not.toContain('diff-add');
+  });
+
+  it('says that there is more to scroll to until the end is in sight', () => {
+    const box = { scrollHeight: 900, clientHeight: 256, scrollTop: 0 };
+    expect(hasMoreBelow(box, 0)).toBe(true);
+    expect(hasMoreBelow({ ...box, scrollTop: 600 }, 0)).toBe(true);
+    // At the end, give or take a zoomed page's fraction of a pixel; and when it all fits.
+    expect(hasMoreBelow({ ...box, scrollTop: 643.4 }, 0.5)).toBe(false);
+    expect(hasMoreBelow({ ...box, scrollHeight: 256 }, -40)).toBe(false);
+    // On a phone the buttons, held on the dock's edge, cover the end of the box.
+    expect(hasMoreBelow({ ...box, scrollHeight: 256 }, 30)).toBe(true);
   });
 
   it('shows them under a question that names only the first, and not when the question says it all', () => {
@@ -500,7 +515,7 @@ describe('a tool the card has no preview for', () => {
   });
 
   it('draws no empty box for a call with no arguments', () => {
-    expect(card(issue({ label: '', args: undefined }))).not.toContain('<pre');
+    expect(card(issue({ label: '', args: undefined }))).not.toContain('approval-preview');
   });
 
   it('keeps them for the owner’s decision only: the answered line opens to what it always did', () => {

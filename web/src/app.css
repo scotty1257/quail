@@ -5055,6 +5055,15 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/*
+ * A call's arguments, each a block with every row after its first set in under its name: a value from the model wraps
+ * where it likes, and at the margin its wrapped text would read as an argument of its own.
+ */
+.approval-args > p {
+  padding-inline-start: var(--spacing-4);
+  text-indent: calc(-1 * var(--spacing-4));
+}
+
 /* A change's lines, in the Changes pane's colours (.diff-add, .diff-del). */
 .approval-preview .diff-add {
   color: var(--color-text-success);
@@ -5141,6 +5150,13 @@ button.row-title:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-2);
+}
+
+/* "Scroll to see the rest", in the room the buttons leave in their row, so it takes none from the preview. */
+.approval-below {
+  align-self: center;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 /*
