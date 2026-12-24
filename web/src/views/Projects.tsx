@@ -288,8 +288,11 @@ export function ProjectsPage({
   const egg = useRef<HTMLButtonElement>(null);
   const projects = useLoad(async () => (await request('projects.list', {})).projects, []);
   const fail = (e: Error) => setError(e.message);
-  const clone: Clone = (url, name, unlessTyped) =>
-    cloneProject({
+  // Each action clears the error of the one before it as it starts.
+  const clear = () => setError(undefined);
+  const clone: Clone = (url, name, unlessTyped) => {
+    clear();
+    return cloneProject({
       clone: () => request('projects.clone', cloneParams(url, name)),
       setCloning,
       unlessTyped,
@@ -298,6 +301,7 @@ export function ProjectsPage({
       reload: projects.reload,
       fail,
     });
+  };
   return (
     <Page title="Projects" page="projects" width="wide">
       <ProjectsView
@@ -306,11 +310,17 @@ export function ProjectsPage({
         onToggleClone={() => setCloneOpen((open) => !open)}
         cloning={cloning}
         onClone={clone}
-        onOpen={(p, mode) => onOpen(p.path, mode).catch(fail)}
-        onRemove={(p) => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
+        onOpen={(p, mode) => {
+          clear();
+          return onOpen(p.path, mode).catch(fail);
+        }}
+        onRemove={(p) => {
+          clear();
+          return request('projects.remove', { name: p.name }).then(projects.reload, fail);
+        }}
         eggRef={egg}
       >
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => refusedField(error) ?? egg.current} />
+        <ErrorLine text={error} onDismiss={clear} next={() => refusedField(error) ?? egg.current} />
         <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
         {!projects.data && !projects.error && <Loading text="Loading projects…" />}
       </ProjectsView>
@@ -483,14 +493,20 @@ export function LocalProjectsPage({
   const egg = useRef<HTMLButtonElement>(null);
   const folders = useLoad(() => desktop.recentFolders(), []);
   const fail = (e: Error) => setError(e.message);
-  const open = (start: FolderStart) => onOpen(start).catch(fail);
+  // Each action clears the error of the one before it as it starts.
+  const clear = () => setError(undefined);
+  const open = (start: FolderStart) => {
+    clear();
+    return onOpen(start).catch(fail);
+  };
   const choose = async () => {
+    clear();
     const start = await chosenFolderStart(desktop).catch((e: Error) => void fail(e));
     if (start) await open(start);
   };
   return (
     <Page title="Projects" page="projects" width="wide">
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => egg.current} />
+      <ErrorLine text={error} onDismiss={clear} next={() => egg.current} />
       <LoadError what="folders" error={folders.error} onRetry={folders.reload} />
       {!folders.data && !folders.error && <Loading text="Loading folders…" />}
       {folders.data && (
@@ -499,7 +515,10 @@ export function LocalProjectsPage({
           onOpen={open}
           onChoose={choose}
           onReveal={desktop.reveal}
-          onForget={(path) => desktop.forgetFolder(path).then(folders.reload, fail)}
+          onForget={(path) => {
+            clear();
+            return desktop.forgetFolder(path).then(folders.reload, fail);
+          }}
           eggRef={egg}
         />
       )}

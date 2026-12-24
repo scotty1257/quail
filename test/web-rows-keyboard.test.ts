@@ -154,6 +154,48 @@ it('Forget on a folder in the app moves the focus to the next folder', async () 
   expect(page.focused()).toBe('two');
 });
 
+describe('a second try on a Projects page', () => {
+  /** An action that is refused the first time only. */
+  const refusedOnce = () => {
+    let tries = 0;
+    return async () => {
+      if (++tries === 1) throw new Error('No access.');
+    };
+  };
+
+  it('clears the error of the first, for a clone that is opened or removed', async () => {
+    const remove = refusedOnce();
+    const request = (async (method: string) => {
+      if (method === 'projects.remove') await remove();
+      return { projects: [{ name: 'one', path: '/p/one', branch: 'main', dirty: false, updated: 0 }] };
+    }) as never;
+    await page.show(createElement(Projects.ProjectsPage, { request, onOpen: refusedOnce() }));
+    for (const button of ['Open in code mode', 'Remove']) {
+      // The row's Remove only asks; the question's own does it.
+      if (button === 'Remove') await page.press(button);
+      await page.press(button);
+      expect(page.text(), button).toContain('No access.');
+      await page.press(button);
+      expect(page.text(), button).not.toContain('No access.');
+    }
+  });
+
+  it('clears it for a folder in the app too', async () => {
+    const desktop = {
+      recentFolders: async () => [{ path: '/a/one', mode: 'code', at: 0 }],
+      chooseFolder: refusedOnce(),
+      forgetFolder: refusedOnce(),
+    };
+    await page.show(createElement(Projects.LocalProjectsPage, { desktop: desktop as never, onOpen: refusedOnce() }));
+    for (const button of ['Open a folder', 'Open', 'Forget']) {
+      await page.press(button);
+      expect(page.text(), button).toContain('No access.');
+      await page.press(button);
+      expect(page.text(), button).not.toContain('No access.');
+    }
+  });
+});
+
 it('Dismiss on the app’s Projects page goes to the egg', async () => {
   const desktop = {
     recentFolders: async () => [{ path: '/a/one', mode: 'code', at: 0 }],

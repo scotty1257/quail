@@ -74,16 +74,20 @@ async function mount(element: ReactElement) {
 
 /** Calls that are answered, all of them, when the test says so. */
 function held<T>(answer: T) {
-  const waiting: (() => void)[] = [];
+  const waiting: { resolve: (answer: T) => void; reject: (e: Error) => void }[] = [];
   const calls: unknown[][] = [];
   return {
     calls,
     call: (...args: unknown[]) => {
       calls.push(args);
-      return new Promise<T>((resolve) => waiting.push(() => resolve(answer)));
+      return new Promise<T>((resolve, reject) => waiting.push({ resolve, reject }));
     },
     answer: async () => {
-      for (const resolve of waiting.splice(0)) resolve();
+      for (const { resolve } of waiting.splice(0)) resolve(answer);
+      await settle();
+    },
+    refuse: async (why: string) => {
+      for (const { reject } of waiting.splice(0)) reject(new Error(why));
       await settle();
     },
   };
@@ -162,6 +166,18 @@ describe('the clone form on Projects', () => {
     await clone.answer();
     expect(page.field(1).value).toBe('first-2');
     expect(page.text()).toContain(CLONED_SINCE_TEXT);
+  });
+
+  it('clears the error of a clone that failed as the next one starts, also when the form then stays open', async () => {
+    const { page, clone } = await cloning();
+    await clone.refuse('No repository at that address.');
+    expect(page.text()).toContain('No repository at that address.');
+    await page.submit();
+    expect(page.text()).not.toContain('No repository at that address.');
+    await page.type(SECOND);
+    await clone.answer();
+    expect(page.text()).toContain(CLONED_SINCE_TEXT);
+    expect(page.text()).not.toContain('No repository at that address.');
   });
 
   it('shuts when nothing was typed since', async () => {
