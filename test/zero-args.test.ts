@@ -5,7 +5,7 @@ import { DEFAULTS } from '../src/config';
 import { apiDocsTool, locate } from '../src/tools/code';
 import { splitLineSuffix } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
-import { jobsTool, killJobsIn, startJob } from '../src/tools/shell';
+import { jobsTool, killJobsIn, runningJobs, startJob } from '../src/tools/shell';
 import { webSearchTool } from '../src/tools/web';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -20,15 +20,40 @@ afterEach(() => {
 });
 
 describe('jobs id', () => {
-  it.each([0, -1])('%d means the newest running job, as leaving it out does', async (id) => {
+  const jobs = async (cwd: string, args: { action: 'output' | 'kill'; id?: number }) =>
+    (await jobsTool.run(args, toolCtx(cwd))) as ToolResult;
+
+  it.each([0, -1])('output with %d reads the newest running job, as leaving it out does', async (id) => {
     const cwd = realTempDir('zero-jobs');
     const job = startJob('echo ready; sleep 30', cwd, false);
     try {
       await vi.waitFor(() => expect(job.out).toContain('ready'));
-      const read = (await jobsTool.run({ action: 'output', id }, toolCtx(cwd))) as ToolResult;
-      expect(read.output).toContain('ready');
-      const killed = (await jobsTool.run({ action: 'kill', id }, toolCtx(cwd))) as ToolResult;
-      expect(killed.output).toBe(`Stopped job #${job.id}.`);
+      expect((await jobs(cwd, { action: 'output', id })).output).toContain('ready');
+    } finally {
+      killJobsIn(cwd);
+    }
+  });
+
+  // A folder's jobs are shared by its conversations, so a guess could stop a job this model never started.
+  it.each([0, -1])('kill with %d is refused and stops nothing', async (id) => {
+    const cwd = realTempDir('zero-jobs');
+    const [first, second] = [startJob('sleep 30', cwd, false), startJob('sleep 30', cwd, false)];
+    try {
+      const r = await jobs(cwd, { action: 'kill', id });
+      expect(r.isError).toBe(true);
+      expect(r.output).toBe(`No job ${id}. Jobs: #${first.id}, #${second.id}`);
+      expect(runningJobs(cwd)).toEqual([first, second]);
+    } finally {
+      killJobsIn(cwd);
+    }
+  });
+
+  it('names the number that was sent when no job is running', async () => {
+    const cwd = realTempDir('zero-jobs');
+    const job = startJob('true', cwd, false);
+    try {
+      await vi.waitFor(() => expect(runningJobs(cwd)).toEqual([]));
+      expect((await jobs(cwd, { action: 'output', id: 0 })).output).toBe(`No job 0. Jobs: #${job.id}`);
     } finally {
       killJobsIn(cwd);
     }

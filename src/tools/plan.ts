@@ -107,7 +107,7 @@ export const planTool = defineTool({
     const bad = [done, start].find((n) => n !== undefined && !(Number.isInteger(n) && n <= plan.length));
     if (bad !== undefined)
       return {
-        output: `There is no step ${bad}: the steps are numbered 1 to ${plan.length}. Nothing was changed; send the whole call again.`,
+        output: `There is no step ${bad}: the steps are numbered 1 to ${plan.length}. Nothing was changed; send the call again with a step from 1 to ${plan.length}, or leave that number out.`,
         isError: true,
         summary: 'no such step',
       };

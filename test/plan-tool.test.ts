@@ -168,7 +168,7 @@ describe('plan tool sent a number that is no step', () => {
     const { ctx, call } = planSession();
     const r = await call({ steps: ['A', 'B', 'C'], start: 1.5 });
     expect(r.output).toBe(
-      'There is no step 1.5: the steps are numbered 1 to 3. Nothing was changed; send the whole call again.',
+      'There is no step 1.5: the steps are numbered 1 to 3. Nothing was changed; send the call again with a step from 1 to 3, or leave that number out.',
     );
     expect(ctx.plan).toBeUndefined();
   });
