@@ -396,10 +396,20 @@ function deltaSlot(
   const at = tc.index === undefined ? calls.length - 1 : calls.findLastIndex((c) => c.index === tc.index);
   const call = calls[at];
   if (!call) return calls.length;
+  if (!call.name) return at;
   const name = tc.function?.name;
   const isSame = tc.id && call.id ? tc.id === call.id : tc.index !== undefined && !isWhole(call);
   if (!name || isSame || (name === call.name && !isWhole(call))) return at;
   return calls.length;
+}
+
+/**
+ * Whether a call is only a last piece from a server that names the tool on every one: with nothing in it, or, from one
+ * that gives no ids, with the whole call before it once more. A command must not run twice for that.
+ */
+function isRepeat(call: StreamedCall, before: StreamedCall | undefined): boolean {
+  if (!call.again) return false;
+  return !call.args.trim() || (!call.id && call.args.trim() === before?.args.trim());
 }
 
 export class OpenAIBackend implements Backend {
@@ -602,8 +612,7 @@ export class OpenAIBackend implements Backend {
       yield { type: 'text', text: tail.text };
     }
 
-    // A last piece with nothing in it, from a server that names the tool on every one, started no call.
-    const named = calls.filter((c) => c.name && !(c.again && !c.args));
+    const named = calls.filter((c, i) => c.name && !isRepeat(c, calls[i - 1]));
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.

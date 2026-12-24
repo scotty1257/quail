@@ -550,6 +550,21 @@ describe('#45: streamed tool calls keep their arguments', () => {
     expect((done as { toolCalls: unknown[] }).toolCalls).toHaveLength(2);
   });
 
+  it('makes one call of one that a server without ids sends again, or names last (#490)', async () => {
+    const piece = (args: string, name?: string) => ({
+      tool_calls: [{ index: 0, function: { name, arguments: args } }],
+    });
+    const whole = '{"path":"a.ts"}';
+    for (const pieces of [
+      [piece(whole, 'read_file'), piece(whole, 'read_file')],
+      [piece(whole, 'read_file'), piece('\n', 'read_file')],
+      [piece(whole), piece('', 'read_file')],
+    ]) {
+      const { toolCalls } = (await toolCallsFrom(pieces)) as { toolCalls: unknown[] };
+      expect(toolCalls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
+    }
+  });
+
   it('keeps one call whole when its pieces bring new ids but no name, or its id comes late (#362)', async () => {
     for (const ids of [
       ['a', 'b', 'c'],
