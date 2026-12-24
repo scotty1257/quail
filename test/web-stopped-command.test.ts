@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposer } from '../web/src/composing';
-import { Connection, type WebSocketLike } from '../web/src/connection';
+import { Connection, RequestError, type WebSocketLike } from '../web/src/connection';
 import { runCommand } from '../web/src/desktop';
 import { sendStop } from '../web/src/stop';
 import { forgetUnsent, unsentStore } from '../web/src/unsent';
@@ -95,6 +95,20 @@ describe('a command that is stopped after its page was loaded again', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(held()).toEqual({ text: '/slow one', images: ['iVBORw0KGgo='] });
     expect(errors).toEqual([MESSAGE]);
+  });
+
+  it('comes back also from an engine that has to be asked in the way it reads', async () => {
+    const { held } = box('s1');
+    const asked: object[] = [];
+    const older = async (_method: string, params: object) => {
+      asked.push(params);
+      if ('turnId' in params) throw new RequestError('invalid', 'params: Unrecognized keys: "turnId"');
+      return stopped();
+    };
+    const pressed = { sessionId: 's1', turnId: null };
+    await sendStop(older as never, pressed, () => pressed);
+    expect(asked).toEqual([pressed, { sessionId: 's1' }]);
+    expect(held()).toEqual({ text: '/slow one', images: ['iVBORw0KGgo='] });
   });
 
   it('waits in its conversation for an owner who has left it, and says so where they are', async () => {
