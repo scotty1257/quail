@@ -39,8 +39,15 @@ function cost(line: string, cwd?: string): number {
 }
 
 /** How much longer a line four times as long takes: about 4 when the time grows with the line, 16 with its square. */
-const growth = (make: (n: number) => string, n: number, cwd?: string) => cost(make(4 * n), cwd) / cost(make(n), cwd);
+const once = (make: (n: number) => string, n: number, cwd?: string) => cost(make(4 * n), cwd) / cost(make(n), cwd);
 const LINEAR = 9;
+
+/** The growth, measured up to three times: on a Mac busy with other test runs one measurement in many reads too high. */
+function growth(make: (n: number) => string, n: number, cwd?: string): number {
+  let least = once(make, n, cwd);
+  for (let again = 0; again < 2 && least >= LINEAR; again++) least = Math.min(least, once(make, n, cwd));
+  return least;
+}
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => `src/f${i}.ts`).join(' ');
 

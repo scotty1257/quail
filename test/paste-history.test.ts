@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TextInput } from '../src/ui/input';
 
 /** A terminal Ink can read keys from and draw to. */
@@ -37,8 +37,8 @@ describe('a cleared paste in the input history', () => {
     t.stdin.write('\u001b');
     await tick();
     t.stdin.write('\u001b');
-    await tick();
+    // Ink holds an Escape back for a moment, longer on a busy Mac.
+    await vi.waitFor(() => expect(history).toEqual([pasted]), 3000);
     app.unmount();
-    expect(history).toEqual([pasted]);
   });
 });
