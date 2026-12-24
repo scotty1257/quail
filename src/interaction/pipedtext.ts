@@ -7,14 +7,61 @@
 const INPUT_MARK = '\n\n<input>\n';
 const INPUT_END = '\n</input>';
 
-/** The start of a closing tag that would end the block early, in any spelling a model reads as one. */
-const CLOSING_TAG = /<(?=\s*\/\s*input\b)/gi;
+/** The closing tag as a reader sees it, without its brackets. */
+const CLOSING = '/input';
+
+/**
+ * The signs a model can read as the `<` of a tag: its full-width and small forms, angle brackets, and the quotation
+ * marks and letters that look like one. Written as codes, here and below, since they can't be told apart by eye.
+ */
+const OPENS = /[<\u226e\uff1c\ufe64\u2039\u2329\u3008\u27e8\u02c2\u1438\u276c\u276e]/gu;
+
+/** What can stand inside a tag without anybody seeing it: spaces, control and invisible characters, and marks. */
+const UNSEEN = /[\s\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/** For each character of CLOSING, the slashes or the small letters of other scripts that look like it. */
+const LOOK_ALIKES = new Map(
+  [
+    ['/', '\u2044\u2215\u2571\u29f8'],
+    ['i', '\u0131\u0269\u026a\u03b9\u0456'],
+    ['n', '\u0274\u03b7\u03bd\u0578'],
+    ['p', '\u03c1\u0440\u1d18'],
+    ['u', '\u03c5\u057d\u1d1c'],
+    ['t', '\u03c4\u0442\u1d1b'],
+  ].flatMap(([plain, others]) => [...others].map((other) => [other, plain] as const)),
+);
+
+/** One character as CLOSING would have it: a full-width, circled or mathematical letter is that letter (NFKD). */
+function plainLetter(character: string): string {
+  const letter = character.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
+  return LOOK_ALIKES.get(letter) ?? letter;
+}
+
+/** Whether what follows a bracket at `from` makes it a closing tag of the block, in any spelling. */
+function closesBlock(text: string, from: number): boolean {
+  let read = '';
+  for (let at = from; at < text.length; ) {
+    const character = String.fromCodePoint(text.codePointAt(at) as number);
+    if (read === CLOSING) return !/[\p{L}\p{N}_]/u.test(character);
+    at += character.length;
+    if (UNSEEN.test(character)) continue;
+    read += plainLetter(character);
+    if (!CLOSING.startsWith(read)) return false;
+  }
+  return read === CLOSING;
+}
 
 /**
  * `input` in the <input> block a message carries it in, after the owner's words. A closing tag of its own is written
- * `<\/input>`: a page that closed the block could put what follows it in the owner's mouth.
+ * `<\/input>`: a page that closed the block could put what follows it in the owner's mouth. That goes for every
+ * spelling a model could read as the tag, in any case, and one too many costs nothing: PIPED_NOTE says it is done.
  */
-export const inputBlock = (input: string) => `${INPUT_MARK}${input.replace(CLOSING_TAG, '<\\')}${INPUT_END}`;
+export function inputBlock(input: string): string {
+  const harmless = input.replace(OPENS, (open, at: number) =>
+    closesBlock(input, at + open.length) ? `${open}\\` : open,
+  );
+  return `${INPUT_MARK}${harmless}${INPUT_END}`;
+}
 
 /**
  * The stored words of a message that is piped text and nothing else. The text is kept as it came: pipedAlone reads it
