@@ -94,6 +94,7 @@ export function cmdCopy(ctx: CommandContext) {
   }
   const pick = pickCopy(replyShown(last.content).text, arg);
   if (pick.kind === 'info') return notice(pick.text, 'info');
+  if (pick.kind === 'usage') return notice(pick.text, 'warn');
   if (pick.kind === 'list') {
     host.say(pick.md);
     return;

@@ -80,6 +80,7 @@ export async function cmdDiff(ctx: CommandContext) {
   const { host, arg } = ctx;
   if (!arg && host.showChanges) return host.showChanges();
   const scope = arg === 'turn' || arg === 'git' ? arg : 'session';
+  if (arg && scope === 'session') return host.notice('Usage: /diff [turn|git]', 'warn');
   let changes: Changes;
   try {
     changes = await readChanges(host.session(), scope);

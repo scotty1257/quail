@@ -18,6 +18,10 @@ describe('pickCopy', () => {
     });
     expect(pickCopy('plain', 'code')).toEqual({ kind: 'info', text: 'The last answer has no code block' });
   });
+  it('refuses a word it does not know, instead of copying the whole answer over the clipboard', () => {
+    for (const word of ['nope', 'code 2', '-1', '1.5'])
+      expect(pickCopy(answer, word)).toEqual({ kind: 'usage', text: 'Usage: /copy [code|<n>|list|html]' });
+  });
   it('lists the blocks with their language, length and first line', () => {
     const pick = pickCopy(answer, 'list');
     expect(pick).toEqual({

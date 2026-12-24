@@ -10,6 +10,7 @@ import { flushCapture } from '../memory/capture';
 import { resolvePath } from '../pathutil';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
+import { saveFailure } from '../util/savefailure';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
 import type { ConflictChoice, ConflictOption } from './conflict';
@@ -146,7 +147,7 @@ export function commandHostFor(
         writeFileSync(file, text);
         h.notice(`Saved ${tildify(file)}`, 'ok');
       } catch (e) {
-        h.notice((e as Error).message, 'error');
+        h.notice(saveFailure(file, e), 'error');
       }
     },
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),

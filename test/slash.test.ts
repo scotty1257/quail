@@ -520,6 +520,16 @@ describe('/export', () => {
     expect(readFileSync(join(host.s.cwd, 'notes.md'), 'utf8')).toContain('hello');
   });
 
+  it('says in a sentence why a file could not be written', async () => {
+    const host = fakeHost({}, { conversation: Conversation.load({ messages }) } as never);
+    await runSlash('/export nodir/x.md', host);
+    const folder = join(host.s.cwd, 'nodir');
+    expect(host.notice).toHaveBeenCalledWith(
+      `Couldn't save ${join(folder, 'x.md')}: there is no folder ${folder}.`,
+      'error',
+    );
+  });
+
   it('/export html writes the page beside the session', async () => {
     const host = fakeHost({}, { conversation: Conversation.load({ messages }), title: 'Chat' } as never);
     await runSlash('/export html notes', host);

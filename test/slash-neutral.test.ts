@@ -202,6 +202,39 @@ describe('commands without the terminal UI', () => {
     expect(host.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it('/heavy off says why nothing changes when the mode’s own model is the heavy one', async () => {
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.models = { ...config.models, code: 'big', heavy: 'big' };
+    const { host, s, calls } = recordingHost({ mode: 'code', config, model: 'big' } as never);
+    for (const line of ['/heavy off', '/heavy']) await runCommand(host, line);
+    const same =
+      'big is both the heavy model and code mode’s own, so there is nothing to switch to. /model picks another.';
+    expect(calls.notices).toEqual([
+      [same, 'info'],
+      [same, 'info'],
+    ]);
+    expect(s.model).toBe('big');
+    expect(host.refresh).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/copy nope', 'Usage: /copy [code|<n>|list|html]'],
+    ['/diff nope', 'Usage: /diff [turn|git]'],
+    ['/jobs foo', 'Usage: /jobs [<n>|kill <n>]'],
+  ])('%s says what it takes, and does nothing', async (line, usage) => {
+    const messages = [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+    ];
+    const conversation = Conversation.load({ messages });
+    const { host, calls } = recordingHost({ conversation } as never, { showChanges: vi.fn() });
+    await runCommand(host, line);
+    expect(calls).toEqual({ said: [], notices: [[usage, 'warn']] });
+    expect(host.copy).not.toHaveBeenCalled();
+    expect(host.showChanges).not.toHaveBeenCalled();
+  });
+
   it('/model with no argument opens a pick and applies the choice', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'quail-models-'));
     for (const id of ['a', 'b']) {

@@ -174,7 +174,12 @@ export function usePromptKeys(o: {
           return;
         }
         if (o.picker) return o.closePicker();
-        if (exitArmed) return void o.requestExit();
+        if (exitArmed) {
+          // The hint goes first, in a frame of its own: inline, the last frame drawn stays in the terminal.
+          setExitArmed(false);
+          setTimeout(() => void o.requestExit(), 0);
+          return;
+        }
         setExitArmed(true);
         setTimeout(() => setExitArmed(false), 2000);
       }

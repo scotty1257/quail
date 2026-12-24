@@ -24,9 +24,13 @@ export function codeBlocks(md: string): { lang: string; code: string }[] {
 export type CopyPick =
   | { kind: 'copy'; text: string; what: string }
   | { kind: 'list'; md: string }
-  | { kind: 'info'; text: string };
+  | { kind: 'info'; text: string }
+  | { kind: 'usage'; text: string };
 
-/** Decide `/copy`: no argument copies the whole answer, `code` the last block, `<n>` block n, `list` lists them. */
+/**
+ * Decide `/copy`: no argument copies the whole answer, `code` the last block, `<n>` block n, `list` lists them. Any
+ * other word is refused: copying the answer for it would replace what is on the clipboard with something not asked for.
+ */
 export function pickCopy(answer: string, arg: string): CopyPick {
   const blocks = codeBlocks(answer);
   if (arg === 'list') {
@@ -53,5 +57,6 @@ export function pickCopy(answer: string, arg: string): CopyPick {
       };
     return { kind: 'copy', text: blocks[n - 1].code, what: `code block ${n} of ${blocks.length}` };
   }
+  if (arg) return { kind: 'usage', text: 'Usage: /copy [code|<n>|list|html]' };
   return { kind: 'copy', text: answer, what: 'answer' };
 }

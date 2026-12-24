@@ -243,6 +243,7 @@ export function cmdJobs(ctx: CommandContext) {
     );
     return;
   }
+  if (sub) return notice('Usage: /jobs [<n>|kill <n>]', 'warn');
   md(
     all.length
       ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${jobState(j) === 'running' ? '● running' : jobState(j)} · \`${j.command}\``).join('\n')}`

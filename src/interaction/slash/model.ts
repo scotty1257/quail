@@ -21,6 +21,11 @@ export async function cmdHeavy(ctx: CommandContext) {
   if (on === undefined) return notice('Usage: /heavy [on|off]', 'warn');
   if (on === onHeavy) return notice(`Heavy model is already ${onHeavy ? 'on' : 'off'}`, 'info');
   const target = on ? heavy : s.config.models[s.mode];
+  if (target === s.model)
+    return notice(
+      `${heavy} is both the heavy model and ${s.mode} mode’s own, so there is nothing to switch to. /model picks another.`,
+      'info',
+    );
   if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
   s.model = target;
   host.refresh(); // the status line names the model
