@@ -479,6 +479,10 @@ so a client that asks must give every request an id no other client and no earli
 client must follow the conversation to ask. The replies it keeps hold at most 8 MiB together: the oldest with pictures
 go first, then the oldest. A deleted conversation's go with it, and a request still at work is never forgotten.
 
+A command that sent the client a `client.effect` (a copy, a file to save, a pane to open) is the exception. The hub sends
+an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it
+again, not `ran: true`.
+
 A `null` is a promise: the client may make the request again, so the hub refuses that `requestId` with `cancelled` if it
 arrives afterwards, as it can on a socket the server has not seen the end of.
 

@@ -627,10 +627,12 @@ export class SessionHub {
   /**
    * Sends an effect (clipboard, saved file, page change) to the one client whose request ran the command, and keeps
    * it nowhere: not in the replay buffer, so a reload, a reconnect or a second device never carries it out again, and
-   * not to the observers. A request nobody is waiting on any more (its client left) drops it: fails closed.
+   * not to the observers. A request nobody is waiting on any more (its client left) drops it: fails closed. The page
+   * is then told to run the command again (Asked.actsOnPage).
    */
   private sendToRequester(requestId: string, frame: Frame): void {
     const target = this.inFlight.get(requestId);
+    if (target?.asked) target.asked.actsOnPage = true;
     if (target) send(target.client, frame);
   }
 

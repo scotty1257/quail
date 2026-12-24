@@ -540,6 +540,24 @@ describe('a connection that drops around a message', () => {
     expect(await waitFor(() => p.conversations.get(id)?.ended?.outcome, 'the turn to end')).toBe('done');
   });
 
+  it('says to run /copy again when what it copies was lost with the connection', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const w = await writing();
+    const copied: unknown[] = [];
+    w.connection.onEvent(({ controller }) => {
+      if (controller?.kind === 'client.effect') copied.push(controller.text);
+    });
+    await w.send('hi');
+    await w.idle();
+    w.sockets[0].cutAt = { method: 'command.invoke', heard: true };
+    await w.send('/copy');
+    expect(copied).toEqual([]);
+    expect(w.errors).toEqual(['The connection dropped before this page got the result. Run the command again.']);
+    expect(w.composer.getSnapshot().text).toBe('/copy');
+    await w.composer.submit();
+    expect(copied).toEqual(['Hello.']);
+  });
+
   it('knows a message arrived after hours of requests from another device', async () => {
     fake.script = [{ content: 'Hello.' }];
     const late: (() => void)[] = [];

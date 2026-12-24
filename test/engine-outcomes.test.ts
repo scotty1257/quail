@@ -57,6 +57,19 @@ describe('the replies the hub remembers', () => {
     expect(kept.map((r) => r !== null)).toEqual([false, false, false, true, true, true, true, true, true, true]);
   });
 
+  it('says to run a command again whose work was for the page that lost the reply', async () => {
+    const memory = new RequestMemory();
+    const copy = memory.remember('s', 'copy');
+    copy.actsOnPage = true;
+    memory.answered(copy, ok({ ran: true }));
+    await memory.serve(copy, Promise.resolve());
+    const told = await memory.outcome('s', 'copy');
+    expect(told?.ok === false && told.error.message).toContain('Run the command again.');
+    // Not given back: it ran, and asking twice says the same.
+    expect(await memory.outcome('s', 'copy')).toEqual(told);
+    expect(memory.gaveBack('s', 'copy')).toBe(false);
+  });
+
   it('forgets a deleted conversation, and no other', async () => {
     const memory = new RequestMemory();
     await done(memory, 'a');

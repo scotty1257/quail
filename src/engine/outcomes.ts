@@ -29,7 +29,21 @@ export interface Asked {
   reply?: RequestOutcome;
   /** The size of `reply`, against MAX_REPLY_CHARS. */
   chars: number;
+  /**
+   * Its work was for the page that asked: a copy to its clipboard, a file to save, a pane to open. The hub sends that
+   * once and keeps it nowhere, just ahead of the reply, so a page that lost the reply is taken to have lost both.
+   */
+  actsOnPage?: boolean;
 }
+
+/** What a page is told of such a command: that it ran would be true, and would hide that nothing was copied. */
+const LOST_ON_THE_WAY: RequestOutcome = {
+  ok: false,
+  error: {
+    code: 'unavailable',
+    message: 'The connection dropped before this page got the result. Run the command again.',
+  },
+};
 
 /** The place of an id in a conversation: a client may only speak of requests in one it follows. */
 const placeOf = (sessionId: string, requestId: string) => `${sessionId}\n${requestId}`;
@@ -81,7 +95,7 @@ export class RequestMemory {
     const asked = this.asked.get(place);
     if (asked) {
       await asked.served;
-      if (asked.reply) return asked.reply;
+      if (asked.reply) return asked.actsOnPage && asked.reply.ok ? LOST_ON_THE_WAY : asked.reply;
     }
     this.givenBack.add(place);
     const [oldest] = this.givenBack;
