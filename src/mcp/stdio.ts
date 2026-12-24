@@ -1,7 +1,6 @@
-import { accessSync, constants, statSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
 import { type CommandGroup, type GuardedProcess, spawnGuarded } from '../sandbox';
 import { childEnv, expandEnvRefs, missingEnvRefs, serverEnv } from '../util/childenv';
+import { startProblem } from '../util/program';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
 
 /** MCP over a child process's stdin and stdout: one JSON message per line. */
@@ -32,7 +31,7 @@ export class StdioTransport implements McpTransport {
     const env = this.environment();
     const problem = startProblem(command, env.PATH, cwd);
     if (problem) return this.couldNotStart(problem);
-    const { child, group, onEnded } = spawnGuarded(command, args, { cwd, env, stdin: 'pipe' });
+    const { child, group } = spawnGuarded(command, args, { cwd, env, stdin: 'pipe' });
     this.child = child;
     this.group = group;
     child.stdout.setEncoding('utf8');
@@ -40,13 +39,13 @@ export class StdioTransport implements McpTransport {
     child.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));
     child.stdin?.on('error', () => {});
     child.on('error', (e) => this.couldNotStart(e.message));
-    child.on('exit', (code) =>
+    child.on('exit', (code) => {
+      // A wrapper that ends may leave the real server running, which nothing can talk to now. Its guard goes too.
+      group?.stop();
       this.events.onClosed(
         `exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}${this.unsetNote()}`,
-      ),
-    );
-    // Its guard goes with it, unless it left a process behind, which stop() ends.
-    onEnded(() => group?.alive());
+      );
+    });
   }
 
   private couldNotStart(why: string) {
@@ -77,9 +76,9 @@ export class StdioTransport implements McpTransport {
   }
 
   /**
-   * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS. The group is
-   * killed even if the wrapper has already exited: the real server may still be running and ignore SIGTERM. Only the
-   * first stop signals, and only while the group is the server's own (CommandGroup).
+   * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS, also when the
+   * wrapper has already exited: the real server may ignore SIGTERM. Only the first stop signals, and only while the
+   * group is the server's own (CommandGroup).
    */
   stop() {
     try {
@@ -96,35 +95,5 @@ export class StdioTransport implements McpTransport {
       this.buf = this.buf.slice(nl + 1);
       if (line) this.events.onText(line);
     }
-  }
-}
-
-/**
- * Why a server can't be started, looked up as the shell that starts it will: that shell is quail's own doing, so its
- * words for a missing program would only puzzle. Undefined when the command names a program that may be run.
- */
-function startProblem(command: string, path = '/usr/bin:/bin', cwd = '.'): string | undefined {
-  if (!isKind(cwd, 'isDirectory')) return `its folder ${cwd} does not exist`;
-  const names = command.includes('/') ? [command] : path.split(delimiter).map((dir) => join(dir || '.', command));
-  const files = names.map((name) => resolve(cwd, name)).filter((name) => isKind(name, 'isFile'));
-  if (!files.length) return 'command not found';
-  if (files.some(mayRun)) return undefined;
-  return `${files[0]} is not executable. Run chmod +x on it, or correct the server's command.`;
-}
-
-function isKind(path: string, kind: 'isFile' | 'isDirectory'): boolean {
-  try {
-    return statSync(path)[kind]();
-  } catch {
-    return false;
-  }
-}
-
-function mayRun(file: string): boolean {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
   }
 }

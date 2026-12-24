@@ -77,16 +77,6 @@ describe('stopping a server', () => {
     transport.stop();
     expect(signalled()).toEqual([]);
   }, 15_000);
-
-  it('still ends what a server that has exited left running', async () => {
-    const left = join(tempDir('mcp-left'), 'pid');
-    const { transport, closed } = start('/bin/sh', ['-c', 'sleep 60 & echo $! > "$0"', left]);
-    expect(await until(() => closed.length > 0 && existsSync(left), 5000)).toBe(true);
-    const pid = Number(readFileSync(left, 'utf8'));
-    expect(running(pid)).toBe(true);
-    transport.stop();
-    expect(await until(() => !running(pid), KILL_GRACE_MS + 4000)).toBe(true);
-  }, 15_000);
 });
 
 describe('a server that ends by itself', () => {
@@ -96,6 +86,16 @@ describe('a server that ends by itself', () => {
     expect(await until(() => closed.length > 0, 5000)).toBe(true);
     expect(closed).toEqual(['exited with code 3']);
     expect(await until(() => guardsOf(pid).length === 0, 2000)).toBe(true);
+  }, 15_000);
+
+  // A wrapper such as npx that is killed leaves the server it started, which nothing talks to any more.
+  it('takes what it left running with it, also a process that ignores SIGTERM', async () => {
+    const left = join(tempDir('mcp-left'), 'pid');
+    const { closed } = start('/bin/sh', ['-c', '(trap "" TERM; exec sleep 60) & echo $! > "$0"', left]);
+    expect(await until(() => closed.length > 0 && existsSync(left), 5000)).toBe(true);
+    const pid = Number(readFileSync(left, 'utf8'));
+    expect(pid).toBeGreaterThan(0);
+    expect(await until(() => !running(pid), KILL_GRACE_MS + 4000)).toBe(true);
   }, 15_000);
 
   // A guard that were its child would keep it waiting until quail ends.
@@ -125,11 +125,13 @@ describe('starting a server', () => {
     const dir = tempDir('mcp-forbidden');
     const file = join(dir, 'my-server');
     writeFileSync(file, '#!/bin/sh\n');
-    const why = `could not start \`%s\`: ${file} is not executable. Run chmod +x on it, or correct the server's command.`;
-    expect(await closedBy(start(file, []))).toEqual([why.replace('%s', file)]);
-    expect(await closedBy(start('./my-server', [], {}, dir))).toEqual([why.replace('%s', './my-server')]);
+    const why = "is not executable. Run chmod +x on it, or correct the server's command.";
+    expect(await closedBy(start(file, []))).toEqual([`could not start \`${file}\`: it ${why}`]);
+    expect(await closedBy(start('./my-server', [], {}, dir))).toEqual([
+      `could not start \`./my-server\`: ${file} ${why}`,
+    ]);
     expect(await closedBy(start('my-server', [], { PATH: `/usr/bin:${dir}` }))).toEqual([
-      why.replace('%s', 'my-server'),
+      `could not start \`my-server\`: ${file} ${why}`,
     ]);
   });
 

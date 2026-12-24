@@ -5,8 +5,9 @@ import type { TransportEvents } from '../../src/mcp/transport';
 import { runCommandTool, startJob } from '../../src/tools/shell';
 
 /*
- * A quail that starts one command or MCP server and then ends in the way its test asks for (test/command-guard.test.ts): it is
- * stuck, its event loop never running again, until the test kills it, or it leaves by itself once `ready` is there.
+ * A quail that starts one command or MCP server and then ends in the way its test asks for
+ * (test/command-guard.test.ts): it is stuck, its event loop never running again, until the test kills it, or it leaves
+ * by itself once `ready` is there.
  */
 
 const { cwd, command, server, background, sandbox, ready } = JSON.parse(process.argv[2]!);

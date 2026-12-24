@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { realTarget, within } from './pathutil';
 import { childEnv } from './util/childenv';
+import { startProblem } from './util/program';
 
 /**
  * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,
@@ -186,7 +187,11 @@ export const canSandbox = process.platform === 'darwin';
 
 /** How long a stopped command gets to exit after SIGTERM before its whole process group gets SIGKILL. */
 export const KILL_GRACE_MS = 2000;
-/** The grace period as a shell command, by its path: the PATH of a command or server may not have it. */
+/**
+ * The grace period as a shell command, by its path. The guard runs outside the command's sandbox, and PATH may hold a
+ * folder the command can write (`.venv/bin`): a `sleep` put there would run without the sandbox. A server's PATH may
+ * have none at all.
+ */
 const GRACE = `/bin/sleep ${KILL_GRACE_MS / 1000}`;
 
 /** Send a signal to a whole process group; false when the group is already gone. */
@@ -232,16 +237,21 @@ const GUARD_FD = 3;
  * stuck, crashes or is killed stops nothing itself. The guard waits for quail's word on the process group $1: `leave`
  * to let it be, or `kill` when quail has sent SIGTERM and only the SIGKILL is left to do. Many programs save on the
  * first SIGTERM and end at once on a second, so they get one. When the guard's pipe closes without a word, quail is
- * gone, and the guard does both.
+ * gone, and the guard does both. The guard's own word, `killed`, tells quail that its work is done: a guard that ends
+ * without it was killed.
  */
 const GUARD = [
   // A command that stops others by name (`killall bash`) should not take away its own guard.
   'trap "" HUP INT TERM',
+  // bash gives up a read after $TMOUT seconds, which would look like a quail that is gone.
+  'unset TMOUT',
   `read -r word <&${GUARD_FD}`,
   '[ "$word" = leave ] && exit',
   '[ "$word" = kill ] || kill -s TERM -- "-$1"',
-  GRACE,
+  // Without the pipe, so that quail hears it at once when the guard is killed while it waits here.
+  `${GRACE} ${GUARD_FD}<&-`,
   'kill -s KILL -- "-$1"',
+  `echo killed >&${GUARD_FD}`,
 ].join('\n');
 
 /**
@@ -249,13 +259,24 @@ const GUARD = [
  * quail waits for. `set -m` puts the guard in a process group of its own: the command's group is empty once the command
  * and all it started have ended. The guard is still in the command's session, and a system gives no new process a
  * number that a session has, so while the guard is there the group's number can't become another program's.
+ *
+ * What bash itself has to say on the way stays out of the command's stderr, which waits as descriptor 4: with `set -m`
+ * about one start in a hundred says "child setpgid: Operation not permitted", as the shell and its child both make the
+ * new group and one of them comes second.
  */
 const START = [
+  'exec 4>&2 2>/dev/null',
+  // Reached only when bash gives up: it could not start the guard's process, and does not go on to the command.
+  `trap 'echo "quail: the command was not started, because the computer can start no more processes. Quit something and try again." >&4' EXIT`,
+  // A stop this early ends the shell as it would the command. Without this, bash would run the trap above first.
+  `trap 'trap - EXIT TERM; kill -s TERM "$$"' TERM`,
   'set -m',
   // From a subshell that ends, so it is no child of the command: a program may wait for all the children it has.
-  `(${GUARD_SHELL} -p -c "$1" quail-guard "$$" </dev/null >/dev/null 2>&1 &)`,
+  `(${GUARD_SHELL} -p -c "$1" quail-guard "$$" </dev/null >/dev/null 4>&- &)`,
   'set +m',
-  `exec ${GUARD_FD}<&-`,
+  'trap - EXIT TERM',
+  // An exec of its own: with these on the last one, the bash of macOS leaves the program a copy of the pipe.
+  `exec 2>&4 4>&- ${GUARD_FD}<&-`,
   'shift',
   // Variables to set, up to a --: see spawnGuarded.
   'while [ "$1" != -- ]; do export "$1"; shift; done; shift',
@@ -280,21 +301,28 @@ function groupAlive(pgid: number): boolean {
 export class CommandGroup {
   /** `over`: its processes have ended or were let go, so its number may be another program's: never use it again. */
   private state: 'guarded' | 'stopping' | 'over' = 'guarded';
+  /** The guard has sent the SIGKILL, so the number is no longer the group's. */
+  private killed = false;
+  /** quail's own SIGKILL, for a guard that sends none: a command can freeze its guard. */
+  private lastResort?: NodeJS.Timeout;
 
   constructor(
     private pgid: number,
     private guard: Socket,
   ) {
     guard.on('error', () => {});
+    guard.on('data', () => (this.killed = true));
     guard.on('close', () => this.guardEnded());
-    guard.resume();
     // The pipe is open for as long as the command runs; it never keeps quail open by itself.
     guard.unref();
   }
 
   /** Whether one of its processes still runs. When none does, the guard goes too. */
   alive(): boolean {
-    if (this.state !== 'over' && !groupAlive(this.pgid)) this.leave();
+    if (this.state !== 'over' && !groupAlive(this.pgid)) {
+      this.leave();
+      this.state = 'over';
+    }
     return this.state !== 'over';
   }
 
@@ -307,24 +335,44 @@ export class CommandGroup {
       if (signalGroup(this.pgid, 'SIGTERM')) {
         this.state = 'stopping';
         this.guard.end('kill\n');
-      } else this.leave();
+        this.killLater();
+        // One that may not be signalled still runs, and keeps its guard.
+      } else this.alive();
     }
     return this.state === 'stopping';
   }
 
-  /** Quail is done with it: the guard goes, and what still runs is left alone. */
+  /** Quail is done with it: the guard goes, and what still runs is left alone. A stop that has begun goes on. */
   leave() {
-    if (this.state === 'guarded') this.guard.end('leave\n');
+    if (this.state !== 'guarded') return;
+    this.guard.end('leave\n');
     this.state = 'over';
   }
 
-  /** After a stop the group is gone too. Without one, something killed the guard: fail closed and stop the group. */
+  /**
+   * A guard that ends without a word from either side was killed: fail closed and end the group. Its number is the
+   * group's for as long as one of its processes runs, and a system comes back to a number that is free only after all
+   * the others.
+   */
   private guardEnded() {
     if (this.state === 'guarded') {
-      // Safe to signal: a system hands out its numbers in turn, so one that has just come free is the last in line.
       this.state = 'stopping';
       stopUnguarded(this.pgid);
-    } else this.state = 'over';
+      this.killLater();
+      return;
+    }
+    clearTimeout(this.lastResort);
+    this.kill();
+    this.state = 'over';
+  }
+
+  /** Has quail send the SIGKILL itself soon after the guard, or the shell that stands in for it, should have. */
+  private killLater() {
+    this.lastResort = setTimeout(() => this.kill(), KILL_GRACE_MS + 500).unref();
+  }
+
+  private kill() {
+    if (this.state === 'stopping' && !this.killed) signalGroup(this.pgid, 'SIGKILL');
   }
 }
 
@@ -340,7 +388,8 @@ export interface GuardedProcess {
 
 /**
  * Start a program as the leader of its own process group, so a stop reaches every process it starts, and with a guard
- * that stops the group when quail is gone (GUARD). One that can't be run ends with 126 or 127, the shell's own codes.
+ * that stops the group when quail is gone (GUARD). One that can't be started gives the child an `error` event, as with
+ * Node's own spawn.
  */
 export function spawnGuarded(
   command: string,
@@ -350,7 +399,10 @@ export function spawnGuarded(
   // macOS takes these from a program of its own such as the shell, which sets them again.
   const kept = Object.entries(o.env).flatMap(([name, value]) => (/^DYLD_\w+$/.test(name) ? [`${name}=${value}`] : []));
   // -p: bash leaves BASH_ENV and the functions in the environment to the program.
-  const child = spawn(GUARD_SHELL, ['-p', '-c', START, 'quail', GUARD, ...kept, '--', command, ...args], {
+  const start = [GUARD_SHELL, '-p', '-c', START, 'quail', GUARD, ...kept, '--', command, ...args];
+  // A program that can't be started is asked for by itself, for Node's own error: bash's words would name bash.
+  const [file, ...rest] = startProblem(command, o.env.PATH, o.cwd) ? [command, ...args] : start;
+  const child = spawn(file!, rest, {
     cwd: o.cwd,
     detached: true,
     env: o.env,

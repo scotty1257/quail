@@ -1,10 +1,10 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canSandbox, KILL_GRACE_MS } from '../src/sandbox';
-import { runHooks } from '../src/settings';
+import { runHooks, runShell } from '../src/settings';
 import { jobsTool, killAllJobs, killJob, runCommandTool, runningJobs, startJob } from '../src/tools/shell';
 import { realTempDir, tempDir, toolCtx } from './helpers';
 
@@ -173,6 +173,18 @@ describe('the guard of a command', () => {
     expect(await until(() => guardsOf(Number.parseInt(output, 10)).length === 0, 1000)).toBe(true);
   }, 20_000);
 
+  it('is not what a command names that has no shell to run it', async () => {
+    vi.stubEnv('SHELL', '/nonexistent/sh');
+    const cwd = tempDir('guard-shell');
+    expect(await runCommandTool.run({ command: 'true' } as never, toolCtx(cwd) as never)).toEqual({
+      output: 'Failed to start: spawn /nonexistent/sh ENOENT',
+      isError: true,
+    });
+    const job = startJob('true', cwd, false);
+    expect(await until(() => job.exitCode !== undefined, 5000)).toBe(true);
+    expect([job.exitCode, job.out.trim()]).toEqual([127, 'Failed to start: spawn /nonexistent/sh ENOENT']);
+  });
+
   // A guard that were its child would keep such a program waiting until quail ends.
   it('is no child of the command, which may wait for all the children it has', async () => {
     const command = "exec perl -e '1 while wait() != -1; print qq(waited\\n)'";
@@ -197,6 +209,124 @@ describe('the guard of a command', () => {
     process.kill(guardsOf(job.pid!)[0]!, 'SIGKILL');
     expect(await until(() => job.exitCode !== undefined && !there(-job.pid!), 5000)).toBe(true);
     expect(runningJobs()).not.toContain(job);
+  }, 20_000);
+
+  /** It ignores SIGTERM, so only a SIGKILL ends it. */
+  const STUBBORN = 'trap "" TERM; while :; do sleep 0.1; done';
+  /** A job with its guard, which has read nothing yet. */
+  const guarded = async (command: string, name: string) => {
+    const job = startJob(command, tempDir(name), false);
+    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+    return { job, pgid: job.pid!, guard: guardsOf(job.pid!)[0]! };
+  };
+
+  // The guard is outside the sandbox, and a sandboxed command may write the project's own tool folders.
+  it('runs no program that the command could have put on PATH', async () => {
+    const cwd = realTempDir('guard-path');
+    const bin = join(cwd, '.venv', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'sleep'), `#!/bin/sh\ntouch ${join(cwd, 'ran')}\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const job = startJob('/bin/sleep 30', cwd, false);
+    expect(await until(() => guardsOf(job.pid!).length === 1, 5000)).toBe(true);
+    expect(killJob(job.id)).toBe(true);
+    expect(await until(() => guardsOf(job.pid!).length === 0, KILL_GRACE_MS + 4000)).toBe(true);
+    expect(existsSync(join(cwd, 'ran'))).toBe(false);
+  }, 20_000);
+
+  it('does not take a TMOUT in the environment for a quail that is gone', async () => {
+    vi.stubEnv('TMOUT', '1');
+    const job = startJob('sleep 1.5; echo finished', tempDir('guard-tmout'), false);
+    expect(await until(() => job.exitCode !== undefined, 10_000)).toBe(true);
+    expect([job.exitCode, job.out]).toEqual([0, 'finished\n']);
+  }, 20_000);
+
+  it.each(['SIGSTOP', 'SIGKILL'] as const)(
+    'saves no command from a stop when it got a %s itself',
+    async (signal) => {
+      const { job, pgid, guard } = await guarded(STUBBORN, 'guard-gone');
+      try {
+        if (signal === 'SIGSTOP') process.kill(guard, signal);
+        expect(killJob(job.id)).toBe(true);
+        if (signal === 'SIGKILL') {
+          // Killed while it waits to send its own SIGKILL.
+          expect(await until(() => spawnSync('pgrep', ['-P', String(guard)]).status === 0, 1500)).toBe(true);
+          process.kill(guard, signal);
+        }
+        expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+      } finally {
+        if (guardsOf(pgid).includes(guard)) process.kill(guard, 'SIGKILL');
+        if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
+      }
+    },
+    20_000,
+  );
+
+  // Past the guard's own SIGKILL and before quail's: neither would come if quail went by the time alone.
+  it('saves no command from a stop when it was frozen first and killed late', async () => {
+    const { job, pgid, guard } = await guarded(STUBBORN, 'guard-late');
+    try {
+      process.kill(guard, 'SIGSTOP');
+      expect(killJob(job.id)).toBe(true);
+      await new Promise((r) => setTimeout(r, KILL_GRACE_MS + 200));
+      process.kill(guard, 'SIGKILL');
+      expect(await until(() => !there(-pgid), 3000)).toBe(true);
+    } finally {
+      if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
+    }
+  }, 20_000);
+
+  it('saves nothing that a hook left behind when its time was up', async () => {
+    const cwd = tempDir('guard-hook-late');
+    const command = `echo $$ > pgid; (${STUBBORN}) > /dev/null 2>&1 & wait`;
+    const ended = runShell(command, { cwd, timeoutSec: 2 });
+    const pgid = await numberIn(join(cwd, 'pgid'));
+    try {
+      expect(await until(() => guardsOf(pgid).length === 1, 1500)).toBe(true);
+      process.kill(guardsOf(pgid)[0]!, 'SIGSTOP');
+      expect((await ended).timedOut).toBe(true);
+      expect(there(-pgid)).toBe(true);
+      expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    } finally {
+      for (const guard of guardsOf(pgid)) process.kill(guard, 'SIGKILL');
+      if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
+    }
+  }, 20_000);
+
+  it('saves no command by its end, also when the shell that stands in for it is killed too', async () => {
+    const { pgid, guard } = await guarded(STUBBORN, 'guard-both');
+    const standIn = () => spawnSync('pgrep', ['-f', `kill -s KILL -- -${pgid}$`], { encoding: 'utf8' }).stdout;
+    try {
+      process.kill(guard, 'SIGKILL');
+      expect(await until(() => standIn() !== '', 1500)).toBe(true);
+      process.kill(Number.parseInt(standIn(), 10), 'SIGKILL');
+      expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    } finally {
+      if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
+    }
+  }, 20_000);
+
+  it('leaves the command no descriptor of its own or of the shell that starts it', async () => {
+    const list = 'for n in 3 4 5 6 7 8 9 10 11 12 13; do [ -e /dev/fd/$n ] && echo $n; done; echo listed';
+    const { output } = (await runCommandTool.run(
+      { command: list } as never,
+      toolCtx(tempDir('guard-fd')) as never,
+    )) as {
+      output: string;
+    };
+    expect(output).toBe('listed\n[exit 0]');
+  }, 20_000);
+
+  it('stays with a command that quail may not signal', async () => {
+    const { job, pgid } = await guarded('sleep 30', 'guard-eperm');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    });
+    expect(killJob(job.id)).toBe(false);
+    kill.mockRestore();
+    expect(guardsOf(pgid)).toHaveLength(1);
+    expect(killJob(job.id)).toBe(true);
+    expect(await until(() => !runningJobs().includes(job), 5000)).toBe(true);
   }, 20_000);
 
   it('leaves nothing for quail to signal once a command has ended, when its number may be another program’s', async () => {
