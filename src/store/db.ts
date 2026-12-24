@@ -117,8 +117,9 @@ function initSchema(handle: DB): void {
     // Messages queued behind a turn and not sent yet (JSON, checked by savedQueue in src/engine/input.ts when it is read
     // back); NULL when none wait.
     addColumn(handle, 'sessions', 'queued', 'TEXT');
-    // As sessions_pinned below: only the rows with something queued, so savedQueues reads no other conversation.
-    handle.exec('CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id) WHERE queued IS NOT NULL');
+    // As sessions_pinned below: only the rows with something queued. It holds how many, so queuedCounts reads neither
+    // the conversations nor the pictures that wait in them.
+    handle.exec(`CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id, ${QUEUED_COUNT}) WHERE queued IS NOT NULL`);
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -132,6 +133,12 @@ function initSchema(handle: DB): void {
     throw e;
   }
 }
+
+/**
+ * How many messages a row's `queued` holds; none when the text is damaged. The index sessions_queued holds this very
+ * expression, and answers a query only when it is written the same way.
+ */
+const QUEUED_COUNT = 'CASE WHEN json_valid(queued) THEN json_array_length(queued) ELSE 0 END';
 
 /**
  * The shared database handle, opened and initialised on first use. The handle is kept only once its schema is in
@@ -312,13 +319,22 @@ export function saveQueue(id: string, queued: string | null): void {
   getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
 }
 
+/** What is queued in a saved conversation, as saveQueue took it (JSON text: savedQueue checks it); null when nothing. */
+export function queuedIn(id: string): string | null {
+  const row = getDb().prepare('SELECT queued FROM sessions WHERE id = ? AND queued IS NOT NULL').get(id);
+  return (row as { queued: string } | undefined)?.queued ?? null;
+}
+
+/** queuedCounts' query, for the test that the index alone answers it. */
+export const QUEUED_COUNTS = `SELECT id, ${QUEUED_COUNT} AS count FROM sessions WHERE queued IS NOT NULL`;
+
 /**
- * What is queued in the saved conversations, as saveQueue took it (JSON text, unchecked: savedQueue checks it), by
- * conversation. One with nothing queued is not in it. No conversation's messages are read.
+ * How many messages are queued in each saved conversation that has any. A list asks on every read, and five queued
+ * pictures of 4 MB took it 14 to 46 ms to read; the counts come from the index in well under one.
  */
-export function savedQueues(): Map<string, string> {
-  const rows = getDb().prepare('SELECT id, queued FROM sessions WHERE queued IS NOT NULL').all();
-  return new Map((rows as { id: string; queued: string }[]).map((row) => [row.id, row.queued]));
+export function queuedCounts(): Map<string, number> {
+  const rows = getDb().prepare(QUEUED_COUNTS).all() as { id: string; count: number }[];
+  return new Map(rows.map((row) => [row.id, row.count]));
 }
 
 /** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */

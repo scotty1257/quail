@@ -298,13 +298,10 @@ describe('sessions', () => {
       expect(store.hasSession('s-long')).toBe(true);
     });
 
-    it('are found without reading any other conversation', async () => {
+    it('are counted from the index alone, without reading a conversation or the pictures that wait', () => {
       saveSession('s-one', 'One');
-      const plan = store
-        .getDb()
-        .prepare('EXPLAIN QUERY PLAN SELECT id, queued FROM sessions WHERE queued IS NOT NULL')
-        .all() as { detail: string }[];
-      expect(plan.map((p) => p.detail)).toEqual([expect.stringContaining('sessions_queued')]);
+      const plan = store.getDb().prepare(`EXPLAIN QUERY PLAN ${store.QUEUED_COUNTS}`).all() as { detail: string }[];
+      expect(plan.map((p) => p.detail)).toEqual([expect.stringContaining('COVERING INDEX sessions_queued')]);
     });
   });
 

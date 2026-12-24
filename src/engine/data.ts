@@ -311,8 +311,8 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
  * pinned first and however old, then the newest of the rest, `limit` in all (cutSessionRows says who gives way). The
  * one named by `include` is among them however old it is, if it is saved. A search's hits stay in their own order,
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
- * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
- * for what a description costs).
+ * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after
+ * the limit and the mode filter (see describeSessions for what a description costs).
  */
 async function sessionsList(params: {
   mode?: string;
@@ -342,10 +342,10 @@ async function sessionsList(params: {
       include,
     );
   }
-  const queues = store.savedQueues();
+  const queued = store.queuedCounts();
   const sessions = store.describeSessions(rows).map((row) => {
     const at = pinnedAt.get(row.id);
-    const waiting = savedQueue(queues.get(row.id) ?? null).length;
+    const waiting = queued.get(row.id);
     return { ...row, ...(at === undefined ? {} : { pinnedAt: at }), ...(waiting ? { waiting } : {}) };
   });
   return ok<'sessions.list'>({ sessions });
@@ -407,7 +407,8 @@ function sessionsRename(ctx: DataContext, id: string, wanted: string): DataResul
  * The reply hands back the messages that waited in them, as a page that never opened the conversation has them from
  * nowhere else. When they would not fit in it, nothing is deleted.
  */
-async function sessionsDelete(ctx: DataContext, ids: string[]): Promise<DataResult> {
+async function sessionsDelete(ctx: DataContext, sessionIds: string[]): Promise<DataResult> {
+  const ids = [...new Set(sessionIds)];
   for (const id of ids.filter((i) => ctx.isLive(i))) {
     // A conversation nobody is working in is closed (saved, its pages told) as part of the delete. One with a turn,
     // a command or an approval running stays, and without a way to close one, every open one stays.
@@ -433,9 +434,8 @@ async function sessionsDelete(ctx: DataContext, ids: string[]): Promise<DataResu
 
 /** The messages waiting in these saved conversations, for those that have any. */
 function waitedIn(ids: string[]): WaitedMessages[] {
-  const queues = store.savedQueues();
-  return [...new Set(ids)].flatMap((sessionId) => {
-    const queue = savedQueue(queues.get(sessionId) ?? null);
+  return ids.flatMap((sessionId) => {
+    const queue = savedQueue(store.queuedIn(sessionId));
     if (queue.length === 0) return [];
     const images = queue.map((input) => input.images?.length ?? 0);
     return [{ sessionId, items: queue.map(queueLabel), ...(images.some((n) => n > 0) ? { images } : {}) }];
