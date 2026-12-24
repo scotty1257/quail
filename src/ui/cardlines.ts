@@ -7,6 +7,7 @@ import {
   type ClockCard,
   cardPlacement,
   cardSurvivesFailure,
+  isTimeZone,
   type JsonCard,
   type ListCard,
   type ListItem,
@@ -195,12 +196,13 @@ function tableLines(card: TableCard, o: CardOptions): CardLine[] {
 
 /** A sum and its result on one line, or the result under it. A screen reader gets the sum as it was written. */
 function calcLines(card: CalcCard, o: CardOptions): CardLine[] {
-  return card.lines.flatMap(({ expression, result }) => {
+  const lines = card.lines.flatMap(({ expression, result }): CardLine[] => {
     const sum = displayText(o.plain ? expression : latexToUnicode(calcTex(expression)));
     const equals = `= ${displayText(result)}`;
     if (displayWidth(`${sum} ${equals}`) <= o.width) return [[seg(`${sum} `), seg(equals, 'accent')]];
     return [...block(sum, o.width), ...block(equals, o.width, 'accent')];
   });
+  return [...lines, ...leftOut(card.more ?? 0, o, 'calculation')];
 }
 
 // ── page ────────────────────────────────────────────────────────────────────
@@ -321,6 +323,8 @@ function inView(hit: MatchHit, room: number): MatchHit {
   if (displayWidth(hit.text.slice(0, end)) < room) return { ...hit, spans };
   const spare = room - displayWidth(hit.text.slice(start, end)) - 2;
   const from = start - tailOf(hit.text.slice(0, start), Math.max(0, Math.min(MATCH_LEAD, spare))).length;
+  // A match wider than the room that starts the line has nothing in front of it to leave out.
+  if (from === 0) return { ...hit, spans };
   const moved = spans.map(([s, e]): [number, number] => [s - from + 1, e - from + 1]);
   return { ...hit, text: `…${hit.text.slice(from)}`, spans: moved };
 }
@@ -343,13 +347,26 @@ function drawnHit(hit: MatchHit, width: number): CardLine {
   return [seg(number, 'faint'), ...highlighted(inView(hit, width - displayWidth(number)))];
 }
 
+/**
+ * What was left out. A search that stopped at a cap, or could not read or would not search a file, has only a floor
+ * for its total, so no exact count of the rest is given.
+ */
+function unshownMatches({ partial, total, more = 0 }: MatchesCard, o: CardOptions): CardLine[] {
+  if (!partial) return leftOut(more, o, 'match', 'matches');
+  const floor = `${total}+ matches${more ? `, at least ${more} not shown` : ''}`;
+  return [
+    ...block(o.plain ? `${floor}.` : `… ${floor}`, o.width, 'faint'),
+    ...block('Quail stopped counting or could not read every file.', o.width, 'faint'),
+  ];
+}
+
 function matchesLines(card: MatchesCard, o: CardOptions): CardLine[] {
   const files = card.files.flatMap(({ path, hits }): CardLine[] => {
     if (o.plain) return hits.flatMap((hit) => block(`${path}, line ${hit.line}: ${hit.text}`, o.width));
     const name = linked(truncateStart(displayText(path), o.width), path, 'muted', o.links);
     return [[name], ...hits.map((hit) => drawnHit(hit, o.width))];
   });
-  return [...files, ...leftOut(card.more ?? 0, o, 'match', 'matches')];
+  return [...files, ...unshownMatches(card, o)];
 }
 
 // ── problems ────────────────────────────────────────────────────────────────
@@ -470,8 +487,14 @@ function difference(minutes: number, plain: boolean): string {
   return `${minutes > 0 ? '+' : '-'}${span}`;
 }
 
+/** The viewer's own zone. Node calls it `Etc/Unknown` when TZ is empty, which no clock can be read in. */
+function viewerZone(): string {
+  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return isTimeZone(zone) ? zone : 'UTC';
+}
+
 function clockLines(card: ClockCard, o: CardOptions): CardLine[] {
-  const here = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const here = viewerZone();
   const rows = card.zones.map(({ label, timeZone }) => ({
     label: displayText(label),
     when: zoneTime(card.at, timeZone),

@@ -2,7 +2,7 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CardDisplay, ClockCard, ListCard, TableCard } from '../src/interaction/card';
+import type { CalcCard, CardDisplay, ClockCard, ListCard, MatchesCard, TableCard } from '../src/interaction/card';
 import { setLinks } from '../src/links';
 import { type CardLine, cardLines, terminalCard } from '../src/ui/cardlines';
 import { ToolLine } from '../src/ui/components';
@@ -198,6 +198,17 @@ describe('a calculation', () => {
   });
 });
 
+describe('calculations left out', () => {
+  const more: CardDisplay = { ...(calc as CalcCard), more: 3 };
+
+  it('are counted on a last line', () => {
+    expect(lines(more).at(-1)).toBe('… 3 more calculations');
+    expect(lines(more, { plain: true }).at(-1)).toBe('3 more calculations.');
+    expect(lines({ ...(calc as CalcCard), more: 1 }).at(-1)).toBe('… 1 more calculation');
+    expect(toneOf(draw(more), 'more calculations')).toBe('faint');
+  });
+});
+
 describe('a page', () => {
   it('shows the title, where it is from and two lines of description', () => {
     expect(lines(page)).toEqual([
@@ -292,6 +303,26 @@ describe('search matches', () => {
     ).toEqual(['card', 'card']);
   });
 
+  const WHY = 'Quail stopped counting or could not read every file.';
+
+  it('gives a floor, never a count, when the search was not complete', () => {
+    const partial = { ...(matches as MatchesCard), partial: true as const };
+    expect(lines(partial).slice(-2)).toEqual(['… 7+ matches, at least 5 not shown', WHY]);
+    expect(lines(partial, { plain: true }).slice(-2)).toEqual(['7+ matches, at least 5 not shown.', WHY]);
+    const { more: _, ...all } = partial;
+    const shown: CardDisplay = { ...all, total: 2 };
+    expect(lines(shown).slice(-2)).toEqual(['… 2+ matches', WHY]);
+    for (const card of [partial, shown])
+      for (const plain of [false, true])
+        expect(lines(card, { plain, width: 100 }).join('\n')).not.toMatch(/(?<!at least )\b\d+ more/);
+  });
+
+  it('wraps what it says of an incomplete search rather than cutting it', () => {
+    const partial: CardDisplay = { ...(matches as MatchesCard), partial: true };
+    const out = lines(partial, { width: 24 });
+    expect(out.join(' ')).toContain('at least 5 not shown Quail stopped counting or could not read every file.');
+  });
+
   it('links a path only when links are on', () => {
     expect(draw(matches, { links: true })[0][0].href).toBe('src/ui/cardlines.ts');
     expect(draw(matches)[0][0].href).toBeUndefined();
@@ -341,6 +372,11 @@ describe('search matches', () => {
       expect(accented(draw(card, { width }))).toEqual(['needle']);
       expect(stringWidth(lines(card, { width })[1])).toBeLessThanOrEqual(width);
     }
+  });
+
+  it('adds no ellipsis in front of a match that starts the line', () => {
+    const card = found('n'.repeat(80), [[0, 70]]);
+    expect(lines(card, { width: 40 })[1]).toBe(`  1: ${'n'.repeat(34)}…`);
   });
 
   it('leaves a line alone when its match already shows', () => {
@@ -427,6 +463,13 @@ describe('the clock', () => {
   it('does not lose a minute to the seconds past one', () => {
     const late: CardDisplay = { ...(clock as ClockCard), at: AT + 45_000 };
     expect(lines(late, { now: AT + 45_000 })).toEqual(lines(clock));
+  });
+
+  it('counts from UTC when the machine names no zone', () => {
+    vi.stubEnv('TZ', '');
+    expect(lines({ kind: 'clock', at: AT, zones: [{ label: 'Tokyo', timeZone: 'Asia/Tokyo' }] })).toEqual([
+      'Tokyo  Thu 2:14 AM  +9 h',
+    ]);
   });
 
   it('says its age once it is over an hour old', () => {
