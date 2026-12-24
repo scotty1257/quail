@@ -1,5 +1,5 @@
 import type { Config } from '../config';
-import { inDesktopApp } from '../util/inapp';
+import { type Surface, surface } from '../util/surface';
 import type { Check, CheckStatus } from './check';
 import { desktopEnvCheck } from './desktop';
 import { localChecks } from './local';
@@ -19,9 +19,8 @@ import { voiceCheck, voiceOutputCheck } from './voice';
 
 /**
  * Everything quail depends on, checked in order; `cwd` is the project whose skills count, and `progress` hears about a
- * slow step before it starts. In the desktop app (`inApp`) the advice names what can be done there. `tty` is the
- * terminal to check, stdout when left out; null is a page, which has none and needs none, so the check is left out.
- * Never throws.
+ * slow step before it starts. The advice names what can be done where it is read (`at`). `tty` is the terminal to
+ * check, stdout when left out; null is a page, which has none and needs none, so the check is left out. Never throws.
  */
 export async function runDoctor(
   config: Config,
@@ -29,30 +28,30 @@ export async function runDoctor(
     tty?: { isTTY?: boolean; columns?: number } | null;
     cwd?: string;
     progress?: (line: string) => void;
-    inApp?: boolean;
+    at?: Surface;
   } = {},
 ): Promise<Check[]> {
-  const inApp = o.inApp ?? inDesktopApp();
+  const at = o.at ?? surface();
   return [
     nodeCheck(),
-    ...configChecks(config, inApp),
-    dataDirCheck(inApp),
-    ...(await localChecks(config, { inApp })),
-    ...(await modelChecks(config, inApp)),
+    ...configChecks(config, at),
+    dataDirCheck(at),
+    ...(await localChecks(config, { at })),
+    ...(await modelChecks(config, at)),
     ...[thinkingCheck()].filter((c) => c !== undefined),
-    await openRouterCheck(inApp),
-    await nvidiaCheck(inApp),
-    ...(await mcpChecks(config, inApp)),
-    skillsCheck(o.cwd ?? process.cwd(), inApp),
-    gitCheck(inApp),
-    ...sandboxChecks(config, inApp),
-    webSearchCheck(config, inApp),
-    voiceCheck(config, inApp),
-    voiceOutputCheck(config, inApp),
+    await openRouterCheck(at),
+    await nvidiaCheck(at),
+    ...(await mcpChecks(config, at)),
+    skillsCheck(o.cwd ?? process.cwd(), at),
+    gitCheck(at),
+    ...sandboxChecks(config, at),
+    webSearchCheck(config, at),
+    voiceCheck(config, at),
+    voiceOutputCheck(config, at),
     ...[desktopEnvCheck()].filter((c) => c !== undefined),
-    await screenCheck(process.platform, o.progress, inApp),
-    // A page has no terminal to draw in, and neither has the app's engine.
-    ...(o.tty === null || inApp ? [] : [terminalCheck(config, o.tty ?? process.stdout)]),
+    await screenCheck(process.platform, o.progress, at),
+    // A page has no terminal to draw in, and neither have the app and quail web.
+    ...(o.tty === null || at !== 'terminal' ? [] : [terminalCheck(config, o.tty ?? process.stdout)]),
     // The container sets QUAIL_CLOUD: only there do the volume, origin and passkeys decide whether quail works.
     ...(process.env.QUAIL_CLOUD === '1' ? cloudChecks(config) : []),
   ];

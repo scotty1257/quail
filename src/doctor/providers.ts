@@ -1,18 +1,19 @@
+import { keyPlace } from '../advice';
 import { remoteModel } from '../llm/providers';
-import { inDesktopApp } from '../util/inapp';
+import { surface } from '../util/surface';
 import type { Check } from './check';
 
 /**
- * OpenRouter: once a key is set (environment, config, `quail setup openrouter` or, `inApp`, Settings ▸ Keys), check
- * it's accepted.
+ * OpenRouter: once a key is set (environment, config, `quail setup openrouter`, or Settings ▸ Keys in the app),
+ * check it's accepted.
  */
-export async function openRouterCheck(inApp = inDesktopApp()): Promise<Check> {
+export async function openRouterCheck(at = surface()): Promise<Check> {
   const or = remoteModel('openrouter/x');
   if (!or?.apiKey)
     return {
       name: 'OpenRouter',
       status: 'ok',
-      detail: `not connected (optional) — ${inApp ? 'set OPENROUTER_API_KEY in Settings ▸ Keys' : 'quail setup openrouter'} to use hosted models`,
+      detail: `not connected (optional) — ${at === 'terminal' ? 'quail setup openrouter' : `set ${keyPlace('OPENROUTER_API_KEY', at)}`} to use hosted models`,
     };
   const { checkOpenRouterKey, creditNote } = await import('../llm/openrouter');
   const r = await checkOpenRouterKey(or.apiKey);
@@ -26,18 +27,21 @@ export async function openRouterCheck(inApp = inDesktopApp()): Promise<Check> {
         name: 'OpenRouter',
         status: 'fail',
         detail: r.error,
-        fix: inApp ? 'Set a new OPENROUTER_API_KEY in Settings ▸ Keys' : 'quail setup openrouter (paste a new key)',
+        fix:
+          at === 'terminal'
+            ? 'quail setup openrouter (paste a new key)'
+            : `Set a new ${keyPlace('OPENROUTER_API_KEY', at)}`,
       };
 }
 
 /** NVIDIA NIM: once a key is set, check it's accepted (without spending quota; see checkNvidiaKey). */
-export async function nvidiaCheck(inApp = inDesktopApp()): Promise<Check> {
+export async function nvidiaCheck(at = surface()): Promise<Check> {
   const nv = remoteModel('nvidia/x');
   if (!nv?.apiKey)
     return {
       name: 'NVIDIA NIM',
       status: 'ok',
-      detail: `not connected (optional) — ${inApp ? 'set NVIDIA_API_KEY in Settings ▸ Keys' : 'quail setup nvidia'} to use hosted models`,
+      detail: `not connected (optional) — ${at === 'terminal' ? 'quail setup nvidia' : `set ${keyPlace('NVIDIA_API_KEY', at)}`} to use hosted models`,
     };
   const { checkNvidiaKey } = await import('../llm/nvidia');
   const r = await checkNvidiaKey(nv.apiKey);
@@ -47,6 +51,6 @@ export async function nvidiaCheck(inApp = inDesktopApp()): Promise<Check> {
         name: 'NVIDIA NIM',
         status: 'fail',
         detail: r.error,
-        fix: inApp ? 'Set a new NVIDIA_API_KEY in Settings ▸ Keys' : 'quail setup nvidia (paste a new key)',
+        fix: at === 'terminal' ? 'quail setup nvidia (paste a new key)' : `Set a new ${keyPlace('NVIDIA_API_KEY', at)}`,
       };
 }

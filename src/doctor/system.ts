@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statfsSync } from 'node:fs';
-import { inTerminalPane } from '../advice';
+import { advice, inTerminalPane, SERVER_CONFIG_FILE } from '../advice';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { searchProvider } from '../tools/web';
-import { inDesktopApp } from '../util/inapp';
+import { type Surface, surface } from '../util/surface';
 import { listPasskeys } from '../web/passkeys';
 import type { Check } from './check';
 
@@ -22,7 +22,7 @@ function has(cmd: string, args: string[] = ['--version']): string | undefined {
 }
 
 /** git, which checkpoints, /rewind, /diff and worktrees need. */
-export function gitCheck(inApp = inDesktopApp()): Check {
+export function gitCheck(at = surface()): Check {
   const git = has('git');
   return git
     ? { name: 'git', status: 'ok', detail: git }
@@ -30,14 +30,23 @@ export function gitCheck(inApp = inDesktopApp()): Check {
         name: 'git',
         status: 'warn',
         detail: 'not found — checkpoints, /rewind, /diff and worktrees need it',
-        fix: inApp
-          ? `Install git: run ${inTerminalPane('xcode-select --install')}`
-          : 'Install git (`xcode-select --install`)',
+        fix: {
+          terminal: 'Install git (`xcode-select --install`)',
+          app: `Install git: run ${inTerminalPane('xcode-select --install')}`,
+          web: 'Install git on the server',
+        }[at],
       };
 }
 
+/** How to turn the sandbox off: a browser may not, so there it is done on the server. */
+const SANDBOX_OFF: Record<Surface, string> = {
+  terminal: 'Set sandbox = false',
+  app: 'Turn off Sandbox auto-run commands in Settings ▸ Approvals',
+  web: `Set sandbox = false in ${SERVER_CONFIG_FILE} and restart Quail`,
+};
+
 /** With `sandbox` on, whether sandbox-exec is there to confine auto-approved commands. Empty when it's off. */
-export function sandboxChecks(config: Config, inApp = inDesktopApp()): Check[] {
+export function sandboxChecks(config: Config, at = surface()): Check[] {
   if (!config.sandbox) return [];
   const sandbox = process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec');
   return [
@@ -51,17 +60,19 @@ export function sandboxChecks(config: Config, inApp = inDesktopApp()): Check[] {
           name: 'Sandbox',
           status: 'warn',
           detail: 'not available on this system — auto mode runs commands unsandboxed',
-          fix: `${inApp ? 'Turn off Sandbox auto-run commands in Settings ▸ Approvals' : 'Set sandbox = false'} to silence this, and prefer ask-first mode`,
+          fix: `${SANDBOX_OFF[at]} to silence this, and prefer ask-first mode`,
         },
   ];
 }
 
 /** Which web search provider the search tool uses. */
-export function webSearchCheck(config: Config, inApp = inDesktopApp()): Check {
+export function webSearchCheck(config: Config, at = surface()): Check {
   const web = searchProvider(config);
-  const better = inApp
-    ? 'a search key in Settings ▸ Keys gives better results'
-    : '`quail setup search` for better results';
+  const better = {
+    terminal: '`quail setup search` for better results',
+    app: 'a search key in Settings ▸ Keys gives better results',
+    web: `${advice('searchSetup', 'web')} for better results`,
+  }[at];
   return {
     name: 'Web search',
     status: 'ok',

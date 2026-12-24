@@ -579,7 +579,7 @@ describe('the Screen control doctor line', () => {
 
   it('names Quail in the desktop app, which is what macOS lists there', async () => {
     vi.stubEnv('QUAIL_SCREEN_HELPER', fakeHelper({ stdout: '{"accessibility":false,"screenRecording":false}' }).path);
-    const check = await screenCheck('darwin', undefined, true);
+    const check = await screenCheck('darwin', undefined, 'app');
     expect(check.fix).toBe(
       'Turn on Accessibility and Screen Recording for Quail (System Settings → Privacy & Security), then quit and reopen it',
     );

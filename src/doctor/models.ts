@@ -1,4 +1,4 @@
-import { CONFIG_FILE, changeModelAdvice, inTerminalPane, setKeyAdvice } from '../advice';
+import { CONFIG_FILE, changeModelAdvice, inShell, SERVER_CONFIG_FILE, setKeyAdvice } from '../advice';
 import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
 import { allCalibrations } from '../llm/calibration';
@@ -6,7 +6,7 @@ import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
-import { inDesktopApp } from '../util/inapp';
+import { type Surface, surface } from '../util/surface';
 import { within } from '../util/within';
 import type { Check } from './check';
 
@@ -14,11 +14,11 @@ import type { Check } from './check';
  * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and
  * quail's own llama-server is checked in ./local.ts.
  */
-export async function modelChecks(config: Config, inApp = inDesktopApp()): Promise<Check[]> {
+export async function modelChecks(config: Config, at = surface()): Promise<Check[]> {
   const out: Check[] = [];
   const add = (c: Check) => out.push(c);
   const ollama = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
-  if (ollama.length) await ollamaChecks(config, ollama, add, inApp);
+  if (ollama.length) await ollamaChecks(config, ollama, add, at);
   for (const [role, m] of Object.entries(config.models)) {
     const r = m && !managedLocal(config, m) ? remoteModel(m) : undefined;
     if (r)
@@ -29,7 +29,7 @@ export async function modelChecks(config: Config, inApp = inDesktopApp()): Promi
               name: `Provider ${r.provider}`,
               status: 'fail',
               detail: `no API key (${role}: ${m})`,
-              fix: inApp ? setKeyAdvice(r.provider, config.providers[r.provider]) : r.keyHint,
+              fix: at === 'terminal' ? r.keyHint : setKeyAdvice(r.provider, config.providers[r.provider], at),
             },
       );
   }
@@ -37,7 +37,7 @@ export async function modelChecks(config: Config, inApp = inDesktopApp()): Promi
 }
 
 /** Whether Ollama answers, and whether each role's Ollama model (`ollama`: role → model pairs) is pulled. */
-async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void, inApp: boolean) {
+async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void, at: Surface) {
   let installed: Set<string> | undefined;
   const sizes = new Map<string, number>();
   const started = Date.now();
@@ -64,9 +64,11 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
       name: 'Ollama',
       status: 'fail',
       detail: `${config.host}: ${(e as Error).message.split('\n')[0]}`,
-      fix: inApp
-        ? `Open the Ollama app, or set host in ${CONFIG_FILE}`
-        : 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
+      fix: {
+        terminal: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
+        app: `Open the Ollama app, or set host in ${CONFIG_FILE}`,
+        web: `Set host in ${SERVER_CONFIG_FILE} and restart Quail, or choose another model in Settings ▸ Models`,
+      }[at],
     });
   }
   if (installed) {
@@ -82,9 +84,10 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
               name: `Model ${m}`,
               status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',
               detail: `not installed (used for ${roles.join(', ')})`,
-              fix: inApp
-                ? `Run ${inTerminalPane(`ollama pull ${m}`)}, or ${changeModelAdvice(roles[0])}`
-                : `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
+              fix:
+                at === 'terminal'
+                  ? `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`
+                  : `Run ${inShell(`ollama pull ${m}`, at)}, or ${changeModelAdvice(roles[0], at)}`,
             },
       );
     }

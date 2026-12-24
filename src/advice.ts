@@ -14,13 +14,21 @@ import { type Surface, surface } from './util/surface';
 /** config.toml in the app, for a key Settings has no field for: its Engine section opens the file. */
 export const CONFIG_FILE = 'config.toml (Settings ▸ Engine)';
 
-const SERVER_CONFIG_FILE = 'config.toml on the server';
+/** config.toml for quail web, whose Settings can't open it, nor change what the machine runs (OPERATOR_ONLY). */
+export const SERVER_CONFIG_FILE = 'config.toml on the server';
+
+/** What makes a change count that the engine reads only as it starts. */
+export const RESTART = { app: 'quit and reopen Quail', web: 'restart Quail' };
 
 /** The app's own terminal, which opens beside a conversation and not on Health. */
 export const TERMINAL_PANE = "a conversation's terminal (View ▸ Terminal)";
 
 /** A command to type, with where. */
 export const inTerminalPane = (command: string) => `\`${command}\` in ${TERMINAL_PANE}`;
+
+/** A command to type, with where: beside a conversation in the app, in a shell on the machine that runs quail web. */
+export const inShell = (command: string, at: 'app' | 'web') =>
+  at === 'app' ? inTerminalPane(command) : `\`${command}\` on the server`;
 
 /** A key variable to set on the server: Fly keeps it as a secret and restarts quail with it. */
 const asServerSecret = (key: string) => `${key} on the server with \`fly secrets set ${key}=…\``;
@@ -84,7 +92,7 @@ export const advice = (topic: keyof typeof WORDS, at = surface()): string => WOR
 const LISTED_KEYS = new Set(Object.values(DEFAULT_PROVIDERS).map((p) => p.apiKeyEnv));
 
 /** How to give the provider `name` the key it lacks, in the app or on quail web. */
-export function setKeyAdvice(name: string, provider: Provider | undefined, at: 'app' | 'web' = 'app'): string {
+export function setKeyAdvice(name: string, provider: Provider | undefined, at: 'app' | 'web'): string {
   const key = provider?.apiKeyEnv;
   if (!key) return `Set apiKey under [providers.${name}] in ${at === 'app' ? CONFIG_FILE : SERVER_CONFIG_FILE}`;
   if (at === 'web') return `Set ${asServerSecret(key)}`;
@@ -110,11 +118,15 @@ export function refusedKeyAdvice(r: Pick<RemoteModel, 'provider' | 'keyHint'>, a
   return `${check}: ${how[0].toLowerCase()}${how.slice(1)}`;
 }
 
+/** Where one of the default providers' keys is set: `OPENROUTER_API_KEY in Settings ▸ Keys`. */
+export const keyPlace = (key: string, at: 'app' | 'web') =>
+  at === 'app' ? `${key} in Settings ▸ Keys` : asServerSecret(key);
+
 /** How to give a role another model. Settings has no field for some roles, such as embed. */
-export function changeModelAdvice(role: string): string {
+export function changeModelAdvice(role: string, at: 'app' | 'web'): string {
   return CONFIG_FIELDS.some((f) => f.key === `models.${role}`)
     ? 'choose another model in Settings ▸ Models'
-    : `set models.${role} in ${CONFIG_FILE}`;
+    : `set models.${role} in ${at === 'app' ? CONFIG_FILE : SERVER_CONFIG_FILE}`;
 }
 
 /** What to do about the Ollama model of the heavy role when it isn't installed. */

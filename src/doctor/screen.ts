@@ -1,6 +1,6 @@
-import { inTerminalPane } from '../advice';
+import { inShell } from '../advice';
 import { ensureHelper, ScreenError, screenPerms } from '../screen';
-import { inDesktopApp } from '../util/inapp';
+import { surface } from '../util/surface';
 import type { Check } from './check';
 
 const XCODE = 'xcode-select --install';
@@ -8,13 +8,13 @@ const PRIVACY = 'System Settings → Privacy & Security';
 
 /**
  * The screen helper: whether it builds and runs, and whether the app running quail (the terminal, or Quail itself when
- * `inApp`) has the Accessibility and Screen Recording permissions. A warning at worst: the screen tools are optional.
+ * `at` is the app) has the Accessibility and Screen Recording permissions. A warning at worst: the screen tools are optional.
  * The first run compiles the helper, which takes several seconds, so `progress` hears about it first.
  */
 export async function screenCheck(
   platform: NodeJS.Platform = process.platform,
   progress?: (line: string) => void,
-  inApp = inDesktopApp(),
+  at = surface(),
 ): Promise<Check> {
   const name = 'Screen control';
   if (platform !== 'darwin') return { name, status: 'ok', detail: 'macOS only — off' };
@@ -31,7 +31,7 @@ export async function screenCheck(
       detail: `the screen helper doesn't run: ${message}`,
       fix:
         e instanceof ScreenError && e.code === 'no-swiftc'
-          ? `Run ${inApp ? inTerminalPane(XCODE) : `\`${XCODE}\``}`
+          ? `Run ${at === 'terminal' ? `\`${XCODE}\`` : inShell(XCODE, at)}`
           : undefined,
     };
   }
@@ -44,6 +44,6 @@ export async function screenCheck(
     name,
     status: 'warn',
     detail: `helper built · ${missing.join(' and ')} off`,
-    fix: `Turn on ${missing.join(' and ')} for ${inApp ? 'Quail' : 'the terminal app you run quail in'} (${PRIVACY}), then ${inApp ? 'quit and reopen it' : 'restart it'}`,
+    fix: `Turn on ${missing.join(' and ')} for ${at === 'app' ? 'Quail' : 'the terminal app you run quail in'} (${PRIVACY}), then ${at === 'app' ? 'quit and reopen it' : 'restart it'}`,
   };
 }
