@@ -4,7 +4,7 @@ import type { Frame } from '../../src/engine/protocol/frames';
 import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
 import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
 import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
-import { HOLDS_MS, type Press, pressOf, tooLateText } from './late';
+import { HOLDS_MS, LATE, type Press, pressOf, tooLateText } from './late';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
@@ -31,10 +31,10 @@ export interface WebSocketLike {
 
 /**
  * Why the page did not get an answer, beside the engine's own codes: `offline` when the connection dropped, `late` when
- * it was back too late for a change (late.ts). The engine never heard of a late one, and it is not asked again by itself
- * (untilAnswered).
+ * it was back too late for a change (late.ts), `signedOut` for a change asked for with nobody signed in. The engine
+ * never heard of the last two, and neither is asked again by itself (untilAnswered).
  */
-type NoAnswer = 'offline' | 'late';
+type NoAnswer = 'offline' | 'late' | 'signedOut';
 
 /** A failed request: the protocol's error code and its sentence, shown to the owner as it is. */
 export class RequestError extends Error {
@@ -113,6 +113,9 @@ export type Unsure = UnsureMessage | UnsureStop;
 const NONE_UNSURE: readonly Unsure[] = [];
 
 export const DROPPED = 'The connection dropped.';
+
+/** What the page says of a change asked for with nobody signed in. */
+const SIGNED_OUT = 'You are signed out, so Quail did not do that.';
 
 export interface ConnectionOptions {
   url: string;
@@ -362,8 +365,16 @@ export class Connection {
     return `${this.idPrefix}-${this.nextId}`;
   }
 
-  /** Sends a request now, or once the socket is ready. */
+  /**
+   * Sends a request now, or once the socket is ready. A change asked for after a sign-out is refused, never held: what
+   * still asked in the session that ended (a Stop being sent again, a pane putting its view away) must not go out for
+   * whoever signs in next.
+   */
   private ask(requestId: string, method: Method, params: unknown): void {
+    if (this.state === 'signedOut' && LATE[method] !== 'reads') {
+      this.fail(requestId, new RequestError('signedOut', SIGNED_OUT));
+      return;
+    }
     const request = {
       requestId,
       text: JSON.stringify({ kind: 'request', requestId, method, params }),

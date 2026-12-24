@@ -4,6 +4,7 @@ import { type Method, methodSchemas } from '../src/engine/protocol/intents';
 import type { ListCard } from '../src/interaction/card';
 import { Connection, untilAnswered, type WebSocketLike } from '../web/src/connection';
 import { LATE } from '../web/src/late';
+import { sendPicture } from '../web/src/pictureanswer';
 import { sendStop } from '../web/src/stop';
 import { ticksOf, tickTodo } from '../web/src/ticks';
 
@@ -138,6 +139,7 @@ const ANY_TIME: Method[] = [
   'viewer.snapshot',
   'mockup.picture',
 ];
+const changes = [...(Object.keys(PRESSES) as Method[]), ...ANY_TIME];
 const HOUR = 3_600_000;
 
 describe('a request made while the connection is away', () => {
@@ -193,5 +195,42 @@ describe('a request made while the connection is away', () => {
     await ticked;
     expect(ticks.read().get(7)).toMatchObject({ problem: late('change the todo', 'Press its box again') });
     expect(page.methods()).toEqual([]);
+  });
+});
+
+describe('after a sign-out', () => {
+  it.each([...changes, 'turn.interrupt' as const])(
+    '%s asked for then is refused, and does not go out with the next sign-in',
+    async (method) => {
+      const page = away();
+      page.connection.signedOut();
+      const asked = ask(page, method);
+      expect(await failedWith(asked)).toMatchObject({
+        code: 'signedOut',
+        message: 'You are signed out, so Quail did not do that.',
+      });
+      page.signIn();
+      expect(page.methods()).toEqual([]);
+    },
+  );
+
+  it('a Stop and a picture that were being sent again and again end with the session', async () => {
+    const page = away();
+    const stop = sendStop(page.connection.request.bind(page.connection), { sessionId: 's1', turnId: 't4' });
+    sendPicture(() => ask(page, 'viewer.snapshot'));
+    page.connection.signedOut();
+    expect(await failedWith(stop)).toBeDefined();
+    page.signIn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(page.methods()).toEqual([]);
+  });
+
+  it('what only reads is asked again with the next sign-in, so a page that waits for it goes on', async () => {
+    const page = away();
+    untilAnswered(() => ask(page, 'session.diff')).catch(() => {});
+    page.connection.signedOut();
+    await new Promise((r) => setTimeout(r, 0));
+    page.signIn();
+    expect(page.methods()).toEqual(['session.diff']);
   });
 });
