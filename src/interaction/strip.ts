@@ -25,9 +25,19 @@ export function searchableToolText(content: string): string {
   return text.endsWith(`\n${LIST_CARD_LINE}`) ? text.slice(0, -LIST_CARD_LINE.length - 1) : text;
 }
 
-/** A stored message without the reminder quail wrote at its end (src/agent/session.ts, writeReminder). */
+/**
+ * A stored message without what quail reminded the model of at its end (src/agent/session.ts, writeReminder): one
+ * block, or more when a step was asked again. Only blocks at the very end are quail's: a command can print a saved
+ * conversation, which has reminders of its own, and what it printed after them stays.
+ */
 export function withoutReminder(content: string): string {
-  return cutTrailing(content, ...REMINDER);
+  let end = content;
+  while (end.endsWith('</reminder>')) {
+    const at = end.lastIndexOf('\n\n<reminder>');
+    if (at < 0) break;
+    end = end.slice(0, at);
+  }
+  return end;
 }
 
 /**
@@ -37,7 +47,6 @@ export function withoutReminder(content: string): string {
 export const LIST_CARD_LINE = 'The user sees this list on a card: say what matters about it without reading it back.';
 
 /** The blocks quail appends to a stored message, each as the text that opens it and the tag that closes it. */
-const REMINDER = ['\n\n<reminder>', '</reminder>'] as const;
 const ATTACHED_FILES = ['\n\n<attached_files>', '</attached_files>'] as const;
 const API_REFERENCE = ['\n\n<api_reference>', '</api_reference>'] as const;
 
@@ -68,7 +77,7 @@ function withoutAdded(content: string, record: boolean): string {
     try {
       const command = `! ${JSON.parse(shell[1])}`;
       if (!record) return command;
-      const output = cutTrailing(run, ...REMINDER)
+      const output = withoutReminder(run)
         .slice(shell[0].length)
         .replace(/^[^>\n]*>\n?/, '')
         .replace(/\n?<\/user_shell>\s*$/, '');
@@ -76,7 +85,7 @@ function withoutAdded(content: string, record: boolean): string {
     } catch {}
   }
   const summaries: string[] = [];
-  let out = cutTrailing(cutTrailing(content, ...REMINDER), ...ATTACHED_FILES);
+  let out = cutTrailing(withoutReminder(content), ...ATTACHED_FILES);
   if (record) out = cutTrailing(out, ...API_REFERENCE);
   // Blocks the harness puts in front of what you typed, in whatever order they were added.
   for (let prev = ''; prev !== out; ) {

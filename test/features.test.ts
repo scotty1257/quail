@@ -168,6 +168,15 @@ describe('searchableToolText', () => {
       searchableToolText('wrote a.ts\n\nerror: no member useStat\n\n<api_reference>\nuseState\n</api_reference>'),
     ).toBe('wrote a.ts\n\nerror: no member useStat');
     expect(searchableToolText('const a = "<reminder>";')).toBe('const a = "<reminder>";');
+    // Output that has a reminder of its own, from a saved conversation, is shown and found to its end.
+    const printed = 'said\n\n<reminder>\nPLAN MODE\n</reminder>\nand more';
+    const reminded = `${printed}\n\n<reminder>\nr\n</reminder>`;
+    expect(searchableToolText(reminded)).toBe(printed);
+    expect(stripContext(reminded)).toBe(printed);
+    // A step asked again with another reminder leaves two of quail's in one message.
+    expect(searchableToolText(`${reminded}\n\n<reminder>\ns\n</reminder>`)).toBe(printed);
+    const shell = '<user_shell command="cat a.md" note="n">\n';
+    expect(searchableText(`${shell}${printed}\n</user_shell>\n\n<reminder>\nr\n</reminder>`)).toContain('and more');
   });
 
   it('skips the line that tells the model a list is on a card, with a reminder after it too', () => {
@@ -189,7 +198,7 @@ describe('stripping a stored message', () => {
       } catch {}
     }
     let out = content
-      .replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '')
+      .replace(/(?:\n\n<reminder>(?:(?!\n\n<reminder>)[\s\S])*<\/reminder>)+$/, '')
       .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
     for (let prev = ''; prev !== out; ) {
       prev = out;
