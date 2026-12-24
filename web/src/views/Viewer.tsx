@@ -84,7 +84,9 @@ function answerUnseen(source: ViewerSource): () => void {
     tried.add(snapshotId);
     source.fetchPart().then(
       (part) => {
-        if (stopped || !scene || part.meshId !== meshId) return;
+        if (stopped || !scene) return;
+        // Another part took its place while this one was fetched: the source asks again now, and that one is fetched.
+        if (part.meshId !== meshId) return void tried.delete(snapshotId);
         const answer = drawnOnce(part, scene, (r) => snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
         source.answerSnapshot(answer ?? snapshotError(snapshotId, NO_WEBGL));
       },

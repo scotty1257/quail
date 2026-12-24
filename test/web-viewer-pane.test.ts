@@ -631,6 +631,23 @@ describe('putting a pane away', () => {
     expect(p.snapshots()).toEqual([['first', 'mesh-1']]);
   });
 
+  it('answers a snapshot from the part that replaced the one on its way, while the viewer is away', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.press('Close the 3D viewer');
+    const later = await p.reload();
+    await act(async () => later.askSnapshot('first'));
+    // The file changed on disk: the same part opened then, so the viewer stays away, with a new mesh.
+    await act(async () => later.open('mesh-2'));
+    expect(later.shows('.view3d')).toBe(false);
+    await later.partsArrive();
+    // The one that arrived is no longer the scene's: the new one is on its way.
+    expect(later.snapshots()).toEqual([]);
+    expect(later.fetches()).toBe(1);
+    await later.partsArrive();
+    expect(later.snapshots()).toEqual([['first', 'mesh-2']]);
+  });
+
   it('answers a snapshot asked for in the message that opened a new part, from the pane that opens for it', async () => {
     const p = await page();
     await act(async () => p.open('mesh-1'));
