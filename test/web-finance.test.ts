@@ -480,6 +480,10 @@ describe('numbers that are not dollars and cents', () => {
       clock(),
     );
     expect(toyota).toMatchObject({ price: '3,565', currency: 'JPY', reportsIn: 'JPY' });
+    const adjusted = { yearLow: 2470.5, yearHigh: 3813 };
+    const mufg = { ...INTEL, currency: 'JPY', price: 3061, previousClose: 3030, facts: adjusted };
+    expect(companyCard(mufg, clock())).toMatchObject({ price: '3,061', change: { text: '31 (+1.02%)' } });
+    expect(companyCard(mufg, clock()).facts.at(-1)).toEqual({ label: '52 weeks', value: '2,471 – 3,813' });
     const tenths = { ...INTEL, currency: 'JPY', price: 155.9, previousClose: 155.6, facts: {} };
     expect(companyCard(tenths, clock())).toMatchObject({ price: '155.90', change: { text: '0.30 (+0.19%)' } });
     expect(toyota.facts[0]).toEqual({ label: 'Market cap', value: '4.98T' });

@@ -253,6 +253,15 @@ describe('a Tokyo share, in the text as on its card', () => {
     priceHint: 1,
   };
 
+  it("is written whole when the day's figures are, and its 52-week range rounds with them", async () => {
+    const MUFG = { regularMarketPrice: 3061, previousClose: 3030, fiftyTwoWeekLow: 2470.5, fiftyTwoWeekHigh: 3813 };
+    yahoo.charts['8306.T'] = chartReply({ symbol: '8306.T', ...MUFG }, undefined, 'chart-7203t-1y');
+    const result = await quote('8306.T');
+    expect(result.output).toContain('3,061 JPY, up 31 (+1.02%) today. Range low 3,557, high 3,627.');
+    expect(drawn(result)).toContain('▲ 31 (+1.02%) today');
+    expect(drawn(result)).toMatch(/52-wk 2,471 .* 3,813/);
+  });
+
   it('is written whole when every figure is', async () => {
     yahoo.charts['7203.T'] = chartReply({ previousClose: 3595 }, undefined, 'chart-7203t-1y');
     const result = await quote('7203.T');
@@ -271,6 +280,7 @@ describe('a Tokyo share, in the text as on its card', () => {
 
   it.each([
     [3586, 3595, 2686, 4000, '3,586 JPY', '2,686 to 4,000 JPY'],
+    [3061, 3030, 2470.5, 3813, '3,061 JPY', '2,471 to 3,813 JPY'],
     [155.9, 155.6, 120, 170, '155.90 JPY', '120.00 to 170.00 JPY'],
   ])('is written the same for its company at %s', async (price, previous, low, high, words, range) => {
     const body = financeFixture('summary-aapl');

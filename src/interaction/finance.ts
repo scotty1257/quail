@@ -499,9 +499,10 @@ export function currencyDecimals(currency: string): number {
 const WHOLE_WITHIN = 1e-6;
 
 /**
- * Whether a share's prices are written with no digits after the point: its currency has no smaller unit, and every
- * price its card shows is whole. Toyota trades in whole yen, but other Tokyo shares trade in tenths of one, and
- * rounding those would show a day's move as nothing.
+ * Whether a share's prices are written with no digits after the point: its currency has no smaller unit, and the day's
+ * prices are whole. Toyota trades in whole yen, but other Tokyo shares trade in tenths of one, and rounding those would
+ * show a day's move as nothing. Leave the 52-week range out of `prices`: Yahoo adjusts it, so it can be in fractions
+ * for a share that never trades in them.
  */
 export const hasWholePrices = (currency: string, prices: readonly (number | undefined)[]): boolean =>
   currencyDecimals(currency) === 0 &&
@@ -512,8 +513,8 @@ export const hasWholePrices = (currency: string, prices: readonly (number | unde
  * Quote does, so the tools, the terminal and the page all ask this. In fractions of a yen it is 2, which is also what
  * Yahoo hints for a Tokyo share.
  */
-export function companyDecimals(d: Pick<CompanyDisplay, 'currency' | 'price' | 'previousClose' | 'facts'>): number {
-  if (hasWholePrices(d.currency, [d.price, d.previousClose, d.facts.yearLow, d.facts.yearHigh])) return 0;
+export function companyDecimals(d: Pick<CompanyDisplay, 'currency' | 'price' | 'previousClose'>): number {
+  if (hasWholePrices(d.currency, [d.price, d.previousClose])) return 0;
   return currencyDecimals(d.currency) || 2;
 }
 

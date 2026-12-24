@@ -409,7 +409,7 @@ describe("this year's chart", () => {
 });
 
 describe('a price in a currency with no minor unit', () => {
-  /** A Tokyo share whose every figure is whole but for `change`. */
+  /** Toyota, whose every figure is whole, with `change` made to it. */
   const tokyo = async (change: Json, name = 'chart-7203t-1y') => {
     chartWith(change, undefined, name);
     return (await fetchChart('7203.T', '1y', signal)).meta;
@@ -420,8 +420,6 @@ describe('a price in a currency with no minor unit', () => {
     ['previous close', { previousClose: 155.6 }],
     ['day low', { regularMarketDayLow: 155.1 }],
     ['day high', { regularMarketDayHigh: 156.2 }],
-    ['52-week low', { fiftyTwoWeekLow: 120.5 }],
-    ['52-week high', { fiftyTwoWeekHigh: 170.5 }],
   ])("keeps Yahoo's digits when its %s is in fractions", async (_what, change) => {
     expect((await tokyo({ ...change, priceHint: 1 })).decimals).toBe(1);
     expect((await tokyo(change)).decimals).toBe(2);
@@ -432,7 +430,11 @@ describe('a price in a currency with no minor unit', () => {
     expect((await tokyo({ fiftyTwoWeekLow: undefined, regularMarketDayLow: undefined })).decimals).toBe(0);
   });
 
-  it('is written whole when every figure is, whatever Yahoo hints', async () => {
+  it('is whole when only its 52-week range is in fractions, as an adjusted one can be', async () => {
+    expect((await tokyo({ fiftyTwoWeekLow: 2470.5, fiftyTwoWeekHigh: 3813.5 })).decimals).toBe(0);
+  });
+
+  it("is written whole when the day's figures are, whatever Yahoo hints", async () => {
     // Yahoo hints 2 for Tokyo shares, which would print 3,586.00 JPY beside a company card saying 3,586 JPY.
     const toyota = fixture('chart-7203t-1y');
     expect(toyota.chart.result[0].meta.priceHint).toBe(2);

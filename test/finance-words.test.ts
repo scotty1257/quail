@@ -251,12 +251,12 @@ describe('a company', () => {
   });
 
   it("has its change since the last close, in its currency's digits", () => {
-    expect(companyChange({ price: 110, previousClose: 100, currency: 'USD', facts: {} })).toEqual({
+    expect(companyChange({ price: 110, previousClose: 100, currency: 'USD' })).toEqual({
       abs: 10,
       pct: 10,
       decimals: 2,
     });
-    expect(companyChange({ price: 90, previousClose: 100, currency: 'JPY', facts: {} })).toEqual({
+    expect(companyChange({ price: 90, previousClose: 100, currency: 'JPY' })).toEqual({
       abs: -10,
       pct: -10,
       decimals: 0,

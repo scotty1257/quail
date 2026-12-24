@@ -242,7 +242,7 @@ type Meta = Omit<Quote, 'series'>;
  * in yen is a rate or a level, not an amount of yen.
  */
 function priceDecimals(q: Omit<Meta, 'decimals'>, hint = 2): number {
-  const prices = [q.price, q.previousClose, q.dayLow, q.dayHigh, q.yearLow, q.yearHigh];
+  const prices = [q.price, q.previousClose, q.dayLow, q.dayHigh];
   if (IN_WHOLE_UNITS.has(q.asset) && hasWholePrices(q.currency, prices)) return 0;
   return Math.min(hint, FINANCE_MAX_DECIMALS);
 }

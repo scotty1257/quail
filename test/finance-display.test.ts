@@ -434,21 +434,13 @@ describe('writing numbers', () => {
 });
 
 describe("the digits of a company's share price", () => {
-  const yen = { currency: 'JPY', price: 2845, previousClose: 2800, facts: { yearLow: 2000, yearHigh: 3000 } };
+  const yen = { currency: 'JPY', price: 2845, previousClose: 2800 };
 
-  it('are none in yen only when every price on the card is whole', () => {
+  it('are none in yen only when the price and the previous close are whole', () => {
     expect(companyDecimals(yen)).toBe(0);
-    expect(companyDecimals({ ...yen, facts: {} })).toBe(0);
     expect(companyDecimals({ ...yen, price: 2845.0000001 })).toBe(0);
-    for (const change of [
-      { price: 155.9 },
-      { previousClose: 155.6 },
-      { facts: { yearLow: 1.5 } },
-      { facts: { yearHigh: 9.5 } },
-    ])
+    for (const change of [{ price: 155.9 }, { previousClose: 155.6 }])
       expect(companyDecimals({ ...yen, ...change })).toBe(2);
-    // The other figures are not prices.
-    expect(companyDecimals({ ...yen, facts: { eps: 8.31 } })).toBe(0);
   });
 
   it('are two in dollars, whole or not', () => {

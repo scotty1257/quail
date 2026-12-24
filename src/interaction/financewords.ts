@@ -208,7 +208,7 @@ export const COMPANY_FACTS: readonly {
 ];
 
 /** How far a company's share price is from its last close, and the digits its price is written with. */
-export function companyChange(d: Pick<CompanyDisplay, 'price' | 'previousClose' | 'currency' | 'facts'>): {
+export function companyChange(d: Pick<CompanyDisplay, 'price' | 'previousClose' | 'currency'>): {
   abs: number;
   pct: number;
   decimals: number;
