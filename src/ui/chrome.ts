@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { useApp, useStdout } from 'ink';
+import { useApp, useStdin, useStdout } from 'ink';
 import { useEffect, useState } from 'react';
 import type { ApprovalRequest } from '../agent/session';
 import type { Config } from '../config';
@@ -42,6 +42,17 @@ export function resizeClear(preserveScrollback: boolean): string {
 }
 
 /**
+ * Stops reading the keyboard, so that Ink starts afresh when it listens again. macOS doesn't tell a program that is
+ * already waiting for input about what was typed before the terminal went back to sending every key at once: a key
+ * pressed just after `fg` stayed unseen until the next one.
+ */
+async function stopReading(stdin: NodeJS.ReadStream): Promise<void> {
+  stdin.pause();
+  // Node acts on the pause a tick later. Were Ink listening again by then, that would stop its reading instead.
+  await new Promise((done) => setImmediate(done));
+}
+
+/**
  * Everything quail does to the terminal around the transcript: the window title (saved on start and put back on
  * exit, registered with the shutdown handler so a crash restores it too), the bell or system notification after a
  * long turn or when it stops to ask, redrawing after a resize, ctrl+l and ctrl+o, and ctrl+z suspend.
@@ -71,6 +82,7 @@ export function useTerminalChrome({
   onResize: () => void;
 }) {
   const { suspendTerminal } = useApp();
+  const { stdin } = useStdin();
   const { stdout: rawStdout, write: writeAbove } = useStdout();
   const stdout = rawStdout as NodeJS.WriteStream;
   const [staticKey, setStaticKey] = useState(0);
@@ -161,6 +173,7 @@ export function useTerminalChrome({
           process.once('SIGCONT', () => resume());
           process.kill(process.pid, 'SIGTSTP');
         });
+        await stopReading(stdin as NodeJS.ReadStream);
       }),
     );
     // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
