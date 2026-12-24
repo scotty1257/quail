@@ -34,6 +34,12 @@ export interface Checkpoint {
    * stands under these names (#205).
    */
   leftOut?: string[];
+  /**
+   * The ignored files and folders on disk at this snapshot: the id of their list in the shadow repository (see
+   * keepIgnored). They are in no checkpoint either, and a rewind to here keeps a new file under these names (#212).
+   * Unset when git could not list them; a rewind then can't tell, and keeps every new file.
+   */
+  ignored?: string;
 }
 
 const EXCLUDES = [
@@ -472,6 +478,45 @@ export class Checkpoints {
     }
   }
 
+  /** Where a list of ignored paths is kept (see keepIgnored). */
+  private ignoredList(id: string): string {
+    return join(this.gitDir, 'ignored', id);
+  }
+
+  /**
+   * List the ignored paths on disk now, and keep the list for a rewind to the snapshot being taken. A folder that is
+   * ignored as a whole is listed by its name alone (`node_modules/`), so git does not walk it and the list stays
+   * short. Returns the list's id, the hash of its content: the list rarely changes between turns, so it is written
+   * once rather than saved with every checkpoint. Undefined when it could not be listed or written.
+   */
+  private async keepIgnored(): Promise<string | undefined> {
+    try {
+      const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'];
+      const { stdout } = await this.git(args);
+      const id = createHash('sha1').update(stdout).digest('hex');
+      if (!existsSync(this.ignoredList(id))) writePrivateFile(this.ignoredList(id), stdout);
+      return id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The ignored paths recorded with a checkpoint, as isUnderAny takes them; undefined when that can't be read. */
+  private readIgnored(cp: Checkpoint): Set<string> | undefined {
+    if (!cp.ignored) return undefined;
+    try {
+      const list = readFileSync(this.ignoredList(cp.ignored), 'utf8');
+      if (createHash('sha1').update(list).digest('hex') !== cp.ignored) return undefined;
+      const names = list.split('\0').filter(Boolean);
+      // git also lists a folder that merely holds nothing but ignored files, with those files right after it. The
+      // folder itself is not ignored, so a new file in it was made since.
+      const ignored = names.filter((name, i) => !(name.endsWith('/') && names[i + 1]?.startsWith(name)));
+      return new Set(ignored.map((name) => replacedKey(name).replace(/\/$/, '')));
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Where the paths quail's file tools replaced are recorded (see readReplaced), shared by every conversation. */
   private get replacedFile(): string {
     return join(this.gitDir, 'replaced.json');
@@ -728,6 +773,7 @@ export class Checkpoints {
       const { stdout } = await this.git(['rev-parse', 'HEAD']);
       const cp: Checkpoint = { sha: stdout.trim(), label, messageCount, time: Date.now(), settled: this.settled };
       if (this.leftOut.length || this.tooBig.length) cp.leftOut = [...this.leftOut, ...this.tooBig];
+      cp.ignored = await this.keepIgnored();
       await this.keepHeldRecord(cp);
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
       this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
@@ -1013,9 +1059,14 @@ export class Checkpoints {
    * replaced since, and its creation time is then new. So is a file one of quail's file tools replaced that was
    * there when the checkpoint was taken (see readReplaced), unless the checkpoint held the file that was replaced
    * under another name (quail renamed it, then edited it); if that record can't be read, every such file is kept.
+   * And so is a new file under a path the project ignored at the checkpoint (see keepIgnored): an editor that saves
+   * by rename gives an old file a new creation time, and nothing tells the two apart (#212). The exception is a file
+   * one of quail's file tools made there (`adopted`, and not replaced); a change to it since is a conflict, which the
+   * owner is asked about.
    *
-   * What this can't see: a file an ignore rule hid at the checkpoint, or a nested repository's file, that a command
-   * since replaced with a new file (as `sed -i` does) before becoming stageable. It reads as made since.
+   * What this can't see: a file that was ignored at the checkpoint, or a nested repository's, that was replaced with
+   * a new file (as `sed -i` does) and then moved to another name; and a file first made during the turn under an
+   * ignore rule that matched nothing at the checkpoint. Once stageable, both read as made since.
    */
   private async untouchedBy(cp: Checkpoint, changes: Change[]): Promise<Untouched> {
     const nested = new Set<string>();
@@ -1039,6 +1090,7 @@ export class Checkpoints {
     const older: { path: string; inode: number }[] = [];
     const taken = BigInt(cp.time) * 1_000_000n;
     const replaced = this.readReplaced();
+    const ignored = this.readIgnored(cp);
     let held: Set<number> | undefined;
     for (const c of changes) {
       if (c.status !== 'A' || inUntouched(c.path, untouched)) continue;
@@ -1058,6 +1110,7 @@ export class Checkpoints {
         const st = lstatSync(join(this.cwd, c.path), { bigint: true });
         // A creation time the file system does not keep reads as 0: older, so the file is kept.
         if (st.birthtimeNs <= taken) older.push({ path: c.path, inode: Number(BigInt.asUintN(32, st.ino)) });
+        else if (!this.adopted.has(c.path) && (!ignored || isUnderAny(c.path, ignored))) leftOut.add(c.path);
       } catch {
         // gone since the staging: nothing to delete, nothing to keep
       }
@@ -1419,8 +1472,17 @@ interface Span {
 
 const isSpan = (s: Span) => [s?.from, s?.until, s?.inode].every(Number.isFinite) && typeof s.seen === 'string';
 
-/** A path as the replaced-file record names it: one spelling for the names the Mac's file system calls one file. */
+/**
+ * A path as the records of replaced and ignored files compare it: one spelling for the names the Mac's file system
+ * calls one file.
+ */
 const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();
+
+/** Whether a project-relative path is one of `names` or inside one. The names are replacedKeys, no slash at the end. */
+function isUnderAny(path: string, names: Set<string>): boolean {
+  const parts = replacedKey(path).split('/');
+  return parts.some((_, i) => names.has(parts.slice(0, i + 1).join('/')));
+}
 
 /** A change as the `status<TAB>path` line changedSince and restore report. */
 const statusLine = (c: Change) => `${c.status}\t${c.path}`;
@@ -1434,7 +1496,7 @@ const statusLine = (c: Change) => `${c.status}\t${c.path}`;
  * - `lost`: a repository when the checkpoint was taken, gone now. The rewind can't bring it back.
  * Then files the rewind would have deleted as made since, and can't show were (#205, see untouchedBy):
  * - `leftOut`: names the checkpoint recorded as left out (a file git could not read, a repository with no commit),
- *   as git gave them, under which something is staged now.
+ *   as git gave them, under which something is staged now; and files that were ignored then, or may have been (#212).
  * - `older`: files created before the checkpoint was taken that it does not hold.
  * And files the rewind would have restored over or deleted, whose present content no snapshot holds (#206):
  * - `tooBig`: files over the size limit now that the checkpoint holds an earlier, smaller copy of.

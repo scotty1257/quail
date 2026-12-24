@@ -146,15 +146,18 @@ describe('a rewind keeps a file that was on disk at the checkpoint but not in it
       writeFileSync(join(cwd, 'made.txt'), 'made by quail');
     });
     await cps.settle();
+    // Of an ignored folder the checkpoint records the name alone (listing what is in node_modules/ every turn would
+    // be slow), so quail's file in it can't be told from one the owner saved there: it is kept too (#212).
+    const untouched = { ...NONE, leftOut: ['notes/made.md'], older: ['notes/diary.md'] };
     const plan = await cps.planRestore(first);
     expect(plan.conflicts).toEqual([]);
-    expect(plan.untouched).toEqual({ ...NONE, older: ['notes/diary.md'] });
+    expect(plan.untouched).toEqual(untouched);
     const done = await cps.restore(first);
-    // What quail really made since the checkpoint goes, as it always did.
-    expect(done.changed.sort()).toEqual(['A\tmade.txt', 'A\tnotes/made.md', 'M\t.gitignore']);
-    expect(done.untouched).toEqual({ ...NONE, older: ['notes/diary.md'] });
+    // What quail made since the checkpoint anywhere else goes, as it always did.
+    expect(done.changed.sort()).toEqual(['A\tmade.txt', 'M\t.gitignore']);
+    expect(done.untouched).toEqual(untouched);
     expect(read(cwd, 'notes', 'diary.md')).toBe('dear diary');
-    expect(read(cwd, 'notes', 'made.md')).toBe('MISSING');
+    expect(read(cwd, 'notes', 'made.md')).toBe('made by quail');
     expect(read(cwd, 'made.txt')).toBe('MISSING');
     expect(read(cwd, '.gitignore')).toBe('notes/\n');
   });
@@ -167,6 +170,130 @@ describe('a rewind keeps a file that was on disk at the checkpoint but not in it
     const done = await later.restore(later.list[0]);
     expect(done.untouched).toEqual({ ...NONE, leftOut: ['app/'] });
     expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v1');
+  });
+});
+
+// An editor that saves by write-then-rename gives an old file a new creation time, so its age does not show that it
+// was there at the checkpoint. The ignored paths recorded with the checkpoint do (#212).
+describe('a rewind keeps an ignored file the owner saved during the turn, once quail removes the ignore rule', () => {
+  /** `notes/` and `*.local` ignored, `logs/` holding nothing but an ignored file, and a checkpoint taken. */
+  async function ignoring(name: string) {
+    return project(name, (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), 'notes/\n*.local\n*.log\n');
+      mkdirSync(join(cwd, 'notes'));
+      writeFileSync(join(cwd, 'notes', 'diary.md'), 'monday');
+      writeFileSync(join(cwd, 'cfg.local'), 'KEY=1');
+      mkdirSync(join(cwd, 'logs'));
+      writeFileSync(join(cwd, 'logs', 'run.log'), 'a line');
+    });
+  }
+  /** What an editor does on save. */
+  function save(file: string, text: string) {
+    writeFileSync(`${file}~`, text);
+    renameSync(`${file}~`, file);
+  }
+  /** The owner saves both ignored files, and then quail empties .gitignore and makes files of its own. */
+  async function saveThenUnignore(cwd: string, cps: Checkpoints) {
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    save(join(cwd, 'notes', 'diary.md'), 'monday, tuesday');
+    save(join(cwd, 'cfg.local'), 'KEY=2');
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, '.gitignore'), '*.log\n');
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src', 'made.ts'), 'made by quail');
+      writeFileSync(join(cwd, 'logs', 'made.txt'), 'made by quail');
+    });
+    await cps.settle();
+  }
+  const kept = { ...NONE, leftOut: ['cfg.local', 'notes/diary.md'] };
+
+  it('keeps and names them, and still deletes what quail made in folders that were never ignored', async () => {
+    const { cwd, cps, first } = await ignoring('lo-saved');
+    await saveThenUnignore(cwd, cps);
+    const plan = await cps.planRestore(first);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.untouched).toEqual(kept);
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual(kept);
+    expect(done.changed.sort()).toEqual(['A\tlogs/made.txt', 'A\tsrc/made.ts', 'M\t.gitignore', 'M\ta.txt']);
+    expect(read(cwd, 'notes', 'diary.md')).toBe('monday, tuesday');
+    expect(read(cwd, 'cfg.local')).toBe('KEY=2');
+    expect(read(cwd, 'src', 'made.ts')).toBe('MISSING');
+    // `logs/` held only an ignored file, and is not ignored itself.
+    expect(read(cwd, 'logs', 'made.txt')).toBe('MISSING');
+  });
+
+  it('holds for a checkpoint a resumed session took over', async () => {
+    const { cwd, cps, first } = await ignoring('lo-saved-resumed');
+    await saveThenUnignore(cwd, cps);
+    const later = new Checkpoints(cwd);
+    await later.resume(JSON.parse(JSON.stringify([first])));
+    const done = await later.restore(later.list[0]);
+    expect(done.untouched).toEqual(kept);
+    expect(read(cwd, 'notes', 'diary.md')).toBe('monday, tuesday');
+    expect(read(cwd, 'src', 'made.ts')).toBe('MISSING');
+  });
+
+  it('restores them like any other file from the first checkpoint that holds them', async () => {
+    const { cwd, cps } = await ignoring('lo-saved-held');
+    await saveThenUnignore(cwd, cps);
+    const second = (await cps.snapshot('t2', 1))!;
+    await toolCall(cps, () => writeFileSync(join(cwd, 'notes', 'diary.md'), 'gone'));
+    await cps.settle();
+    const done = await cps.restore(second);
+    expect(done).toEqual({ changed: ['M\tnotes/diary.md'], untouched: NONE });
+    expect(read(cwd, 'notes', 'diary.md')).toBe('monday, tuesday');
+  });
+
+  // Fail closed: without the record, no new file is shown to have been missing at the checkpoint.
+  it('keeps every new file when the record of what was ignored is gone, damaged or was never made', async () => {
+    for (const how of ['gone', 'damaged', 'never made']) {
+      const { cwd, cps, first } = await ignoring(`lo-saved-${how.replace(' ', '-')}`);
+      await saveThenUnignore(cwd, cps);
+      const dir = join((cps as unknown as { gitDir: string }).gitDir, 'ignored');
+      expect(readdirSync(dir)).toEqual([first.ignored]);
+      if (how === 'gone') rmSync(dir, { recursive: true, force: true });
+      if (how === 'damaged') writeFileSync(join(dir, first.ignored!), 'cut sh');
+      if (how === 'never made') first.ignored = undefined;
+      const done = await cps.restore(first);
+      expect(done.untouched.leftOut, how).toEqual(['cfg.local', 'logs/made.txt', 'notes/diary.md', 'src/made.ts']);
+      expect(done.changed.sort(), how).toEqual(['M\t.gitignore', 'M\ta.txt']);
+      expect(read(cwd, 'notes', 'diary.md'), how).toBe('monday, tuesday');
+    }
+  });
+
+  it('a snapshot survives a failure to list what is ignored', async () => {
+    const { cwd, cps } = await ignoring('lo-saved-nolist');
+    const inner = cps as unknown as { git: (args: string[], ...rest: unknown[]) => Promise<unknown> };
+    const git = inner.git.bind(cps);
+    inner.git = (args, ...rest) =>
+      args.includes('--ignored') ? Promise.reject(new Error('timed out')) : git(args, ...rest);
+    const second = await cps.snapshot('t2', 1);
+    expect(second).toBeDefined();
+    expect(second!.ignored).toBeUndefined();
+    expect(cps.takeWarning()).toBeUndefined();
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+  });
+
+  it("still covers what quail's file tools write in an ignored folder (#49)", async () => {
+    const { cwd, cps, first } = await ignoring('lo-saved-tool');
+    const [diary, made] = [join(cwd, 'notes', 'diary.md'), join(cwd, 'notes', 'made.md')];
+    for (const file of [diary, made]) {
+      await cps.adoptIgnored(file);
+      await toolCall(cps, () => save(file, 'written by quail'));
+      await cps.noteWritten(file);
+    }
+    await cps.settle();
+    // The owner's change to quail's file is still asked about.
+    writeFileSync(made, 'written by quail, and by me');
+    expect((await cps.planRestore(first)).conflicts).toEqual(['notes/made.md']);
+    writeFileSync(made, 'written by quail');
+    expect((await cps.planRestore(first)).conflicts).toEqual([]);
+    const done = await cps.restore(first);
+    expect(done.changed.sort()).toEqual(['A\tnotes/made.md', 'M\tnotes/diary.md']);
+    expect(done.untouched).toEqual(NONE);
+    expect(read(cwd, 'notes', 'diary.md')).toBe('monday');
+    expect(read(cwd, 'notes', 'made.md')).toBe('MISSING');
   });
 });
 
