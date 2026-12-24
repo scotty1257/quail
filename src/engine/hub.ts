@@ -557,14 +557,14 @@ export class SessionHub {
       },
       operator: client.operator,
       mcp: this.mcp,
+      applySetting: (key) => this.applySetting(key),
       applySwitches: async () => this.mcp?.applySwitches(() => this.toolsInUse()),
     };
   }
 
   /** The tools of every open conversation, and of those opening: the MCP servers behind them must go on running. */
   private toolsInUse(): ToolDef[] {
-    const hosts = [...[...this.conversations.values()].map((c) => c.host), ...this.opening];
-    return hosts.flatMap((host) => host.tools());
+    return this.hosts().flatMap((host) => host.tools());
   }
 
   /** Takes a conversation that is closing out of the running ones, and lets go of the servers only it still used. */
@@ -577,6 +577,17 @@ export class SessionHub {
   /** Stops the MCP servers that are switched off and that no open conversation has tools of any more. */
   private stopUnusedServers(): void {
     this.mcp?.stopUnused(this.toolsInUse());
+  }
+
+  /** The hosts of the open conversations, and of those opening. */
+  private hosts(): SessionHost[] {
+    return [...[...this.conversations.values()].map((c) => c.host), ...this.opening];
+  }
+
+  /** Gives every open conversation a setting that was just changed; what the change does not reach, each thing once. */
+  private applySetting(key: string): string | undefined {
+    const notes = this.hosts().flatMap((host) => host.applySetting(key) ?? []);
+    return [...new Set(notes)].join(' ') || undefined;
   }
 
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {

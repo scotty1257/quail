@@ -33,7 +33,7 @@ const VALUE_LEAST_WIDTH = 14;
  * The /settings page: every setting in CONFIG_FIELDS, changed with the keys and saved to config.toml with its comments
  * kept. The key logic is in settingspage.ts; this draws it and does the save. It is `width` columns wide and at most
  * `maxRows` rows tall, less the blank row under it, and the list scrolls. `onApplied` runs after a save, so the App can
- * update the running session.
+ * update the running session; what it returns is said after the save's own message.
  */
 export function SettingsPanel({
   config,
@@ -47,7 +47,7 @@ export function SettingsPanel({
   path: string;
   width: number;
   maxRows: number;
-  onApplied?: (field: ConfigField, value: TomlScalar) => void;
+  onApplied?: (field: ConfigField) => string | undefined;
   onClose: () => void;
 }) {
   const [state, stateNow, setState] = useKeyState<PageState>({ cursor: 0 });
@@ -112,21 +112,24 @@ export function SettingsPanel({
   );
 }
 
-/** Write one setting and say what happened. A failed save leaves the file and the config as they were. */
-function saveSetting(
+/**
+ * Write one setting and say what happened. A failed save leaves the file and the config as they were. Exported for the
+ * test that compares this with the hub's config.set.
+ */
+export function saveSetting(
   path: string,
   config: Config,
   field: ConfigField,
   value: TomlScalar,
-  onApplied: ((field: ConfigField, value: TomlScalar) => void) | undefined,
+  onApplied: ((field: ConfigField) => string | undefined) | undefined,
 ): PageState['message'] {
-  let note: string | undefined;
+  let changes: string | undefined;
   try {
-    note = saveField(path, config, field, value);
+    changes = saveField(path, config, field, value);
   } catch (e) {
     return { text: (e as Error).message, tone: 'error' };
   }
-  onApplied?.(field, value);
+  const note = [changes, onApplied?.(field)].filter(Boolean).join(' ');
   return { text: savedMessage(field, value, note), tone: 'ok' };
 }
 

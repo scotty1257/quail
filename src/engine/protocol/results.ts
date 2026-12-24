@@ -400,7 +400,10 @@ export type MethodResults = {
    */
   'todos.set': { todo: { id: number; text: string; due?: string; done: boolean }; at: number };
   'config.fields': { fields: FieldWithValue[] };
-  /** `note` says what else the save changes: a saved voice the new speech engine can't use, and what it uses instead. */
+  /**
+   * `note` says what else the save changes (a saved voice the new speech engine can't use, and what it uses instead) and
+   * what it doesn't reach (a conversation where web search was turned off), in sentences to show after "Saved.".
+   */
   'config.set': { saved: true; applies: 'now' | 'restart'; note?: string };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };

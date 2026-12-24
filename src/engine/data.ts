@@ -127,6 +127,11 @@ export interface DataContext {
   operator?: boolean;
   /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
   catalogFetch?: typeof fetch;
+  /**
+   * Gives the open conversations a setting that was just changed in `config`, and returns what the change does not
+   * reach, in a sentence.
+   */
+  applySetting?(key: string): string | undefined;
   /** The engine's MCP servers, when it runs them (the desktop app); quail web runs none. */
   mcp?: McpHost;
   /**
@@ -214,7 +219,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       });
     }
     case 'config.set':
-      return configSet(ctx.config, frame.params.key, frame.params.value, ctx.operator === true);
+      return configSet(ctx, frame.params.key, frame.params.value);
     case 'doctor.run': {
       const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: null })))();
       return ok<'doctor.run'>({ checks, markdown: doctorMarkdown(checks) });
@@ -598,17 +603,19 @@ function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean
 }
 
 /**
- * Saves one setting to config.toml; a machine setting only for an operator client. Text loses the spaces around it, as
- * in the terminal's settings and `quail config set`: a pasted " model " would name no model.
+ * Saves one setting to config.toml, and gives it to the open conversations; a machine setting only for an operator
+ * client. Text loses the spaces around it, as in the terminal's settings and `quail config set`: a pasted " model "
+ * would name no model.
  */
-function configSet(config: Config, key: string, value: TomlScalar, operator: boolean): DataResult {
+function configSet(ctx: DataContext, key: string, value: TomlScalar): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
-  if (!operator && OPERATOR_ONLY.test(key)) {
+  if (!ctx.operator && OPERATOR_ONLY.test(key)) {
     return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
   }
   return sentenceOnThrow(() => {
-    const note = saveField(configPath(), config, field, typeof value === 'string' ? value.trim() : value);
+    const changes = saveField(configPath(), ctx.config, field, typeof value === 'string' ? value.trim() : value);
+    const note = [changes, ctx.applySetting?.(field.key)].filter(Boolean).join(' ');
     return ok<'config.set'>({ saved: true, applies: field.applies, ...(note && { note }) });
   });
 }

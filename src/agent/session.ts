@@ -135,6 +135,7 @@ import {
   thoughtCallMessage,
   tryItMessage,
 } from './finishnudges';
+import { applySetting, takeSettings } from './livesettings';
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
@@ -478,11 +479,11 @@ export class Session {
    * How ask and chat search the web (/web). Code and work have no use for it, and keep it for when the conversation
    * goes back to chat.
    */
-  grounding: Config['grounding'];
+  grounding: Config['grounding'] = 'off';
   /** What /web set in this conversation, saved with it; undefined while `grounding` follows the config. */
   webChoice?: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
-  escalateAfter: number;
+  escalateAfter = 0;
   /**
    * The conversation's file history: the checkpoint before each turn, what each tool call changed, and /undo. It sits
    * beside `conversation` and is handed over with it on a mode switch; /clear keeps the object and starts it over (see
@@ -612,9 +613,7 @@ export class Session {
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     this.textHeldBack = this.placedHeldBack(o.textHeldBack);
     this.webChoice = o.webChoice;
-    // A config that is off now wins over a choice to search: it may have been turned off since.
-    this.grounding = o.config.grounding === 'off' ? 'off' : (o.webChoice ?? o.config.grounding);
-    this.escalateAfter = o.config.escalateAfter;
+    takeSettings(this);
     setTelemetry(o.config.telemetry !== false);
   }
 
@@ -938,7 +937,7 @@ export class Session {
     // Only a choice made elsewhere: /resume in a run that turned search off has kept it off here whatever was saved.
     if (newer.grounding && newer.grounding !== this.webChoice) {
       this.webChoice = newer.grounding;
-      this.grounding = this.config.grounding === 'off' ? 'off' : newer.grounding;
+      applySetting(this, 'grounding');
     }
     // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);

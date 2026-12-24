@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { applySetting } from '../src/agent/livesettings';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHost } from '../src/engine/host';
@@ -255,6 +256,22 @@ describe('/web in a conversation that is opened again', () => {
     expect(reopened('put-away', 'auto').grounding).toBe('off');
   });
 
+  it('gives way to Settings only where that turns search off', async () => {
+    const off = await leftAfter('/web off');
+    off.config.grounding = 'always';
+    applySetting(off, 'grounding');
+    expect(off.grounding).toBe('off');
+
+    const always = await leftAfter('/web always');
+    always.config.grounding = 'off';
+    applySetting(always, 'grounding');
+    expect(always.grounding).toBe('off');
+    // Settings turned it off, not this conversation: its own choice counts again once that is undone.
+    always.config.grounding = 'auto';
+    applySetting(always, 'grounding');
+    expect(always.grounding).toBe('always');
+  });
+
   it('is still off after another program that has the conversation open saves it', async () => {
     for (const line of ['/web auto', '/web always', undefined]) {
       const first = newSession('auto');
@@ -303,6 +320,33 @@ describe('/web off on quail web', () => {
     expect(await v.call('turn.submit', { sessionId, text })).toMatchObject({ ok: true });
     await until(() => turnsEnded(v) > before, 'the turn to end');
   };
+
+  it('turned off in Settings, runs no more searches in the conversations that are open', async () => {
+    const root = realpathSync(cwd);
+    const hub = new SessionHub({ config: config('auto'), roots: [root] });
+    const page = new FakeViewer(hub);
+    const open = async () => {
+      const opened = await page.call('session.open', { cwd: root, mode: 'chat' });
+      if (!opened.ok) throw new Error(opened.error.message);
+      return opened.result.sessionId as string;
+    };
+    const [plain, always] = [await open(), await open()];
+    await submit(page, plain, 'hello');
+    const before = prefix();
+    expect(offered()).toContain('web_search');
+    await page.call('command.invoke', { sessionId: always, line: '/web always' });
+
+    expect(await page.call('config.set', { key: 'grounding', value: 'off' })).toMatchObject({ ok: true });
+    fake.script = [searchCall, { content: 'I can’t look that up.' }];
+    await submit(page, plain, 'what is a quail?');
+    expect(searches).toEqual([]);
+    expect(prefix()).toBe(before);
+    expect(lastUser()).toContain('Web search is off for this message');
+    // Off wins over a choice to search that was made before it.
+    await submit(page, always, 'what is a quail?');
+    expect(searches).toEqual([]);
+    await hub.closeAll();
+  });
 
   it.each(['closed for being idle', 'cut off with its server'])('holds after the conversation was %s', async (how) => {
     const idle = how === 'closed for being idle';

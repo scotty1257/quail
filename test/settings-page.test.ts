@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS, type ConfigField, fieldValue } from '../src/config/fields';
-import {
-  applyLive,
-  type PageState,
-  pageKey,
-  pageLayout,
-  pageRows,
-  pastedOnPage,
-  savedMessage,
-} from '../src/ui/settingspage';
+import { type PageState, pageKey, pageLayout, pageRows, pastedOnPage, savedMessage } from '../src/ui/settingspage';
 
 const current = (f: ConfigField) => fieldValue(structuredClone(DEFAULTS), f);
 const indexOf = (key: string) => CONFIG_FIELDS.findIndex((f) => f.key === key);
@@ -204,23 +196,5 @@ describe('the page fitted to a screen', () => {
 
   it('keeps one row of the list on a screen that is too small for the rest', () => {
     expect(pageLayout(fieldAt('voice.name'), long, 40, 12).listRows).toBe(1);
-  });
-});
-
-describe('applying a saved value to a running session', () => {
-  it('sets grounding, in code mode too: the conversation may go back to chat', () => {
-    const chat = { mode: 'chat', grounding: 'off', escalateAfter: 3 };
-    applyLive(chat, fieldAt('grounding'), 'always');
-    expect(chat.grounding).toBe('always');
-
-    const code = { mode: 'code', grounding: 'off', escalateAfter: 3 };
-    applyLive(code, fieldAt('grounding'), 'always');
-    expect(code.grounding).toBe('always');
-  });
-
-  it('sets escalateAfter', () => {
-    const s = { mode: 'code', grounding: 'off', escalateAfter: 3 };
-    applyLive(s, fieldAt('escalateAfter'), 5);
-    expect(s.escalateAfter).toBe(5);
   });
 });

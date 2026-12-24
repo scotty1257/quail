@@ -1,5 +1,6 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { applySetting } from '../agent/livesettings';
 import {
   type Draft,
   type PreparedMessage,
@@ -51,7 +52,6 @@ import { Question } from './question';
 import { type Queued, QueuedRows } from './queuedrows';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
-import { applyLive } from './settingspage';
 import { type EditPrompt, helpList, type Picker, redrawTranscript, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
@@ -688,7 +688,7 @@ export function App({
             path={configPath()}
             width={boxWidth}
             maxRows={boxRows - 1}
-            onApplied={(field, value) => applyLive(session, field, value)}
+            onApplied={(field) => applySetting(session, field.key)}
             onClose={() => setSettings(false)}
           />
         ) : null}

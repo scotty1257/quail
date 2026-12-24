@@ -134,7 +134,7 @@ function isTyping(key: PageKey): boolean {
   return !navigation && !key.ctrl && !key.meta && !key.tab && key.input.length > 0;
 }
 
-/** The message after a save: what changed, when it takes effect, and `note`, what else it changes (saveField). */
+/** The message after a save: what changed, when it takes effect, and `note`, what else there is to know of it. */
 export function savedMessage(field: ConfigField, value: TomlScalar, note?: string): string {
   const timing = field.applies === 'now' ? 'Applies now.' : 'Takes effect next time quail starts.';
   const saved = `${field.label} → ${displayValue(value)}. ${timing}`;
@@ -241,21 +241,4 @@ function sectionHeadingBefore(rows: PageRow[], at: number): number {
   let i = at;
   while (i > 0 && !('heading' in rows[i])) i--;
   return i;
-}
-
-/**
- * Apply a saved value to the running session, for the settings that the session reads each time it uses them. Other
- * fields need nothing: saveField has already updated the shared config object. The conversation then follows the config
- * again, whatever /web had set in it.
- */
-export function applyLive(
-  session: { grounding: unknown; webChoice?: unknown; escalateAfter: number },
-  field: ConfigField,
-  value: TomlScalar,
-): void {
-  if (field.key === 'grounding') {
-    session.grounding = value;
-    session.webChoice = undefined;
-  }
-  if (field.key === 'escalateAfter') session.escalateAfter = value as number;
 }

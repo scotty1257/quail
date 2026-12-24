@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
+import { applySetting } from '../agent/livesettings';
 import { type Sender as MessageSender, type Readied, readyMessage, visionRefusal } from '../agent/ready';
 import { shownInstead } from '../agent/request';
 import { type RefusalReason, STOPPED_BEFORE_SENT, titleFromText, userTurns } from '../agent/revise';
@@ -1576,6 +1577,11 @@ export class SessionHost {
   /** The conversation's tools, for the hub to tell which MCP servers are still needed; none before session.open. */
   tools(): ToolDef[] {
     return this.live?.session.tools ?? [];
+  }
+
+  /** Gives the open conversation a setting that was just changed in the config (see applySetting). */
+  applySetting(key: string): string | undefined {
+    return this.live && applySetting(this.live.session, key);
   }
 
   /** The bytes of an image sent with one of this conversation's messages, by its id; undefined when none has it. */
