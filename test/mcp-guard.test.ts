@@ -135,6 +135,15 @@ describe('starting a server', () => {
     ]);
   });
 
+  // An upgrade of Python takes away the one that an installed server's first line names.
+  it('says that the program a script runs with is not there', async () => {
+    const file = join(tempDir('mcp-interpreter'), 'my-server');
+    writeFileSync(file, '#!/nowhere/bin/python3.12 -u\nprint("up")\n', { mode: 0o755 });
+    expect(await closedBy(start(file, []))).toEqual([
+      `could not start \`${file}\`: it runs with /nowhere/bin/python3.12, which is not there. Install the server again, or correct its command.`,
+    ]);
+  });
+
   it('says that its folder is not there', async () => {
     const cwd = join(tempDir('mcp-folder'), 'gone');
     expect(await closedBy(start(process.execPath, [script], {}, cwd))).toEqual([
