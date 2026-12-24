@@ -56,6 +56,10 @@ export const INCOMPLETE_TEXT = "Some models may be missing: a provider's list co
 /** The line in place of the rows when the filters leave none. */
 export const EMPTY_TEXT = 'No models match. Clear a filter.';
 
+/** The line in place of the rows when there are no models at all. It names what both the Mac and the cloud can do. */
+export const NO_MODELS_TEXT =
+  'No models to show. Install one with /model in the terminal, or set a provider’s key (OPENROUTER_API_KEY), then open this menu again.';
+
 /**
  * How many rows the picker draws at a time. OpenRouter alone lists several hundred models, and each row is a mark, a
  * name and a line of facts, so the list draws a page and the next one as the owner scrolls near its end (moreRows).

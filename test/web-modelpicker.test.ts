@@ -27,6 +27,7 @@ import {
   moreRows,
   moveCursor,
   NEVER_OPENED,
+  NO_MODELS_TEXT,
   offeredPick,
   PAGE,
   type PickerFilter,
@@ -670,6 +671,15 @@ describe('the model picker', () => {
     expect(EMPTY_TEXT).toBe('No models match. Clear a filter.');
     expect(html).toContain(EMPTY_TEXT);
     expect(html).toContain('Clear filters');
+  });
+
+  it('says there are no models, and how to get one, when the list is empty: no filter is to blame', () => {
+    const html = panel({ loaded: { data: { models: [], defaults: {} }, reload: () => {} } });
+    expect(html).not.toContain(EMPTY_TEXT);
+    expect(html).not.toContain('Clear filters');
+    // Once in place of the rows, and once in the line a screen reader hears.
+    expect(html.split(NO_MODELS_TEXT)).toHaveLength(3);
+    expect(NO_MODELS_TEXT).toMatch(/^No models to show\..*\/model.*OPENROUTER_API_KEY/);
   });
 
   it('marks the highlighted row for a screen reader, and reads out the count and the highlight politely', () => {

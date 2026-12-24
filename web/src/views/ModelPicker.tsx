@@ -30,6 +30,7 @@ import {
   modelsToShow,
   moreRows,
   moveCursor,
+  NO_MODELS_TEXT,
   PAGE,
   type PickerFilter,
   type PickerRow,
@@ -162,6 +163,8 @@ function ModelRows({
   const [limit, setLimit] = useState(PAGE);
   const { rows, hidden } = pickerRows(list.models, filter, current, limit);
   const total = rows.length + hidden;
+  // Nothing to filter: the line about clearing a filter would send the owner looking for one.
+  const none = list.models.length === 0;
   const cursor = Math.max(0, Math.min(moved ?? startCursor(rows), rows.length - 1));
   // A changed filter is a new list, so the highlight goes back to its first row and the list to its first page.
   const change = (next: PickerFilter) => {
@@ -269,7 +272,8 @@ function ModelRows({
       </div>
       {list.incomplete && <Text type="supporting">{INCOMPLETE_TEXT}</Text>}
       <div ref={listRef} className="model-rows">
-        {rows.length === 0 && <EmptyRows onClear={() => change(EMPTY_FILTER)} />}
+        {none && <Text type="supporting">{NO_MODELS_TEXT}</Text>}
+        {!none && rows.length === 0 && <EmptyRows onClear={() => change(EMPTY_FILTER)} />}
         <List aria-label="Models">
           {rows.map((row, i) => (
             <ListItem
@@ -293,7 +297,7 @@ function ModelRows({
       </div>
       {/* The filter box keeps focus while the arrows move, so the highlight is read out from here. */}
       <p className="sr-only" aria-live="polite">
-        {liveLine(rows.length, hidden, rows[cursor] && spokenRow(rows[cursor], rows))}
+        {none ? NO_MODELS_TEXT : liveLine(rows.length, hidden, rows[cursor] && spokenRow(rows[cursor], rows))}
       </p>
     </div>
   );

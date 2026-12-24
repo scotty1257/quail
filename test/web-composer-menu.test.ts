@@ -99,6 +99,14 @@ async function page({ files }: { files?: () => Promise<Record<string, unknown>> 
       await fire(box, 'input');
     },
     key: (key: string) => fire(box, 'keydown', { key }),
+    /** Presses a key in the box and says whether the page took it from the browser. */
+    pressed: async (init: ConstructorParameters<typeof FakeEvent>[1]) => {
+      const press = new FakeEvent('keydown', init);
+      await act(async () => {
+        box.dispatchEvent(press);
+      });
+      return press.defaultPrevented;
+    },
   };
 }
 
@@ -120,6 +128,15 @@ describe("the composer's menu in the page", () => {
     expect(p.listbox()).toBeNull();
     expect(p.box.hasAttribute('aria-activedescendant')).toBe(false);
     expect(p.box.hasAttribute('aria-controls')).toBe(false);
+  });
+
+  it('takes Enter in a blank box, which would add a line, and leaves Shift+Enter to the browser', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type(' ');
+    expect(await p.pressed({ key: 'Enter' })).toBe(true);
+    expect(await p.pressed({ key: 'Enter', shiftKey: true })).toBe(false);
+    expect(await p.pressed({ key: 'Enter', isComposing: true })).toBe(false);
   });
 
   it('places the menu again when the composer changes height or a phone’s keyboard moves the window, while it is open', async () => {

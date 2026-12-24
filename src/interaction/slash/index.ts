@@ -27,6 +27,7 @@ import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
 import { cmdView3d } from './view3d';
 
+export { PAGE_SHORTCUTS } from './general';
 export type { CommandContext, CommandHandler, CommandHost, ModelChoices, PickItem, Tone, ViewerShown } from './host';
 export { onOff, wantedOn } from './host';
 

@@ -763,6 +763,19 @@ describe('session host', () => {
     expect(replyFor(unknown.requestId)).toMatchObject({ ok: false, error: { code: 'invalid' } });
   });
 
+  it('names in /help only the keys and commands a client has, not the terminal’s', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await host.handle(request('command.invoke', { sessionId, line: '/help' }));
+    const { markdown } = controllers('command.output')[0] as { markdown: string };
+    for (const key of ['`enter`', '`shift+enter`', '`esc`', '`shift+tab`', '`@path`']) expect(markdown).toContain(key);
+    // In a browser these do nothing, or something else: earlier messages and clearing the box, scrolling, the editor.
+    for (const key of ['esc esc', '`↓` history', 'ctrl+', 'PgUp', '$EDITOR', '!cmd', 'alt+enter'])
+      expect(markdown).not.toContain(key);
+    // Refused in a client, which opens an earlier conversation itself.
+    for (const name of ['/resume', '/sessions']) expect(markdown).not.toContain(`- \`${name}\``);
+    expect(markdown).toContain('- `/model`');
+  });
+
   it('runs /memory profile rebuild typed in a client, and shows the new profile as command.output', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     addRecord({ text: 'Is a nurse in Leeds.', kind: 'identity', source: 'user' });

@@ -24,7 +24,10 @@ export interface ComposerState {
 }
 
 export type ComposerAction =
+  /** The browser's: a letter, a line from an input method. */
   | { type: 'none' }
+  /** Nothing, and not the browser's either: Enter in a blank box, where it would add a line. */
+  | { type: 'ignore' }
   | { type: 'send' }
   | { type: 'queue' }
   | { type: 'newline' }
@@ -37,8 +40,8 @@ export type ComposerAction =
   | { type: 'outdent' };
 
 /**
- * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs), Shift+Enter is
- * a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
+ * What a key does in the composer, as the terminal does it: Enter sends (or queues while a turn runs) and does nothing
+ * in a blank box (the second Enter of a double press would leave a blank line there), Shift+Enter is a new line, Enter while an input method is composing belongs to the input method, `/` on an empty line opens the
  * command list, Shift+Tab (with no menu open) moves to the next approval mode, and Up on an empty line while a turn
  * runs brings back the last queued message. Inside an open ``` block Enter adds a line (busy or not) and Tab and
  * Shift+Tab indent and outdent, as an editor's would, until Escape lets Tab leave the box; an open menu and an input
@@ -55,7 +58,7 @@ export function composerKey(
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
   }
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-    if (state.text.trim() === '') return { type: 'none' };
+    if (state.text.trim() === '') return { type: 'ignore' };
     return { type: state.busy ? 'queue' : 'send' };
   }
   if (state.inFence) {
@@ -68,7 +71,7 @@ export function composerKey(
   if (e.key === 'Tab' && e.shiftKey && state.menu === 'none' && state.cycle) return { type: 'cycleMode' };
   if (e.key === 'Enter') {
     if (e.shiftKey) return { type: 'newline' };
-    if (state.text.trim() === '') return { type: 'none' };
+    if (state.text.trim() === '') return { type: 'ignore' };
     return { type: state.busy ? 'queue' : 'send' };
   }
   if (e.key === '/' && state.text === '') return { type: 'openCommands' };

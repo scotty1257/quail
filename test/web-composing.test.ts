@@ -437,6 +437,22 @@ describe('the menu', () => {
     expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }]);
   });
 
+  it.each([' ', '\n', '\t'])(
+    'closes for good once the command is followed by %j, so Enter sends every line',
+    async (space) => {
+      const p = composer();
+      p.c.focused(0);
+      p.c.type('/help');
+      await tick();
+      expect(p.snap().menu).toBe('commands');
+      p.c.type(`/help${space}line2`);
+      await tick();
+      expect(p.snap().menu).toBe('none');
+      await p.c.submit();
+      expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: `/help${space}line2` }]);
+    },
+  );
+
   it('asks again each time the menu opens, so a skill added since shows', async () => {
     const p = composer();
     p.c.focused(0);

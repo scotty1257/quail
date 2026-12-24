@@ -314,7 +314,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   async function lookup(value: string, caret: number) {
     const look = ++looks;
-    if (value.startsWith('/') && !value.includes(' ')) {
+    // Any space ends the command's name, a new line too: past it, Enter must send the line, not pick a row over it.
+    if (value.startsWith('/') && !/\s/.test(value)) {
       const all = await commands();
       if (look !== looks) return;
       if (!focusedNow) return set({ menu: 'none' });

@@ -23,7 +23,7 @@ import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
-import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
+import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -659,8 +659,7 @@ export class SessionHost {
     requestId: string,
   ): Promise<Served> {
     const { cmd, args } = parseSlash(line);
-    // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
-    if (cmd === '/resume' || cmd === '/sessions')
+    if (OPENED_BY_CLIENT.has(cmd))
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     const outcome = await runCommand(this.commandHost(live, sender, requestId), line);
     this.contextChanged(live);
@@ -755,9 +754,12 @@ export class SessionHost {
       busy: () => held(live),
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
-        ...COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
+        ...COMMAND_DESCRIPTORS.filter((d) => !OPENED_BY_CLIENT.has(d.name)).map(
+          (d) => [d.name, d.help] as [string, string],
+        ),
         ...ownHelp(live.session.cwd),
       ],
+      shortcuts: PAGE_SHORTCUTS,
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
       pick: (p) => this.ask(live, { type: 'pick', ...p }),
@@ -1311,6 +1313,12 @@ const queueFrame = ({ queue }: Live) => {
   const forOwner = queue.flatMap((input, i) => (input.forOwner ? [i] : []));
   return { kind: 'queue.updated' as const, items: queue.map(queueLabel), ...(forOwner.length ? { forOwner } : {}) };
 };
+
+/**
+ * The commands a client is refused, and /help there leaves out: they swap the conversation for another, and a client
+ * opens an earlier one itself (session.open with resume).
+ */
+const OPENED_BY_CLIENT = new Set(['/resume', '/sessions']);
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
 type WorkingPhase = Parameters<CommandHost['working']>[0];

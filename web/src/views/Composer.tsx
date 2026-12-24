@@ -832,6 +832,8 @@ export function Composer({
       case 'closeMenu':
         e.preventDefault();
         return composer.closeMenu();
+      case 'ignore':
+        return e.preventDefault();
       case 'cycleMode':
         e.preventDefault();
         return onCycleMode?.();

@@ -31,7 +31,16 @@ describe('composerKey', () => {
     expect(composerKey(key('Enter'), state())).toEqual({ type: 'send' });
     expect(composerKey(key('Enter', { shiftKey: true }), state())).toEqual({ type: 'newline' });
     expect(composerKey(key('Enter', { composing: true }), state())).toEqual({ type: 'none' });
-    expect(composerKey(key('Enter'), state({ text: '   ' }))).toEqual({ type: 'none' });
+  });
+
+  it('Enter in a blank box is taken and does nothing, so a double Enter leaves no blank line; Shift+Enter adds one', () => {
+    for (const text of ['', '   ', '\n'])
+      for (const busy of [false, true]) {
+        expect(composerKey(key('Enter'), state({ text, busy }))).toEqual({ type: 'ignore' });
+        expect(composerKey(key('Enter', { metaKey: true }), state({ text, busy }))).toEqual({ type: 'ignore' });
+        expect(composerKey(key('Enter', { shiftKey: true }), state({ text, busy }))).toEqual({ type: 'newline' });
+        expect(composerKey(key('Enter', { composing: true }), state({ text, busy }))).toEqual({ type: 'none' });
+      }
   });
 
   it('a slash opens the command list', () => {
@@ -101,7 +110,7 @@ describe('composerKey', () => {
 
   it('Command+Enter does nothing on an empty box, while composing or while home holds the box, and picks a row', () => {
     const cmd = { metaKey: true };
-    expect(composerKey(key('Enter', cmd), state({ text: '  ', inFence: true }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter', cmd), state({ text: '  ', inFence: true }))).toEqual({ type: 'ignore' });
     expect(composerKey(key('Enter', { ...cmd, composing: true }), state({ inFence: true }))).toEqual({ type: 'none' });
     expect(composerKey(key('Enter', cmd), state({ held: true }))).toEqual({ type: 'none' });
     expect(composerKey(key('Enter', cmd), state({ menu: 'files', inFence: true }))).toEqual({ type: 'pick' });

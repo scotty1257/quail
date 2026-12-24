@@ -41,6 +41,8 @@ export interface CommandHost {
   busy(): boolean;
   /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
   commands(): [string, string][];
+  /** The front end's keys for /help, as Markdown list items; without them /help lists the terminal's. */
+  shortcuts?: readonly string[];
   /** Show Markdown in the transcript. Display only: it never enters the conversation. */
   say(markdown: string): void;
   notice(text: string, tone?: Tone): void;

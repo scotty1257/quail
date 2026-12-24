@@ -93,6 +93,7 @@ describe('commands without the terminal UI', () => {
     expect(await runCommand(host, '/help')).toBe('ran');
     expect(calls.said).toHaveLength(1);
     expect(calls.said[0]).toContain('- `/help` — show commands');
+    expect(calls.said[0]).toContain('`esc esc` clear the input');
   });
 
   it('/rename keeps joined emoji and Persian spelling, takes out what turns the text round, and refuses a blank name', async () => {
