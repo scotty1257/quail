@@ -74,6 +74,13 @@ export interface ConnectionOptions {
   schedule?: (ms: number, fn: () => void) => void;
 }
 
+/**
+ * How many connections in a row may drop with a conversation's attach unanswered before the page lets go of it. An
+ * attach that brings the engine down would otherwise be asked again for ever, about once a second, and take every other
+ * conversation with it; the desktop app stops restarting its engine at the sixth exit in a minute (engineproc.ts).
+ */
+export const MAX_ATTACH_DROPS = 5;
+
 /** What a client following a conversation does when the socket comes back. */
 export interface Follower {
   /** The last seq this client has folded for the conversation. */
@@ -82,6 +89,8 @@ export interface Follower {
   generation?(): string | undefined;
   /** The attach reply: a snapshot, with `reset: true` when the frames that follow are a replay to fold from empty. */
   attached(result: Record<string, unknown>): void;
+  /** The connection no longer follows the conversation: MAX_ATTACH_DROPS connections in a row dropped as it attached. */
+  letGo?(): void;
 }
 
 /** A request as it goes on the wire. `sessionId` is the conversation it is for, if any. */
@@ -131,9 +140,14 @@ export class Connection {
   capabilities: readonly string[] = [];
   private readonly pending = new Map<
     string,
-    /** `sent` once it has gone out on a socket: until then the engine cannot have heard of it. */
-    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; sent?: true }
+    /**
+     * `sent` once it has gone out on a socket: until then the engine cannot have heard of it. `attaches` is the
+     * conversation a session.attach is for.
+     */
+    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; sent?: true; attaches?: string }
   >();
+  /** How many connections in a row have dropped with each conversation's attach unanswered; none once it is answered. */
+  private readonly attachDrops = new Map<string, number>();
   /** Requests made before the socket was ready, sent once it is. */
   private readonly queued: Outgoing[] = [];
   /**
@@ -206,11 +220,11 @@ export class Connection {
    */
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
     const requestId = this.newRequestId();
+    const { sessionId } = sessionOf(params);
     const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
+      this.pending.set(requestId, { resolve, reject, ...(method === 'session.attach' ? { attaches: sessionId } : {}) });
       this.ask(requestId, method, params);
     });
-    const { sessionId } = sessionOf(params);
     const { epoch } = this;
     const heard =
       ONCE_METHODS.has(method) && sessionId !== undefined
@@ -381,6 +395,7 @@ export class Connection {
       const waiting = this.pending.get(frame.requestId);
       if (!waiting) return;
       this.pending.delete(frame.requestId);
+      if (waiting.attaches !== undefined) this.attachDrops.delete(waiting.attaches);
       const binary = this.binaryReplies.get(frame.requestId);
       this.binaryReplies.delete(frame.requestId);
       if (frame.ok && binary) this.awaitingBinary.push({ result: frame.result, ...binary });
@@ -436,8 +451,23 @@ export class Connection {
    * the error, and the attach brings back what happened.
    */
   private lost(): void {
+    const cut = [...this.pending.values()].flatMap((w) => (w.sent && w.attaches !== undefined ? [w.attaches] : []));
     this.failWaiting();
+    for (const sessionId of new Set(cut)) this.attachCut(sessionId);
     this.setState('offline');
+  }
+
+  /** A connection dropped before it answered a conversation's attach: after too many in a row, the page lets go of it. */
+  private attachCut(sessionId: string): void {
+    const drops = (this.attachDrops.get(sessionId) ?? 0) + 1;
+    if (drops < MAX_ATTACH_DROPS) {
+      this.attachDrops.set(sessionId, drops);
+      return;
+    }
+    this.attachDrops.delete(sessionId);
+    const follower = this.followers.get(sessionId);
+    this.followers.delete(sessionId);
+    follower?.letGo?.();
   }
 
   /**

@@ -1,7 +1,7 @@
 import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Connection, RequestError, type WebSocketLike } from '../web/src/connection';
+import { Connection, type ConnectionState, RequestError, type WebSocketLike } from '../web/src/connection';
 import { getCollapsed, setCollapsed } from '../web/src/sidebar';
 import { type Request, shortDate } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
@@ -45,6 +45,7 @@ let Settings: typeof import('../web/src/views/Settings');
 let Home: typeof import('../web/src/views/Home');
 let Health: typeof import('../web/src/views/Health');
 let SignIn: typeof import('../web/src/views/SignIn');
+let Conversation: typeof import('../web/src/views/Conversation').Conversation;
 const mounted: { root: Root; node: FakeNode }[] = [];
 
 beforeAll(async () => {
@@ -53,6 +54,7 @@ beforeAll(async () => {
   Home = await import('../web/src/views/Home');
   Health = await import('../web/src/views/Health');
   SignIn = await import('../web/src/views/SignIn');
+  ({ Conversation } = await import('../web/src/views/Conversation'));
 });
 
 beforeEach(() => {
@@ -423,7 +425,7 @@ describe('a failed load shows instead of being dropped', () => {
     expect(node.textContent).toContain("Couldn't load engine details: the engine did not answer");
   });
 
-  it('loads a page by itself once the connection is back, and says it dropped until then', async () => {
+  it('goes on loading a page over a dropped connection, and shows it once the connection is back', async () => {
     vi.stubGlobal('fetch', vi.fn());
     const asked: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
     const request = ((method: string) =>
@@ -433,11 +435,44 @@ describe('a failed load shows instead of being dropped', () => {
     const desktop = { openSettingsFile: () => {}, engineInfo: () => new Promise<never>(() => {}) };
     const node = await mount(createElement(Settings.SettingsPage, { request, desktop }));
     await act(async () => asked[0].reject(new RequestError('offline', 'The connection dropped.')));
-    expect(node.textContent).toContain("Couldn't load settings: The connection dropped.");
+    // The bar over the page says it is offline. An error here would stay after it, with a Retry that asks twice.
+    expect(node.textContent).not.toContain('The connection dropped.');
+    expect(node.textContent).toContain('Loading settings…');
     // Asked again without a press of Retry: the connection holds the request until its next socket is ready.
     expect(asked).toHaveLength(2);
     await act(async () => asked[1].resolve({ fields: [] }));
     expect(node.textContent).not.toContain("Couldn't load settings");
+  });
+
+  it('reads the passkeys and devices again when the connection is back, though they do not come over it', async () => {
+    let up = false;
+    let fetched = 0;
+    vi.stubGlobal('fetch', async () => {
+      fetched += 1;
+      if (!up) throw new TypeError('Failed to fetch');
+      const devices = [{ device: 'My phone', sessions: 1, tokens: 0, current: true }];
+      return new Response(JSON.stringify({ passkeys: [], devices }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    let say: (state: ConnectionState) => void = () => {};
+    const onState = (fn: typeof say) => {
+      say = fn;
+      fn('offline');
+      return () => {};
+    };
+    const node = await mount(createElement(Settings.SettingsPage, { request: engine, connection: { onState } }));
+    expect(node.textContent).toContain("Couldn't load passkeys and devices: Failed to fetch");
+    up = true;
+    await act(async () => say('connecting'));
+    expect(fetched).toBe(1);
+    await act(async () => say('ready'));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    expect(node.textContent).toContain('My phone');
+    expect(node.textContent).not.toContain('Failed to fetch');
+    // Nothing failed now, so a later reconnect leaves the list on screen alone.
+    await act(async () => say('ready'));
+    expect(fetched).toBe(2);
   });
 
   it('asks once when the engine refuses a load, and leaves the next ask to Retry', async () => {
@@ -470,5 +505,32 @@ describe('a failed load shows instead of being dropped', () => {
       createElement(Home.HomePage, { request, desktop, onStart: async () => {}, startMode: 'code' }),
     );
     expect(node.textContent).toContain("Couldn't load recent folders: the list is unreadable");
+  });
+});
+
+describe('a conversation the page does not hear from', () => {
+  it('says why in place of the spinner, and asks for it again on Try again', async () => {
+    const attached: string[] = [];
+    const conversations = {
+      subscribe: () => () => {},
+      get: () => undefined,
+      resets: () => 0,
+      attach: async (id: string) => void attached.push(id),
+    } as never;
+    const connection = { onEvent: () => () => {}, onState: () => () => {}, offers: () => false, request: engine };
+    const page = (message?: string) =>
+      createElement(Conversation, {
+        connection: connection as never,
+        conversations,
+        sessionId: 's1',
+        ...(message ? { stopped: { message } } : {}),
+      });
+    expect((await mount(page())).textContent).toContain('Opening the conversation…');
+    const node = await mount(page('It stopped trying.'));
+    expect(node.textContent).toContain('It stopped trying.');
+    expect(node.textContent).not.toContain('Opening the conversation…');
+    const retry = node.querySelectorAll('button').find((b) => b.textContent === 'Try again');
+    await act(async () => void retry?.dispatchEvent(new FakeEvent('click')));
+    expect(attached).toEqual(['s1']);
   });
 });

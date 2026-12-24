@@ -7,7 +7,7 @@ import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../.
 import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
-import { type Connection, type EventFrame, type MethodParams, untilAnswered } from './connection';
+import { type Connection, type EventFrame, MAX_ATTACH_DROPS, type MethodParams, untilAnswered } from './connection';
 import { oncePerFrame } from './frames';
 import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
@@ -426,6 +426,16 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   };
 }
 
+/** Why the page does not hear from a conversation it was asked to show, in words for the owner. */
+export interface Stopped {
+  message: string;
+}
+
+/** What the page says of a conversation it let go of because every connection dropped as it attached. */
+const GAVE_UP: Stopped = {
+  message: `The connection dropped ${MAX_ATTACH_DROPS} times in a row while Quail was opening this conversation, so it stopped trying.`,
+};
+
 /**
  * Every conversation the page has open, kept current from the connection's event frames. It follows each one, so a
  * reconnect attaches it again from its last seq; a reply that says `reset` starts it over from empty before the
@@ -450,6 +460,8 @@ export class Conversations {
    * says nothing about which frames were missed: the next attach must start it over (see generationOf).
    */
   private readonly rebuilding = new Set<string>();
+  /** Why the page does not hear from a conversation it was asked to show; it is asked for again by attach(). */
+  private readonly stops = new Map<string, Stopped>();
   private readonly listeners = new Set<() => void>();
   private readonly telling = oncePerFrame(() => {
     for (const fn of this.listeners) fn();
@@ -483,6 +495,14 @@ export class Conversations {
     return this.states.get(sessionId);
   }
 
+  /**
+   * Why the page does not hear from a conversation, or undefined while it does or is still asking. Kept with the
+   * conversation, so an answer that comes when the owner is on another page is not said there.
+   */
+  stopped(sessionId: string): Stopped | undefined {
+    return this.stops.get(sessionId);
+  }
+
   /** How many times a conversation was rebuilt from a replay. */
   resets(sessionId: string): number {
     return this.resetCounts.get(sessionId) ?? 0;
@@ -502,6 +522,7 @@ export class Conversations {
   async open(params: MethodParams<'session.open'>): Promise<string> {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
+    this.stops.delete(sessionId);
     // A page that still holds this conversation from an earlier engine (closed and reopened since) starts it over:
     // the new engine numbers its frames from 1, and applyFrame drops any at or below the old lastSeq.
     const otherEngine = this.generationChanged(sessionId, result);
@@ -524,17 +545,32 @@ export class Conversations {
 
   /**
    * Follows a conversation the hub is already running (another tab's, or one reopened from a link). Rejects only with
-   * the engine's refusal: over a dropped connection it goes on waiting, as the page shows that it is reconnecting.
+   * the engine's refusal, or when the connection has let go of the conversation: over a dropped connection it goes on
+   * waiting, as the page shows that it is reconnecting. `stopped` then says why.
    */
   async attach(sessionId: string): Promise<void> {
+    if (this.stops.delete(sessionId)) this.notify();
     this.follow(sessionId);
-    const ask = () =>
-      this.connection.request('session.attach', {
+    const ask = async () => {
+      const stopped = this.stops.get(sessionId);
+      if (stopped) throw new Error(stopped.message);
+      return this.connection.request('session.attach', {
         sessionId,
         afterSeq: this.lastSeq(sessionId),
         ...this.generationOf(sessionId),
       });
-    this.attached(sessionId, await untilAnswered(ask));
+    };
+    try {
+      this.attached(sessionId, await untilAnswered(ask));
+    } catch (e) {
+      this.stop(sessionId, { message: (e as Error).message });
+      throw e;
+    }
+  }
+
+  private stop(sessionId: string, why: Stopped): void {
+    this.stops.set(sessionId, why);
+    this.notify();
   }
 
   submit(sessionId: string, text: string, o: { queue?: boolean; images?: string[] } = {}) {
@@ -546,6 +582,7 @@ export class Conversations {
       lastSeq: () => this.lastSeq(sessionId),
       generation: () => this.generationOf(sessionId).generation,
       attached: (result) => this.attached(sessionId, result),
+      letGo: () => this.stop(sessionId, GAVE_UP),
     });
   }
 
@@ -572,6 +609,7 @@ export class Conversations {
   }
 
   private attached(sessionId: string, result: Record<string, unknown>): void {
+    this.stops.delete(sessionId);
     this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {

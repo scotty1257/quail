@@ -19,6 +19,14 @@ const page = (state: ReturnType<typeof emptyConversation>) => {
   return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
 };
 
+/** The same, for a conversation the page has stopped hearing from. */
+const stoppedPage = (state: ReturnType<typeof emptyConversation>, message: string) => {
+  const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
+  return renderToStaticMarkup(
+    createElement(Conversation, { connection, conversations, sessionId: 's', stopped: { message } }),
+  );
+};
+
 const frame = (seq: number, body: object) =>
   ({ kind: 'event', sessionId: 's', seq, ...body }) as unknown as Parameters<typeof applyFrame>[1];
 
@@ -29,6 +37,16 @@ const asked = (status: Parameters<typeof emptyConversation>[0]) =>
     frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'What is a covey?' } }),
     0,
   );
+
+describe('a conversation the page stopped hearing from', () => {
+  it('keeps the transcript and says why by the message box, once', () => {
+    const out = stoppedPage(asked({ mode: 'chat' }), 'It stopped trying.');
+    expect(out).toContain('What is a covey?');
+    expect(out.split('It stopped trying.')).toHaveLength(2);
+    expect(out).toContain('Try again');
+    expect(page(asked({ mode: 'chat' }))).not.toContain('Try again');
+  });
+});
 
 /** The corner's row: from its start to the conversation under it. */
 const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation"[^>]*>/.exec(out)?.[1] ?? '';

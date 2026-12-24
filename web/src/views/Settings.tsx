@@ -1354,7 +1354,7 @@ export function SettingsPage({
   voice = false,
 }: {
   request: Request;
-  /** Says when the connection is back, for the settings to be read again. */
+  /** Says when the connection is back, for the settings, and a device list that failed, to be read again. */
   connection?: Pick<Connection, 'onState'>;
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo' | 'keys' | 'setKey' | 'removeKey'>;
   startQuery?: string;
@@ -1374,6 +1374,14 @@ export function SettingsPage({
   const devices = useLoad(
     async () => (desktop ? undefined : ((await auth('/auth/devices')) as unknown as Devices)),
     [],
+  );
+  // That list is a plain fetch, which fails at once while the server is away where a request would wait for it. So one
+  // that failed is read again when the connection is back, also on a page opened offline, which useBackOnline leaves.
+  const devicesFailed = useRef(false);
+  devicesFailed.current = devices.error !== undefined;
+  useEffect(
+    () => connection?.onState((state) => state === 'ready' && devicesFailed.current && devices.reload()),
+    [connection, devices.reload],
   );
   // The model settings name their models from the list, read as the page opens and again as a picker opens.
   const [pickingModel, setPickingModel] = useState(false);

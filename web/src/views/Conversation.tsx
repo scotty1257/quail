@@ -37,7 +37,7 @@ import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionf
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
-import { type ConversationState, type Conversations, steadyState } from '../store';
+import { type ConversationState, type Conversations, type Stopped, steadyState } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
 import { toggleTerminal } from '../terminal/live';
 import { type SidePane, sidePanes, subscribeTerminal, terminalOpen } from '../terminal/pane';
@@ -67,7 +67,7 @@ import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
 import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
-import { ErrorLine, Loading } from './page';
+import { ErrorLine, Loading, RetryLine } from './page';
 import { useRevisions } from './Revise';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
@@ -94,11 +94,13 @@ interface ConversationProps {
   connection: Connection;
   conversations: Conversations;
   sessionId: string;
+  /** Why the page does not hear from the conversation (Conversations.stopped); none while it does or is asking. */
+  stopped?: Stopped;
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
 }
 
-function ConversationView({ connection, conversations, sessionId, onGo }: ConversationProps): ReactNode {
+function ConversationView({ connection, conversations, sessionId, stopped, onGo }: ConversationProps): ReactNode {
   // Steady while an answer streams: only LiveTranscript draws its words.
   const steady = useRef<ConversationState>(undefined);
   const now = () => {
@@ -346,7 +348,11 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     },
     [revisionsOf, title, model, setError],
   );
-  if (!state) return <Loading text="Opening the conversation…" />;
+  // What it says of a failure reaches the page as `stopped`.
+  const askAgain = () => void conversations.attach(sessionId).catch(() => {});
+  // Not Retry: that is what sends a message again (MessageActions).
+  const stoppedLine = stopped && <RetryLine text={stopped.message} label="Try again" onRetry={askAgain} />;
+  if (!state) return stoppedLine ?? <Loading text="Opening the conversation…" />;
 
   const request: ShareRequest = (method, params) => connection.request(method, params);
   // Unlike the phase's `owner`, this outlives the turn: an approval a turn ended on stays unanswered in the transcript.
@@ -477,6 +483,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           composer={
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
             <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
+              {stoppedLine}
               <ErrorLine text={error} onDismiss={() => setError(undefined)} />
               {question && (
                 <PromptDialog

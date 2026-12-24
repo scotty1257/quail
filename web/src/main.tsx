@@ -268,16 +268,13 @@ function App() {
     };
   }, [go, show]);
 
-  // An error belongs to the page it happened on (a refused folder, a conversation that didn't attach). An attach made
-  // while offline is answered only after the reconnect, when the owner may be on another page.
+  // An error belongs to the page it happened on (a refused folder). A conversation that didn't attach says so on its own
+  // page, from the store: the answer to an attach made offline comes when the owner may be somewhere else. One the page
+  // stopped hearing from is asked for again when the owner comes back to it.
   useEffect(() => {
     setError(undefined);
-    if (route.page !== 'conversation' || conversations.get(route.id)) return;
-    let here = true;
-    conversations.attach(route.id).catch((e: Error) => here && setError(e.message));
-    return () => {
-      here = false;
-    };
+    if (route.page !== 'conversation') return;
+    if (!conversations.get(route.id) || conversations.stopped(route.id)) conversations.attach(route.id).catch(() => {});
   }, [route]);
 
   // A conversation opens and shows; what home hands it (its first message) waits for its composer, which sends it.
@@ -443,6 +440,23 @@ function useDesktopWindow(
   );
 }
 
+/** A conversation's page, with why the page does not hear from it when it does not. */
+function OpenConversation({ sessionId, onGo }: { sessionId: string; onGo: (route: Route) => void }) {
+  const stopped = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => conversations.stopped(sessionId),
+  );
+  return (
+    <Conversation
+      connection={connection}
+      conversations={conversations}
+      sessionId={sessionId}
+      stopped={stopped}
+      onGo={onGo}
+    />
+  );
+}
+
 function Body({
   route,
   open,
@@ -459,7 +473,7 @@ function Body({
   const voice = useVoiceAvailable(connection);
   switch (route.page) {
     case 'conversation':
-      return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
+      return <OpenConversation sessionId={route.id} onGo={go} />;
     case 'sessions':
       return (
         <SessionsPage

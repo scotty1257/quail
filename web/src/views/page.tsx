@@ -35,8 +35,8 @@ export interface Loaded<T> {
 
 /**
  * Loads a page's data when it opens and again on reload(); an error is kept as text to show, never thrown. A load that
- * failed because the connection dropped says so and is asked for again at once: the request waits for the connection,
- * so the page fills in when it is back, with no press of Retry.
+ * failed because the connection dropped is no error: it is asked for again at once and waits for the connection, so the
+ * page goes on loading under the bar that says it is offline, and fills in when it is back.
  */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   const [data, setData] = useState<T>();
@@ -56,9 +56,11 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
       })
       .catch((e: Error) => {
         if (!live) return;
-        setError(e.message);
-        setLoading(false);
         if (connectionDropped(e)) setTick((t) => t + 1);
+        else {
+          setError(e.message);
+          setLoading(false);
+        }
       });
     return () => {
       live = false;
@@ -209,11 +211,19 @@ export function ErrorLine({
 }
 
 /** The Retry of a load or a save that failed. It goes once that works, so it hands the focus on to `next`. */
-export function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
+export function Retry({
+  label = 'Retry',
+  onRetry,
+  next,
+}: {
+  label?: string;
+  onRetry: () => void;
+  next?: Next;
+}): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   const firstLoaded = useFirstLoaded(button);
   useFocusAfter(button, next ?? firstLoaded);
-  return <Button ref={button} variant="ghost" size="sm" label="Retry" onClick={onRetry} />;
+  return <Button ref={button} variant="ghost" size="sm" label={label} onClick={onRetry} />;
 }
 
 /**
@@ -233,13 +243,28 @@ export function LoadError({
   next?: Next;
 }) {
   if (!error) return null;
+  return <RetryLine text={`Couldn't load ${what}: ${error}`} onRetry={onRetry} next={next} />;
+}
+
+/** An error line whose way on is to ask again. `label` names the button where the page has another Retry. */
+export function RetryLine({
+  text,
+  label,
+  onRetry,
+  next,
+}: {
+  text: string;
+  label?: string;
+  onRetry: () => void;
+  next?: Next;
+}) {
   return (
     <RisingBanner
       status="error"
-      title={`Couldn't load ${what}: ${error}`}
+      title={text}
       role="alert"
       collapsible={false}
-      endContent={<Retry onRetry={onRetry} next={next} />}
+      endContent={<Retry label={label} onRetry={onRetry} next={next} />}
     />
   );
 }

@@ -412,6 +412,72 @@ describe('a connection that drops again before the engine has answered', () => {
     expect(link.sockets).toHaveLength(2);
   });
 
+  it.each([
+    ['a link to it', false],
+    ['a conversation already on the page', true],
+  ])('stops asking for a conversation that takes the engine down each time (%s), and says so', async (_which, open) => {
+    fake.script = [{ content: 'Hello.' }];
+    const owner = connect();
+    const theirs = new Conversations(owner.connection);
+    const id = await theirs.open({ cwd: project(), mode: 'chat' });
+    // Every attach from here on is met by a dropped connection, as when the engine dies of it.
+    const always = Array.from({ length: 20 }, () => 'session.attach');
+    const { connection, sockets, states } = connect(undefined, open ? [undefined, ...always] : always);
+    const conversations = new Conversations(connection);
+    if (open) {
+      await conversations.attach(id);
+      sockets[0].drop();
+    } else {
+      await expect(conversations.attach(id)).rejects.toThrow('stopped trying');
+    }
+    await waitFor(() => conversations.stopped(id), 'the page to stop');
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    await new Promise((r) => setTimeout(r, 30));
+    const tried = sockets.filter((s) => s.asked.includes('session.attach')).length - (open ? 1 : 0);
+    expect(tried).toBe(5);
+    expect(states.at(-1)).toBe('ready');
+    expect(conversations.stopped(id)?.message).toContain('5 times in a row');
+  });
+
+  it('forgets earlier drops once an attach is answered, and asks again when the owner does', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const owner = connect();
+    const id = await new Conversations(owner.connection).open({ cwd: project(), mode: 'chat' });
+    const drop = 'session.attach';
+    // Four drops and an answer, then five in a row.
+    const { connection, sockets } = connect(undefined, [
+      drop,
+      drop,
+      drop,
+      drop,
+      undefined,
+      drop,
+      drop,
+      drop,
+      drop,
+      drop,
+    ]);
+    const conversations = new Conversations(connection);
+    await conversations.attach(id);
+    expect(conversations.stopped(id)).toBeUndefined();
+    sockets[4].drop();
+    await waitFor(() => conversations.stopped(id), 'the page to stop');
+    expect(sockets.filter((s) => s.asked.includes('session.attach'))).toHaveLength(10);
+    await conversations.attach(id);
+    expect(conversations.stopped(id)).toBeUndefined();
+    expect(conversations.get(id)).toBeDefined();
+  });
+
+  it('keeps why a conversation did not open with that conversation, whatever page is on screen by then', async () => {
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const late = conversations.attach('no-such-conversation');
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    await expect(late).rejects.toThrow('No conversation has that session id.');
+    expect(conversations.stopped('no-such-conversation')?.message).toContain('No conversation has that session id.');
+    expect(conversations.stopped(id)).toBeUndefined();
+  });
+
   /** What the page asks for on the socket after the one where the engine answered its attach with `code`. */
   async function askedAfter(code: string): Promise<string[]> {
     const asked: string[][] = [];
