@@ -840,9 +840,10 @@ export class Session {
     const elsewhere = this.savedCopy.uid !== newer.uid && this.savedCopy.id !== undefined;
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
     this.title = newer.title;
-    this.noteRead(newer.egress);
     this.textHeldBack = this.placedHeldBack(newer.textHeldBack);
+    // The part first: what the messages did with it is judged by its file.
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
+    this.noteRead(newer.egress);
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.lastPromptTokens = 0; // measured again with the next reply
     this.savedCopy.read(newer, this.snapshot(), before);

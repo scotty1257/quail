@@ -223,6 +223,34 @@ describe('turns added elsewhere', () => {
     expect(terminal(id).egress.taint).toBe(s.egress.taint);
   });
 
+  it('count a look at a 3D part by the part that was open there, as opening the conversation again does', async () => {
+    const id = await chat();
+    const s = terminal(id);
+    await say(terminal(id), 'elsewhere');
+    const messages = [
+      ...(store.loadSessionById(id)?.messages ?? []),
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'view3d', arguments: { action: 'info' } } }] },
+      { role: 'tool', content: 'ok', tool_name: 'view3d' },
+    ];
+    const scene = {
+      file: { path: join(s.cwd, 'part.stl'), size: 1, mtimeMs: 1 },
+      camera: { azimuth: 0, elevation: 0, distance: 1, target: [0, 0, 0], projection: 'perspective' },
+      partColor: '#aaaaaa',
+      colors: {},
+      selection: [],
+      flags: [],
+      nextFlagId: 1,
+      numbers: 'none',
+    };
+    store
+      .getDb()
+      .prepare('UPDATE sessions SET messages = ?, view3d = ? WHERE id = ?')
+      .run(JSON.stringify(messages), JSON.stringify(scene), id);
+    expect(terminal(id).egress.taint).toBeUndefined();
+    expect(s.catchUp()).toBeDefined();
+    expect(s.egress.taint).toBeUndefined();
+  });
+
   it('are kept when an idle page closes', async () => {
     const id = await chat();
     const hub = newHub();
