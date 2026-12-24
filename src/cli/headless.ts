@@ -20,14 +20,15 @@ export type OutputFormat = 'text' | 'json' | 'stream-json';
 
 /**
  * The headless front end: `-p`, ask mode writing to a pipe, or no terminal to draw on. Warns about what the UI
- * would show as notices, runs one turn, and then runs the shutdown steps whatever happened.
+ * would show as notices (`nothingToContinue`: what -c says when it found no conversation), runs one turn, and then runs
+ * the shutdown steps whatever happened.
  */
-export async function runHeadless(session: Session, message: Draft, format: OutputFormat) {
+export async function runHeadless(session: Session, message: Draft, format: OutputFormat, nothingToContinue?: string) {
   if (nothingToSend(message)) fail('Nothing to do: pass a prompt to -p');
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
   // Mistakes in the rules of your own config.toml are on stderr already, with its other issues (src/cli.tsx).
-  for (const text of [...runProblems(session), session.settings.untrusted])
+  for (const text of [nothingToContinue, ...runProblems(session), session.settings.untrusted])
     if (text) process.stderr.write(chalk.hex(theme.warn)(`quail: ${text}\n`));
   const recovered = takeDbRecovery();
   if (recovered) process.stderr.write(chalk.hex(theme.warn)(`quail: ${recovered}\n`));

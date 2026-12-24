@@ -36,6 +36,8 @@ export interface InteractiveOptions {
   codeFromRepo?: boolean;
   /** What the start-up trust picker turned on, when the user trusted the project there. */
   trustedNotice?: string;
+  /** What -c says when it found no conversation to carry on with. */
+  nothingToContinue?: string;
   /** Called when the app swaps to another session (/new, /resume), so the shutdown saves the right one. */
   onSession: (s: Session) => void;
 }
@@ -126,6 +128,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       memorySync={memorySync}
       fullscreen={fullscreen}
       trustedNotice={o.trustedNotice}
+      nothingToContinue={o.nothingToContinue}
       showViewer={viewerWindow && (() => viewerWindow.show())}
       viewerNotices={(show) => {
         viewerNotice = show;

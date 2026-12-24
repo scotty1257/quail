@@ -75,6 +75,8 @@ export interface AppProps {
   fullscreen?: boolean;
   /** What the start-up trust picker turned on, said once the app opens. */
   trustedNotice?: string;
+  /** What -c says when it found no conversation to carry on with. */
+  nothingToContinue?: string;
   /** Called when /resume switches to another session, so the caller saves that one on the way out. */
   onSession?: (s: Session) => void;
   /** The caller's own queue of follow-ups, so that it can say on the way out which were never sent. */
@@ -96,6 +98,7 @@ export function App({
   memorySync,
   fullscreen = false,
   trustedNotice,
+  nothingToContinue,
   onSession,
   followups,
   showViewer,
@@ -287,6 +290,7 @@ export function App({
       mcp: mcpClients(),
       mcpSkipped: mcpSkipped(),
       trusted: trustedNotice,
+      nothingToContinue,
     }))
       notice(text, tone);
     refreshStatus();

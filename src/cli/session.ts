@@ -14,7 +14,7 @@ import { createSession } from '../modes';
 import { insideGitWorkTree } from '../repo/project';
 import { sandboxRootProblem } from '../sandbox';
 import { shutdown } from '../shutdown';
-import { chooseFrontEnd, continueMode, startMode } from '../startup';
+import { chooseFrontEnd, continueMode, nothingToContinue, startMode } from '../startup';
 import * as store from '../store/db';
 import { theme } from '../style';
 import { briefingPrompt } from '../today';
@@ -64,7 +64,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   // Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more.
   const deny = flagProblem('--deny', values.deny, config);
   if (deny) fail(deny);
-  let cwd = process.cwd();
+  const startedIn = process.cwd();
+  let cwd = startedIn;
   const today = sub === 'today';
   const modeFor = (savedMode?: string) =>
     startMode({
@@ -131,8 +132,12 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   shutdown.onShutdown(store.closeDb);
 
   // Build or resume the session. Plain `quail -c` continues the newest conversation here in any mode, in its mode.
+  let newInstead: string | undefined;
   if (!resumed && values.continue) {
     resumed = sessionToContinue(continueMode(sub), cwd);
+    // A new worktree holds none yet, so it takes over the last code conversation of the project it was made from.
+    if (!resumed && worktree) resumed = sessionToContinue('code', startedIn);
+    if (!resumed) newInstead = nothingToContinue(worktree ? 'code' : continueMode(sub));
     if (resumed) ({ mode, fromRepo } = modeFor(resumed.mode));
     if (values.plan && mode !== 'code')
       fail(`--plan is for code mode, and that session is in ${mode} mode: quail code -c --plan`);
@@ -168,7 +173,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   const message = commandLineDraft({ typed, piped, briefing });
 
   // Headless: -p, ask mode writing to a pipe, or no terminal to draw on.
-  if (headlessRun) return runHeadless(session, message, format as OutputFormat);
+  if (headlessRun) return runHeadless(session, message, format as OutputFormat, newInstead);
   return runInteractive(session, {
     config,
     prompt: nothingToSend(message) ? undefined : message,
@@ -177,6 +182,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     worktree,
     codeFromRepo: fromRepo,
     trustedNotice,
+    nothingToContinue: newInstead,
     onSession: (s) => {
       current = s;
     },

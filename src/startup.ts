@@ -66,6 +66,10 @@ export function continueMode(sub: string | undefined): Mode | undefined {
   return isMode(sub) ? sub : undefined;
 }
 
+/** What `-c` says when it found no conversation, of the mode it looked in; the session then starts empty. */
+export const nothingToContinue = (mode: Mode | undefined): string =>
+  `There is no ${mode ? `${mode} ` : ''}conversation to continue in this folder, so this is a new one.`;
+
 /** Auto mode in the cloud: commands run without the macOS sandbox, inside the container. */
 export const CONTAINER_AUTO_WARNING =
   'Auto mode runs commands without the macOS sandbox here: the container limits them to /data.';

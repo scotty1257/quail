@@ -132,12 +132,15 @@ export function startupNotices(
     mcpSkipped?: string[];
     /** What the start-up trust picker turned on, when the user trusted the project there. */
     trusted?: string;
+    /** What -c says when it found no conversation to carry on with. */
+    nothingToContinue?: string;
   },
 ): [string, Tone][] {
   const out: [string, Tone][] = [];
   if (o.codeFromRepo)
     out.push(['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info']);
   if (s.conversation.view.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
+  if (o.nothingToContinue) out.push([o.nothingToContinue, 'info']);
   const recovered = takeDbRecovery();
   if (recovered) out.push([recovered, 'warn']);
   if (o.trusted) out.push([o.trusted, 'ok']);

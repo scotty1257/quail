@@ -104,6 +104,18 @@ const dirs = () => ({
   cwd: mkdtempSync(join(tmpdir(), 'quail-headless-cwd-')),
 });
 
+/** A git repository with one commit, made without the developer's git identity or config. */
+async function repository(home: string, cwd: string) {
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args: string[]) =>
+    run('git', ['-c', 'user.name=quail test', '-c', 'user.email=test@quail.invalid', ...args], { cwd, env });
+  await git('init', '-q');
+  writeFileSync(join(cwd, 'a.txt'), 'alpha\n');
+  await git('add', 'a.txt');
+  await git('commit', '-q', '-m', 'first');
+  return git;
+}
+
 describe('quail -p', () => {
   it('says which file named in the prompt was not attached, in the events of stream-json', async () => {
     const { home, cwd } = dirs();
@@ -207,17 +219,6 @@ describe('quail -p with a permission rule quail can’t use', () => {
 
 describe('quail -c when the newest conversation in the folder is damaged', () => {
   const CUT = '[{"role":"user","content":"cut of';
-  /** A git repository with one commit, made without the developer's git identity or config. */
-  async function repository(home: string, cwd: string) {
-    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1' };
-    const git = (...args: string[]) =>
-      run('git', ['-c', 'user.name=quail test', '-c', 'user.email=test@quail.invalid', ...args], { cwd, env });
-    await git('init', '-q');
-    writeFileSync(join(cwd, 'a.txt'), 'alpha\n');
-    await git('add', 'a.txt');
-    await git('commit', '-q', '-m', 'first');
-    return git;
-  }
   /** The saved sessions in a home's database, read and changed the way damage would: behind quail's back. */
   function savedSessions(home: string) {
     const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'));
@@ -289,6 +290,60 @@ describe('quail -c when the newest conversation in the folder is damaged', () =>
     expect(existsSync(worktree)).toBe(false);
     expect((await git('worktree', 'list')).stdout.trim().split('\n')).toHaveLength(1);
     expect((await git('branch', '--list', 'quail/*')).stdout.trim()).toBe('');
+  }, 60_000);
+});
+
+describe('quail -c', () => {
+  /** What the last model request held of the conversation: each message of the owner's, without quail's context. */
+  const asked = () =>
+    (fake.requests.at(-1)?.messages ?? [])
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content.trimEnd().split('\n').at(-1));
+  /** Sends `prompt` with `flags` before it, and returns what quail said about the run. */
+  async function send(home: string, cwd: string, flags: string[], prompt: string) {
+    fake.script = [{ content: 'done' }];
+    return (await quail(home, cwd, [...flags, '-m', 'small', '-p', prompt])).stderr;
+  }
+
+  it('with --worktree, carries on in the new worktree with the last code conversation of the project', async () => {
+    const { home, cwd } = dirs();
+    await repository(home, cwd);
+    await send(home, cwd, ['code'], 'start here');
+    await send(home, cwd, ['chat'], 'a chat, which code mode leaves alone');
+    const said = await send(home, cwd, ['code', '--worktree', '-c'], 'go on');
+    expect(asked()).toEqual(['start here', 'go on']);
+    expect(JSON.stringify(fake.requests.at(-1))).toContain(join(realpathSync(cwd), '.quail', 'worktrees'));
+    expect(said).not.toContain('to continue');
+    // It is still the project's conversation: the next one finds it, with and without a worktree.
+    await send(home, cwd, ['code', '--worktree=other', '-c'], 'and on');
+    expect(asked()).toEqual(['start here', 'go on', 'and on']);
+  }, 60_000);
+
+  it('with the --worktree=name of an earlier one, carries on with what was said there', async () => {
+    const { home, cwd } = dirs();
+    await repository(home, cwd);
+    await send(home, cwd, ['code', '--worktree=mine'], 'in the worktree');
+    await send(home, cwd, ['code'], 'in the project');
+    await send(home, cwd, ['code', '--worktree=mine', '-c'], 'go on');
+    expect(asked()).toEqual(['in the worktree', 'go on']);
+  }, 60_000);
+
+  it('says when there is nothing to continue, and starts a new conversation', async () => {
+    const { home, cwd } = dirs();
+    await repository(home, cwd);
+    expect(await send(home, cwd, ['-c'], 'hello')).toContain(
+      'quail: There is no conversation to continue in this folder, so this is a new one.',
+    );
+    for (const flags of [
+      ['code', '-c'],
+      ['code', '--worktree', '-c'],
+    ]) {
+      expect(await send(home, cwd, flags, 'hello')).toContain(
+        'quail: There is no code conversation to continue in this folder, so this is a new one.',
+      );
+      expect(asked()).toEqual(['hello']);
+      rmSync(join(home, '.local'), { recursive: true, force: true });
+    }
   }, 60_000);
 });
 

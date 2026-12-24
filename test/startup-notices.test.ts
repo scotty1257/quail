@@ -93,6 +93,11 @@ describe('startupNotices', () => {
     expect(startupNotices(rules(['run_command(git *)'], ['run_command(git push*)']), { mcp: [] })).toEqual([]);
   });
 
+  it('says that -c found nothing to continue', () => {
+    const nothingToContinue = 'There is no conversation to continue in this folder, so this is a new one.';
+    expect(startupNotices(session(), { mcp: [], nothingToContinue })).toEqual([[nothingToContinue, 'info']]);
+  });
+
   it('says that a rule of --allow doesn’t apply, in ask mode too', () => {
     for (const oneShot of [false, true]) {
       const s = session({ cliRules: { allow: ['fake rule'], deny: [] } });
