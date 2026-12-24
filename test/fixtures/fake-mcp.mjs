@@ -12,6 +12,7 @@
 // FAKE_MCP_STUBBORN=<file>: ignores SIGTERM and its input closing for 30 s, and writes its pid to the file.
 // FAKE_MCP_ABOUT=docstring: every description starts on a new line, as FastMCP sends a Python docstring.
 // FAKE_MCP_ABOUT=null: every description is null.
+// FAKE_MCP_PATH=1: echo takes a path too.
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
@@ -66,7 +67,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
               description: about('Echo text back'),
               inputSchema: {
                 type: 'object',
-                properties: { text: { type: 'string' }, times: { type: 'integer' } },
+                properties: {
+                  text: { type: 'string' },
+                  times: { type: 'integer' },
+                  ...(process.env.FAKE_MCP_PATH ? { path: { type: 'string' } } : {}),
+                },
                 required: ['text'],
               },
               annotations: { readOnlyHint: !process.env.FAKE_MCP_ASKS },

@@ -55,15 +55,19 @@ export function sessionToContinue(mode: Mode | undefined, cwd: string): store.Lo
   }
 }
 
+/** Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more. */
+function refuseUselessDeny(config: Config, rules: string[] | undefined): void {
+  const problem = flagProblem('--deny', rules, config);
+  if (problem) fail(problem);
+}
+
 /**
  * `quail [prompt]`, `quail chat|code|ask|today …` and `-p`: everything that runs a session. Works out the mode and
  * prompt, checks the flags, picks the front end, builds or resumes the session, and hands it to the headless or
  * the interactive front end.
  */
 export async function sessionCommand(config: Config, { sub, positionals, values, worktreeName }: CliArgs) {
-  // Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more.
-  const deny = flagProblem('--deny', values.deny, config);
-  if (deny) fail(deny);
+  refuseUselessDeny(config, values.deny);
   const startedIn = process.cwd();
   let cwd = startedIn;
   const today = sub === 'today';
@@ -147,6 +151,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (config.profile) await (await import('./profilerun')).enforceProfile(config);
   await checkModel(config, model);
   await startMcpServers(config, !headlessRun && mode !== 'ask' && !today);
+  // Again: only now is it known what the servers' tools take.
+  refuseUselessDeny(config, values.deny);
   // Before the session is built, so trusting here loads project instructions and agents in this session.
   const trustedNotice = await offerTrust(config, cwd, { frontEnd: frontEnd.kind, mode, today });
 

@@ -34,6 +34,8 @@ export async function runDoctor(
   const at = o.at ?? surface();
   // A page's Health is about no one project.
   const project = o.cwd ?? (at === 'terminal' ? process.cwd() : undefined);
+  // First: what a server's tools take decides whether a rule for one of them can apply, which configChecks says.
+  const mcp = await mcpChecks(config, at);
   return [
     nodeCheck(),
     ...configChecks(config, at),
@@ -44,7 +46,7 @@ export async function runDoctor(
     ...[thinkingCheck()].filter((c) => c !== undefined),
     await openRouterCheck(at),
     await nvidiaCheck(at),
-    ...(await mcpChecks(config, at)),
+    ...mcp,
     skillsCheck(o.cwd ?? process.cwd(), at),
     gitCheck(at),
     ...sandboxChecks(config, at),

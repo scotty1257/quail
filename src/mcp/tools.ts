@@ -88,6 +88,14 @@ function schemaFor(input: Json | undefined): z.ZodObject {
 }
 
 /**
+ * Whether a call of an MCP tool can have a `path`, all that a permission rule's pattern is matched with for one. A
+ * schema that doesn't list its parameters may take it.
+ */
+export function takesPath({ inputSchema }: McpTool): boolean {
+  return !isJsonObject(inputSchema?.properties) || Object.hasOwn(inputSchema.properties, 'path');
+}
+
+/**
  * Whether a tool's schema declares parameters that come out of conversion as none, so the model would be offered a
  * tool with no arguments and nothing would say why. Only schemas that name properties count.
  */

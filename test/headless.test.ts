@@ -208,6 +208,24 @@ describe('quail -p with a permission rule quail can’t use', () => {
     expect(stderr).not.toContain('--deny');
   }, 60_000);
 
+  it('says what is wrong with a rule for an MCP server’s tool once the server has run', async () => {
+    const { home, cwd } = dirs();
+    const server = `[mcp.servers.srv]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([join(repo, 'test', 'fixtures', 'fake-mcp.mjs')])}\n`;
+    const deny = ['-m', 'small', '--deny', 'srv_echo(fake*)', '-p', 'say hello'];
+    writeConfig(home, `${testConfig()}${server}`);
+    await expect(quail(home, cwd, deny)).rejects.toMatchObject({
+      code: 1,
+      stderr:
+        "✗ --deny has a pattern on a tool with nothing to match it with, so quail did not start. Write the tool's name alone: that covers every call of it.\n",
+    });
+    writeConfig(home, `${testConfig()}[permissions]\ndeny = ["srv_echo(fake*)", "fake rule"]\n${server}`);
+    fake.script = [{ content: 'hello there' }];
+    const { stderr } = await headless(home, cwd, 'say hello');
+    expect(stderr.match(/quail: config permissions\.deny has a pattern .* \(line 10; rule 1\)/g)).toHaveLength(1);
+    expect(stderr.match(/quail: config permissions\.deny has a rule quail can't use/g)).toHaveLength(1);
+    expect(stderr).not.toContain('fake');
+  }, 60_000);
+
   it('runs without it when it is for --allow, and says so', async () => {
     const { home, cwd } = dirs();
     fake.script = [{ content: 'hello there' }];

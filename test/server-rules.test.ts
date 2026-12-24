@@ -3,10 +3,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localServicePorts } from '../src/agent/egress';
 import { type Config, currentIssues, DEFAULTS, loadConfig } from '../src/config';
+import { configChecks } from '../src/doctor/setup';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
+import { createSession } from '../src/modes';
 import { configPath } from '../src/paths';
+import { startupNotices } from '../src/ui/transcript';
 import { FakeOllama } from './fake-ollama';
 import { put } from './fake-plugins';
 import { realTempDir } from './helpers';
@@ -155,4 +158,38 @@ it('a server on this machine is out of reach of an offline command once it is sa
   expect(localServicePorts(config)).toContain(7431);
   await app.result('extensions.mcp.remove', { name: 'web' });
   expect(localServicePorts(config)).toContain(7431);
+});
+
+describe('a pattern on a tool of a server that takes no path', () => {
+  const NOTHING = 'has a pattern on a tool with nothing to match it with';
+
+  it('is said once the server has run, on each surface', async () => {
+    start('[permissions]', 'deny = ["alpha_echo(fake*)", "alpha_boom"]', ...table('alpha'));
+    expect(config.configIssues).toBeUndefined();
+    const app = appWindow();
+    const cwd = project('[permissions]', 'ask = ["alpha_boom(fake)"]');
+    const said = await app.notices(cwd);
+    expect(said).toEqual([
+      expect.stringMatching(new RegExp(`config\\.toml, permissions\\.deny ${NOTHING} \\(line \\d+; rule 1\\)`)),
+      expect.stringMatching(new RegExp(`settings\\.toml, permissions\\.ask ${NOTHING} \\(line 2; rule 1\\)`)),
+    ]);
+    expect(said.join()).not.toContain('fake');
+
+    const rules = { allow: ['alpha_echo(fake)'], deny: [] };
+    const s = createSession({ config, mode: 'chat', cwd, model: 'small', skills: false, rules });
+    const notices = startupNotices(s, { mcp: [] }).map(([text]) => text);
+    for (const start of ['config.toml: permissions.deny', 'In ', '--allow'])
+      expect(notices.filter((text) => text.startsWith(start) && text.includes(NOTHING))).toHaveLength(1);
+    expect(configChecks(config, 'terminal')[0]).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining(NOTHING),
+    });
+  });
+
+  it('is not said of a tool that takes one, or of a rule for every call', async () => {
+    vi.stubEnv('FAKE_MCP_PATH', '1');
+    const env = ['[mcp.servers.alpha.env]', 'FAKE_MCP_PATH = "1"'];
+    start('[permissions]', 'deny = ["alpha_echo(secrets/**)", "alpha_boom(*)"]', ...table('alpha'), ...env);
+    expect(await appWindow().notices()).toEqual([]);
+  });
 });

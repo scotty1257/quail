@@ -1,11 +1,12 @@
 import type { Config } from '../config';
+import { noteServerTools } from '../config/namedtools';
 import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
 import type { ToolDef } from '../tools/registry';
 import { aboutLine } from './about';
 import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
 import { resourceTools } from './resources';
-import { collectMcpTools, mcpToolName } from './tools';
+import { collectMcpTools, mcpToolName, takesPath } from './tools';
 import { MAX_STARTUP_TIMEOUT_S, type McpServerConfig } from './transport';
 
 /**
@@ -126,6 +127,7 @@ async function startOne(name: string, cfg: McpServerConfig, timeoutMs: number): 
   starting.add(name);
   try {
     await c.start(startWait(cfg, timeoutMs));
+    noteServerTools(name, new Map(c.tools.map((t) => [mcpToolName(name, t.name), takesPath(t)])));
     return clients.get(name) === c ? { ok: true } : { superseded: true };
   } catch (e) {
     c.error ??= (e as Error).message;

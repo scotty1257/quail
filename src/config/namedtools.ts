@@ -15,7 +15,8 @@ export interface KnownTools {
   serverPrefixes(): string[];
   /**
    * Whether a rule's pattern has something to be matched with in a call of this tool (ruleSubject in settings.ts), so
-   * `memory(forget*)` is told apart from a rule that can apply. True when that isn't known.
+   * `memory(forget*)` is told apart from a rule that can apply. For a server's tool that is its path. True when that
+   * isn't known, as before its server has run (noteServerTools).
    */
   takesPattern(name: string): boolean;
 }
@@ -36,8 +37,17 @@ export function knownTools(config: { mcp?: unknown } = {}): KnownTools {
     // Any other character of a server's tool is a _ in its name (mcpToolName): `fs_read ` and `fs_read,fs_write` are none.
     has: (name) => OWN.has(name) || (/^[\w-]+$/.test(name) && ofServers().some((prefix) => name.startsWith(prefix))),
     serverPrefixes: ofServers,
-    takesPattern: (name) => !OWN.has(name) || WITH_PATTERN.has(name),
+    takesPattern: (name) =>
+      OWN.has(name) ? WITH_PATTERN.has(name) : ![...toolsOf.values()].some((tools) => tools.get(name) === false),
   };
+}
+
+/** The tools of each MCP server when it last started, by the names rules have for them, and whether each takes a path. */
+const toolsOf = new Map<string, ReadonlyMap<string, boolean>>();
+
+/** Keeps what a server that has just started said of its tools. It stays when the server stops: its rules do, too. */
+export function noteServerTools(server: string, tools: ReadonlyMap<string, boolean>): void {
+  toolsOf.set(server, tools);
 }
 
 /** Rules and hooks never see call_tool itself, only the tool it runs. */
