@@ -284,6 +284,68 @@ describe('searching sessions matches the text of messages, not their JSON', () =
   });
 });
 
+describe('searching sessions finds the words in any case, in any alphabet', () => {
+  const save = (id: string, title: string, content: string) =>
+    store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: '/x' }, [{ role: 'user', content }]);
+  const ids = (q: string) =>
+    store
+      .searchSessions(q)
+      .map((s) => s.id)
+      .sort();
+
+  it.each([
+    ['Cyrillic', 'Привет, Мир', 'привет, мир', ['привет, мир', 'ПРИВЕТ, МИР', 'Привет, Мир', 'пРиВеТ', 'мир']],
+    ['umlauts', 'Ein Äpfel-Kuchen', 'ein äpfel-kuchen', ['äpfel', 'ÄPFEL', 'EIN ÄPFEL-KUCHEN', 'äPfEl-kUcHeN']],
+    ['an accent inside a word', 'Une Idée Géniale', 'UNE IDÉE GÉNIALE', ['idée', 'IDÉE', 'une idée g', 'géniale']],
+    // A sigma that ends a word has a small letter of its own, and one capital with the other.
+    ['Greek', 'Ο ΛΌΓΟΣ ΑΥΤΌΣ', 'ο λόγος αυτός', ['λόγος', 'ΛΌΓΟΣ', 'λόγοσ', 'αυτός']],
+  ])('%s: in a title and in a message', (_name, one, other, searches) => {
+    store.getDb(tempDb());
+    save('title-1', one, 'hello');
+    save('title-2', other, 'hello');
+    save('words-1', 'Chat', `we said ${one} twice`);
+    save('words-2', 'Chat', `we said ${other} twice`);
+    save('neither', 'Chat', 'something else');
+    for (const q of searches) expect(ids(q), q).toEqual(['title-1', 'title-2', 'words-1', 'words-2']);
+  });
+
+  it('shows the words found, as they were written', () => {
+    store.getDb(tempDb());
+    save('far', 'Chat', `${'раз два три '.repeat(80)}Большой ПРИВЕТ всем ${'раз два три '.repeat(80)}`);
+    expect(store.searchSessions('привет')[0]?.snippet).toMatch(/^….* Большой ПРИВЕТ всем .*…$/);
+  });
+
+  it('takes % _ * ? and [ literally beside such letters', () => {
+    store.getDb(tempDb());
+    save('percent', 'Chat', 'Рост 50% за год');
+    save('under', 'Chat', 'Рост 50_ за год');
+    save('star', 'Chat', 'Рост 50* за [год]?');
+    expect(ids('рост 50%')).toEqual(['percent']);
+    expect(ids('рост 50_')).toEqual(['under']);
+    expect(ids('рост 50*')).toEqual(['star']);
+    expect(ids('ЗА [ГОД]?')).toEqual(['star']);
+    expect(ids('за [а-я]')).toEqual([]);
+    expect(ids('рост 5?')).toEqual([]);
+  });
+
+  it('still leaves out what quail put in front of a message', () => {
+    store.getDb(tempDb());
+    const context = '<context>\n- живёт в Москве (#3)\n</context>\n\n';
+    save('added', 'Chat', `${context}what should I do?`);
+    save('typed', 'Chat', `${context}стол в москве`);
+    expect(store.searchSessions('МОСКВЕ')).toMatchObject([{ id: 'typed', snippet: 'стол в москве' }]);
+  });
+
+  it('takes a very long pasted search, where SQLite refuses a long pattern', () => {
+    store.getDb(tempDb());
+    const pasted = 'Привет, мир. '.repeat(10_000);
+    save('short', 'Chat', 'Привет, мир.');
+    save('pasted', 'Chat', pasted);
+    expect(ids(pasted.toLowerCase())).toEqual(['pasted']);
+    expect(ids('hello '.repeat(20_000))).toEqual([]);
+  });
+});
+
 describe('searching sessions skips what quail added to a message', () => {
   /** The <context> chat mode puts in front of each message the owner sends, with one remembered fact in it. */
   const remembered = (fact: string) =>

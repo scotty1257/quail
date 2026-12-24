@@ -9,6 +9,7 @@ import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
+import { matchedPart, patternsFor, searchedWords } from './match';
 import * as journal from './memory';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -172,6 +173,7 @@ function openWithSchema(path: string, busyMs: number): DB {
   try {
     // directOnly: only this process's own statements may call it, never a trigger or view stored in the file.
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
+    handle.function(AROUND, { deterministic: true, directOnly: true }, textAroundWords);
     turnOnWal(handle, busyMs);
     initSchema(handle);
   } catch (e) {
@@ -728,14 +730,32 @@ function searchableMessageText(role: unknown, saved: unknown): string | null {
 /** searchableMessageText's last answer, for the same message asked again; searchSessions clears it when done. */
 let lastSearched: { role: unknown; saved: string; text: string } | undefined;
 
+/** The name searchSessions calls textAroundWords by in SQL; openWithSchema registers it on every handle. */
+const AROUND = 'quail_text_around';
+
 /**
- * The saved sessions whose title or messages hold `q`, newest first. A message holds it when what was said or run
- * does: a user's message or a tool's result without what quail added to it (searchableMessageText), or any other
- * message's text. A session found in its messages carries `snippet`: about SNIPPET_CHARS of the first message that
- * holds the words, round them (searchSnippet).
+ * The part of a hit's message its snippet is cut from: `words`, in any case, with AROUND_CHARS on each side. In
+ * JavaScript because SQLite's lower() folds English letters only; it is called once for each session found.
+ */
+function textAroundWords(said: unknown, words: unknown): string | null {
+  if (typeof said !== 'string' || typeof words !== 'string') return null;
+  const found = searchedWords(words).exec(said);
+  const at = found?.index ?? 0;
+  return said.slice(Math.max(0, at - AROUND_CHARS), at + (found?.[0].length ?? 0) + AROUND_CHARS);
+}
+
+/**
+ * The saved sessions whose title or messages hold `q`, in any case (src/store/match.ts), newest first. A message holds
+ * it when what was said or run does: a user's message or a tool's result without what quail added to it
+ * (searchableMessageText), or any other message's text. A session found in its messages carries `snippet`: about
+ * SNIPPET_CHARS of the first message that holds the words, round them (searchSnippet).
  */
 export function searchSessions(q: string, limit = 20): SearchHit[] {
-  const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+  const words = matchedPart(q);
+  const { operator, patterns } = patternsFor(words);
+  // ?1 is the words and ?2 the limit, so the patterns are ?3 and on.
+  const holds = (text: string) =>
+    `(${patterns.map((_, i) => `${text} ${operator.replace('?', `?${i + 3}`)}`).join(' OR ')})`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
   // One session's damaged messages must not fail the search for all the others: json_each throws "malformed JSON"
@@ -760,36 +780,42 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
   // searchableText alone takes 7 ms for them. A crafted 1 MB message that holds the words and 83,000 reminder
   // openings with no closing tag is searched in 7 to 10 ms (cutTrailing in src/interaction/strip.ts), where the
   // regular expressions stripContext used before took 28 s to strip it.
+  // Words in another alphabet take up to three patterns, one for each case of the first letter (patternsFor). A
+  // LIMIT of -1 limits nothing, but keeps SQLite from merging a subquery into the query around it, where each pattern
+  // would read the message out of the JSON again.
+  // Measured with 5,000 saved conversations of 31,000 characters, half of them in Russian, on a busy Mac, before and
+  // after: 710 and 604 ms for English words deep in each, 494 and 548 ms for English words in none, 647 and 872 ms
+  // for Russian words deep in each (1,646 ms with the subqueries merged), and 562 and 885 ms for ones in none.
+  const ONCE = 'LIMIT -1';
   const text = `CASE WHEN m.type = 'object' THEN
                   CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
                 END`;
   const role = `CASE WHEN m.type = 'object' THEN json_extract(m.value, '$.role') END`;
-  const said = `CASE WHEN text LIKE ?1 ESCAPE '\\' THEN
+  const said = `CASE WHEN ${holds('text')} THEN
                   CASE WHEN role IN ('user', 'tool') THEN ${SEARCHABLE}(role, text) ELSE text END
                 END`;
   const rows = getDb()
     .prepare(
       `WITH found AS MATERIALIZED (
-         SELECT id, mode, model, title, cwd, created, updated, title LIKE ?1 ESCAPE '\\' AS byTitle,
-           CASE WHEN title LIKE ?1 ESCAPE '\\' THEN NULL WHEN json_valid(sessions.messages) THEN (
-             SELECT substr(
-               said, max(1, instr(lower(said), lower(?2)) - ${AROUND_CHARS}), ${AROUND_CHARS * 2} + length(?2)
-             )
+         SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
+           CASE WHEN ${holds('title')} THEN NULL WHEN json_valid(sessions.messages) THEN (
+             SELECT ${AROUND}(said, ?1)
              FROM (
                SELECT ${said} AS said
-               FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m)
+               FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m ${ONCE})
+               ${ONCE}
              )
-             WHERE said LIKE ?1 ESCAPE '\\' LIMIT 1
+             WHERE ${holds('said')} LIMIT 1
            ) END AS around
          FROM sessions
        )
        SELECT id, mode, model, title, cwd, created, updated, around FROM found
-       WHERE byTitle OR around IS NOT NULL ORDER BY updated DESC LIMIT ?3`,
+       WHERE byTitle OR around IS NOT NULL ORDER BY updated DESC LIMIT ?2`,
     )
-    .all(like, q, limit) as unknown as (SessionRow & { around: string | null })[];
+    .all(words, limit, ...patterns) as unknown as (SessionRow & { around: string | null })[];
   lastSearched = undefined;
   return rows.map(({ around, ...row }) => {
-    const snippet = around === null ? undefined : searchSnippet(around, q);
+    const snippet = around === null ? undefined : searchSnippet(around, words);
     return snippet === undefined ? row : { ...row, snippet };
   });
 }
@@ -812,7 +838,7 @@ export function searchSnippet(text: string, words: string): string | undefined {
     .trim()
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .replace(/\s+/g, '\\s+');
-  const found = phrase ? new RegExp(phrase, 'i').exec(line) : null;
+  const found = phrase ? new RegExp(phrase, 'iu').exec(line) : null;
   if (!found) return undefined;
   const at = found.index;
   const length = found[0].length;
