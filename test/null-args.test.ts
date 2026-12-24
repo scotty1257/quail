@@ -8,6 +8,7 @@ import { placesTool } from '../src/tools/location/places';
 import { weatherTool } from '../src/tools/location/weather';
 import { defineTool, parseArgs } from '../src/tools/registry';
 import { jobsTool, runCommandTool } from '../src/tools/shell';
+import { view3dTool } from '../src/tools/view3d';
 
 /**
  * Models that fill every parameter of a tool put null (or "") in the ones they don't use (#185). For an optional
@@ -120,6 +121,10 @@ describe('parseArgs: a filler 0 in an optional number that starts above it is tr
     expect(parseArgs(weatherTool, { days: 8 }).ok).toBe(false);
     expect(parseArgs(weatherTool, { days: 0.5 }).ok).toBe(false);
     expect(parseArgs(placesTool, { what: 'coffee', radius_km: 0.05 }).ok).toBe(false);
+  });
+
+  it('refuses a number that is wrong for another reason than its size: view3d would remove another flag', () => {
+    expect(parseArgs(view3dTool, { action: 'flag', remove: true, target: 'f12', id: -2.5 }).ok).toBe(false);
   });
 
   it('keeps a 0 the schema accepts, for the tool to judge', () => {

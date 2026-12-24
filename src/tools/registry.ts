@@ -344,8 +344,10 @@ function numberFromString(v: string): number | string {
  */
 function zeroRepair(t: ToolDef, field: z.ZodType, v: unknown, type: string | undefined): string | undefined {
   if (type !== 'number' || !builtinTool(t.name)) return undefined;
+  // Where 0 is accepted the tool judges it, and a refused -2.5 is a wrong number, not a filler (a flag id).
+  if (field.safeParse(0).success) return undefined;
   const n = typeof v === 'string' ? numberFromString(v) : v;
-  return typeof n === 'number' && n <= 0 && !field.safeParse(n).success ? '0→omitted' : undefined;
+  return typeof n === 'number' && n <= 0 ? '0→omitted' : undefined;
 }
 
 /** One argument's JSON schema, as far as its type goes. */
