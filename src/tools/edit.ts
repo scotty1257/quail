@@ -397,6 +397,7 @@ export async function writeOwnerFile(
 ): Promise<{ created: boolean } | { exists: true }> {
   const before = await readRegularFile(abs);
   if (before !== null && !o.overwrite) return { exists: true };
+  if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
   if ((await writeAtomic(abs, data, before === null && !o.overwrite)) === 'exists') return { exists: true };
   remember({ conversation, path: abs, before, after: data });
   return { created: before === null };
@@ -940,6 +941,12 @@ export const editFileTool = defineTool({
   },
 });
 
+/** The answer to a write of what the file already holds: it isn't written, so /undo has no step that reverts nothing. */
+const sameContent = (path: string) => ({
+  output: `${path} already has exactly this content, so nothing changed.`,
+  summary: 'no lines changed',
+});
+
 /** How many lines `text` holds: a final newline ends the last line rather than starting another. */
 const lineCount = (text: string) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
@@ -1001,10 +1008,10 @@ export const writeFileTool = defineTool({
     const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
     // An existing CRLF file keeps its line endings; an LF or a new file is written as given.
     const content = before !== null && lineEnd(before) === '\r\n' ? asLineEnds(bomless, '\r\n') : bomless;
-    const failed =
-      file.state === 'text'
-        ? await commit(ctx, abs, a.path, file.bytes, encode(content, file.bom))
-        : await commit(ctx, abs, a.path, null, encode(a.content, false));
+    const old = file.state === 'text' ? file.bytes : null;
+    const bytes = encode(content, file.state === 'text' && file.bom);
+    if (old?.equals(bytes)) return sameContent(a.path);
+    const failed = await commit(ctx, abs, a.path, old, bytes);
     if (failed) return failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
@@ -1048,10 +1055,10 @@ async function appendTo(
     };
   // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
   const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
-  const failed =
-    file.state === 'text'
-      ? await commit(ctx, abs, path, file.bytes, encode(after, file.bom))
-      : await commit(ctx, abs, path, null, encode(after, false));
+  const old = file.state === 'text' ? file.bytes : null;
+  const bytes = encode(after, file.state === 'text' && file.bom);
+  if (old?.equals(bytes)) return sameContent(path);
+  const failed = await commit(ctx, abs, path, old, bytes);
   if (failed) return failed;
   const d = renderDiff(path, before, after, 40);
   const added = lineCount(after) - lineCount(before);

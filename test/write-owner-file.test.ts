@@ -81,6 +81,15 @@ describe('writeOwnerFile', () => {
     );
   });
 
+  it('leaves nothing to undo when the file already holds those bytes', async () => {
+    const target = join(dir, 'x.html');
+    writeFileSync(target, 'same');
+    expect(await writeOwnerFile(conversation, target, Buffer.from('same'), { overwrite: true })).toEqual({
+      created: false,
+    });
+    expect(await undoLast(conversation)).toBeUndefined();
+  });
+
   it('refuses a symlink in the target place', async () => {
     const outside = temp('quail-ownerfile-out-');
     writeFileSync(join(outside, 'x.html'), 'theirs');

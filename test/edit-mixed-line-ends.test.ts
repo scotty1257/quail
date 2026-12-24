@@ -95,6 +95,19 @@ describe('edit_file when old_string and new_string are the same (#320)', () => {
     expect(await p.undo()).toBeUndefined();
   });
 
+  it.each([
+    ['the same content', 'one\ntwo\n', { content: 'one\ntwo\n' }],
+    ['the same content with the other line end', 'one\r\ntwo\r\n', { content: 'one\ntwo\n' }],
+    ['nothing appended', 'one\n', { content: '', append: true }],
+  ])('write_file with %s leaves nothing to undo (#344)', async (_, text, args) => {
+    const p = project(text);
+    const r = await p.write(args);
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toBe('a.txt already has exactly this content, so nothing changed.');
+    expect(p.text()).toBe(text);
+    expect(await p.undo()).toBeUndefined();
+  });
+
   it('says the same for a change that leaves the text as it was', async () => {
     const p = project('one\r\ntwo\r\n');
     const r = await p.edit({ old_string: 'one\ntwo', new_string: 'one\r\ntwo' });

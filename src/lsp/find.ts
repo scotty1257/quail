@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { smallFileText } from '../util/smallfile';
 
 /**
  * Finding language servers: which binary would serve a language, and which of those binaries come from the project
@@ -95,7 +96,7 @@ function insideProject(p: string, cwd: string): boolean {
 /** The major version of the `typescript` package whose package.json is at `pkgJson`, or undefined when unreadable. */
 function typescriptMajor(pkgJson: string): number | undefined {
   try {
-    const pkg = JSON.parse(readFileSync(pkgJson, 'utf8')) as { version?: unknown };
+    const pkg = JSON.parse(smallFileText(pkgJson) ?? '') as { version?: unknown };
     const major = Number(String(pkg.version).split('.')[0]);
     return Number.isFinite(major) ? major : undefined;
   } catch {

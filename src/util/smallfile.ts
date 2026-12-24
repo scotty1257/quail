@@ -37,6 +37,18 @@ export function readSmallFile(path: string, max: number, o: { noFollow?: boolean
   }
 }
 
+/**
+ * The most quail reads of a project file it looks at by itself to learn about the project (package.json,
+ * pyproject.toml): far more than one holds.
+ */
+const MAX_PROJECT_FILE = 1024 * 1024;
+
+/** readSmallFile for a caller that treats a file it can't use as a missing one: the text, or undefined. */
+export function smallFileText(path: string, max = MAX_PROJECT_FILE): string | undefined {
+  const found = readSmallFile(path, max);
+  return found && 'text' in found ? found.text : undefined;
+}
+
 /** Up to `limit` bytes from the start of `fd`, stopping early at end of file. */
 function readUpTo(fd: number, limit: number): Buffer {
   const buf = Buffer.alloc(limit);
