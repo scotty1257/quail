@@ -108,7 +108,10 @@ describe('admitCall', () => {
     repeats.ran('read_file', { path: 'a' }, false);
     repeats.ran('read_file', { path: 'a' }, false);
     const r = admitCall(call('read_file', { path: 'a' }), byName, undefined, repeats);
-    expect('refusal' in r && r.refusal.shown).toEqual({ notice: 'Stopped a repeated read_file call' });
+    expect('refusal' in r && r.refusal.shown).toEqual({
+      notice: 'Stopped a repeated read_file call',
+      summary: 'the same call again and again',
+    });
   });
 
   it('reports a bash call that ran as run_command as a repair', () => {

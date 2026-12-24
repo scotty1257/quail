@@ -100,6 +100,7 @@ import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import { announcesNextStep, browserTools, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE, tryItMessage } from './finishnudges';
 import { RequestRecorder } from './recorder';
+import { refusedStepsNotice } from './refused';
 import {
   leaveOutAfterRefusal,
   leaveOutUnseen,
@@ -1208,6 +1209,11 @@ export class Session {
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
+        const refused = state.refused.endStep(calls.length);
+        if (refused) {
+          yield { type: 'notice', text: refusedStepsNotice(refused, opts), ends: true };
+          return;
+        }
         // A subagent's requests have since displaced this conversation from the server's cache.
         if (ranTask) state.lastThink = undefined;
         this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
@@ -1946,6 +1952,7 @@ export class Session {
       return;
     }
     this.add({ role: 'user', kind: 'harness', content: adviceMessage(heavy, advice) });
+    state.refused.reset();
   }
 
   /**
@@ -1970,6 +1977,7 @@ export class Session {
     const from = this.model;
     await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
     this.model = heavy;
+    state.refused.reset();
     yield { type: 'escalated', from, to: heavy, reason };
   }
 

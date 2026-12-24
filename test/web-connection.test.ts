@@ -818,12 +818,14 @@ describe('context use', () => {
     return { atSeq, now: () => Math.round(session?.lastPromptTokens ?? 0) };
   }
 
-  /** A code project with a file worth reading, and a turn that reads it `reads` times before answering. */
+  /** A code project with a file worth reading, and a turn that reads `reads` parts of it before answering. */
   function readingTurn(reads: number) {
     const cwd = project();
     writeFileSync(join(cwd, 'a.txt'), 'lorem ipsum dolor sit amet\n'.repeat(200));
-    const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
-    fake.script = [...Array.from({ length: reads }, () => read), { content: 'All read. '.repeat(100) }];
+    const read = (part: number) => ({
+      tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt', offset: part * 20 + 1, limit: 20 } } }],
+    });
+    fake.script = [...Array.from({ length: reads }, (_, i) => read(i)), { content: 'All read. '.repeat(100) }];
     return cwd;
   }
 

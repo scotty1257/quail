@@ -25,6 +25,7 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback } from './feedback';
 import type { FileHistory } from './filehistory';
 import { isUiPath } from './finishnudges';
+import { firstIssue } from './refused';
 import type { StoredMessage } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { type LengthStop, type Salvaged, salvageNote, salvageNotice, stoppedAt, stopRemedy } from './salvage';
@@ -143,7 +144,9 @@ export class ToolRunner {
     state.stepFailed = true;
     answer.outcome({ ok: false });
     answer.answer(text);
-    yield answer.end({ output: text, isError: true, summary: 'cut off at the token limit' });
+    const why = 'cut off at the token limit';
+    state.refused.add({ tool: name, told: text, why });
+    yield answer.end({ output: text, isError: true, summary: why });
     yield {
       type: 'notice',
       text: `The model's reply ${stoppedAt(stop)} in the middle of a ${name} call, so it wasn't run. ${stopRemedy(stop)}`,
@@ -196,6 +199,12 @@ export class ToolRunner {
         yield { type: 'notice', text: refusal.shown.notice };
         answer.outcome({ ok: false, refused: refusal.refused });
       } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
+      const why = refusal.shown.summary;
+      state.refused.add({
+        tool: admitted.name,
+        told: refusal.history,
+        why: refusal.refused === 'invalid_args' ? `${why}: ${firstIssue(refusal.history)}` : why,
+      });
       if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
       else state.stepFailed = true;
       return;
@@ -207,7 +216,16 @@ export class ToolRunner {
       state.stepFailed = true;
       return answer.refuse(output, summary);
     };
-    if (name === 'exit_plan') return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
+    /** Refused by quail or the project's rules, not by the owner: such steps in a row end the turn. */
+    const block = (output: string, summary: string) => {
+      state.refused.add({ tool: name, told: output, why: summary });
+      return refuse(output, summary);
+    };
+    if (name === 'exit_plan') {
+      // Outside plan mode the answer never changes, so the same call again and again is a loop like any other.
+      if (!this.host.planMode) state.repeats.ran(name, args, false);
+      return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
+    }
     if (name === ASK_USER) return yield* this.askUserCall(tool, args, answer, state, opts);
 
     const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
@@ -217,7 +235,7 @@ export class ToolRunner {
       this.host.planMode &&
       (!this.host.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec')
     ) {
-      yield refuse(
+      yield block(
         `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
         'plan mode: read-only',
       );
@@ -229,7 +247,7 @@ export class ToolRunner {
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
     if (need.deny) {
-      yield refuse(
+      yield block(
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
         'blocked by permissions',
       );
@@ -239,7 +257,7 @@ export class ToolRunner {
     if (pre) {
       for (const w of pre.warnings) yield { type: 'notice', text: w };
       if (pre.block) {
-        yield refuse(`A hook blocked this ${name} call: ${pre.block}`, 'blocked by hook');
+        yield block(`A hook blocked this ${name} call: ${pre.block}`, 'blocked by hook');
         return;
       }
     }
@@ -552,6 +570,7 @@ export class ToolRunner {
     if ('error' in read) {
       // Counted as the bad arguments it is (see admitCall): the schema can't say "two to six after cleaning".
       yield answer.refuse(read.error, 'bad arguments', read.error, 'invalid_args');
+      state.refused.add({ tool: answer.name, told: read.error, why: `bad arguments: ${firstIssue(read.error)}` });
       this.host.strike(state, 'sent invalid tool arguments');
       return;
     }

@@ -1,6 +1,7 @@
 import type { Think } from '../llm/backend';
 import type { ToolDef } from '../tools/registry';
 import type { ToolOutcome } from './failures';
+import { RefusedStreak } from './refused';
 import { RepeatedCalls } from './repeats';
 import { StuckWatch } from './stuck';
 
@@ -20,6 +21,8 @@ export class TurnState {
   readonly outcomes: ToolOutcome[] = [];
   /** Exact calls already made this turn, to stop a model that keeps repeating one. */
   readonly repeats = new RepeatedCalls();
+  /** Steps in a row whose calls were all refused; enough of them end the turn. */
+  readonly refused = new RefusedStreak();
   /** Edits that keep failing the same tests (checks.stuckNudge); it nudges once a turn. */
   readonly stuck = new StuckWatch();
   /** Text streamed for the current step, kept for the note an interrupted reply leaves. */

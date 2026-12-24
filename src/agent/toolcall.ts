@@ -56,8 +56,8 @@ type Refused = NonNullable<FinishedCall['refused']>;
 export interface Refusal {
   /** The tool result the model reads. */
   history: string;
-  /** How the transcript shows it: a failed call, or (for a repeat) only a notice. */
-  shown: { label: string; output: string; summary: string } | { notice: string };
+  /** How the transcript shows it: a failed call, or (for a repeat) only a notice. `summary` is why, in a few words. */
+  shown: { label: string; output: string; summary: string } | { notice: string; summary: string };
   refused: Refused;
   /** Counts towards escalating to the heavy model, with this reason; without one the step still counts as failed. */
   strike?: string;
@@ -155,7 +155,7 @@ export function admitCall(
       refusal: {
         history:
           'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
-        shown: { notice: `Stopped a repeated ${name} call` },
+        shown: { notice: `Stopped a repeated ${name} call`, summary: 'the same call again and again' },
         refused: 'repeated',
         strike: 'kept repeating the same call',
         escalate: true,
@@ -172,7 +172,10 @@ export function admitCall(
           `Your last ${RepeatedCalls.SAME_OUTPUT} ${name} calls all returned the same output, so another variation won't show anything new. Use the output you have: change the code, try a different approach, or tell the user what is blocking you.`,
           ...(error ? [readTheError(error, canRead)] : []),
         ].join(' '),
-        shown: { notice: `Stopped a ${name} call that kept giving the same output` },
+        shown: {
+          notice: `Stopped a ${name} call that kept giving the same output`,
+          summary: 'the same output again and again',
+        },
         refused: 'repeated',
         strike: 'kept getting the same output',
         escalate: true,
