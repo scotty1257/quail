@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pastedText } from '../web/src/terminal/input';
 import { clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
+import { cellAt, inOrder, spanInView, wordAround } from '../web/src/terminal/selection';
 import { inTerminal } from './terminal-harness';
 
 describe('joinRows', () => {
@@ -54,6 +55,44 @@ describe('clearSequence', () => {
     expect(clearSequence({ rows: 24, lineStart: 0, lineEnd: 0, cursor: { row: 0, col: 2 } })).toBe(
       '\x1b[3J\x1b[2;1H\x1b[J\x1b[1;3H',
     );
+  });
+});
+
+describe('the selection', () => {
+  it('reads in order whichever way it was dragged', () => {
+    const a = { col: 5, row: 2 };
+    const b = { col: 1, row: 3 };
+    expect(inOrder(b, a)).toEqual({ start: a, end: b });
+    expect(inOrder({ col: 4, row: 2 }, { col: 1, row: 2 })).toEqual({
+      start: { col: 1, row: 2 },
+      end: { col: 4, row: 2 },
+    });
+  });
+
+  it('finds the cell under the pointer, held inside the grid', () => {
+    const grid = { cols: 80, rows: 24, cellWidth: 8, cellHeight: 15, top: 100 };
+    expect(cellAt({ x: 17, y: 31 }, grid)).toEqual({ col: 2, row: 102 });
+    expect(cellAt({ x: -4, y: 9999 }, grid)).toEqual({ col: 0, row: 123 });
+  });
+
+  it('is drawn where it meets the rows in view', () => {
+    const view = { top: 10, rows: 5, cols: 80 };
+    const span = (startRow: number, endRow: number) => ({
+      start: { col: 3, row: startRow },
+      end: { col: 7, row: endRow },
+    });
+    expect(spanInView(span(11, 12), view)).toEqual({ startCol: 3, startRow: 1, endCol: 7, endRow: 2 });
+    expect(spanInView(span(2, 40), view)).toEqual({ startCol: 0, startRow: 0, endCol: 79, endRow: 4 });
+    expect(spanInView(span(2, 9), view)).toBeUndefined();
+    expect(spanInView(span(15, 16), view)).toBeUndefined();
+  });
+
+  it('takes the word around a cell, in any script, and nothing on a space', () => {
+    const cells = [...'one two-three /é_x'];
+    expect(wordAround(cells, 5)).toEqual({ from: 4, to: 12 });
+    expect(wordAround(cells, 16)).toEqual({ from: 15, to: 17 });
+    expect(wordAround(cells, 3)).toBeUndefined();
+    expect(wordAround(cells, 14)).toBeUndefined();
   });
 });
 
@@ -126,13 +165,10 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     const got = await inTerminal(`
       for (let i = 0; i < 200; i++) emu.write('line ' + i + '\\r\\n');
       await wait();
-      const canvas = box.querySelector('canvas');
       const bar = box.querySelector('.terminal-scrollbar');
       const thumbTop = () => bar.firstElementChild.getBoundingClientRect().top;
       const atEnd = thumbTop();
-      const grid = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: grid.right - 6, clientY: grid.top + 20, bubbles: true, cancelable: true }));
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      click(size.cols - 1, 1);
       await wait();
       const afterText = thumbTop();
       const b = bar.getBoundingClientRect();
@@ -178,6 +214,86 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       return { words, lines: emu.text().screen.filter(Boolean), cols: size.cols };
     `);
     expect(got.lines).toEqual([got.words, 'y'.repeat(got.cols), 'next']);
+  }, 60_000);
+
+  it('selects with the mouse and copies nothing until asked', async () => {
+    const got = await inTerminal(`
+      emu.write('one two-three four\\r\\nsecond line');
+      await wait();
+      click(1, 0);
+      const clicked = { selected: emu.hasSelection(), focused: box.contains(document.activeElement) };
+      drag([4, 0], [5, 1]);
+      const dragged = emu.getSelection();
+      mouse('dblclick', 10, 0);
+      const word = emu.getSelection();
+      mouse('dblclick', 3, 0);
+      click(0, 0);
+      return { clicked, dragged, word, cleared: emu.hasSelection(), copies };
+    `);
+    expect(got.clicked).toEqual({ selected: false, focused: true });
+    expect(got.dragged).toBe('two-three four\nsecond');
+    expect(got.word).toBe('two-three');
+    expect(got.cleared).toBe(false);
+    expect(got.copies).toEqual([]);
+  }, 60_000);
+
+  it('selects in the scrollback, past the top of the pane, and keeps the text it chose as more arrives', async () => {
+    const got = await inTerminal(`
+      for (let i = 0; i < 200; i++) emu.write('line ' + i + '\\r\\n');
+      await wait();
+      mouse('mousedown', 7, 2);
+      mouse('mousemove', 0, -2);
+      await wait();
+      mouse('mouseup', 0, -2);
+      const lines = emu.getSelection().split('\\n');
+      emu.write('more\\r\\n');
+      const after = emu.getSelection().split('\\n');
+      emu.write('\\x1b[3J');
+      return { rows: size.rows, count: lines.length, last: lines.at(-1), same: after.join() === lines.join(), gone: emu.hasSelection() };
+    `);
+    // The rows from the third on the screen up, and those the pane scrolled to while the pointer was above it.
+    expect(got.count).toBeGreaterThan(3 + 3);
+    expect(got.last).toBe(`line ${200 - (got.rows - 1) + 2}`);
+    expect(got.same).toBe(true);
+    expect(got.gone).toBe(false);
+  }, 60_000);
+
+  it('draws the selection, and takes the drawing away with it', async () => {
+    const got = await inTerminal(`
+      emu.write('selected');
+      await wait();
+      const canvas = box.querySelector('canvas');
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const corner = () => [...canvas.getContext('2d').getImageData(2 * scale, 1 * scale, 1, 1).data].slice(0, 3);
+      const before = corner();
+      drag([0, 0], [4, 0]);
+      await wait();
+      const during = corner();
+      click(20, 3);
+      await wait();
+      return { before, during, after: corner() };
+    `);
+    expect(got.before).toEqual([255, 255, 255]);
+    expect(got.during).toEqual([204, 204, 204]);
+    expect(got.after).toEqual([255, 255, 255]);
+  }, 60_000);
+
+  it("gives the menu's Copy the selection", async () => {
+    const got = await inTerminal(`
+      const copy = () => {
+        const clipboardData = new DataTransfer();
+        const e = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true });
+        box.dispatchEvent(e);
+        return { text: clipboardData.getData('text/plain'), prevented: e.defaultPrevented };
+      };
+      emu.write('one two');
+      await wait();
+      const none = copy();
+      mouse('dblclick', 5, 0);
+      return { none, word: copy() };
+    `);
+    expect(got.none).toEqual({ text: '', prevented: false });
+    expect(got.word).toEqual({ text: 'two', prevented: true });
   }, 60_000);
 
   it('brackets a paste for a program that asked, once, and sends it as it is to one that did not', async () => {

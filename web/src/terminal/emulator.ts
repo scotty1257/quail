@@ -14,6 +14,7 @@ import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { pastedText } from './input';
 import { clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
+import { addSelection } from './selection';
 import type { TerminalColors } from './theme';
 
 /** What the pane needs from an emulator. */
@@ -76,13 +77,29 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   term.loadAddon(fitter);
   withoutOwnScrollbar(term);
   term.open(parent);
+  const selection = addSelection(term, parent, (y) => rowCells(term, y));
   const scrollbar = addScrollbar(term, parent);
   takePastes(term, parent);
+  const selected = () => {
+    const span = selection.span();
+    if (!span) return '';
+    const buffer = term.buffer.active;
+    return selectedText(span.start, span.end, {
+      cells: (y, from, to) => buffer.getLine(y)?.translateToString(false, from, to) ?? '',
+      continues: (y) => continues(term, y),
+    });
+  };
+  giveCopies(parent, selected);
+  const write = (data: string) => {
+    const before = { screen: term.buffer.active.type, scrollback: term.getScrollbackLength() };
+    term.write(data);
+    // A selection counts its rows from the oldest line kept: once some are dropped, or another screen shows, the same
+    // rows hold other text.
+    if (term.buffer.active.type !== before.screen || term.getScrollbackLength() < before.scrollback) selection.clear();
+    scrollbar.update();
+  };
   return {
-    write(data) {
-      term.write(data);
-      scrollbar.update();
-    },
+    write,
     onData(fn) {
       const listening = term.onData(fn);
       return () => listening.dispose();
@@ -96,16 +113,8 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       }
       return { cols: term.cols, rows: term.rows };
     },
-    hasSelection: () => term.hasSelection(),
-    getSelection() {
-      const range = selectionRange(term);
-      if (!range) return term.getSelection();
-      const buffer = term.buffer.active;
-      return selectedText(range.start, range.end, {
-        cells: (y, from, to) => buffer.getLine(y)?.translateToString(false, from, to) ?? '',
-        continues: (y) => continues(term, y),
-      });
-    },
+    hasSelection: () => selection.span() !== undefined,
+    getSelection: selected,
     text() {
       // The active buffer: a full-screen program (vim, less) draws on the alternate one, which has no scrollback.
       const buffer = term.buffer.active;
@@ -134,7 +143,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       while (start > top && buffer.getLine(start)?.isWrapped) start--;
       let end = cursorRow;
       while (end < buffer.length - 1 && buffer.getLine(end + 1)?.isWrapped) end++;
-      term.write(
+      write(
         clearSequence({
           rows: term.rows,
           lineStart: start - top,
@@ -142,7 +151,6 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
           cursor: { row: buffer.cursorY, col: buffer.cursorX },
         }),
       );
-      scrollbar.update();
     },
     focus: () => term.focus(),
     setColors(colors) {
@@ -161,6 +169,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       parent.addEventListener('keydown', sort, { capture: true });
     },
     dispose() {
+      selection.dispose();
       scrollbar.dispose();
       term.dispose();
     },
@@ -182,6 +191,19 @@ function takePastes(term: Terminal, parent: HTMLElement): void {
 }
 
 /**
+ * Answers a copy the owner asked for (Edit ▸ Copy) with the selection, which the page can't see: it is drawn on a
+ * canvas. ⌘C comes to the pane first (terminalKeyAction).
+ */
+function giveCopies(parent: HTMLElement, selected: () => string): void {
+  parent.addEventListener('copy', (e) => {
+    const text = selected();
+    if (!text) return;
+    e.preventDefault();
+    e.clipboardData?.setData('text/plain', text);
+  });
+}
+
+/**
  * Whether row y of the active buffer runs on into the next. On the screen ghostty says so (its `isWrapped` is true
  * for a row that continues the one above, as in xterm.js). It keeps no such flag once a row has scrolled into the
  * scrollback, so there a row is taken to continue when its last cell holds something: a line that fills the width
@@ -194,28 +216,8 @@ function continues(term: Terminal, y: number): boolean {
   return (last?.getCodepoint() ?? 0) !== 0;
 }
 
-/**
- * The selection as cells of the active buffer, or undefined when it can't be read that way. ghostty-web's
- * getSelectionPosition is relative to the viewport and cut off at its edges, so a selection reaching into the
- * scrollback is read from the selection manager's absolute rows (an internal; the library is pinned, and any other
- * shape falls back to its own getSelection, which breaks lines at the pane's width).
- */
-function selectionRange(term: Terminal): { start: Cell; end: Cell } | undefined {
-  if (term.buffer.active.type !== 'normal') return undefined;
-  const manager = (term as unknown as { selectionManager?: { selectionStart?: unknown; selectionEnd?: unknown } })
-    .selectionManager;
-  const a = asCell(manager?.selectionStart);
-  const b = asCell(manager?.selectionEnd);
-  if (!a || !b) return undefined;
-  return a.row > b.row || (a.row === b.row && a.col > b.col) ? { start: b, end: a } : { start: a, end: b };
-}
-
-type Cell = { col: number; row: number };
-
-function asCell(value: unknown): Cell | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const { col, absoluteRow } = value as Record<string, unknown>;
-  return Number.isInteger(col) && Number.isInteger(absoluteRow)
-    ? { col: col as number, row: absoluteRow as number }
-    : undefined;
+/** Row y of the active buffer as the text of each of its cells. */
+function rowCells(term: Terminal, y: number): string[] {
+  const line = term.buffer.active.getLine(y);
+  return Array.from({ length: line?.length ?? 0 }, (_, x) => line?.getCell(x)?.getChars() ?? '');
 }

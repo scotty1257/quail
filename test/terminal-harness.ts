@@ -66,8 +66,8 @@ app.whenReady().then(async () => {
 
 /**
  * Runs web/src/terminal/emulator.ts, the real one with the real ghostty WASM: `script` runs in the page with `emu`,
- * `size` (its columns and rows), `box` (its element) and `sent`, what it has sent the shell so far. The page's
- * clipboard is a stub that records into `copies`: a test must never touch the clipboard of the Mac it runs on.
+ * `size` (its columns and rows), `box` (its element) and `sent`, what it has sent the shell so far. `mouse(type, col, row)`
+ * sends a mouse event to whatever is over that cell of the screen, as the real mouse would. The page's clipboard is a stub that records into `copies`: a test must never touch the clipboard of the Mac it runs on.
  */
 export function inTerminal(script: string): Promise<any> {
   return inPage({
@@ -83,6 +83,20 @@ export function inTerminal(script: string): Promise<any> {
     const size = emu.fit();
     const sent = [];
     emu.onData((data) => sent.push(data));
+    const mouse = (type, col, row, init = {}) => {
+      const grid = box.querySelector('canvas').getBoundingClientRect();
+      const clientX = grid.left + ((col + 0.5) * grid.width) / size.cols;
+      const clientY = grid.top + ((row + 0.5) * grid.height) / size.rows;
+      const over = document.elementFromPoint(clientX, clientY) ?? document.documentElement;
+      over.dispatchEvent(new MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true, ...init }));
+    };
+    const click = (col, row, init) => ['mousedown', 'mouseup', 'click'].forEach((type) => mouse(type, col, row, init));
+    const drag = (from, to) => {
+      mouse('mousedown', ...from);
+      mouse('mousemove', ...to);
+      mouse('mouseup', ...to);
+      mouse('click', ...to);
+    };
     ${script}`,
   });
 }
