@@ -7,6 +7,8 @@
  * Every string in a card is untrusted (MCP servers, web pages, command output). Builders make it plain and trim to
  * the caps, recording what they left out in `more` where the card has one; the reader repairs nothing and refuses
  * anything over a cap. Front-end-neutral and dependency-light, because the page imports it: no Node built-ins, no zod.
+ * The hub frame's zod schema (src/engine/protocol/events.ts) restates these rules and test/card-display.test.ts holds
+ * the two to the same cases.
  *
  * Only a table cell and a matched line may be empty. Every other string (a title, a column label, a path, an item, a
  * message) is refused empty, and a builder leaves an empty optional one out. NaN and the infinities are never valid.
@@ -38,18 +40,21 @@ export const CARD_MAX_JSON = 65_536;
 export const CARD_MAX_JSON_DEPTH = 100;
 /** The most calculations one card holds. */
 export const CARD_MAX_CALC_LINES = 8;
-const MAX_ZONES = 3;
+/** The most places one clock card shows. */
+export const CARD_MAX_ZONES = 3;
 /** A table's title and a clock zone's label. */
-const MAX_TITLE = 80;
-const MAX_COLUMN_LABEL = 40;
+export const CARD_MAX_TITLE = 80;
+export const CARD_MAX_COLUMN_LABEL = 40;
 /** An expression, a result, a search query, a site name and a page title. */
-const MAX_LINE = 200;
+export const CARD_MAX_LINE = 200;
 /** A page's description, a matched line and a compiler message. */
-const MAX_DESCRIPTION = 300;
-const MAX_ITEM_TEXT = 500;
-const MAX_PATH = 1024;
+export const CARD_MAX_DESCRIPTION = 300;
+/** The longest todo, note or memory. */
+export const CARD_MAX_ITEM_TEXT = 500;
+/** The longest file path. */
+export const CARD_MAX_PATH = 1024;
 /** A compiler's error code, a due date and a time zone's name. */
-const MAX_CODE = 80;
+export const CARD_MAX_CODE = 80;
 
 export type Cell = string | number | boolean | null;
 
@@ -222,7 +227,7 @@ function readCell(v: unknown): Cell | undefined {
 
 function readColumn(v: unknown): TableCard['columns'][number] | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['label', 'numeric'])) return undefined;
-  if (!isText(v.label, MAX_COLUMN_LABEL) || !maybe(v.numeric, isFlag)) return undefined;
+  if (!isText(v.label, CARD_MAX_COLUMN_LABEL) || !maybe(v.numeric, isFlag)) return undefined;
   return v.numeric ? { label: v.label, numeric: true } : { label: v.label };
 }
 
@@ -230,7 +235,7 @@ const textLength = (row: Cell[]) => row.reduce<number>((n, c) => n + (typeof c =
 
 function readTable(v: Record<string, unknown>): TableCard | undefined {
   if (!onlyKeys(v, ['kind', 'title', 'columns', 'rows', 'more'])) return undefined;
-  if (!maybe(v.title, (t) => isText(t, MAX_TITLE)) || !maybe(v.more, isPositive)) return undefined;
+  if (!maybe(v.title, (t) => isText(t, CARD_MAX_TITLE)) || !maybe(v.more, isPositive)) return undefined;
   const columns = readList(v.columns, 1, CARD_MAX_COLUMNS, readColumn);
   if (!columns) return undefined;
   const rows = readList(v.rows, 0, CARD_MAX_ROWS, (row) => readList(row, columns.length, columns.length, readCell));
@@ -247,7 +252,7 @@ function readTable(v: Record<string, unknown>): TableCard | undefined {
 function readCalcLine(v: unknown): CalcLine | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['expression', 'result'])) return undefined;
   const { expression, result } = v;
-  return isText(expression, MAX_LINE) && isText(result, MAX_LINE) ? { expression, result } : undefined;
+  return isText(expression, CARD_MAX_LINE) && isText(result, CARD_MAX_LINE) ? { expression, result } : undefined;
 }
 
 function readCalc(v: Record<string, unknown>): CalcCard | undefined {
@@ -261,16 +266,17 @@ const PAGE_KEYS = ['kind', 'url', 'site', 'title', 'description', 'words', 'minu
 function readPage(v: Record<string, unknown>): PageCard | undefined {
   const { url, site, title, description, words, minutes, published, cut } = v;
   if (!onlyKeys(v, PAGE_KEYS) || !isSourceUrl(url)) return undefined;
-  if (!isText(site, MAX_LINE) || !isText(title, MAX_LINE)) return undefined;
-  if (!maybe(description, (d) => isText(d, MAX_DESCRIPTION)) || !isCount(words) || !isCount(minutes)) return undefined;
+  if (!isText(site, CARD_MAX_LINE) || !isText(title, CARD_MAX_LINE)) return undefined;
+  if (!maybe(description, (d) => isText(d, CARD_MAX_DESCRIPTION)) || !isCount(words) || !isCount(minutes))
+    return undefined;
   if (!maybe(published, isWeatherDate) || !maybe(cut, isFlag)) return undefined;
   return defined({ ...(v as unknown as PageCard) });
 }
 
 function readItem(v: unknown): ListItem | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['id', 'text', 'due', 'done', 'created'])) return undefined;
-  if (!isCount(v.id) || !isText(v.text, MAX_ITEM_TEXT)) return undefined;
-  if (!maybe(v.due, (d) => isText(d, MAX_CODE)) || !maybe(v.done, isFlag) || !maybe(v.created, isCount))
+  if (!isCount(v.id) || !isText(v.text, CARD_MAX_ITEM_TEXT)) return undefined;
+  if (!maybe(v.due, (d) => isText(d, CARD_MAX_CODE)) || !maybe(v.done, isFlag) || !maybe(v.created, isCount))
     return undefined;
   return defined({ ...(v as unknown as ListItem) });
 }
@@ -303,14 +309,14 @@ function readSpans(v: unknown, length: number): [number, number][] | undefined {
 function readHit(v: unknown): MatchHit | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['line', 'text', 'spans'])) return undefined;
   const { line, text } = v;
-  if (!isPositive(line) || !isLine(text, MAX_DESCRIPTION)) return undefined;
+  if (!isPositive(line) || !isLine(text, CARD_MAX_DESCRIPTION)) return undefined;
   if (v.spans === undefined) return { line, text };
   const spans = readSpans(v.spans, text.length);
   return spans && { line, text, spans };
 }
 
 function readFile(v: unknown): MatchFile | undefined {
-  if (!isRecord(v) || !onlyKeys(v, ['path', 'hits']) || !isText(v.path, MAX_PATH)) return undefined;
+  if (!isRecord(v) || !onlyKeys(v, ['path', 'hits']) || !isText(v.path, CARD_MAX_PATH)) return undefined;
   const hits = readList(v.hits, 1, CARD_MAX_HITS, readHit);
   return hits && { path: v.path, hits };
 }
@@ -319,7 +325,7 @@ const hitCount = (files: MatchFile[]) => files.reduce((n, f) => n + f.hits.lengt
 
 function readMatches(v: Record<string, unknown>): MatchesCard | undefined {
   if (!onlyKeys(v, ['kind', 'query', 'files', 'total', 'more'])) return undefined;
-  if (!maybe(v.query, (q) => isText(q, MAX_LINE)) || !maybe(v.more, isPositive)) return undefined;
+  if (!maybe(v.query, (q) => isText(q, CARD_MAX_LINE)) || !maybe(v.more, isPositive)) return undefined;
   const files = readList(v.files, 1, CARD_MAX_FILES, readFile);
   if (!files || hitCount(files) > CARD_MAX_HITS) return undefined;
   if (!isCount(v.total) || v.total - hitCount(files) !== ((v.more as number | undefined) ?? 0)) return undefined;
@@ -328,9 +334,9 @@ function readMatches(v: Record<string, unknown>): MatchesCard | undefined {
 
 function readProblem(v: unknown): Problem | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['file', 'line', 'column', 'severity', 'message', 'code'])) return undefined;
-  if (!isText(v.file, MAX_PATH) || !isText(v.message, MAX_DESCRIPTION)) return undefined;
+  if (!isText(v.file, CARD_MAX_PATH) || !isText(v.message, CARD_MAX_DESCRIPTION)) return undefined;
   if (v.severity !== 'error' && v.severity !== 'warning') return undefined;
-  if (!maybe(v.line, isPositive) || !maybe(v.column, isPositive) || !maybe(v.code, (c) => isText(c, MAX_CODE)))
+  if (!maybe(v.line, isPositive) || !maybe(v.column, isPositive) || !maybe(v.code, (c) => isText(c, CARD_MAX_CODE)))
     return undefined;
   return defined({ ...(v as unknown as Problem) });
 }
@@ -375,8 +381,9 @@ function readJson(v: Record<string, unknown>): JsonCard | undefined {
   return hasPlainStrings(text) ? { kind: 'json', text } : undefined;
 }
 
-function isTimeZone(v: unknown): v is string {
-  if (!isText(v, MAX_CODE)) return false;
+/** Whether this is a time zone the clock can be read in. */
+export function isTimeZone(v: unknown): v is string {
+  if (!isText(v, CARD_MAX_CODE)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: v });
     return true;
@@ -391,12 +398,12 @@ const isMoment = (v: unknown): v is number => isCount(v) && !Number.isNaN(new Da
 function readZone(v: unknown): ClockZone | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['label', 'timeZone'])) return undefined;
   const { label, timeZone } = v;
-  return isText(label, MAX_TITLE) && isTimeZone(timeZone) ? { label, timeZone } : undefined;
+  return isText(label, CARD_MAX_TITLE) && isTimeZone(timeZone) ? { label, timeZone } : undefined;
 }
 
 function readClock(v: Record<string, unknown>): ClockCard | undefined {
   if (!onlyKeys(v, ['kind', 'at', 'zones']) || !isMoment(v.at)) return undefined;
-  const zones = readList(v.zones, 1, MAX_ZONES, readZone);
+  const zones = readList(v.zones, 1, CARD_MAX_ZONES, readZone);
   return zones && { kind: 'clock', at: v.at, zones };
 }
 
@@ -496,10 +503,10 @@ export function buildTableCard(input: { title?: string; columns: string[]; rows:
   const rows = fittingRows(input.rows, input.columns.length);
   if (!rows) return undefined;
   const columns = input.columns.slice(0, CARD_MAX_COLUMNS).map((label, i) => {
-    const column = { label: plainLabel(label, MAX_COLUMN_LABEL) };
+    const column = { label: plainLabel(label, CARD_MAX_COLUMN_LABEL) };
     return isNumeric(rows.map((row) => row[i])) ? { ...column, numeric: true as const } : column;
   });
-  const title = optionalLabel(input.title, MAX_TITLE);
+  const title = optionalLabel(input.title, CARD_MAX_TITLE);
   const more = leftOut(input.rows.length - rows.length);
   return checked(defined<TableCard>({ kind: 'table', title, columns, rows, more }));
 }
@@ -507,8 +514,8 @@ export function buildTableCard(input: { title?: string; columns: string[]; rows:
 /** Lines past the cap are dropped: a calc card has nowhere to count them. */
 export function buildCalcCard(input: { lines: CalcLine[] }): CalcCard | undefined {
   const lines = input.lines.slice(0, CARD_MAX_CALC_LINES).map((line) => ({
-    expression: plainLabel(line.expression, MAX_LINE),
-    result: plainLabel(line.result, MAX_LINE),
+    expression: plainLabel(line.expression, CARD_MAX_LINE),
+    result: plainLabel(line.result, CARD_MAX_LINE),
   }));
   return checked({ kind: 'calc', lines });
 }
@@ -528,9 +535,9 @@ export function buildPageCard(input: Omit<PageCard, 'kind'>): PageCard | undefin
     defined({
       kind: 'page',
       url: canonicalUrl(input.url),
-      site: plainLabel(input.site, MAX_LINE),
-      title: plainLabel(input.title, MAX_LINE),
-      description: optionalLabel(input.description, MAX_DESCRIPTION),
+      site: plainLabel(input.site, CARD_MAX_LINE),
+      title: plainLabel(input.title, CARD_MAX_LINE),
+      description: optionalLabel(input.description, CARD_MAX_DESCRIPTION),
       words: Math.round(input.words),
       minutes: Math.round(input.minutes),
       published: isWeatherDate(input.published) ? input.published : undefined,
@@ -552,8 +559,8 @@ function tidyItem(item: ListItemInput): ListItem | undefined {
   return readItem(
     defined({
       id: item.id,
-      text: plainLabel(item.text, MAX_ITEM_TEXT),
-      due: optionalLabel(item.due, MAX_CODE),
+      text: plainLabel(item.text, CARD_MAX_ITEM_TEXT),
+      due: optionalLabel(item.due, CARD_MAX_CODE),
       done: item.done ? (true as const) : undefined,
       created: item.created,
     }),
@@ -619,7 +626,7 @@ function tidyHit(hit: MatchHit): MatchHit | undefined {
   const indent = hit.text.length - hit.text.trimStart().length;
   const raw = hit.text.slice(indent, indent + RAW_LINE);
   const cut = hit.text.length > indent + RAW_LINE;
-  const text = plainLabel(cut ? `${raw}…` : raw, MAX_DESCRIPTION);
+  const text = plainLabel(cut ? `${raw}…` : raw, CARD_MAX_DESCRIPTION);
   // A span that starts in the indentation starts with the line; one that was never on the line stays unusable.
   const spans = hit.spans?.map(([start, end]): [number, number] => [
     start < 0 ? start : Math.max(0, start - indent),
@@ -634,7 +641,7 @@ function fittingFiles(files: MatchFile[]): MatchFile[] {
   let room = CARD_MAX_HITS;
   for (const file of files) {
     if (kept.length === CARD_MAX_FILES || room === 0) break;
-    const path = plainLabel(file.path, MAX_PATH);
+    const path = plainLabel(file.path, CARD_MAX_PATH);
     const hits = path ? firstReadable(file.hits, room, tidyHit) : [];
     if (hits.length === 0) continue;
     kept.push({ path, hits });
@@ -656,7 +663,7 @@ export function buildMatchesCard(input: {
   const files = fittingFiles(input.files);
   const total = Math.max(input.total ?? 0, hitCount(input.files) + (input.more ?? 0));
   const more = leftOut(total - hitCount(files));
-  const query = optionalLabel(input.query, MAX_LINE);
+  const query = optionalLabel(input.query, CARD_MAX_LINE);
   return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more }));
 }
 
@@ -666,12 +673,12 @@ const position = (n: number | undefined) => (isPositive(n) ? n : undefined);
 function tidyProblem(item: Problem): Problem | undefined {
   return readProblem(
     defined({
-      file: plainLabel(item.file, MAX_PATH),
+      file: plainLabel(item.file, CARD_MAX_PATH),
       line: position(item.line),
       column: position(item.column),
       severity: item.severity,
-      message: plainLabel(item.message, MAX_DESCRIPTION),
-      code: optionalLabel(item.code, MAX_CODE),
+      message: plainLabel(item.message, CARD_MAX_DESCRIPTION),
+      code: optionalLabel(item.code, CARD_MAX_CODE),
     }),
   );
 }
@@ -699,8 +706,8 @@ export function buildJsonCard(text: string): JsonCard | undefined {
 /** The card for the time somewhere else: the first three places asked about. */
 export function buildClockCard(input: { at: number; zones: ClockZone[] }): ClockCard | undefined {
   const zones = input.zones
-    .slice(0, MAX_ZONES)
-    .map(({ label, timeZone }) => ({ label: plainLabel(label, MAX_TITLE), timeZone }));
+    .slice(0, CARD_MAX_ZONES)
+    .map(({ label, timeZone }) => ({ label: plainLabel(label, CARD_MAX_TITLE), timeZone }));
   return checked({ kind: 'clock', at: input.at, zones });
 }
 

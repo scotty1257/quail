@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { CardDisplay } from '../interaction/card';
 import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
@@ -139,6 +140,12 @@ export interface ToolResult {
    * or buildCompanyDisplay. Like `map`, the model never sees it.
    */
   finance?: FinanceDisplay;
+  /**
+   * A table, calculation, page, list, set of matches or problems, JSON tree or clock for the clients to draw, built
+   * with the builders in src/interaction/card.ts. Like `map`, the model never sees it. A failed call keeps it only
+   * when cardSurvivesFailure says so.
+   */
+  card?: CardDisplay;
 }
 
 /** A picture a tool saved for the user to see: its absolute path, and its type from its bytes. */

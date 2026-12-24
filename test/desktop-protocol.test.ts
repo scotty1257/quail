@@ -55,7 +55,16 @@ describe('valid and invalid frame fixtures', () => {
       'event-status-changed-context.json',
       'event-status-changed-title.json',
       'event-tool-draft.json',
+      'event-tool-end-card-calc.json',
+      'event-tool-end-card-clock.json',
+      'event-tool-end-card-json.json',
+      'event-tool-end-card-list.json',
+      'event-tool-end-card-matches.json',
+      'event-tool-end-card-page.json',
+      'event-tool-end-card-problems.json',
+      'event-tool-end-card-table.json',
       'event-tool-end-finance.json',
+      'event-tool-end-map-climb.json',
       'event-tool-end-map-route.json',
       'event-tool-end-map.json',
       'event-tool-end-sources.json',
@@ -301,8 +310,8 @@ describe('request params are checked against their method', () => {
 });
 
 describe('version', () => {
-  it('is 1.23 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
-    expect(PROTOCOL).toEqual({ major: 1, minor: 23 });
+  it('is 1.24 and offers viewer3d, voice and mockups from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 24 });
     expect(CAPABILITIES).toContain('viewer3d');
     expect(CAPABILITIES).toContain('voice');
     expect(CAPABILITIES).toContain('mockups');

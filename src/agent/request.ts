@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { type CardDisplay, readCardDisplay } from '../interaction/card';
 import { readSources, type Source } from '../interaction/citations';
 import { type FinanceDisplay, readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
@@ -79,8 +80,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 /**
  * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970) on
  * the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`) and the pages a
- * search found (`sources`), the pictures it made (`shownImages`), the forecast a weather result fetched (`weather`)
- * and the prices or company figures a finance result fetched (`finance`). They are for the transcript a client draws.
+ * search found (`sources`), the pictures it made (`shownImages`), the forecast a weather result fetched (`weather`),
+ * the prices or company figures a finance result fetched (`finance`) and a display card (`card`). They are for the
+ * transcript a client draws.
  * None reaches a model: canonicalMessage copies only the fields below, so the request and the cached prefix are the
  * same bytes with or without them.
  *
@@ -104,6 +106,7 @@ export type StoredMessage = Message & {
   shownImages?: ShownImage[];
   weather?: WeatherDisplay;
   finance?: FinanceDisplay;
+  card?: CardDisplay;
   ownWords?: string;
   unread?: string[];
   label?: string;
@@ -147,6 +150,11 @@ export function shownWeather(m: Message): WeatherDisplay | undefined {
 /** The finance card a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
 export function shownFinance(m: Message): FinanceDisplay | undefined {
   return m.role === 'tool' ? readFinanceDisplay((m as StoredMessage).finance) : undefined;
+}
+
+/** The display card a stored tool result carries, or undefined; read as strictly as a frame, like shownMap. */
+export function shownCard(m: Message): CardDisplay | undefined {
+  return m.role === 'tool' ? readCardDisplay((m as StoredMessage).card) : undefined;
 }
 
 /**

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_FRAME_BYTES } from '../src/engine/protocol';
+import { OUTPUT_LIMIT_CHARS } from '../src/engine/host';
+import { decodeFrame, MAX_FRAME_BYTES } from '../src/engine/protocol';
+import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildCalcCard,
   buildClockCard,
@@ -93,6 +95,16 @@ const bytes = (card: unknown) => Buffer.byteLength(JSON.stringify(card));
 const cellRows = (cell: unknown) => ({ ...table, columns: [{ label: 'a' }], rows: [[cell]] });
 const hitWith = (over: object) => ({ ...matches, files: [{ ...file, hits: [{ ...hit, ...over }] }] });
 
+/** A tool_end event carrying `card`, as the hub would frame it. */
+const toolEnd = (card: unknown, output = 'text') => ({
+  type: 'tool_end',
+  id: 'c1',
+  name: 'mcp__db__query',
+  label: 'query',
+  ms: 12,
+  result: { output, summary: 'done', card },
+});
+
 describe('reading a card', () => {
   const VALID: Record<string, CardDisplay> = {
     table,
@@ -110,7 +122,8 @@ describe('reading a card', () => {
     clock,
   };
 
-  it.each(Object.entries(VALID))('round-trips %s as a fresh copy', (_name, card) => {
+  it.each(Object.entries(VALID))('round-trips %s as a fresh copy, and the hub frame takes it', (_name, card) => {
+    expect(agentEventSchema.safeParse(toolEnd(JSON.parse(JSON.stringify(card)))).success).toBe(true);
     const read = readCardDisplay(JSON.parse(JSON.stringify(card)));
     expect(read).toEqual(JSON.parse(JSON.stringify(card)));
     expect(readCardDisplay(card)).not.toBe(card);
@@ -220,8 +233,13 @@ describe('reading a card', () => {
     'a time past any date': { ...clock, at: 9e15 },
   };
 
-  it.each(Object.entries(INVALID))('refuses %s', (_name, value) => {
+  it.each(Object.entries(INVALID))('refuses %s, and so does the hub frame', (_name, value) => {
     expect(readCardDisplay(value)).toBeUndefined();
+    expect(agentEventSchema.safeParse(toolEnd(value)).success).toBe(false);
+  });
+
+  it('lets a tool result without a card through the hub frame as before', () => {
+    expect(agentEventSchema.safeParse(toolEnd(undefined)).success).toBe(true);
   });
 });
 
@@ -340,6 +358,11 @@ describe('a table from JSON', () => {
 });
 
 describe('the other builders', () => {
+  it('writes a lone surrogate as the replacement mark, which JSON does not have to escape', () => {
+    const card = buildCalcCard({ lines: [{ expression: 'a\ud800b\udc00', result: '😀' }] });
+    expect(card?.lines).toEqual([{ expression: 'a\ufffdb\ufffd', result: '😀' }]);
+  });
+
   it('cuts calc lines and clock zones to their caps', () => {
     const built = buildCalcCard({ lines: times(20, () => ({ expression: '1 +\n1', result: '2' })) });
     expect(built?.lines).toHaveLength(CARD_MAX_CALC_LINES);
@@ -571,10 +594,16 @@ describe('the other builders', () => {
     expect(card?.files[0].hits[0]).toEqual({ line: 1, text: 'foo …', spans: [[0, 3]] });
   });
 
-  it('keeps the largest card of each kind under a frame', () => {
-    const long = '€'.repeat(5000);
-    const spans = times(150, (i): [number, number] => [i * 2, i * 2 + 1]);
-    const cards = [
+  /** The largest card of every kind a builder makes from `unit` repeated, and matches of one-letter spans. */
+  const largest = (unit: string) => {
+    const long = unit.repeat(5000);
+    const spans = times(300, (i): [number, number] => [i, i + 1]);
+    return [
+      buildTableCard({
+        title: long,
+        columns: times(CARD_MAX_COLUMNS, () => long),
+        rows: times(CARD_MAX_ROWS, () => times(CARD_MAX_COLUMNS, () => long)),
+      }),
       buildCalcCard({ lines: times(9, () => ({ expression: long, result: long })) }),
       buildPageCard({
         ...page,
@@ -586,17 +615,31 @@ describe('the other builders', () => {
       buildListCard({ of: 'memories', items: times(99, (id) => ({ id, text: long, due: long })) }),
       buildMatchesCard({
         query: long,
-        files: times(40, () => ({ path: long, hits: times(10, () => ({ line: 1, text: long, spans })) })),
+        files: times(40, () => ({ path: long, hits: times(10, () => ({ line: 999_999_999, text: long, spans })) })),
       }),
       buildProblemsCard({
         items: times(99, () => ({ file: long, severity: 'error' as const, message: long, code: long })),
       }),
-      buildJsonCard(JSON.stringify('€'.repeat(CARD_MAX_JSON - 2))),
+      // One string of the unit up to the cap: a quote or a backslash escaped, anything else as it is.
+      buildJsonCard(
+        unit === '"' || unit === '\\'
+          ? JSON.stringify(unit.repeat(CARD_MAX_JSON / 2 - 1))
+          : `"${unit.repeat(CARD_MAX_JSON - 2)}"`,
+      ),
       buildClockCard({ at: 1, zones: times(3, () => ({ ...zone, label: long })) }),
     ];
-    for (const card of cards) {
+  };
+
+  // Three bytes a unit, two bytes once escaped, and a lone surrogate, which JSON would write as six (\udxxx).
+  it.each(['€', '"', '\\', '\ud800'])('fits the largest card of each kind of %j in one whole frame', (unit) => {
+    // The output the hub sends beside a card is cut to OUTPUT_LIMIT_CHARS; a control character costs most.
+    const output = '\u0001'.repeat(OUTPUT_LIMIT_CHARS);
+    for (const card of largest(unit)) {
       expect(card).toBeDefined();
-      expect(bytes(card)).toBeLessThan(MAX_FRAME_BYTES);
+      const event = toolEnd(card, output);
+      const line = JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, turnId: 't1', at: 1, event });
+      expect(Buffer.byteLength(line), card?.kind).toBeLessThan(MAX_FRAME_BYTES);
+      expect(decodeFrame(line).ok, card?.kind).toBe(true);
     }
   });
 });

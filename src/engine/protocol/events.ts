@@ -1,5 +1,26 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
+import {
+  CARD_MAX_CALC_LINES,
+  CARD_MAX_CELL,
+  CARD_MAX_CODE,
+  CARD_MAX_COLUMN_LABEL,
+  CARD_MAX_COLUMNS,
+  CARD_MAX_DESCRIPTION,
+  CARD_MAX_FILES,
+  CARD_MAX_HITS,
+  CARD_MAX_ITEM_TEXT,
+  CARD_MAX_ITEMS,
+  CARD_MAX_JSON,
+  CARD_MAX_LINE,
+  CARD_MAX_PATH,
+  CARD_MAX_PROBLEMS,
+  CARD_MAX_ROWS,
+  CARD_MAX_TITLE,
+  CARD_MAX_ZONES,
+  isTimeZone,
+  readCardDisplay,
+} from '../../interaction/card';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
 import {
   ASSET_KINDS,
@@ -22,7 +43,17 @@ import {
   MARKET_STATES,
 } from '../../interaction/finance';
 import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
-import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
+import {
+  MAP_MAX_ELEVATION,
+  MAP_MAX_LABEL,
+  MAP_MAX_MEASURE,
+  MAP_MAX_POINTS,
+  MAP_MAX_PROFILE,
+  MAP_MAX_ROUTE,
+  MAP_MAX_STEP_TEXT,
+  MAP_MAX_STEPS,
+  MAP_TURNS,
+} from '../../interaction/map';
 import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedetails';
 import { isPlainLine } from '../../interaction/plainline';
 import { QUESTION_LIMITS } from '../../interaction/question';
@@ -128,6 +159,17 @@ const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
 /** What is known about a numbered place, by the reader the page uses, so the two never disagree. */
 const placeDetails = z.custom<PlaceDetails>((v) => readPlaceDetails(v) !== undefined);
 
+/** One direction of a route. */
+const mapStep = z.strictObject({
+  text: z
+    .string()
+    .min(1)
+    .refine((text) => isPlainLine(text, MAP_MAX_STEP_TEXT)),
+  distance: mapMeasure,
+  turn: z.enum(MAP_TURNS),
+});
+const elevation = z.number().min(-MAP_MAX_ELEVATION).max(MAP_MAX_ELEVATION);
+
 /**
  * The map a place or route result carries for the clients (src/interaction/map.ts MapDisplay, whose readMapDisplay
  * applies the same rules by hand for the page). Strict all the way down, unlike the rest of a tool result: a client
@@ -146,8 +188,13 @@ const mapDisplaySchema = z
     travel: z.enum(['car', 'bike', 'foot']).optional(),
     distance: mapMeasure.optional(),
     duration: mapMeasure.optional(),
+    steps: z.array(mapStep).max(MAP_MAX_STEPS).optional(),
+    profile: z.array(elevation).min(2).max(MAP_MAX_PROFILE).optional(),
+    climb: mapMeasure.optional(),
+    descent: mapMeasure.optional(),
   })
-  .refine((map) => map.points.length > 0 || map.origin !== undefined);
+  .refine((map) => map.points.length > 0 || map.origin !== undefined)
+  .refine((map) => map.profile === undefined || map.route !== undefined);
 
 /** A temperature on a weather card, in °C or °F. */
 const weatherTemp = z.number().min(-WEATHER_MAX_TEMP).max(WEATHER_MAX_TEMP);
@@ -294,6 +341,146 @@ const companyDisplaySchema = z.strictObject({
  */
 const financeDisplaySchema = z.discriminatedUnion('kind', [quoteDisplaySchema, companyDisplaySchema]);
 
+/** A line of plain text on a card, which only a table cell or a matched line may leave empty. */
+const cardLine = (max: number) => z.string().refine((text) => isPlainLine(text, max));
+const cardText = (max: number) => cardLine(max).min(1);
+const cardTitle = cardText(CARD_MAX_TITLE);
+const flag = z.literal(true).optional();
+const leftOut = positive.optional();
+/**
+ * For the rules that span fields (row widths and the table's text, spans and totals, JSON's validity and depth), the
+ * card's own reader is the refinement, so they are written once.
+ */
+const readable = (card: unknown) => readCardDisplay(card) !== undefined;
+
+const tableCardSchema = z
+  .strictObject({
+    kind: z.literal('table'),
+    title: cardTitle.optional(),
+    columns: z
+      .array(z.strictObject({ label: cardText(CARD_MAX_COLUMN_LABEL), numeric: flag }))
+      .min(1)
+      .max(CARD_MAX_COLUMNS),
+    rows: z
+      .array(z.array(z.union([z.null(), z.boolean(), z.number(), cardLine(CARD_MAX_CELL)])).max(CARD_MAX_COLUMNS))
+      .max(CARD_MAX_ROWS),
+    more: leftOut,
+  })
+  .refine(readable);
+
+const calcCardSchema = z.strictObject({
+  kind: z.literal('calc'),
+  lines: z
+    .array(z.strictObject({ expression: cardText(CARD_MAX_LINE), result: cardText(CARD_MAX_LINE) }))
+    .min(1)
+    .max(CARD_MAX_CALC_LINES),
+});
+
+const pageCardSchema = z.strictObject({
+  kind: z.literal('page'),
+  url: z.string().refine(isSourceUrl),
+  site: cardText(CARD_MAX_LINE),
+  title: cardText(CARD_MAX_LINE),
+  description: cardText(CARD_MAX_DESCRIPTION).optional(),
+  words: count,
+  minutes: count,
+  published: z.string().refine(isWeatherDate).optional(),
+  cut: flag,
+});
+
+const listCardSchema = z.strictObject({
+  kind: z.literal('list'),
+  of: z.enum(['todos', 'notes', 'memories']),
+  items: z
+    .array(
+      z.strictObject({
+        id: count,
+        text: cardText(CARD_MAX_ITEM_TEXT),
+        due: cardText(CARD_MAX_CODE).optional(),
+        done: flag,
+        created: count.optional(),
+      }),
+    )
+    .max(CARD_MAX_ITEMS),
+  changed: count.optional(),
+  more: leftOut,
+});
+
+const matchesCardSchema = z
+  .strictObject({
+    kind: z.literal('matches'),
+    query: cardText(CARD_MAX_LINE).optional(),
+    files: z
+      .array(
+        z.strictObject({
+          path: cardText(CARD_MAX_PATH),
+          hits: z
+            .array(
+              z.strictObject({
+                line: positive,
+                text: cardLine(CARD_MAX_DESCRIPTION),
+                spans: z.array(z.tuple([count, count])).optional(),
+              }),
+            )
+            .min(1)
+            .max(CARD_MAX_HITS),
+        }),
+      )
+      .min(1)
+      .max(CARD_MAX_FILES),
+    total: count,
+    more: leftOut,
+  })
+  .refine(readable);
+
+const problemsCardSchema = z.strictObject({
+  kind: z.literal('problems'),
+  items: z
+    .array(
+      z.strictObject({
+        file: cardText(CARD_MAX_PATH),
+        line: positive.optional(),
+        column: positive.optional(),
+        severity: z.enum(['error', 'warning']),
+        message: cardText(CARD_MAX_DESCRIPTION),
+        code: cardText(CARD_MAX_CODE).optional(),
+      }),
+    )
+    .min(1)
+    .max(CARD_MAX_PROBLEMS),
+  more: leftOut,
+});
+
+const jsonCardSchema = z
+  .strictObject({ kind: z.literal('json'), text: z.string().max(CARD_MAX_JSON) })
+  .refine(readable);
+
+const clockCardSchema = z.strictObject({
+  kind: z.literal('clock'),
+  // The last millisecond a JavaScript Date holds.
+  at: count.max(8_640_000_000_000_000),
+  zones: z
+    .array(z.strictObject({ label: cardTitle, timeZone: z.string().refine(isTimeZone) }))
+    .min(1)
+    .max(CARD_MAX_ZONES),
+});
+
+/**
+ * The display card a tool result carries for the clients (1.24; src/interaction/card.ts CardDisplay, whose
+ * readCardDisplay applies the same rules by hand for the page). Strict like the map: a client draws this, so an unknown
+ * key, a list over its cap or a string with a control character refuses the frame.
+ */
+const cardDisplaySchema = z.discriminatedUnion('kind', [
+  tableCardSchema,
+  calcCardSchema,
+  pageCardSchema,
+  listCardSchema,
+  matchesCardSchema,
+  problemsCardSchema,
+  jsonCardSchema,
+  clockCardSchema,
+]);
+
 /**
  * The sources a search result carries for the clients (src/interaction/citations.ts Source), numbered by position.
  * Strict like the map, and by the same predicates readSources uses, so the two never disagree: a client links to
@@ -309,7 +496,8 @@ const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime
 
 /**
  * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources, pictures, forecast
- * (`weather`, 1.18) and prices or company figures (`finance`, 1.23) it found for the clients.
+ * (`weather`, 1.18), prices or company figures (`finance`, 1.23) and a display card (`card`, 1.24) it found for the
+ * clients.
  */
 const toolResultSchema = z.looseObject({
   output: z.string(),
@@ -319,6 +507,7 @@ const toolResultSchema = z.looseObject({
   shownImages: shownImagesSchema.optional(),
   weather: weatherDisplaySchema.optional(),
   finance: financeDisplaySchema.optional(),
+  card: cardDisplaySchema.optional(),
 });
 
 /**

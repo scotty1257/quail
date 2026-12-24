@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
+import { cardSurvivesFailure } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -181,6 +182,7 @@ export class ToolRunner {
       if (shown?.shownImages) message.shownImages = shown.shownImages;
       if (shown?.weather) message.weather = shown.weather;
       if (shown?.finance) message.finance = shown.finance;
+      if (shown?.card) message.card = shown.card;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -385,8 +387,9 @@ export class ToolRunner {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    // A failed call has no places, sources, pictures, forecast or prices to show, whatever it attached.
-    if (result.isError && (result.map || result.sources || result.shownImages || result.weather || result.finance))
+    // A failed call has no places, sources, pictures, forecast or prices to show, whatever it attached. Its card stays
+    // only when it says why the call failed (cardSurvivesFailure).
+    if (result.isError)
       result = {
         ...result,
         map: undefined,
@@ -394,6 +397,7 @@ export class ToolRunner {
         shownImages: undefined,
         weather: undefined,
         finance: undefined,
+        card: result.card && cardSurvivesFailure(result.card) ? result.card : undefined,
       };
     if (salvaged) result = { ...result, output: `${result.output}\n\n${salvageNote(salvaged, !result.isError)}` };
     answer.answer(editedNote + result.output, result.images, {
@@ -402,6 +406,7 @@ export class ToolRunner {
       shownImages: result.shownImages,
       weather: result.weather,
       finance: result.finance,
+      card: result.card,
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);

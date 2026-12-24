@@ -51,9 +51,10 @@ export interface MapOrigin extends Omit<MapPoint, 'details'> {
 export type MapTravel = 'car' | 'bike' | 'foot';
 const TRAVEL: readonly string[] = ['car', 'bike', 'foot'];
 
-const TURNS = ['depart', 'left', 'right', 'straight', 'uturn', 'roundabout', 'merge', 'arrive'] as const;
+/** The ways a direction can turn, as the route tool names them. */
+export const MAP_TURNS = ['depart', 'left', 'right', 'straight', 'uturn', 'roundabout', 'merge', 'arrive'] as const;
 /** Which way one direction of a route goes, for its arrow. */
-export type MapTurn = (typeof TURNS)[number];
+export type MapTurn = (typeof MAP_TURNS)[number];
 
 /** One direction of a route: a plain line of what to do, and how far in metres it then goes. */
 export interface MapStep {
@@ -119,7 +120,7 @@ function readVertex(v: unknown): [number, number] | undefined {
   return Array.isArray(v) && v.length === 2 && isLat(v[0]) && isLon(v[1]) ? [v[0], v[1]] : undefined;
 }
 
-const isTurn = (v: unknown): v is MapTurn => (TURNS as readonly unknown[]).includes(v);
+const isTurn = (v: unknown): v is MapTurn => (MAP_TURNS as readonly unknown[]).includes(v);
 const isElevation = (v: unknown): v is number => inRange(v, MAP_MAX_ELEVATION);
 const readElevation = (v: unknown) => (isElevation(v) ? v : undefined);
 

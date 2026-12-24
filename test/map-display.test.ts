@@ -7,6 +7,7 @@ import {
   MAP_MAX_POINTS,
   MAP_MAX_PROFILE,
   MAP_MAX_ROUTE,
+  MAP_MAX_STEP_TEXT,
   MAP_MAX_STEPS,
   type MapDisplay,
   mapsLinkText,
@@ -38,6 +39,23 @@ const toolEnd = (map: unknown) => ({
   ms: 12,
   result: { output: 'text', summary: '1 found', map },
 });
+
+const step = { text: 'Turn left onto Burnside Street', distance: 120, turn: 'left' } as const;
+/** A route with the three things bike and foot routes add. */
+const climbed = {
+  kind: 'map',
+  points: [cafe],
+  route: [
+    [45, -122],
+    [45.01, -122.01],
+  ],
+  steps: [step, { text: 'Arrive', distance: 0, turn: 'arrive' }],
+  profile: [12, 30.5, -2],
+  climb: 18,
+  descent: 0,
+};
+const withRoute = (over: object) => ({ ...climbed, ...over });
+const many = <T>(length: number, value: T) => Array.from({ length }, () => value);
 
 describe('reading a map value', () => {
   const VALID: Record<string, unknown> = {
@@ -71,6 +89,13 @@ describe('reading a map value', () => {
     'a place with every detail': { kind: 'map', points: [{ ...cafe, details: DETAILS }] },
     'a place with only its hours': { kind: 'map', points: [{ ...cafe, details: { hours: '24/7' } }] },
     'the poles and the date line': { kind: 'map', points: [{ lat: -90, lon: 180, label: '' }] },
+    'a route with steps and a climb': climbed,
+    'a route with no steps to list': withRoute({ steps: [] }),
+    'the most steps and samples': withRoute({
+      steps: many(MAP_MAX_STEPS, { ...step, text: 'x'.repeat(MAP_MAX_STEP_TEXT) }),
+      profile: many(MAP_MAX_PROFILE, MAP_MAX_ELEVATION),
+    }),
+    'a climb without a profile': { kind: 'map', points: [cafe], climb: 1, descent: 2 },
   };
 
   const INVALID: Record<string, unknown> = {
@@ -142,6 +167,23 @@ describe('reading a map value', () => {
     'a distance that is not a number': { kind: 'map', points: [cafe], distance: '16 km' },
     'a duration that is not finite': { kind: 'map', points: [cafe], duration: Number.POSITIVE_INFINITY },
     'a negative duration': { kind: 'map', points: [cafe], duration: -5 },
+    'too many steps': withRoute({ steps: many(MAP_MAX_STEPS + 1, step) }),
+    'an empty step': withRoute({ steps: [{ ...step, text: '' }] }),
+    'a long step': withRoute({ steps: [{ ...step, text: 'x'.repeat(MAP_MAX_STEP_TEXT + 1) }] }),
+    'a step with an escape': withRoute({ steps: [{ ...step, text: 'a\u001bb' }] }),
+    'a step with a bidi override': withRoute({ steps: [{ ...step, text: 'a\u202eb' }] }),
+    'an unknown turn': withRoute({ steps: [{ ...step, turn: 'jump' }] }),
+    'a negative step distance': withRoute({ steps: [{ ...step, distance: -1 }] }),
+    'a step without its distance': withRoute({ steps: [{ text: 'Go', turn: 'left' }] }),
+    'an extra key on a step': withRoute({ steps: [{ ...step, href: 'x' }] }),
+    'a profile of one': withRoute({ profile: [1] }),
+    'a profile over the cap': withRoute({ profile: many(MAP_MAX_PROFILE + 1, 1) }),
+    'an elevation that is not finite': withRoute({ profile: [1, Number.NaN] }),
+    'a profile without a route': withRoute({ route: undefined }),
+    'an elevation past anywhere': withRoute({ profile: [0, MAP_MAX_ELEVATION + 1] }),
+    'a depth past anywhere': withRoute({ profile: [-MAP_MAX_ELEVATION - 1, 0] }),
+    'a negative climb': withRoute({ climb: -1 }),
+    'a negative descent': withRoute({ descent: -1 }),
   };
 
   it.each(Object.entries(VALID))('accepts %s, and so does the hub frame', (_name, value) => {
@@ -492,47 +534,13 @@ describe('the link that opens a map in Apple Maps', () => {
   });
 });
 
-describe('a route with steps and a climb', () => {
-  const route: [number, number][] = [
-    [45, -122],
-    [45.01, -122.01],
-  ];
-  const step = { text: 'Turn left onto Burnside Street', distance: 120, turn: 'left' } as const;
-  const full = {
-    kind: 'map',
-    points: [cafe],
-    route,
-    steps: [step, { text: 'Arrive', distance: 0, turn: 'arrive' }],
-    profile: [12, 30.5, -2],
-    climb: 18,
-    descent: 0,
-  };
+describe('building a route with steps and a climb', () => {
+  const route = climbed.route as [number, number][];
 
-  it('reads all three additions as a fresh copy', () => {
-    const read = readMapDisplay(full);
-    expect(read).toEqual(full);
+  it('reads the additions as a fresh copy', () => {
+    const read = readMapDisplay(climbed);
     expect(read?.steps?.[0]).not.toBe(step);
-    expect(read?.profile).not.toBe(full.profile);
-  });
-
-  it.each([
-    ['too many steps', { steps: Array.from({ length: MAP_MAX_STEPS + 1 }, () => step) }],
-    ['an empty step', { steps: [{ ...step, text: '' }] }],
-    ['a long step', { steps: [{ ...step, text: 'x'.repeat(121) }] }],
-    ['a step with an escape', { steps: [{ ...step, text: 'a\u001bb' }] }],
-    ['an unknown turn', { steps: [{ ...step, turn: 'jump' }] }],
-    ['a negative step distance', { steps: [{ ...step, distance: -1 }] }],
-    ['an extra key on a step', { steps: [{ ...step, href: 'x' }] }],
-    ['a profile of one', { profile: [1] }],
-    ['a profile over the cap', { profile: Array.from({ length: MAP_MAX_PROFILE + 1 }, () => 1) }],
-    ['an elevation that is not finite', { profile: [1, Number.NaN] }],
-    ['a profile without a route', { route: undefined }],
-    ['an elevation past anywhere', { profile: [0, MAP_MAX_ELEVATION + 1] }],
-    ['a depth past anywhere', { profile: [-MAP_MAX_ELEVATION - 1, 0] }],
-    ['a negative climb', { climb: -1 }],
-    ['a negative descent', { descent: -1 }],
-  ])('refuses %s', (_name, over) => {
-    expect(readMapDisplay({ ...full, ...over })).toBeUndefined();
+    expect(read?.profile).not.toBe(climbed.profile);
   });
 
   it('builds them tidy, trimmed to the caps and only beside a route', () => {
