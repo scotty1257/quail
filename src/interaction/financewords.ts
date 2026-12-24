@@ -86,7 +86,7 @@ function isLaterDay(q: Pick<Quote, 'zone'>, at: number, now: number): boolean {
 
 /**
  * The session a quote's day change is from, for a card fetched at `at` and read at `now`, by the days of its market. An
- * open market is not enough for `today`: a fund is priced once in the evening, and a halted share keeps an old price.
+ * open market is not enough for `today`: a halted or little traded share keeps an old price.
  */
 export function sessionOf(q: Dated, at: number, now: number): Session {
   if (isLaterDay(q, at, now)) return 'past';

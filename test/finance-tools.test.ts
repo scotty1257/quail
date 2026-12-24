@@ -81,15 +81,27 @@ describe('quote, one symbol', () => {
     expect(output).toContain(`EST, ${state}.`);
   });
 
-  it('says last session of a fund priced the evening before, though the market is open', async () => {
+  it('says last session of a share last traded the day before, though the market is open', async () => {
     vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-23T18:00:00Z'));
     yahoo.charts.AAPL = chartReply({
-      instrumentType: 'MUTUALFUND',
       regularMarketTime: Date.parse('2026-12-22T23:00:00Z') / 1000,
     });
     const { output } = await quote('AAPL');
     expect(output).toContain('(+0.26%) last session. ');
     expect(output).toContain('As of Tue 22 Dec, 6:00 PM EST, market open.');
+  });
+
+  it('says last session of a fund, though Yahoo stamps its price this morning', async () => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-23T18:00:00Z'));
+    yahoo.charts.VFIAX = chartReply({
+      symbol: 'VFIAX',
+      instrumentType: 'MUTUALFUND',
+      regularMarketTime: Date.parse('2026-12-23T13:07:00Z') / 1000,
+    });
+    const result = await quote('VFIAX');
+    expect(result.output).toContain('(+0.26%) last session. ');
+    expect(result.output).toContain('As of Wed 23 Dec, 8:07 AM EST, market closed.');
+    expect(quotesOf(result)[0].state).toBe('closed');
   });
 
   it("fetches the page's four ranges and the asked one, each once", async () => {

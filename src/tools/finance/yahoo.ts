@@ -257,7 +257,7 @@ function readMeta(meta: unknown, range: FinanceRange): Meta {
   const currency = label(at(meta, 'currency'));
   const zone = at(meta, 'exchangeTimezoneName');
   if (!asset || price === undefined || !isFinanceSeconds(seconds) || !symbol || !currency) throw unreadable();
-  const quote = {
+  const quote: Omit<Meta, 'decimals'> = {
     symbol,
     name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
     exchange: exchangeName(meta, asset),
@@ -268,7 +268,9 @@ function readMeta(meta: unknown, range: FinanceRange): Meta {
     previousClose: previousClose(meta, range, isPrice) ?? price,
     marketTime: Math.round(seconds * 1000),
     ...(isFinanceZone(zone) ? { zone } : {}),
-    state: marketState(at(meta, 'currentTradingPeriod'), Date.now()),
+    // A fund is priced once a day, after the close, and never trades in a session. Yahoo stamps that price anew each
+    // morning, so its time cannot show that it is the day before's.
+    state: asset === 'fund' ? 'closed' : marketState(at(meta, 'currentTradingPeriod'), Date.now()),
     dayLow: isPrice(at(meta, 'regularMarketDayLow')),
     dayHigh: isPrice(at(meta, 'regularMarketDayHigh')),
     yearLow: isPrice(at(meta, 'fiftyTwoWeekLow')),

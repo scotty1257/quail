@@ -108,10 +108,9 @@ describe('what a change is over', () => {
   });
 
   it('is the last session for a price from an earlier day, though the market is open', () => {
-    // A mutual fund is priced once, in the evening.
-    const fund = priced('open', Date.parse('2026-12-22T23:00:00Z'));
-    expect(sessionOf(fund, AT, AT)).toBe('last');
-    expect(changeWhen('1d', fund, AT, AT)).toBe('last session');
+    const halted = priced('open', Date.parse('2026-12-22T23:00:00Z'));
+    expect(sessionOf(halted, AT, AT)).toBe('last');
+    expect(changeWhen('1d', halted, AT, AT)).toBe('last session');
   });
 
   it('is that day on a card read on a later one, whatever the market was doing', () => {
