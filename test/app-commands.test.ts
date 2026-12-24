@@ -11,6 +11,7 @@ import type * as ModelList from '../src/interaction/modellist';
 import { stripContext } from '../src/interaction/strip';
 import { createSession } from '../src/modes';
 import { commandsDir } from '../src/paths';
+import { trustProject } from '../src/settings';
 import { loadSessionById } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
@@ -215,6 +216,25 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
     } finally {
       a.stop();
       vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
+    }
+  });
+
+  it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
+    const a = await app();
+    try {
+      mkdirSync(join(a.session.cwd, '.quail', 'commands'), { recursive: true });
+      writeFileSync(join(a.session.cwd, '.quail', 'commands', 'ask.md'), '---\nmodel: big\n---\nAnswer $ARGUMENTS');
+      fake.responder = () => ({ content: 'Answered.' });
+      await a.type('/ask this');
+      await until(() => a.plain().includes('Answered.'), 'the answer');
+      expect(a.plain()).toContain("/ask ran on this conversation's own model, not on `big`");
+      expect(fake.requests.map((r) => r.model)).toEqual(['small']);
+      trustProject(a.session.cwd);
+      await a.type('/ask this');
+      await until(() => fake.requests.length === 2, 'the second question');
+      expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big']);
+    } finally {
+      a.stop();
     }
   });
 });

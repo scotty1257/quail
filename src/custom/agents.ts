@@ -6,6 +6,7 @@ import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 import { smallFileText } from '../util/smallfile';
+import { nameSlug } from '../util/text';
 import { frontmatterFlag, frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
@@ -91,9 +92,6 @@ function listDir(dir: string): string[] {
   }
 }
 
-/** An agent file's name in the characters agent names keep. */
-const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
-
 /**
  * A plugin's agent, named `<plugin>:<file>`: its Claude tool names become quail's (when quail knows none of them, the
  * read-only set, never everything; a list that is empty or can't be read stays empty) and its model is dropped. Read
@@ -109,7 +107,7 @@ function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
   const tools = mapClaudeTools(a.tools);
   return {
     ...rest,
-    name: `${slug(plugin.name)}:${a.name}`,
+    name: `${nameSlug(plugin.name)}:${a.name}`,
     tools: tools.length || !a.tools.length ? tools : READ_ONLY_TOOLS,
   };
 }
@@ -118,7 +116,7 @@ function parseAgent(file: string, text: string, source: AgentDef['source']): Age
   const { meta, body: prompt } = parseFrontmatter(text);
   if (!prompt) return;
   return {
-    name: slug(basename(file, '.md')),
+    name: nameSlug(basename(file, '.md')),
     description: onOneLine(meta.description ?? '') || prompt.split('\n')[0].slice(0, 80),
     tools: frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS,
     model: withoutComment(meta.model ?? '') || undefined,

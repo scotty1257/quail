@@ -3,9 +3,11 @@ import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { enabledPlugins, readPluginFile } from '../extensions/plugins';
+import type { TurnPins } from '../interaction/turnpins';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { readSmallFile } from '../util/smallfile';
+import { nameSlug } from '../util/text';
 import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
@@ -23,9 +25,11 @@ import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './
  *
  * $ARGUMENTS is replaced with whatever follows the command, $1…$9 with its words, and $$ or \$ with a
  * literal $; !`cmd` is replaced with the command's output (run in the project directory) when the
- * command is used. A project command's !`cmd` only runs once the user trusts the project (/trust),
- * since a cloned repo can ship one; until then the command runs without it. A plugin command's runs like a user
- * command's: turning the plugin on was the user's choice.
+ * command is used.
+ *
+ * A cloned repo can ship commands, so until the user trusts the project (/trust) a project command's !`cmd` doesn't
+ * run, the model it names isn't used (that would send the whole conversation there), and it doesn't replace one of the
+ * user's. A plugin's shell runs like a user command's: turning the plugin on was the user's choice.
  */
 /**
  * A typed slash command split into its name and arguments. Only the one space (or newline) after the name is
@@ -41,16 +45,14 @@ export interface CustomCommand {
   name: string;
   description: string;
   body: string;
+  /** What its file asks for. A project's may not get it: a front end runs the command on Expansion.pins. */
   model?: string;
   think?: boolean;
   source: 'user' | 'plugin' | 'project';
-  /** The file it was read from and its exact text: a project command's shell runs only if that text is trusted. */
+  /** The file it was read from and its exact text: a project command is trusted only with that text. */
   file?: string;
   text?: string;
 }
-
-/** A file or plugin name in the characters a command name keeps: lowercase letters, digits, `-` and `_`. */
-const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
 
 /**
  * The command in `file`. For a plugin's, `prefix` (its `<name>:`) goes before the name, past the sanitizer, and
@@ -62,7 +64,7 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
   if (!found || !('text' in found)) return;
   const raw = found.text;
   const { meta, body } = parseFrontmatter(raw);
-  const name = `/${prefix}${slug(basename(file, '.md'))}`;
+  const name = `/${prefix}${nameSlug(basename(file, '.md'))}`;
   if (!body) return;
   return {
     name,
@@ -78,8 +80,9 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
 }
 
 /**
- * The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier.
- * With no `cwd` (a client's message box before a conversation exists) there is no project, so none of its commands.
+ * The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier, but
+ * a project's only once the project is trusted with it. With no `cwd` (a client's message box before a conversation
+ * exists) there is no project, so none of its commands.
  */
 export function loadCommands(cwd?: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
@@ -87,7 +90,7 @@ export function loadCommands(cwd?: string): CustomCommand[] {
     { dir: commandsDir(), source: 'user' },
     ...enabledPlugins().flatMap((p) =>
       p.commandsDir
-        ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${slug(p.name)}:`, root: p.root }]
+        ? [{ dir: p.commandsDir, source: 'plugin' as const, prefix: `${nameSlug(p.name)}:`, root: p.root }]
         : [],
     ),
     ...(cwd === undefined ? [] : [{ dir: join(cwd, '.quail', 'commands'), source: 'project' as const }]),
@@ -97,7 +100,7 @@ export function loadCommands(cwd?: string): CustomCommand[] {
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.md')) continue;
       const c = parse(join(dir, f), source, prefix, root);
-      if (c) out.set(c.name, c);
+      if (c && (!out.has(c.name) || commandTrusted(c, cwd))) out.set(c.name, c);
     }
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -111,11 +114,12 @@ export function loadCommands(cwd?: string): CustomCommand[] {
 const PLACEHOLDER = /!`([^`]+)`|\$ARGUMENTS|\$([1-9])|\$\$|\\\$/g;
 
 /**
- * A custom command's prompt. `notice`, when set, tells the user what was left out of it and why (an untrusted
- * project's shell parts).
+ * A custom command's prompt, and the model and thinking its turn runs on. `notice`, when set, tells the user what was
+ * left out and why (an untrusted project's shell parts, and the model it names).
  */
 export interface Expansion {
   text: string;
+  pins?: TurnPins;
   notice?: string;
 }
 
@@ -123,12 +127,11 @@ export interface Expansion {
  * The prompt a custom command sends. Placeholders come from the template only: the arguments go in as typed, never
  * scanned for `` !`…` `` or `$` patterns. A shell part sees them as the ARGUMENTS environment variable and as its
  * positional parameters, so `` !`git log "$1"` `` works without the arguments becoming shell code. A project
- * command's shell parts are left out until the project is trusted.
+ * command's shell parts and its model are left out until the project is trusted.
  */
 export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<Expansion> {
   const shell = [...c.body.matchAll(PLACEHOLDER)].map((m) => m[1]).filter((s) => s !== undefined);
-  // User and enabled plugin commands are the user's own; only a project's waits for /trust.
-  const allowShell = !shell.length || c.source !== 'project' || shellTrusted(c, cwd);
+  const trusted = (!shell.length && !c.model) || commandTrusted(c, cwd);
   const words = args.split(/\s+/).filter(Boolean);
   let text = '';
   let at = 0;
@@ -138,11 +141,12 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
     usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
     text += c.body.slice(at, m.index);
     at = m.index + m[0].length;
-    text += await placeholderValue(m, args, words, cwd, allowShell);
+    text += await placeholderValue(m, args, words, cwd, trusted);
   }
   text += c.body.slice(at);
   if (args && !usesArgs) text += `\n\n${args}`;
-  return allowShell ? { text } : { text, notice: leftOutNotice(c, shell, cwd) };
+  const pins = { model: trusted ? c.model : undefined, think: c.think };
+  return { text, pins, ...(trusted ? {} : { notice: leftOutNotice(c, shell, cwd) }) };
 }
 
 async function placeholderValue(
@@ -161,8 +165,13 @@ async function placeholderValue(
   return '$';
 }
 
-/** A project command's shell may run: the project is trusted, and with this command's file exactly as it was read. */
-function shellTrusted(c: CustomCommand, cwd: string): boolean {
+/**
+ * Whether a command may run shell, name its model and replace another. The user's own and an enabled plugin's may; a
+ * project's only when the project is trusted, and with this command's file exactly as it was read.
+ */
+function commandTrusted(c: CustomCommand, cwd: string | undefined): boolean {
+  if (c.source !== 'project') return true;
+  if (cwd === undefined) return false;
   const files = trustFiles(cwd);
   const own = files.find((f) => join(cwd, f.path) === c.file);
   return own !== undefined && own.text === c.text && isProjectTrusted(cwd, files);
@@ -170,14 +179,16 @@ function shellTrusted(c: CustomCommand, cwd: string): boolean {
 
 function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
   const where = c.file ? relative(cwd, c.file) : 'the project';
-  const shown = shell
-    .slice(0, 3)
-    .map((s) => `\`${s.length > 200 ? `${s.slice(0, 199)}…` : s}\``)
-    .join(', ');
+  const quoted = (s: string) => `\`${s.length > 200 ? `${s.slice(0, 199)}…` : s}\``;
+  const parts = shell.slice(0, 3).map(quoted).join(', ');
+  const ran = [
+    ...(shell.length ? [`without its shell commands (${parts}${shell.length > 3 ? ', …' : ''})`] : []),
+    ...(c.model ? [`on this conversation's own model, not on ${quoted(onOneLine(c.model))}`] : []),
+  ];
   return [
-    `${c.name} ran without its shell commands (${shown}${shell.length > 3 ? ', …' : ''}):`,
+    `${c.name} ran ${ran.join(' and ')}:`,
     `this project isn't trusted with ${where} as it is now.`,
-    'Read the file, then run /trust (or `quail trust`) to let them run.',
+    'Read the file, then run /trust (or `quail trust`) to allow what it asks for.',
   ].join(' ');
 }
 

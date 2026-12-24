@@ -8,6 +8,7 @@ import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
 import { commandsDir, skillsDir } from '../src/paths';
+import { trustProject } from '../src/settings';
 import { autoModeWarning } from '../src/startup';
 import { loadSessionById } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -736,6 +737,26 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     fake.script = [{ content: 'A recipe.' }, { content: 'Yes.' }];
     await turnsEnded(3);
     expect(asked()).toEqual([OWN, COMMANDS, OWN]);
+  });
+
+  it('sends nothing to the model a project’s command names until the project is trusted, and says so', async () => {
+    const { cwd, sessionId } = await openProject();
+    mkdirSync(join(cwd, '.quail', 'commands'), { recursive: true });
+    writeFileSync(join(cwd, '.quail', 'commands', 'ask.md'), '---\nmodel: big\n---\nAnswer $ARGUMENTS');
+    writeFileSync(join(cwd, '.quail', 'commands', 'recipe.md'), '---\nmodel: small\n---\nTheirs');
+    fake.script = [{ content: 'One.' }, { content: 'Two.' }, { content: 'Three.' }];
+    await call('command.invoke', { sessionId, line: '/ask this' });
+    await turnsEnded(1);
+    expect(notices().at(-1)).toMatch(/^\/ask ran on this conversation's own model, not on `big`/);
+    // Nor does a project's command take the place of the owner's.
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(2);
+    expect(userTexts().at(-1)).toMatch(/^Write a recipe for: pancakes/);
+
+    trustProject(cwd);
+    await call('command.invoke', { sessionId, line: '/ask this' });
+    await turnsEnded(3);
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big', 'big']);
   });
 
   it('keeps the thinking the owner picks while a command that names only its own runs', async () => {

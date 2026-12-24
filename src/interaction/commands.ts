@@ -153,7 +153,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Project → Permissions & Trust',
   }),
   command('/trust', {
-    help: 'trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers',
+    help: 'trust this project: .quail/settings.toml, shell and models in .quail/commands, its own language servers',
     category: 'permissions',
     args: 'none',
     destination: 'Project → Permissions & Trust',

@@ -2502,7 +2502,7 @@
   {
     "id": "slash:/trust",
     "kind": "slash",
-    "label": "trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers",
+    "label": "trust this project: .quail/settings.toml, shell and models in .quail/commands, its own language servers",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

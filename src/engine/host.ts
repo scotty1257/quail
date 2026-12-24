@@ -705,13 +705,9 @@ export class SessionHost {
       ? undefined
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
     if (!custom && !skill) return this.invokePrompt(live, line, cmd, images);
-    let text: string;
-    if (custom) {
-      const expanded = await expandCommand(custom, args, cwd);
-      if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
-      text = expanded.text;
-    } else text = skillMessage(skill!, args);
-    const pins = custom && { model: custom.model, think: custom.think };
+    if (skill) return this.startCommand(live, { text: skillMessage(skill, args), line, images });
+    const { text, pins, notice } = await expandCommand(custom!, args, cwd);
+    if (notice) this.emitEvent(live, undefined, { type: 'notice', text: notice });
     return this.startCommand(live, { text, line, images, pins });
   }
 

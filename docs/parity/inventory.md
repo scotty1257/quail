@@ -216,7 +216,7 @@ Classifications:
 | slash:/settings | slash | change settings (models, approvals, interface, voice…) and save them to config.toml |  |
 | slash:/think | slash | set how much the model thinks: off, low, medium, high or on |  |
 | slash:/todos | slash | show open todos |  |
-| slash:/trust | slash | trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers |  |
+| slash:/trust | slash | trust this project: .quail/settings.toml, shell and models in .quail/commands, its own language servers |  |
 | slash:/undo | slash | revert the last file change |  |
 | slash:/view3d | slash | open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open |  |
 | slash:/web | slash | web grounding: off → auto → always |  |

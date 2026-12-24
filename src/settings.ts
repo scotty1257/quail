@@ -7,14 +7,14 @@ import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
 import { hookTimeout } from './config/check';
 import { allProjectServerBinaries, realPath } from './lsp/find';
-import { dataDir, userSkillDirs } from './paths';
+import { commandsDir, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
 import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { readSmallFile } from './util/smallfile';
-import { tailText } from './util/text';
+import { nameSlug, tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -173,20 +173,43 @@ function trustFile(cwd: string, path: string, root = realPath(cwd)): TrustFile |
   return { path, text: `\0skipped:${found.problem}:${found.size}`, problem: found.problem };
 }
 
+/** Where a project keeps its own slash commands (see src/custom/commands.ts). */
+const PROJECT_COMMANDS_DIR = '.quail/commands';
+
+/** A frontmatter line that may set the model. It matches more than parseFrontmatter reads, never less. */
+const MODEL_LINE = /^["']?model["']?[ \t]*:/m;
+
 /**
- * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file with a
- * shell expansion (`` !`…` ``) and every project skill's SKILL.md (a skill steers the model as much as a command does).
- * Changing, adding or removing any of them changes the hash, so it needs /trust again. A command file quail can't
- * read safely counts too, since it can't tell whether it runs shell.
+ * Why a project's command file waits for /trust: it runs shell (`` !`…` ``), it names the model it runs on, which the
+ * whole conversation is then sent to, or it takes the name of one of the user's commands (`own`, as nameSlug writes
+ * them). A file quail can't read safely counts as one that runs shell, since it can't tell. A plain prompt needs none.
+ */
+function commandNeeds(file: TrustFile, own: Set<string>): { shell: boolean; model: boolean; replaces: boolean } {
+  return {
+    shell: file.problem !== undefined || file.text.includes('!`'),
+    model: !file.problem && MODEL_LINE.test(file.text),
+    replaces: own.has(commandName(file.path)),
+  };
+}
+
+const commandName = (path: string) => nameSlug(basename(path, '.md'));
+const commandFiles = (dir: string) => sortedNames(dir).filter((f) => f.endsWith('.md'));
+const ownCommandNames = () => new Set(commandFiles(commandsDir()).map(commandName));
+
+/**
+ * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file that runs
+ * shell, names a model or replaces one of the user's (see commandNeeds) and every project skill's SKILL.md (a skill
+ * steers the model as much as a command does). Changing, adding or removing any of them changes the hash, so it needs
+ * /trust again.
  */
 export function trustFiles(cwd: string): TrustFile[] {
   const files: TrustFile[] = [];
   const settings = trustFile(cwd, SETTINGS_FILE);
   if (settings) files.push(settings);
-  const commands = sortedNames(join(cwd, '.quail', 'commands')).filter((f) => f.endsWith('.md'));
-  for (const name of commands) {
-    const file = trustFile(cwd, `.quail/commands/${name}`);
-    if (file && (file.problem || file.text.includes('!`'))) files.push(file);
+  const own = ownCommandNames();
+  for (const name of commandFiles(join(cwd, PROJECT_COMMANDS_DIR))) {
+    const file = trustFile(cwd, `${PROJECT_COMMANDS_DIR}/${name}`);
+    if (file && Object.values(commandNeeds(file, own)).some(Boolean)) files.push(file);
   }
   for (const path of PROJECT_INSTRUCTION_FILES) {
     const file = trustFile(cwd, path);
@@ -413,8 +436,8 @@ export function isServerTrusted(cwd: string, bin: string): boolean {
 }
 
 /**
- * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell in its commands,
- * and its own language servers, from this checkout. Returns the files the trust covers.
+ * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell and the models in
+ * its commands, and its own language servers, from this checkout. Returns the files the trust covers.
  */
 export function trustProject(cwd: string): string[] {
   const files = trustFiles(cwd);
@@ -475,7 +498,7 @@ export function trustedSummary(files: string[], cwd: string, o: { beforeSession?
   const parts: string[] = [];
   if (files.length)
     parts.push(
-      `Trusted ${trustedNames(files).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
+      `Trusted ${trustedNames(files).join(', ')} as they are now: hooks, checks, allow rules, project skills, and the shell and models of project commands are on until one of them changes.`,
     );
   // The system prompt is frozen for the cache and agents load with the session, so these wait for a new one.
   if (
@@ -487,7 +510,7 @@ export function trustedSummary(files: string[], cwd: string, o: { beforeSession?
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
   if (!parts.length)
-    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell, skills or language servers of its own yet.';
+    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell or name a model, skills or language servers of its own yet.';
   return parts.join(' ');
 }
 
@@ -581,8 +604,8 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
 /**
  * What in the project waits for /trust, apart from settings.toml (loadSettings adds that once it has parsed it):
- * command files that run shell, project skills, and the project's own language servers, which also wait when they are new or changed
- * since the last /trust.
+ * command files (see commandNeeds), project skills, and the project's own language servers, which also wait when they
+ * are new or changed since the last /trust.
  */
 function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
   const needs: string[] = [];
@@ -593,8 +616,7 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
     needs.push(
       `${agents.length === 1 ? 'project agent' : 'project agents'} ${agents.join(', ')} in ${PROJECT_AGENTS_DIR}/`,
     );
-  const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
-  if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  if (!trusted) needs.push(...commandsNeeding(files));
   for (const dir of trusted ? [] : PROJECT_SKILL_DIRS) {
     const skills = files.filter((f) => projectSkillDir(f.path) === dir).map((f) => f.path.split('/')[2]);
     if (skills.length)
@@ -610,6 +632,21 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
     );
   }
   return needs;
+}
+
+/** What the project's command files need trust for, one entry per reason with the files it holds for. */
+function commandsNeeding(files: TrustFile[]): string[] {
+  const own = ownCommandNames();
+  const commands = files.filter((f) => f.path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
+  const entry = (need: 'shell' | 'model' | 'replaces', one: string, many: string) => {
+    const paths = commands.filter((f) => commandNeeds(f, own)[need]).map((f) => f.path);
+    return paths.length ? [`${paths.join(', ')} ${paths.length === 1 ? one : many}`] : [];
+  };
+  return [
+    ...entry('shell', 'runs shell commands', 'run shell commands'),
+    ...entry('model', 'names the model it runs on', 'name the model they run on'),
+    ...entry('replaces', 'replaces a command of yours', 'replace commands of yours'),
+  ];
 }
 
 /**
