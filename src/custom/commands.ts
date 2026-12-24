@@ -11,7 +11,8 @@ import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
 import { nameSlug } from '../util/text';
-import { onOneLine, parseFrontmatter, withoutComment } from './skills';
+import { skillSlashName } from './skillcommand';
+import { onOneLine, parseFrontmatter, scanSkills, withoutComment } from './skills';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md, the commands/ folder of each
@@ -31,8 +32,8 @@ import { onOneLine, parseFrontmatter, withoutComment } from './skills';
  * command is used.
  *
  * A cloned repo can ship commands, so until the user trusts the project (/trust) a project command's !`cmd` doesn't
- * run, the model it names isn't used (that would send the whole conversation there), and it doesn't replace one of the
- * user's. A plugin's shell runs like a user command's: turning the plugin on was the user's choice.
+ * run, the model it names isn't used (that would send the whole conversation there), and it doesn't replace a command or
+ * a skill of the user's. A plugin's shell runs like a user command's: turning the plugin on was the user's choice.
  */
 /**
  * A typed slash command split into its name and arguments. Only the one space (or newline) after the name is
@@ -86,8 +87,9 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
 
 /**
  * The user's commands, then enabled plugins' (by plugin id), then the project's; a later one replaces an earlier, but
- * a project's only once the project is trusted with it. With no `cwd` (a client's message box before a conversation
- * exists) there is no project, so none of its commands.
+ * a project's only once the project is trusted with it. Until then it doesn't take the name of one of the user's skills
+ * either, which a custom command would otherwise hide (slashSkills). With no `cwd` (a client's message box before a
+ * conversation exists) there is no project, so none of its commands.
  */
 export function loadCommands(cwd?: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
@@ -100,12 +102,19 @@ export function loadCommands(cwd?: string): CustomCommand[] {
     ),
     ...(cwd === undefined ? [] : [{ dir: join(cwd, '.quail', 'commands'), source: 'project' as const }]),
   ];
+  let skillNames: Set<string> | undefined;
+  /** What the owner's and their plugins' skills are typed as; read only when the project has commands. */
+  const ownersSkills = () => {
+    skillNames ??= new Set(scanSkills(undefined).skills.map(skillSlashName));
+    return skillNames;
+  };
   for (const { dir, source, prefix, root } of folders) {
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir)) {
       if (!f.endsWith('.md')) continue;
       const c = parse(join(dir, f), source, prefix, root);
-      if (c && (!out.has(c.name) || commandTrusted(c, cwd))) out.set(c.name, c);
+      const taken = c && (out.has(c.name) || (source === 'project' && ownersSkills().has(c.name)));
+      if (c && (!taken || commandTrusted(c, cwd))) out.set(c.name, c);
     }
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));

@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
 import { hookTimeout } from './config/check';
+import { enabledPlugins, readPluginFile } from './extensions/plugins';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { commandsDir, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -181,24 +182,70 @@ const MODEL_LINE = /^["']?model["']?[ \t]*:/m;
 
 /**
  * Why a project's command file waits for /trust: it runs shell (`` !`…` ``), it names the model it runs on, which the
- * whole conversation is then sent to, or it takes the name of one of the user's commands (`own`, as nameSlug writes
- * them). A file quail can't read safely counts as one that runs shell, since it can't tell. A plain prompt needs none.
+ * whole conversation is then sent to, or it takes the name of one of the user's commands or skills. A file quail can't
+ * read safely counts as one that runs shell, since it can't tell. A plain prompt needs none.
  */
-function commandNeeds(file: TrustFile, own: Set<string>): { shell: boolean; model: boolean; replaces: boolean } {
+function commandNeeds(file: TrustFile, own: OwnNames): Record<'shell' | 'model' | 'replaces' | 'hides', boolean> {
+  const name = commandName(file.path);
   return {
     shell: file.problem !== undefined || file.text.includes('!`'),
     model: !file.problem && MODEL_LINE.test(file.text),
-    replaces: own.has(commandName(file.path)),
+    replaces: own.commands.has(name),
+    hides: own.skills.has(name),
   };
 }
 
 const commandName = (path: string) => nameSlug(basename(path, '.md'));
 const commandFiles = (dir: string) => sortedNames(dir).filter((f) => f.endsWith('.md'));
-const ownCommandNames = () => new Set(commandFiles(commandsDir()).map(commandName));
+
+/** The names of the user's commands and skills, as nameSlug writes them. */
+interface OwnNames {
+  commands: Set<string>;
+  skills: Set<string>;
+}
+
+const ownNames = (): OwnNames => ({
+  commands: new Set(commandFiles(commandsDir()).map(commandName)),
+  skills: ownSkillNames(),
+});
+
+/** The name a SKILL.md may give its skill. Like MODEL_LINE, it matches more than parseFrontmatter reads. */
+const SKILL_NAME = /^["']?name["']?[ \t]*:\s*(?:[>|][-+\d]*\s*)?["']?([a-z0-9][a-z0-9-]*)/gm;
+
+/**
+ * What the skills of the user and of their enabled plugins may be called: each one's folder and the names in its
+ * SKILL.md. A skill that is turned off or doesn't load counts too, so /trust covers every project command that
+ * loadCommands holds back for a skill's name (that one asks scanSkills, which this file can't import).
+ */
+function ownSkillNames(): Set<string> {
+  const names = new Set<string>();
+  const collect = (dir: string, read: (file: string) => { text: string } | object | undefined) => {
+    for (const folder of skillFolders(dir)) {
+      const found = read(join(dir, folder, 'SKILL.md'));
+      if (!found) continue;
+      names.add(nameSlug(folder));
+      if ('text' in found) for (const [, name] of found.text.matchAll(SKILL_NAME)) names.add(name);
+    }
+  };
+  for (const dir of userSkillDirs()) collect(dir, (file) => readSmallFile(file, MAX_TRUST_FILE));
+  for (const { skillsDir, root } of enabledPlugins())
+    if (skillsDir) collect(skillsDir, (file) => readPluginFile(root, file, MAX_TRUST_FILE));
+  return names;
+}
+
+/** The project's command files that need /trust (see commandNeeds). */
+function commandTrustFiles(cwd: string): TrustFile[] {
+  const files = commandFiles(join(cwd, PROJECT_COMMANDS_DIR)).flatMap(
+    (name) => trustFile(cwd, `${PROJECT_COMMANDS_DIR}/${name}`) ?? [],
+  );
+  if (!files.length) return [];
+  const own = ownNames();
+  return files.filter((file) => Object.values(commandNeeds(file, own)).some(Boolean));
+}
 
 /**
  * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file that runs
- * shell, names a model or replaces one of the user's (see commandNeeds) and every project skill's SKILL.md (a skill
+ * shell, names a model or takes a name of the user's (see commandNeeds) and every project skill's SKILL.md (a skill
  * steers the model as much as a command does). Changing, adding or removing any of them changes the hash, so it needs
  * /trust again.
  */
@@ -206,11 +253,7 @@ export function trustFiles(cwd: string): TrustFile[] {
   const files: TrustFile[] = [];
   const settings = trustFile(cwd, SETTINGS_FILE);
   if (settings) files.push(settings);
-  const own = ownCommandNames();
-  for (const name of commandFiles(join(cwd, PROJECT_COMMANDS_DIR))) {
-    const file = trustFile(cwd, `${PROJECT_COMMANDS_DIR}/${name}`);
-    if (file && Object.values(commandNeeds(file, own)).some(Boolean)) files.push(file);
-  }
+  files.push(...commandTrustFiles(cwd));
   for (const path of PROJECT_INSTRUCTION_FILES) {
     const file = trustFile(cwd, path);
     if (file) files.push(file);
@@ -636,9 +679,10 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
 
 /** What the project's command files need trust for, one entry per reason with the files it holds for. */
 function commandsNeeding(files: TrustFile[]): string[] {
-  const own = ownCommandNames();
   const commands = files.filter((f) => f.path.startsWith(`${PROJECT_COMMANDS_DIR}/`));
-  const entry = (need: 'shell' | 'model' | 'replaces', one: string, many: string) => {
+  if (!commands.length) return [];
+  const own = ownNames();
+  const entry = (need: keyof ReturnType<typeof commandNeeds>, one: string, many: string) => {
     const paths = commands.filter((f) => commandNeeds(f, own)[need]).map((f) => f.path);
     return paths.length ? [`${paths.join(', ')} ${paths.length === 1 ? one : many}`] : [];
   };
@@ -646,6 +690,7 @@ function commandsNeeding(files: TrustFile[]): string[] {
     ...entry('shell', 'runs shell commands', 'run shell commands'),
     ...entry('model', 'names the model it runs on', 'name the model they run on'),
     ...entry('replaces', 'replaces a command of yours', 'replace commands of yours'),
+    ...entry('hides', 'takes the name of a skill of yours', 'take the names of skills of yours'),
   ];
 }
 
