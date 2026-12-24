@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { shutdown } from '../shutdown';
 import { duration, tildify } from '../util/format';
 import { notify, speakable } from '../voice';
+import { whileAway } from './keyinput';
 import { withoutMouse } from './mouse';
 import { toolVerb } from './theme';
 
@@ -166,15 +167,17 @@ export function useTerminalChrome({
 
   /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
   const suspend = async () => {
-    await suspendTerminal(() =>
-      withoutMouse(async () => {
-        stdout.write('\nquail is suspended — type fg to come back\n');
-        await new Promise<void>((resume) => {
-          process.once('SIGCONT', () => resume());
-          process.kill(process.pid, 'SIGTSTP');
-        });
-        await stopReading(stdin as NodeJS.ReadStream);
-      }),
+    await whileAway(() =>
+      suspendTerminal(() =>
+        withoutMouse(async () => {
+          stdout.write('\nquail is suspended — type fg to come back\n');
+          await new Promise<void>((resume) => {
+            process.once('SIGCONT', () => resume());
+            process.kill(process.pid, 'SIGTSTP');
+          });
+          await stopReading(stdin as NodeJS.ReadStream);
+        }),
+      ),
     );
     // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
     if (!fullscreen) reprint(false);

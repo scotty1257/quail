@@ -11,6 +11,23 @@ export function setKeyPace(pace: KeyPace | undefined): void {
   presses.pace = pace ?? UNKNOWN_PACE;
 }
 
+/** Since when the screen has been quail's: Infinity while another program has the terminal (see whileAway). */
+let screenSince = Number.NEGATIVE_INFINITY;
+
+/**
+ * Runs `away`, which hands the terminal to another program and takes it back. What is typed before quail has drawn its
+ * boxes again can't answer them, nor send what is in them: `fg` and a second Enter approved a call that was waiting,
+ * unseen, or sent a half-written message.
+ */
+export async function whileAway(away: () => Promise<void>): Promise<void> {
+  screenSince = Number.POSITIVE_INFINITY;
+  try {
+    await away();
+  } finally {
+    screenSince = clock();
+  }
+}
+
 /**
  * The key a read of the terminal ends in. A busy moment joins the keys of a while into one read, and then the time says
  * nothing: only one key, again and again ("yyy"), is that key held down, and a key after others ("gam\r") was pressed.
@@ -108,7 +125,7 @@ export function useShownFor(what: unknown): () => number {
       () => {}, // the app is closing on an error: nothing is asked any more
     );
   }, [what, waitUntilRenderFlush]);
-  return () => presses.down - shown.current.at;
+  return () => presses.down - Math.max(shown.current.at, screenSince);
 }
 
 /**
@@ -122,5 +139,5 @@ export function useHeldSinceBefore(active: boolean): () => boolean {
   useLayoutEffect(() => {
     since.current = active ? clock() : Number.POSITIVE_INFINITY;
   }, [active]);
-  return () => presses.down < since.current;
+  return () => presses.down < Math.max(since.current, screenSince);
 }
