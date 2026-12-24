@@ -503,6 +503,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Command and agent files read the same frontmatter as skills (folded descriptions, YAML lists, `yes`/`on`, Windows line endings). A tool list that is empty or can't be read gives the agent no tools, and `/agents` says so.
 - An answer is drawn the same while it streams as when it is finished: code and bullets under a numbered step keep their place, lists keep their numbering, and links defined at the end work.
 - Formulas in the terminal no longer read as a different formula: `\frac{a}{b}c` shows as (a/b)c, `\sqrt{x}y` as √(x)y, and matrices keep their brackets.
+- quail web: the tab title and notifications cover every conversation that waits for you, and notifications you turned off stay off after a reload and on other devices.
 
 ## [0.4.0] - 2026-12-11
 
