@@ -565,6 +565,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/settings` keeps what you typed when a value is refused and shows the whole reason. Screen readers hear every save on the Settings page.
 - Cancelling a new passkey and a broken `extensions.json` say what happened and what to do. Health no longer warns about a terminal, and Check again shows when the checks last ran.
 - `calculate` gives every digit of large whole numbers and keeps cents, marks a rounded result with ≈, and says why when there is no result.
+- A new terminal in the app starts empty instead of showing a closed one's text, and accents, emoji and scripts such as Hindi or Korean no longer garble a terminal or make it stop working. If a terminal does fail, it says so, keeps its shell running and offers Restart.
+- Quail gets its picture of a 3D part or a mockup even when the connection drops while the picture is being sent, or when you close the pane during the outage. With two windows open, one that can't draw it no longer answers for the one still drawing.
+- When a side pane closes, the keyboard goes to the button that brings it back, or to the message box, whatever closed the pane.
 
 ## [0.4.0] - 2026-12-11
 
