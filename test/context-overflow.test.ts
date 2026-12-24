@@ -365,6 +365,7 @@ describe('contextOverflow', () => {
       { tokens: 537812, window: 131072 },
     ],
     ['the request exceeds the available context size. try increasing the context size', {}],
+    ['Input is too long for requested model.', {}],
   ])('reads the sizes in "%s"', (message, sizes) => {
     expect(contextOverflow(message)).toEqual({ tokens: undefined, window: undefined, ...sizes });
   });

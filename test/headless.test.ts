@@ -379,6 +379,22 @@ describe('quail -c', () => {
   }, 60_000);
 });
 
+it('marks the token counts of quail -p as estimates when the server reports none', async () => {
+  const usage = async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'hello' }];
+    const { stdout } = await quail(home, cwd, ['-m', 'small', '--output-format', 'json', '-p', 'say hi']);
+    return JSON.parse(stdout).usage;
+  };
+  expect(await usage()).toEqual({ prompt_tokens: expect.any(Number), output_tokens: 10 });
+  fake.reportsCounts = false;
+  try {
+    expect(await usage()).toMatchObject({ estimated: true });
+  } finally {
+    fake.reportsCounts = true;
+  }
+}, 60_000);
+
 describe('quail -p when quail stops the turn early', () => {
   it('exits 1 and says why when the step limit ends the run', async () => {
     const { home, cwd } = dirs();

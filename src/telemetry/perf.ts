@@ -31,13 +31,14 @@ export function perfReport(s: Session): string {
   const p = s.perf;
   if (!p.requests) return '_No model requests yet in this session._';
   const tps = p.decodeMs > 0 ? (p.decodeTokens / p.decodeMs) * 1000 : 0;
+  const tokens = (n: number, estimated: boolean) => `${estimated ? '~' : ''}${n.toLocaleString()}`;
   const rows: [string, string][] = [
     ['Requests', `${p.requests} over ${s.turns} turn${s.turns === 1 ? '' : 's'}`],
-    ['Prompt tokens', `${p.promptTokens.toLocaleString()} · ${fromCache(p.reuse)}`],
+    ['Prompt tokens', `${tokens(p.promptTokens, p.promptEstimated)} · ${fromCache(p.reuse)}`],
     ['Prefill', `${secs(p.prefillMs)}${p.savedMs > 1000 ? ` · the cache saved ~${secs(p.savedMs)}` : ''}`],
     [
       'Decode',
-      `${p.decodeTokens.toLocaleString()} tokens · ${secs(p.decodeMs)} · ${tps.toFixed(0)} tok/s${p.reasoningTokens ? ` · ${p.reasoningTokens.toLocaleString()} reasoning` : ''}`,
+      `${tokens(p.decodeTokens, p.decodeEstimated)} tokens · ${secs(p.decodeMs)} · ${tps.toFixed(0)} tok/s${p.reasoningTokens ? ` · ${p.reasoningTokens.toLocaleString()} reasoning` : ''}`,
     ],
     ['Model time', secs(p.wallMs)],
   ];
@@ -63,6 +64,9 @@ export function perfReport(s: Session): string {
     '| | |',
     '|---|---|',
     ...rows.map(([k, v]) => `| ${k} | ${v} |`),
+    ...(p.promptEstimated || p.decodeEstimated
+      ? ['', '~ marks an estimate: the server did not say how many tokens it counted.']
+      : []),
     ...(pinned ? ['', '**Pinned through compaction**', '', pinned] : []),
   ].join('\n');
 }

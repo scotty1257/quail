@@ -79,6 +79,8 @@ export interface RequestMetrics {
   promptTokens: number;
   /** The server reported no count: promptTokens is an estimate, which nothing may be learned from. */
   promptEstimated?: true;
+  /** The same for decodeTokens. */
+  decodeEstimated?: true;
   /** Prompt tokens reused from the server's KV cache. */
   cachedTokens: number;
   /** cachedTokens is inferred from prefill time rather than reported by the server. */
@@ -168,6 +170,7 @@ export type BackendErrorKind =
   | 'bad_request' // includes a prompt longer than the model's context window (BackendError.overflow)
   | 'rate_limit' // the provider answered 429: wait, or check the plan's limits
   | 'truncated' // the stream ended before the reply finished: worth one retry
+  | 'stopped' // the provider gave up on a reply it had begun, which may be paid for: worth one retry
   | 'timeout' // the server was reachable, or might be, but didn't answer in time
   | 'bad_tool_call' // the server's own parser rejected the model's tool call: worth one retry
   | 'server';
@@ -213,7 +216,7 @@ export function overflowOf(e: unknown): ContextOverflow | undefined {
 }
 
 const NAMES_CONTEXT =
-  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|prompt is too long|input token count|reduce the length of the messages/i;
+  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|(?:prompt|input) is too long|input token count|reduce the length of the messages/i;
 const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce/i;
 
 /**
@@ -222,8 +225,8 @@ const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce
  * size (131072 tokens)"; OpenAI, vLLM and OpenRouter "maximum context length is 32768 tokens. However, you requested
  * about 40000 tokens" or "your messages resulted in 40000 tokens"; Anthropic "prompt is too long: 210000 tokens >
  * 200000 maximum"; Gemini "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)"; xAI
- * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages".
- * A limit on the reply ("max_tokens is too large") is none.
+ * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages";
+ * Amazon Bedrock "Input is too long for requested model". A limit on the reply ("max_tokens is too large") is none.
  */
 export function contextOverflow(message: string): ContextOverflow | undefined {
   if (!NAMES_CONTEXT.test(message) || !SAYS_EXCEEDED.test(message)) return undefined;
@@ -240,6 +243,10 @@ export function contextOverflow(message: string): ContextOverflow | undefined {
     ),
   };
 }
+
+/** Whether `e` says that a reply broke off part way: what came of it is no answer, and asking once more may give one. */
+export const isBrokenOff = (e: unknown): e is BackendError =>
+  e instanceof BackendError && (e.kind === 'truncated' || e.kind === 'stopped');
 
 /** The code of a failed fetch, which keeps it in its cause: 'ECONNREFUSED' when nothing listens at the address. */
 export function connectCode(e: unknown): string | undefined {

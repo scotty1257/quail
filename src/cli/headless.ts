@@ -69,6 +69,9 @@ export const noticeLine = (ev: { text: string; tone?: NoticeTone }) => `${ev.ton
 export const toolLine = (ev: Extract<AgentEvent, { type: 'tool_end' }>): string =>
   `${displayText(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}`)}\n`;
 
+/** Marks a usage whose counts are quail's estimates, in whole or in part, because the server reported none. */
+const estimatedUsage = (estimated: boolean | undefined) => (estimated ? { estimated: true } : {});
+
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
   switch (ev.type) {
@@ -87,6 +90,7 @@ export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
           output_tokens: ev.stats.evalTokens,
           tokens_per_sec: ev.stats.tokensPerSec,
           seconds: ev.stats.seconds,
+          ...estimatedUsage(ev.stats.metrics.promptEstimated || ev.stats.metrics.decodeEstimated),
         },
       };
     case 'tool_start':
@@ -157,6 +161,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
   let final = '';
   let promptTokens = 0;
   let outputTokens = 0;
+  let estimated = false;
   const tools: Record<string, unknown>[] = [];
   const skipped: string[] = [];
   let error: string | undefined;
@@ -219,6 +224,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
         if (ev.message.content.trim()) final = ev.message.content.trim();
         promptTokens += ev.stats.promptTokens;
         outputTokens += ev.stats.evalTokens;
+        estimated ||= !!(ev.stats.metrics.promptEstimated || ev.stats.metrics.decodeEstimated);
         lastText = '';
       } else if (ev.type === 'tool_end' && !ev.result.hidden) {
         tools.push(toolCallJson(ev));
@@ -268,7 +274,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     model: session.model,
     plan: session.plan.length ? session.plan : undefined,
     tool_calls: format === 'json' ? tools : undefined,
-    usage: { prompt_tokens: promptTokens, output_tokens: outputTokens },
+    usage: { prompt_tokens: promptTokens, output_tokens: outputTokens, ...estimatedUsage(estimated) },
     duration_ms: Date.now() - started,
   };
   if (format === 'json') process.stdout.write(JSON.stringify(result, null, 2) + '\n');

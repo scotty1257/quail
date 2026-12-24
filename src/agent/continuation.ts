@@ -1,6 +1,6 @@
 import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
-import { BackendError, wasCut } from '../llm/backend';
+import { isBrokenOff, wasCut } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
@@ -109,7 +109,7 @@ async function jsonReply(
     }
   } catch (e) {
     // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
-    if (e instanceof BackendError && e.kind === 'truncated' && !o.signal?.aborted) return undefined;
+    if (isBrokenOff(e) && !o.signal?.aborted) return undefined;
     if (!watch.tripped || o.signal?.aborted) throw e;
     s.recorder.trip(-1, false, watch.tripped, Date.now() - started, s.model);
   } finally {

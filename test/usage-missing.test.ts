@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent, Session } from '../src/agent/session';
+import { eventJson } from '../src/cli/headless';
 import { type Config, DEFAULTS } from '../src/config';
 import { contextFigures } from '../src/engine/host';
 import type { Backend, ChatRequest, RequestMetrics } from '../src/llm/backend';
@@ -10,6 +11,7 @@ import { calibration, resetCalibrationCache } from '../src/llm/calibration';
 import { OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
 import { DEFAULT_PROVIDERS, type RemoteModel, setProviders } from '../src/llm/providers';
+import { perfReport } from '../src/telemetry/perf';
 import { statusLineInput } from '../src/ui/statusbar';
 import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
@@ -72,10 +74,10 @@ describe('a reply without token counts', () => {
     server.script = [reply, reply];
     const counted = await metrics(make(), request);
     expect(counted).toMatchObject({ decodeTokens: 10 });
-    expect(counted.promptEstimated).toBeUndefined();
+    expect([counted.promptEstimated, counted.decodeEstimated]).toEqual([undefined, undefined]);
     mute();
     const estimated = await metrics(make(), request);
-    expect(estimated.promptEstimated).toBe(true);
+    expect([estimated.promptEstimated, estimated.decodeEstimated]).toEqual([true, true]);
     // The fakes count 4 characters a token; the estimate is near that, for the prompt and for the reply.
     expect(estimated.promptTokens / counted.promptTokens).toBeGreaterThan(0.8);
     expect(estimated.promptTokens / counted.promptTokens).toBeLessThan(1.25);
@@ -84,16 +86,16 @@ describe('a reply without token counts', () => {
 });
 
 describe('a conversation with a provider that reports no usage', () => {
-  async function session(): Promise<Session> {
+  async function session(model = 'fake/m'): Promise<Session> {
     const { createSession } = await import('../src/modes');
     const config: Config = {
       ...structuredClone(DEFAULTS),
       grounding: 'off',
       checkpoints: false,
       context: { default: 32768 },
-      models: { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' },
+      models: { ...DEFAULTS.models, code: model, chat: model, heavy: '', fast: model },
     };
-    return createSession({ config, mode: 'chat', cwd: mkdtempSync(join(tmpdir(), 'quail-usage-')), model: 'fake/m' });
+    return createSession({ config, mode: 'chat', cwd: mkdtempSync(join(tmpdir(), 'quail-usage-')), model });
   }
   const run = async (s: Session, input: string) => {
     const evs: AgentEvent[] = [];
@@ -101,6 +103,21 @@ describe('a conversation with a provider that reports no usage', () => {
       evs.push(e);
     return evs;
   };
+
+  it('has its token counts marked as estimates in /perf and in the output for scripts', async () => {
+    const counted = await session('fake/counted');
+    const usages = async (s: Session) =>
+      (await run(s, 'hi')).flatMap((e) => (e.type === 'assistant' ? [eventJson(e)?.usage] : []));
+    expect((await usages(counted))[0]).not.toHaveProperty('estimated');
+    expect(perfReport(counted)).toMatch(/\| Prompt tokens \| \d/);
+    expect(perfReport(counted)).not.toContain('estimate');
+    hosted.reportsUsage = false;
+    const s = await session();
+    expect((await usages(s))[0]).toMatchObject({ estimated: true });
+    expect(perfReport(s)).toMatch(/\| Prompt tokens \| ~\d/);
+    expect(perfReport(s)).toMatch(/\| Decode \| ~\d+ tokens/);
+    expect(perfReport(s)).toMatch(/~ marks an estimate/);
+  });
 
   it('fills the context meter as it grows, and is compacted before it passes the window', async () => {
     Object.assign(hosted, { reportsUsage: false, window: 32768 });

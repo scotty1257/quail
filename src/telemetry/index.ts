@@ -73,6 +73,9 @@ export interface TelemetryRecord {
   ttftMs: number;
   doneReason?: string;
   think?: Think;
+  /** The server reported no count: promptTokens, or decodeTokens, is quail's estimate. */
+  promptEstimated?: true;
+  decodeEstimated?: true;
   /** Set when the watchdog cancelled this request. */
   watchdog?: 'timeout' | 'decode_cap' | 'loop';
   /** Tool calls in this reply that named an unknown tool or had invalid arguments. */
@@ -144,6 +147,8 @@ export function fromMetrics(
     decodeTokens: m.decodeTokens,
     decodeMs: Math.round(m.decodeMs),
     reasoningTokens: m.reasoningTokens,
+    ...(m.promptEstimated ? { promptEstimated: true } : {}),
+    ...(m.decodeEstimated ? { decodeEstimated: true } : {}),
     ...(m.draftProposed !== undefined ? { draftProposed: m.draftProposed, draftAccepted: m.draftAccepted } : {}),
     loadMs: Math.round(m.loadMs),
     reloaded: m.reloaded,
@@ -169,6 +174,9 @@ export class SessionPerf {
   watchdogTrips = 0;
   parseFailures = 0;
   recoveredCalls = 0;
+  /** A server that counts no tokens had a part in promptTokens, or in decodeTokens: quail estimated its share. */
+  promptEstimated = false;
+  decodeEstimated = false;
   /** Prefill time the cache saved, at this session's observed cold rate. */
   savedMs = 0;
   /** The last request's reuse (0–1). */
@@ -187,6 +195,8 @@ export class SessionPerf {
     this.decodeTokens += r.decodeTokens;
     this.reasoningTokens += r.reasoningTokens;
     this.wallMs += r.wallMs;
+    this.promptEstimated ||= !!r.promptEstimated;
+    this.decodeEstimated ||= !!r.decodeEstimated;
     if (r.reloaded) this.reloads++;
     if (r.prefixBreak !== undefined) this.prefixBreaks++;
     if (r.fullReprocess) this.fullReprocesses++;

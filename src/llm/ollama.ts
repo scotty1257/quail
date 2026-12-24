@@ -236,6 +236,7 @@ export class OllamaBackend implements Backend {
         evaluatedTokens: Math.max(0, promptTokens - cachedTokens),
         prefillMs,
         decodeTokens,
+        ...(d.eval_count ? {} : { decodeEstimated: true }),
         decodeMs: (d.eval_duration ?? 0) / 1e6,
         reasoningTokens: reasoningShare(decodeTokens, thinking, content, toolCalls),
         ...(d.draft_count !== undefined

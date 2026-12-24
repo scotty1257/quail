@@ -1,5 +1,5 @@
 import type { Config } from '../config';
-import { BackendError, overflowOf, type ProviderStop } from '../llm/backend';
+import { BackendError, isBrokenOff, overflowOf, type ProviderStop } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
 import { restartableServer } from './restart';
 import type { TurnState } from './turnstate';
@@ -68,8 +68,8 @@ export function hostedBusy(e: unknown, config: Config, model: string): boolean {
 }
 
 /**
- * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply cut off mid-stream is
- * redone once; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
+ * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply that broke off is redone
+ * once, since each try may be paid for; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
  * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
  * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
  * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429, 5xx or
@@ -84,7 +84,7 @@ export function stepFailure(
   config: Config,
   model: string,
 ): StepFailure {
-  if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried) return 'cut_off';
+  if (isBrokenOff(e) && !signal.aborted && !state.cutOffRetried) return 'cut_off';
   const canHandBack = e instanceof BackendError && state.handedOverFrom !== undefined && !signal.aborted;
   if (e instanceof BackendError && e.kind === 'bad_tool_call' && !signal.aborted) {
     if (!state.badToolCallRetried) return 'bad_tool_call';
@@ -107,6 +107,12 @@ export function stepFailure(
   if (canHandBack) return 'hand_back';
   throw e;
 }
+
+/** The notice for a reply that broke off and is asked for again: what the provider did, when it said so. */
+export const brokenOffNotice = (e: unknown): string =>
+  e instanceof BackendError && e.kind === 'stopped'
+    ? `${e.message.replace(/\.$/, '')} — trying again`
+    : 'The reply was cut off — trying again';
 
 /** The notice under an answer that the provider stopped before its end (`why`): whose doing it was, and what to do. */
 export function stoppedAnswerNotice(model: string, why: ProviderStop): string {

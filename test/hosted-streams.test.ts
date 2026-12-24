@@ -175,8 +175,63 @@ describe('a reply the provider stopped', () => {
     const s = await session();
     hosted.script = [{ doneReason: 'error' }, { content: 'hello' }];
     const evs = await run(s);
-    expect(notices(evs)[0]).toMatch(/busy — trying again/);
+    expect(notices(evs)).toEqual(['fake stopped the reply with an error before any text came through — trying again']);
     expect(stored(s)).toEqual(['hi', 'hello']);
+  });
+
+  const died = { streamErrorValue: { code: 502, message: 'upstream died' } };
+  const halfCall = { ...writeCall('a.txt'), cutArguments: '{"path":"a.txt","content":"half"' };
+  it.each<[string, Reply, string]>([
+    [
+      'while it was thinking',
+      { thinking: 'Hm, let me see.', doneReason: 'error' },
+      'fake stopped the reply with an error',
+    ],
+    ['in a tool call', { ...halfCall, doneReason: 'error' }, 'fake stopped the reply with an error in the middle'],
+    ['in a tool call, with why', { ...halfCall, ...died, errorFinishes: true }, 'fake: upstream died'],
+    ['with only an error object', { content: 'A long part', ...died }, 'fake: upstream died'],
+  ])('is asked for once more, not five times: stopped %s', async (_, reply, words) => {
+    const s = await session();
+    hosted.responder = () => reply;
+    const evs: AgentEvent[] = [];
+    const turn = async () => {
+      for await (const e of s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }))
+        evs.push(e);
+    };
+    await expect(turn()).rejects.toThrow(words);
+    expect(hosted.requests).toHaveLength(2);
+    expect(notices(evs)).toEqual([expect.stringMatching(/— trying again$/)]);
+    expect(notices(evs)[0]).toContain(words);
+    expect(() => readFileSync(join(s.cwd, 'a.txt'))).toThrow();
+  });
+
+  it('keeps the part that came when the error itself comes with the end of the reply', async () => {
+    const whole = (choice: object) => ({ whole: 'json' as const, body: { choices: [choice] } });
+    const message = { content: 'Half an ans' };
+    const error = died.streamErrorValue;
+    for (const reply of [
+      { content: 'Half an ans', ...died, errorFinishes: true },
+      whole({ message, finish_reason: 'error', error }),
+      whole({ message, finish_reason: null, error }),
+    ]) {
+      const s = await session();
+      hosted.reset();
+      hosted.script = [reply, { content: 'never asked for' }];
+      const evs = await run(s);
+      expect(stored(s)).toEqual(['hi', 'Half an ans']);
+      expect(evs.at(-1)).toMatchObject({ type: 'notice', text: expect.stringMatching(/^fake stopped this answer/) });
+      expect(hosted.requests).toHaveLength(1);
+    }
+  });
+
+  it('is told by its code when the error comes with the end and nothing came before it', async () => {
+    const s = await session();
+    const refused = { streamErrorValue: { code: 400, message: 'bad schema' }, errorFinishes: true };
+    const busy = { streamErrorValue: { code: 429, message: 'slow down' }, errorFinishes: true };
+    hosted.script = [busy, busy, { content: 'hello' }, refused, { content: 'never asked for' }];
+    expect(notices(await run(s))).toEqual(Array(2).fill(expect.stringMatching(/^The provider is busy/)));
+    await expect(run(s, 'again')).rejects.toThrow('fake: bad schema');
+    expect(hosted.requests).toHaveLength(4);
   });
 
   it('names the content filter, not an empty reply, when nothing came through', async () => {
@@ -269,6 +324,27 @@ describe('a server that ignores stream: true', () => {
     await run(s);
     for (const name of ['a.txt', 'b.txt']) expect(readFileSync(join(s.cwd, name), 'utf8')).toBe('hello\n');
     expect(stored(s).at(-1)).toBe('done');
+  });
+
+  it('has it read behind keep-alive comments too', async () => {
+    const s = await session();
+    hosted.script = [{ whole: 'json', content: 'the whole reply', keepAlive: { count: 3, everyMs: 1 } }];
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'the whole reply']);
+  });
+
+  it('has every piece read when it streams them as messages', async () => {
+    const s = await session();
+    hosted.script = [{ whole: 'pieces', content: 'one two two three' }];
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'one two two three']);
+  });
+
+  it('is not read twice when the whole message follows the stream', async () => {
+    const s = await session();
+    hosted.script = [{ whole: 'after', content: 'one two three' }];
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'one two three']);
   });
 
   it('has its error read', async () => {

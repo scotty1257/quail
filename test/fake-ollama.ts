@@ -59,13 +59,16 @@ export type Reply = {
    */
   streamError?: string;
   streamErrorValue?: unknown;
+  /** FakeOpenAI: with `streamErrorValue`, the error's event also ends the reply (`finish_reason`), as OpenRouter's does. */
+  errorFinishes?: boolean;
   /** FakeOpenAI: send this many keep-alive comments first, as OpenRouter does while a model is busy. */
   keepAlive?: { count: number; everyMs: number };
   /**
    * FakeOpenAI: send the reply in one piece, as a server that ignores `stream: true` does: a JSON body, or one event
-   * with a `message` in place of deltas.
+   * with a `message` in place of deltas. 'pieces' streams it, each piece in a `message`; 'after' streams deltas and
+   * then sends the whole `message` once more.
    */
-  whole?: 'json' | 'event';
+  whole?: 'json' | 'event' | 'pieces' | 'after';
   /** FakeOpenAI: with `whole`, this object in place of the reply. */
   body?: object;
 };

@@ -137,6 +137,31 @@ describe('a hosted provider that is busy', () => {
       expect(hosted.requests).toHaveLength(1);
     });
 
+    it.each([
+      ['5400', '1 hour 30 minutes'],
+      ['3601', '1 hour 1 minute'],
+      ['3599', '1 hour'],
+      ['7200', '2 hours'],
+      ['600', '10 minutes'],
+    ])('says a wait of %s seconds as it is: %s', async (retryAfter, words) => {
+      const s = await session();
+      hosted.script = [{ error: { status: 429, message: 'daily limit', retryAfter } }];
+      await expect(run(s, 'hi')).rejects.toThrow(`Try again in ${words}, or`);
+    });
+
+    it.each(['9'.repeat(400), '99999999999', 'Fri, 31 Dec 9999 23:59:59 GMT'])(
+      'does not believe a wait of months or for ever, and asks again as without one: %s',
+      async (retryAfter) => {
+        const s = await session();
+        const refusal = { error: { status: 429, message: 'slow down', retryAfter } };
+        hosted.script = [refusal, { content: 'hello' }];
+        const evs = await run(s, 'hi');
+        expect(noticesOf(evs)).toEqual(['The provider is busy — trying again in 0s (1 of 4)']);
+        hosted.responder = () => refusal;
+        await expect(run(s, 'again')).rejects.toThrow('Wait a moment, or');
+      },
+    );
+
     it('does not run the tool calls of the step before again', async () => {
       const s = await session('code');
       writeFileSync(join(s.cwd, 'a.txt'), 'hello');

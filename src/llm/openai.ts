@@ -351,20 +351,30 @@ function errorWords(j: { error?: unknown; message?: unknown; detail?: unknown })
   );
 }
 
-/** A Retry-After header in milliseconds: seconds, or the date to wait for. Undefined when it is missing or neither. */
+/** The longest wait quail believes: a monthly limit. A header that says more ("Infinity", the year 9999) says nothing. */
+const LONGEST_RETRY_AFTER_MS = 31 * 24 * 3600 * 1000;
+
+/**
+ * A Retry-After header in milliseconds: seconds, or the date to wait for. Undefined when it is missing, neither, or
+ * longer than any limit lasts.
+ */
 function retryAfter(res: Response): number | undefined {
   const value = res.headers.get('retry-after')?.trim();
   if (!value) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(value)) return Number(value) * 1000;
   const at = /^[a-z]/i.test(value) ? Date.parse(value) : Number.NaN;
-  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+  const ms = /^\d+(?:\.\d+)?$/.test(value) ? Number(value) * 1000 : Math.max(0, at - Date.now());
+  return ms <= LONGEST_RETRY_AFTER_MS ? ms : undefined;
 }
 
-/** A wait as an error says it: "45 seconds", "10 minutes", "1 hour". */
+/** A wait as an error says it, never shorter than it is: "45 seconds", "10 minutes", "1 hour 30 minutes". */
 function waitWords(ms: number): string {
-  const s = Math.ceil(ms / 1000);
-  const [n, unit] = s < 120 ? [s, 'second'] : s < 3600 ? [Math.ceil(s / 60), 'minute'] : [Math.round(s / 3600), 'hour'];
-  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  const seconds = Math.ceil(ms / 1000);
+  if (seconds < 120) return count(seconds, 'second');
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return count(minutes, 'minute');
+  const hours = count(Math.floor(minutes / 60), 'hour');
+  return minutes % 60 ? `${hours} ${count(minutes % 60, 'minute')}` : hours;
 }
 
 async function fail(res: Response, r: RemoteModel): Promise<never> {
@@ -488,7 +498,8 @@ interface Chunk {
   error?: unknown;
   usage?: Usage;
   timings?: LlamaTimings;
-  choices?: { finish_reason?: string | null; delta?: MessagePart; message?: MessagePart }[];
+  /** `error` stands beside what came of a reply that OpenRouter didn't stream; in a stream it is the event's own. */
+  choices?: { finish_reason?: string | null; delta?: MessagePart; message?: MessagePart; error?: unknown }[];
 }
 
 /** Whether an SSE event whose line ended with the stream, not with a newline, was cut in the middle. */
@@ -528,12 +539,19 @@ function streamError(provider: string, error: unknown): BackendError {
 }
 
 /**
+ * `e`, sent in the stream once part of the reply had come: when it may pass, that part is worth one more try, not the
+ * several a busy provider gets, since each may be paid for.
+ */
+const brokenOff = (e: BackendError): BackendError =>
+  e.kind === 'server' || e.kind === 'rate_limit' ? new BackendError(e.message, 'stopped', e.status) : e;
+
+/**
  * The error for a reply the provider stopped with nothing to keep: no text, or a tool call that may be half written
- * and must not run. Its own error may pass, like a 5xx; its content filter would stop the same request again.
+ * and must not run. Its own error may pass; its content filter would stop the same request again.
  */
 function stoppedError(provider: string, why: ProviderStop, inCall: boolean): BackendError {
   const where = inCall ? 'in the middle of a tool call, so the call was not run' : 'before any text came through';
-  if (why === 'error') return new BackendError(`${provider} stopped the reply with an error ${where}.`, 'server', 500);
+  if (why === 'error') return new BackendError(`${provider} stopped the reply with an error ${where}.`, 'stopped');
   return new BackendError(
     `${provider}'s content filter stopped the reply ${where}. Word your message differently, or switch to another model with /model.`,
     'bad_request',
@@ -619,6 +637,9 @@ export class OpenAIBackend implements Backend {
     let timings: LlamaTimings | undefined;
     let finish: string | undefined;
     let sawDone = false;
+    let sawDelta = false;
+    /** What the provider said went wrong, when it said so with the end of a reply that had begun. */
+    let failure: BackendError | undefined;
     // The server splits reasoning out itself (llama-server --jinja, OpenRouter), so tags in content are the answer's own text.
     let nativeReasoning = false;
     let ttft = 0;
@@ -629,15 +650,28 @@ export class OpenAIBackend implements Backend {
     let streamed = false;
 
     const handle = function* (j: Chunk): Generator<BackendEvent> {
-      if (j.error) throw streamError(r.provider, j.error);
       if (j.usage) usage = { ...usage, ...j.usage };
       if (j.timings) timings = j.timings;
       const choice = j.choices?.[0];
       if (choice?.finish_reason) finish = choice.finish_reason;
-      // A server that streams may still end with the whole message: that would be the reply a second time.
-      const d = choice?.delta ?? (content || thinking || calls.length ? undefined : choice?.message);
-      if (!d) return;
-      if (!ttft && choice?.delta && (d.content || d.reasoning || d.reasoning_content || d.tool_calls))
+      if (choice?.delta) sawDelta = true;
+      // A server that streams deltas may still end with the whole message: that would be the reply a second time.
+      const d = choice?.delta ?? (sawDelta ? undefined : choice?.message);
+      if (d) yield* add(d, !!choice?.delta);
+      const error = j.error ?? choice?.error;
+      if (!error) return;
+      const e = streamError(r.provider, error);
+      // Before any of the reply, it is the answer to the request, as its status would have been.
+      if (!content && !thinking && !calls.length) throw e;
+      if (e.overflow || e.kind === 'bad_tool_call' || r.kind === 'llama-server') throw e;
+      failure = brokenOff(e);
+      if (finish !== 'error' && !choice?.error) throw failure;
+      finish = 'error';
+    };
+
+    /** Adds a piece of the reply. */
+    const add = function* (d: MessagePart, delta: boolean): Generator<BackendEvent> {
+      if (!ttft && delta && (d.content || d.reasoning || d.reasoning_content || d.tool_calls))
         ttft = Date.now() - started;
       const reasoning = d.reasoning ?? d.reasoning_content;
       if (reasoning) {
@@ -697,7 +731,7 @@ export class OpenAIBackend implements Backend {
           if (!t.startsWith('data:')) {
             // Comments keep a queued request alive. A llama-server has no such queue: one that sends no reply hangs.
             if (t.startsWith(':') && r.kind !== 'llama-server') yield { type: 'waiting' };
-            if (!streamed) body += `${line}\n`;
+            if (!streamed && (body.trim() || !t.startsWith(':'))) body += `${line}\n`;
             continue;
           }
           streamed = true;
@@ -739,7 +773,8 @@ export class OpenAIBackend implements Backend {
 
     const named = calls.filter((c, i) => c.name && !isRepeat(c, calls[i - 1]));
     const stopped = providerStop(finish);
-    if (stopped && (named.length || !content.trim())) throw stoppedError(r.provider, stopped, named.length > 0);
+    if (stopped && (named.length || !content.trim()))
+      throw failure ?? stoppedError(r.provider, stopped, named.length > 0);
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.
@@ -751,11 +786,13 @@ export class OpenAIBackend implements Backend {
     const wallMs = Date.now() - started;
     const known = `${r.provider}/${req.model}`; // the model's name in calibration.json
     const reply = { content, thinking, tool_calls: toolCalls };
-    const decodeTokens = timings?.predicted_n ?? (usage.completion_tokens || estimateReply(known, reply));
+    const decoded = timings?.predicted_n ?? (usage.completion_tokens || undefined);
+    const decodeTokens = decoded ?? estimateReply(known, reply);
     const reasoningReported = usage.completion_tokens_details?.reasoning_tokens;
     const base = {
       backend: this.name,
       decodeTokens,
+      ...(decoded === undefined ? { decodeEstimated: true as const } : {}),
       reasoningTokens: reasoningReported ?? reasoningShare(decodeTokens, thinking, content, toolCalls),
       loadMs: 0,
       reloaded: false,

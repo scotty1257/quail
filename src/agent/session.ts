@@ -166,6 +166,7 @@ import { toolAsked } from './toolcall';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import {
   abortableDelay,
+  brokenOffNotice,
   hostedBusy,
   hostedRetryDelay,
   hostedRetryNotice,
@@ -1904,7 +1905,10 @@ export class Session {
       state.cutOffRetried = true;
       state.partial = '';
       this.nextStep = 'retry';
-      yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
+      yield { type: 'notice', text: brokenOffNotice(failure), discard: true };
+      // A provider that failed a moment ago gets one: the next try is the last.
+      if (failure instanceof BackendError && failure.kind === 'stopped')
+        await abortableDelay(this.hostedRetryMs, opts.signal);
       return 'retry';
     }
     if (failed === 'bad_tool_call') {

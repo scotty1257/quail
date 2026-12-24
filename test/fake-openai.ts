@@ -168,15 +168,15 @@ export class FakeOpenAI {
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
         });
-        if (r.whole === 'json') return json(200, FakeOpenAI.wholeReply(r));
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.writeHead(200, { 'Content-Type': r.whole === 'json' ? 'application/json' : 'text/event-stream' });
         if (r.hang) return;
         const send = (j: object) => res.write(`data: ${JSON.stringify(j)}\n\n`);
         for (let k = 0; k < (r.keepAlive?.count ?? 0) && !res.destroyed; k++) {
           res.write(': OPENROUTER PROCESSING\n\n');
           await new Promise((ok) => setTimeout(ok, r.keepAlive?.everyMs));
         }
-        if (r.whole) {
+        if (r.whole === 'json') return res.end(JSON.stringify(FakeOpenAI.wholeReply(r), null, 2));
+        if (r.whole === 'event') {
           send(FakeOpenAI.wholeReply(r));
           return res.end('data: [DONE]\n\n');
         }
@@ -195,7 +195,7 @@ export class FakeOpenAI {
         for (const w of words(r.content ?? '')) {
           await pause();
           if (res.destroyed) return;
-          send({ choices: [{ delta: { content: w } }] });
+          send({ choices: [r.whole === 'pieces' ? { message: { content: w } } : { delta: { content: w } }] });
         }
         const calls = r.tool_calls ?? [];
         let room = r.honorMaxTokens && body.max_tokens ? body.max_tokens * 4 : Number.POSITIVE_INFINITY;
@@ -229,7 +229,8 @@ export class FakeOpenAI {
         }
         if (r.truncate) return res.end(r.cutLine ? 'data: {"choices":[{"del' : ''); // no finish_reason, usage or [DONE]
         if (r.streamError || r.streamErrorValue !== undefined) {
-          send({ error: r.streamErrorValue ?? { message: r.streamError } });
+          const ended = r.errorFinishes ? { choices: [{ delta: { content: '' }, finish_reason: 'error' }] } : {};
+          send({ error: r.streamErrorValue ?? { message: r.streamError }, ...ended });
           return res.end('data: [DONE]\n\n');
         }
         // finish_reason null, as some servers send it when [DONE] alone ends the stream.
@@ -239,6 +240,7 @@ export class FakeOpenAI {
             : hitLimit
               ? 'length'
               : (r.doneReason ?? (this.flavor === 'llama' && r.tool_calls ? 'tool_calls' : 'stop'));
+        if (r.whole === 'after') send(FakeOpenAI.wholeReply(r));
         const prompt = FakeOpenAI.render(body);
         let common = 0;
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
