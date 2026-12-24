@@ -161,8 +161,10 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         continue;
       }
       const m = ev.metrics;
-      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known);
-      const tail = filter?.finish(recovered > 0);
+      // A reply the length limit cut may lack more of a call than its last bracket.
+      const ended = m.doneReason !== 'length';
+      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
+      const tail = filter?.finish(recovered > 0, ended);
       if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
       yield {
@@ -220,12 +222,13 @@ function assistantMessage(
   thinking: string,
   toolCalls: ToolCall[],
   known: Map<string, ToolParameters | undefined>,
+  ended: boolean,
 ): { message: Message; recovered: number } {
   toolCalls = toolCalls.map((call) => underDeclaredName(call, known));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
   if (!toolCalls.length && known.size) {
-    let found = extractToolCalls(content, known);
+    let found = extractToolCalls(content, known, { ended });
     if (!found.calls.length && known.has('edit_file')) found = extractEditBlocks(content);
     if (found.calls.length) {
       toolCalls = found.calls;

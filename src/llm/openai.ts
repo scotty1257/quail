@@ -19,8 +19,8 @@ import {
   truncatedError,
 } from './backend';
 import { explainRouterError } from './llamalog';
+import { parseNearJson } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
-import { parseNearJson } from './toolparse';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
 

@@ -129,3 +129,9 @@ export function renameAliases(
   }
   return out;
 }
+
+/** Whether a tool with these parameters takes an argument under `key`, its own name or a synonym; yes when unknown. */
+export function takesArgument(takes: ToolParameters | undefined, key: string): boolean {
+  if (!takes?.properties || Object.hasOwn(takes.properties, key)) return true;
+  return !(key in renameAliases({ [key]: '' }, takes.properties, new Set(takes.required)));
+}
