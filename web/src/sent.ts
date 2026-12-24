@@ -1,10 +1,10 @@
 import { isReplayedTurn } from '../../src/interaction/blocks';
 
 /**
- * The images this page sent with a message, so the transcript can show them under it. The engine tells a message's
- * words as its turn starts, and not its images, so they are remembered here, in the page's memory alone: another tab
- * shows the message without them. Only a message replayed from the saved conversation names its images (`images` on its
- * block), which the page then reads from the engine when it remembers none itself.
+ * The images this page sent with a message, so the transcript can show them under it at once, without reading them back.
+ * They are remembered here, in the page's memory alone. The engine names a message's images as its turn starts and in a
+ * replay (`images` on its block), and the page reads them from there for a message it remembers none for: one another
+ * device sent, or its own after a reload.
  *
  * A message is tied to its images by the turn it started, never by its words alone: two messages may say the same
  * thing, and a queued one recalled to the composer never shows. A send the engine started at once is bound to the
@@ -19,7 +19,7 @@ import { isReplayedTurn } from '../../src/interaction/blocks';
  * revise sent again (an edit, a retry) keeps the images the engine resends with it, which the page knows when it sent
  * them itself (expectResend). Over a reset the page did not hear (an attach that finds frames missed, a restarted
  * server), number and words prove nothing: another device may have deleted a message and sent its words again. Every
- * image goes, and the messages show none.
+ * image goes, and the messages show the ones the engine names.
  */
 
 /** A message sent with images that the transcript has not shown yet. */
@@ -81,7 +81,7 @@ export const EMPTY_SENT: SentState = { pending: [], seen: new Set(), byBlock: {}
 
 /** A send whose message never shows (the conversation was rewritten) must not hold its images for ever. */
 const MAX_PENDING = 16;
-/** The most messages whose images are kept for a conversation; older ones show without them. */
+/** The most messages whose images are kept for a conversation; an older one's are read from the engine. */
 export const MAX_KEPT_MESSAGES = 24;
 /**
  * The most base64 a conversation keeps, pending sends included: 8 MiB, eight messages with a full frame of images.
@@ -159,7 +159,7 @@ export function recallSend(state: SentState, text: string, images: string[]): Se
 /**
  * An edit or a retry of message `turn` is about to be asked for: the engine will send it again, with `text` (a
  * retry's own words when none is given) and the images it was first sent with. When this page knows those images
- * (it sent them), the message sent again shows them; otherwise it shows none, never another message's.
+ * (it sent them), the message sent again shows them; otherwise it shows the ones the engine names.
  */
 export function expectResend(state: SentState, ask: { id: number; turn: number; text?: string }): SentState {
   const id = Object.keys(state.byBlock).findLast((block) => state.said[block]?.turn === ask.turn);
@@ -200,8 +200,8 @@ export type ResetCause = 'heard' | 'missed';
  * waiting for its reply stays, since the reply binds it to its own turn. One the connection dropped under goes over
  * missed frames: its reply names a turn of the engine that took it, and a reopened one counts its turns from t1 again,
  * so another message would take its images. A queued one goes, and its message shows
- * without images: it is matched by its words, and every message in the rebuilt transcript is new to the page, so an
- * earlier message with the same words would take its images. An edit or retry this page asked for waits for one reset
+ * the images the engine names: the page matches it by its words, and every message in the rebuilt transcript is new to
+ * it, so an earlier message with the same words would take its images. An edit or retry this page asked for waits for one reset
  * heard before its answer (Resend); a second means something else changed the conversation, and its images go.
  */
 export function resetSent(state: SentState, cause: ResetCause = 'heard'): SentState {

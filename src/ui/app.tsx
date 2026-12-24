@@ -509,7 +509,7 @@ export function App({
   async function prepareSend(v: string, o: SendAgain = {}) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
-    const { label, typedLine, unread, pins } = o;
+    const { label, typedLine, unread, pins, imagesGone } = o;
     const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
     const { signal } = readying.stop;
     // A command waits under the line that was typed for it. An edited one is the owner's text and stands for itself.
@@ -549,7 +549,7 @@ export function App({
       const { text, images, ownWords, notAttached } = ready;
       const display = shownInstead({ label, typedLine, ownWords }) ?? ready.display;
       const words = { ownWords, unread, typedLine, label };
-      void runTurn(text, { display, images, hooked, ...words, notAttached, ...pins });
+      void runTurn(text, { display, images, hooked, ...words, notAttached, imagesGone, ...pins });
     };
     return { send, giveUp: () => void settle(place) };
   }

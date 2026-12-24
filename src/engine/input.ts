@@ -37,6 +37,8 @@ export interface Input {
   typedLine?: string;
   /** For such a message, what the owner is told of the files it names that were not attached (PreparedMessage). */
   notAttached?: string;
+  /** For such a message, how many of its images are gone (StoredMessage): the page and the model are told again. */
+  imagesGone?: number;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
   /** Shown for `text`, a prompt of quail's own, in the transcript and the title: a briefing's name (StoredMessage). */

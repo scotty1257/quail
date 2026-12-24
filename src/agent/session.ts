@@ -287,6 +287,8 @@ type MessageOptions = TurnOptions & {
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** How many images of a retried or edited message are gone (StoredMessage): the model is told again. */
+  imagesGone?: number;
   /** What the transcript and title show in place of a prompt quail wrote (StoredMessage.label). */
   label?: string;
   /** What the owner typed for text they didn't write, or did not write all of (StoredMessage.typedLine). */
@@ -340,6 +342,7 @@ function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
   if (opts.unread?.length) message.unread = opts.unread;
   if (opts.label) message.label = opts.label;
   if (opts.images?.length) message.images = opts.images;
+  if (opts.imagesGone) message.imagesGone = opts.imagesGone;
   return message;
 }
 

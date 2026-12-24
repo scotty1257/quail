@@ -42,6 +42,8 @@ export interface SendAgain {
   label?: string;
   /** The model and thinking its command names, for that turn alone. */
   pins?: TurnPins;
+  /** How many of its images are gone, for the model to be told again (StoredMessage). */
+  imagesGone?: number;
 }
 
 /**

@@ -163,6 +163,8 @@ type CallStart = Extract<AgentEvent, { type: 'tool_start' }>;
 /** One turn in flight: its id, the signal that interrupts it, and the promise that settles when it has ended. */
 interface RunningTurn {
   turnId: string;
+  /** The images its message is sent with, for a page to read before the message is in the conversation. */
+  images?: string[];
   controller: AbortController;
   done: Promise<void>;
   /** The call that is running now, so a replay can show it as running. */
@@ -1410,7 +1412,8 @@ export class SessionHost {
         const hooked = await live.session.promptHook(ready.text, stop.signal);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
-        const sent = { unread: o?.unread, typedLine: o?.typedLine, label: o?.label, pins: o?.pins, notAttached };
+        const { unread, typedLine, label, pins, imagesGone } = o ?? {};
+        const sent = { ...optional({ unread, typedLine, label, pins, imagesGone }), notAttached };
         const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
         const send = () => {
           this.release(live, stop);
@@ -1586,9 +1589,12 @@ export class SessionHost {
 
   /** The bytes of an image sent with one of this conversation's messages, by its id; undefined when none has it. */
   sentImage(id: string): Buffer | undefined {
-    for (const { role, images } of this.live?.session.conversation.view.messages ?? []) {
-      // The owner's messages alone: a tool's picture for the model (a screenshot) is not shown on the page.
-      const at = role === 'user' && images ? imageIds(images).indexOf(id) : -1;
+    const { live } = this;
+    if (!live) return undefined;
+    // The owner's messages alone: a tool's picture for the model (a screenshot) is not shown on the page.
+    const theirs = live.session.conversation.view.messages.flatMap((m) => (m.role === 'user' ? [m.images] : []));
+    for (const images of [...theirs, live.turn?.images]) {
+      const at = images ? imageIds(images).indexOf(id) : -1;
       if (images && at >= 0) return Buffer.from(images[at] as string, 'base64');
     }
     return undefined;
@@ -1804,8 +1810,14 @@ export class SessionHost {
     if (input.read) session.egress.note(input.read);
     if (input.pins?.model) await session.learnWhereModelsRun(turn.controller.signal);
     const { unpin, kept } = pinForTurn(session, input.pins ?? {});
-    const shown = instead ?? pipedAlone(text) ?? text;
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
+    turn.images = input.images;
+    this.emitController(live, turnId, {
+      kind: 'turn.started',
+      turnId,
+      input: instead ?? pipedAlone(text) ?? text,
+      ...optional({ line, imagesGone: input.imagesGone }),
+      ...(input.images?.length ? { images: imageIds(input.images) } : {}),
+    });
     if (kept && !turn.controller.signal.aborted) this.emitEvent(live, turnId, { type: 'notice', text: kept });
     // The model this turn answers with, when the command that started it names one.
     this.contextChanged(live);
@@ -1835,7 +1847,7 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
-          ...optional({ label: input.label, typedLine, waited }),
+          ...optional({ label: input.label, typedLine, waited, imagesGone: input.imagesGone }),
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);

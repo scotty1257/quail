@@ -917,7 +917,13 @@ describe('session host', () => {
       await vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(2), { timeout: 10_000 });
       expect(controllers('turn.started')).toEqual([
         { kind: 'turn.started', turnId: 't1', input: 'first' },
-        { kind: 'turn.started', turnId: 't2', input: '/describe', line: '/describe' },
+        {
+          kind: 'turn.started',
+          turnId: 't2',
+          input: '/describe',
+          line: '/describe',
+          images: [expect.stringMatching(/^[0-9a-f]{64}$/)],
+        },
       ]);
       expect(lastImages(fake.requests.at(-1))).toEqual(['iVBORw0KGgo=']);
       // The line is for the page alone: the model gets what the command wrote.

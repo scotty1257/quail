@@ -282,6 +282,17 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     app.unmount();
   });
 
+  it('/retry keeps the note that an image of the message is gone', async () => {
+    const gone: StoredMessage = { role: 'user', kind: 'owner', content: 'what is this?', ownWords: 'what is this?' };
+    const messages = [{ ...gone, imagesGone: 1 }, TWO_TURNS[1]];
+    const { app, session, type } = open({ messages });
+    await type('/retry');
+    await until(() => fake.requests.length > 0, 'the retry');
+    expect(fake.requests[0].messages.at(-1)?.content).toContain('[an image sent with this message is gone');
+    expect(session.conversation.view.messages[0]).toMatchObject({ imagesGone: 1 });
+    app.unmount();
+  });
+
   it('puts a sent edit in the up-arrow history', async () => {
     const { stdin, last, app, type } = open();
     await until(() => last().includes('and a partridge'), 'the resumed conversation');

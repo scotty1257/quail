@@ -123,6 +123,18 @@ describe('revising a conversation', () => {
     expect(host.submit).toHaveBeenCalledWith('what is this?', { images: ['aGk='] });
   });
 
+  it('says again that a message’s image is gone, on a retry and on an edit', async () => {
+    const gone: StoredMessage = { ...user('what is this?'), ownWords: 'what is this?', imagesGone: 2 };
+    const send = vi.fn();
+    for (const ask of [{ action: 'retry' }, { action: 'edit', text: 'what are these?' }] as const) {
+      const prepare = vi.fn(async () => ({ send }));
+      await reviseConversation(commandHost(session([gone, said('a picture')]), { prepare }), ask);
+      const text = 'text' in ask ? ask.text : 'what is this?';
+      expect(prepare).toHaveBeenCalledWith(text, { own: true, imagesGone: 2 });
+    }
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('edits a middle message: it and everything after go, and the new text is sent in its place', async () => {
     const s = session();
     const host = commandHost(s);

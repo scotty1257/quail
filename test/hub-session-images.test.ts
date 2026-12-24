@@ -72,6 +72,16 @@ async function submit(v: FakeViewer, sessionId: string, text: string, images?: s
   await waitFor(() => ended(v) > before, 'the turn to end');
 }
 
+/** Asks for the last message again, as the page's Retry does, and waits for the answer. */
+async function retry(v: FakeViewer, sessionId: string) {
+  const before = eventsOf(v).filter((f) => f.controller?.kind === 'turn.started').length;
+  const reply = await v.call('session.revise', { sessionId, action: 'retry' });
+  if (!reply.ok) throw new Error(reply.error.message);
+  const last = () => eventsOf(v).findLast((f) => f.controller?.kind.startsWith('turn.'))?.controller?.kind;
+  const started = () => eventsOf(v).filter((f) => f.controller?.kind === 'turn.started').length;
+  await waitFor(() => started() > before && last() === 'turn.ended', 'the retry to end');
+}
+
 /** A conversation that began with an image, closed for being idle. */
 async function idleConversation(): Promise<string> {
   const cwd = join(root, 'p');
@@ -86,6 +96,30 @@ async function idleConversation(): Promise<string> {
   await waitFor(() => hub.live().length === 0, 'the idle conversation to close');
   return sessionId;
 }
+
+describe('an attached image in a live conversation', () => {
+  it('is drawn on every device from the moment it is sent, while the model still answers', async () => {
+    const [a, b] = [viewer(), viewer()];
+    const opened = await a.call('session.open', { cwd: root, mode: 'chat' });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const sessionId = opened.result.sessionId as string;
+    await b.attach(sessionId);
+    fake.script = [{ hang: true }];
+    await a.call('turn.submit', { sessionId, text: 'What is this?', images: [PHOTO] });
+    await waitFor(() => messagesOf(b).length > 0, 'the message on the other device');
+    const [message] = messagesOf(b);
+    expect(message.images).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    expect((await b.call('image.read', { sessionId, sent: message.images?.[0] })).ok).toBe(true);
+    expect(Buffer.from(b.binaries[0])).toEqual(Buffer.from(PHOTO, 'base64'));
+    expect(ended(b)).toBe(0);
+    for (const f of b.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+    // Saved under the same name, so the page can go on asking for it.
+    await waitFor(() => fake.requests.length > 0, 'the request');
+    await a.call('turn.interrupt', { sessionId });
+    await waitFor(() => ended(b) > 0, 'the turn to end');
+    expect((await b.call('image.read', { sessionId, sent: message.images?.[0] })).ok).toBe(true);
+  });
+});
 
 describe('an attached image after the hub closed an idle conversation', () => {
   it('goes to the model again, in the same bytes', async () => {
@@ -112,6 +146,29 @@ describe('an attached image after the hub closed an idle conversation', () => {
     const bytes = Buffer.from(PHOTO, 'base64');
     expect(reply.result).toMatchObject({ mime: 'image/png', bytes: bytes.byteLength });
     expect(Buffer.from(b.binaries[0])).toEqual(bytes);
+  });
+
+  it('is drawn again after /retry, from the message that was sent again', async () => {
+    const sessionId = await idleConversation();
+    const b = viewer();
+    await b.attach(sessionId);
+    const [before] = messagesOf(b);
+    await retry(b, sessionId);
+    const [message] = messagesOf(b);
+    expect(message.id).not.toBe(before.id);
+    expect(message.images).toEqual(before.images);
+    expect(fake.requests.at(-1)?.messages[1].images).toEqual([PHOTO]);
+    expect((await b.call('image.read', { sessionId, sent: message.images?.[0] })).ok).toBe(true);
+  });
+
+  it('is still said to be gone after /retry, to the page and to the model', async () => {
+    const sessionId = await idleConversation();
+    store.getDb().exec('DELETE FROM session_images');
+    const b = viewer();
+    await b.attach(sessionId);
+    await retry(b, sessionId);
+    expect(messagesOf(b)[0]).toMatchObject({ text: 'What is this?', imagesGone: 1 });
+    expect(fake.requests.at(-1)?.messages[1].content).toContain('[an image sent with this message is gone');
   });
 
   it('is said to be gone when its save is lost', async () => {

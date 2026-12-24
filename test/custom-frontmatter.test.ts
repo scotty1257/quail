@@ -281,7 +281,7 @@ describe('what /agents says about a list it could not read', () => {
     expect(said('tools: Rea*; grep')).toContain('quail has no tool called `Rea*; grep`: that part of `tools:` does');
     expect(said('tools: grep, mcp_mail_send, tasks')).toContain('quail has no tool called `tasks`:');
     for (const fine of ['disallowedTools: Write, web_search', 'disallowedTools: Bash(git grep *)', 'model: big'])
-      expect(said('tools: grep', fine), fine).toMatch(/tools: grep\n+$/);
+      expect(said('tools: grep', fine), fine).toMatch(/tools: `grep`\n+$/);
   });
 });
 

@@ -41,6 +41,8 @@ export interface UserTurn {
   shown?: string;
   /** Images pasted with it, which a resend carries along. */
   images?: Message['images'];
+  /** How many more it had that are gone (StoredMessage), which a resend goes on saying. */
+  imagesGone?: number;
   /** `text` is the owner's own words (StoredMessage.ownWords), so a resend attaches what they name. */
   own?: boolean;
   /** Paths in `text` that aren't the owner's. */
@@ -69,7 +71,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
-    const { ownWords, unread, typedLine, label } = m as StoredMessage;
+    const { ownWords, unread, typedLine, label, imagesGone } = m as StoredMessage;
     const pins = readPins((m as StoredMessage).pins);
     const command = commandLine(m as StoredMessage);
     const shown = stripContext(m.content);
@@ -81,6 +83,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
       text: alone ?? (own ? ownWords : shown),
       ...(own && shown !== ownWords ? { shown } : {}),
       ...(m.images?.length ? { images: m.images } : {}),
+      ...(imagesGone ? { imagesGone } : {}),
       ...(own ? { own } : {}),
       ...(unread?.length ? { unread } : {}),
       ...(typeof typedLine === 'string' ? { typedLine } : {}),

@@ -605,9 +605,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * owner typed, and in a replay.
      */
     line: z.string().optional(),
-    /** 1.25: on a replayed turn, the ids of the images its message was sent with; image.read serves one as `sent`. */
+    /** 1.25: the ids of the images its message was sent with, live and in a replay; image.read serves one as `sent`. */
     images: z.array(sentImageId).optional(),
-    /** 1.25: how many of its images the save could not give back. */
+    /** 1.25: how many of its images the save could not give back, also when the message is sent again. */
     imagesGone: z.number().int().positive().optional(),
   }),
   z.strictObject({

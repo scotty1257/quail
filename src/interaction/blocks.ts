@@ -34,7 +34,7 @@ export type Block =
        * an engine that does not number them.
        */
       turn?: number;
-      /** The images saved with the message, by id (image.read's `sent`), on a message replayed from its save. */
+      /** The images sent with the message, by id (image.read's `sent`). */
       images?: string[];
       /** How many of its images the save could not give back. */
       imagesGone?: number;

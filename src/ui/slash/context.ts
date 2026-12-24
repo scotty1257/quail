@@ -64,8 +64,8 @@ export interface SlashContext {
   /**
    * Get a message ready as a typed one is (attach what it mentions, check the model can see its images, run the
    * UserPromptSubmit hooks) without sending it: /retry and /edit ask before they cut the conversation. `images` are
-   * the ones the message already carried. The message has a place among the follow-ups from here until `send` or
-   * `giveUp`, so nothing sent meanwhile starts before it.
+   * the ones the message already carried, `imagesGone` how many more it had that are gone. The message has a place
+   * among the follow-ups from here until `send` or `giveUp`, so nothing sent meanwhile starts before it.
    */
   prepareSend: (
     text: string,

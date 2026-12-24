@@ -58,6 +58,8 @@ export interface TurnOptions {
   typedLine?: string;
   /** What the saved conversation and its title show for a prompt of quail's own, sent again (StoredMessage.label). */
   label?: string;
+  /** How many images of a retried or edited message are gone (StoredMessage). */
+  imagesGone?: number;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -313,6 +315,7 @@ export function useTurn({
         unread: opts.unread,
         typedLine: opts.typedLine,
         ...(opts.label ? { label: opts.label } : {}),
+        imagesGone: opts.imagesGone,
       })) {
         switch (ev.type) {
           case 'request':

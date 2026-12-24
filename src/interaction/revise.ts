@@ -161,7 +161,8 @@ async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMess
   // The same message again is shown as it was, and runs on what its command names; an edit's new text is the owner's.
   const label = plan.action === 'retry' ? plan.turn.label : undefined;
   const pins = plan.action === 'retry' ? retryPins(plan.turn, host.session().cwd) : undefined;
-  const opts = { ...images, ...own, ...typedLine, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
+  const gone = plan.turn.imagesGone ? { imagesGone: plan.turn.imagesGone } : undefined;
+  const opts = { ...images, ...own, ...gone, ...typedLine, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
   if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }
