@@ -2546,12 +2546,12 @@ describe('a narrow window: a phone, or the chat beside a side pane', () => {
     expect([619, 1136].map(wraps)).toEqual([false, false]);
   });
 
-  it("keeps the image viewer's Done and Cancel in a phone's window on its side, and scrolls what is left over", () => {
+  // That a shorter window scrolls to them is test/web-layout.test.ts's, in a real layout engine.
+  it("keeps the image viewer's Done and Cancel in a phone's window on its side", () => {
     // Around the stage at 667x375: the dialog's gutter and padding, its title, the tools, their options, the foot and
     // the gaps, as measured in Chromium. The stage alone gives way, so its least height is what decides.
     const around = 248;
     expect(lengthPx(declared('.viewer-stage', 'min-block-size') ?? '')).toBeLessThanOrEqual(375 - around);
-    expect(declared('.image-viewer', 'overflow-y')).toBe('auto');
   });
 
   it('keeps the words of a table whole and scrolls the table in its box, while an address in prose still wraps', () => {

@@ -9584,10 +9584,14 @@ button.row-title:disabled {
  * nearly as tall as the window (VIEWER_MAX_HEIGHT), so its title and X stood behind the clock; it centres between the
  * two insets instead. Both are 0 elsewhere, which is the browser's own rule.
  *
- * In a window too short for its rows and the least stage together, the dialog scrolls, so its last row can be reached.
+ * In a window too short for its rows and the least stage together, it scrolls, so its last row can be reached. Astryx
+ * clips the dialog's content in a box of its own, so that box is what scrolls.
  */
 .image-viewer {
   inset-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+
+.image-viewer > :first-child {
   overflow-y: auto;
 }
 

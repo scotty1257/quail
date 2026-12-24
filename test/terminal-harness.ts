@@ -7,11 +7,19 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { type BuildOptions, build } from 'esbuild';
 
+interface PageSize {
+  width: number;
+  height: number;
+}
+const PAGE_SIZE: PageSize = { width: 800, height: 600 };
+
 /** A page to run a script in: the code it bundles as `T`, its body and styles, and the script. */
 interface PageRun {
-  entry: Pick<BuildOptions, 'entryPoints' | 'stdin' | 'external'>;
+  entry: Pick<BuildOptions, 'entryPoints' | 'stdin' | 'external' | 'loader'>;
   body: string;
   css?: string;
+  /** The page's own width and height, 800 by 600 when it doesn't matter. */
+  size?: PageSize;
   /** Runs in the page with `T` and `wait()`; returns a JSON value. A throw fails the test with its message. */
   script: string;
 }
@@ -21,7 +29,7 @@ interface PageRun {
  * document can't do (a canvas, ranges, highlights, scrolling), and only on macOS, where the app runs: tests using it
  * are `describe.runIf(process.platform === 'darwin')`.
  */
-export async function inPage({ entry, body, css = '', script }: PageRun): Promise<any> {
+export async function inPage({ entry, body, css = '', size = PAGE_SIZE, script }: PageRun): Promise<any> {
   const dir = mkdtempSync(join(tmpdir(), 'q-page-'));
   await build({
     ...entry,
@@ -31,14 +39,14 @@ export async function inPage({ entry, body, css = '', script }: PageRun): Promis
     globalName: 'T',
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
-    loader: { '.wasm': 'binary' },
+    loader: { '.wasm': 'binary', ...entry.loader },
     logLevel: 'silent',
   });
   writeFileSync(
     join(dir, 'index.html'),
     `<!doctype html><meta charset="utf-8"><style>${css}</style>${body}<script src="page.js"></script>`,
   );
-  writeFileSync(join(dir, 'main.cjs'), pageMain(dir, script));
+  writeFileSync(join(dir, 'main.cjs'), pageMain(dir, script, size));
   const { stdout } = await promisify(execFile)(electronBinary(), [join(dir, 'main.cjs')], {
     // macOS finds the home folder by CFFIXED_USER_HOME; with HOME alone Electron would use the owner's own.
     env: { HOME: dir, CFFIXED_USER_HOME: dir, PATH: '/usr/bin:/bin' },
@@ -62,7 +70,7 @@ export function electronBinary(): string {
  * The main process of `inPage`'s Electron: loads `dir`'s index.html, runs `script` in it and prints its answer. When the
  * test run is killed first, printing fails with EPIPE; unhandled, Electron would show that in an error dialog.
  */
-export function pageMain(dir: string, script: string): string {
+export function pageMain(dir: string, script: string, size: PageSize = PAGE_SIZE): string {
   return `const { app, BrowserWindow } = require('electron');
 process.stdout.on('error', () => app.exit(1));
 app.setPath('userData', ${JSON.stringify(join(dir, 'ud'))});
@@ -70,7 +78,7 @@ app.dock?.hide();
 // So a script can call gc() and see what is really let go.
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, width: 800, height: 600 });
+  const win = new BrowserWindow({ show: false, useContentSize: true, width: ${size.width}, height: ${size.height} });
   await win.loadFile(${JSON.stringify(join(dir, 'index.html'))});
   const out = await win.webContents.executeJavaScript(${JSON.stringify(`(async () => {
     const wait = () => new Promise((r) => setTimeout(r, 200));
