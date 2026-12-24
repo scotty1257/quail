@@ -177,6 +177,12 @@ describe('the session hub', () => {
   it.each([
     ['hidden behind zsh syntax', 'true &!find a.txt -delete', 'recursive/forced delete'],
     ["under Homebrew's name for it", 'gfind a.txt -delete', 'recursive/forced delete'],
+    // In the test's own home: a line that doesn't ask is run here.
+    [
+      'whose target isn’t its last word',
+      'cp a.txt ~/bin/cat -S bak',
+      expect.stringContaining('programs are installed'),
+    ],
     ['in a git option', "git -c core.pager='find a.txt -delete' log", 'recursive/forced delete'],
     ['whose name runs another program', 'hash -p /bin/rm cat; cat a.txt', expect.stringContaining('uses hash')],
   ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {

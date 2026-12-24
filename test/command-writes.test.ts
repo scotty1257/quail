@@ -78,6 +78,92 @@ describe('a write to a system path asks however it is spelled', () => {
   });
 });
 
+describe('the target is found wherever the command names it (#469)', () => {
+  it.each([
+    // Another user's home, and zsh's name for the program cat: neither is a folder of the project.
+    'cp evil ~root/bin/cat',
+    'cp evil =cat',
+    'mv evil ~root/a',
+    'rm ~root/bin/cat',
+    // The last word belongs to an option.
+    'rsync -a src/ /etc/ -e ssh',
+    'rsync -a src/ /etc/ --exclude x -e ssh',
+    'cp a /etc/hosts -S bak',
+    'install a /etc/hosts -m 644',
+    'scp a /etc/hosts -P 22',
+    // Every file named is edited.
+    'sed -i s/a/b/ /etc/hosts a.txt',
+    "sed -i '' s/a/b/ /etc/hosts a.txt",
+    'sed -i -e s/a/b/ /etc/hosts a.txt',
+    'sed -i -e s/a/b/ -E /etc/hosts',
+    'sed -i --expr=s/a/b/ /etc/hosts',
+    "sed -I '' s/a/b/ /etc/hosts",
+    'perl -pi -e s/a/b/ /etc/hosts a.txt',
+    'perl -0pi -e s/a/b/ /etc/hosts',
+    'install -d /etc/x dist',
+    // An option's name cut short, as getopt allows.
+    'cp --target-dir=/etc a',
+    'cp --target /etc a',
+    'wget --output-doc=/etc/hosts http://localhost/x',
+    'tar xf a.tgz --direc=/usr/local',
+    // tar without a `-`: its options take the next words in order.
+    'tar xCf /usr/local a.tgz',
+    'tar xfC a.tgz /usr/local',
+    // The archive, when tar makes one.
+    'tar czf /usr/local/x.tgz a',
+    'tar -czf /usr/local/x.tgz a',
+    'tar --create --file=/usr/local/x.tgz a',
+    'tar -rf /usr/local/x.tar a',
+    // Programs that write what `-o` names.
+    'gcc -o /usr/local/bin/cat a.c',
+    'gcc-14 a.c -o/usr/local/bin/cat',
+    'clang++ -O2 a.cc -o /usr/local/bin/cat',
+    'go build -o /usr/local/bin/cat .',
+    'rustc a.rs -o /usr/local/bin/cat',
+    'sort -o /etc/hosts a',
+    'sort -uo /etc/hosts a',
+    'sort --output=/etc/hosts a',
+  ])('%j', (command) => {
+    expect(asks(command)).toMatch(/system path|programs are installed|can't tell which folder/);
+  });
+
+  it.each(['gcc -o ~/bin/cat a.c', 'go build -o ~/tools/cat .', 'cp evil ~/bin/cat -S bak'])('%j', (command) => {
+    expect(asks(command)).toContain('writes files where your programs are installed');
+  });
+
+  it.each([
+    'rsync -a src/ dist/ -e ssh',
+    'rsync -a /usr/share/dict/ dist/ --exclude x',
+    'cp a.txt b.txt -S bak',
+    'cp /etc/hosts -v hosts.txt',
+    'cp a.txt a.txt~',
+    'install -d dist/a dist/b',
+    "sed -i '' s/a/b/ a.txt b.txt",
+    "sed -i.bak '/etc/d' a.txt",
+    "sed -i .bak '/etc/d' a.txt",
+    "sed -i -e '/usr/d' -e '/etc/d' a.txt b.txt",
+    "sed -E -i '' '/usr/d' a.txt",
+    'sed -n /usr/p a.txt',
+    "perl -pi -e '/usr/ && s/a/b/' a.txt",
+    'perl -Mstrict -ne print /etc/hosts',
+    'perl -Ilib x.pl /etc/hosts',
+    'tar czf x.tgz src',
+    'tar czf - src',
+    'tar xzf /usr/share/x.tgz',
+    'tar -xf /usr/share/x.tgz -C vendor',
+    'tar xCf vendor /usr/share/x.tgz',
+    'gcc -o app a.c',
+    'gcc -I/usr/include -L/usr/lib a.c /usr/lib/x.a -o app',
+    'go build -o bin/app ./cmd/app',
+    'sort -o a.txt a.txt',
+    'sort /usr/share/dict/words -o words.txt',
+    'chmod =r a.txt',
+    'chmod u=rw,go= a.txt',
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
 describe('changing what is in a system folder or a folder on PATH asks (#458)', () => {
   it.each([
     ['rm /usr/local/bin/cat', 'changes a system path'],

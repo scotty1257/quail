@@ -1063,7 +1063,10 @@ interface Writer {
   operands?: 'last' | 'all';
 }
 
-const COPIES_INTO = /^(?:-[A-Za-z]*?t|--target-directory=?)(.*)$/;
+// getopt takes a long option's name cut short, so `--target-dir=x` is `--target-directory=x`. Not `-St`: a suffix `t`.
+const COPIES_INTO = /^(?:-[^-SmogB]*?t|--t[a-z-]*=?)(.*)$/;
+const OUTPUT_IN_CLUSTER = /^(?:-[A-Za-z]*?o|--o[a-z-]*=?)(.*)$/;
+const BUILDERS = ['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld', 'as', 'go', 'rustc', 'swiftc', 'ghc'];
 const WRITERS = new Map<string, Writer>([
   ...['cp', 'ln', 'install'].map((name): [string, Writer] => [name, { option: COPIES_INTO, operands: 'last' }]),
   ['mv', { option: COPIES_INTO, operands: 'all' }], // what it moves is gone from there
@@ -1072,27 +1075,89 @@ const WRITERS = new Map<string, Writer>([
   ['scp', { operands: 'last' }],
   ['tee', { operands: 'all' }],
   ['truncate', { operands: 'all' }],
-  ['sed', { operands: 'last' }], // with -i, as perl (see writtenBy)
-  ['perl', { operands: 'last' }],
-  ['curl', { option: /^(?:-[A-Za-z]*?o|--output(?:-dir)?=?)(.*)$/ }],
-  ['wget', { option: /^(?:-[A-Za-z]*?[OP]|--output-document=?|--directory-prefix=?)(.*)$/ }],
-  ['tar', { option: /^(?:-[A-Za-z]*?C|--directory=?)(.*)$/ }],
+  ['curl', { option: OUTPUT_IN_CLUSTER }],
+  ['sort', { option: OUTPUT_IN_CLUSTER }],
+  ['wget', { option: /^(?:-[A-Za-z]*?[oOP]|--(?:o|di)[a-z-]*=?)(.*)$/ }],
   ['unzip', { option: /^-d(.*)$/ }],
+  ...BUILDERS.map((name): [string, Writer] => [name, { option: /^(?:--out(?:put|-dir)|--?o)=?(.*)$/ }]),
 ]);
 
-/** The files or folders a command writes, for the programs in WRITERS. */
-function writtenBy([program, ...args]: string[]): string[] {
-  const writer = WRITERS.get(program);
-  if (!writer) return [];
-  if (/^(?:sed|perl)$/.test(program) && !args.some((a) => /^-(?:[A-Za-z]*i|-in-place)/.test(a))) return [];
-  const named = args.flatMap((arg, i) => {
-    const value = writer.option?.exec(arg)?.[1];
+/** The values an option is given: the rest of its word, which `option` captures, or else the next word. */
+const valuesOf = (args: string[], option: RegExp): string[] =>
+  args.flatMap((arg, i) => {
+    const value = option.exec(arg)?.[1];
     return value === undefined ? [] : [value || (args[i + 1] ?? '')];
   });
-  const operands = operandsOf(args);
-  if (writer.operands === 'all') return [...named, ...operands];
-  if (named.length || !writer.operands) return named;
-  return operands.length > 1 ? operands.slice(-1) : []; // `ln -s /usr/bin/x` links it here
+
+/**
+ * The words that could be a command's last operand, where it writes. In `rsync a /etc/ -e ssh` the last word is the
+ * value of `-e`. quail doesn't know which options take one, so the operand before a word that follows an option counts
+ * too, except the first operand: that is what is copied (`ln -s /usr/bin/x` links it here).
+ */
+function lastOperands(args: string[]): string[] {
+  const dashes = args.indexOf('--');
+  const optionAt = (i: number) => args[i].startsWith('-') && (dashes === -1 || i <= dashes);
+  const operands = args.flatMap((_, i) => (optionAt(i) ? [] : [i]));
+  if (operands.length < 2) return [];
+  let last = operands.length - 1;
+  while (last > 1 && optionAt(operands[last] - 1)) last--;
+  return operands.slice(last).map((i) => args[i]);
+}
+
+/**
+ * The options of sed and perl that edit files in place, and those that give the script. They can be in a cluster
+ * (`-0pi`), but not after a letter that takes the rest of the word (`-Mstrict`). sed's `-I` is macOS's.
+ */
+const EDITORS = {
+  sed: { inPlace: /^-(?:[^-ef]*[iI]|-i)/, script: /^-(?:[^-iIef]*[ef]|-e[a-z-]*|-fi[a-z-]*)/ },
+  perl: { inPlace: /^-[^-eEIMmFx]*i/, script: /^-[^-eEiIMmFx]*[eE]/ },
+};
+
+/**
+ * The files `sed -i` or `perl -i` changes: every operand but the script, which can look like a path (`/usr/d`). It is
+ * the first operand, unless an option gives it.
+ */
+function editedInPlace(program: 'sed' | 'perl', args: string[]): string[] {
+  const { inPlace, script } = EDITORS[program];
+  if (!args.some((a) => inPlace.test(a))) return [];
+  const operands = args.filter((arg, i) => {
+    const before = args[i - 1] ?? '';
+    // macOS's sed takes the suffix of a backup in the next word: `-i ''`, `-i .bak`.
+    const isSuffix = program === 'sed' && /^-[^-ef]*[iI]$/.test(before) && /^(?:\.\w+)?$/.test(arg);
+    const isScript = script.exec(before)?.[0] === before; // `-e SCRIPT`, not `-es/a/b/ FILE`
+    return !arg.startsWith('-') && !isSuffix && !isScript;
+  });
+  return args.some((a) => script.test(a)) ? operands : operands.slice(1);
+}
+
+/** The letters of tar's options that take a value. */
+const TAR_VALUES = /[bCfFgHIKLNTVX]/g;
+
+/**
+ * What tar writes: the folder it is sent to, and the archive when it makes or adds to one. Its first word can be
+ * options without a `-`, whose values are the next words in the same order: `tar xCf FOLDER ARCHIVE`.
+ */
+function writtenByTar(args: string[]): string[] {
+  const letters = /^[A-Za-z]+$/.test(args[0] ?? '') ? args[0] : '';
+  const makes = /[cru]/.test(letters) || args.some((a) => /^-(?:[A-Za-z]*[cru]|-(?:cr|ap|up)[a-z]*$)/.test(a));
+  const bundled = (letters.match(TAR_VALUES) ?? []).flatMap((letter, i) =>
+    letter === 'C' || (letter === 'f' && makes) ? [args[i + 1] ?? ''] : [],
+  );
+  const archives = makes ? valuesOf(args, /^(?:-[A-Za-z]*?f|--file(?:=|$))(.*)$/) : [];
+  return [...bundled, ...valuesOf(args, /^(?:-[A-Za-z]*?C|--di[a-z-]*=?|--cd=?)(.*)$/), ...archives];
+}
+
+/** The files or folders a command writes, for the programs in WRITERS, tar, `sed -i` and `perl -i`. */
+function writtenBy([program, ...args]: string[]): string[] {
+  if (program === 'tar') return writtenByTar(args);
+  if (program === 'sed' || program === 'perl') return editedInPlace(program, args);
+  // `install -d` makes every folder it names.
+  if (program === 'install' && args.some((a) => /^-(?:[bCcMpSsv]*d|-directory$)/.test(a))) return operandsOf(args);
+  const writer = WRITERS.get(program) ?? WRITERS.get(program.replace(/-\d[\d.]*$/, '')); // `gcc-14`
+  if (!writer) return [];
+  const named = writer.option ? valuesOf(args, writer.option) : [];
+  if (writer.operands === 'all') return [...named, ...operandsOf(args)];
+  return named.length || !writer.operands ? named : lastOperands(args);
 }
 
 /** Every file or folder a line writes that quail can tell: what it redirects to, and what its commands write. */
@@ -1113,12 +1178,18 @@ const CHANGERS = new Map([
   ['touch', 'changes'],
 ]);
 
-/** Every file or folder a line writes, removes or changes, with that verb. chmod's mode (`+x`) is read as a path too. */
+/** A mode of chmod's, which comes before the files: `+x`, `u=rw,go=`, `755`. */
+const CHMOD_MODE = /^(?:[ugoa]*[-+=][rwxXstugo]*(?:[-+=,].*)?|[0-7]+)$/;
+
+/** Every file or folder a line writes, removes or changes, with that verb. */
 const touchedWords = (line: ShellLine) => [
   ...writtenWords(line).map((word) => ({ word, does: 'writes' })),
   ...line.commands.flatMap(({ argv: [program, ...args] }) => {
     const does = CHANGERS.get(program);
-    return does ? operandsOf(args).map((word) => ({ word, does })) : [];
+    if (!does) return [];
+    const operands = operandsOf(args);
+    const files = program === 'chmod' && CHMOD_MODE.test(operands[0] ?? '') ? operands.slice(1) : operands;
+    return files.map((word) => ({ word, does }));
   }),
 ];
 
@@ -1155,6 +1226,8 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
   for (const { word, does } of touched) {
     const system = does === 'writes' ? 'writes to a system path' : 'changes a system path';
     const installed = `${does} files where your programs are installed (${word}), so it can change what a name runs`;
+    if (/^=[^=]/.test(word)) return installed; // zsh's `=cat` is the program cat
+    if (/^~[^/]/.test(word)) return `${does} ${word}, and quail can't tell which folder that is`; // `~root/x`
     for (const { path, partial, known } of destinations(word, line, cwd)) {
       const named = physicalPath(cwd, known);
       // `rm` takes away a link, not what it leads to: `.venv/bin/python` is the project's, `~/bin/cat` is not.
