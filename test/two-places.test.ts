@@ -9,7 +9,7 @@ import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
-import { savedConversation } from '../src/interaction/lifecycle';
+import { savedConversation, switchMode } from '../src/interaction/lifecycle';
 import { cutConversation } from '../src/interaction/revise';
 import { cmdResume } from '../src/interaction/slash/session';
 import { liveSource } from '../src/memory/capture';
@@ -1135,6 +1135,95 @@ describe('the checkpoints of a project conversation', { timeout: 30_000 }, () =>
     cutConversation(other, 2);
     s.catchUp();
     expect(positions(await s.history.checkpoints())).toEqual([0, 2, 2]);
+  });
+});
+
+/*
+ * `quail code --worktree -c` goes on with the project's conversation in a new worktree, so one conversation is open in
+ * two folders on purpose. It stays the project's: its row keeps the project's folder.
+ */
+describe('a conversation open in the project and in a worktree of it', { timeout: 30_000 }, () => {
+  const labels = (list: readonly { label: string }[]) => list.map((c) => c.label);
+  /** What `quail code -c` in the project opens. */
+  const continued = (cwd: string) => store.latestSession('code', cwd)?.id;
+  /** The project's window with one turn, and the worktree's window on the same conversation, as --worktree -c opens it. */
+  async function bothFolders() {
+    const project = terminal(undefined, 'code', true);
+    await say(project, 'one');
+    const row = store.loadSessionById(project.id);
+    const cwd = join(project.cwd, '.quail', 'worktrees', 'w');
+    mkdirSync(cwd, { recursive: true });
+    const worktree = createSession({
+      config: { ...config(), checkpoints: true },
+      mode: 'code',
+      cwd,
+      savedIn: project.cwd,
+      ...savedConversation(row),
+    });
+    await worktree.history.checkpoints();
+    return { id: project.id, project, worktree };
+  }
+
+  it('is one conversation while they take turns: each has the turns of both, and rewinds its own folder', async () => {
+    const { id, project, worktree } = await bothFolders();
+    await type(worktree, 'two in the worktree');
+    await type(project, 'three in the project');
+    await type(worktree, 'four in the worktree');
+    expect(rows()).toHaveLength(1);
+    expect(saved(id)).toEqual(['one', 'two in the worktree', 'three in the project', 'four in the worktree']);
+    expect(labels(store.loadCheckpoints(id)).sort()).toEqual([...saved(id)].sort());
+    expect(labels(await worktree.history.checkpoints())).toEqual(['two in the worktree', 'four in the worktree']);
+    project.catchUp();
+    expect(labels(await project.history.checkpoints())).toEqual(['one', 'three in the project']);
+    expect(continued(project.cwd)).toBe(id);
+    expect(continued(worktree.cwd)).toBeUndefined();
+  });
+
+  it.each(['project', 'worktree'] as const)(
+    'is two after turns at the same moment, the %s saving first',
+    async (first) => {
+      const { id, project, worktree } = await bothFolders();
+      const [keeps, splits] = first === 'project' ? [project, worktree] : [worktree, project];
+      let told: string[] = [];
+      await say(keeps, 'said first', async () => {
+        told = await say(splits, 'said second');
+      });
+      expect(told).toEqual([expect.stringMatching(/also went on in another window.*second copy/)]);
+      const copy = splits.savedId ?? '';
+      expect(
+        rows()
+          .map((r) => r.id)
+          .sort(),
+      ).toEqual([id, copy].sort());
+      expect(store.loadSessionById(copy)?.cwd).toBe(splits.cwd);
+
+      await type(worktree, 'last in the worktree');
+      await type(project, 'last in the project');
+      expect(rows()).toHaveLength(2);
+      const [kept, second] = first === 'project' ? ['project', 'worktree'] : ['worktree', 'project'];
+      expect(saved(id)).toEqual(['one', 'said first', `last in the ${kept}`]);
+      expect(saved(copy)).toEqual(['one', 'said second', `last in the ${second}`]);
+      // Each has the turn from before with its own, whichever folder can go back to it.
+      for (const one of [id, copy]) expect(labels(store.loadCheckpoints(one)).sort()).toEqual([...saved(one)].sort());
+      expect(continued(project.cwd)).toBe(project.savedId);
+    },
+  );
+
+  it('does not count a file of the project, read there meanwhile, as read outside the worktree', async () => {
+    const { id, project, worktree } = await bothFolders();
+    writeFileSync(join(project.cwd, 'a.txt'), 'alpha');
+    const read = { function: { name: 'read_file', arguments: { path: join(project.cwd, 'a.txt') } } };
+    fake.script = [{ tool_calls: [read] }, { content: 'done' }];
+    await say(project, 'read it');
+    expect(store.loadSessionById(id)?.egress).toBe('');
+    expect(worktree.catchUp()).toBeDefined();
+    expect(worktree.egress.taint).toBeUndefined();
+
+    const back = switchMode(switchMode(worktree, 'chat'), 'code');
+    fake.script = [{ tool_calls: [read] }, { content: 'done' }];
+    await type(project, 'read it again');
+    expect(back.catchUp()).toBeDefined();
+    expect(back.egress.taint).toBeUndefined();
   });
 });
 
