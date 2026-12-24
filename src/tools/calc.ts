@@ -1,14 +1,42 @@
 import { z } from 'zod';
+import {
+  add,
+  divide,
+  floor,
+  fromWhole,
+  isZero,
+  lessThan,
+  multiply,
+  negate,
+  parseValue,
+  power,
+  remainder,
+  showResult,
+  toNumber,
+  type Value,
+} from '../util/fraction';
 import { defineTool, traitsFor } from './registry';
+
+const ceil = (v: Value) => negate(floor(negate(v)));
+const isNegative = (v: Value) => lessThan(v, 0);
+
+/** Functions whose result is exact when their arguments are. */
+const EXACT_FUNCS: Record<string, (...a: Value[]) => Value> = {
+  abs: (v) => (isNegative(v) ? negate(v) : v),
+  round: (v, digits = parseValue('0')) => {
+    const scale = power(parseValue('10'), digits);
+    return divide(floor(add(multiply(v, scale), parseValue('0.5'))), scale);
+  },
+  floor,
+  ceil,
+  trunc: (v) => (isNegative(v) ? ceil(v) : floor(v)),
+  min: (...all) => all.reduce((a, b) => (lessThan(b, a) ? b : a)),
+  max: (...all) => all.reduce((a, b) => (lessThan(a, b) ? b : a)),
+};
 
 const FUNCS: Record<string, (...a: number[]) => number> = {
   sqrt: Math.sqrt,
   cbrt: Math.cbrt,
-  abs: Math.abs,
-  round: (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d,
-  floor: Math.floor,
-  ceil: Math.ceil,
-  trunc: Math.trunc,
   exp: Math.exp,
   ln: Math.log,
   log: (x, b) => (b === undefined ? Math.log10(x) : Math.log(x) / Math.log(b)),
@@ -21,9 +49,6 @@ const FUNCS: Record<string, (...a: number[]) => number> = {
   acos: Math.acos,
   atan: Math.atan,
   atan2: Math.atan2,
-  min: Math.min,
-  max: Math.max,
-  pow: Math.pow,
   hypot: Math.hypot,
 };
 /** How many arguments each function takes, [min, max]; the rest are variadic. A wrong count is an error, not a guess. */
@@ -40,10 +65,11 @@ const arityOf = (name: string): [number, number] => ARITY[name] ?? [1, 1];
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 2 };
 
 /**
- * Evaluate an arithmetic expression without eval().
+ * Evaluate an arithmetic expression without eval(). Throws, saying where and why, for one that can't be read or has no
+ * real result.
  * Supports + - * / % ^ (or **), parentheses, unary minus, postfix ! and the functions/constants above.
  */
-export function evaluate(expr: string): number {
+export function evaluate(expr: string): Value {
   const src = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
   let i = 0;
   // How a digit-comma-three-digits group reads here: 'thousands' ("1,200" is 1200; outside a call and inside a
@@ -58,6 +84,12 @@ export function evaluate(expr: string): number {
   const fail = (msg: string): never => {
     throw new Error(`${msg} at position ${i + 1} in "${expr}"`);
   };
+  /** `v`, or an error when it is no number that can be worked with. */
+  const real = (v: Value): Value => {
+    if (typeof v !== 'number' || Number.isFinite(v)) return v;
+    return fail(Number.isNaN(v) ? 'This has no real result' : 'The result is too large to calculate');
+  };
+  const divisor = (v: Value): Value => (isZero(v) ? fail('Division by zero') : v);
   /** Whether s comes next, after any whitespace. */
   const ahead = (s: string) => {
     peek();
@@ -71,46 +103,51 @@ export function evaluate(expr: string): number {
     return false;
   };
 
-  function expression(): number {
+  function expression(): Value {
     let v = term();
     for (;;) {
-      if (eat('+')) v += term();
-      else if (eat('-')) v -= term();
+      if (eat('+')) v = real(add(v, term()));
+      else if (eat('-')) v = real(add(v, negate(term())));
       else return v;
     }
   }
-  function term(): number {
+  function term(): Value {
     let v = unary();
     for (;;) {
       if (ahead('**')) return v;
-      if (eat('*')) v *= unary();
-      else if (eat('/')) v /= unary();
-      else if (eat('%')) v %= unary();
+      if (eat('*')) v = real(multiply(v, unary()));
+      else if (eat('/')) v = real(divide(v, divisor(unary())));
+      else if (eat('%')) v = remainder(v, divisor(unary()));
       else return v;
     }
   }
   // Unary minus binds looser than ^, so -2^2 = -4.
-  function unary(): number {
-    if (eat('-')) return -unary();
+  function unary(): Value {
+    if (eat('-')) return negate(unary());
     if (eat('+')) return unary();
-    return power();
+    return powers();
   }
-  function power(): number {
+  function powers(): Value {
     const base = postfix();
-    if (eat('^') || eat('**')) return base ** unary(); // right-associative; allows 2^-1
+    if (eat('^') || eat('**')) return raise(base, unary()); // right-associative; allows 2^-1
     return base;
   }
-  function postfix(): number {
+  function raise(base: Value, exponent: Value): Value {
+    if (isNegative(exponent)) divisor(base);
+    return real(power(base, exponent));
+  }
+  function postfix(): Value {
     let v = primary();
     while (eat('!')) {
-      if (!Number.isInteger(v) || v < 0 || v > 170) fail('Factorial needs an integer 0–170');
-      let f = 1;
-      for (let k = 2; k <= v; k++) f *= k;
-      v = f;
+      const n = toNumber(v);
+      if (!Number.isInteger(n) || n < 0 || n > 170) fail('Factorial needs an integer 0–170');
+      let f = 1n;
+      for (let k = 2n; k <= n; k++) f *= k;
+      v = fromWhole(f);
     }
     return v;
   }
-  function primary(): number {
+  function primary(): Value {
     const c = peek();
     if (c === '(') {
       i++;
@@ -125,22 +162,22 @@ export function evaluate(expr: string): number {
     if (grouped && commas === 'decimal' && !grouped[1]) grouped = null;
     if (grouped) {
       i += grouped[0].length;
-      return Number(grouped[0].replace(/,/g, ''));
+      return real(parseValue(grouped[0].replace(/,/g, '')));
     }
     const num = src.slice(i).match(/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i);
     if (num) {
       i += num[0].length;
-      return Number(num[0]);
+      return real(parseValue(num[0]));
     }
     const id = src.slice(i).match(/^[a-z_][a-z0-9_]*/i);
     if (id) {
       i += id[0].length;
       const name = id[0].toLowerCase();
-      if (name in CONSTS) return CONSTS[name];
-      const fn = FUNCS[name];
-      if (!fn) fail(`Unknown name "${id[0]}"`);
+      if (Object.hasOwn(CONSTS, name)) return CONSTS[name];
+      if (![FUNCS, EXACT_FUNCS, { pow: true }].some((known) => Object.hasOwn(known, name)))
+        fail(`Unknown name "${id[0]}"`);
       if (!eat('(')) fail(`Expected "(" after ${name}`);
-      const args: number[] = [];
+      const args: Value[] = [];
       if (!eat(')')) {
         const outer = commas;
         const [, most] = arityOf(name);
@@ -156,20 +193,24 @@ export function evaluate(expr: string): number {
           `${name} takes ${least === most ? least : most === Number.POSITIVE_INFINITY ? `at least ${least}` : `${least} or ${most}`} argument${most === 1 ? '' : 's'}`,
         );
       }
-      return fn(...args);
+      return call(name, args);
     }
     return fail(c === undefined ? 'Unexpected end' : `Unexpected "${c}"`);
+  }
+
+  function call(name: string, args: Value[]): Value {
+    if (name === 'pow') return raise(args[0], args[1]);
+    if (Object.hasOwn(EXACT_FUNCS, name)) return real(EXACT_FUNCS[name](...args));
+    const numbers = args.map(toNumber);
+    const v = FUNCS[name](...numbers);
+    // Infinity is a result past what a double holds, except from a logarithm: ln(0), log(8, 1).
+    const none = Number.isNaN(v) || (!Number.isFinite(v) && /^l(n|og)/.test(name));
+    return none ? fail(`${name} has no real result for ${numbers.join(', ')}`) : real(v);
   }
 
   const v = expression();
   if (peek() !== undefined) fail(`Unexpected "${src[i]}"`);
   return v;
-}
-
-function format(n: number): string {
-  if (!Number.isFinite(n)) return String(n);
-  if (Number.isInteger(n) && Math.abs(n) < Number.MAX_SAFE_INTEGER) return n.toString();
-  return Number(n.toPrecision(12)).toString();
 }
 
 export const calculateTool = defineTool({
@@ -188,7 +229,7 @@ export const calculateTool = defineTool({
       .map((p) => p.trim())
       .filter(Boolean);
     try {
-      const results = parts.map((p) => `${p} = ${format(evaluate(p))}`);
+      const results = parts.map((p) => `${p} ${showResult(evaluate(p))}`);
       return { output: results.join('\n'), summary: results.length === 1 ? results[0] : `${results.length} results` };
     } catch (e) {
       return { output: (e as Error).message, isError: true, summary: 'invalid expression' };

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { evaluate } from '../src/tools/calc';
+import { evaluate as evaluateExactly } from '../src/tools/calc';
 import { parseDuckDuckGoLite, searchProvider } from '../src/tools/web';
+import { toNumber } from '../src/util/fraction';
+
+const evaluate = (expression: string) => toNumber(evaluateExactly(expression));
 
 describe('calculate', () => {
   it.each([
@@ -24,6 +27,7 @@ describe('calculate', () => {
 
   it('rejects code and junk', () => {
     expect(() => evaluate('process.exit()')).toThrow();
+    expect(() => evaluate('constructor(1)')).toThrow(/Unknown name/);
     expect(() => evaluate('2 +')).toThrow();
     expect(() => evaluate('(1 + 2')).toThrow();
     expect(() => evaluate('1 2')).toThrow();
