@@ -476,6 +476,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A message still queued when a conversation closes, the server restarts or you quit the app is offered again when you open the conversation, and is never sent by itself. Quitting the terminal prints any follow-up that was not sent.
 - The buttons in Memory, Projects and Settings rows tell a screen reader which fact, project, key or device they act on.
 - Browser tabs are named for the page or conversation they show, with the number of waiting approvals in front.
+- Pasting a long source file into the page's message box no longer freezes it.
+- On the page, a message sent right after another waits its turn instead of being refused, and messages that fail together come back in the order you typed them.
+- An image attached to a slash command on the page is no longer lost: it goes with a custom command, skill or MCP prompt, and stays in the box after one of quail's own commands.
+- On the page, Enter in an empty message box does nothing, Enter after a command and a new line sends every line, `/help` lists the page's own keys, and an empty model list says how to get a model.
+- `/copy` on the page says it copied only when the browser allowed it, and says so when it refused.
+- Today's briefing shows that it is working from the moment you press it, and Stop ends it.
 
 ## [0.4.0] - 2026-12-11
 

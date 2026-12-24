@@ -372,7 +372,7 @@ A `queue.updated` event says in `forOwner` which of its `items`, by their places
 (`queue.send`), whatever turn ends: those that were waiting when the conversation was last closed. It is left out when
 there are none.
 
-It also adds one method, `copy.done`, and an optional `copyId` on the `client.effect` that copies. A browser can refuse
+1.25 also adds one method, `copy.done`, and an optional `copyId` on the `client.effect` that copies. A browser can refuse
 its clipboard, so the engine no longer says "Copied answer" as it sends the text: the client copies it and answers
 `copy.done` with the `copyId`, and the engine then sends that notice to every client, once (`accepted: false` when it
 already has). A client whose clipboard refused sends nothing and says so itself.
