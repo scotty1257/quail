@@ -125,7 +125,7 @@ Until the voice is there, quail reads with macOS `say`. Settings, under `[voice]
 Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve it for the rest of the session (for a command, only commands like it, such as `npm test`; for edits, every edit), edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
 
 **Auto mode** (`shift+tab`, `/auto` or `--auto`) approves edits and commands automatically. Some things still ask first, even in auto mode:
-- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included; a file only touched, chmodded or saved with the same contents counts as unchanged), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask. Scratch files in `/tmp` or your temp folder don't ask when each is a single file named in full and nothing earlier on the line moves or makes files (`rm -f /tmp/check.swift`); folders and links there still ask.
+- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included; a file only touched or saved with the same contents counts as unchanged, one made executable or no longer executable as changed), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask. Scratch files in `/tmp` or your temp folder don't ask when each is a single file named in full and nothing earlier on the line moves or makes files (`rm -f /tmp/check.swift`); folders and links there still ask.
 - `sudo`
 - `git push`, `git reset --hard`, and other destructive git commands
 - piping `curl` into a shell
@@ -707,6 +707,7 @@ A small model can pass or fail a task by luck on a single run. To see whether a 
 
 ```sh
 quail eval --suite live --runs 10            # the ten live coding tasks, 10 runs each
+quail eval --tasks <a,b>                     # only these tasks of the suites picked
 quail eval compare before.json after.json    # saved runs are in ~/.local/share/quail/evals
 ```
 

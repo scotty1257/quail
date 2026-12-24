@@ -446,6 +446,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/rewind` no longer deletes an ignored file your editor saved during the turn when quail then removes the ignore rule. It keeps the file and names it.
 - Every `quail` command refuses an option or value it can't use and names the ones it takes, instead of ignoring it: `quail stats --days abc` no longer means 7 days, and `quail eval --tasks a,b` runs only those tasks.
 - `quail -p` exits 0 when the model sent an empty reply part way but went on to finish; a run that ends on an empty reply still exits 1.
+- quail web and the desktop app: when the connection drops twice in a row, the page goes on following its conversation, so you can send without reloading. A link opened while the connection drops now opens, and Projects, Memory, Health, Changes, mockups, search and the slash menu fill in by themselves once it is back.
 
 ## [0.4.0] - 2026-12-11
 
