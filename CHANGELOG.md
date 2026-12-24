@@ -456,6 +456,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Renaming a conversation keeps joined emoji, flags and Persian spelling, and `/rename` follows the same rules as the pages.
 - The Memory page's search and Export, and `/memory search`, cover every memory, not only the newest 500, and a list that is cut says so.
 - What you said just before Quail stops is remembered: a redeploy of quail web or quitting the app no longer skips the last automatic memory save, and waits 10 seconds for it at most.
+- A tool call the model writes as text now runs when it uses another harness's name (`bash`, `Read`), different capitals or a prefix (`functions.read_file`), or has real line breaks or tabs inside its text. Before, the JSON showed as the reply and the turn ended. A normal call to `functions.read_file` now runs too.
+- JSON that an answer only shows, such as a tool's definition or a quoted example, is no longer run as a tool and cut out of the answer.
 
 ## [0.4.0] - 2026-12-11
 
