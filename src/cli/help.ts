@@ -51,6 +51,7 @@ ${chalk.bold('Options')}
   -r, --resume <id>              resume a session by id
   -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
       --auto                     code and work mode: approve edits & commands automatically; serve: allow auto: true sessions
+      --port <n>                 serve, web: the port to listen on (default: 4317 for serve, web.port in the config for web)
       --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)
       --plan                     code mode: start in plan mode (read-only, then approve a plan)
   -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>
