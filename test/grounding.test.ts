@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withSummary } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
-import { inputBlock, untypedBlock } from '../src/attachments';
+import { inputBlock, untypedBlock, withAttached } from '../src/attachments';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir } from './helpers';
 
@@ -133,6 +134,25 @@ describe('what a search is planned from', () => {
         'Conversation so far:\nuser: who was the first woman in space?\nassistant: Valentina Tereshkova.\n\nLatest message: When was she born?',
       );
     }
+  });
+
+  // The letter itself has gone with the turns that were summed up; the answers that repeat it are still there.
+  it('is never an answer from after a compaction, whose summary may stand for such a text', async () => {
+    const summary = withSummary('Clara moves to Lisbon in May.', 'and when is it?');
+    const nudge = { role: 'user', kind: 'harness', content: withSummary('Clara moves in May.', '[continue]') };
+    for (const first of [typed(summary, 'and when is it?'), nudge]) {
+      const plan = await shown('any news today?', [first, said('Clara moves in May.'), typed('thanks')]);
+      expect(plan).toMatch(/user: thanks\n\nLatest message: any news today\?$/);
+      expect(plan).not.toMatch(/Clara|Lisbon/);
+    }
+  });
+
+  it('is never an answer that may repeat an attached file', async () => {
+    const words = 'sum up @letter.md';
+    const file = typed(withAttached(words, [`<file path="letter.md">\n${LETTER}\n</file>`]), words);
+    expect(await shown('any news today?', [file, said('Clara moves in May.')])).toBe(
+      `Conversation so far:\nuser: ${words}\n\nLatest message: any news today?`,
+    );
   });
 
   it('is never a message quail wrote, such as the briefing', async () => {

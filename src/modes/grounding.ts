@@ -2,7 +2,7 @@ import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
 import type { AgentEvent } from '../agent/session';
-import { splitInput, typedWords } from '../attachments';
+import { LEADING_SUMMARY, splitInput, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
 import { truncate } from '../tools/registry';
@@ -39,12 +39,13 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
 
 /**
  * What a search may be planned from: what the owner typed, and the answers. A query leaves the machine, so it must not
- * carry a letter or a log that was piped in, nor the calendar in a briefing. An answer can repeat those, so the answers
- * after the first such message are left out too. Those before it stay: a follow-up often needs a name from one.
+ * carry a letter or a log that was piped in or attached, nor the calendar in a briefing. An answer can repeat those, so
+ * the answers after the first such message are left out too. Those before it stay: a follow-up often needs a name from
+ * one.
  */
 function saidSoFar(history: readonly Message[]): { role: string; content: string }[] {
   const messages = history.filter((m) => m.role === 'user' || m.role === 'assistant');
-  const firstPrivate = messages.findIndex((m) => m.role === 'user' && !isHarnessMessage(m) && !onlyTyped(m));
+  const firstPrivate = messages.findIndex((m) => m.role === 'user' && holdsMore(m));
   const typed = (m: Message) => typedWords((m as StoredMessage).ownWords).trim();
   return messages
     .filter((m, at) => m.role === 'user' || firstPrivate < 0 || at < firstPrivate)
@@ -52,10 +53,16 @@ function saidSoFar(history: readonly Message[]): { role: string; content: string
     .filter((m) => m.content);
 }
 
-/** Whether all of a message is the owner's typing: nothing piped in, and not one that quail or a command file wrote. */
-function onlyTyped(m: Message): boolean {
+/**
+ * Whether a message in the user's role holds more than the owner's typing: text that was piped in, a file, what a
+ * command file or a briefing wrote, or the summary of a compaction, which stands for turns that may have held those.
+ */
+function holdsMore(m: Message): boolean {
+  if (LEADING_SUMMARY.test(m.content)) return true;
+  if (isHarnessMessage(m)) return false;
   const { ownWords } = m as StoredMessage;
-  return typeof ownWords === 'string' && !splitInput(ownWords).input;
+  if (typeof ownWords !== 'string' || splitInput(ownWords).input) return true;
+  return m.content.includes('\n\n<attached_files>\n');
 }
 
 /**
