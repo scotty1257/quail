@@ -1,9 +1,11 @@
 /**
  * The card for command output with a shape quail knows: compiler problems, `git log` or JSON. Display only: the model
- * reads the same bytes with or without it. A detector must never break or slow a command, so the work is bounded
- * before anything is parsed, every pattern is linear, and any doubt or exception means no card and the plain row.
+ * reads the same bytes with or without it. The card takes the place of the raw text, so any doubt means no card and the
+ * plain row. A detector must never break or slow a command: the work is bounded before anything is parsed, every
+ * pattern is linear, and an exception means no card.
  */
 
+import { basename } from 'node:path';
 import type { CardDisplay, Problem, ProblemsCard, TableCard } from '../interaction/card';
 import { buildJsonCard, buildProblemsCard, buildTableCard, tableFromJson } from '../interaction/card';
 import { normalizeText } from '../util/text';
@@ -19,7 +21,7 @@ const MAX_OUTPUT = 900_000;
 const MAX_JSON = 262_144;
 /** How much of one line is matched: far past what a card shows of a message. */
 const MAX_LINE = 4000;
-/** The longest command read for `git log`. */
+/** The longest command that is read. */
 const MAX_COMMAND = 10_000;
 
 // ── compiler problems ───────────────────────────────────────────────────────
@@ -28,14 +30,32 @@ const MAX_COMMAND = 10_000;
 const TSC_PLAIN = /^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.*)$/s;
 /** tsc, pretty: `src/a.ts:12:5 - error TS2345: …`. */
 const TSC_PRETTY = /^(.+?):(\d+):(\d+) - (error|warning) (TS\d+): (.*)$/s;
-/** gcc, clang, swiftc and rustc's short form: `a.c:12:5: error: …`, `a.rs:1:2: error[E0308]: …`. Not notes. */
-const COLON = /^(.+?):(\d+):(\d+): (?:fatal )?(error|warning)(?:\[(\w+)\])?: (.*)$/s;
+/**
+ * gcc, clang, swiftc and rustc's short form: `a.c:12:5: error: …`, `a.rs:1:2: error[E0308]: …`. Not notes. The column
+ * is optional: XCTest reports a failed assertion as `T.swift:3: error: …`.
+ */
+const COLON = /^(.+?):(\d+):(?:(\d+):)? (?:fatal )?(error|warning)(?:\[(\w+)\])?: (.*)$/s;
 
 /**
- * Whether a match names a source file: it ends in an extension and starts like a path. That keeps out timestamps,
- * indented quotations, JSON and a commit's hash and subject, all of which can hold `…:1:2: error:`.
+ * Extensions a bare name (no folder) must have to be a source file, so that a logger such as `app.server` is not one.
+ * Only what these compilers and test runners name; anything in a folder needs no entry.
  */
-const isSourceFile = (file: string) => /\.[A-Za-z][\w+]{0,11}$/.test(file) && !/^([\s"'{[]|[0-9a-f]{7,40} )/.test(file);
+const SOURCE_EXTENSIONS = new Set(
+  'c h cc cpp cxx hh hpp m mm swift rs ts tsx mts cts js jsx mjs cjs go java kt py rb sh cs zig'.split(' '),
+);
+/**
+ * What no file name here holds: a quote or backtick (quoted code), a URL, `: ` or `:12:` (a prefix from a log or a
+ * search), a leading `+` or `-` (a diff), and a leading space, brace or commit hash (indented text, JSON, git log).
+ */
+const NOT_A_FILE = /["'`]|:\/\/|: |:\d+:|^([\s{[+-]|[0-9a-f]{7,40} )/;
+const EXTENSION = /\.([A-Za-z][A-Za-z0-9]{0,11})$/;
+
+/** Whether a match names a source file rather than a timestamp, a logger or a quotation holding `…:1:2: error:`. */
+function isSourceFile(file: string): boolean {
+  const extension = EXTENSION.exec(file)?.[1];
+  if (!extension || NOT_A_FILE.test(file)) return false;
+  return file.includes('/') || SOURCE_EXTENSIONS.has(extension.toLowerCase());
+}
 
 /** The problem one line reports. */
 function problemIn(line: string): Problem | undefined {
@@ -43,13 +63,66 @@ function problemIn(line: string): Problem | undefined {
   if (!match) return undefined;
   const [, file, row, column, severity, code, message] = match;
   if (!isSourceFile(file)) return undefined;
-  return { file, line: Number(row), column: Number(column), severity: severity as Problem['severity'], code, message };
+  return {
+    file,
+    line: Number(row),
+    column: column === undefined ? undefined : Number(column),
+    severity: severity as Problem['severity'],
+    code,
+    message,
+  };
 }
 
-/** The errors and warnings in a compiler's output, every other line ignored. */
+/** An error that names no file: the linker's, a build tool's or a compiler's own. A card would leave it out. */
+const UNLOCATED = [
+  /^(?:\S*\/)?ld: (?!warning:)/,
+  /^(?:[\w./+-]+: )?(?:fatal )?error(?:\[\w+\])?: /,
+  /^error TS\d+: /,
+  /^Undefined symbols /,
+  /^g?make(?:\[\d+\])?: \*\*\* /,
+];
+/** rustc's and cargo's closing lines, which only count the errors already listed. */
+const SUMMARY = /^error(?:: could not compile .* due to |: aborting due to )/;
+
+const isUnlocatedError = (line: string) => !SUMMARY.test(line) && UNLOCATED.some((pattern) => pattern.test(line));
+
+/**
+ * The errors and warnings in a compiler's output, every other line ignored. None at all when some error has no file to
+ * list it under, because the card would then hide it.
+ */
 export function problemsFrom(output: string): ProblemsCard | undefined {
-  const items = output.split('\n').flatMap((line) => problemIn(line.slice(0, MAX_LINE)) ?? []);
+  const lines = output.split('\n').map((line) => line.slice(0, MAX_LINE));
+  if (lines.some(isUnlocatedError)) return undefined;
+  const items = lines.flatMap((line) => problemIn(line) ?? []);
   return items.length ? buildProblemsCard({ items }) : undefined;
+}
+
+/** Problems for a command's output: after a failure, only a card that shows an error says why. */
+function commandProblems(output: string, failed: boolean): ProblemsCard | undefined {
+  const card = problemsFrom(output);
+  return failed && !card?.items.some((item) => item.severity === 'error') ? undefined : card;
+}
+
+// ── what the command does ───────────────────────────────────────────────────
+
+/** Programs whose output is what they were given to read, so an error in it is a quotation. */
+const READERS = new Set('cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd'.split(' '));
+const GIT_READERS = new Set(['show', 'diff', 'log', 'grep', 'blame', 'status']);
+
+function isReader(argv: string[]): boolean {
+  const git = gitSubcommand(argv);
+  return git ? GIT_READERS.has(git.subcommand) : READERS.has(basename(argv[0] ?? ''));
+}
+
+/**
+ * Whether every command on the line only reads or searches. A wrapped command (`timeout 5 cat x`) counts by any of
+ * its forms. True for a line too long to read or with no command in it.
+ */
+function onlyReads(command: string): boolean {
+  if (command.length > MAX_COMMAND) return true;
+  const { commands } = parseShellLine(command);
+  const readers = new Set(commands.filter((c) => isReader(c.argv)).map((c) => c.invocation));
+  return commands.every((c) => readers.has(c.invocation));
 }
 
 // ── git log ─────────────────────────────────────────────────────────────────
@@ -180,23 +253,30 @@ export function gitLogTable(command: string, output: string): TableCard | undefi
 
 // ── JSON ────────────────────────────────────────────────────────────────────
 
-/** Output that is one JSON array or object: a table when it is rows, else a tree when it fits one. */
+/** Whether a table of this value would show all of it: it is the array, or an object holding nothing else. */
+const isOnlyRows = (value: unknown) =>
+  Array.isArray(value) ||
+  (Object.keys(value as object).length === 1 && Array.isArray(Object.values(value as object)[0]));
+
+/** Output that is one JSON array or object: a table when it is only rows, else a tree when it fits one. */
 export function jsonCard(output: string): CardDisplay | undefined {
   const text = output.trim();
   if (text.length > MAX_JSON || (text[0] !== '[' && text[0] !== '{')) return undefined;
   try {
-    return tableFromJson(JSON.parse(text)) ?? buildJsonCard(text);
+    const value: unknown = JSON.parse(text);
+    return (isOnlyRows(value) ? tableFromJson(value) : undefined) ?? buildJsonCard(text);
   } catch {
     return undefined;
   }
 }
 
-/** The card for a finished command's output, trying the narrowest shape first. */
-export function outputCard(command: string, output: string): CardDisplay | undefined {
+/** The card for a finished command's output, trying the narrowest shape first. `failed`: the call is an error. */
+export function outputCard(command: string, output: string, failed: boolean): CardDisplay | undefined {
   try {
     if (output.length > MAX_OUTPUT) return undefined;
     const plain = normalizeText(output);
-    return problemsFrom(plain) ?? gitLogTable(command, plain) ?? jsonCard(plain);
+    const problems = onlyReads(command) ? undefined : commandProblems(plain, failed);
+    return problems ?? gitLogTable(command, plain) ?? jsonCard(plain);
   } catch {
     return undefined;
   }

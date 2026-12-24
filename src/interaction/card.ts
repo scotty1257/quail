@@ -753,7 +753,8 @@ function wrappedArray(value: unknown): [string, unknown] | undefined {
 /**
  * JSON that is really a table: two or more objects, alone or as the only array an object holds (then titled by its
  * key). Anything else is undefined, for the caller to show as a tree or as text rather than as a half-filled grid.
- * So is a value with an empty key, or with a number too large to hold (1e999) in a row the table would show.
+ * So is a value with an empty key, with a number too large to hold (1e999) in a row the table would show, or with an
+ * integer anywhere in its cells that a double cannot hold exactly: a long id would be shown as another one.
  */
 export function tableFromJson(value: unknown, title?: string): TableCard | undefined {
   const [key, rows] = wrappedArray(value) ?? [title, value];
@@ -762,6 +763,13 @@ export function tableFromJson(value: unknown, title?: string): TableCard | undef
   if (!columns) return undefined;
   // hasOwn, so a row without "constructor" is a gap rather than the prototype's.
   const cells = rows.map((row) => columns.map((c) => (Object.hasOwn(row, c) ? row[c] : null)));
+  // Walked with a list, not by recursion: a cell's JSON can nest deeper than the stack.
+  const left: unknown[] = cells.flat();
+  while (left.length > 0) {
+    const v = left.pop();
+    if (Number.isInteger(v) && !Number.isSafeInteger(v)) return undefined;
+    if (typeof v === 'object' && v !== null) for (const inner of Object.values(v)) left.push(inner);
+  }
   return buildTableCard({ title: key, columns, rows: cells });
 }
 

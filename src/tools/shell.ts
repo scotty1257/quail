@@ -407,7 +407,7 @@ export const runCommandTool = defineTool({
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
           sandboxBlocked: blocked,
           // Display only. A test summary wins, and a stopped command printed only part of what it would have.
-          card: summary || run.stoppedFor ? undefined : outputCard(command, out),
+          card: summary || run.stoppedFor ? undefined : outputCard(command, out, code !== 0 || !!blocked),
         });
       });
     });

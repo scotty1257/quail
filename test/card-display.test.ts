@@ -361,6 +361,12 @@ describe('a table from JSON', () => {
     expect(tableFromJson(JSON.parse('[{"a":1e999},{"a":1}]'))).toBeUndefined();
   });
 
+  it('says rows with an integer too large to hold exactly are not a table', () => {
+    for (const text of ['[{"id":1234567890123456789},{"id":2}]', '[{"a":{"id":-9007199254740993}},{"a":1}]'])
+      expect(tableFromJson(JSON.parse(text)), text).toBeUndefined();
+    expect(tableFromJson([{ id: Number.MAX_SAFE_INTEGER }, { id: 0.5 }])?.rows).toHaveLength(2);
+  });
+
   it('trims 10,000 rows and counts them', () => {
     expect(tableFromJson(times(10_000, (i) => ({ i })))?.more).toBe(10_000 - CARD_MAX_ROWS);
   });

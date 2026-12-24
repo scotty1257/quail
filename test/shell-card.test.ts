@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -24,6 +26,13 @@ describe('run_command cards', () => {
     expect(r.summary).toBe('exit 0 · 1 line');
     expect(r.display).toBe('[1,2,3]');
     expect(r.isError).toBe(false);
+  });
+
+  it('tells the detectors that the command failed', async () => {
+    const cwd = tempDir('shell-card-warn');
+    writeFileSync(join(cwd, 'build.sh'), "echo 'a.c:1:2: warning: unused'; exit $1");
+    expect((await run('sh build.sh 0', cwd)).card?.kind).toBe('problems');
+    expect((await run('sh build.sh 1', cwd)).card).toBeUndefined();
   });
 
   it('gives a lone value no card', async () => {
@@ -71,8 +80,11 @@ describe('a compile that fails, in a conversation', () => {
       memory: { ...DEFAULTS.memory, capture: 'off' },
       models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
     };
-    const s = await createSession({ config, mode: 'code', cwd: tempDir('shell-card-run'), model: 'small' });
-    const command = 'for i in $(seq 1 40); do echo "src/a.ts($i,5): error TS2345: Bad $i."; done; exit 2';
+    const cwd = tempDir('shell-card-run');
+    const script = 'for i in $(seq 1 40); do echo "src/a.ts($i,5): error TS2345: Bad $i."; done; exit 2';
+    writeFileSync(join(cwd, 'build.sh'), script);
+    const command = 'sh build.sh';
+    const s = await createSession({ config, mode: 'code', cwd, model: 'small' });
     fake.script = [
       { tool_calls: [{ function: { name: 'run_command', arguments: { command } } }] },
       { content: 'Done.' },
