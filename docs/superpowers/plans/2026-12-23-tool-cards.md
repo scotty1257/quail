@@ -198,7 +198,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
   merged calc and pages cards, the route's steps and profile, and an opened tool row holding a detail card; in light
   and dark and at phone width, on Covey's tokens. The author approves the look before task 5 starts. No product code.
 
-- [ ] **4. Terminal.** Create `src/ui/cardlines.ts`; modify `src/ui/markdown.ts` (pull the box drawing out of
+- [x] **4. Terminal.** Create `src/ui/cardlines.ts`; modify `src/ui/markdown.ts` (pull the box drawing out of
   `table()` into an exported `boxTable(header: string[], rows: string[][], numeric: boolean[], width: number): string[]`)
   and `src/ui/components.tsx` (`<ToolCard>` beside `<WeatherCard>` on the normal and the compact row; a detail card
   only when `expanded`, in place of `ToolDisplay`). Test: `test/card-lines.test.ts`.
