@@ -9903,8 +9903,10 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
+/* Actual size goes under the zoom when the text is large and the window narrow, where the dialog cut it off. */
 .viewer-zoom {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-1);
 }
@@ -9988,12 +9990,14 @@ button.row-title:disabled {
   }
 
   /* The tools and the zoom are pressed with a finger: 40px each way at least. Eight tools that size fill a phone's
-     row, so the toolbar's own gaps go: each button's press area is its gap. */
+     row, so the toolbar's own gaps go: each button's press area is its gap. The size is the element token's, which
+     doesn't grow with the text as the spacing does: a finger is no larger then, and at 200% the zoom's buttons were
+     80px each, too wide for a phone's row. */
   .viewer-tools button,
   .viewer-choices button,
   .viewer-zoom button {
-    min-inline-size: var(--spacing-10);
-    min-block-size: var(--spacing-10);
+    min-inline-size: calc(var(--size-element-lg) + var(--spacing-1));
+    min-block-size: calc(var(--size-element-lg) + var(--spacing-1));
   }
 
   .viewer-tools .astryx-toolbar,
@@ -10286,7 +10290,7 @@ button.talk-speaking:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-2);
-  padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
+  padding: var(--spacing-1-5) var(--spacing-2) var(--spacing-1-5) var(--spacing-3);
   color: var(--color-text-secondary);
 }
 
@@ -10383,6 +10387,7 @@ button.talk-speaking:focus-visible {
 .mockups-bar {
   flex-wrap: nowrap;
   align-items: flex-start;
+  padding-block-start: var(--spacing-1-5);
   padding-inline-end: var(--spacing-2);
 }
 
@@ -10546,7 +10551,7 @@ button.talk-speaking:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-2);
-  padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
+  padding: var(--spacing-1-5) var(--spacing-2) var(--spacing-1-5) var(--spacing-3);
   color: var(--color-text-secondary);
 }
 
@@ -10652,12 +10657,23 @@ button.talk-speaking:focus-visible {
   color: var(--color-text-error);
 }
 
-/* Long lines scroll sideways inside their file rather than wrapping, so the code keeps its shape. */
+/*
+ * Long lines scroll sideways inside their file rather than wrapping, so the code keeps its shape. The browser lets Tab
+ * stop on them, and the scroll it does then leaves them clear of the file's line, which stays over the pane's top.
+ */
 .diff-lines {
   overflow-x: auto;
+  scroll-margin-block-start: var(--spacing-8);
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm);
   tab-size: 4;
+}
+
+/* A file's line and its scrolling lines run from edge to edge of the pane, which cuts a ring outside them. */
+.diff-file-head:focus-visible,
+.diff-lines:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
 }
 
 .diff-line {
@@ -10728,6 +10744,16 @@ button.talk-speaking:focus-visible {
   border-radius: 0;
   background-color: var(--quail-code-fill);
   overflow: hidden;
+}
+
+/*
+ * Each pane cuts what is drawn past its edges, and on a phone the column scrolls, so a control's focus ring needs room
+ * on every side: the bars at a pane's top keep more than the ring's 5px over their buttons, and Tab scrolls a control
+ * this far clear of the edge. As scroll-margin on the controls, not scroll-padding on the column, so a press on one
+ * scrolls nothing.
+ */
+.conversation-side :is(button, input) {
+  scroll-margin-block: var(--spacing-2);
 }
 
 /* With another pane, the part keeps the larger share. */

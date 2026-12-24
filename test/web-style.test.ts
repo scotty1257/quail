@@ -1844,6 +1844,33 @@ describe('the surfaces and the one column', () => {
     expect(declared('.terminal-screen', 'padding')).toBe('var(--spacing-1) var(--spacing-2)');
   });
 
+  it('leaves room for a whole focus ring in a side pane, which cuts what is drawn past its edges', () => {
+    const ring = lengthPx('var(--focus-outline-width)') + lengthPx('var(--focus-outline-offset)');
+    expect(ring).toBe(5);
+    // The bars at a pane's top, whose first padding is over their buttons.
+    for (const bar of ['.terminal-bar', '.diff-bar', '.view3d-bar'])
+      expect(lengthPx(declaredAtTop(bar, 'padding')?.split(' ')[0] ?? ''), bar).toBeGreaterThanOrEqual(ring);
+    expect(lengthPx(declaredAtTop('.mockups-bar', 'padding-block-start') ?? '')).toBeGreaterThanOrEqual(ring);
+    // On a phone the column scrolls, and Tab brings a control only as far in as its margin says.
+    const controls = '.conversation-side :is(button, input)';
+    expect(lengthPx(declaredAtTop(controls, 'scroll-margin-block') ?? '')).toBeGreaterThanOrEqual(ring);
+    // What runs from edge to edge keeps its ring inside.
+    for (const row of ['.diff-file-head:focus-visible', '.diff-lines:focus-visible'])
+      expect(lengthPx(declaredAtTop(row, 'outline-offset') ?? ''), row).toBe(-lengthPx('var(--focus-outline-width)'));
+  });
+
+  it("keeps the image viewer's zoom inside the dialog when the text is large", () => {
+    // Actual size goes under the rest, which fits one row of a 375px phone at 200%: the dialog is 311px wide there and
+    // pads 32px. Its buttons are a finger's size whatever the text's, the spacing doubles.
+    expect(declaredAtTop('.viewer-zoom', 'flex-wrap')).toBe('wrap');
+    const twice = (value: string | undefined) =>
+      lengthPx((value ?? '').replaceAll(/var\(--spacing-[\d-]+\)/g, (step) => `${2 * lengthPx(step)}px`));
+    const button = twice(declared('.viewer-zoom button', 'min-inline-size'));
+    const label = twice(declaredAtTop('.viewer-zoom-label', 'min-inline-size'));
+    const gap = twice(declaredAtTop('.viewer-zoom', 'gap'));
+    expect(2 * button + label + 2 * gap).toBeLessThanOrEqual(311 - 2 * 32);
+  });
+
   it.each(THEMES)('stands the composer off the chat by its lighter fill and a hairline, in %s', (theme) => {
     const composer = token('quail-composer-fill')[theme];
     const chat = token('color-background-body')[theme];
