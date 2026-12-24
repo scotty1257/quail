@@ -1,11 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { composerAsks } from './composerask';
 import { coarsePointer } from './viewport';
 
 /*
- * Where the keyboard goes as a slash command's question comes and goes (PromptDialog). The question the owner just
- * asked for takes it, as the terminal's picker does; one that comes from another device, or while he is writing,
- * leaves it where it is. On a touch screen no focus moves: the on-screen keyboard would fold away and come back.
+ * Where the keyboard and a press go as a slash command's questions come and go (PromptDialog). The question the owner
+ * just asked for takes the focus, as the terminal's picker does; one that comes from another device, or while he is
+ * writing, leaves it where it is. On a touch screen no focus moves: the on-screen keyboard would fold away and come
+ * back.
  */
 
 /** Whether nothing on the page has the focus, as after the control that had it went away. */
@@ -27,14 +28,40 @@ export function focusQuestion(card: HTMLElement | null, asked: boolean): void {
   (card.querySelector<HTMLElement>('input') ?? card).focus({ preventScroll: true });
 }
 
-/** Gives the message box the focus back once the question `promptId` has closed, when it left the focus nowhere. */
-export function useFocusAfterQuestion(promptId: string | undefined): void {
-  const last = useRef(promptId);
+/**
+ * Gives the message box the focus once the question `promptId` has closed, when the question had it and left it nowhere.
+ * One that never had it (another device's, that came and went) moves nothing. Returns what the card calls as it, or
+ * something in it, gets the focus.
+ */
+export function useFocusAfterQuestion(promptId: string | undefined): () => void {
+  const had = useRef<string>(undefined);
   useEffect(() => {
-    const closed = last.current !== undefined && last.current !== promptId;
-    last.current = promptId;
-    if (closed && nothingFocused() && !coarsePointer()) composerAsks.ask('focus');
+    if (had.current === undefined || had.current === promptId) return;
+    had.current = undefined;
+    if (nothingFocused() && !coarsePointer()) composerAsks.ask('focus');
   }, [promptId]);
+  return useCallback(() => {
+    had.current = promptId;
+  }, [promptId]);
+}
+
+/** How long after a question took another's place a press is still taken for one meant for the question before. */
+const REPLACED_MS = 400;
+
+/**
+ * Whether the question `promptId` has only just taken another's place, asked as an answer to it comes in. The second
+ * press of a double press would then answer a question nobody has read. The click's own count (`detail`) tells most of
+ * them, but a phone may count each tap as a first one, and a second Escape or a press outside the card has no count.
+ */
+export function useJustReplaced(promptId: string | undefined): () => boolean {
+  const last = useRef({ promptId, replacedAt: Number.NEGATIVE_INFINITY });
+  useLayoutEffect(() => {
+    const before = last.current.promptId;
+    if (before === promptId) return;
+    const replaced = before !== undefined && promptId !== undefined;
+    last.current = { promptId, replacedAt: replaced ? Date.now() : Number.NEGATIVE_INFINITY };
+  }, [promptId]);
+  return useCallback(() => Date.now() - last.current.replacedAt < REPLACED_MS, []);
 }
 
 /** Which way each arrow goes through the answers; a confirm's stand in a row, so left and right do too. */

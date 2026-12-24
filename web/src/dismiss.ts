@@ -14,7 +14,8 @@ export type DismissTarget = Pick<EventTarget, 'addEventListener' | 'removeEventL
  * a touch the page takes as a scroll ends in pointercancel and is not one, and neither is a release whose press came
  * before the card was there. Escape stands down when something nearer the key has claimed it with preventDefault:
  * Astryx's layer stack closing a menu or a dialog, or the composer closing its own menu. An Escape that ends an input
- * method's composition belongs to the input method.
+ * method's composition belongs to the input method, and one that only repeats while the key is held to what the press
+ * was for: a menu, or the question before this one.
  */
 export function watchDismiss(o: {
   target: DismissTarget;
@@ -38,7 +39,7 @@ export function watchDismiss(o: {
   };
   const onKey = (e: Event) => {
     const key = e as KeyboardEvent;
-    if (key.key !== 'Escape' || key.defaultPrevented || key.isComposing) return;
+    if (key.key !== 'Escape' || key.defaultPrevented || key.isComposing || key.repeat) return;
     o.onDismiss();
   };
 

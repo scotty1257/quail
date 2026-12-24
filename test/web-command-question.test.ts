@@ -1,6 +1,6 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, EventFrame } from '../web/src/connection';
 import { nextAnswer } from '../web/src/questionfocus';
 import { forgetUnsentIn } from '../web/src/unsent';
@@ -46,6 +46,7 @@ vi.stubGlobal('matchMedia', (query: string) => ({
   addEventListener: () => {},
   removeEventListener: () => {},
 }));
+beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ Conversation } = await import('../web/src/views/Conversation'));
@@ -58,6 +59,7 @@ afterEach(async () => {
   mounted = undefined;
   win.document.activeElement = win.document.body;
   touch = false;
+  vi.useRealTimers();
   forgetUnsentIn('s');
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -103,7 +105,7 @@ async function open() {
   const card = () => node.querySelector('.prompt');
   const box = node.querySelector('.composer-text') as FakeNode;
   await act(async () => box.focus());
-  const press = async (key: string, init: { shiftKey?: boolean } = {}) => {
+  const press = async (key: string, init: Partial<Pick<FakeEvent, 'shiftKey' | 'repeat' | 'isComposing'>> = {}) => {
     const e = new FakeEvent('keydown', { key, ...init });
     await act(async () => void (win.document.activeElement ?? win.document.body).dispatchEvent(e));
     return e;
@@ -176,11 +178,52 @@ describe('several questions at once', () => {
     await p.close('p1');
     await p.click('Yes', 2);
     expect(p.answers()).toEqual([['p1', 'one']]);
+    vi.setSystemTime(Date.now() + 1000);
     await p.click('Yes');
     expect(p.answers()).toEqual([
       ['p1', 'one'],
       ['p2', 'yes'],
     ]);
+  });
+});
+
+describe('a question that has just taken the place of another', () => {
+  const next = async () => {
+    const p = await open();
+    await p.ask('p1', { title: 'Model' });
+    await p.ask('p2', { title: 'Rewind to before…' });
+    await p.click('One');
+    await p.close('p1');
+    return p;
+  };
+
+  it('takes no answer at first: a phone may count each tap of a double tap as a first one', async () => {
+    const p = await next();
+    vi.setSystemTime(Date.now() + 250);
+    await p.click('Two', 1);
+    expect(p.answers()).toEqual([['p1', 'one']]);
+    vi.setSystemTime(Date.now() + 250);
+    await p.click('Two', 1);
+    expect(p.answers()).toEqual([
+      ['p1', 'one'],
+      ['p2', 'two'],
+    ]);
+  });
+
+  it('is not cancelled by a second Escape meant for the one before', async () => {
+    const p = await next();
+    await p.press('Escape');
+    expect(p.answers()).toEqual([['p1', 'one']]);
+    vi.setSystemTime(Date.now() + 500);
+    await p.press('Escape');
+    expect(p.answers().at(-1)).toEqual(['p2', null]);
+  });
+
+  it('takes an answer at once when none was before it', async () => {
+    const p = await open();
+    await p.ask('p1', { title: 'Model' });
+    await p.click('One');
+    expect(p.answers()).toEqual([['p1', 'one']]);
   });
 });
 
@@ -238,6 +281,35 @@ describe('answering a question from the keyboard', () => {
     expect(p.box.value).toBe('half a thought');
   });
 
+  it('does not send the half-written message when the Enter that answered is held', async () => {
+    const p = await open();
+    await p.run('/delete');
+    await p.type('half a thought');
+    await p.ask('p1', DELETE);
+    await act(async () => p.card()?.querySelector('button')?.focus());
+    await p.click('No');
+    await p.close('p1');
+    expect(p.focused()).toBe(p.box);
+    const e = await p.press('Enter', { repeat: true });
+    expect(e.defaultPrevented).toBe(true);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.box.value).toBe('half a thought');
+    // Held, Shift+Enter goes on adding lines, and a new press sends.
+    expect((await p.press('Enter', { repeat: true, shiftKey: true })).defaultPrevented).toBe(false);
+    await p.press('Enter');
+    expect(p.sent('turn.submit')).toMatchObject([{ text: 'half a thought' }]);
+  });
+
+  it('leaves the keys of an input method alone, whose arrows go through its own list', async () => {
+    const p = await open();
+    await p.run('/model');
+    await p.ask('p1', LONG);
+    const search = p.focused();
+    const e = await p.press('ArrowDown', { isComposing: true });
+    expect(e.defaultPrevented).toBe(false);
+    expect(p.focused()).toBe(search);
+  });
+
   it('gives the box the focus for words typed at the question', async () => {
     const p = await open();
     await p.run('/delete');
@@ -253,6 +325,14 @@ describe('answering a question from the keyboard', () => {
     expect(p.focused()).toBe(p.box);
     await p.close('p1');
     expect(p.focused()).toBe(p.box);
+  });
+
+  it("does not take the focus to the box when another device's question went and nothing had it", async () => {
+    const p = await open();
+    await act(async () => p.box.blur());
+    await p.ask('p1', DELETE);
+    await p.close('p1');
+    expect(p.focused()).toBe(win.document.body);
   });
 
   it('does not switch Auto on with Shift+Tab while it waits, and does again after', async () => {

@@ -120,6 +120,13 @@ describe('Escape while a question waits', () => {
     expect(p.dismissed()).toBe(0);
   });
 
+  it('cancels one question at most while it is held: the next one needs a press of its own', () => {
+    const p = page();
+    p.key('Escape');
+    p.key('Escape', { repeat: true });
+    expect(p.dismissed()).toBe(1);
+  });
+
   it('leaves an Escape that ends an input method composition to the input method', () => {
     const p = page();
     p.key('Escape', { isComposing: true });

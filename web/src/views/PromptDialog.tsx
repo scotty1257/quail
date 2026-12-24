@@ -50,7 +50,7 @@ export function cancelsOnOutsidePress(prompt: PromptRequest): boolean {
  * cancels it too (`cancelsOnOutsidePress`).
  *
  * `later` is how many more questions wait behind this one, which the card says. The next one takes its place, so the
- * second press of a double click is no answer: it was meant for the question before.
+ * second press of a double click is no answer: it was meant for the question before (see also useJustReplaced).
  *
  * The keys are the terminal's: the arrows move through the answers and Enter gives the one that has the focus. A
  * question this page asked for (`asked`) takes the focus as it appears (focusQuestion). A word typed at one is not
@@ -60,11 +60,14 @@ export function PromptDialog({
   prompt,
   later = 0,
   asked = false,
+  onFocused,
   onAnswer,
 }: {
   prompt: PromptRequest;
   later?: number;
   asked?: boolean;
+  /** The card, or something in it, got the focus (useFocusAfterQuestion). */
+  onFocused?: () => void;
   onAnswer: (value: string | null) => void;
 }): ReactNode {
   const confirm = prompt.type === 'confirm';
@@ -116,6 +119,7 @@ export function PromptDialog({
       role="dialog"
       aria-label={prompt.title}
       tabIndex={-1}
+      onFocus={onFocused}
       onKeyDown={onKeyDown}
       onClickCapture={(e) => {
         if (e.detail > 1) e.stopPropagation();

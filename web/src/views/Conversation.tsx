@@ -31,7 +31,7 @@ import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons'
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
-import { useFocusAfterQuestion } from '../questionfocus';
+import { useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -105,7 +105,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   const { text: error, say: setError, sending } = useErrorLine();
   // One question at a time, the oldest: the one being read is never swapped for a newer one under the owner's finger.
   const question = state?.prompts.at(0);
-  useFocusAfterQuestion(question?.promptId);
+  const questionFocused = useFocusAfterQuestion(question?.promptId);
+  const justReplaced = useJustReplaced(question?.promptId);
   // The last tool's output, opened by /output at the end of the transcript: the turn it was opened after (null before
   // the first). The next turn closes it, or that turn would run above it.
   const [outputAt, setOutputAt] = useState<string | null>();
@@ -462,11 +463,13 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   prompt={question}
                   later={state.prompts.length - 1}
                   asked={commandRunning(sessionId)}
-                  onAnswer={(value) =>
+                  onFocused={questionFocused}
+                  onAnswer={(value) => {
+                    if (justReplaced()) return;
                     void connection
                       .request('prompt.answer', { sessionId, promptId: question.promptId, value })
-                      .catch(() => {})
-                  }
+                      .catch(() => {});
+                  }}
                 />
               )}
               <SessionModelPicker
