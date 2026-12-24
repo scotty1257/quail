@@ -1,8 +1,8 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
@@ -87,6 +87,28 @@ describe('quail serve', () => {
     const refused = await post('play');
     expect(refused.status).toBe(400);
     expect((await refused.json()).error).toMatch(/ask, chat, code, work/);
+  });
+
+  it('says which rules and hooks of the project don’t apply, in the reply and once in its own output', async () => {
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const create = (cwd: string) =>
+      fetch(`${base}/sessions`, { method: 'POST', headers, body: JSON.stringify({ mode: 'code', cwd }) }).then((r) =>
+        r.json(),
+      );
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-srv-proj-'));
+    expect((await create(cwd)).settingsProblems).toEqual([]);
+    expect(printed).not.toHaveBeenCalled();
+    mkdirSync(join(cwd, '.quail'));
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), '[permissions]\ndeny = ["Bash(fake *)"]\n');
+    const [problem, ...more] = (await create(cwd)).settingsProblems;
+    expect(problem).toContain("permissions.deny names a tool quail doesn't have (line 2; rule 1)");
+    expect(more).toEqual([]);
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), '[permissions\n');
+    const [unreadable] = (await create(cwd)).settingsProblems;
+    expect(unreadable).toMatch(/^quail can't read .* deny and ask rules don't apply/);
+    await create(cwd);
+    expect(printed.mock.calls).toEqual([[`quail serve: ${problem}`], [`quail serve: ${unreadable}`]]);
+    printed.mockRestore();
   });
 
   it('rejects bad requests', async () => {

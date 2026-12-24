@@ -180,6 +180,20 @@ describe('quail -p with a permission rule quail can’t use', () => {
     expect(fake.requests).toHaveLength(before);
   }, 60_000);
 
+  it('does not start when --deny names a tool quail doesn’t have, but does for one of a server that is off', async () => {
+    const { home, cwd } = dirs();
+    const args = ['-m', 'small', '--deny', 'run_comand(fake *)', '-p', 'say hello'];
+    await expect(quail(home, cwd, args)).rejects.toMatchObject({
+      code: 1,
+      stderr: "✗ --deny names a tool quail doesn't have, so quail did not start. Did you mean run_command?\n",
+    });
+    writeConfig(home, `${testConfig()}[mcp.servers.run]\ncommand = "fake"\nenabled = false\n`);
+    fake.script = [{ content: 'hello there' }];
+    const { stdout, stderr } = await quail(home, cwd, args);
+    expect(stdout.trim()).toBe('hello there');
+    expect(stderr).not.toContain('--deny');
+  }, 60_000);
+
   it('runs without it when it is for --allow, and says so', async () => {
     const { home, cwd } = dirs();
     fake.script = [{ content: 'hello there' }];

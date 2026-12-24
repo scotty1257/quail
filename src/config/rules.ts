@@ -2,6 +2,7 @@ import { parse } from 'smol-toml';
 import { type ConfigIssue, nearest } from './check';
 import { tomlKey } from './edit';
 import { isPastedVariable } from './envvars';
+import { type KnownTools, knownTools, unknownTools } from './namedtools';
 
 /*
  * Mistakes in [permissions] that are valid TOML and would drop a rule without a word: a deny rule that isn't there
@@ -58,18 +59,38 @@ function holdsSeveral(rule: string): boolean {
 }
 
 /**
- * What is wrong with the rules given with `flag`, as a sentence that says what to write; undefined when each can apply.
- * It doesn't show the rule. An empty one counts, as an unset variable in a script gives: `--deny "$RULE"`.
+ * What is wrong with the rules given with `flag`, in sentences that say what to write; undefined when each can apply.
+ * They don't show the rule. An empty one counts, as an unset variable in a script gives: `--deny "$RULE"`. `config` has
+ * the MCP servers whose tools a rule can name.
  */
-export function flagProblem(flag: '--allow' | '--deny', rules: string[] = []): string | undefined {
-  const wrong = rules.flatMap((rule, i) => (!parseRule(rule) || holdsSeveral(rule) ? [i + 1] : []));
-  if (!wrong.length) return undefined;
-  const one = wrong.length === 1;
-  const which = rules.length > 1 ? ` (${whichRules(wrong)})` : '';
-  const off = flag === '--deny' ? 'quail did not start' : one ? "it doesn't apply" : "they don't apply";
+export function flagProblem(
+  flag: '--allow' | '--deny',
+  rules: string[] = [],
+  config?: { mcp?: unknown },
+): string | undefined {
+  const said = (wrong: number[], problem: (one: boolean) => string, advice: string) => {
+    if (!wrong.length) return [];
+    const one = wrong.length === 1;
+    const which = rules.length > 1 ? ` (${whichRules(wrong)})` : '';
+    const off = flag === '--deny' ? 'quail did not start' : one ? "it doesn't apply" : "they don't apply";
+    return [`${flag} ${problem(one)}${which}, so ${off}. ${advice}`];
+  };
+  const unusable = rules.flatMap((rule, i) => (!parseRule(rule) || holdsSeveral(rule) ? [i + 1] : []));
   const example = `${flag} "run_command(${flag === '--deny' ? 'rm *' : 'npm test*'})"`;
-  return `${flag} has ${one ? 'a rule' : 'rules'} quail can't use${which}, so ${off}. Write each rule as "tool" or "tool(pattern)", in a flag of its own: ${example}.`;
+  const unknown = unknownTools(rules.map(toolOf), knownTools(config));
+  const problems = [
+    ...said(
+      unusable,
+      (one) => `has ${one ? 'a rule' : 'rules'} quail can't use`,
+      `Write each rule as "tool" or "tool(pattern)", in a flag of its own: ${example}.`,
+    ),
+    ...said(unknown.numbers, (one) => `names ${one ? 'a tool' : 'tools'} quail doesn't have`, unknown.advice),
+  ];
+  return problems.join(' ') || undefined;
 }
+
+/** The tool a rule names, or undefined for what is no rule. */
+const toolOf = (rule: unknown) => (typeof rule === 'string' ? parseRule(rule)?.tool : undefined);
 
 /** Whether a value can only be meant as rules: a list, or text with a pattern in brackets. */
 const holdsRules = (value: unknown) => Array.isArray(value) || (typeof value === 'string' && /^[\w*-]+\(/.test(value));
@@ -78,10 +99,16 @@ const holdsRules = (value: unknown) => Array.isArray(value) || (typeof value ===
  * Checks the permission rules in `raw`, a settings file parsed from `text`, and puts them in order in place: one text
  * for deny or ask becomes a list of one, and what can't apply is taken out. Returns an issue for each mistake, which
  * says which setting and line, that the rule doesn't apply and what to write, and never shows a value. `lineOf` is
- * for a caller that has more to look up in the same file (see MAX_PARSED).
+ * for a caller that has more to look up in the same file (see MAX_PARSED). `tools` are those of the config the rules are
+ * for, which a project's file doesn't have.
  */
-export function checkRules(raw: Table, text: string, lineOf = lineFinder(text)): ConfigIssue[] {
-  const mistakes = [...misnamedTables(raw), ...misplacedLists(raw), ...permissionMistakes(raw)];
+export function checkRules(
+  raw: Table,
+  text: string,
+  lineOf = lineFinder(text),
+  tools: KnownTools = knownTools(raw),
+): ConfigIssue[] {
+  const mistakes = [...misnamedTables(raw), ...misplacedLists(raw), ...permissionMistakes(raw, tools)];
   return mistakes.slice(0, MAX_REPORTED).map(({ at, name, rules, message }) => {
     const line = lineOf(at);
     const where = [line && `line ${line}`, rules && whichRules(rules)].filter(Boolean).join('; ');
@@ -137,12 +164,12 @@ function listsIn(table: Table, at: SettingPath): Mistake[] {
 }
 
 /** What is wrong inside [permissions] itself. */
-function permissionMistakes(raw: Table): Mistake[] {
+function permissionMistakes(raw: Table, tools: KnownTools): Mistake[] {
   const { permissions } = raw;
   if (permissions === undefined) return [];
   if (isTable(permissions))
     return Object.keys(permissions).flatMap((name) => {
-      if (LISTS.includes(name)) return listMistakes(permissions, name);
+      if (LISTS.includes(name)) return listMistakes(permissions, name, tools);
       return PERMISSION_KEYS.includes(name) ? [] : unknownPermission(permissions, name);
     });
   delete raw.permissions;
@@ -169,7 +196,7 @@ function unknownPermission(permissions: Table, name: string): Mistake[] {
 }
 
 /** What is wrong with one rule list. The rules that can apply stay in it. */
-function listMistakes(permissions: Table, list: string): Mistake[] {
+function listMistakes(permissions: Table, list: string, tools: KnownTools): Mistake[] {
   const setting = { at: ['permissions', list], name: `permissions.${list}` };
   const given = permissions[list];
   const oneText = typeof given === 'string' && list !== 'allow';
@@ -183,6 +210,7 @@ function listMistakes(permissions: Table, list: string): Mistake[] {
   const numbers = (wrong: (rule: unknown) => boolean) => rules.flatMap((rule, i) => (wrong(rule) ? [i + 1] : []));
   const unusable = numbers((rule) => !isRule(rule) && !isBlank(rule));
   const several = numbers((rule) => isRule(rule) && holdsSeveral(rule));
+  const unknown = unknownTools(rules.map(toolOf), tools);
   const mistakes: Mistake[] = [];
   if (unusable.length)
     mistakes.push({
@@ -199,6 +227,16 @@ function listMistakes(permissions: Table, list: string): Mistake[] {
       rules: oneText ? undefined : several,
       message: (where) =>
         `has several rules in one text${where}, so they don't apply. Write each in its own quotes: ${list} = ["…", "…"].`,
+    });
+  // Such a rule stays in the list: it does no harm, and applies should a tool by that name come after all.
+  if (unknown.numbers.length)
+    mistakes.push({
+      ...setting,
+      rules: oneText ? undefined : unknown.numbers,
+      message: (where) =>
+        unknown.numbers.length === 1
+          ? `names a tool quail doesn't have${where}, so that rule doesn't apply. ${unknown.advice}`
+          : `names tools quail doesn't have${where}, so those rules don't apply. ${unknown.advice}`,
     });
   return mistakes;
 }

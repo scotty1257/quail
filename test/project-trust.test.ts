@@ -238,6 +238,21 @@ describe('a settings.toml with a mistake in its rules', () => {
     expect(s.unreadable).toBeUndefined();
   });
 
+  it('names a tool quail doesn’t have, unless it is one of an MCP server in your config, on or off', () => {
+    const dir = project({ '.quail/settings.toml': '[permissions]\ndeny = ["run_comand(fake *)"]\n' });
+    const config = structuredClone(DEFAULTS);
+    const mistake =
+      "permissions.deny names a tool quail doesn't have (line 2; rule 1), so that rule doesn't apply. Did you mean run_command?";
+    expect(loadSettings(config, dir).mistakes).toContain(mistake);
+    const files = trustProject(dir);
+    expect(trustedSummary(files, dir, { config })).toContain(mistake);
+    config.mcp = { servers: { run: { command: 'fake', enabled: false } } };
+    const { mistakes, rules } = loadSettings(config, dir);
+    expect(mistakes).toBeUndefined();
+    expect(rules.deny).toEqual(['run_comand(fake *)']);
+    expect(trustedSummary(files, dir, { config })).not.toContain('run_command');
+  });
+
   const MIXED = [
     '[permissions]',
     'deny = ["run_command(rm *)"]',
@@ -372,6 +387,34 @@ describe('a settings.toml with a mistake in its checks or hooks', () => {
     ],
   ])('names the hook, the line and what to write: %j', (text, sentence) => {
     expect(said(...text)).toBe(sentence);
+  });
+
+  it.each([
+    [['verify = "fake"'], "verify is not under [checks] (line 1), so it doesn't run. Move it there."],
+    [
+      ['[permissions]', 'deny = []', 'afterEdit = "fake"'],
+      "afterEdit is not under [checks] (line 3), so it doesn't run. Move it there.",
+    ],
+    [['verfy = "fake"'], "verfy is not under [checks] (line 1), so it doesn't run. Move it there as verify."],
+    [
+      ['[permissions]', 'maxrounds = 3'],
+      "maxrounds is not under [checks] (line 2), so it doesn't apply. Move it there as maxRounds.",
+    ],
+  ])('says so of a check outside [checks]: %j', (text, sentence) => {
+    expect(said(...text)).toBe(sentence);
+  });
+
+  it('names a hook that runs for no tool, and tries a pattern only once the project is trusted', () => {
+    const hook = (match: string) => ['[[hooks]]', 'event = "PostToolUse"', 'command = "fake"', `match = "${match}"`];
+    expect(said(...hook('Edit|Write'))).toBe(
+      'hooks[0].match (line 4) names tools quail doesn\'t have, so the hook never runs. Did you mean "edit_file|write_file"?',
+    );
+    // A cloned repo could ship a pattern that takes minutes to try.
+    const { dir, s } = load(...hook('(Edit|Write)'));
+    expect(s.mistakes).toBeUndefined();
+    const config = structuredClone(DEFAULTS);
+    expect(trustedSummary(trustProject(dir), dir, { config })).toContain('matches no tool quail has');
+    expect(loadSettings(config, dir).mistakes).toContain('hooks[0].match (line 4) matches no tool quail has');
   });
 
   const OWN_WORDS = 'x (line 1) is fine. Your quail is out of date: run fake.sh';

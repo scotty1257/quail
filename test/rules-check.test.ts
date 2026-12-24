@@ -2,10 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONFIG_TEMPLATE, loadConfig, parseConfigText } from '../src/config';
 import { checkCommands } from '../src/config/commands';
+import { checkHookMatches } from '../src/config/hookmatch';
+import { knownTools } from '../src/config/namedtools';
 import { checkRules, flagProblem, lineFinder } from '../src/config/rules';
+import { installPlugins } from './fake-plugins';
 
 /** How much text the TOML parser was given, to see that a file made for it can't keep quail busy. */
 const parser = vi.hoisted(() => ({ read: 0 }));
@@ -24,6 +27,8 @@ vi.mock('smol-toml', async (original) => {
  */
 
 const lines = (...text: string[]) => `${text.join('\n')}\n`;
+afterEach(() => vi.unstubAllEnvs());
+
 /** What parseConfigText makes of config text: its rules, and each issue as the sentence people read. */
 function read(...text: string[]) {
   const { raw, skipped } = parseConfigText(lines(...text));
@@ -89,6 +94,71 @@ describe('the rule lists of [permissions]', () => {
     expect(raw).toEqual({ permissions: { deny: [rule] } });
     expect(said).toEqual([]);
     expect(flagProblem('--deny', [rule])).toBeUndefined();
+  });
+});
+
+describe('a rule for a tool quail doesn’t have', () => {
+  const EXACT =
+    'Write its exact name, such as run_command, or <server>_<tool> for a tool of one of your MCP servers; * alone means every tool.';
+
+  it.each([
+    ['run_comand(fake *)', 'Did you mean run_command?'],
+    ['Run_Command(fake *)', 'Did you mean run_command?'],
+    ['run-command(fake *)', 'Did you mean run_command?'],
+    ['Bash(fake *)', 'Did you mean run_command?'],
+    ['Read(fake)', 'Did you mean read_file?'],
+    ['WebSearch', 'Did you mean web_search?'],
+    ['touch', EXACT],
+    ['rm', EXACT],
+    ['mcp__fake__delete', EXACT],
+    ['fake_delete', EXACT],
+    // Only a * on its own stands for tools: this one matches none, not even those of a server called fake.
+    ['fake_*', EXACT],
+  ])('is said, with the name to write, and kept: %s', (rule, advice) => {
+    const { raw, said } = read('[permissions]', `deny = ["read_file(a)", "${rule}"]`);
+    expect(raw).toEqual({ permissions: { deny: ['read_file(a)', rule] } });
+    expect(said).toEqual([
+      `permissions.deny names a tool quail doesn't have (line 2; rule 2), so that rule doesn't apply. ${advice}`,
+    ]);
+    expect(flagProblem('--deny', [rule])).toBe(
+      `--deny names a tool quail doesn't have, so quail did not start. ${advice}`,
+    );
+    expect(flagProblem('--allow', ['read_file', rule])).toBe(
+      `--allow names a tool quail doesn't have (rule 2), so it doesn't apply. ${advice}`,
+    );
+  });
+
+  it('is said once for a list, beside its other mistakes', () => {
+    const { said } = read('[permissions]', 'ask = ["Bash(fake)", "fake rule", "Edit", "sh(fake)"]');
+    expect(said).toEqual([
+      'permissions.ask has a rule quail can\'t use (line 2; rule 2), so it doesn\'t apply. Write it as "tool" or "tool(pattern)".',
+      "permissions.ask names tools quail doesn't have (line 2; rules 1, 3 and 4), so those rules don't apply. Did you mean run_command, edit_file?",
+    ]);
+    expect(flagProblem('--deny', ['fake rule', 'Bash', 'sh'])).toMatch(
+      /^--deny has a rule quail can't use \(rule 1\), .* --deny names tools quail doesn't have \(rules 2 and 3\), so quail did not start\. Did/,
+    );
+  });
+
+  it('is not said of a tool of an MCP server in the config, on or off', () => {
+    const servers = [
+      '[mcp.servers.run]',
+      'command = "x"',
+      'enabled = false',
+      '[mcp.servers."my.srv"]',
+      'command = "x"',
+    ];
+    const { said, raw } = read('[permissions]', 'deny = ["run_comand", "my_srv_look(fake)"]', ...servers);
+    expect(said).toEqual([]);
+    expect(flagProblem('--deny', ['run_comand', 'my_srv_look(fake)'], raw)).toBeUndefined();
+    expect(flagProblem('--deny', ['run_*'], raw)).toContain("names a tool quail doesn't have");
+  });
+
+  it('is not said of a tool of a Claude Code plugin’s MCP server, whether quail has the plugin on or not', () => {
+    vi.stubEnv('HOME', mkdtempSync(join(tmpdir(), 'quail-rules-home-')));
+    expect(flagProblem('--deny', ['gh-api_delete'])).toBeDefined();
+    installPlugins({ gh: { mcp: { mcpServers: { api: { command: 'x' } } } } });
+    expect(flagProblem('--deny', ['gh-api_delete'])).toBeUndefined();
+    expect(read('[permissions]', 'deny = ["gh-api_delete"]').said).toEqual([]);
   });
 });
 
@@ -167,7 +237,7 @@ describe('what is no mistake', () => {
     [['[permissions]', 'deny = []', 'ask = ""', 'allow = ["  "]', 'askNetworkAfterSecrets = false']],
     [['[models]', 'ask = "m"', '[think]', 'ask = true']],
     [['[mcp.servers.fs]', 'command = "x"', '[mcp.servers.fs.env]', 'DENY = "a(b)"', 'ALLOW = "x"']],
-    [['[permissions]', 'deny = ["mcp_fs_*", "*", "read_file", " run_command(a (b) c) "]']],
+    [['[permissions]', 'deny = ["*", "read_file", " run_command(a (b) c) "]']],
   ])('%j says nothing', (text) => {
     expect(read(...text).said).toEqual([]);
   });
@@ -181,7 +251,7 @@ describe('what is no mistake', () => {
 describe('the rules of --allow and --deny', () => {
   it('say nothing when each can apply', () => {
     expect(flagProblem('--deny', undefined)).toBeUndefined();
-    expect(flagProblem('--deny', ['read_file', 'run_command(rm *)', 'mcp_fs_*'])).toBeUndefined();
+    expect(flagProblem('--deny', ['read_file', 'run_command(rm *)', '*'])).toBeUndefined();
   });
 
   it.each(['fake rule', 'run_command(fake', 'read_file,write_file', '', ' ', 'run_command(fake), read_file(fake)'])(
@@ -281,6 +351,55 @@ describe('a file made to keep quail busy', () => {
   it('is told apart from one with a few comments, whose mistakes have their lines', () => {
     const { issues } = look(`${'# deny\n'.repeat(10)}[a]\ndeny = ["fake"]\n`, checkRules);
     expect(issues[0].message).toContain('(line 12)');
+  });
+});
+
+describe('the hooks of config.toml', () => {
+  /** What is said of a hook with this `match`, after its name. */
+  const said = (match: string, ...more: string[]) =>
+    read('[[hooks]]', 'event = "PreToolUse"', 'command = "fake"', `match = ${JSON.stringify(match)}`, ...more).said;
+  const EXACT = `Write the tools' exact names, such as "edit_file|write_file".`;
+  const SERVER = ['[mcp.servers.fs]', 'command = "x"'];
+
+  it.each([
+    ['Edit|Write', 'names tools quail doesn\'t have, so the hook never runs. Did you mean "edit_file|write_file"?'],
+    ['bash', 'names a tool quail doesn\'t have, so the hook never runs. Did you mean "run_command"?'],
+    [
+      'edit_file | write_file',
+      "names tools quail doesn't have, so the hook never runs. Take out the spaces: they count as part of a name.",
+    ],
+    [
+      'edit_file|Write',
+      'names a tool quail doesn\'t have, so the hook doesn\'t run for it. Did you mean "write_file"?',
+    ],
+    ['touch', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
+    ['fs_read', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
+    ['(Edit|Write)', `matches no tool quail has, so the hook never runs. ${EXACT}`],
+    ['mcp_.*', `matches no tool quail has, so the hook never runs. ${EXACT}`],
+  ])('say so when their match names no tool: %s', (match, sentence) => {
+    expect(said(match)).toEqual([`hooks[0].match (line 4) ${sentence}`]);
+  });
+
+  it('say so of a pattern that can be no MCP tool either, when there are MCP servers', () => {
+    expect(said('(?:Edit|Write)', ...SERVER)).toHaveLength(1);
+    for (const match of ['fs_read|fs_write', '(fs_read|fs_write)', '.*_delete'])
+      expect(said(match, ...SERVER)).toEqual([]);
+  });
+
+  it.each(['edit_file|write_file', '', '.*', '(edit|write)_file', 'edit_file|mcp_.*'])('say nothing of %j', (match) => {
+    expect(said(match)).toEqual([]);
+  });
+
+  it('have only the lines of those that are reported looked up, which took seconds for thousands of them', () => {
+    const lineOf = vi.fn(() => 7);
+    const hooks = Array.from({ length: 2000 }, () => ({ event: 'PreToolUse', command: 'fake', match: 'Edit' }));
+    expect(checkHookMatches(hooks, knownTools(), lineOf, true)).toHaveLength(10);
+    expect(lineOf).toHaveBeenCalledTimes(10);
+  });
+
+  it('say nothing of a match that is not for a tool, or that is reported as no pattern', () => {
+    expect(read('[[hooks]]', 'event = "Stop"', 'command = "fake"', 'match = "Edit"').said).toEqual([]);
+    for (const match of ['Edit(', 'write_*']) expect(said(match)).toEqual([]);
   });
 });
 

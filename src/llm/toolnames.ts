@@ -1,4 +1,48 @@
 /**
+ * Every tool quail itself can have, in any mode. The names in permission rules and hooks are checked against them as the
+ * settings are read (src/config/namedtools.ts), when the tools' own modules may not be loaded yet.
+ * test/tool-names.test.ts keeps it complete.
+ */
+export const TOOL_NAMES: string[] = [
+  'api_docs',
+  'ask_user',
+  'calculate',
+  'call_tool',
+  'code_nav',
+  'company',
+  'edit_file',
+  'exit_plan',
+  'fetch_url',
+  'generate_image',
+  'grep',
+  'jobs',
+  'list_dir',
+  'list_resources',
+  'location',
+  'memory',
+  'mockup',
+  'notes',
+  'now',
+  'places',
+  'plan',
+  'quote',
+  'read_file',
+  'read_resource',
+  'reminders',
+  'route',
+  'run_command',
+  'screen',
+  'skill',
+  'task',
+  'todos',
+  'tool_search',
+  'view3d',
+  'weather',
+  'web_search',
+  'write_file',
+];
+
+/**
  * Names other harnesses give the same tools, mapped to quail's tool. Models fine-tuned on those harnesses' traces fall
  * back to them, and a refusal costs a step and a strike towards the heavy-model handover, so quail runs the matching
  * tool instead. Keys are lower-case; an alias only resolves when its target is in the caller's tool set.

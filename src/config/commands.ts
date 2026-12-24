@@ -1,5 +1,8 @@
 import { type ConfigIssue, HOOK_KEYS, hookIssues, nearest } from './check';
+import { tomlKey } from './edit';
+import { checkHookMatches } from './hookmatch';
 import { DEFAULTS } from './index';
+import type { KnownTools } from './namedtools';
 import { lineFinder, MAX_REPORTED, type SettingPath, shownName } from './rules';
 
 /*
@@ -28,15 +31,57 @@ const PROJECT_CHECKS: Record<string, string> = {
 
 /**
  * An issue for each mistake in the checks and hooks of `raw`, parsed from `text`. It never shows a value, or a name that
- * isn't nearly one quail knows (shownName).
+ * isn't nearly one quail knows (shownName). `tools` are those a hook can run for, and `trusted` says whether the file
+ * may have its patterns tried (checkHookMatches).
  */
-export function checkCommands(raw: Table, text: string, lineOf = lineFinder(text)): ConfigIssue[] {
-  const mistakes = [...misnamedTables(raw), ...checkMistakes(raw.checks), ...hookMistakes(raw.hooks)];
-  return mistakes.slice(0, MAX_REPORTED).map(({ at, name, message }) => {
+export function checkCommands(
+  raw: Table,
+  text: string,
+  lineOf = lineFinder(text),
+  { tools, trusted = false }: { tools?: KnownTools; trusted?: boolean } = {},
+): ConfigIssue[] {
+  const mistakes = [
+    ...misnamedTables(raw),
+    ...misplacedChecks(raw),
+    ...checkMistakes(raw.checks),
+    ...hookMistakes(raw.hooks),
+  ];
+  const issues = mistakes.slice(0, MAX_REPORTED).map(({ at, name, message }) => {
     // What a hook lacks has no line of its own: then the hook's is the one to look at.
     const line = lineOf(at) ?? lineOf(at.slice(0, 2));
     if (typeof message === 'function') return { path: name, message: message(line ? ` (line ${line})` : '') };
     return { path: name, message: `${line ? `(line ${line}) ` : ''}${message}` };
+  });
+  return tools ? [...issues, ...checkHookMatches(raw.hooks, tools, lineOf, trusted)] : issues;
+}
+
+/** Whether an issue of config.toml's is about a hook or a check, also one under a wrong name or in the wrong place. */
+export function isAboutCommands({ path }: ConfigIssue): boolean {
+  const [top, ...rest] = path.split(/[.[]/);
+  const table = Object.hasOwn(DEFAULTS, top) ? top : nearest(top, Object.keys(DEFAULTS));
+  return table === 'checks' || table === 'hooks' || isCheck(rest.at(-1) ?? top);
+}
+
+const isCheck = (name: string) => nearest(name, Object.keys(PROJECT_CHECKS)) !== undefined;
+
+/** A check above [checks], or under [permissions], where nothing reads it. */
+function misplacedChecks(raw: Table): Mistake[] {
+  const { permissions } = raw;
+  return [...checksIn(raw, []), ...(isTable(permissions) ? checksIn(permissions, ['permissions']) : [])];
+}
+
+/** The checks in `table`, a table at `at` that takes none. */
+function checksIn(table: Table, at: SettingPath): Mistake[] {
+  return Object.keys(table).flatMap((name) => {
+    const near = nearest(name, Object.keys(PROJECT_CHECKS));
+    if (!near) return [];
+    const off = near === 'maxRounds' ? "doesn't apply" : "doesn't run";
+    const advice = `Move it there${near === name ? '' : ` as ${near}`}.`;
+    // As in shownName: only a name whose letters all show.
+    const shown = /^[ -~]*$/.test(name) ? tomlKey(name) : 'a check with an odd name';
+    return [
+      { at: [...at, name], name: shown, message: (where) => `is not under [checks]${where}, so it ${off}. ${advice}` },
+    ];
   });
 }
 

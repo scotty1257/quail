@@ -7,7 +7,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, explainTomlError, type Hook, type HookEvent } from './config';
 import { type ConfigIssue, hookTimeout } from './config/check';
-import { checkCommands } from './config/commands';
+import { checkCommands, isAboutCommands } from './config/commands';
+import { knownTools } from './config/namedtools';
 import { checkRules, flagProblem, lineFinder, MAX_REPORTED, parseRule } from './config/rules';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { configPath, dataDir, userSkillDirs } from './paths';
@@ -485,12 +486,17 @@ function trustedNames(files: string[]): string[] {
 /**
  * What /trust and `quail trust` say they turned on, given the files trustProject returned. `beforeSession` is the
  * start-up picker: the session isn't built yet, so instructions and agents load now and there is nothing to restart.
+ * `config` has the MCP servers whose tools the project's rules and hooks can name.
  */
-export function trustedSummary(files: string[], cwd: string, o: { beforeSession?: boolean } = {}): string {
+export function trustedSummary(
+  files: string[],
+  cwd: string,
+  o: { beforeSession?: boolean; config?: Config } = {},
+): string {
   const servers = allProjectServerBinaries(cwd);
   const parts: string[] = [];
   const settings = files.includes(SETTINGS_FILE) ? trustFile(cwd, SETTINGS_FILE) : undefined;
-  const { unreadable, mistakes } = settings ? readProjectSettings(cwd, settings) : {};
+  const { unreadable, mistakes } = settings ? readProjectSettings(cwd, settings, o.config, true) : {};
   // Trusting a file quail can't read turns nothing on.
   const on = unreadable ? files.filter((f) => f !== SETTINGS_FILE) : files;
   if (on.length)
@@ -546,9 +552,10 @@ type ProjectFile =
 
 /**
  * Reads the project's settings.toml. What it says of a mistake leads with the rules, as losing those is what can do
- * harm: in auto mode a command the project denies runs unasked.
+ * harm: in auto mode a command the project denies runs unasked. `config` has the MCP servers a rule or hook can name a
+ * tool of, and only a file you `trusted` has the patterns of its hooks tried.
  */
-function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
+function readProjectSettings(cwd: string, file: TrustFile, config: Config | undefined, trusted: boolean): ProjectFile {
   const unreadable = (why: string) => ({
     unreadable: `quail can't read ${projectSettingsPath(cwd)}, so this project's deny and ask rules don't apply until you fix it: ${why}`,
   });
@@ -558,7 +565,11 @@ function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
     // Rules first: checkRules also takes a rule list out of a table it was put in by mistake.
     const { text } = file;
     const lineOf = lineFinder(text);
-    const issues = [...checkRules(parsed, text, lineOf), ...checkCommands(parsed, text, lineOf)].slice(0, MAX_REPORTED);
+    const tools = knownTools(config);
+    const issues = [
+      ...checkRules(parsed, text, lineOf, tools),
+      ...checkCommands(parsed, text, lineOf, { tools, trusted }),
+    ].slice(0, MAX_REPORTED);
     return { parsed, mistakes: issues.length ? issuesIn(projectSettingsPath(cwd), issues) : undefined };
   } catch (e) {
     const why = explainTomlError((e as Error).message).replace(/\n+/g, '. ');
@@ -568,21 +579,23 @@ function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
 
 /** `In <file>, permissions.deny should be a list (line 2), so it doesn't apply. …`: the issues as one notice. */
 const issuesIn = (file: string, issues: ConfigIssue[]) =>
-  `In ${file}, ${issues.map((i) => `${i.path} ${i.message}`).join(' ')}`;
+  `In ${file}, ${issues.map((i) => `${i.path} ${i.message}${/[.?!]$/.test(i.message) ? '' : '.'}`).join(' ')}`;
 
 /** The notice about the project's settings file that every surface shows unasked: something in it doesn't apply. */
 export const projectProblem = (s: Settings): string | undefined => s.unreadable ?? s.mistakes;
 
 /** What of this run's permissions doesn't apply: the project's settings file, then the rules given with --allow. */
-export const runProblems = (s: { settings: Settings; cliRules?: Partial<Rules> }): string[] =>
-  [projectProblem(s.settings), flagProblem('--allow', s.cliRules?.allow)].filter((text) => text !== undefined);
+export const runProblems = (s: { config: Config; settings: Settings; cliRules?: Partial<Rules> }): string[] =>
+  [projectProblem(s.settings), flagProblem('--allow', s.cliRules?.allow, s.config)].filter(
+    (text) => text !== undefined,
+  );
 
 /**
- * runProblems, after the rules of your own config.toml that don't apply. For /permissions and for a page, which has no
- * other place that says a word about config.toml's.
+ * runProblems, after the rules, hooks and checks of your own config.toml that don't apply. For /permissions, for a
+ * client of quail serve and for a page, which has no other place that says a word about config.toml's.
  */
 export function settingsProblems(s: { config: Config; settings: Settings; cliRules?: Partial<Rules> }): string[] {
-  const own = (s.config.configIssues ?? []).filter((i) => i.rule);
+  const own = (s.config.configIssues ?? []).filter((i) => i.rule || isAboutCommands(i));
   return [
     ...(own.length ? [`${issuesIn(tildify(configPath()), own)} Fix it, then restart quail.`] : []),
     ...runProblems(s),
@@ -656,7 +669,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   const settings = files.find((f) => f.path === SETTINGS_FILE);
   if (settings === undefined) return untrusted();
   out.projectFile = projectSettingsPath(cwd);
-  const read = readProjectSettings(cwd, settings);
+  const read = readProjectSettings(cwd, settings, config, trusted);
   // Fails closed: nothing of the file is used, so it allows and runs nothing.
   if (read.unreadable !== undefined) {
     out.unreadable = read.unreadable;

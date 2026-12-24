@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Config, DEFAULTS, parseConfigText } from '../src/config';
+import { type Config, DEFAULTS, loadConfig, parseConfigText } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
@@ -452,5 +452,27 @@ describe('a mistake in the rules of your own config.toml, in a page', () => {
     expect(a.notices().join()).not.toContain('colour');
     await a.result('command.invoke', { sessionId, line: '/work' });
     expect(a.notices().filter((text) => /config\.toml|can't read/.test(text))).toHaveLength(2);
+  });
+
+  it.each([
+    ['[[hooks]]\nevent = "preToolUse"\ncommand = "fake"\n', 'hooks[0].event must be one of PreToolUse, .*, Stop.'],
+    ['[[hooks]]\nevent = "PreToolUse"\ncommand = "fake"\nmatch = "Edit"\n', 'hooks[0].match (line 4) names a tool .*?'],
+    ['[hooks]\nevent = "Stop"\ncommand = "fake"\n', 'hooks should be .*.'],
+    ['[[hook]]\nevent = "Stop"\ncommand = "fake"\n', 'hook unknown setting — did you mean `hooks`?'],
+    ['[checks]\nverfy = "fake"\n', 'checks.verfy unknown setting — did you mean `checks.verify`?'],
+    ['verify = "fake"\n', 'verify unknown setting.'],
+    ['[permissions]\nafterEdit = "fake"\n', 'permissions.afterEdit unknown setting.'],
+  ])('is said too of a hook or a check that doesn’t work: %j', async (text, what) => {
+    await hub.closeAll();
+    writeFileSync(join(process.env.QUAIL_CONFIG_DIR as string, 'config.toml'), `colour = 1\n${text}`);
+    hub = newHub(undefined, loadConfig().configIssues);
+    const a = client();
+    await a.result('session.open', { cwd: project(RULES).dir, mode: 'code' });
+    expect(a.notices()).toHaveLength(1);
+    const [start, end] = what.split('.*');
+    expect(a.notices()[0]).toContain(`config.toml, ${start.replace('(line 4)', '(line 5)')}`);
+    expect(a.notices()[0]).toMatch(/ Fix it, then restart quail\.$/);
+    expect(a.notices()[0]).toContain(`${end ?? ''} Fix it`);
+    expect(a.notices()[0]).not.toMatch(/colour|fake/);
   });
 });

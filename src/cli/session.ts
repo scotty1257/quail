@@ -62,7 +62,7 @@ export function sessionToContinue(mode: Mode | undefined, cwd: string): store.Lo
  */
 export async function sessionCommand(config: Config, { sub, positionals, values, worktreeName }: CliArgs) {
   // Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more.
-  const deny = flagProblem('--deny', values.deny);
+  const deny = flagProblem('--deny', values.deny, config);
   if (deny) fail(deny);
   let cwd = process.cwd();
   const today = sub === 'today';

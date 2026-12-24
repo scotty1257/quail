@@ -256,7 +256,8 @@ export function cmdTrust(ctx: CommandContext) {
   const s = ctx.host.session();
   const files = trustProject(s.cwd);
   s.reloadSettings();
-  ctx.host.notice(trustedSummary(files, s.cwd), projectProblem(s.settings) ? 'warn' : 'ok');
+  const said = trustedSummary(files, s.cwd, { config: s.config });
+  ctx.host.notice(said, projectProblem(s.settings) ? 'warn' : 'ok');
 }
 
 export function cmdPermissions(ctx: CommandContext) {

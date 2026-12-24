@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import type { Session } from './agent/session';
 import { type Config, MODES, type Mode } from './config';
 import { createSession } from './modes';
+import { settingsProblems } from './settings';
 import { isInside } from './tools/fs';
 import { QUAIL_VERSION } from './version';
 
@@ -182,7 +183,7 @@ function sessionCwd(requested: unknown, root: string): { cwd: string } | Refusal
 /**
  * `quail serve`: a small local HTTP API over the agent loop.
  *
- *   POST /sessions                 { mode?, cwd?, model?, auto? }  → { id, mode, model, auto }
+ *   POST /sessions                 { mode?, cwd?, model?, auto? }  → { id, mode, model, auto, settingsProblems }
  *   POST /sessions/:id/messages    { input }                       → Server-Sent Events, one AgentEvent per event
  *   GET  /sessions/:id                                             → { id, mode, model, messages }
  *   DELETE /sessions/:id
@@ -191,8 +192,9 @@ function sessionCwd(requested: unknown, root: string): { cwd: string } | Refusal
  * needs the bearer token, a loopback Host and no Origin, and bodies must be declared JSON. A session's cwd must be
  * inside `root`. Tool calls that would need a human approval are declined (there is nobody to ask), unless the session
  * was created with auto: true, which only a server started with --auto allows; then the usual permission rules and the
- * sandbox apply. A request that fails ends only itself: nothing thrown while answering one reaches Node, which would
- * stop every session with the process.
+ * sandbox apply. `settingsProblems` is a list of texts that say which rules, hooks and checks of the session's settings
+ * don't apply, empty when all do; the server prints each once. A request that fails ends only itself: nothing thrown
+ * while answering one reaches Node, which would stop every session with the process.
  */
 export function startServer(config: Config, opts: ServeOptions): Promise<Server> {
   if (!opts.token) return Promise.reject(new Error('quail serve needs a token: pass --token or set QUAIL_SERVE_TOKEN'));
@@ -228,6 +230,17 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
   };
   const sweeper = setInterval(sweep, Math.min(idleMs, 60_000));
   sweeper.unref();
+
+  const printed = new Set<string>();
+  /** The rules, hooks and checks that don't apply in a session, printed here once each: no person sees the reply. */
+  const problemsOf = (s: Session): string[] => {
+    const problems = settingsProblems(s);
+    for (const text of problems.filter((p) => !printed.has(p))) {
+      printed.add(text);
+      console.error(`quail serve: ${text}`);
+    }
+    return problems;
+  };
 
   const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -284,7 +297,8 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         s.auto = b.auto === true;
         sessions.set(s.id, s);
         touch(s.id);
-        return json(res, 201, { id: s.id, mode: s.mode, model: s.model, auto: s.auto });
+        const problems = problemsOf(s);
+        return json(res, 201, { id: s.id, mode: s.mode, model: s.model, auto: s.auto, settingsProblems: problems });
       }
       const s = parts[0] === 'sessions' && parts[1] ? sessions.get(parts[1]) : undefined;
       if (s) touch(s.id);
