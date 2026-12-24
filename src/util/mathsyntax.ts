@@ -153,7 +153,12 @@ function tableWithMath(this: Tokenizer, src: string): Tokens.Table | undefined |
   if (!found) return false;
   const source = found[0];
   const columns = cellCount(found[2]);
-  const rows = source.split('\n').map((row) => (cellCount(row) > columns ? escapeBarsInMath(row) : row));
+  const rows = source.split('\n').map((row) => {
+    if (cellCount(row) <= columns) return row;
+    const whole = escapeBarsInMath(row);
+    // Too few cells now: two prices were read as one formula, as in `| $5 | CA$ | $|x|$ |`.
+    return cellCount(whole) < columns ? row : whole;
+  });
   const whole = rows.join('\n');
   if (whole === source) return false;
   const table = Tokenizer.prototype.table.call(this, whole);

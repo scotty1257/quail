@@ -173,6 +173,10 @@ describe('math syntax', () => {
       ]);
     });
 
+    it('never moves a cell into another column to read two prices as one formula', () => {
+      expect(cells('| a | b | c |\n|---|---|---|\n| $5 | CA$ | $|x|$ |')[1].slice(0, 2)).toEqual(['$5', 'CA$']);
+    });
+
     it('leaves code to the table, as everywhere else in Markdown', () => {
       expect(cells(`${HEAD}| \`$|x|$\` | b |`)[1]).toEqual(['`$', 'x']);
     });
