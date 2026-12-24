@@ -435,6 +435,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Searches, API lookups, reading a background job's output, the 3D viewer and screen clicks no longer go wrong when the model fills in 0 for a number it isn't using.
 - A hook with `timeout = 0` is no longer stopped at once, which with `failClosed` blocked every call it matched. Anything but a number above 0 now means the default 60 seconds, and quail tells you when your config has such a timeout.
 - When the model removes a flag in the 3D viewer without giving its number, quail takes off the only flag on that piece or asks which one, instead of adding another.
+- Opening a code session in a very large folder that is not a git repository no longer freezes quail while it lists every file. The same goes for @ completion in a huge folder and for an `[apiDocs]` path that points at one.
 
 ## [0.4.0] - 2026-12-11
 
