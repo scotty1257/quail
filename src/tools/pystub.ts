@@ -7,6 +7,8 @@ import { indentWidth } from './places';
 
 /** The start of a def or class header: what it is, and its name. */
 const HEADER = /^\s*(?:async\s+)?(def|class)\s+(\w+)/;
+/** The header of an exception class: its own name, or one that it is based on, says so. */
+const EXCEPTION = /^\s*class\s+(?:\w*(?:Error|Exception|Warning)\b|\w+\s*\([^)]*(?:Error|Exception|Warning)\b)/;
 /** A docstring at the start of a body. */
 const DOCSTRING = /^\s*[rRuU]?(?:("""|''')(?:(?!\1)[\s\S])*\1|(["'])(?:\\.|(?!\2)[^\\\n])*\2)/;
 /** What a body without code holds, its docstring aside, so a `...` in its place loses nothing. */
@@ -39,7 +41,14 @@ function codeIn(lines: string[], start: number): string[] {
 }
 
 /** A def or class in some Python: its first line, what it is, its name, the name of the one it is in, and its codeIn. */
-type Header = { at: number; kind: string; name: string; inside: string | undefined; code: string[] };
+type Header = {
+  at: number;
+  kind: string;
+  isException: boolean;
+  name: string;
+  inside: string | undefined;
+  code: string[];
+};
 
 /** The defs and classes in `lines`, in order. */
 function headersIn(lines: string[]): Header[] {
@@ -50,7 +59,8 @@ function headersIn(lines: string[]): Header[] {
     if (!name) continue;
     const width = indentWidth(line);
     while (open.length && open.at(-1)!.width >= width) open.pop();
-    headers.push({ at, kind, name, inside: open.at(-1)?.name, code: codeIn(lines, at) });
+    const isException = EXCEPTION.test(line);
+    headers.push({ at, kind, isException, name, inside: open.at(-1)?.name, code: codeIn(lines, at) });
     open.push({ width, name });
   }
   return headers;
@@ -103,7 +113,8 @@ function withoutTheirCode(now: Header[], old: Header[]): Header[] {
  * Tells for a def or class of the text `now` whose body is `...` whether the dots stand for code of the `old` text,
  * and whether that had the same name. Only the name counts: a function that is given another parameter, a return type
  * or `async` is still the same one, and one that becomes a class has lost its code all the same (#517). A new name is
- * taken for a new name of any that lost its code in the same class, or outside any.
+ * taken for a new name of any that lost its code in the same class, or outside any. Most exceptions have no code, so a
+ * new one is only taken for another exception.
  */
 function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeLost'] {
   const names = [now, old].map((headers) => new Set(headers.map((h) => h.name)));
@@ -119,9 +130,11 @@ function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeL
   };
   const lostInClass = new Set(lost.map(inClass));
   const lostNames = new Set(lost.map((h) => h.name));
-  const lostInPlace = new Set(
-    lost.flatMap((h) => (isTakenApart(h) ? ['class'] : ['class', 'def']).map((kind) => inPlace(kind, h))),
-  );
+  /** The places where `gone` lost code, once for each kind of stub that can stand for it. */
+  const placesOf = (gone: Header[]) =>
+    new Set(gone.flatMap((h) => (isTakenApart(h) ? ['class'] : ['class', 'def']).map((kind) => inPlace(kind, h))));
+  const lostInPlace = placesOf(lost);
+  const lostExceptions = placesOf(lost.filter((h) => h.isException));
   const wasInClass = new Set(old.map(inClass));
   const wasStub = new Set(old.filter((h) => !h.code.length).map((h) => inPlace(h.name, h)));
   return (stub) => {
@@ -130,7 +143,8 @@ function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeL
     if (lostNames.has(stub.name)) return 'same name';
     // It had no code before either, in a class that has another name now.
     if (wasStub.has(inPlace(stub.name, stub))) return undefined;
-    return lostInPlace.has(inPlace(stub.kind, stub)) ? 'other name' : undefined;
+    const places = stub.isException ? lostExceptions : lostInPlace;
+    return places.has(inPlace(stub.kind, stub)) ? 'other name' : undefined;
   };
 }
 

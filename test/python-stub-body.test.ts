@@ -117,6 +117,9 @@ describe('"..." as the body of a Python function or class (#369)', () => {
   });
 
   const LOAD = 'def load(x):\n    a = open(x)\n    b = a.read()\n    c = parse(b)\n    return c\n';
+  /** Does the same as `load`, in other words. */
+  const READ =
+    'def read(path):\n    try:\n        return Path(path).read_text()\n    except OSError as e:\n        raise Missing(path) from e\n';
   const indented = (code: string) => code.replace(/^(?=.)/gm, '    ');
   /** What `load` does, in the methods of a class. */
   const LOADER =
@@ -129,6 +132,13 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     ['the same with a base and a docstring', LOAD, 'class Loader(Base):\n    """Loads."""\n    ...\n', 'other name'],
     ['the same on one line, with a comment', LOAD, 'class Loader(Base): ...  # later\n', 'other name'],
     ['a function that keeps its name, on one line', LOAD, 'def load(x) -> str: ...\n', 'same name'],
+    [
+      'an exception that gets another name',
+      'class LoadError(Exception):\n    def __init__(self, path):\n        self.path = path\n',
+      'class NotFound(LookupError): ...\n',
+      'other name',
+    ],
+    ['a function that becomes a class about errors', LOAD, 'class ErrorLoader(Base): ...\n', 'other name'],
     ['a class that becomes a function', LOADER, 'def Loader(x):\n    ...\n', 'same name'],
     ['a class that becomes a function with another name', LOADER, 'def load(x):\n    ...\n', 'other name'],
     [
@@ -175,6 +185,16 @@ describe('"..." as the body of a Python function or class (#369)', () => {
       'where it was, in a class with a new name that loses another method',
       'class A:\n    def a(self):\n        return 1\n\n    def b(self):\n        ...\n',
       'class B:\n    def b(self):\n        ...\n',
+    ],
+    [
+      'in a new exception, where a function is written anew under another name',
+      LOAD,
+      `class LoadError(Exception): ...\n\n${READ}`,
+    ],
+    [
+      'in a new exception that only its base tells, where a function is written anew',
+      LOAD,
+      `class Missing(errors.AppError, KeyError):\n    """No such file."""\n    ...\n\n${READ}`,
     ],
     ['on the line of the header', LOAD, `@overload\ndef load(x: int) -> int: ...\nclass E(Exception): ...\n${LOAD}`],
     ['on the line of the header, where it was', 'def a(x) -> int: ...\n', 'def a(x, y=...) -> int: ...\n'],
