@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { Config } from '../src/config';
 import type { PageCard } from '../src/interaction/card';
 import type { Net } from '../src/tools/netguard';
-import { pageMeta } from '../src/tools/pagemeta';
+import { pageMeta, writtenTitle } from '../src/tools/pagemeta';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { fetchUrlTool, readUrl } from '../src/tools/web';
 
@@ -43,7 +43,7 @@ let port: number;
 beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/moved') return res.writeHead(302, { location: '/bare' }).end();
-    const found = PAGES[req.url ?? ''];
+    const found = PAGES[req.url?.split('?')[0] ?? ''];
     if (!found) return res.writeHead(404).end('no');
     res.writeHead(200, { 'Content-Type': found.type ?? 'text/html; charset=utf-8' }).end(found.body);
   });
@@ -59,7 +59,8 @@ afterEach(() => vi.unstubAllGlobals());
 /** A public name for the local server, so a page read from it is not a private one. */
 const net: Net = {
   resolve: async () => ['93.184.216.34'],
-  request: (url, init) => fetch(`http://127.0.0.1:${port}${url.pathname}`, { ...init, redirect: 'manual' }),
+  request: (url, init) =>
+    fetch(`http://127.0.0.1:${port}${url.pathname}${url.search}`, { ...init, redirect: 'manual' }),
 };
 const read = (path: string) =>
   readUrl(`http://www.site.example${path}`, new AbortController().signal, { privateApproved: false, net });
@@ -67,10 +68,11 @@ const card = async (path: string) => (await read(path)).card as PageCard;
 
 describe('fetch_url carries a page card', () => {
   it('reads Open Graph tags first, in any attribute order and quoting, with entities decoded', async () => {
+    // The page calls itself "The Coop": the site is where it really came from.
     expect(await card('/og')).toEqual({
       kind: 'page',
       url: 'http://www.site.example/og',
-      site: 'The Coop',
+      site: 'site.example',
       title: 'Fish & chips — café',
       description: 'Og words',
       words: expect.any(Number),
@@ -96,7 +98,9 @@ describe('fetch_url carries a page card', () => {
       words: PROSE_WORDS,
       minutes: 1,
     });
-    expect((await card('/untitled')).title).toBe('http://www.site.example/untitled');
+    const untitled = await card('/untitled?token=abc#part');
+    expect(untitled.title).toBe('www.site.example/untitled');
+    expect(untitled.url).toBe('http://www.site.example/untitled?token=abc#part');
   });
 
   it('counts the words of the text at 230 a minute', async () => {
@@ -163,6 +167,24 @@ describe('page meta on a hostile page', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  const meta = (html: string) => pageMeta(html, new URL('https://www.example.com/a/b?q=1#c'), undefined);
+  const real = '<meta name="description" content="real">';
+
+  it.each([
+    ["inside another tag's attribute", `<div data-x="<meta name='description' content='from attr'>">${real}`],
+    ['inside the title', `<title>The <meta name="description" content="from title"> tag</title>${real}`],
+    ['after a title that mentions a script', `<title>The <script> tag</title>${real}`],
+    ['after an empty comment', `<!-->${real}`],
+    ['with an empty property beside its name', '<meta property="" name="description" content="real">'],
+  ])('reads the description %s', (_, html) => {
+    expect(meta(html).description).toBe('real');
+  });
+
+  it('falls back to the host and path when the title is only direction marks', () => {
+    const marks = pageMeta('', new URL('https://www.example.com/a/b?q=1#c'), '\u202e&#x200f;');
+    expect(marks.title).toBe('www.example.com/a/b');
+  });
+
   it('ignores tags inside comments and scripts, and dates that are not on the calendar', () => {
     const html = [
       '<!-- <meta name="description" content="no"> -->',
@@ -173,8 +195,39 @@ describe('page meta on a hostile page', () => {
     expect(pageMeta(html, new URL('https://example.com/'), undefined)).toEqual({
       url: 'https://example.com/',
       site: 'example.com',
-      title: 'https://example.com/',
+      title: 'example.com/',
       published: '2026-02-28',
     });
+  });
+});
+
+describe('the title as written', () => {
+  /** The pattern fetch_url used before, which the loop must agree with. It is quadratic, so only small inputs here. */
+  const old = (html: string) => html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
+
+  it('is what the old pattern found, on random inputs', () => {
+    const pieces = ['<title', '<TiTlE', '</title>', '</TITLE>', '>', '<', '</title', 'a="1<2"', ' ', 'x', '\n', '/'];
+    let seed = 7;
+    const next = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    let found = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const html = Array.from({ length: next(12) }, () => pieces[next(pieces.length)]).join('');
+      expect([html, writtenTitle(html)]).toEqual([html, old(html)]);
+      if (old(html) !== undefined) found++;
+    }
+    expect(found).toBeGreaterThan(500);
+  });
+
+  it('keeps a title whose tag holds a bracket', () => {
+    expect(writtenTitle('<title data-a="1<2">T</title>')).toBe('T');
+  });
+
+  it.each(['<title ', '<title>', '<title></x ', '>'])('is found in linear time among repeats of %j', (piece) => {
+    const started = Date.now();
+    writtenTitle(piece.repeat(Math.ceil(3_000_000 / piece.length)));
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

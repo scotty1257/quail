@@ -7,7 +7,7 @@ import { buildSources } from '../interaction/citations';
 import { countOf } from '../util/count';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
-import { type PageMeta, pageMeta } from './pagemeta';
+import { type PageMeta, pageMeta, writtenTitle } from './pagemeta';
 import { defineTool, type ToolResult, traitsFor, truncate } from './registry';
 
 const UA = USER_AGENT;
@@ -466,7 +466,7 @@ async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): P
   const { bytes, cut } = await readBodyBytes(r);
   const body = decodePage(bytes, type);
   if (readableKind(type, body) !== 'html') return { title: url, text: body, cut };
-  const written = body.match(/<title[^<>]*>([^<]*)<\/title>/i)?.[1]?.trim();
+  const written = writtenTitle(body)?.trim();
   const title = written ?? url;
   const text = htmlText(body);
   // A page on this machine or the private network is the user's own, not something read off the web: no card.
