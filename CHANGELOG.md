@@ -512,6 +512,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Auto mode asks before a line that changes what a command's name runs, such as `hash -p`, an alias, a function, `source`, or a new `PATH`. Adding Homebrew's or cargo's folder to `PATH`, or activating a Python environment, still runs without asking.
 - Auto mode asks before the same risky things written another way: `grm`, `gfind`, `git branch -f` or `-M`, `git checkout -B`, `git update-ref`, a command hidden in a git option, and writing to, changing or removing files in a system folder or a folder on your PATH with `cp`, `mv`, `ln`, `curl -o`, `rsync`, `sed -i`, `tar`, `gcc -o`, `>|` or quotes.
 - A very long or oddly quoted command no longer freezes quail while auto mode checks it.
+- The Memory page keeps your place when you use the keyboard: Edit goes to the text, Escape cancels, and the focus returns to the row. History closes again, search also finds past conversations, and a fact you add while a search hides it is confirmed.
+- After you answer a card, delete a message or close the Keep form, the keyboard carries on from there, and rows in Conversations are no longer hidden under Select all as you tab. After Retry on a "Couldn't load…" line works, the keyboard goes on from what was loaded.
+- Searching conversations finds words in any case in every alphabet, and shows the words it found, also on a phone and in `/sessions <words>` and `quail sessions search`.
+- A conversation name, fact or folder name that is too long says its limit in plain words next to what you typed. A refused copy and removing a project in use say what to do.
+- Dismissing an error puts the keyboard in the message box or the field it was about. Searching Memory also filters the People list, and a person's name in memory is recognised in any case in every alphabet (names already saved twice stay).
 
 ## [0.4.0] - 2026-12-11
 
