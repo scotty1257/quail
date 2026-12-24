@@ -93,7 +93,7 @@ interface Quote {
   marketTime: number;              // the price's own time, ms
   state: 'open' | 'pre' | 'post' | 'closed';   // from the trading periods at fetch time
   dayLow?: number; dayHigh?: number; yearLow?: number; yearHigh?: number; volume?: number;
-  series: { range: FinanceRange; t: number[]; c: number[] }[];   // seconds and closes, same length, 2–300 points
+  series: { range: FinanceRange; t: number[]; c: number[] }[];   // 0–5; seconds and closes, same length, 2–300 points
 }
 interface CompanyDisplay {
   kind: 'company';
@@ -116,7 +116,8 @@ interface CompanyDisplay {
   page can switch ranges without a new request. A comparison carries only the asked range (four symbols would be
   twenty requests otherwise).
 - Intervals **(call)**: 1d 5m, 5d 30m, 1mo/6mo/ytd/1y 1d, 5y 1wk, max 3mo. Null closes are dropped. A series over 300
-  points is thinned evenly, keeping the last point.
+  points is thinned evenly, keeping the last point. A range with fewer than two closes (before the open, a listing
+  from today) is left out, and the card then shows its numbers without a chart.
 - Every number is finite; prices and closes are positive, except that a future's price may be negative.
 - `readFinanceDisplay` in `src/interaction/finance.ts` reads it strictly and fails closed, and the builders end by
   calling it. The zod schema in `src/engine/protocol/events.ts` applies the same rules; one test holds both to the same
