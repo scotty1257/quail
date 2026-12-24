@@ -10,6 +10,7 @@ import { type McpServerConfig, type McpTransport, PROTOCOL, type TransportEvents
 /** A tool as a server lists it. */
 export interface McpTool {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
@@ -331,7 +332,7 @@ export class McpClient {
     images?: CallImageOptions,
   ): Promise<ToolResult> {
     if (!this.alive) return this.downResult();
-    const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply;
+    const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply | null;
     return callResult(r, images);
   }
 
@@ -492,8 +493,12 @@ function keepImagePart(data: string | undefined, cwd: string): { line: string; s
   }
 }
 
-/** A tools/call reply as a tool result: text parts joined, other content named, structured content as a fallback. */
-async function callResult(r: CallReply, o?: CallImageOptions): Promise<ToolResult> {
+/**
+ * A tools/call reply as a tool result: text parts joined, other content named, structured content as a fallback. A
+ * server may answer a call that has nothing to say with a null result.
+ */
+async function callResult(reply: CallReply | null | undefined, o?: CallImageOptions): Promise<ToolResult> {
+  const r = reply ?? {};
   const shownImages: ShownImage[] = [];
   const toModel: string[] = [];
   const saveable = !r.isError && (r.content ?? []).some((c) => c.type === 'image') && o?.cwd !== undefined;

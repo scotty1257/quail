@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from '../tools/registry';
+import { aboutLine } from './about';
 import type { McpClient, McpResource, McpResourceTemplate } from './client';
 import { LIST_RESOURCES, READ_RESOURCE, readsFiles } from './tools';
 
@@ -43,7 +44,7 @@ export function resourceReadTaint(args: Record<string, unknown>): string | undef
 /** One `uri — name: description` line. */
 function resourceLine(uri: string, r: { name: string; title?: string; description?: string }): string {
   const name = r.title ?? r.name;
-  const about = r.description?.split('\n')[0].slice(0, 200);
+  const about = aboutLine(r.description).slice(0, 200);
   return `- ${uri} — ${name}${about ? `: ${about}` : ''}`;
 }
 

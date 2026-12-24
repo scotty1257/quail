@@ -1,6 +1,7 @@
 import type { Config } from '../config';
 import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
 import type { ToolDef } from '../tools/registry';
+import { aboutLine } from './about';
 import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
 import { resourceTools } from './resources';
@@ -296,8 +297,6 @@ export function stopMcp() {
 /** At most this many tools, and this many prompts, listed per server in /mcp. */
 const REPORT_LIMIT = 30;
 
-const firstLine = (text = '') => text.split('\n')[0].slice(0, 90);
-
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 /** `2 tools, 3 resources, 1 resource template, 2 prompts`: the tool count always, the others when there are any. */
@@ -325,10 +324,10 @@ export function mcpReport(): string {
     if (!c.alive) continue;
     for (const t of c.tools.slice(0, REPORT_LIMIT))
       lines.push(
-        `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${firstLine(t.description)}`,
+        `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${aboutLine(t.description, t.title, t.annotations?.title).slice(0, 90)}`,
       );
     for (const p of promptCommands([c]).slice(0, REPORT_LIMIT))
-      lines.push(`  - \`${p.name}\` — ${firstLine(p.description)}`);
+      lines.push(`  - \`${p.name}\` — ${p.description.slice(0, 90)}`);
   }
   if (skipped.size) lines.push('', ...[...skipped].map((w) => `- ⚠ ${w}`));
   return lines.join('\n');

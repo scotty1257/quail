@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { CALL_TOOL, TOOL_SEARCH } from '../tools/meta';
 import { defineExternalTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../tools/registry';
-import type { McpClient } from './client';
+import { headText } from '../util/text';
+import { aboutLine } from './about';
+import type { McpClient, McpTool } from './client';
 
 /** The resource tools (src/mcp/resources.ts), named here so the collector below can keep their names free. */
 export const LIST_RESOURCES = 'list_resources';
@@ -82,6 +84,12 @@ function parametersUnreadable(input: unknown): boolean {
   return declared.length > 0 && Object.keys(schemaFor(input as Json).shape).length === 0;
 }
 
+/** What the model is told an MCP tool does: one line, at most 300 characters of it, and the server it comes from. */
+function toolDescription(server: string, t: McpTool): string {
+  const about = aboutLine(t.description, t.title, t.annotations?.title) || t.name;
+  return `${headText(about, 300)} (MCP: ${server})`;
+}
+
 /**
  * A server's tools as quail tools in the long tail (`tier: 'extra'`). They ask before running unless the server is
  * trusted or marks the tool read-only (and not also destructive: contradicting hints from an untrusted server fail
@@ -93,7 +101,7 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
     const risk: Risk = trust || readOnly ? 'safe' : 'exec';
     return defineExternalTool({
       name: mcpToolName(client.name, t.name),
-      description: `${(t.description ?? t.annotations?.title ?? t.name).split('\n')[0].slice(0, 300)} (MCP: ${client.name})`,
+      description: toolDescription(client.name, t),
       schema: schemaFor(t.inputSchema),
       risk,
       // The strictest traits: quail can't see what an MCP tool does. Even a read-only or trusted one sends its

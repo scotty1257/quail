@@ -7,7 +7,17 @@
 // FAKE_MCP_TOOLS=hang: tools/list is never answered, so the start never finishes. FAKE_MCP_TOOLS=endless: every
 // tools/list page is empty and names a fresh next page.
 // FAKE_MCP_CALL=hang: tools/call is never answered. FAKE_MCP_CALL=exit: tools/call makes the server exit.
+// FAKE_MCP_CALL=null: tools/call answers with a null result.
+// FAKE_MCP_ABOUT=docstring: every description starts on a new line, as FastMCP sends a Python docstring.
+// FAKE_MCP_ABOUT=null: every description is null.
 import { createInterface } from 'node:readline';
+
+/** A description as FAKE_MCP_ABOUT has the server write it. */
+const about = (text) => {
+  if (process.env.FAKE_MCP_ABOUT === 'null') return null;
+  if (process.env.FAKE_MCP_ABOUT === 'docstring') return `\n    ${text}\n\n    Args:\n        more\n    `;
+  return text;
+};
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 process.stdout.write('not json: servers sometimes log here\n');
@@ -44,7 +54,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           tools: [
             {
               name: 'echo',
-              description: 'Echo text back',
+              description: about('Echo text back'),
               inputSchema: {
                 type: 'object',
                 properties: { text: { type: 'string' }, times: { type: 'integer' } },
@@ -58,7 +68,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return send({
       id: msg.id,
       result: {
-        tools: [{ name: 'boom', description: 'Always fails', inputSchema: { type: 'object', properties: {} } }],
+        tools: [{ name: 'boom', description: about('Always fails'), inputSchema: { type: 'object', properties: {} } }],
       },
     });
   }
@@ -71,7 +81,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         result: {
           nextCursor: 'r2',
           resources: [
-            { uri: 'file:///notes/todo.txt', name: 'todo', description: 'The todo list', mimeType: 'text/plain' },
+            {
+              uri: 'file:///notes/todo.txt',
+              name: 'todo',
+              description: about('The todo list'),
+              mimeType: 'text/plain',
+            },
           ],
         },
       });
@@ -80,7 +95,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'resources/templates/list' && !process.env.FAKE_MCP_NO_TEMPLATES)
     return send({
       id: msg.id,
-      result: { resourceTemplates: [{ uriTemplate: 'note://{id}', name: 'note', description: 'A note by its id' }] },
+      result: {
+        resourceTemplates: [{ uriTemplate: 'note://{id}', name: 'note', description: about('A note by its id') }],
+      },
     });
   if (msg.method === 'resources/read') {
     const uri = msg.params.uri;
@@ -107,7 +124,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         prompts: [
           {
             name: 'greet',
-            description: 'Say hello to someone',
+            description: about('Say hello to someone'),
             arguments: [
               { name: 'name', description: 'Who to greet', required: true },
               { name: 'style', description: 'formal or casual' },
@@ -115,7 +132,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           },
           {
             name: 'review',
-            description: 'Review a file',
+            description: about('Review a file'),
             arguments: [{ name: 'file', required: true }, { name: 'focus' }],
           },
         ],
@@ -152,6 +169,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'tools/call') {
     if (process.env.FAKE_MCP_CALL === 'hang') return;
     if (process.env.FAKE_MCP_CALL === 'exit') process.exit(3);
+    if (process.env.FAKE_MCP_CALL === 'null') return send({ id: msg.id, result: null });
     const { name, arguments: a } = msg.params;
     if (name === 'echo')
       return send({ id: msg.id, result: { content: [{ type: 'text', text: String(a.text).repeat(a.times ?? 1) }] } });

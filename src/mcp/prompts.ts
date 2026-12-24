@@ -1,4 +1,5 @@
 import { parseSlash } from '../custom/commands';
+import { aboutLine } from './about';
 import type { McpClient, McpPrompt } from './client';
 
 /**
@@ -35,8 +36,8 @@ export function promptCommands(servers: PromptServer[]): PromptCommand[] {
       const name = `/${server.name}:${prompt.name}`;
       if (/\s/.test(name) || seen.has(name.toLowerCase())) continue;
       seen.add(name.toLowerCase());
-      const about = (prompt.description ?? prompt.title)?.split('\n')[0].trim();
-      out.push({ name, description: about || `MCP prompt ${prompt.name} from ${server.name}`, prompt, server });
+      const about = aboutLine(prompt.description, prompt.title) || `MCP prompt ${prompt.name} from ${server.name}`;
+      out.push({ name, description: about, prompt, server });
     }
   return out;
 }
