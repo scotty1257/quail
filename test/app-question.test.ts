@@ -127,8 +127,6 @@ async function asked(
     patchConsole: false,
     exitOnCtrlC: false,
   });
-  // The prompt box starts listening for keys in an effect, after its first frame.
-  await wait(50);
   t.stdin.write('build the app');
   await until(() => t.last().includes('build the app'), 'the typed message');
   t.stdin.write('\r');

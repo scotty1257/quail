@@ -1,10 +1,11 @@
-import { Box, type Key, Text, useInput } from 'ink';
+import { Box, type Key, Text } from 'ink';
 import { useState } from 'react';
 import type { Config } from '../config';
 import type { TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
 import { tildify } from '../util/format';
 import { Panel } from './components';
+import { useKeyInput } from './keyinput';
 import { type PageKey, type PageRow, type PageState, pageKey, pageRows, savedMessage } from './settingspage';
 import { theme } from './theme';
 
@@ -35,7 +36,7 @@ export function SettingsPanel({
   const [saved, setSaved] = useState<ReadonlyMap<string, TomlScalar>>(new Map());
   const current = (f: ConfigField) => (saved.has(f.key) ? (saved.get(f.key) as TomlScalar) : fieldValue(config, f));
 
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     const result = pageKey(state, toPageKey(input, key), CONFIG_FIELDS, current);
     if (result.close) return onClose();
     let next = result.state;

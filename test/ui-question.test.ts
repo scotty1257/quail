@@ -82,8 +82,6 @@ async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 
     patchConsole: false,
     exitOnCtrlC: false,
   });
-  // Ink starts listening for keys in an effect, after the first frame is written.
-  await wait(30);
   const settled = () => {
     now += APPROVAL_GRACE_MS;
   };

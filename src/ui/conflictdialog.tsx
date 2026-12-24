@@ -1,7 +1,8 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
+import { useKeyInput } from './keyinput';
 import { detab } from './markdown';
 import { theme } from './theme';
 
@@ -31,7 +32,7 @@ export function ConflictDialog({
   const scrolls = rows.length > fit;
   const shownRows = scrolls ? rows.slice(state.offset, state.offset + fit - 1) : rows;
 
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     const r = conflictKey(state, input, key, {
       options: prompt.options.length,
       rows: rows.length,

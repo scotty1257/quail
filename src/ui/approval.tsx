@@ -1,10 +1,11 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
 import { TextInput } from './input';
+import { useKeyInput } from './keyinput';
 import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
 import { canAnswerApproval } from './typeahead';
@@ -74,7 +75,7 @@ export function Approval({
   const shownRows = scrolls ? rows.slice(offset, offset + fit - 1) : rows;
   const scrollBy = (d: number) => setOffset((o) => Math.max(0, Math.min(o + d, rows.length - (fit - 1))));
 
-  useInput(
+  useKeyInput(
     (input, key) => {
       if (scrolls && (key.pageUp || key.pageDown)) return scrollBy(key.pageUp ? -(fit - 2) : fit - 2);
       if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
@@ -91,7 +92,7 @@ export function Approval({
     { isActive: !feedback && !editing },
   );
 
-  useInput(
+  useKeyInput(
     (_input, key) => {
       if (key.escape) {
         setFeedback(false);

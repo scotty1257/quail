@@ -1,7 +1,8 @@
-import { Box, render, Text, useInput } from 'ink';
+import { Box, render, Text } from 'ink';
 import { useRef, useState } from 'react';
 import type { TrustNeeds } from '../settings';
 import type { ConflictState } from './conflict';
+import { useKeyInput } from './keyinput';
 import { theme } from './theme';
 import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from './trustpicker';
 
@@ -15,7 +16,7 @@ export function TrustPicker({ needs, onChoose }: { needs: TrustNeeds; onChoose: 
   const shownAt = useRef(Date.now());
   const text = trustPickerText(needs);
 
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     const r = trustPickerKey(state, input, key, Date.now() - shownAt.current);
     if ('choose' in r) onChoose(r.choose);
     else setState(r.state);

@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { Box, Text, useApp, useInput, usePaste } from 'ink';
+import { Box, Text, useApp, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import type { VoiceConfig } from '../voice/dictate';
@@ -8,6 +8,7 @@ import { useTicker } from './components';
 import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
 import { expandTabs, graphemes } from './graphemes';
+import { useKeyInput } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -210,7 +211,7 @@ export function TextInput({
   );
 
   // History search mode takes the keys until it is accepted or cancelled.
-  useInput(
+  useKeyInput(
     (input, key) => {
       if (!search) return;
       if (key.ctrl && input === 'r') {
@@ -236,7 +237,7 @@ export function TextInput({
     { isActive: active && !!search },
   );
 
-  useInput(
+  useKeyInput(
     (input, key) => {
       const s = v.current;
       const c = cur.current;

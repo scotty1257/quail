@@ -1,7 +1,8 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
+import { useKeyInput } from './keyinput';
 import { questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
 import { theme } from './theme';
 import { canAnswerApproval } from './typeahead';
@@ -55,7 +56,7 @@ export function Question({
   const { sel, typing } = box.current;
   const question = req.question;
 
-  useInput(
+  useKeyInput(
     (input, key) => {
       const now = box.current;
       // The text box may have opened on a key from this same read; what follows it is not for the list.
@@ -74,7 +75,7 @@ export function Question({
   // Esc in the text box goes back to the list, where Esc skips the question. Esc twice is how the prompt box is
   // cleared, so a double tap is in the fingers: the list counts as newly appeared, and the second Esc of a double
   // tap comes too soon to answer it.
-  useInput(
+  useKeyInput(
     (_input, key) => {
       if (key.escape) show({ typing: false, at: Date.now() });
     },

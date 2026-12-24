@@ -1,6 +1,6 @@
 import { isAbsolute, relative } from 'node:path';
 import chalk from 'chalk';
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { readFinanceDisplay } from '../interaction/finance';
@@ -15,6 +15,7 @@ import { duration, tildify } from '../util/format';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
+import { useKeyInput } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
@@ -714,7 +715,7 @@ export function Select<T>({
   const visible = shown.some((it) => it.detail) ? 6 : 12;
   const cur = Math.min(i, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     const n = shown.length;
     const digit = digitPick(input, { filter, offset, visible, count: n });
     if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
@@ -783,7 +784,7 @@ export function Select<T>({
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
   const [i, setI] = useState(0);
   const [on, setOn] = useState<boolean[]>(() => facts.map(() => true));
-  useInput((input, key) => {
+  useKeyInput((input, key) => {
     if (key.upArrow) setI((x) => (x - 1 + facts.length) % facts.length);
     else if (key.downArrow) setI((x) => (x + 1) % facts.length);
     else if (input === ' ') setOn((xs) => xs.map((v, k) => (k === i ? !v : v)));

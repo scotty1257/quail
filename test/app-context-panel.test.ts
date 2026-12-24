@@ -9,7 +9,8 @@ import { type Config, DEFAULTS } from '../src/config';
 import type * as ModelList from '../src/interaction/modellist';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
-import { FakeOllama } from './fake-ollama';
+import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
+import { FakeOllama, held } from './fake-ollama';
 
 /*
  * /context in the running terminal app: the panel takes the keys where the /model picker does, in place of the prompt
@@ -60,8 +61,13 @@ async function until(check: () => boolean, what: string, ms = 10_000) {
   }
 }
 
-/** The app in `mode` at a terminal size, with ways to press keys and read the last frame without its colours. */
-function app(o: { mode?: 'chat' | 'code'; columns?: number; rows?: number } = {}) {
+/**
+ * The app in `mode` at a terminal size, with ways to press keys and read the last frame without its colours. `press`
+ * types `keys` in the very write that first shows `on`, as a key already on its way to the terminal would arrive.
+ */
+function app(
+  o: { mode?: 'chat' | 'code'; columns?: number; rows?: number; press?: { on: string; keys: string } } = {},
+) {
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   stdin.isTTY = true;
   stdin.setRawMode = () => stdin;
@@ -71,9 +77,15 @@ function app(o: { mode?: 'chat' | 'code'; columns?: number; rows?: number } = {}
   stdout.columns = o.columns ?? 120;
   stdout.rows = o.rows ?? 40;
   let frame = '';
+  const plain = () => frame.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+  let press = o.press;
   const write = stdout.write.bind(stdout);
   stdout.write = ((chunk: string) => {
     frame = String(chunk);
+    if (press && plain().includes(press.on)) {
+      stdin.push(press.keys);
+      press = undefined;
+    }
     return write(chunk);
   }) as typeof stdout.write;
   const config: Config = {
@@ -94,7 +106,6 @@ function app(o: { mode?: 'chat' | 'code'; columns?: number; rows?: number } = {}
     exitOnCtrlC: false,
     patchConsole: false,
   });
-  const plain = () => frame.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   const send = async (keys: string) => {
     stdin.push(keys);
     await wait(60);
@@ -104,11 +115,8 @@ function app(o: { mode?: 'chat' | 'code'; columns?: number; rows?: number } = {}
     await until(() => plain().includes(`› ${line}`), `${line} in the prompt box`);
     await send('\r');
   };
-  /** The prompt box is up and takes keys: it listens in an effect, after the first frame that shows it. */
-  const ready = async (placeholder: string) => {
-    await until(() => plain().includes(placeholder), 'the prompt');
-    await wait(200);
-  };
+  /** The prompt box is up, and so takes keys. */
+  const ready = (placeholder: string) => until(() => plain().includes(placeholder), 'the prompt');
   return { session, plain, ready, send, type, stop: () => ink.unmount() };
 }
 
@@ -136,9 +144,31 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
       await until(() => !a.plain().includes(FOOTER), 'the panel to close');
       // The prompt has the keys again.
       await a.send('hello');
-      expect(a.plain()).toContain('hello');
+      await until(() => a.plain().includes('hello'), 'the text in the prompt');
     } finally {
       a.stop();
+    }
+  });
+
+  // Ink listens in an effect that runs after the frame is written, so these keys went to the prompt the panel had just
+  // replaced: Enter and ↓ were lost, and the text was typed behind the panel (#345).
+  it('takes a key pressed the moment it shows', async () => {
+    const enter = app({ press: { on: FOOTER, keys: '\r' } });
+    const down = app({ press: { on: FOOTER, keys: DOWN } });
+    const text = app({ press: { on: FOOTER, keys: 'zzz' } });
+    try {
+      for (const a of [enter, down, text]) {
+        await a.ready('Message quail');
+        await a.type('/context');
+      }
+      await until(() => enter.plain().includes('Context: System prompt'), 'the parts');
+      await until(() => /❯ . Tool/.test(down.plain()), 'the second row');
+      await until(() => text.plain().includes(FOOTER), 'the panel');
+      await text.send(ESC);
+      await until(() => !text.plain().includes(FOOTER), 'the panel to close');
+      expect(text.plain()).not.toContain('zzz');
+    } finally {
+      for (const a of [enter, down, text]) a.stop();
     }
   });
 
@@ -159,14 +189,14 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
   });
 
   it('leaves a running turn alone, and gives way to an approval so one Enter cannot answer it', async () => {
+    const { until: panelOpen, release: callNow } = held();
     fake.responder = (req) => {
       if (!req.tools?.length) return { content: 'Title' };
       if (req.messages.some((m) => m.role === 'tool')) return { content: 'All done.' };
-      // The delay is before each word, so the call comes a couple of seconds after the turn starts.
       return {
         content: 'Making it now.',
         tool_calls: [{ function: { name: 'run_command', arguments: { command: 'touch made.txt' } } }],
-        delayMs: 700,
+        until: panelOpen,
       };
     };
     const a = app({ mode: 'code' });
@@ -177,9 +207,10 @@ describe('/context in the terminal app', { timeout: 30_000 }, () => {
       await until(() => a.plain().includes(FOOTER), 'the panel mid-turn');
       await a.send(DOWN);
       await a.send(UP);
+      callNow();
       await until(() => a.plain().includes('touch made.txt') && !a.plain().includes(FOOTER), 'the approval');
-      // The box listens for keys in an effect, after the frame that shows it.
-      await wait(200);
+      // The box takes no answer this soon after it appears, for the keys that were already on their way.
+      await wait(APPROVAL_GRACE_MS + 50);
       await a.send('y');
       await until(() => a.plain().includes('All done.'), 'the turn to finish');
       // The panel comes back as it was once the approval is answered.

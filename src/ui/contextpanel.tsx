@@ -1,4 +1,4 @@
-import { Box, Text, useInput } from 'ink';
+import { Box, Text } from 'ink';
 import { useRef, useState } from 'react';
 import type { ContextBreakdown } from '../interaction/contextview';
 import { Panel } from './components';
@@ -11,6 +11,7 @@ import {
   openContextState,
   type Span,
 } from './contextscreen';
+import { useKeyInput } from './keyinput';
 import { screenReader, theme } from './theme';
 
 /** A span's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
@@ -49,7 +50,7 @@ export function ContextPanel({
   // Two keys can arrive before the next render; the second acts on what the first left.
   const latest = useRef(state);
   const o: ContextScreenOptions = { width, rows, grid: !screenReader() };
-  useInput((_input, key) => {
+  useKeyInput((_input, key) => {
     const next = contextKey(
       latest.current,
       {

@@ -1,10 +1,10 @@
-import { useInput } from 'ink';
 import { type RefObject, useState } from 'react';
 import type { ApprovalRequest } from '../agent/session';
 import { routeInput } from '../interaction/input';
 import { stopSpeaking } from '../voice';
 import type { Followup } from './followups';
 import { appendHistory } from './history';
+import { useKeyInput } from './keyinput';
 import type { PendingApproval, Phase } from './turn';
 import { type ScrollMove, scrollMove } from './viewport';
 
@@ -135,7 +135,7 @@ export function usePromptKeys(o: {
     else guarded(() => o.submitMessage(v, typed?.trim()), o.failed);
   };
 
-  useInput(
+  useKeyInput(
     (input, key) => {
       if (o.review) {
         if (key.ctrl && input === 'c') o.exit();
