@@ -59,7 +59,7 @@ describe('the words of a message that could be paths', () => {
   // `curl … | quail -p "what is this"` with 10 MB of base64: "Maximum call stack size exceeded".
   it.each([
     ['one unbroken word', 'a'.repeat(12e6)],
-    ['a quote that never closes', `it 's ${'so '.repeat(4e6)}`],
+    ['a quote that never closes', `it 's ${'s'.repeat(12e6)}`],
     ['escaped characters', '\\ '.repeat(6e6)],
     ['a word full of quotes', `a${'"'.repeat(12e6)}b`],
     ['blank space', ' '.repeat(12e6)],
