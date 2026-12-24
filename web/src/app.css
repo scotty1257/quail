@@ -7969,7 +7969,11 @@ button.row-title:disabled {
  */
 .route-climb-high {
   position: relative;
-  inset-block-start: clamp(0px, calc(var(--route-high-at) - 0.5em), calc(100% - 2em));
+  inset-block-start: clamp(
+    0%,
+    calc(var(--route-high-at) - var(--quail-secondary-size) / 2),
+    calc(100% - 2 * var(--quail-secondary-size))
+  );
 }
 
 .route-climb-low {
