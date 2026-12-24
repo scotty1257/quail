@@ -234,6 +234,16 @@ describe('quote, one symbol', () => {
     expect((await quote('AAPL')).output).toContain('As of Wed 23 Dec, 4:00 PM EST');
   });
 
+  it('gives an index as a level, with no currency', async () => {
+    const meta = { symbol: '^GSPC', longName: 'S&P 500', instrumentType: 'INDEX' };
+    yahoo.charts['^GSPC'] = chartReply({ ...meta, regularMarketPrice: 7428.41, previousClose: 7400 });
+    const result = await quote('S&P 500');
+    expect(result.output).toContain('S&P 500 (^GSPC), Index: 7,428.41, up 28.41 (+0.38%) last session. Range low');
+    expect(result.output).not.toContain('USD');
+    expect(result.summary).toBe('^GSPC 7,428.41, up 0.38%');
+    expect(quotesOf(result)[0].currency).toBe('USD');
+  });
+
   it('gives the year when the last price is from another one, as for a delisted share', async () => {
     yahoo.charts.AAPL = chartReply({ regularMarketTime: Date.parse('2023-05-01T20:00:00Z') / 1000 });
     expect((await quote('AAPL')).output).toContain('As of Mon 1 May 2023, 4:00 PM EDT');

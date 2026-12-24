@@ -21,6 +21,8 @@ import {
   signedPercent,
   spokenChangeWhen,
   spokenMove,
+  unitOf,
+  withUnit,
 } from '../../interaction/financewords';
 import { plainLabel } from '../../interaction/plainline';
 import { defineTool, traitsFor } from '../registry';
@@ -114,7 +116,8 @@ function rangeText(q: Quote, range: FinanceRange): string {
 
 /** One symbol, fetched at `at`, as the model reads it. It names the symbol chosen, so a wrong match can be seen. */
 function quoteText(q: Quote, range: FinanceRange, at: number): string {
-  const price = `${formatPrice(q.price, q.decimals)} ${currencyWords(q.currency)}`;
+  const unit = unitOf(q);
+  const price = withUnit(formatPrice(q.price, q.decimals), unit && currencyWords(unit));
   const when = ` As of ${priceTime(q, at)}, ${STATE_WORDS[q.state]}.`;
   return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range, at)}${rangeText(q, range)}${when}`;
 }
@@ -126,7 +129,7 @@ function summaryOf(quotes: Quote[], range: FinanceRange): string {
     // The word gives the direction, so the sign goes.
     const words = change && spokenMove(change.move, change.percent.replace(/^[+-]/, ''));
     if (quotes.length > 1) return `${q.symbol} ${words ?? NO_HISTORY}`;
-    return `${q.symbol} ${formatPrice(q.price, q.decimals)} ${q.currency}${words ? `, ${words}` : ''}`;
+    return `${q.symbol} ${withUnit(formatPrice(q.price, q.decimals), unitOf(q))}${words ? `, ${words}` : ''}`;
   });
   return parts.join(', ');
 }

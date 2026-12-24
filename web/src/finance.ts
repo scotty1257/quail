@@ -30,6 +30,8 @@ import {
   signedPercent,
   spokenChangeWhen,
   spokenMove,
+  unitOf,
+  withUnit,
   yearRange,
 } from '../../src/interaction/financewords';
 import { type CardClock, dayAndTime } from './weather';
@@ -226,7 +228,8 @@ export interface QuoteCardView {
   exchange: string;
   state?: string;
   price: string;
-  currency: string;
+  /** None for an index. */
+  currency?: string;
   change?: PriceMove;
   /** What stands in the change's place when there is nothing to measure it from. */
   noChange?: string;
@@ -273,7 +276,7 @@ function quoteSummary(q: Quote, range: FinanceRange, when: string, view: Omit<Qu
   const price = (n: number) => formatPrice(n, q.decimals);
   const ends = lowAndHigh(q, range);
   return [
-    `${q.name} (${q.symbol}), ${q.exchange}${view.state ? `, ${view.state}` : ''}: ${view.price} ${q.currency}.`,
+    `${q.name} (${q.symbol}), ${q.exchange}${view.state ? `, ${view.state}` : ''}: ${withUnit(view.price, view.currency)}.`,
     ...sentence(change ? capitalized(`${spokenMove(change.tone, change.text)} ${when}`) : view.noChange),
     ...(ends ? [`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`] : []),
     ...(year ? [`52-week range: ${year.low} to ${year.high}.`] : []),
@@ -300,7 +303,7 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     exchange: q.exchange,
     ...(state ? { state } : {}),
     price: formatPrice(q.price, q.decimals),
-    currency: q.currency,
+    currency: unitOf(q),
     ...(moved
       ? { change: priceMove(moved.abs, moved.pct, q.decimals, whenOf(shown)) }
       : { noChange: noChangeText(shown, series !== undefined) }),
@@ -339,7 +342,8 @@ export interface CompareRow {
   symbol: string;
   name: string;
   price: string;
-  currency: string;
+  /** None for an index. */
+  currency?: string;
   change?: PriceMove;
   /** Whether the chart has a line for it. */
   charted: boolean;
@@ -399,14 +403,14 @@ export function compareCard(d: QuoteDisplay, clock: CardClock): CompareCardView 
       symbol: q.symbol,
       name: q.name,
       price: formatPrice(q.price, q.decimals),
-      currency: q.currency,
+      currency: unitOf(q),
       ...(pct === undefined ? {} : { change: { tone: shownMove(pct, pct, 2), text: signedPercent(pct), when } }),
       charted: chart?.lines.some((l) => l.look === look) ?? false,
     };
   });
   const said = rows.map((r) => {
     const parts = [
-      `${r.price} ${r.currency}`,
+      withUnit(r.price, r.currency),
       ...(r.change ? [spokenMove(r.change.tone, r.change.text)] : []),
       ...(r.charted ? [] : ['no chart']),
     ];

@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import type { FinanceRange, QuoteDisplay } from '../../../src/interaction/finance';
-import { signedPercent, withGlyph } from '../../../src/interaction/financewords';
+import { signedPercent, withGlyph, withUnit } from '../../../src/interaction/financewords';
 import { axisIndexes, labelSpot, linePath, readAt, scaleTicks, spreadLabels, xOf, yOn } from '../chart';
 import {
   type CompareCardView,
@@ -93,7 +93,7 @@ function PriceLine({ chart, name, currency, narrow }: PriceLineProps): ReactNode
       count={count}
       height={narrow ? 190 : 262}
       insets={insets}
-      said={(i) => `${chart.whens[i]}, ${chart.prices[i]} ${currency}`}
+      said={(i) => `${chart.whens[i]}, ${withUnit(chart.prices[i], currency)}`}
       tip={(i) => (
         <>
           <span>{chart.whens[i]}</span> <b>{chart.prices[i]}</b>
@@ -108,7 +108,7 @@ function PriceLine({ chart, name, currency, narrow }: PriceLineProps): ReactNode
 interface PriceLineProps {
   chart: PriceChart;
   name: string;
-  currency: string;
+  currency?: string;
   narrow: boolean;
 }
 
@@ -159,7 +159,7 @@ function OneQuote({ quote, clock }: { quote: QuoteDisplay; clock: CardClock }): 
           <div className="finance-ledger" data-bare={chart ? undefined : ''}>
             <div className="finance-now">
               <p className="finance-price">
-                {view.price} <small>{view.currency}</small>
+                {view.price} {view.currency && <small>{view.currency}</small>}
               </p>
               <p className="finance-change">{view.change ? <MoveText move={view.change} /> : view.noChange}</p>
             </div>
@@ -354,7 +354,7 @@ function LegendRow({ row, look }: { row: CompareRow; look: number }): ReactNode 
       <b>{row.symbol}</b>
       <span className="finance-legend-name">{row.name}</span>
       <span className="finance-figure">
-        {row.price} <small>{row.currency}</small>
+        {row.price} {row.currency && <small>{row.currency}</small>}
       </span>
       {row.change ? (
         <b className="finance-move finance-figure" data-tone={row.change.tone}>

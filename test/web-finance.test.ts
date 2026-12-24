@@ -461,6 +461,22 @@ describe('numbers that are not dollars and cents', () => {
     expect(quote(one({ asset: 'crypto', price: 98_765.4, previousClose: 100_000 })).price).toBe('98,765.40');
   });
 
+  it('writes an index without a currency, on the card, under the crosshair and to a screen reader', () => {
+    const index = { symbol: '^GSPC', name: 'S&P 500', exchange: 'Index', asset: 'index' as const };
+    const view = quote(one(index));
+    expect(view).toMatchObject({ price: '342.43' });
+    expect(view.currency).toBeUndefined();
+    expect(view.summary).toContain('S&P 500 (^GSPC), Index, closed: 342.43. Up 0.89');
+    const out = drawQuote(one(index));
+    expect(out).toContain('aria-valuetext="Dec 23, 9:00 PM, 342.43"');
+    expect(out).not.toContain('USD');
+    const compared = many([other('^GSPC', index), other('AMD')]);
+    const { rows, summary } = compareCard(compared, clock());
+    expect(rows.map((r) => r.currency)).toEqual([undefined, 'USD']);
+    expect(summary).toContain('(^GSPC): 342.43, up');
+    expect(count(drawQuote(compared), '<small>')).toBe(1);
+  });
+
   it('reads a rise from a price below zero as a rise, and draws it', () => {
     const oil = one({ asset: 'future', price: -30, previousClose: -40, series: [series('1d', [-40, -37.63, -30])] });
     expect(quote(oil)).toMatchObject({ price: '-30.00', change: { tone: 'up', text: '10.00 (+25.00%)' } });

@@ -159,6 +159,15 @@ export function noChangeText(range: FinanceRange, hasSeries: boolean): string {
 /** What stands in a compared symbol's change's place when there is nothing to measure it from. */
 export const NO_HISTORY = 'no history';
 
+// ── the unit ────────────────────────────────────────────────────────────────
+
+/** The currency to write after a quote's price, or undefined for an index: its level is in points, not in money. */
+export const unitOf = (q: Pick<Quote, 'asset' | 'currency'>): string | undefined =>
+  q.asset === 'index' ? undefined : q.currency;
+
+/** A written price with its unit after it, when it has one: "342.43 USD", "7,428.41". */
+export const withUnit = (price: string, unit: string | undefined): string => (unit ? `${price} ${unit}` : price);
+
 // ── lows and highs ──────────────────────────────────────────────────────────
 
 /** The two ends of a span of prices. */

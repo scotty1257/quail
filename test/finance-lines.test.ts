@@ -308,6 +308,16 @@ describe('numbers that are not dollars and cents', () => {
     expect(first({ asset: 'crypto', price: 87_654.321 })[0]).toMatch(/ 87,654\.32 USD$/);
   });
 
+  it('writes an index without a currency, alone, compared and in sentences', () => {
+    const sp500 = { symbol: '^GSPC', name: 'S&P 500', exchange: 'Index', asset: 'index' as const, price: 7428.41 };
+    expect(first(sp500)[0]).toMatch(/^S&P 500 \(\^GSPC\) · Index · closed +7,428\.41$/);
+    expect(lines(quote(sp500), 200, true)[0]).toBe('S&P 500 (^GSPC), Index, closed: 7,428.41.');
+    const compared = { ...comparison, quotes: [{ ...nvidia, ...sp500 }, amd] };
+    expect(lines(compared, 100)[1]).toMatch(/ 7,428\.41 {2}▲/);
+    expect(lines(compared, 100)[2]).toMatch(/ 90\.00 USD +▼/);
+    expect(lines(compared, 200, true)[1]).toContain('(^GSPC): 7,428.41, up');
+  });
+
   it('shows a future below zero as a fall', () => {
     const oil = first({ asset: 'future', price: -37.63, previousClose: 18.27, yearLow: -40.32, yearHigh: 60 });
     expect(oil[0]).toMatch(/ -37\.63 USD$/);

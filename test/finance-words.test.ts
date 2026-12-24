@@ -22,6 +22,7 @@ import {
   signedPercent,
   spokenChangeWhen,
   spokenMove,
+  unitOf,
   withGlyph,
   yearRange,
 } from '../src/interaction/financewords';
@@ -196,6 +197,15 @@ describe('what a change is over', () => {
     // A future whose first close was exactly zero has a history, only no percentage.
     expect(noChangeText('5y', true)).toBe('No starting price to compare with');
     expect(capitalized('after hours')).toBe('After hours');
+  });
+});
+
+describe('the unit a price is in', () => {
+  it('is its currency, and none for an index, which is a level in points', () => {
+    expect(unitOf(apple)).toBe('USD');
+    for (const asset of ['etf', 'fund', 'future', 'currency', 'crypto'] as const)
+      expect(unitOf({ ...apple, asset })).toBe('USD');
+    expect(unitOf({ ...apple, asset: 'index' })).toBeUndefined();
   });
 });
 

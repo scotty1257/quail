@@ -30,7 +30,9 @@ import {
   signedPercent,
   spokenChangeWhen,
   spokenMove,
+  unitOf,
   withGlyph,
+  withUnit,
   yearRange,
 } from '../interaction/financewords';
 import { displayWidth, truncateEnd } from './graphemes';
@@ -196,7 +198,7 @@ function changeLine(abs: number, pct: number, decimals: number, when: string): F
 
 // ── one symbol ──────────────────────────────────────────────────────────────
 
-const priceOf = (q: Quote) => `${formatPrice(q.price, q.decimals)} ${q.currency}`;
+const priceOf = (q: Quote) => withUnit(formatPrice(q.price, q.decimals), unitOf(q));
 const closesOf = (q: Quote, range: FinanceRange) => q.series.find((s) => s.range === range)?.c ?? [];
 
 function quoteLines(d: QuoteDisplay, width: number, now: number): FinanceLine[] {
