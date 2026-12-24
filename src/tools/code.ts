@@ -144,7 +144,7 @@ export function inContainer<T extends { container?: string }>(defs: T[], contain
 }
 
 async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
-  const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+  const idx = await prepareRepoIndex(ctx.cwd);
   const { name, container } = splitSymbol(symbol);
   const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
   if (!found?.length) return undefined;
@@ -243,7 +243,7 @@ export const codeNavTool = defineTool({
     let line = a.line;
     const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
-      const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+      const idx = await prepareRepoIndex(ctx.cwd);
       const { name, container } = splitSymbol(a.symbol);
       const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))) ?? [];
       const hit = inContainer(found, container)[0];

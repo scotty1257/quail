@@ -18,6 +18,7 @@ import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { stripContext } from '../src/interaction/strip';
 import { FakeOllama } from './fake-ollama';
+import { toolCtx } from './helpers';
 
 /**
  * Code mode's project block: the Environment, the project's instructions, its file list and repo map ride in the
@@ -45,12 +46,16 @@ describe('the project map in the first message', () => {
 
   /** A code session in a new temp project holding `files`. */
   async function session(files: Record<string, string> = { 'app.js': 'export function startApp() {}\n' }) {
-    const { createSession } = await import('../src/modes');
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-pmap-proj-')));
     for (const [name, text] of Object.entries(files)) {
       mkdirSync(join(cwd, name, '..'), { recursive: true });
       writeFileSync(join(cwd, name), text);
     }
+    return sessionIn(cwd);
+  }
+  /** A new code session in `cwd`. */
+  async function sessionIn(cwd: string) {
+    const { createSession } = await import('../src/modes');
     const config: Config = {
       ...structuredClone(DEFAULTS),
       host: fake.host,
@@ -334,6 +339,52 @@ describe('the project map in the first message', () => {
     const block = parentFirst.slice(0, parentFirst.indexOf('</project_files>\n\n') + '</project_files>\n\n'.length);
     const child = fake.requests.find((r) => r.messages[1]?.content.includes('[subagent: general]'))!;
     expect(child.messages[0]).toEqual(fake.requests[0].messages[0]);
+    expect(child.messages[1].content.startsWith(block)).toBe(true);
+  });
+
+  // The index behind the repo map and code_nav outlived the files it was built from (#368).
+  const definition = async (cwd: string, symbol: string) => {
+    const { codeNavTool } = await import('../src/tools/code');
+    const config = { ...structuredClone(DEFAULTS), lsp: { ts: 'off' } };
+    const found = await codeNavTool.run({ action: 'definition', symbol }, toolCtx(cwd, config));
+    return typeof found === 'string' ? found : found.output;
+  };
+  const mapOf = (block: string) => block.slice(block.indexOf('## Repo map'));
+
+  it('shows a new conversation the files as they are now', async () => {
+    const first = await session({
+      'old.ts': 'export function oldOne() {}\n',
+      'kept.ts': 'export function kept() {}\n',
+    });
+    await go(first, 'one');
+    expect(mapOf(lastSent())).toContain('oldOne');
+    unlinkSync(join(first.cwd, 'old.ts'));
+    writeFileSync(join(first.cwd, 'fresh.ts'), 'export function freshOne() {}\n');
+    writeFileSync(join(first.cwd, 'kept.ts'), 'export function renamed() {}\n');
+    await go(await sessionIn(first.cwd), 'two');
+    expect(mapOf(lastSent())).toMatch(/freshOne[\s\S]*renamed/);
+    expect(mapOf(lastSent())).not.toMatch(/oldOne|kept\(\)/);
+  });
+
+  it('finds what the conversation just wrote, and leaves the map it sent as it was', async () => {
+    const s = await session({ 'app.ts': 'export function startApp() {}\n' });
+    s.auto = true;
+    await go(s, 'one');
+    const sent = s.conversation.view.messages[0].content;
+    writeFileSync(join(s.cwd, 'fresh.ts'), '\nexport function freshOne() {}\n');
+    expect(await definition(s.cwd, 'freshOne')).toContain('fresh.ts:2');
+    writeFileSync(join(s.cwd, 'fresh.ts'), 'export function other() {}\n');
+    expect(await definition(s.cwd, 'freshOne')).toContain("Couldn't find where freshOne is defined");
+    fake.script = [
+      { tool_calls: [{ function: { name: 'task', arguments: { agent: 'general', task: 'look at app.ts' } } }] },
+      { content: 'looked' },
+      { content: '{"conclusion":"fine","evidence":[],"files":[]}' },
+      { content: 'done' },
+    ];
+    await go(s, 'two');
+    expect(s.conversation.view.messages[0].content).toBe(sent);
+    const block = sent.slice(0, sent.indexOf('</project_files>'));
+    const child = fake.requests.find((r) => r.messages[1]?.content.includes('[subagent: general]'))!;
     expect(child.messages[1].content.startsWith(block)).toBe(true);
   });
 });

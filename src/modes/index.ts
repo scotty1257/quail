@@ -759,6 +759,8 @@ export function createSession(o: {
   // The <project_files> block this session last sent, and the files it listed. The conversation's projectFiles memo
   // says whether a message still carries it.
   let shownProject: { block: string; listing?: Listing } | undefined;
+  const projectShown = (s: Session) =>
+    !!shownProject && s.conversation.view.told.projectFiles?.text === shownProject.block;
 
   /**
    * Code mode's project block for this turn: the whole block when no message in the conversation carries it (the
@@ -769,7 +771,7 @@ export function createSession(o: {
    */
   function projectContext(s: Session): string | undefined {
     const told = s.conversation.view.told;
-    if (!shownProject || told.projectFiles?.text !== shownProject.block) {
+    if (!shownProject || !projectShown(s)) {
       const built = projectFilesBlock(s);
       shownProject = { block: built.text, listing: built.listing };
       // Told once the message carrying it is in the conversation (a hook may still block it).
@@ -816,11 +818,8 @@ export function createSession(o: {
     const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
-      // The first turn waits (briefly) for the tree-sitter repo map, so the project block carries it.
-      await Promise.race([
-        prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)),
-        new Promise((r) => setTimeout(r, 15000)),
-      ]);
+      // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
+      if (!projectShown(s)) await Promise.race([prepareRepoIndex(s.cwd), new Promise((r) => setTimeout(r, 15000))]);
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
       const project = projectContext(s);
@@ -876,7 +875,7 @@ export function createSession(o: {
       0,
       taskTool(agents, { model: o.config.models.agent, main: o.model ?? o.config.models[o.mode] }),
     );
-  if (o.mode === 'code') void prepareRepoIndex(o.cwd, () => projectFiles(o.cwd)); // start parsing now; the first turn waits for it
+  if (o.mode === 'code') void prepareRepoIndex(o.cwd); // start parsing now; the first turn waits for it
 
   const session = new Session({
     config: o.config,
