@@ -120,7 +120,7 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `by` is the model that wrote a reply: only that one is known to have read the pictures before it.
  *
- * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
+ * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see or must not have
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.
  *
  * `sentTo` is what requests to a model carry in place of the message's own text and calls, by the model's name, once
@@ -128,6 +128,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * message, so one with a larger window reads all of it, whatever was left out for another. It is stored so that every
  * later request to that model repeats the same bytes; the message itself keeps every word, for the transcript, a retry
  * and a summary. asSent reads it.
+ * `takenFor` is the server (serverOf) of the model a tool result's pictures were made for: they may go there again.
+ *
  * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
  * where they were, so it does not answer about a picture it never got.
  */
@@ -152,6 +154,7 @@ export type StoredMessage = Message & {
   imagesGone?: number;
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
+  takenFor?: string;
 };
 
 /** What requests carry in place of a message's own text and calls. */

@@ -344,6 +344,7 @@ describe('which pictures are left out', () => {
     ...(images ? { images } : {}),
   });
   const reply = (content: string): StoredMessage => ({ role: 'assistant', content });
+  const to = (model: string, sees: boolean | undefined) => ({ model, sees, server: 'http://127.0.0.1:1' });
 
   const stopped = reply('[Interrupted by the user — stop here unless asked to continue.]');
 
@@ -378,21 +379,27 @@ describe('which pictures are left out', () => {
     const history = [owner('one', [PNG]), reply('Seen.'), owner('two')];
     const left = leaveOutAfterRefusal(history, 'unexplained', 'b', 'a')?.messages ?? [];
     expect(leftOutNote(left[0])).toBeDefined();
-    expect(leaveOutUnseen(left, 'b', true)[0]).toBe(left[0]);
-    expect(leaveOutUnseen(left, 'a', undefined)[0].picturesLeftOut).toBeUndefined();
+    expect(leaveOutUnseen(left, to('b', true))[0]).toBe(left[0]);
+    expect(leaveOutUnseen(left, to('a', undefined))[0].picturesLeftOut).toBeUndefined();
     // The model that answered them has read them, so its refusal is about something else.
     expect(leaveOutAfterRefusal(history, 'unexplained', 'a', 'a')).toBeUndefined();
   });
 
   it('all of them, a tool’s too, for a model that can’t see, until another model may', () => {
-    const shot: StoredMessage = { role: 'tool', tool_name: 'screen', content: 'The window.', images: [PNG] };
+    const shot: StoredMessage = {
+      role: 'tool',
+      tool_name: 'screen',
+      content: 'The window.',
+      images: [PNG],
+      takenFor: 'http://127.0.0.1:1',
+    };
     const history = [owner('one', [PNG]), reply('Seen.'), shot, owner('two')];
-    const blind = leaveOutUnseen(history, 'a', false);
+    const blind = leaveOutUnseen(history, to('a', false));
     expect(blind.map((m) => leftOutNote(m) !== undefined)).toEqual([true, false, true, false]);
     // The same model, whether it is known not to see or can't be asked: nothing already sent changes.
-    expect(leaveOutUnseen(blind, 'a', false).every((m, i) => m === blind[i])).toBe(true);
-    expect(leaveOutUnseen(blind, 'a', undefined).every((m, i) => m === blind[i])).toBe(true);
-    expect(leaveOutUnseen(blind, 'b', undefined)).toEqual(history);
-    expect(leaveOutUnseen(blind, 'a', true)).toEqual(history);
+    expect(leaveOutUnseen(blind, to('a', false)).every((m, i) => m === blind[i])).toBe(true);
+    expect(leaveOutUnseen(blind, to('a', undefined)).every((m, i) => m === blind[i])).toBe(true);
+    expect(leaveOutUnseen(blind, to('b', undefined))).toEqual(history);
+    expect(leaveOutUnseen(blind, to('a', true))).toEqual(history);
   });
 });

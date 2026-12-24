@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { INTERRUPTED, replyShown } from '../interaction/strip';
 import { BackendError, contextOverflow } from '../llm/backend';
+import { isHosted } from '../llm/providers';
 import type { StoredMessage } from './request';
 
 /*
@@ -14,9 +15,10 @@ export type PictureFault = 'refused' | 'unexplained';
 
 /**
  * Why a message's pictures are left out of requests: the model named takes none, or refused them (`tried`, which holds
- * whatever its server says of what it can see). They go again to another model.
+ * whatever its server says of what it can see). They go again to another model. `kept`: a tool took them for a model on
+ * another server, and they stay out until the conversation is back there or on a model known to see (leaveOutUnseen).
  */
-export type PicturesLeftOut = { unseenBy: string; tried?: PictureFault };
+export type PicturesLeftOut = { unseenBy: string; tried?: PictureFault; kept?: true };
 
 /**
  * Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image,
@@ -125,7 +127,9 @@ export function leftOutNote(m: StoredMessage): string | undefined {
       ? `the model server refused ${them}`
       : why.tried === 'unexplained'
         ? 'the model server refused the message and gave no reason'
-        : `this model can't take ${them}`;
+        : why.kept
+          ? 'this model is not sent the pictures that tools take'
+          : `this model can't take ${them}`;
   return `[the ${pictures} with this message ${are} left out: ${reason}]`;
 }
 
@@ -191,27 +195,56 @@ export function withPictureNews(e: BackendError, says: string): BackendError {
   return new BackendError(`${asSentence(e.message)} ${says}`, e.kind, e.status);
 }
 
+/** The model a request goes to: whether it sees (undefined when only trying can tell), and its server (serverOf). */
+export interface PictureReader {
+  model: string;
+  sees: boolean | undefined;
+  server: string | undefined;
+}
+
 /**
- * The messages as `model` can take them; the same objects where nothing changed. A model that can't see (`sees` false)
- * gets no pictures, a tool's included, and one that can gets them back. They stay out for a model that has refused
- * them, and for one that couldn't see them when nothing says that it can now (undefined).
+ * The messages as the model can take them; the same objects where nothing changed. A model that can't see (`sees`
+ * false) gets no pictures, a tool's included, and one that can gets them back. They stay out for a model that has
+ * refused them, and for one that couldn't see them when nothing says that it can now (undefined).
+ *
+ * Undefined is also every hosted model. The owner's pictures go to it, since they chose to send them. A tool's go only
+ * to the server they were taken for: a screenshot is taken only for a local model that can see it (modelSeesImages),
+ * and must not leave later with the conversation.
  */
-export function leaveOutUnseen(
-  messages: readonly StoredMessage[],
-  model: string,
-  sees: boolean | undefined,
-): StoredMessage[] {
+export function leaveOutUnseen(messages: readonly StoredMessage[], to: PictureReader): StoredMessage[] {
   return messages.map((m) => {
     if (!m.images?.length) return m;
-    const why = m.picturesLeftOut;
-    if (sees === false) return why ? m : { ...m, picturesLeftOut: { unseenBy: model } };
-    if (!why) return m;
-    if (why.unseenBy === model && (why.tried || sees === undefined)) return m;
+    const why = whyLeftOut(m, to);
+    if (why === m.picturesLeftOut) return m;
     const { picturesLeftOut: _, ...seen } = m;
-    return seen;
+    return why ? { ...seen, picturesLeftOut: why } : seen;
   });
 }
 
-/** What the owner is told when a switch to `model` leaves out the pictures sent before it. */
-export const unseenNotice = (model: string): string =>
-  `${model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
+/** Why `m`'s pictures stay out of a request; undefined when they go. The mark it has already is kept where it holds. */
+function whyLeftOut(m: StoredMessage, { model, sees, server }: PictureReader): PicturesLeftOut | undefined {
+  const why = m.picturesLeftOut;
+  if (sees === false) return why && !why.kept ? why : { unseenBy: model };
+  if (why?.unseenBy === model && (why.tried || (sees === undefined && !why.kept))) return why;
+  const mayGo = sees || m.role !== 'tool' || (m.takenFor !== undefined && m.takenFor === server);
+  if (mayGo) return undefined;
+  return why?.kept ? why : { unseenBy: model, kept: true };
+}
+
+/** What the owner is told when pictures are left out for `model` that went before; undefined when none are. */
+export function leftOutNotice(
+  before: readonly StoredMessage[],
+  after: readonly StoredMessage[],
+  model: string,
+): string | undefined {
+  const left = after.filter((m, i) => m.picturesLeftOut && m !== before[i]);
+  if (left.some((m) => m.picturesLeftOut?.kept)) return keptNotice(model);
+  if (!left.length) return undefined;
+  return `${model} can't see images, so the pictures sent earlier in this conversation are left out of what it reads.`;
+}
+
+/** Why a tool's pictures stay here: the model is hosted, or its server doesn't say whether it sees. */
+function keptNotice(model: string): string {
+  const why = isHosted(model) ? `${model} is a hosted model` : `quail can't tell whether ${model} can see images`;
+  return `${why}, so the pictures that tools took in this conversation, such as screenshots, are not sent to it. To show it one, attach the picture to a message.`;
+}

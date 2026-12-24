@@ -144,8 +144,8 @@ import {
   leaveOutAfterRefusal,
   leaveOutUnseen,
   pictureFault,
+  leftOutNotice as pictureNotice,
   refusedOutright,
-  unseenNotice,
   withPictureNews,
 } from './refusedpicture';
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
@@ -1569,7 +1569,7 @@ export class Session {
   /** compact() for a turn, whose step still needs what a refusal taught it about the window. */
   private async compactInTurn(signal?: AbortSignal, o: CompactOptions = {}): Promise<CompactOutcome> {
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
-    await this.leaveOutUnseenPictures(signal);
+    for await (const ev of this.leaveOutUnseenPictures(signal)) if (ev.type === 'notice') o.tell?.(ev.text);
     const asked = this.conversation.view;
     const plan = this.compactionPlan(o.budget);
     if (!plan) return 'nothing';
@@ -2011,7 +2011,7 @@ export class Session {
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
       yield { type: 'notice', text };
-    if (await this.leaveOutUnseenPictures(opts.signal)) yield { type: 'notice', text: unseenNotice(this.model) };
+    yield* this.leaveOutUnseenPictures(opts.signal);
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -2180,18 +2180,22 @@ export class Session {
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
    * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
    * no answer that isn't there at once: a message without an image never waits long for it, and `signal` ends the wait.
-   * Changes sent bytes only after a switch, which has to read the conversation again anyway. True when it left some out.
+   * Changes sent bytes only after a switch, which has to read the conversation again anyway. The owner is told what was left
+   * out. Every way to a request on another model passes here first: a turn, a /compact, a handover and its way back.
    */
-  private async leaveOutUnseenPictures(signal: AbortSignal = new AbortController().signal): Promise<boolean> {
+  private async *leaveOutUnseenPictures(
+    signal: AbortSignal = new AbortController().signal,
+  ): AsyncGenerator<AgentEvent> {
     const { messages, generation } = this.conversation.view;
-    if (!messages.some((m) => m.images?.length)) return false;
+    if (!messages.some((m) => m.images?.length)) return;
     const { model } = this;
-    const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
-    if (signal.aborted) return false;
-    const seen = leaveOutUnseen(messages, model, sees);
-    const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
+    const { host } = this.config;
+    const sees = await unlessStopped(signal, () => visionAtOnce(host, model));
+    if (signal.aborted) return;
+    const seen = leaveOutUnseen(messages, { model, sees, server: serverOf(host, model) });
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
-    return applied.ok && leftOut(seen) > leftOut(messages);
+    const text = applied.ok && pictureNotice(messages, seen, model);
+    if (text) yield { type: 'notice', text };
   }
 
   /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
@@ -2973,6 +2977,7 @@ export class Session {
       text: `${heavy} couldn't answer: ${why.replace(/\.$/, '')}. ${from} carries on with the turn.`,
       discard: true,
     };
+    yield* this.leaveOutUnseenPictures(signal);
     return 'retry';
   }
 
@@ -3128,6 +3133,7 @@ export class Session {
     this.model = heavy;
     state.refused.reset();
     yield { type: 'escalated', from, to: heavy, reason };
+    yield* this.leaveOutUnseenPictures(signal);
   }
 
   /**

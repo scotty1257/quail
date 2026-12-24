@@ -6,6 +6,7 @@ import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { UNUSABLE_EDIT } from '../interaction/refusals';
+import { serverOf } from '../llm/providers';
 import { inOneLook } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -210,7 +211,10 @@ export class ToolRunner {
         content: normalizeText(ran + content),
         tool_name: call.function.name,
       };
-      if (images?.length) message.images = images;
+      if (images?.length) {
+        message.images = images;
+        message.takenFor = serverOf(this.host.config.host, this.host.model);
+      }
       // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
       if (shown?.map) message.map = shown.map;
       if (shown?.sources) message.sources = shown.sources;
