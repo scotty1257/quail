@@ -516,9 +516,10 @@ describe('session host', () => {
     // A stopped turn leaves what was queued for the owner to send. (The terminal, which has no Send, runs it at once.)
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(controllers('turn.started')).toHaveLength(1);
-    expect(controllers('queue.updated').at(-1)).toMatchObject({
+    expect(controllers('queue.updated').at(-1)).toEqual({
       kind: 'queue.updated',
       items: ['next'],
+      ids: expect.any(Array),
       forOwner: [0],
     });
     expect(fake.requests).toHaveLength(1);
@@ -715,13 +716,25 @@ describe('session host', () => {
     };
     // The middle one, named by its place and its words.
     expect(await recall({ index: 1, text: 'later' })).toMatchObject({ ok: true, result: { text: 'later' } });
-    expect(controllers('queue.updated').at(-1)).toMatchObject({ kind: 'queue.updated', items: ['next', 'last'] });
+    expect(controllers('queue.updated').at(-1)).toEqual({
+      kind: 'queue.updated',
+      items: ['next', 'last'],
+      ids: expect.any(Array),
+    });
     // The queue moved since the client read it: the message named is found where it went, never the one now there.
     expect(await recall({ index: 1, text: 'next' })).toMatchObject({ ok: true, result: { text: 'next' } });
-    expect(controllers('queue.updated').at(-1)).toMatchObject({ kind: 'queue.updated', items: ['last'] });
+    expect(controllers('queue.updated').at(-1)).toEqual({
+      kind: 'queue.updated',
+      items: ['last'],
+      ids: expect.any(Array),
+    });
     // One that is no longer queued takes nothing.
     expect(await recall({ index: 0, text: 'later' })).toMatchObject({ ok: true, result: { text: null } });
-    expect(controllers('queue.updated').at(-1)).toMatchObject({ kind: 'queue.updated', items: ['last'] });
+    expect(controllers('queue.updated').at(-1)).toEqual({
+      kind: 'queue.updated',
+      items: ['last'],
+      ids: expect.any(Array),
+    });
     release();
     await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
     expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'last']);
