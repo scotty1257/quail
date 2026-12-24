@@ -1152,8 +1152,8 @@ export function SessionsPage({
           />
         )}
         <ErrorLine text={error} onDismiss={() => setError(undefined)} next={afterBanner} />
-        <LoadError what="conversations" error={view.error} onRetry={saved.refresh} />
-        <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
+        <LoadError what="conversations" error={view.error} onRetry={saved.refresh} next={afterBanner} />
+        <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} next={afterBanner} />
         <DeleteResult result={done} onDismiss={() => setDone(undefined)} next={afterBanner} />
         {state === 'loading' && !view.error && <Loading text="Loading conversations…" />}
         {state === 'empty' && <SessionsEmpty />}

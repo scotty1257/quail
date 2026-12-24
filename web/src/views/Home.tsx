@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type DesktopBridge, desktopBridge, type RecentFolder } from '../desktop';
 import { type Draft, setDraft, suggest } from '../draft';
+import { messageBox } from '../focus';
 import { greetingLine, readGreetingName, writeGreetingName } from '../greeting';
 import { useHomeBackground } from '../homebackground';
 import { readHomeStart, rememberedFolder } from '../homestart';
@@ -383,8 +384,8 @@ export function HomePage({
         </Text>
         <div className="home-compose">
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} next={messageBox} />
+          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} next={messageBox} />
           <ModelPicker
             open={pickingModel}
             onClose={() => setPickingModel(false)}

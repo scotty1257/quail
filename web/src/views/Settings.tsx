@@ -15,7 +15,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, 
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
-import { useFocusAfter } from '../focus';
+import { type Next, useFocusAfter } from '../focus';
 import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
@@ -104,6 +104,12 @@ export interface ModelSource {
 
 /** No list, as in a static render: a model setting names its model from the id, and its picker says it is loading. */
 const NO_MODELS: ModelSource = { loaded: { reload: () => {} }, onOpenChange: () => {} };
+
+/**
+ * The page's search box, which takes the focus from an error line that goes. What loads under one may start with a
+ * button that signs a device out or removes its passkey, where a second Enter must not land.
+ */
+const searchBox: Next = () => document.querySelector('.settings-tools')?.querySelector('input');
 
 /**
  * The config fields as page sections, one per section name, each field with its control. `onHeld` hears which rows
@@ -876,7 +882,7 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
       keywords: 'passkey enroll add remove a device sign in login',
       body: () => (
         <>
-          <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
+          <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} next={searchBox} />
           {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
           {devices.data && (
             <List hasDividers>
@@ -1265,18 +1271,14 @@ export function SettingsPage({
     isPinnedOpen: enginePinnedOpen(engine),
     body: () => (
       <>
-        <LoadError what="engine details" error={engine.error} onRetry={engine.reload} />
+        <LoadError what="engine details" error={engine.error} onRetry={engine.reload} next={searchBox} />
         <EngineSection info={engine.data} onOpenConfig={desktop.openSettingsFile} />
       </>
     ),
   };
   return (
     <Page title="Settings" width="wide">
-      <ErrorLine
-        text={error}
-        onDismiss={() => setError(undefined)}
-        next={() => document.querySelector<HTMLElement>('.settings-tools input')}
-      />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={searchBox} />
       <SettingsView
         fields={fields.data ?? []}
         onSet={onSet}
@@ -1290,7 +1292,7 @@ export function SettingsPage({
         }
         notice={
           <>
-            <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
+            <LoadError what="settings" error={fields.error} onRetry={fields.reload} next={searchBox} />
             {!fields.data && !fields.error && <Loading text="Loading settings…" />}
           </>
         }

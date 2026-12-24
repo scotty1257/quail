@@ -290,6 +290,10 @@ export class FakeNode {
   getBoundingClientRect() {
     return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
   }
+  /** The fake lays nothing out, so only the `hidden` attribute hides an element and what is in it. */
+  checkVisibility(): boolean {
+    return !this.closest('[hidden]');
+  }
   /** One box, as an element that is laid out has: a tooltip asks before it opens on a button that takes the focus. */
   getClientRects(): { x: number; y: number; width: number; height: number }[] {
     return [this.getBoundingClientRect()];

@@ -490,6 +490,7 @@ export function MemoryPage({
   const [error, setError] = useState<string>();
   const [added, setAdded] = useState<Added>();
   const addField = useRef<HTMLInputElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const loaded = useLoad<MemoryData>(async () => {
     const wanted = query.trim() ? { query: query.trim() } : {};
     const [m, p, people, episodes] = await Promise.all([
@@ -620,10 +621,10 @@ export function MemoryPage({
         />
       </form>
       <div className="field-row">
-        <TextInput type="search" label="Search memory" value={query} onChange={onQuery} />
+        <TextInput ref={searchField} type="search" label="Search memory" value={query} onChange={onQuery} />
       </div>
       {cut && <Text type="supporting">{cut}</Text>}
-      <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
+      <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} next={() => searchField.current} />
       {data ? (
         <MemoryView
           memories={data.memories}

@@ -64,6 +64,35 @@ export function neighbours<T>(row: T, rows: readonly T[]): T[] {
   return at < 0 ? [...rows] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
 }
 
+/** The controls in `place` that can be seen: a closed dialog or panel keeps its own in the page, hidden. */
+const controlsIn = (place: ParentNode) =>
+  [...place.querySelectorAll<HTMLElement>('a[href], button, input, textarea, summary')].filter((control) =>
+    control.checkVisibility({ visibilityProperty: true }),
+  );
+
+/**
+ * What takes the focus from the Retry of a failed load, which goes once the load works: the first control that came
+ * with what was loaded, or the nearest one there was when nothing did. Looked for in the page itself, so a sidebar
+ * that loads at the same time never takes it.
+ */
+export function useFirstLoaded(retry: Part): Next {
+  const next = useRef<Next>(() => null);
+  useLayoutEffect(
+    () => () => {
+      const gone = retry.current;
+      if (!gone) return;
+      const place = gone.closest('[role="main"]') ?? document;
+      const before = controlsIn(place);
+      next.current = () => {
+        const now = controlsIn(place);
+        return now.find((c) => !before.includes(c)) ?? neighbours(gone, before).find((c) => now.includes(c));
+      };
+    },
+    [retry],
+  );
+  return () => next.current();
+}
+
 /**
  * For a row of a list: when it is removed holding the focus, the first button of its nearest neighbour takes it, so
  * the keyboard stays where the work is and the next Enter opens or edits something, and never removes a second row.

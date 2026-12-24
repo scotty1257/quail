@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { afterPageLoad } from '../arrive';
 import { type Connection, connectionDropped } from '../connection';
-import { messageBox, type Next, useFocusAfter } from '../focus';
+import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -168,11 +168,30 @@ export function ErrorLine({
   );
 }
 
+/** A failed load's Retry. It goes once the load works, so it hands the focus on (LoadError has where to). */
+function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
+  const button = useRef<HTMLButtonElement>(null);
+  const firstLoaded = useFirstLoaded(button);
+  useFocusAfter(button, next ?? firstLoaded);
+  return <Button ref={button} variant="ghost" size="sm" label="Retry" onClick={onRetry} />;
+}
+
 /**
  * A load that failed: what failed, the reason, and a Retry. Nothing when there is no error. The reason is the
- * engine's own sentence, so this adds only what was being loaded.
+ * engine's own sentence, so this adds only what was being loaded. Once the load works the focus goes from Retry to
+ * the first control that was loaded, or to `next`: the page's search box or message box, where it has one.
  */
-export function LoadError({ what, error, onRetry }: { what: string; error?: string; onRetry: () => void }) {
+export function LoadError({
+  what,
+  error,
+  onRetry,
+  next,
+}: {
+  what: string;
+  error?: string;
+  onRetry: () => void;
+  next?: Next;
+}) {
   if (!error) return null;
   return (
     <RisingBanner
@@ -180,7 +199,7 @@ export function LoadError({ what, error, onRetry }: { what: string; error?: stri
       title={`Couldn't load ${what}: ${error}`}
       role="alert"
       collapsible={false}
-      endContent={<Button variant="ghost" size="sm" label="Retry" onClick={onRetry} />}
+      endContent={<Retry onRetry={onRetry} next={next} />}
     />
   );
 }

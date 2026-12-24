@@ -27,6 +27,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const width = useWindowWidth();
+  const editButton = useRef<HTMLButtonElement>(null);
   const edited = disk !== undefined && documentView({ saved: disk.saved, text }).edited;
 
   const load = useCallback(async () => {
@@ -122,6 +123,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
         <div className="doc-actions">
           {edited && <span className="doc-status">Edited</span>}
           <Button
+            ref={editButton}
             variant="secondary"
             label={editing ? 'Done' : 'Edit'}
             onClick={() => setEditing((e) => !e)}
@@ -173,7 +175,12 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           endContent={<Button variant="ghost" size="sm" label="Retry" onClick={() => void save()} />}
         />
       )}
-      <LoadError what="this document" error={loadError} onRetry={() => void load()} />
+      <LoadError
+        what="this document"
+        error={loadError}
+        onRetry={() => void load()}
+        next={() => document.querySelector<HTMLElement>('.doc-editor') ?? editButton.current}
+      />
       {!disk && !loadError && <Loading text="Opening…" />}
       {disk && (
         <div className={`doc-body doc-${layout}`}>
