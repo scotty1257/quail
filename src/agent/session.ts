@@ -818,10 +818,12 @@ export class Session {
   shouldCompact(): 'summarize' | 'trim' | false {
     const { compaction } = this.config;
     const next = this.promptTokens();
-    if (next > this.numCtx - this.replyRoom(this.numCtx))
-      return this.sinceCompaction >= compaction.cooldownSteps && this.summarisable() ? 'summarize' : 'trim';
-    if (!this.lastPromptTokens) return false;
-    return compactionNeed(next / this.contextBudget, this.sinceCompaction, compaction);
+    const full = next > this.numCtx - this.replyRoom(this.numCtx);
+    if (!full && (!this.lastPromptTokens || next <= this.contextBudget * compaction.trigger)) return false;
+    // With nothing to take out a summary is no use, so it is held off as the cooldown holds it off.
+    const since = this.compactionPlan() ? this.sinceCompaction : 0;
+    if (full) return since >= compaction.cooldownSteps && this.summarisable() ? 'summarize' : 'trim';
+    return compactionNeed(next / this.contextBudget, since, compaction);
   }
 
   /**
@@ -910,9 +912,9 @@ export class Session {
     return `Context full — dropped the ${turns}${kept}. /compact summarizes instead.`;
   }
 
-  /** What to tell the user when the context is full and there is no old tool output left to drop. */
+  /** What to tell the user when the latest turn fills the context by itself: /compact would find nothing to do. */
   private fullContextNotice(): string {
-    return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. Run /compact, or raise [context] for ${this.model}.`;
+    return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. Raise [context] for ${this.model} to give it more room.`;
   }
 
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
@@ -997,8 +999,7 @@ export class Session {
   async trimToolOutput(keep = 1, signal?: AbortSignal): Promise<number> {
     const asked = this.conversation.view;
     const before = this.promptTokens();
-    const tokens = (t: string) => this.textTokens(t);
-    const at = oldToolOutput(asked.messages, { keep, big: (m) => tokens(m.content) >= 200 });
+    const at = this.trimmable(asked.messages, keep);
     if (!at.length) return 0;
     const digests = await this.digestOutputs(asked.messages, at, signal);
     // Counted without headroom, as promptTokens counts what it is taken from.
@@ -1008,6 +1009,11 @@ export class Session {
     if (!applied.ok) return 0;
     this.lastPromptTokens = Math.max(0, before - freed);
     return freed;
+  }
+
+  /** The tool results trimToolOutput replaces when it keeps the newest `keep`. */
+  private trimmable(messages: readonly Message[], keep: number): number[] {
+    return oldToolOutput(messages, { keep, big: (m) => this.textTokens(m.content) >= 200 });
   }
 
   /**
@@ -1089,23 +1095,15 @@ export class Session {
     signal?: AbortSignal,
     o: { budget?: number; tell?: (notice: string) => void } = {},
   ): Promise<CompactOutcome> {
-    const c = this.config.compaction;
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
     await this.leaveOutUnseenPictures(signal);
     const asked = this.conversation.view;
-    if (!asked.messages.some((m) => m.role === 'user')) return 'nothing';
-    if (asked.messages.length < 3 && !this.overWindow) return 'nothing';
+    const plan = this.compactionPlan(o.budget);
+    if (!plan) return 'nothing';
+    const { cut, older, allowance } = plan;
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
     // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
     const tokensOf = this.messageSizer();
-    // Keep whole turns from the end while they fit in the target (minus room for the summary).
-    const allowance = Math.max(
-      512,
-      Math.floor((o.budget ?? this.contextBudget) * c.target) -
-        estimateTokens(this.frozenPrefix.system, { model: this.model }) -
-        1500,
-    );
-    const cut = keepFrom(asked.messages, allowance, tokensOf);
     const raw = await this.summaryReply(asked, cut, signal, o.tell);
     // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
     // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
@@ -1119,10 +1117,9 @@ export class Session {
       asked.pinned,
       facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
     );
-    // The kept turns' older tool output (what keptTurns would remove) becomes digests first, so keptTurns finds them
-    // small and keeps them. A client may cut the conversation while they are written: then nothing changes.
+    // The older tool output becomes digests first, so keptTurns finds them small and keeps them. A client may cut the
+    // conversation while they are written: then nothing changes.
     let basis = asked.generation;
-    const older = oldToolOutput(asked.messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
     if (older.length) {
       const digests = await this.digestOutputs(asked.messages, older, signal);
       const tokens = (t: string) => this.textTokens(t);
@@ -1147,6 +1144,31 @@ export class Session {
     const leftOut = this.shortenToFit();
     if (leftOut) o.tell?.(leftOut);
     return 'compacted';
+  }
+
+  /**
+   * What a compaction for `budget` would take out: the turns before `cut`, which don't fit `allowance` tokens, and the
+   * `older` tool output of the kept ones. Undefined when everything would stay as it is (a chat that fits, a latest
+   * turn with nothing old in it): a summary would only make the conversation longer.
+   */
+  private compactionPlan(budget?: number): { cut: number; older: number[]; allowance: number } | undefined {
+    const { messages } = this.conversation.view;
+    if (!messages.some((m) => m.role === 'user')) return undefined;
+    const tokensOf = this.messageSizer();
+    // Keep whole turns from the end while they fit in the target (minus room for the summary).
+    const allowance = Math.max(
+      512,
+      Math.floor((budget ?? this.contextBudget) * this.config.compaction.target) -
+        estimateTokens(this.frozenPrefix.system, { model: this.model }) -
+        1500,
+    );
+    const cut = keepFrom(messages, allowance, tokensOf);
+    const older = oldToolOutput(messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
+    const plan = { cut, older, allowance };
+    if (cut > 0 || older.length || this.overWindow) return plan;
+    // Over the target with nothing else to take, compact() still replaces all but the newest tool output.
+    const over = messages.reduce((a, m) => a + tokensOf(m), 0) > allowance;
+    return over && this.trimmable(messages, 1).length ? plan : undefined;
   }
 
   /**

@@ -85,6 +85,22 @@ export function parseNearJson(text: string): unknown {
 }
 
 /**
+ * The JSON object in a reply that was asked for as JSON (a summary, a report), tolerating a code fence or stray text
+ * around it and near-JSON (parseNearJson). Undefined when there is none, or when the reply was cut off inside it: not
+ * even a last bracket is added, as readArguments does, because half a summary would be stored as a whole one.
+ */
+export function jsonObjectIn(reply: string): Record<string, unknown> | undefined {
+  const start = reply.indexOf('{');
+  const end = reply.lastIndexOf('}');
+  if (start < 0 || end <= start) return undefined;
+  try {
+    return parseNearJson(reply.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The arguments object in the raw text of a tool call, or undefined when it can't be read without guessing: the model
  * is then told, and shown what it wrote. Read here, beside near-JSON: an object in a string, a last bracket left out,
  * the same object written twice, an empty one before the real one, and Python's single quotes. A string left open is

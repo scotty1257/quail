@@ -1532,7 +1532,7 @@ describe('how full the context is', () => {
     // A real summary in the middle of a turn, on the fake model: a small window that one read fills past the trigger.
     const config: Config = {
       ...testConfig(),
-      context: { default: 6000 },
+      context: { default: 8000 },
       watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 },
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
     };

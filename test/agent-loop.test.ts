@@ -418,7 +418,7 @@ describe('compaction past the window', () => {
     expect(fake.requests).toHaveLength(2);
     expect(fake.requests.some(isSummary)).toBe(false);
     expect(notices(evs).filter((t) => /no old tool output left/.test(t))).toEqual([
-      "The conversation nearly fills small's context (num_ctx 8192) and there is no old tool output left to drop. Run /compact, or raise [context] for small.",
+      "The conversation nearly fills small's context (num_ctx 8192) and there is no old tool output left to drop. Raise [context] for small to give it more room.",
     ]);
   });
 
@@ -563,12 +563,16 @@ describe('/context before the first turn', () => {
 });
 
 describe('watchdog outside the main loop', () => {
+  /** Its first turn is longer than a compaction of this window keeps, so there is something to summarize. */
   async function stalled() {
-    const s = await session('code', { watchdog: { requestSec: 0.3, maxTokens: 1000 } });
+    const s = await session('code', {
+      watchdog: { requestSec: 0.3, maxTokens: 1000 },
+      context: { default: 8192 },
+    });
     s.conversation = Conversation.load({
       messages: [
         { role: 'user', content: 'first question' },
-        { role: 'assistant', content: 'first answer' },
+        { role: 'assistant', content: `first answer ${words(100)}` },
         { role: 'user', content: 'second question' },
         { role: 'assistant', content: 'second answer' },
       ],
@@ -614,7 +618,7 @@ describe('watchdog outside the main loop', () => {
     expect(s.conversation.view.pinned).toEqual({ task: '', constraints: [], decisions: [], files: [], progress: '' });
   });
 
-  it('says there is nothing to compact only when the conversation is too short', async () => {
+  it('says there is nothing to compact when the conversation is too short', async () => {
     const s = await stalled();
     s.conversation = Conversation.load({ messages: s.conversation.view.messages.slice(0, 1) });
     const outcome = await s.compact(sig());

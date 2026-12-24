@@ -16,6 +16,7 @@ import {
   mergePinned,
   oldToolOutput,
   parseDigests,
+  parsePinned,
   renderTurns,
   shortenMessages,
   withDigests,
@@ -228,6 +229,9 @@ describe('digests of old tool output', () => {
     expect(d.get(5)).toBe('grep: 2 hits');
     expect(d.has(9)).toBe(false);
     expect(d.get(6)!.length).toBe(DIGEST_MAX_CHARS);
+    expect(parseDigests('{"digests":[{"id":3,"digest":"line one\nline two"},]}', new Set([3])).get(3)).toBe(
+      'line one\nline two',
+    );
     expect(parseDigests('no json here', new Set([3])).size).toBe(0);
     expect(parseDigests('{"digests": "nope"}', new Set([3])).size).toBe(0);
   });
@@ -421,5 +425,26 @@ describe('pinned facts', () => {
   it('still merges case and punctuation-only duplicates', () => {
     const r = mergePinned({ ...none, constraints: ['Use tabs.'] }, { ...none, constraints: ['use TABS!'] });
     expect(r.constraints).toEqual(['Use tabs.']);
+  });
+  it('counts a repeated fact as the newest, so the limit drops one the new summary left out', () => {
+    const rules = Array.from({ length: 11 }, (_, i) => `rule ${i}`);
+    const old = { ...none, constraints: ['Never touch the public API', ...rules] };
+    const r = mergePinned(old, { ...none, constraints: ['never touch the public API', 'Use tabs'] });
+    expect(r.constraints).toEqual([...rules.slice(1), 'Never touch the public API', 'Use tabs']);
+    const files = Array.from({ length: 20 }, (_, i) => ({ path: `f${i}.ts`, note: '' }));
+    const again = [
+      { path: 'f0.ts', note: 'changed' },
+      { path: 'new.ts', note: '' },
+    ];
+    expect(mergePinned({ ...none, files }, { ...none, files: again }).files).toEqual([...files.slice(2), ...again]);
+  });
+  it.each([
+    ['a trailing comma', '{"task":"T","constraints":["Never touch the API",],"progress":"one two",}', 'one two'],
+    ['a raw line break', '{"task":"T","constraints":["Never touch the API"],"progress":"one\n\ttwo"}', 'one\n\ttwo'],
+  ])('reads a summary with %s as facts', (_, raw, progress) => {
+    expect(parsePinned(raw)).toEqual({ ...none, task: 'T', constraints: ['Never touch the API'], progress });
+  });
+  it('does not read a summary that was cut off as facts', () => {
+    expect(parsePinned('{"task":"T","files":[{"path":"a.ts","note":""},{"path":"b')).toBeUndefined();
   });
 });

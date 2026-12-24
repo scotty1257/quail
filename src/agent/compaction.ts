@@ -2,6 +2,7 @@ import type { Message, ToolCall } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { LEADING_PROJECT_FILES } from '../interaction/strip';
+import { jsonObjectIn } from '../llm/nearjson';
 import { estimateTokens } from '../llm/tokens';
 import { headText, tailText } from '../util/text';
 import { isHarnessMessage, kindOf } from './kind';
@@ -63,52 +64,53 @@ export function compactionPrompt(previous: PinnedFacts): string {
 const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : [];
 
-/** The model's JSON, tolerating code fences and stray text around it. */
+/** The facts in the model's reply; undefined when it holds no whole JSON object (jsonObjectIn). */
 export function parsePinned(raw: string): PinnedFacts | undefined {
-  const text = raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return undefined;
-  try {
-    const j = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
-    const files = Array.isArray(j.files)
-      ? j.files.flatMap((f) => {
-          if (typeof f === 'string') return [{ path: f, note: '' }];
-          const o = f as { path?: unknown; note?: unknown };
-          return typeof o?.path === 'string' ? [{ path: o.path, note: typeof o.note === 'string' ? o.note : '' }] : [];
-        })
-      : [];
-    return {
-      task: typeof j.task === 'string' ? j.task.trim() : '',
-      constraints: strings(j.constraints),
-      decisions: strings(j.decisions),
-      files,
-      progress: typeof j.progress === 'string' ? j.progress.trim() : '',
-    };
-  } catch {
-    return undefined;
-  }
+  const j = jsonObjectIn(raw);
+  if (!j) return undefined;
+  const files = Array.isArray(j.files)
+    ? j.files.flatMap((f) => {
+        if (typeof f === 'string') return [{ path: f, note: '' }];
+        const o = f as { path?: unknown; note?: unknown };
+        return typeof o?.path === 'string' ? [{ path: o.path, note: typeof o.note === 'string' ? o.note : '' }] : [];
+      })
+    : [];
+  return {
+    task: typeof j.task === 'string' ? j.task.trim() : '',
+    constraints: strings(j.constraints),
+    decisions: strings(j.decisions),
+    files,
+    progress: typeof j.progress === 'string' ? j.progress.trim() : '',
+  };
 }
 
+/**
+ * The newest `cap` of `xs`, oldest first. Facts that differ only in case or punctuation are one: it keeps its first
+ * wording and the place of its last mention, so a rule every summary repeats is never the oldest one dropped.
+ */
 const dedupe = (xs: string[], cap: number) => {
-  const seen = new Set<string>();
-  const out: string[] = [];
+  const facts = new Map<string, string>();
   for (const x of xs) {
     const k = x
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ')
       .trim();
-    if (!k || seen.has(k)) continue;
-    seen.add(k);
-    out.push(x);
+    if (!k) continue;
+    const wording = facts.get(k) ?? x;
+    facts.delete(k);
+    facts.set(k, wording);
   }
-  return out.slice(-cap);
+  return [...facts.values()].slice(-cap);
 };
 
 /** New facts win for task and progress; lists accumulate (deduplicated, newest kept when capped). */
 export function mergePinned(old: PinnedFacts, next: PinnedFacts): PinnedFacts {
   const files = new Map(old.files.map((f) => [f.path, f]));
-  for (const f of next.files) files.set(f.path, { path: f.path, note: f.note || files.get(f.path)?.note || '' });
+  for (const f of next.files) {
+    const note = f.note || files.get(f.path)?.note || '';
+    files.delete(f.path); // named again: it counts as the newest
+    files.set(f.path, { path: f.path, note });
+  }
   return {
     task: next.task || old.task,
     constraints: dedupe([...old.constraints, ...next.constraints], 12),
@@ -523,23 +525,12 @@ export function digestRequest(items: readonly DigestItem[]): Message[] {
 }
 
 /**
- * The digests in the model's reply, by id, for the ids that were asked for. Tolerates code fences and stray text;
- * a missing, empty or unknown entry is left out (its output falls back to the removal note). Long digests are cut to
- * DIGEST_MAX_CHARS.
+ * The digests in the model's reply (jsonObjectIn), by id, for the ids that were asked for. A missing, empty or
+ * unknown entry is left out (its output falls back to the removal note). Long digests are cut to DIGEST_MAX_CHARS.
  */
 export function parseDigests(raw: string, ids: ReadonlySet<number>): Map<number, string> {
   const out = new Map<number, string>();
-  const text = raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return out;
-  let j: unknown;
-  try {
-    j = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return out;
-  }
-  const list = (j as { digests?: unknown })?.digests;
+  const list = jsonObjectIn(raw)?.digests;
   if (!Array.isArray(list)) return out;
   for (const entry of list) {
     const e = entry as { id?: unknown; digest?: unknown };

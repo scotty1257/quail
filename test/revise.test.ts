@@ -504,12 +504,18 @@ describe('cutting a session', { timeout: 20_000 }, () => {
     const isCompaction = (r: { messages: { content: string }[] }) =>
       r.messages.at(-1)!.content.startsWith('[compaction]');
     const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
+    /** A chat that /compact takes something out of: its last turn is all that fits the small budget it is given. */
+    const longChat = async () => {
+      const s = await threeTurns();
+      await go(s, 'lorem ipsum '.repeat(300));
+      return s;
+    };
 
     it('gives up without a summary when messages were cut while the summary was being written', async () => {
-      const s = await threeTurns();
+      const s = await longChat();
       const { until, release } = held();
       fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
-      const compacting = s.compact();
+      const compacting = s.compact(undefined, { budget: 2000 });
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
       s.cutTo(0);
       release();
@@ -521,11 +527,11 @@ describe('cutting a session', { timeout: 20_000 }, () => {
     });
 
     it('gives up when a message was added meanwhile', async () => {
-      const s = await threeTurns();
+      const s = await longChat();
       const count = s.conversation.view.messages.length;
       const { until, release } = held();
       fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
-      const compacting = s.compact();
+      const compacting = s.compact(undefined, { budget: 2000 });
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
       s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'one more' }] });
       release();

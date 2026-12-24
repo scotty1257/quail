@@ -1198,12 +1198,19 @@ describe('a command that holds the conversation (/compact) on a page', () => {
   const busy = (c: Conversations, id: string) => c.get(id)?.status.busy;
 
   /** A page with a chat of three finished turns. */
+  // Long messages, and a target that keeps almost nothing, so /compact has something to take out.
+  beforeEach(async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: compactable(), roots: [root] });
+  });
+  const compactable = (): Config => ({ ...testConfig(), compaction: { ...DEFAULTS.compaction, target: 0.01 } });
+
   async function threeTurns(connection = connect().connection) {
     const conversations = new Conversations(connection);
     const id = await conversations.open({ cwd: project(), mode: 'chat' });
     fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
     for (const [k, text] of ['first', 'second', 'third'].entries()) {
-      await conversations.submit(id, text);
+      await conversations.submit(id, `${text} ${'lorem ipsum '.repeat(600)}`);
       await waitFor(
         () =>
           conversations.get(id)?.transcript.blocks.filter((b) => b.kind === 'assistant').length === k + 1
@@ -1234,7 +1241,7 @@ describe('a command that holds the conversation (/compact) on a page', () => {
     ['a replay of the saved conversation', 3],
   ])('a page that attaches while it runs stays busy through %s until the command ends', async (_how, eventBuffer) => {
     await hub.closeAll();
-    hub = new SessionHub({ config: testConfig(), roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
+    hub = new SessionHub({ config: compactable(), roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
     const { conversations, id, connection } = await threeTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });

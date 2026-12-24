@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
+import { compactNotice, mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
 import { shellContext } from '../src/attachments';
@@ -131,6 +131,20 @@ describe('compaction in the loop', () => {
     // After the compaction, requests extend each other again.
     const after = records.filter((r) => r.stepType !== 'compaction').slice(-1)[0];
     expect(after.prefixBreak).toBeUndefined();
+  });
+
+  it('has nothing to compact in a chat that fits, and leaves it as it is without asking the model', async () => {
+    const s = await session();
+    fake.script = [{ content: 'ok' }, { content: 'about 60 km/h' }];
+    await go(s, 'please keep answers short');
+    await go(s, 'how fast is a quail?');
+    const { messages } = s.conversation.view;
+    const asked = fake.requests.length;
+    fake.responder = (r) => (isCompaction(r) ? facts('answer questions', 'keep answers short') : undefined);
+    expect(await s.compact()).toBe('nothing');
+    expect(compactNotice('nothing').text).toBe('Nothing to compact yet');
+    expect(fake.requests).toHaveLength(asked);
+    expect(s.conversation.view.messages).toEqual(messages);
   });
 
   it("leaves the tool outcomes to the model's next step, not the compaction request", async () => {

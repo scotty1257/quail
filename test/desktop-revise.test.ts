@@ -118,12 +118,12 @@ function projectDir() {
 }
 
 /** A chat with three finished turns, followed by `a`. */
-async function threeTurns() {
+async function threeTurns(texts = ['first', 'second', 'third']) {
   const a = client();
   const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
   const { sessionId, generation } = opened as { sessionId: string; generation: string };
   fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
-  for (const [k, text] of ['first', 'second', 'third'].entries()) {
+  for (const [k, text] of texts.entries()) {
     await a.result('turn.submit', { sessionId, text });
     await waitFor(() => a.ended() === k + 1, `turn ${k + 1} to end`);
   }
@@ -465,10 +465,15 @@ describe('session.revise', () => {
 describe('session.revise when something else is going on', () => {
   const isCompaction = (r: { messages: { content: string }[] }) =>
     r.messages.at(-1)!.content.startsWith('[compaction]');
+  /** Three turns that /compact takes something out of: it keeps almost nothing at this target. */
+  const longTurns = async () => {
+    await hubWith({ compaction: { ...DEFAULTS.compaction, target: 0.01 } });
+    return threeTurns(['first', 'second', 'third'].map((n) => `${n} ${'lorem ipsum '.repeat(600)}`));
+  };
   const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
 
   it('a command that is changing the conversation holds it: a revision is refused and a message waits', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     const { until, release } = held();
     fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
@@ -493,7 +498,7 @@ describe('session.revise when something else is going on', () => {
   });
 
   it('a running /compact shows as busy where a page looks: the snapshot, the attach reply and the live list', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     const { until, release } = held();
     fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
@@ -509,7 +514,7 @@ describe('session.revise when something else is going on', () => {
   });
 
   it('Stop ends a /compact whose summary stalled, and leaves the conversation as it was', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     const before = store.loadSession(sessionId)!.messages;
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
@@ -529,7 +534,7 @@ describe('session.revise when something else is going on', () => {
   });
 
   it('Stop on a /compact keeps a queued message waiting, as Stop on a turn does', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
     await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
@@ -558,7 +563,7 @@ describe('session.revise when something else is going on', () => {
 
   // No turn runs, so "Stop the turn first" would point at nothing: the refusal names what is running.
   it('a command typed while /compact runs is told that quail is summarizing, not to stop a turn', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
     await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
@@ -593,7 +598,7 @@ describe('session.revise when something else is going on', () => {
   });
 
   it('closing the conversation stops a /compact that is waiting for its summary', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     const before = store.loadSession(sessionId)!.messages;
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
@@ -607,7 +612,7 @@ describe('session.revise when something else is going on', () => {
 
   // The close waits for the /compact to end: a page is told nothing more about the conversation once it is closed.
   it('closing the conversation during a /compact sends nothing about it after session.closed', async () => {
-    const { a, sessionId } = await threeTurns();
+    const { a, sessionId } = await longTurns();
     fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
     await waitFor(() => fake.requests.some(isCompaction), 'the summary request');

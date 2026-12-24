@@ -151,6 +151,13 @@ describe('extractToolCalls repairs near-JSON', () => {
     const r = extractToolCalls('{"name":"read_file","arguments":"{\\"path\\": \\"a.ts\\",}"}', known);
     expect(r.calls[0]?.function.arguments).toEqual({ path: 'a.ts' });
   });
+  it('reads a raw line break or tab inside a string', () => {
+    const r = extractToolCalls(
+      '{"name":"write_file","arguments":{"path":"a.txt","content":"one\n\ttwo \\"x\\""}}',
+      known,
+    );
+    expect(r.calls[0]?.function.arguments).toEqual({ path: 'a.txt', content: 'one\n\ttwo "x"' });
+  });
   it('leaves valid JSON unchanged', () => {
     const r = extractToolCalls('{"name":"read_file","arguments":{"path":"a.ts","n":null,"ok":true}}', known);
     expect(r.calls[0]?.function.arguments).toEqual({ path: 'a.ts', n: null, ok: true });
