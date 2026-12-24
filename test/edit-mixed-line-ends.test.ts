@@ -192,4 +192,21 @@ describe('edit_file when old_string and new_string are the same (#320)', () => {
     expect(r.output).toMatch(/^Nothing changed in a\.txt/);
     expect(await p.undo()).toBeUndefined();
   });
+
+  it.each([
+    ['spaces taken off the end', 'one\nrun_it()  \nthree\n', { old_string: 'run_it()  ', new_string: 'run_it()' }],
+    [
+      'tabs made spaces',
+      'def f():\n\trun_it()\n\tstop_it()\n',
+      { old_string: '\trun_it()\n\tstop_it()', new_string: '    run_it()\n    stop_it()' },
+    ],
+  ])('says a finished edit sent again is already there, not an error: %s', async (_, text, change) => {
+    const p = project(text);
+    expect((await p.edit(change)).output).toMatch(/^Edited a\.txt/);
+    const done = p.text();
+    const again = await p.edit(change);
+    expect(again.isError).toBeFalsy();
+    expect(again.output).toBe("This change is already in a.txt. Don't send it again; continue with the next step.");
+    expect(p.text()).toBe(done);
+  });
 });

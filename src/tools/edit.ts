@@ -898,6 +898,15 @@ function appliedAt(text: string, oldStr: string, newStr: string): number | undef
   return hits.length === 1 ? hits[0] + 1 : undefined;
 }
 
+/**
+ * The answer to an edit that has already been made, at `line` when it is known. Not an error: a model that repeats a
+ * finished step isn't stuck, and an error is a strike that can hand the turn to the heavy model.
+ */
+const alreadyApplied = (path: string, line?: number) => ({
+  output: `This change is already in ${path}${line === undefined ? '' : ` (line ${line})`}. Don't send it again; continue with the next step.`,
+  summary: 'already applied',
+});
+
 /** `s` parsed as JSON, or undefined (small models sometimes send an array as a JSON string). */
 const parseJson = (s: string): unknown => {
   try {
@@ -1022,17 +1031,15 @@ export const editFileTool = defineTool({
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
     const m = applyAll(before, a, (n) => wasWritten(ctx.conversation, abs, n));
-    if (m.ok === 'already')
-      return {
-        output: `This change is already in ${a.path} (line ${m.line}). Don't send it again; continue with the next step.`,
-        summary: 'already applied',
-      };
+    if (m.ok === 'already') return alreadyApplied(a.path, m.line);
     if (!m.ok)
       return {
         output: m.error,
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
+    // An edit that only changed whitespace still matches (ignoring whitespace) when it is sent again.
+    if (m.result === before && wasWritten(ctx.conversation, abs, m.lastNew)) return alreadyApplied(a.path);
     if (m.result === before)
       return {
         output: `Nothing changed in ${a.path}: the edit leaves the text as it is. Send the text you want there as new_string, or continue with the next step if the file is already right.`,
