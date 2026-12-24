@@ -209,11 +209,13 @@ export function useTurn({
       }
     };
     const commitText = (all: boolean) => {
-      const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
-      if (stable) {
+      // The rest is not trimmed: what is left of an answer can start with the indent that makes it code.
+      const [stable, rest] = all ? [text$, ''] : splitStable(text$);
+      const rendered = stable ? renderMarkdown(stable, width, { collapse: true, sources }) : '';
+      if (rendered) {
         push({
           kind: 'md',
-          rendered: renderMarkdown(stable, width, { collapse: true, sources }),
+          rendered,
           first: firstBlock,
           ...(afterTool ? { afterTool: true as const } : {}),
           source: stable,
@@ -222,8 +224,8 @@ export function useTurn({
         });
         firstBlock = false;
         afterTool = false;
-        text$ = rest;
-      } else if (all) text$ = '';
+      }
+      text$ = rest;
       setLiveText(text$);
     };
 
@@ -253,7 +255,9 @@ export function useTurn({
             text$ += ev.text;
             grew(ev.text.length);
             setPhase('streaming');
-            commitText(false);
+            // Only a finished line can finish a block.
+            if (ev.text.includes('\n')) commitText(false);
+            else setLiveText(text$);
             break;
           case 'assistant':
             if (ev.message.content.trim()) spoken = ev.message.content;

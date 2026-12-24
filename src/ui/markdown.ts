@@ -160,7 +160,7 @@ export interface RenderOptions {
   collapse?: boolean;
   /** Streaming: show the tail of a long open code block instead of its head. */
   tail?: boolean;
-  /** Streaming: reuse the rows of code already highlighted in an earlier render of the same reply. */
+  /** Streaming: reuse the blocks drawn and the code highlighted in an earlier render of the same reply. */
   live?: LiveHighlight;
   /** The sources an answer's `[n]` link to (sourcesForItems); none for anything but an answer. */
   sources?: readonly Source[];
@@ -185,19 +185,38 @@ interface LiveBlock {
 }
 
 /**
- * The highlighted rows of the code blocks in a reply that is still streaming. Every chunk re-renders the live
- * text, and re-highlighting (and re-wrapping) a whole open code block on each one made a long block quadratic:
- * ~12 s of CPU for 1,000 lines shown in full. Lines are frozen once they end outside every string and comment, so
- * each chunk only highlights what came after. The new lines are highlighted behind the last LIVE_CONTEXT frozen
- * lines, because a few grammars match across lines from an earlier one (a YAML `|` block); with that, every step
- * of the test corpus matches highlighting the whole block (a construct reaching back further than that could show
- * differently until the reply finishes). The finished reply is always rendered whole. Keep one
- * per reply.
+ * What a reply that is still streaming keeps between chunks: its blocks as they were last drawn, and the highlighted
+ * rows of its code blocks. Every chunk re-renders the live text, and re-highlighting (and re-wrapping) a whole open
+ * code block on each one made a long block quadratic: ~12 s of CPU for 1,000 lines shown in full. Lines are frozen
+ * once they end outside every string and comment, so each chunk only highlights what came after. The new lines are
+ * highlighted behind the last LIVE_CONTEXT frozen lines, because a few grammars match across lines from an earlier one
+ * (a YAML `|` block); with that, every step of the test corpus matches highlighting the whole block (a construct
+ * reaching back further than that could show differently until the reply finishes). The finished reply is always
+ * rendered whole. Keep one per reply.
  */
 export class LiveHighlight {
   /** Characters handed to the highlighter so far: tests check it grows with the block, not with its square. */
   work = 0;
   private blocks: LiveBlock[] = [];
+  private drawn = new Map<string, string>();
+  private context: unknown[] = [];
+
+  /**
+   * Each block drawn, reusing the last drawing of a block that is as it was: text that stays live while it waits for
+   * a link's definition is the same on every chunk. `context` is what else a drawing depends on; when that changes,
+   * everything is drawn again.
+   */
+  unchanged(tokens: Token[], context: unknown[], draw: (t: Token) => string): string[] {
+    const last = context.every((v, i) => v === this.context[i]) ? this.drawn : undefined;
+    this.context = context;
+    this.drawn = new Map();
+    return tokens.map((t) => {
+      const key = `${t.type}\0${t.raw}`;
+      const text = last?.get(key) ?? draw(t);
+      this.drawn.set(key, text);
+      return text;
+    });
+  }
 
   /** The rows of `src`, given `render` for the rows of a piece of it that starts at the beginning of a line. */
   rows(src: string, language: string, inner: number, render: (code: string) => string[]): string[] {
@@ -358,106 +377,133 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
     .join('\n');
 }
 
-function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}): string {
-  const out: string[] = [];
-  for (const t of tokens) {
-    if (isMathToken(t)) {
-      out.push(displayMath(t.text));
-      continue;
+/** One block as styled text; empty when it draws nothing. */
+function block(t: Token, width: number, depth: number, o: RenderOptions): string {
+  if (isMathToken(t)) return displayMath(t.text);
+  switch (t.type) {
+    case 'heading': {
+      const text = inline(t.tokens, undefined, o.sources);
+      // A top-level heading takes the Covey ramp; a second-level one a chestnut bar.
+      if (t.depth === 1) return chalk.bold(gradient(stripVTControlCharacters(text)));
+      if (t.depth === 2) return chalk.bold(hex(theme.accent2)('▍') + ' ' + hex(theme.cream)(text));
+      return chalk.bold(hex(theme.cream)(text));
     }
-    switch (t.type) {
-      case 'heading': {
-        const text = inline(t.tokens, undefined, o.sources);
-        // A top-level heading takes the Covey ramp; a second-level one a chestnut bar.
-        if (t.depth === 1) out.push(chalk.bold(gradient(stripVTControlCharacters(text))));
-        else if (t.depth === 2) out.push(chalk.bold(hex(theme.accent2)('▍') + ' ' + hex(theme.cream)(text)));
-        else out.push(chalk.bold(hex(theme.cream)(text)));
-        break;
-      }
-      case 'paragraph':
-        out.push(
-          wrap(
-            inline(t.tokens, (s) => hex(theme.text)(s), o.sources),
-            width,
-          ),
-        );
-        break;
-      case 'text':
-        out.push(
-          wrap(
-            inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s), o.sources),
-            width,
-          ),
-        );
-        break;
-      case 'code':
-        out.push(codeBlock(t.text, t.lang, width, o));
-        break;
-      case 'list':
-        out.push(list(t as Tokens.List, width, depth, o));
-        break;
-      case 'blockquote': {
-        const inner = blocks(t.tokens ?? [], width - 2, depth, o);
-        out.push(
-          inner
-            .split('\n')
-            .map((l) => hex(theme.accent2)('▎ ') + chalk.italic(hex(theme.muted)(l)))
-            .join('\n'),
-        );
-        break;
-      }
-      case 'table':
-        out.push(table(t as Tokens.Table, width, o.sources));
-        break;
-      case 'hr':
-        out.push(gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]));
-        break;
-      case 'html':
-        out.push(hex(theme.muted)(t.text.trim()));
-        break;
-      case 'space':
-        break;
-      default:
-        if ('raw' in t) out.push(String(t.raw).trim());
-    }
+    case 'paragraph':
+      return wrap(
+        inline(t.tokens, (s) => hex(theme.text)(s), o.sources),
+        width,
+      );
+    case 'text':
+      return wrap(
+        inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s), o.sources),
+        width,
+      );
+    case 'code':
+      return codeBlock(t.text, t.lang, width, o);
+    case 'list':
+      return list(t as Tokens.List, width, depth, o);
+    case 'blockquote':
+      return blocks(t.tokens ?? [], width - 2, depth, o)
+        .split('\n')
+        .map((l) => hex(theme.accent2)('▎ ') + chalk.italic(hex(theme.muted)(l)))
+        .join('\n');
+    case 'table':
+      return table(t as Tokens.Table, width, o.sources);
+    case 'hr':
+      return gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]);
+    case 'html':
+      return hex(theme.muted)(t.text.trim());
+    case 'space':
+      return '';
+    default:
+      return 'raw' in t ? String(t.raw).trim() : '';
   }
-  return out.filter((s) => s !== '').join('\n\n');
 }
+
+/** Blocks one under the other, a blank row between them. */
+const stack = (drawn: string[]) => drawn.filter((s) => s !== '').join('\n\n');
+
+const blocks = (tokens: Token[], width: number, depth: number, o: RenderOptions): string =>
+  stack(tokens.map((t) => block(t, width, depth, o)));
 
 export function renderMarkdown(src: string, width = process.stdout.columns || 80, o: RenderOptions = {}): string {
   src = detab(src);
+  const w = Math.max(30, width);
   try {
-    return blocks(LEXER.lexer(src), Math.max(30, width), 0, o);
+    const tokens = LEXER.lexer(src);
+    if (!o.live) return blocks(tokens, w, 0, o);
+    // What a block's drawing depends on besides its own text.
+    const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];
+    return stack(o.live.unchanged(tokens, context, (t) => block(t, w, 0, o)));
   } catch {
     return src;
   }
 }
 
+/** Blocks a blank line does not end: a list (an indented paragraph goes on), indented code, HTML such as `<pre>`. */
+const staysOpen = (t: Token) =>
+  t.type === 'list' || t.type === 'html' || (t.type === 'code' && t.codeBlockStyle === 'indented');
+
 /**
- * Split streaming markdown into a stable prefix (safe to render permanently) and the live tail.
- * We only cut at blank lines outside fenced code blocks.
+ * Whether text still to come can change how a finished block's words are drawn: `[docs][d]` and `[1]` become links
+ * when their definition arrives, and an `<a>` left open stops addresses after it from being links.
+ */
+function waitsForMore(block: Token): boolean {
+  let waits = false;
+  LEXER.walkTokens([block], (t) => {
+    if (t.type === 'text') waits ||= !t.tokens && t.text.includes('[');
+    else if (t.type === 'html') waits ||= 'inLink' in t && !!t.inLink;
+  });
+  return waits;
+}
+
+/**
+ * How many lines a block that waits (waitsForMore) stays live for. A model puts its definitions at the end, so nearly
+ * every answer fits. Without a limit a very long answer with a `[1]` near its top would never be committed in pieces,
+ * and all of it would be drawn again on every chunk, for a definition that rarely comes.
+ */
+const DEFINITION_WAIT = 100;
+
+/** The blocks of `src`; undefined when the lexer gives up on it, which must not end the turn. */
+function lexed(src: string) {
+  try {
+    return LEXER.lexer(src);
+  } catch {
+    return undefined;
+  }
+}
+
+/** An escape sequence can run on to the end of the text (see displaySafe), whatever blocks it crosses. */
+const ESCAPES = /[\x1b\x80-\x9f]/;
+
+/**
+ * Split streaming Markdown into a stable prefix (safe to render permanently) and the live tail. The rule: whatever
+ * comes next, the prefix and the rest drawn one after the other are what the whole reply draws (the one exception is
+ * a link defined more than DEFINITION_WAIT lines after its use). So the cut is at a blank line between two top-level
+ * blocks as the lexer reads them, after a block that nothing can add to any more. A reply that defines a link stays
+ * whole from there on, because what uses the link needs its definition beside it.
  */
 export function splitStable(text: string): [stable: string, rest: string] {
-  let inFence = false;
-  let fenceChar = '';
-  let cut = -1;
-  let offset = 0;
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length - 1; i++) {
-    const line = lines[i];
-    const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (m) {
-      if (!inFence) {
-        inFence = true;
-        fenceChar = m[1][0];
-      } else if (m[1][0] === fenceChar) inFence = false;
-    }
-    offset += line.length + 1;
-    if (!inFence && line.trim() === '' && i > 0) cut = offset;
+  // The last line may still grow into something else ("2" into "2. next item"), so only whole lines are read.
+  const complete = text.slice(0, text.lastIndexOf('\n') + 1).replace(/\r\n?/g, '\n');
+  if (!/\n[ \t]*\n/.test(complete) || ESCAPES.test(text)) return ['', text];
+  const tokens = lexed(detab(complete));
+  if (!tokens || Object.keys(tokens.links).length) return ['', text];
+  const lines = complete.split('\n');
+  const lastBlock = tokens.findLastIndex((t) => t.type !== 'space');
+  // Counted in lines: detab changes how long a line is, never how many there are.
+  let line = 0;
+  let cut: { end: number; next: number } | undefined;
+  for (const [i, t] of tokens.entries()) {
+    if (lines.length - line <= DEFINITION_WAIT && waitsForMore(t)) break;
+    const end = line + count(t.raw);
+    // A block that runs to the end of the text (an open fence) has no space after it.
+    const next = tokens[i + 1];
+    if (t.type !== 'space' && next?.type === 'space' && (i < lastBlock || !staysOpen(t)))
+      cut = { end, next: end + count(next.raw) };
+    line = end;
   }
-  if (cut <= 0) return ['', text];
-  // Don't split a list or table from its continuation: only cut if the next block isn't indented continuation.
-  const rest = text.slice(cut);
-  if (/^\s{2,}\S/.test(rest)) return ['', text];
-  return [text.slice(0, cut).trimEnd(), rest];
+  if (!cut) return ['', text];
+  const partial = text.slice(text.lastIndexOf('\n') + 1);
+  return [lines.slice(0, cut.end + 1).join('\n'), lines.slice(cut.next).join('\n') + partial];
 }
