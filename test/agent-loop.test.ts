@@ -118,6 +118,42 @@ describe('repeated-call guard', () => {
     expect(notices(evs).some((t) => /Stopped a repeated/.test(t))).toBe(true);
   });
 
+  // #347: the seventh run was refused although every run had said something new.
+  it('runs the same command, and reads the same file, after every one of many edits', async () => {
+    const s = await project();
+    const read = call('read_file', { path: 'a.txt' });
+    const rounds = [1, 2, 3, 4, 5, 6, 7, 8];
+    fake.script = [...rounds.flatMap((n) => [edit(`v${n}`, `v${n + 1}`), test, read]), { content: 'done' }];
+    const evs = await collect(s.run('make the tests pass', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command').map((e) => e.result.output.match(/a\.txt is v\d/)?.[0])).toEqual(
+      rounds.map((n) => `a.txt is v${n + 1}`),
+    );
+    expect(ends(evs, 'read_file')).toHaveLength(rounds.length);
+    expect(notices(evs).some((t) => /repeated/.test(t))).toBe(false);
+  });
+
+  it('stops a command that says the same after every edit, though it prints how long it took', async () => {
+    const s = await project();
+    writeFileSync(
+      join(s.cwd, 'check.js'),
+      'const t = process.hrtime()[1]; console.log(`19 tests failed\\nTime: ${t / 1e9} s\\n# duration_ms ${t / 1e6}`)',
+    );
+    const rounds = [1, 2, 3, 4, 5, 6, 7, 8];
+    fake.script = [...rounds.flatMap((n) => [edit(`v${n}`, `v${n + 1}`), test]), { content: 'done' }];
+    const evs = await collect(s.run('make the tests pass', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command')).toHaveLength(6);
+    expect(notices(evs)).toContain('Stopped a repeated run_command call');
+  });
+
+  it('stops a command that goes back and forth between the same two outputs', async () => {
+    const s = await project();
+    const rounds = Array.from({ length: 6 }, () => [edit('v1', 'v2'), test, edit('v2', 'v1'), test]).flat();
+    fake.script = [...rounds, { content: 'done' }];
+    const evs = await collect(s.run('make the tests pass', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command').length).toBeLessThanOrEqual(8);
+    expect(notices(evs)).toContain('Stopped a repeated run_command call');
+  });
+
   it('does not count calls that were refused', async () => {
     const s = await session('code');
     s.planMode = true;

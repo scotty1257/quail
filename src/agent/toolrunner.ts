@@ -317,6 +317,7 @@ export class ToolRunner {
         // Only shell commands feed the same-output streak: different greps finding the same lines is normal reading.
         traits.runsCommand ? result.output : undefined,
       );
+      state.repeats.said(name, admitted.args, result.output);
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {

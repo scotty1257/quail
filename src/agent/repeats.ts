@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * The repeated-call guard. A stuck small model makes the same call over and over; normal work repeats calls too
  * (edit, run the tests, edit, run them again). A call counts as a repeat only while nothing changed since it last
@@ -5,8 +7,9 @@
  * Calls that were refused never ran, and are not recorded.
  *
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
- * clearing each other's counts forever. So each exact call also has a per-turn total, which never resets, except for
- * calls that re-read what changes (a screen look after each click), which a change resets.
+ * clearing each other's counts forever. So each exact call also has a per-turn total, which starts again only when the
+ * call says something it has not said this turn (fewer failing tests after an edit), and, for calls that re-read what
+ * changes (a screen look after each click), when something changed.
  *
  * A model can also loop without repeating a call exactly: on 2026-12-19 glm-flash ran `npm test | grep -A<n>` 201
  * times, changing n each time and getting the same output back. So each tool also keeps a streak of runs in a row
@@ -15,6 +18,8 @@
 export class RepeatedCalls {
   private runs = new Map<string, number>();
   private totals = new Map<string, number>();
+  /** Per exact call: a hash of each output it gave this turn, without its timings. */
+  private heard = new Map<string, Set<string>>();
   /** Calls recorded with `rereads`, whose totals a change resets. */
   private rereaders = new Set<string>();
 
@@ -24,7 +29,7 @@ export class RepeatedCalls {
   /** Idle polls in a row before one more is stopped: each is a near-empty model step. */
   static readonly MAX_IDLE = 10;
 
-  /** Runs of one exact call in a turn before it's stopped however much changed in between. */
+  /** Runs of one exact call that say nothing new before it's stopped, however much changed in between. */
   static readonly PER_TURN = 6;
 
   /** Runs of one tool in a row with the same output, whatever their arguments, before the next one is stopped. */
@@ -65,7 +70,7 @@ export class RepeatedCalls {
     if (last) last.runs = RepeatedCalls.SAME_OUTPUT - 1;
   }
 
-  /** Should this call be stopped as a repeat: twice with nothing changed, or too often this turn. */
+  /** Should this call be stopped as a repeat: twice with nothing changed, or too often with nothing new to say. */
   stuck(name: string, args: unknown): boolean {
     const k = key(name, args);
     return (
@@ -107,6 +112,19 @@ export class RepeatedCalls {
     if (rereads) this.rereaders.add(k);
   }
 
+  /**
+   * What a call that `ran` just recorded returned. An output it has not given before this turn starts its per-turn
+   * total again: the seventh run of the tests after a seventh edit is work, not a loop, while the failures change
+   * (#347). One it gave earlier does not, so two edits that undo each other are still stopped.
+   */
+  said(name: string, args: unknown, output: string) {
+    const k = key(name, args);
+    const hash = createHash('sha256').update(withoutTimings(output)).digest('base64');
+    const heard = this.heard.get(k) ?? new Set();
+    if (!heard.has(hash)) this.totals.set(k, 1);
+    this.heard.set(k, heard.add(hash));
+  }
+
   private trackOutput(name: string, changed: boolean, progressed: boolean, output: string | undefined) {
     // A change by another tool (an edit) may make the same command say something new, so every other streak ends.
     if (changed) for (const other of this.outputs.keys()) if (other !== name) this.outputs.delete(other);
@@ -133,6 +151,17 @@ const NO_ERRORS = /\b(?:0|no) (?:errors?|failures?|failed)\b/i;
 function firstErrorLine(output: string): string | undefined {
   const line = output.split('\n').find((l) => ERROR_LINE.test(l) && !NO_ERRORS.test(l));
   return line?.trim().slice(0, 200);
+}
+
+/**
+ * `output` without what differs between two runs that found the same: how long things took ("3.2s", "15 ms",
+ * node:test's "duration_ms 1.5") and the time of day ("12:01:33"). Every test runner prints one of them.
+ */
+function withoutTimings(output: string): string {
+  return output
+    .replace(/\bduration_ms:?\s+[\d.]+/g, '')
+    .replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?)\b/g, '')
+    .replace(/\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?/g, '');
 }
 
 const key = (name: string, args: unknown) => `${name}:${JSON.stringify(args)}`;
