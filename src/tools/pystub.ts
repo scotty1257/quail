@@ -3,34 +3,52 @@
  * for code the model left out. Both are a line of three dots, and the edit tools refuse the second (#369).
  */
 
-const HEADER = /^\s*(?:async\s+def|def|class)\s+\w/;
-const DOCSTRING = /^[rRuU]?("""|''')(?:(?!\1)[\s\S])*\1$|^[rRuU]?(["'])(?:\\.|(?!\2)[^\\\n])*\2$/;
-/** What follows a header with no code in its body, so a `...` there loses nothing. */
-const EMPTY_BODY = /^\s*(?:[rRuU]?("""|''')(?:(?!\1).)*\1\s*)?(?:\.{3}|pass\b|raise NotImplementedError\b)/;
+/** The start of a def or class header: what it is, and its name. */
+const HEADER = /^\s*(?:async\s+)?(def|class)\s+(\w+)/;
+/** A docstring at the start of a body. */
+const DOCSTRING = /^\s*[rRuU]?(?:("""|''')(?:(?!\1)[\s\S])*\1|(["'])(?:\\.|(?!\2)[^\\\n])*\2)/;
+/** What a body without code holds, its docstring aside, so a `...` in its place loses nothing. */
+const NO_CODE = /^\s*(?:$|\.{3}|pass\b|raise NotImplementedError\b)/;
 
 const indentWidth = (l: string) => l.length - l.trimStart().length;
-const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-/** How many times `text` has `header` with code in its body. */
-const realBodies = (text: string, header: string) =>
-  squashed(text)
-    .split(squashed(header))
-    .slice(1)
-    .filter((body) => !EMPTY_BODY.test(body)).length;
-
-/** The line on which the def or class header that starts at `start` ends with its colon, or undefined. */
-function headerEnd(lines: string[], start: number): number | undefined {
+/** Where the def or class header that starts at line `start` ends: after its colon, on `line`, before `rest`. */
+function headerEnd(lines: string[], start: number): { line: number; rest: string } | undefined {
   let depth = 0;
-  for (let i = start; i < lines.length; i++) {
-    const code = lines[i].replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, "''").replace(/#.*/, '');
-    depth += (code.match(/[([{]/g)?.length ?? 0) - (code.match(/[)\]}]/g)?.length ?? 0);
-    if (depth <= 0) return /:\s*$/.test(code) ? i : undefined;
+  for (let line = start; line < lines.length; line++) {
+    const code = lines[line].replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, "''").replace(/#.*/, '');
+    for (const { 0: mark, index } of code.matchAll(/[([{)\]}:]/g)) {
+      if (mark === ':' && depth === 0) return { line, rest: code.slice(index + 1).trim() };
+      if (mark !== ':') depth += '([{'.includes(mark) ? 1 : -1;
+    }
   }
 }
 
+/** Whether the def or class whose header starts at line `start` has code in its body: more than a docstring or `...`. */
+function hasCode(lines: string[], start: number): boolean {
+  const end = headerEnd(lines, start);
+  if (!end) return false;
+  if (end.rest) return !NO_CODE.test(end.rest);
+  const after = lines.slice(end.line + 1);
+  const out = after.findIndex((l) => l.trim() !== '' && indentWidth(l) <= indentWidth(lines[start]));
+  const body = after.slice(0, out < 0 ? undefined : out).join('\n');
+  return !NO_CODE.test(body.replace(DOCSTRING, ''));
+}
+
+/**
+ * How many defs, or classes, called `name` have code in their body. Only the kind and the name count: a function that
+ * is given another parameter, a return type or `async` is still the same one.
+ */
+const realBodies = (lines: string[], kind: string, name: string) =>
+  lines.filter((l, i) => {
+    const header = HEADER.exec(l);
+    return header?.[1] === kind && header[2] === name && hasCode(lines, i);
+  }).length;
+
 /**
  * Whether the `...` on line `at` of some Python is the whole body of a def or class, a docstring aside. Not when
- * `oldText`, which `lines` replace, has code under that header that `lines` don't: then the dots stand for that code.
+ * `oldText`, which `lines` replace, has code in a def or class of that name that `lines` don't: then the dots stand for
+ * that code.
  */
 export function isStubBody(lines: string[], at: number, oldText: string): boolean {
   const width = indentWidth(lines[at]);
@@ -39,12 +57,9 @@ export function isStubBody(lines: string[], at: number, oldText: string): boolea
   const start = lines.findLastIndex((l, i) => i < at && HEADER.test(l) && indentWidth(l) < width);
   if (start < 0) return false;
   const end = headerEnd(lines.slice(0, at), start);
-  if (end === undefined) return false;
-  const above = lines
-    .slice(end + 1, at)
-    .join('\n')
-    .trim();
-  if (above && !DOCSTRING.test(above)) return false;
-  const header = lines.slice(start, end + 1).join('\n');
-  return realBodies(oldText, header) <= realBodies(lines.join('\n'), header);
+  if (!end || end.rest) return false;
+  const above = lines.slice(end.line + 1, at).join('\n');
+  if (above.replace(DOCSTRING, '').trim()) return false;
+  const [, kind, name] = HEADER.exec(lines[start])!;
+  return realBodies(oldText.split(/\r?\n/), kind, name) <= realBodies(lines, kind, name);
 }

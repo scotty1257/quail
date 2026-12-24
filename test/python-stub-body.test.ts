@@ -47,6 +47,32 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     expect(lazyPlaceholder('def f(x):\n    ...\n\ndef g():\n    return 1\n', old, 'a.py')).toBe('...');
   });
 
+  it.each([
+    ['a parameter more', 'def f(self, x):', 'def f(self, x, z=0):'],
+    ['a return type', 'def f(self, x):', 'def f(self, x) -> int:'],
+    ['a signature on more lines', 'def f(self, x):', 'def f(\n    self,\n    x,\n):'],
+    ['async', 'def f(self, x):', 'async def f(self, x):'],
+    ['a base class', 'class F:', 'class F(Base):'],
+  ])('is a placeholder where the real body had a header without %s', async (_, before, after) => {
+    const dir = tempDir('stub-header');
+    const text = `${before}\n    y = 2\n    return y\n`;
+    writeFileSync(join(dir, 'a.py'), text);
+    const now = `${after}\n    ...\n`;
+    const ctx = toolCtx(dir) as never;
+    const edited = await editFileTool.run({ path: 'a.py', old_string: text, new_string: now } as never, ctx);
+    const wrote = await writeFileTool.run({ path: 'a.py', content: now } as never, ctx);
+    expect([edited, wrote].map((r) => (r as ToolResult).summary)).toEqual([
+      'placeholder rejected',
+      'placeholder rejected',
+    ]);
+    expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(text);
+  });
+
+  it('is a placeholder where the real body was on the line of the header', () => {
+    expect(lazyPlaceholder('def f(x):\n    ...\n', 'def f(x): return x * 2\n', 'a.py')).toBe('...');
+    expect(lazyPlaceholder('def f(x):\n    ...\n', 'def f(x) -> int: ...\n', 'a.py')).toBeUndefined();
+  });
+
   it('is code where another function with the same header keeps its body', async () => {
     const real = 'class File:\n    def read(self) -> str:\n        return self.text\n';
     expect(lazyPlaceholder(PROTOCOL + real, real, 'a.py')).toBeUndefined();
@@ -56,9 +82,12 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     expect(((await writeFileTool.run(args as never, toolCtx(dir) as never)) as ToolResult).isError).toBeFalsy();
   });
 
-  it.each(['pass', 'raise NotImplementedError', '"""Doc."""\n    pass'])('can take the place of %s', (body) => {
-    expect(lazyPlaceholder('def f(x):\n    ...\n', `def f(x):\n    ${body}\n`, 'a.py')).toBeUndefined();
-  });
+  it.each(['pass', 'raise NotImplementedError', '"""Doc."""\n    pass', '"""Doc."""\n\ny = 1'])(
+    'can take the place of %s',
+    (body) => {
+      expect(lazyPlaceholder('def f(x):\n    ...\n', `def f(x):\n    ${body}\n`, 'a.py')).toBeUndefined();
+    },
+  );
 
   it('is written by write_file and edit_file, and refused in JavaScript', async () => {
     const dir = tempDir('stub-body');
