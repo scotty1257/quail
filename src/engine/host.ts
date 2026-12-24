@@ -139,10 +139,11 @@ interface Live {
   turn?: RunningTurn;
   /**
    * Commands that are changing the conversation right now (/compact while its summary is written): the controller
-   * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
-   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   * Stop aborts, what the command is doing (and the line of one that writes its message), and a promise that settles
+   * when it has ended. Like a running turn they hold the conversation: a message waits or is refused, and nothing
+   * else may cut or rewrite it.
    */
-  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void>; end: () => void }>;
+  working: Map<AbortController, { phase: WorkingPhase; line?: string; ended: Promise<void>; end: () => void }>;
   /** What to say of each copy a client was asked to make, by its id, until the client says its clipboard took it. */
   copies: Map<string, string>;
   /**
@@ -743,7 +744,7 @@ export class SessionHost {
     if (held(live)) {
       live.queue.push(joining({ text: '', line, images, writing }));
       this.queueChanged(live);
-    } else this.hold(live, writing, 'preparing');
+    } else this.prepare(live, writing, line);
     const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e) => ({
       error: messageOf(e),
     }));
@@ -771,14 +772,25 @@ export class SessionHost {
   }
 
   /** A command holds the conversation until `release`: a client shows quail working, and Stop aborts `stop`. */
-  private hold(live: Live, stop: AbortController, phase: WorkingPhase): void {
+  private hold(live: Live, stop: AbortController, phase: WorkingPhase, line?: string): void {
     let end = () => {};
     const ended = new Promise<void>((resolve) => {
       end = resolve;
     });
-    live.working.set(stop, { phase, ended, end });
+    live.working.set(stop, { phase, line, ended, end });
     // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-    this.statusChanged(live, { busy: true });
+    if (phase !== 'preparing') this.statusChanged(live, { busy: true });
+  }
+
+  /**
+   * Holds the conversation for a command that writes its message, and names it to the clients unless that is done
+   * already: most commands only fill in a text, and their turn starts at once.
+   */
+  private prepare(live: Live, writing: AbortController, line: string | undefined): void {
+    this.hold(live, writing, 'preparing', line);
+    setImmediate(() => {
+      if (live.working.has(writing) && !live.closing) this.statusChanged(live, { busy: true });
+    });
   }
 
   private release(live: Live, stop: AbortController): void {
@@ -974,7 +986,7 @@ export class SessionHost {
    */
   private statusChanged(live: Live, o: { busy?: boolean; title?: string } = {}): void {
     live.told = toldStatus(live.session);
-    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy, o.title));
+    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o, preparing(live)));
   }
 
   /**
@@ -1095,7 +1107,7 @@ export class SessionHost {
         ? [
             {
               ...(live.turn ? { turnId: live.turn.turnId } : {}),
-              body: { controller: statusFrame(session, true) },
+              body: { controller: statusFrame(session, { busy }, preparing(live)) },
             },
           ]
         : []),
@@ -1314,7 +1326,7 @@ export class SessionHost {
     if (index < 0) return;
     const [next] = live.queue.splice(index, 1);
     this.queueChanged(live);
-    if (next.writing) this.hold(live, next.writing, 'preparing');
+    if (next.writing) this.prepare(live, next.writing, next.line);
     else this.startTurn(live, next);
   }
 
@@ -1570,16 +1582,21 @@ function held(live: Live): boolean {
   return live.turn !== undefined || live.working.size > 0;
 }
 
+/** The line of the command that writes its message now, if one does. */
+function preparing(live: Live): string | undefined {
+  return [...live.working.values()].find((command) => command.phase === 'preparing')?.line;
+}
+
 /**
- * A status.changed frame for the session as it is now, saying `busy` when given. `title` stands in while the session
- * has none: the first message's as its turn starts, or '' for a conversation that just lost its one (/clear). The
- * field is only ever sent when there is a title, so without the '' a client would keep showing the old one; every
- * client treats an empty title as none.
+ * A status.changed frame for the session as it is now, saying `busy` when given, and with `busy: true` which command
+ * is being prepared. `title` stands in while the session has none: the first message's as its turn starts, or '' for a
+ * conversation that just lost its one (/clear). The field is only ever sent when there is a title, so without the ''
+ * a client would keep showing the old one; every client treats an empty title as none.
  */
 function statusFrame(
   session: Session,
-  busy?: boolean,
-  title?: string,
+  { busy, title }: { busy?: boolean; title?: string },
+  command?: string,
 ): Extract<Controller, { kind: 'status.changed' }> {
   return {
     kind: 'status.changed',
@@ -1591,7 +1608,7 @@ function statusFrame(
     thinkLevels: levelsOf(session),
     ...optional({ title: session.title ?? title }),
     ...contextFigures(session),
-    ...optional({ busy }),
+    ...optional({ busy, command: busy ? command : undefined }),
   };
 }
 

@@ -682,6 +682,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
    * `busy` (1.3) comes when a command that holds the conversation (/compact) starts, and again when it ends or is
    * stopped: true while it runs, as a turn's turn.started and turn.ended say for a turn. Absent, the frame says
    * nothing about it.
+   *
+   * `command` (1.25) comes with `busy: true` while a command writes the message it sends: its line, as it was typed,
+   * for a client to show as the newest message until turn.started brings that message or `busy: false` says none came.
    */
   z.strictObject({
     kind: z.literal('status.changed'),
@@ -704,6 +707,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     contextLimit: positive.optional(),
     contextCompactAt: positive.optional(),
     busy: z.boolean().optional(),
+    command: z.string().optional(),
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),

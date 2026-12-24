@@ -35,10 +35,10 @@ import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
 import type { Route } from '../router';
-import { sentImages } from '../sent';
+import { imagesShown } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import { stopOf } from '../stop';
-import { type ConversationState, type Conversations, type Stopped, steadyState } from '../store';
+import { type ConversationState, type Conversations, type Stopped, shownBlocks, steadyState } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
 import { toggleTerminal } from '../terminal/live';
 import { type SidePane, sidePanes, subscribeTerminal, terminalOpen } from '../terminal/pane';
@@ -180,13 +180,15 @@ function ConversationView({
 
   const follow = useFollowEnd();
   const blocks = state?.transcript.blocks ?? [];
+  /** What the transcript draws: also a command that is still being prepared. */
+  const onPage = state ? shownBlocks(state) : [];
   const dock = useApprovalDock(blocks);
   // Opened from home with its first message on the way: the welcome card would show for a moment and be replaced, so
   // the conversation waits quietly for that message instead, unless the send fails.
   const [firstOnItsWay, setFirstOnItsWay] = useState(() => sendWaitingFor(sessionId));
   useEffect(() => {
-    if (blocks.length > 0 || error) setFirstOnItsWay(false);
-  }, [blocks.length, error]);
+    if (onPage.length > 0 || error) setFirstOnItsWay(false);
+  }, [onPage.length, error]);
   // What the owner sends goes in at the end, so the transcript goes there with it. A message queued behind a running
   // turn shows above the box instead, and the reader keeps their place.
   const busyNow = state?.status.busy ?? false;
@@ -437,7 +439,7 @@ function ConversationView({
   // the newest turn's last row; before the first block, they follow the welcome.
   const tail = busyLine || (hatch && <HatchHold key={hatch.key} seconds={hatch.seconds} onDone={dropHatch} />);
   const showOutput = outputAt !== undefined && outputAt === state.transcript.turnId;
-  const empty = blocks.length === 0 && !showOutput;
+  const empty = onPage.length === 0 && !showOutput;
 
   const heading = conversationHeading(state.status);
   // Only a conversation in a project folder has changes to show (code and work mode).
@@ -784,9 +786,13 @@ function LiveTranscript({
   conversations: Conversations;
   session: string;
 }): ReactNode {
-  const now = () => conversations.get(session)?.transcript.blocks;
-  const blocks = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now) ?? [];
-  return <Transcript {...rest} session={session} blocks={blocks} sentImages={sentImages(session, blocks)} />;
+  const now = () => {
+    const state = conversations.get(session);
+    return state && shownBlocks(state);
+  };
+  const shown = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now) ?? [];
+  const images = imagesShown(session, conversations.get(session)?.transcript.blocks ?? [], shown);
+  return <Transcript {...rest} session={session} blocks={shown} sentImages={images} />;
 }
 
 /**

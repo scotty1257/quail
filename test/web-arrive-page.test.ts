@@ -22,12 +22,13 @@ const win = installFakeWindow();
 let createRoot: typeof import('react-dom/client').createRoot;
 let Transcript: typeof import('../web/src/views/Transcript').Transcript;
 let Conversations: typeof import('../web/src/store').Conversations;
+let shownBlocks: typeof import('../web/src/store').shownBlocks;
 const mounted: { root: Root; node: FakeNode }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ Transcript } = await import('../web/src/views/Transcript'));
-  ({ Conversations } = await import('../web/src/store'));
+  ({ Conversations, shownBlocks } = await import('../web/src/store'));
 });
 
 // The page's clock stands still, so a fade or a move a test looks at has not finished however slowly the test runs.
@@ -56,7 +57,7 @@ function Page({ conversations, sessionId }: { conversations: Store; sessionId: s
   );
   if (!state) return null;
   return createElement(Transcript, {
-    blocks: state.transcript.blocks,
+    blocks: shownBlocks(state),
     onAnswer: async () => true,
     live: state.status.busy,
     session: sessionId,
@@ -210,6 +211,42 @@ describe('motion in a conversation the page is watching', () => {
     expect(moved[0]).toBe('step-in: DoneRead (read_file)src/bench.tsread 3 lines4 ms');
     expect(moved[1]).toBe('arrive:  Move it out.');
     expect(moved[2]).toMatch(/^rise-card: Run this command\?npm test/);
+  });
+
+  it('raises a command once: as it is prepared, and not again as the message it wrote', async () => {
+    const p = await page();
+    await p.attach('s');
+    await p.show('s');
+    await p.fenceReturns();
+    const status = { kind: 'status.changed', mode: 'chat', model: 'm', auto: false, planMode: false };
+    await p.frame('s', { controller: { ...status, busy: true, command: '/slow one' } });
+    expect(p.moving()).toEqual([expect.stringMatching(/^rise-message: .*\/slow one/)]);
+    const line = '/slow one';
+    await p.frame('s', { turnId: 't1', controller: { kind: 'turn.started', turnId: 't1', input: 'Look here.', line } });
+    expect(p.node.querySelectorAll('.row-user').map((n) => n.textContent)).toEqual([
+      expect.stringContaining('Look here.'),
+    ]);
+    expect(p.moving()).toEqual([]);
+    // The next message is new, even when the same command wrote it.
+    await p.frame('s', {
+      turnId: 't2',
+      controller: { kind: 'turn.started', turnId: 't2', input: 'Look there.', line },
+    });
+    expect(p.moving()).toContainEqual(expect.stringMatching(/^rise-message: .*Look there\./));
+  });
+
+  it('raises the message sent after a command that was stopped', async () => {
+    const p = await page();
+    await p.attach('s');
+    await p.show('s');
+    await p.fenceReturns();
+    await p.userSays('s', 't1', 'Hello.');
+    const status = { kind: 'status.changed', mode: 'chat', model: 'm', auto: false, planMode: false };
+    await p.frame('s', { controller: { ...status, busy: true, command: '/slow one' } });
+    await p.frame('s', { controller: { ...status, busy: false } });
+    expect(p.node.querySelectorAll('.row-user')).toHaveLength(1);
+    await p.userSays('s', 't2', 'Something else.');
+    expect(p.moving()).toContainEqual(expect.stringMatching(/^rise-message: .*Something else\./));
   });
 
   it("raises the owner's new message and fades in an answer that arrives live, from its first words", async () => {

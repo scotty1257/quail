@@ -373,3 +373,19 @@ export function sentImages(sessionId: string, blocks: readonly SentBlock[]): Rea
   }
   return map;
 }
+
+/**
+ * The images under each message as the page shows the conversation (`shown`, see shownBlocks): a command that is still
+ * being prepared shows its own too. No turn has it yet, so its send is known by its line.
+ */
+export function imagesShown(
+  sessionId: string,
+  blocks: readonly SentBlock[],
+  shown: readonly SentBlock[],
+): ReadonlyMap<string, string[]> {
+  const images = sentImages(sessionId, blocks);
+  const command = shown.length > blocks.length ? shown.at(-1) : undefined;
+  if (!command) return images;
+  const send = sessions.get(sessionId)?.pending.find((s) => s.turnId === undefined && s.text === command.text);
+  return send ? new Map([...images, [command.id, send.images]]) : images;
+}

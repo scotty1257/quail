@@ -257,7 +257,13 @@ function useKept<T>(value: T): T {
  */
 function useArrived(session: string, caughtUp: boolean, blocks: readonly Block[]): Arrivals {
   const seen = useRef<Arrivals | undefined>(undefined);
-  seen.current = nextArrivals(seen.current, { session, caughtUp, ids: blocks.map((b) => b.id) }, Date.now());
+  const now = {
+    session,
+    caughtUp,
+    ids: blocks.map((b) => b.id),
+    message: blocks.findLast((b) => b.kind === 'user')?.id,
+  };
+  seen.current = nextArrivals(seen.current, now, Date.now());
   return seen.current;
 }
 

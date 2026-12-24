@@ -115,6 +115,8 @@ export interface Arrivals {
   known: ReadonlySet<string>;
   /** The blocks that arrived while the page watched live, by the time they arrived, for ARRIVAL_HOLD_MS. */
   arrived: ReadonlyMap<string, number>;
+  /** The newest message of the owner's. */
+  message?: string;
 }
 
 /**
@@ -122,21 +124,31 @@ export interface Arrivals {
  * between two looks at the same conversation while it is caught up. Opening or switching to a conversation, or a
  * look while it is not caught up (a replay, a rebuild), adds the blocks to `known` with no arrival, so on the switch
  * to caught up everything already present counts as the first render.
+ *
+ * `message` is the owner's newest one. A command being prepared stands there until the message it wrote takes its
+ * place (shownBlocks): that one moved into place as the command, so it does not arrive again.
  */
 export function nextArrivals(
   prev: Arrivals | undefined,
-  now: { session: string; caughtUp: boolean; ids: readonly string[] },
+  now: { session: string; caughtUp: boolean; ids: readonly string[]; message?: string },
   at: number,
 ): Arrivals {
   const same = prev?.session === now.session;
   const known = same ? prev.known : new Set<string>();
   const fresh = now.ids.filter((id) => !known.has(id));
   const kept = same ? [...prev.arrived].filter(([, t]) => at - t < ARRIVAL_HOLD_MS) : [];
-  const unchanged = same && fresh.length === 0 && kept.length === prev.arrived.size && prev.caughtUp === now.caughtUp;
+  const unchanged =
+    same &&
+    fresh.length === 0 &&
+    kept.length === prev.arrived.size &&
+    prev.caughtUp === now.caughtUp &&
+    prev.message === now.message;
   if (unchanged) return prev;
   const watching = same && prev.caughtUp && now.caughtUp;
   const arrived = new Map(kept);
-  if (watching) for (const id of fresh) arrived.set(id, at);
+  const replaced = same && prev.message !== undefined && !now.ids.includes(prev.message);
+  const arriving = replaced ? fresh.filter((id) => id !== now.message) : fresh;
+  if (watching) for (const id of arriving) arrived.set(id, at);
   const startsWatching = now.caughtUp && !watching;
   return {
     session: now.session,
@@ -144,6 +156,7 @@ export function nextArrivals(
     watch: (prev?.watch ?? 0) + (startsWatching ? 1 : 0),
     known: fresh.length ? new Set([...known, ...fresh]) : known,
     arrived,
+    message: now.message,
   };
 }
 

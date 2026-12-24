@@ -435,6 +435,11 @@ message sent after it waits; behind a turn it is in the queue under its line, an
 `turn.interrupt` ends the writing, and the reply to `command.invoke` is then `cancelled`: nothing was sent. When it
 fails, the reply is `invalid` with why, and what waits behind it runs.
 
+While a command that holds the conversation writes its message, the `status.changed` with `busy: true` names it in
+`command`: its line, as it was typed. A client shows that line as the newest message until `turn.started` brings the
+message, or a `busy` without `command` says that none came. A command that is ready at once is not announced. After a
+replay from the saved conversation the frame comes again, last but for the queue and the open questions.
+
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
 left out when there are none. In `images` it says how many images each of them has, and leaves it out when none has any.

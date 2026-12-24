@@ -59,6 +59,11 @@ export interface StatusLine {
 export interface ConversationState {
   transcript: TranscriptState;
   /**
+   * The command that is being prepared, as the message it will be: its line stands under the transcript (shownBlocks)
+   * until its turn brings the message it wrote, or it ended without one.
+   */
+  preparing?: Block;
+  /**
    * How each turn performed (tok/s, time to first token, prefill, requests), folded from the same frames as the
    * transcript (src/interaction/turnstats.ts), so the line under a finished answer says what the terminal's does. A
    * reconnect that replays the hub's buffered frames brings it back; a conversation rebuilt from its saved messages
@@ -182,7 +187,7 @@ function phased(s: ConversationState, sessionId: string, turn: WatchedTurn | und
     mode: s.status.mode,
     awaiting: s.awaiting,
     caughtUp: s.caughtUp,
-    blocks: s.transcript.blocks,
+    blocks: shownBlocks(s),
     draft: s.draft,
     ended: s.ended,
     turn,
@@ -220,6 +225,30 @@ export function steadyState(
   return steady ? prev : next;
 }
 
+/** The blocks shown for each command being prepared, so the same transcript gives the same list. */
+const withPreparing = new WeakMap<Block, { blocks: Block[]; shown: Block[] }>();
+
+/** The conversation as the page shows it: the transcript, then the command being prepared, if one is. */
+export function shownBlocks(s: ConversationState): Block[] {
+  const { blocks } = s.transcript;
+  if (!s.preparing) return blocks;
+  const last = withPreparing.get(s.preparing);
+  if (last?.blocks === blocks) return last.shown;
+  const shown = [...blocks, s.preparing];
+  withPreparing.set(s.preparing, { blocks, shown });
+  return shown;
+}
+
+/** The command being prepared after a frame: a status frame that says quail is busy names it or ends it. */
+function preparingAfter(s: ConversationState, f: EventFrame): Block | undefined {
+  const c = f.controller;
+  if (c?.kind === 'turn.started') return undefined;
+  if (c?.kind !== 'status.changed' || typeof c.busy !== 'boolean') return s.preparing;
+  if (!c.busy || typeof c.command !== 'string') return undefined;
+  const id = `preparing-${f.seq}`;
+  return { id, kind: 'user', turnId: id, text: c.command, ...(f.at === undefined ? {} : { at: f.at }) };
+}
+
 /** Everything a frame changes but the phase. */
 function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
@@ -233,6 +262,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     awaiting: awaitingAfter(s, f),
     draft: draftAfter(s, f),
     running: runningAfter(s, f),
+    preparing: preparingAfter(s, f),
     lastSeq: f.seq,
   };
   if (f.event?.type === 'tool_end') {

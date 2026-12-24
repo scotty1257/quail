@@ -107,12 +107,31 @@ async function openPage() {
     frames
       .filter((f): f is EventFrame => f.kind === 'event')
       .flatMap((f) => (f.controller?.kind === kind ? [f.controller as Record<string, unknown>] : []));
+  const busyFrames = () =>
+    controllers('status.changed').flatMap(({ busy, command }) =>
+      busy === undefined ? [] : [{ busy, ...(command === undefined ? {} : { command }) }],
+    );
   return {
     ask: (method: string, params: Record<string, unknown> = {}) => ask(method, { sessionId, ...params }),
     say: (text: string) => result('turn.submit', { sessionId, text, queue: true }),
     /** What each turn that started was sent as, oldest first. */
     turns: () => controllers('turn.started').map((c) => c.line ?? c.input),
     queue: () => controllers('queue.updated').at(-1)?.items ?? [],
+    /** The status frames that say whether quail is busy, with the command it prepares. */
+    statuses: () => busyFrames(),
+    preparing: () => busyFrames().at(-1),
+    /** What a page that has to start over is told last. */
+    reopened: async () => {
+      const seen: Frame[] = [];
+      const other = hub.attach({ send: (f) => seen.push(f) });
+      const params = { sessionId, afterSeq: 1, generation: 'an engine before this one' };
+      await other.handle({ kind: 'request', requestId: `r${++n}`, method: 'session.attach', params } as never);
+      return vi.waitFor(() => {
+        const last = seen.filter((f): f is EventFrame => f.kind === 'event').at(-1);
+        if (!last) throw new Error('nothing was replayed');
+        return last.controller;
+      }, WAIT);
+    },
     busy: () => controllers('status.changed').findLast((c) => 'busy' in c)?.busy,
     ended: (count: number) => vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(count), WAIT),
   };
@@ -131,6 +150,32 @@ describe('a command that takes a moment to write its message', () => {
     await page.ended(2);
     expect(page.turns()).toEqual(['/slow one', 'after']);
     expect(JSON.stringify(fake.requests[0])).toContain('opened');
+  });
+
+  it('is named to every page while it is prepared, also to one that opens meanwhile', async () => {
+    const page = await openPage();
+    fake.script = [{ content: 'One.' }, { content: 'Two.' }];
+    const command = page.ask('command.invoke', { line: '/slow one' });
+    await vi.waitFor(() => expect(page.preparing()).toEqual({ busy: true, command: '/slow one' }), WAIT);
+    // A page that missed frames starts over from the saved conversation, which has nothing of the command.
+    expect(await page.reopened()).toMatchObject({ kind: 'status.changed', busy: true, command: '/slow one' });
+    openGate();
+    await command;
+    await page.ended(1);
+    // One that is ready at once starts its turn with nothing said before.
+    const said = page.statuses().length;
+    await page.ask('command.invoke', { line: '/plain' });
+    await page.ended(2);
+    expect(page.statuses().slice(said)).toEqual([]);
+  });
+
+  it('is no longer named once it was stopped', async () => {
+    const page = await openPage();
+    const command = page.ask('command.invoke', { line: '/slow one' });
+    await vi.waitFor(() => expect(page.preparing()?.command).toBe('/slow one'), WAIT);
+    await page.ask('turn.interrupt');
+    expect((await command).ok).toBe(false);
+    expect(page.preparing()).toEqual({ busy: false });
   });
 
   it.each([['/slow'], ['/tools:ask'], ['/plain'], ['/careful']])(
