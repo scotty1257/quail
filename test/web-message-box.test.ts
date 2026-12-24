@@ -443,14 +443,15 @@ describe('a composer the owner has left', () => {
     ]);
   });
 
-  it('follows the owner to a new conversation when its own is gone, and says where it is', async () => {
+  it('follows the owner to a new conversation when its own is gone, below what is there, and says where it is', async () => {
     const errors: string[] = [];
     const fail = sendingFromA(errors);
     moveHome('a', undefined);
     const home = composer(undefined, { onError: (m) => errors.push(m) });
+    // Ahead of it, a failed `/command` would take these words as its arguments.
     home.c.type('typed since');
     await fail();
-    expect(home.text()).toBe('first try\n\ntyped since');
+    expect(home.text()).toBe('typed since\n\nfirst try');
     expect(unsentStore.get('a')).toBeUndefined();
     const said = 'A message was not sent, because its conversation is gone. It is in the message box on New.';
     expect(errors).toEqual([said]);

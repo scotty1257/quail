@@ -188,7 +188,10 @@ function trim(): void {
   lighten(({ text, attached, dropped = 0 }) => ({ text, attached: [], dropped: dropped + attached.length }));
 }
 
-/** Gives New's box something of a conversation that is gone, and notes it for that conversation's page. */
+/**
+ * Gives New's box something of a conversation that is gone, and notes it for that conversation's page. Below what is
+ * there, which was begun as a new conversation: a failed `/command` ahead of it would take it as its arguments.
+ */
 function takeHome(sessionId: string, late: Late): void {
   const { any, dropped, ...before } = moved.get(sessionId) ?? NONE_MOVED;
   moved.set(sessionId, {
@@ -196,7 +199,7 @@ function takeHome(sessionId: string, late: Late): void {
     any: any || late.text !== '' || late.attached.length > 0,
     dropped: dropped + (late.dropped ?? 0),
   });
-  unsentStore.arrive(HOME, late);
+  unsentStore.arrive(HOME, { ...late, place: undefined, after: true });
   changed();
 }
 
@@ -298,8 +301,7 @@ export function moveHome(sessionId: string, left: Unsent | undefined, waitingIma
   // Out first: counted twice, its images would push out another draft's.
   kept.delete(sessionId);
   coming.delete(sessionId);
-  // Below what is there: that was begun as a new conversation.
-  if (left && !closed) takeHome(sessionId, { ...left, after: true });
+  if (left && !closed) takeHome(sessionId, left);
 }
 
 /** Drops home's unsent `text`: it went with the conversation home opened. Anything typed there since stays. */
@@ -348,7 +350,7 @@ export function moveDeleted(sessionId: string, queued?: Queued): void {
   const waitingImages = queued && imagesQueued(queued);
   if (before) {
     moved.set(sessionId, { ...before, waiting: waitingImages ?? 0, queueKnown: true });
-    takeHome(sessionId, { text: queue.join(GAP), attached: [], after: true });
+    takeHome(sessionId, { text: queue.join(GAP), attached: [] });
   } else moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
   const left = moved.get(sessionId);
   const line = leftLine(left);
