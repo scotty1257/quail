@@ -49,7 +49,8 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   or neither), to edit or drop. A `queue.updated` event lists what waits. A turn the owner stops leaves the queue waiting
   (see `queue.send`, protocol 1.20). What waits is saved with the conversation: when it is opened again, a
   `queue.updated` event follows its replay, and none of it is sent until the client sends one (`queue.send`), whatever
-  else runs; the rest then follow it.
+  else runs; the rest then follow it. A message queued after that is not held back by them: it runs when its turn ends,
+  and sending it leaves them waiting.
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client

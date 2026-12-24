@@ -306,6 +306,81 @@ describe('a queued message when its conversation closes', () => {
     await waitFor(() => (texts().at(-1)?.includes('And before that?') ? true : undefined), 'the queued message');
   });
 
+  describe('from before a restart, with others queued since', () => {
+    const OLD = 'then delete the old branch';
+    /** A page on a conversation reopened with this message waiting, and a turn of its own under way: `text`. */
+    async function reopened(text: string, reply: Record<string, unknown>) {
+      hub = newHub();
+      const sessionId = await queuedBehind(client(), { text: OLD });
+      await hub.closeAll();
+      hub = newHub();
+      const c = client();
+      await c.result('session.open', { cwd: root, resume: sessionId });
+      const start = async () => {
+        fake.script = [reply, { content: 'two' }, { content: 'three' }];
+        const asked = fake.requests.length;
+        await c.result('turn.submit', { sessionId, text });
+        await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+      };
+      return { c, sessionId, start };
+    }
+    const sent = (text: string) => waitFor(() => (texts().at(-1)?.includes(text) ? true : undefined), text);
+    /** Nothing runs any more, and the old message is still the owner's to send. */
+    async function oldStays(c: ReturnType<typeof client>) {
+      await waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the last turn');
+      await new Promise((r) => setTimeout(r, 60));
+      expect(texts().filter((t) => t.includes(OLD))).toEqual([]);
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [OLD] });
+    }
+
+    it('stays, and one queued behind a new turn goes after it', async () => {
+      const { c, sessionId, start } = await reopened('new one', { content: 'one', delayMs: 40 });
+      await start();
+      await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      await sent('new two');
+      await oldStays(c);
+    });
+
+    it('stays, and one queued by another client goes', async () => {
+      const { c, sessionId, start } = await reopened('new one', { content: 'one', delayMs: 40 });
+      await start();
+      const second = client();
+      await second.result('session.attach', { sessionId });
+      await second.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      await sent('new two');
+      await oldStays(c);
+    });
+
+    it('stays when the owner sends only the one queued since', async () => {
+      const { c, sessionId, start } = await reopened('new one', { hang: true });
+      await start();
+      await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      await c.result('turn.interrupt', { sessionId });
+      await waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the stopped turn');
+      await c.result('queue.send', { sessionId, index: 1, text: 'new two' });
+      await sent('new two');
+      await oldStays(c);
+    });
+
+    it('dropped while they wait, does not hold them back', async () => {
+      const { c, sessionId, start } = await reopened('new one', { content: 'one', delayMs: 40 });
+      await start();
+      await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      expect(await c.result('queue.recall', { sessionId, index: 0, text: OLD })).toEqual({ text: OLD });
+      await sent('new two');
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [] });
+    });
+
+    it('stays after /clear, and one queued in the new conversation goes', async () => {
+      const { c, sessionId, start } = await reopened('new one', { content: 'one', delayMs: 40 });
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      await start();
+      await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
+      await sent('new two');
+      await oldStays(c);
+    });
+  });
+
   it('is still there when the page closes the conversation just as the engine stops', async () => {
     hub = newHub();
     const c = client();

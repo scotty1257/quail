@@ -135,11 +135,8 @@ interface Live {
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
    */
   queue: Input[];
-  /**
-   * Nothing in the queue starts, whatever else ends, until the owner sends one of its messages (sendQueued) or none is
-   * left: it came back with a saved conversation, and may be weeks old, or the conversation is closing (retire).
-   */
-  queueHeld: boolean;
+  /** The conversation is closing (retire): what waits is saved with it, and nothing more in the queue starts. */
+  closing: boolean;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<
     string,
@@ -436,14 +433,15 @@ export class SessionHost {
       model,
       ...savedConversation(resumed),
     });
-    const queue = savedQueue(resumed?.queued ?? null);
+    // Messages that were waiting when it closed wait again, and only the owner sends them.
+    const queue = savedQueue(resumed?.queued ?? null).map((input): Input => ({ ...input, forOwner: true }));
     const live: Live = {
       session,
       seq: 0,
       turns: 0,
       working: new Map(),
       queue,
-      queueHeld: queue.length > 0,
+      closing: false,
       prompts: new Map(),
       approvals: new Map(),
       promptCount: 0,
@@ -487,7 +485,6 @@ export class SessionHost {
       linkViewer();
       const { messages, numbering } = session.conversation.view;
       for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
-      // Messages that were waiting when it closed wait again, and only the owner sends them (Live.queueHeld).
       if (live.queue.length) this.emitController(live, undefined, queueFrame(live));
     });
   }
@@ -596,9 +593,9 @@ export class SessionHost {
 
   /**
    * A queued message comes back to the composer: the newest (the terminal's ↑ on a queued message), or the one the
-   * client names by its place and its words, to edit or to drop. The queue only loses messages from its front (a turn
-   * starts) or by a recall, so a message the client saw at `index` is there or before it; the nearest with its words
-   * is the one, and none at all means it has gone to quail already.
+   * client names by its place and its words, to edit or to drop. Messages only ever leave the queue (a turn starts, a
+   * recall) or join it at the end, so a message the client saw at `index` is there or before it; the nearest with its
+   * words is the one, and none at all means it has gone to quail already.
    */
   private recall(live: Live, at?: QueuedName): Served {
     const index = queuedAt(live.queue.map(queueLabel), at);
@@ -613,16 +610,17 @@ export class SessionHost {
 
   /**
    * Runs the queued message the client names now, whole as it was queued: a message a stopped turn left waiting goes
-   * only when the owner says so. The rest of the queue follows it as after any turn, so all of it goes on this
-   * client's word, and attaches no more than this client may.
+   * only when the owner says so. The rest follows as after any turn, those kept for the owner too when this was one of
+   * them; so all of it may go on this client's word, and attaches no more than this client may.
    */
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     const index = queuedAt(live.queue.map(queueLabel), at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     live.queue = live.queue.map((queued) => sentBy(queued, sender));
-    live.queueHeld = false;
     const [input] = live.queue.splice(index, 1);
+    // Sending one that was queued since says nothing about the ones from before.
+    if (input.forOwner) for (const waiting of live.queue) waiting.forOwner = undefined;
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
       this.queueChanged(live);
@@ -631,7 +629,6 @@ export class SessionHost {
   }
 
   private queueChanged(live: Live): void {
-    if (!live.queue.length) live.queueHeld = false;
     this.emitController(live, live.turn?.turnId, queueFrame(live));
     this.saveQueue(live);
   }
@@ -1144,11 +1141,12 @@ export class SessionHost {
     if (outcome !== 'interrupted') this.runQueued(live);
   }
 
-  /** Start the oldest waiting message, when nothing holds the conversation any more. */
+  /** Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. */
   private runQueued(live: Live): void {
-    if (held(live) || this.live !== live || live.queueHeld) return;
-    const next = live.queue.shift();
-    if (next === undefined) return;
+    if (held(live) || this.live !== live || live.closing) return;
+    const index = live.queue.findIndex((input) => !input.forOwner);
+    if (index < 0) return;
+    const [next] = live.queue.splice(index, 1);
     this.queueChanged(live);
     this.startTurn(live, next);
   }
@@ -1204,7 +1202,7 @@ export class SessionHost {
    * and waits for them to end, so the session can be saved as they left it, with the messages still queued.
    */
   private async retire(live: Live): Promise<void> {
-    live.queueHeld = true;
+    live.closing = true;
     this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
