@@ -7,7 +7,7 @@ import { compactNotice } from '../src/agent/compaction';
 import { Conversation } from '../src/agent/conversation';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { FakeOllama, renderFake } from './fake-ollama';
+import { FakeOllama, held, renderFake } from './fake-ollama';
 import { digestReply, isDigestRequest, isDroppedTurnsRequest } from './side-requests';
 
 const fake = new FakeOllama();
@@ -605,12 +605,14 @@ describe('saving during a long turn', () => {
     const s = await session('code', { escalateAfter: 0 });
     s.auto = true;
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');
-    fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done', delayMs: 400 }];
+    const { until, release } = held();
+    fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done', until }];
     const running = collect(s.run('read a.txt', { signal: sig(), approve: yes }));
     await vi.waitFor(() => expect(fake.requests).toHaveLength(2));
     // The second request is still being answered: the first step's tool result is already on disk.
     const saved = loadSessionById(s.id);
     expect(saved?.messages.some((m) => m.role === 'tool' && m.content.includes('hello'))).toBe(true);
+    release();
     await running;
   });
 });

@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { isLooping, routeThinking, toggleBrokeCache } from '../src/agent/think';
 import { type Config, DEFAULTS } from '../src/config';
@@ -84,6 +84,15 @@ describe('router and watchdog in the loop', () => {
       evs.push(e);
     return evs;
   };
+  /** Lets the fake server and the client do their real work until `check` holds, while the timers stand still. */
+  async function networkUntil(check: () => boolean) {
+    const end = Date.now() + 4000;
+    while (!check()) {
+      if (Date.now() > end) throw new Error('the reply did not arrive');
+      await new Promise((r) => setImmediate(r));
+    }
+    await new Promise((r) => setImmediate(r));
+  }
   const call = (name: string, args: Record<string, unknown>) => ({
     tool_calls: [{ function: { name, arguments: args } }],
   });
@@ -109,11 +118,32 @@ describe('router and watchdog in the loop', () => {
     expect(fake.requests.map((r) => r.think)).toEqual([true, true]);
   });
 
+  // Its timers are moved on by hand, a word at a time: with real ones a busy Mac let the 0.3 s run out between two
+  // words 40 ms apart (#345).
   it('does not time out a request that keeps streaming', async () => {
     const s = await session({ watchdog: { requestSec: 0.3, maxTokens: 0 } });
-    fake.script = [{ content: 'a b c d e f g h i j k l m n o p q r s t', delayMs: 40 }]; // ~0.8 s, steady
-    const evs = await go(s, 'go');
-    expect(evs.some((e) => e.type === 'notice')).toBe(false);
+    const words = 'a b c d e f g h i j k l m n o p q r s t'.split(' ');
+    fake.script = [{ content: words.join(' '), delayMs: 40 }]; // 0.8 s, steady
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let shown = '';
+      const evs: AgentEvent[] = [];
+      const turn = (async () => {
+        for await (const e of s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' })) {
+          evs.push(e);
+          if (e.type === 'text') shown += e.text;
+        }
+      })();
+      await networkUntil(() => fake.requests.length === 1);
+      for (let i = 1; i <= words.length; i++) {
+        vi.advanceTimersByTime(40);
+        await networkUntil(() => shown.trim() === words.slice(0, i).join(' '));
+      }
+      await turn;
+      expect(evs.some((e) => e.type === 'notice')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(s.conversation.view.messages.at(-1)!.content).toMatch(/^a b c/);
   });
 

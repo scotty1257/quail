@@ -15,7 +15,7 @@ import { reviseConversation } from '../src/interaction/revise';
 import { runCommand } from '../src/interaction/slash';
 import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 
 const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
 const harness = (content: string): StoredMessage => ({ role: 'user', kind: 'harness', content });
@@ -480,10 +480,12 @@ describe('cutting a session', () => {
 
     it('gives up without a summary when messages were cut while the summary was being written', async () => {
       const s = await threeTurns();
-      fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
+      const { until, release } = held();
+      fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
       const compacting = s.compact();
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
       s.cutTo(0);
+      release();
       expect(await compacting).toBe('changed');
       expect(s.conversation.view.summary).toBe('');
       expect(s.conversation.view.pinned.task).toBe('');
@@ -494,10 +496,12 @@ describe('cutting a session', () => {
     it('gives up when a message was added meanwhile', async () => {
       const s = await threeTurns();
       const count = s.conversation.view.messages.length;
-      fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
+      const { until, release } = held();
+      fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
       const compacting = s.compact();
       await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
       s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'one more' }] });
+      release();
       expect(await compacting).toBe('changed');
       expect(s.conversation.view.summary).toBe('');
       expect(s.conversation.view.messages).toHaveLength(count + 1);

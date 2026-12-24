@@ -106,7 +106,8 @@ describe('work mode tools', () => {
     } finally {
       killJobsIn(cwd);
     }
-  });
+    // run_command itself waits 3 s before it leaves a command in the background.
+  }, 15_000);
 
   it('leave out the plan tools, code navigation, API docs, subagents and the screen tool in a session', () => {
     const cwd = projectDir();

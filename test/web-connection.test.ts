@@ -10,7 +10,7 @@ import * as store from '../src/store/db';
 import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
 import { liveActivity } from '../web/src/live';
 import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 
 type EventFrame = Extract<Frame, { kind: 'event' }>;
 
@@ -200,7 +200,8 @@ describe('Connection', () => {
     await whole.submit(one, 'count');
     const reference = await waitFor(() => ended(whole.get(one)), 'the reference run');
 
-    fake.script = [slowReply()];
+    const { until, release } = held();
+    fake.script = [{ first: 'one ', content: 'two three four five six seven eight nine ten', until }];
     const { connection, sockets, states } = connect();
     const conversations = new Conversations(connection);
     const id = await conversations.open({ cwd: project(), mode: 'chat' });
@@ -211,6 +212,7 @@ describe('Connection', () => {
     );
     sockets[0].drop();
     await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'the reconnect');
+    release();
     const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
     expect(states).toContain('offline');
     expect(shape(after)).toEqual(shape(reference));
@@ -222,7 +224,8 @@ describe('Connection', () => {
   it('reset clears and rebuilds', async () => {
     await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
-    fake.script = [slowReply()];
+    const { until, release } = held();
+    fake.script = [{ first: 'one ', content: 'two three four five six seven eight nine ten', until }];
     let reconnect: (() => void) | undefined;
     const { connection, sockets } = connect((_ms, fn) => {
       reconnect = fn;
@@ -236,6 +239,7 @@ describe('Connection', () => {
     );
     sockets[0].drop();
     // Let the turn finish while the client is away, so the hub's three frames no longer reach back to it.
+    release();
     await waitFor(() => (hub.live()[0]?.busy === false ? 1 : undefined), 'the turn to end on the server');
     await waitFor(() => reconnect, 'the retry to be scheduled');
     reconnect?.();
@@ -1020,9 +1024,11 @@ describe('a command that holds the conversation (/compact) on a page', () => {
 
   it('the page that typed /compact shows quail working until the summary is written, then idle', async () => {
     const { conversations, id, connection } = await threeTurns();
-    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 300 } : undefined);
+    const { until, release } = held();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
     const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });
     await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the page to show quail working');
+    release();
     await compacting;
     await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), 'the page to show quail idle');
   });

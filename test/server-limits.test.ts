@@ -103,19 +103,34 @@ describe('quail serve: session limits', () => {
     expect((await create(s)).status).toBe(201);
   });
 
+  // The server's clock and its sweep, moved on by hand: a real limit short enough to wait for ran out on a busy Mac
+  // while the session was still being set up (#345).
+  const IDLE_MS = 60_000;
+  const holdTime = () => vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('forgets a session left idle past the TTL', async () => {
-    const s = await start({ sessionIdleMs: 150 });
+    holdTime();
+    const s = await start({ sessionIdleMs: IDLE_MS });
     const { id } = await create(s).then((r) => r.json());
+    vi.advanceTimersByTime(IDLE_MS - 1);
+    // This request is a use, so the time left starts again.
     expect((await fetch(`${baseOf(s)}/sessions/${id}`, { headers })).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 400));
+    vi.advanceTimersByTime(IDLE_MS - 1);
+    expect((await fetch(`${baseOf(s)}/sessions/${id}`, { headers })).status).toBe(200);
+    vi.advanceTimersByTime(2 * IDLE_MS);
     expect((await fetch(`${baseOf(s)}/sessions/${id}`, { headers })).status).toBe(404);
   });
 
   it("aborts an expired session's running turn", async () => {
-    const s = await start({ sessionIdleMs: 300 });
+    holdTime();
+    const s = await start({ sessionIdleMs: IDLE_MS });
     const { id } = await create(s).then((r) => r.json());
     fake.script = [{ hang: true }];
     const before = fake.aborted;
+    const asked = fake.requests.length;
     const turn = fetch(`${baseOf(s)}/sessions/${id}/messages`, {
       method: 'POST',
       headers,
@@ -123,6 +138,8 @@ describe('quail serve: session limits', () => {
     })
       .then((r) => r.text())
       .catch(() => '');
+    await vi.waitFor(() => expect(fake.requests.length).toBeGreaterThan(asked), { timeout: 3000 });
+    vi.advanceTimersByTime(2 * IDLE_MS);
     await vi.waitFor(() => expect(fake.aborted).toBeGreaterThan(before), { timeout: 3000 });
     await turn;
     expect((await fetch(`${baseOf(s)}/sessions/${id}`, { headers })).status).toBe(404);

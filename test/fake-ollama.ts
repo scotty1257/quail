@@ -35,6 +35,8 @@ export type Reply = {
    * delayMs long enough on a quiet Mac runs out on a busy one, and the turn is over before the test has acted (#345).
    */
   until?: Promise<unknown>;
+  /** FakeOllama: content streamed before `until`, for a test that acts in the middle of a reply. */
+  first?: string;
   doneReason?: string;
   /** Stream the content, then close the response without the final chunk (a server that died mid-reply). */
   truncate?: boolean;
@@ -157,7 +159,6 @@ export class FakeOllama {
         });
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
         if (r.hang) return; // never answers; the client must cancel
-        await r.until;
         const prompt = (this.thinkInTemplate ? `<think=${j.think}>` : '') + renderFake(j);
         const last = this.lastPrompt.get(j.model) ?? '';
         let common = 0;
@@ -182,6 +183,8 @@ export class FakeOllama {
           }
           return true;
         };
+        if (r.first && !(await send('content', r.first))) return;
+        await r.until;
         if (r.thinking && !(await send('thinking', r.thinking))) return;
         if (!(await send('content', r.content ?? ''))) return;
         if (r.truncate) return res.end();

@@ -14,7 +14,7 @@ import { createMcpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
 import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -132,13 +132,15 @@ describe('the session hub', () => {
     await whole.result('turn.submit', { sessionId: one, text: 'count' });
     await waitFor(() => controllerOf(whole.events(), 'turn.ended'), 'the first run to end');
 
-    fake.script = [slowReply()];
+    const { until, release } = held();
+    fake.script = [{ first: 'one ', content: 'two three four five six seven eight', delayMs: 15, until }];
     const a = client();
     const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
     const { sessionId, generation } = opened as { sessionId: string; generation: string };
     await a.result('turn.submit', { sessionId, text: 'count' });
     await waitFor(() => a.events().find((f) => f.event?.type === 'text'), 'the first streamed text');
     a.conn.detach();
+    release();
     const seen = a.events();
     const lastSeen = seen.at(-1)?.seq ?? 0;
 
@@ -545,7 +547,8 @@ describe('the session hub', () => {
     });
 
     it('answers busy while a turn runs, as /export waits: the document would stop before the answer', async () => {
-      fake.script = [slowReply()];
+      const { until, release } = held();
+      fake.script = [{ content: 'one two three', until }];
       const a = client();
       const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
       await a.result('turn.submit', { sessionId, text: 'count' });
@@ -554,6 +557,7 @@ describe('the session hub', () => {
         code: 'busy',
         message: 'Wait for the answer to finish, then share.',
       });
+      release();
       await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
       expect((await a.call('session.share', { sessionId, format: 'html' })).ok).toBe(true);
     });
