@@ -20,7 +20,7 @@ import {
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
-import { type ComposerController, useComposerController } from '../composing';
+import { useComposerController } from '../composing';
 import type { Connection, EventFrame, Unsure } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
@@ -46,7 +46,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
-import { imagesQueued, leftIn, movedFrom, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
+import { imagesQueued, leftIn, movedFrom, moveHome, subscribeUnsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -102,12 +102,6 @@ interface ConversationProps {
   unsure?: readonly Unsure[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
-}
-
-/** What the box holds, or undefined when it is empty. */
-function unsentIn(composer: ComposerController): Unsent | undefined {
-  const { text, attached } = composer.getSnapshot();
-  return text || attached.length ? { text, attached } : undefined;
 }
 
 /** What a message sent to a conversation that could not be opened gets; the line above it says why it could not. */
@@ -390,7 +384,7 @@ function ConversationView({
   useEffect(() => {
     if (!gone) return;
     const queued = conversations.get(sessionId);
-    const edit = editing ? unsentIn(composer) : undefined;
+    const edit = editing ? composer.getSnapshot().text : undefined;
     const left = leftIn({ draft: unsentStore.get(sessionId), edit, queue: queued?.queue ?? [] });
     moveHome(sessionId, left, queued && imagesQueued(queued));
   }, [gone, sessionId]);

@@ -351,8 +351,9 @@ export const unsentStore: UnsentStore = {
 };
 
 /**
- * What is unsent in a conversation that is gone: the messages queued there, then its draft, then the message being
- * edited, whose edit has nothing left to change. Undefined when there is nothing.
+ * What is unsent in a conversation that is gone: the messages queued there, then its draft, then the words of the
+ * message being edited, whose edit has nothing left to change. The images added during the edit are kept with the draft.
+ * Undefined when there is nothing.
  */
 export function leftIn({
   draft,
@@ -360,13 +361,13 @@ export function leftIn({
   queue,
 }: {
   draft?: Unsent;
-  edit?: Unsent;
+  edit?: string;
   queue: readonly string[];
 }): Unsent | undefined {
   if (!draft && !edit && queue.length === 0) return undefined;
   return {
-    text: [...queue, draft?.text, edit?.text].filter(Boolean).join(GAP),
-    attached: [...(draft?.attached ?? []), ...(edit?.attached ?? [])],
+    text: [...queue, draft?.text, edit].filter(Boolean).join(GAP),
+    attached: draft?.attached ?? [],
     ...(draft?.dropped ? { dropped: draft.dropped } : {}),
   };
 }

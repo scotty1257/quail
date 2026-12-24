@@ -267,12 +267,29 @@ describe('what is left in a conversation that is gone', () => {
 
   it('is the draft and the edit when a message was being edited', () => {
     const draft = { text: 'half a thought', attached: [image('AAAA')], dropped: 1 };
-    const edit = { text: 'Fix the parser', attached: [image('BBBB')] };
-    expect(leftIn({ draft, edit, queue: [] })).toEqual({
+    expect(leftIn({ draft, edit: 'Fix the parser', queue: [] })).toEqual({
+      ...draft,
       text: 'half a thought\n\nFix the parser',
-      attached: [...draft.attached, ...edit.attached],
-      dropped: 1,
     });
+  });
+
+  it('has an image added during the edit once', async () => {
+    const png = `iVBORw0KGgo${'A'.repeat(5)}`;
+    const composer = createComposer({
+      connection: { request: async () => ({}) } as never,
+      onError: () => {},
+      unsent: unsentStore,
+      readFile: async () => png,
+    });
+    composer.setContext({ sessionId: 'a', held: false, queue: [] });
+    composer.type('half a thought');
+    composer.divert(async () => {});
+    composer.fill({ text: 'Fix the parser', images: [] }, { replace: true });
+    await composer.attach([{ name: 'new.png', type: 'image/png' } as File]);
+    const { text: edit } = composer.getSnapshot();
+    const left = leftIn({ draft: unsentStore.get('a'), edit, queue: [] });
+    expect(left?.text).toBe('half a thought\n\nFix the parser');
+    expect(left?.attached.map((a) => a.data)).toEqual([png]);
   });
 
   it('goes to the box of a new conversation once, however often it is asked for', () => {
