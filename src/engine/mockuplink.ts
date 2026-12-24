@@ -106,7 +106,7 @@ interface Waiting {
   /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
   asked: number;
   answers: number;
-  /** A pane's error, kept while another may still send a picture: the first, or the first that drew an outline. */
+  /** A pane's error, kept while another may still send a picture: the first with an outline, or else the last. */
   error?: PictureAnswer;
   resolve(answer: PictureAnswer): void;
   reject(error: MockupError): void;

@@ -45,8 +45,11 @@ export function startShell(
   win: Window & typeof globalThis,
   draw: (doc: Document, width: number, height: number, maxChars: number) => Promise<Drawn> = drawPicture,
 ): void {
-  // Kept now, before a mockup's script could shadow `parent`.
+  // Kept now, before a mockup's script could put its own in their place: the page would never be measured or drawn.
   const parentWindow = win.parent;
+  const setTimer = win.setTimeout.bind(win);
+  const clearTimer = win.clearTimeout.bind(win);
+  const onFrame = win.requestAnimationFrame.bind(win);
   const doc = win.document;
   for (const name of RTC_NAMES) fix(win, name, undefined);
   keepDocument(win);
@@ -77,11 +80,11 @@ export function startShell(
     const once = () => {
       if (done) return;
       done = true;
-      win.clearTimeout(undrawn);
+      clearTimer(undrawn);
       fn();
     };
-    const undrawn = win.setTimeout(once, UNDRAWN_WAIT_MS);
-    win.requestAnimationFrame(() => win.requestAnimationFrame(once));
+    const undrawn = setTimer(once, UNDRAWN_WAIT_MS);
+    onFrame(() => onFrame(once));
   };
 
   const show = (html: string, width: number) => {

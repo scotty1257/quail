@@ -198,9 +198,12 @@ describe('draw helpers', () => {
 });
 
 describe('the shell answers outline and picture', () => {
-  /** A shell whose parent records what it is sent, drawing with `draw`, and showing `fill`'s page. */
-  function shell(draw: Parameters<typeof startShell>[1], fill: (d: FakeDocument) => void) {
-    const win = new FakeWindow();
+  /** A shell whose parent records what it is sent, drawing with `draw`, and showing `fill`'s page, in `win`. */
+  function shell(
+    draw: Parameters<typeof startShell>[1],
+    fill: (d: FakeDocument) => void,
+    win: FakeWindow = new FakeWindow(),
+  ) {
     const sent: unknown[] = [];
     const waiting: { match: (m: unknown) => boolean; resolve: () => void }[] = [];
     const parent = {
@@ -292,8 +295,9 @@ describe('the shell answers outline and picture', () => {
 
   it('still measures and answers in a frame the browser is not drawing (a covered window), which gets no frames', async () => {
     const draw = async () => ({ png: 'iVBORw0KGgo=', width: 200, height: 100 });
-    const { sent, from, posted, win } = shell(draw, (d) => d.body.appendChild(button(d, 'Sign in')));
+    const win = new FakeWindow();
     win.requestAnimationFrame = () => 0;
+    const { sent, from, posted } = shell(draw, (d) => d.body.appendChild(button(d, 'Sign in')), win);
     from({ type: 'show', html: '', width: 390 });
     await posted({ type: 'shown' });
     from({ type: 'outline', id: 'p1' });
@@ -301,6 +305,30 @@ describe('the shell answers outline and picture', () => {
     await posted({ type: 'outline', id: 'p1' });
     await posted({ type: 'picture', id: 'p1' });
     expect(sent.filter((m) => (m as { type: string }).type === 'shown')).toHaveLength(1);
+  });
+
+  it('measures and answers for a page whose script replaces the timers and animation frames with its own', async () => {
+    const draw = async () => ({ png: 'iVBORw0KGgo=', width: 200, height: 100 });
+    const win = new FakeWindow();
+    const broken = () => {
+      throw new Error("the mockup's own");
+    };
+    // The page is parsed and put in place in one go, and its scripts run before anything else does.
+    const { sent, from, posted } = shell(
+      draw,
+      (d) => {
+        d.body.appendChild(button(d, 'Sign in'));
+        Object.assign(win, { setTimeout: broken, clearTimeout: broken, requestAnimationFrame: broken });
+      },
+      win,
+    );
+    from({ type: 'show', html: '', width: 390 });
+    await posted({ type: 'shown' });
+    from({ type: 'outline', id: 'p1' });
+    from({ type: 'picture', id: 'p1', maxSide: 1024, maxHeight: 2000, maxChars: 700_000 });
+    await posted({ type: 'outline', id: 'p1' });
+    await posted({ type: 'picture', id: 'p1' });
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'picture', id: 'p1', png: 'iVBORw0KGgo=' }));
   });
 
   it("a draw that fails is answered with the shell's error", async () => {
