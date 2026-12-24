@@ -98,6 +98,7 @@ async function openApp() {
     followups,
     screen: () => screen,
     press: (key: string) => stdin.push(key),
+    closed: () => app.waitUntilExit(),
     async type(line: string) {
       stdin.push(line);
       await wait(60);
@@ -114,7 +115,7 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     await app.type('/slow ');
     await started();
     await app.type('after');
-    await until(() => app.followups.waiting().length === 1, 'the message to wait');
+    await until(() => app.followups.length === 1, 'the message to wait');
     expect(fake.requests).toHaveLength(0);
     openGate();
     await until(() => fake.requests.length === 2, 'both turns');
@@ -134,12 +135,32 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     await app.type('/slow ');
     await app.type('after');
     expect(app.followups.waiting()).toEqual(['/slow ', 'after']);
-    await until(() => app.followups.waiting().length === 1, 'the command’s turn to come');
+    await until(() => app.followups.length === 1, 'the command’s turn to come');
     await wait(100);
     expect(asked()).toEqual(['first']);
     openGate();
     await until(() => fake.requests.length === 3, 'every turn');
     expect(asked()).toEqual(['first', 'Slow command.', 'after']);
+  });
+
+  it.each([
+    ['with nothing before it', []],
+    ['after its turn came in the queue', ['first']],
+  ])('is among what was not sent when quail quits while it is prepared, %s', { timeout: 20_000 }, async (_, before) => {
+    const app = await openApp();
+    fake.script = [{ content: 'One.', delayMs: 60 }];
+    for (const line of before) {
+      await app.type(line);
+      await until(() => fake.requests.length === 1, 'the first turn');
+    }
+    await app.type('/slow ');
+    await started();
+    if (before.length) await until(() => app.followups.length === 0, 'the command’s turn to come');
+    await app.type('after');
+    await app.type('/exit');
+    await app.closed();
+    expect(app.followups.waiting()).toEqual(['/slow ', 'after']);
+    expect(asked()).toEqual(before);
   });
 
   it('stops with Escape, and what is typed after it goes', { timeout: 20_000 }, async () => {

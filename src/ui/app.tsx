@@ -378,7 +378,10 @@ export function App({
     abortRef,
     drainQueue,
     enqueue,
+    prepare: (f) => queue.current.prepare(f),
     written: (writing, f) => {
+      // Leaving stops the command too. It was not sent, so it is said with the rest on the way out (unsentNote).
+      if (exiting.current) return;
       queue.current.written(writing, f);
       showQueue();
     },

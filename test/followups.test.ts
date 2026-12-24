@@ -94,6 +94,11 @@ describe('follow-up queue', () => {
     drainNext(q, run);
     expect(run.hold).toHaveBeenCalledWith(writing);
     expect(run.turn).not.toHaveBeenCalled();
+    // On its turn it no longer waits behind anything, but it was not sent either.
+    expect(q.labels()).toEqual(['after']);
+    expect(q.waiting()).toEqual(['/diff', 'after']);
+    q.written(writing);
+    expect(q.waiting()).toEqual(['after']);
     // Written before its turn came, it runs from its place; one that failed gives the place up.
     const next = new AbortController();
     q.push({ text: '', display: '/fails', writing: next });

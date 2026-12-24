@@ -83,7 +83,9 @@ export interface SlashContext {
   abortRef: RefObject<AbortController | null>;
   drainQueue: () => void;
   enqueue: (f: Followup) => void;
-  /** The message of a queued command is written, or won't be (FollowupQueue.written). */
+  /** A command holds the conversation while its message is written (FollowupQueue.prepare). */
+  prepare: (f: Followup) => void;
+  /** The message of a command is written, or won't be (FollowupQueue.written). */
   written: (writing: AbortController, f?: Followup) => void;
   runTurn: (text: string, opts?: TurnOptions) => Promise<void>;
   submitMessage: (text: string) => Promise<void>;

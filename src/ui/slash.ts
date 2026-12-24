@@ -296,8 +296,12 @@ async function write(
   work: (signal: AbortSignal) => Promise<{ text: string; notice?: string } | { error: string }>,
 ): Promise<void> {
   const writing = new AbortController();
-  if (host.busy()) host.enqueue({ ...typed, text: '', writing });
-  else holdFor(host, writing, 'preparing');
+  const place = { ...typed, text: '', writing };
+  if (host.busy()) host.enqueue(place);
+  else {
+    host.prepare(place);
+    holdFor(host, writing, 'preparing');
+  }
   const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e: Error) => ({
     error: e.message,
   }));
@@ -306,7 +310,8 @@ async function write(
   if (written && 'error' in written) host.notice(written.error, 'warn');
   else if (written?.notice) host.notice(written.notice, 'warn');
   else if (!written && next) host.notice(INTERRUPTED, 'warn');
-  if (!next) return host.written(writing, f);
+  host.written(writing, f);
+  if (!next) return;
   release(host, writing);
   if (f) void host.runTurn(f.text, f);
   else host.drainQueue();

@@ -42,6 +42,8 @@ const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
 /** A FIFO of follow-ups with the views the prompt needs. */
 export class FollowupQueue {
   private items: Followup[] = [];
+  /** The command whose turn it is while its message is still being written. */
+  private preparing?: Followup;
 
   get length(): number {
     return this.items.length;
@@ -85,14 +87,20 @@ export class FollowupQueue {
     return f && asTyped(f);
   }
 
+  /** A command's turn has come before its message is written: it holds the conversation until `written`. */
+  prepare(f: Followup): void {
+    this.preparing = f;
+  }
+
   /** The message of the command that `writing` keeps a place for is ready: it takes the place, or gives it up. */
   written(writing: AbortController, f?: Followup): void {
+    if (this.preparing?.writing === writing) this.preparing = undefined;
     this.items = this.items.flatMap((item) => (item.writing !== writing ? [item] : f ? [f] : []));
   }
 
-  /** The follow-ups still waiting as they were typed, oldest first. */
+  /** What was not sent, as it was typed, oldest first: the follow-ups, and before them a command being prepared. */
   waiting(): string[] {
-    return this.items.map(asTyped);
+    return [...(this.preparing ? [this.preparing] : []), ...this.items].map(asTyped);
   }
 
   /** One line per waiting follow-up, oldest first. */
@@ -116,8 +124,10 @@ export function drainNext(
 ): boolean {
   const next = queue.take();
   if (!next) return false;
-  if (next.writing) run.hold(next.writing);
-  else if (next.shell) run.shell(next.text);
+  if (next.writing) {
+    queue.prepare(next);
+    run.hold(next.writing);
+  } else if (next.shell) run.shell(next.text);
   else run.turn(next.text, turnOptions(next));
   return true;
 }

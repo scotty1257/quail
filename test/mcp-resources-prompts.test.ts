@@ -408,6 +408,7 @@ describe('typing an MCP prompt command', () => {
       notice: vi.fn(),
       md: vi.fn(),
       enqueue: vi.fn(),
+      prepare: vi.fn(),
       written: vi.fn(),
       abortRef: { current: null },
       setBusy: vi.fn(),
