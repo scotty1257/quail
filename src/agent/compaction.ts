@@ -1,10 +1,11 @@
-import type { Message } from 'ollama';
+import type { Message, ToolCall } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { LEADING_PROJECT_FILES } from '../interaction/strip';
 import { estimateTokens } from '../llm/tokens';
 import { isHarnessMessage } from './kind';
 import { type ReasoningReplay, unwrapCall } from './request';
+import { DIGEST_MARK, isCompacted, REMOVED_MARK, ranAs, ranTool } from './storedcall';
 
 /**
  * Pinned facts: what has to survive every compaction word for word. The model writes them as JSON (constrained by
@@ -146,12 +147,17 @@ function clip(text: string, max: number): string {
  * code mode's project block, which is sent again by itself and would otherwise fill the user's clip.
  */
 export function renderTurns(messages: readonly Message[], maxTokens: number, tokens: (t: string) => number): string {
-  const lines = messages.flatMap((m) => {
-    if (m.role === 'tool') return [`Output of ${m.tool_name ?? 'the tool'}:\n${clip(m.content, 1500)}`];
+  const lines = messages.flatMap((m, at) => {
+    if (m.role === 'tool') {
+      const call = callFor(messages, at);
+      return [`Output of ${call ? ranTool(call, m.content) : resultTool(m)}:\n${clip(m.content, 1500)}`];
+    }
     if (m.role === 'assistant') {
-      const calls = (m.tool_calls ?? []).map((c) => {
-        const u = unwrapCall(c.function.name, c.function.arguments);
-        return `Assistant called ${u.name} ${clip(JSON.stringify(u.args ?? {}), 300)}`;
+      const calls = (m.tool_calls ?? []).map((c, k) => {
+        const { args } = unwrapCall(c.function.name, c.function.arguments);
+        const result = messages[at + 1 + k];
+        const tool = ranTool(c, result?.role === 'tool' ? result.content : undefined);
+        return `Assistant called ${tool} ${clip(JSON.stringify(args ?? {}), 300)}`;
       });
       return [...(m.content.trim() ? [`Assistant: ${clip(m.content.trim(), 4000)}`] : []), ...calls];
     }
@@ -237,23 +243,15 @@ export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Me
     );
 }
 
+/** The tool a result came from: the one that ran, when the model called it by another name. */
+const resultTool = (m: Message): string => ranAs(m.content) ?? m.tool_name ?? 'the tool';
+
 /** The note that replaces a tool result whose output was dropped; it tells the model how to get it back. */
 function removedNote(m: Message, why: string): string {
-  return `${REMOVED_MARK} ${why} (${lineCount(m.content)} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`;
+  return `${REMOVED_MARK} ${why} (${lineCount(m.content)} lines) — call ${resultTool(m)} again if you still need it]`;
 }
 
-const REMOVED_MARK = '[output removed';
-const DIGEST_MARK = '[earlier output of ';
 const lineCount = (text: string) => text.split('\n').length;
-
-/**
- * Whether a tool result was already compacted (a digest or a removal note). Both are checked by their marker, not by
- * size: a digest is capped well under the size tests, but a model that writes long ones must not get them digested
- * again, which would lose the original line count and pile one header on another.
- */
-export function isCompacted(content: string): boolean {
-  return content.startsWith(REMOVED_MARK) || content.startsWith(DIGEST_MARK);
-}
 
 /** Indexes of the tool results in `messages`, oldest first. */
 const toolResultsAt = (messages: readonly Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
@@ -281,7 +279,7 @@ export const DIGEST_MAX_CHARS = 800;
 
 /** The text that replaces a tool result with its digest: what it was, how to get it back, then the digest. */
 export function digestedNote(m: Message, digest: string): string {
-  const tool = m.tool_name ?? 'the tool';
+  const tool = resultTool(m);
   return `${DIGEST_MARK}${tool}, compacted from ${lineCount(m.content)} lines — call ${tool} again for the full text]\n${digest}`;
 }
 
@@ -298,14 +296,13 @@ export interface DigestItem {
  * The call that produced the tool result at `index`: results follow their assistant message in the order of its
  * tool_calls, so the result's place among them names the call.
  */
-function callFor(messages: readonly Message[], index: number): { name: string; args: unknown } | undefined {
+function callFor(messages: readonly Message[], index: number): ToolCall | undefined {
   let nth = 0;
   for (let i = index - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === 'tool') nth++;
     else if (m.role === 'assistant') {
-      const call = m.tool_calls?.[nth];
-      return call ? unwrapCall(call.function.name, call.function.arguments) : undefined;
+      return m.tool_calls?.[nth];
     } else return undefined;
   }
   return undefined;
@@ -316,10 +313,10 @@ export function digestItems(messages: readonly Message[], indexes: readonly numb
   return indexes.map((i) => {
     const m = messages[i];
     const call = callFor(messages, i);
-    const args = call ? JSON.stringify(call.args ?? {}) : '';
+    const args = call ? JSON.stringify(unwrapCall(call.function.name, call.function.arguments).args ?? {}) : '';
     return {
       id: i,
-      tool: m.tool_name ?? call?.name ?? 'tool',
+      tool: call ? ranTool(call, m.content) : (m.tool_name ?? 'tool'),
       args: args.length > 300 ? `${args.slice(0, 300)}…` : args,
       content: m.content,
     };

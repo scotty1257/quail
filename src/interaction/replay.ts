@@ -11,11 +11,10 @@ import {
   shownText,
   shownWeather,
 } from '../agent/request';
+import { ranTool } from '../agent/storedcall';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
-import { resolveToolName } from '../llm/toolnames';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
-import { registeredTools } from '../tools/traits';
 import { type ControllerLine, replayedTurnId } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
@@ -56,7 +55,7 @@ export function replayedCalls(
 ): ReplayedCall[] {
   const results = storedResults(messages, index);
   return (messages[index]?.tool_calls ?? []).map((raw, k) => {
-    const name = ranTool(raw, results[k]?.content);
+    const name = ranTool(raw, results[k]?.content) || raw.function.name;
     const tool = byName.get(name);
     const args = givenArguments(tool, unwrappedCall(raw).args);
     let label = '';
@@ -142,19 +141,6 @@ export function replayedResults(messages: readonly Message[], index: number): To
 }
 
 const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
-
-/**
- * The quail tool a stored call ran: the one its result names first ("(ran as edit_file)", for a call made under
- * another harness's name, see asAnswered), else the call's own. An MCP tool can have such a name (`open_file`), and
- * its result says nothing first, so the name alone tells only when no tool answered: the call was interrupted.
- */
-function ranTool(raw: NonNullable<Message['tool_calls']>[number], result: string | undefined): string {
-  const said = /^\(ran as (\S+)\)\n/.exec(result ?? '')?.[1];
-  if (said) return said;
-  const { name } = unwrappedCall(raw);
-  const answered = result !== undefined && !wasInterrupted(result);
-  return answered ? name : resolveToolName(name, registeredTools()).name;
-}
 
 /**
  * How an edit_file or write_file call ends when reopened, read from the first words of its saved result, which are the

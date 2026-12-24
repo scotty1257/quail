@@ -3,7 +3,8 @@ import { namedPaths, pipedAlone, splitInput, stripContext } from '../attachments
 import { firstMessageTitle } from '../interaction/text';
 import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
-import { type StoredMessage, shownText, unwrapCall } from './request';
+import { type StoredMessage, shownText } from './request';
+import { ranTool } from './storedcall';
 import { wasDeclined } from './toolcall';
 
 /**
@@ -236,30 +237,31 @@ export function cutIsClean(messages: readonly Message[], index: number): boolean
   return owed === 0;
 }
 
-/** Whether any of these messages called a tool `matches` accepts; `call_tool(name, …)` counts as the tool it stands for. */
-function called(messages: readonly Message[], matches: (name: string) => boolean): boolean {
-  return messages.some(
-    (m) =>
-      m.role === 'assistant' &&
-      (m.tool_calls ?? []).some((c) => matches(unwrapCall(c.function.name, c.function.arguments).name)),
-  );
+/**
+ * Whether any of these messages called a tool `matches` accepts, whatever name the model used for it (ranTool). Each
+ * call of a step is paired with the result that follows in the same place; a call with none was cut off mid-step.
+ */
+function called(messages: readonly Message[], matches: (tool: string, result?: string) => boolean): boolean {
+  return messages.some((m, at) => {
+    if (m.role !== 'assistant') return false;
+    return (m.tool_calls ?? []).some((call, k) => {
+      const next = messages[at + 1 + k];
+      const result = next?.role === 'tool' ? next.content : undefined;
+      return matches(ranTool(call, result), result);
+    });
+  });
 }
 
 /**
  * Whether any of these messages called one of quail's file-writing tools and the call ran: what a turn's edits look
- * like in history. A call the owner declined wrote nothing and is not counted. Each call of a step is paired with
- * the result that follows in the same place; a call with no result (a conversation cut off mid-step) is counted,
- * since a sentence too many about files is better than a changed file nobody mentioned.
+ * like in history. A call the owner declined wrote nothing and is not counted. One with no result is, since a
+ * sentence too many about files is better than a changed file nobody mentioned.
  */
 export function calledWriteTool(messages: readonly Message[]): boolean {
-  return messages.some((m, at) => {
-    if (m.role !== 'assistant') return false;
-    return (m.tool_calls ?? []).some((call, k) => {
-      if (!traitsByName(unwrapCall(call.function.name, call.function.arguments).name).writesPath) return false;
-      const result = messages[at + 1 + k];
-      return result?.role !== 'tool' || !wasDeclined(result.content);
-    });
-  });
+  return called(
+    messages,
+    (tool, result) => !!traitsByName(tool).writesPath && (result === undefined || !wasDeclined(result)),
+  );
 }
 
 /**

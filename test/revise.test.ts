@@ -178,6 +178,31 @@ describe('whether a stretch of conversation wrote files', () => {
     ).toBe(true);
   });
 
+  it('counts one made under another name for the tool (#466)', () => {
+    const ran = (as: string, content = 'Edited a.txt.') => `(ran as ${as})\n${content}`;
+    for (const [name, content] of [
+      ['Write', ran('write_file')],
+      ['Edit', ran('edit_file')],
+      ['functions.edit_file', 'Edited a.txt.'],
+      ['Edit_File', 'Edited a.txt.'],
+      // Nothing of what the tool said is left: compacted, or stopped halfway.
+      ['Write', '[output removed to free context (151 lines) — call write_file again if you still need it]'],
+      ['Write', '[earlier output of Write, compacted from 151 lines — call Write again for the full text]\nIt wrote.'],
+      ['Edit', 'Interrupted by the user.'],
+    ] as const)
+      expect(calledWriteTool([user('go'), called(name), result(name, content)]), `${name}: ${content}`).toBe(true);
+    expect(calledWriteTool([user('go'), called('Write')])).toBe(true);
+    const wrapped = called('call_tool', { name: 'Edit', arguments: { path: 'a.txt' } });
+    expect(calledWriteTool([user('go'), wrapped, result('call_tool', ran('edit_file'))])).toBe(true);
+  });
+
+  it('does not count a declined one, another tool, or an MCP tool with such a name (#466)', () => {
+    const declinedWrite = result('Write', `(ran as write_file)\n${declined('write_file').content}`);
+    expect(calledWriteTool([user('go'), called('Write'), declinedWrite])).toBe(false);
+    expect(calledWriteTool([user('go'), called('Read'), result('Read', '(ran as read_file)\n1 | a')])).toBe(false);
+    expect(calledWriteTool([user('go'), called('create_file'), result('create_file', '{"id": 7}')])).toBe(false);
+  });
+
   it('pairs each call of a step with its own result', () => {
     const two: Message = {
       role: 'assistant',

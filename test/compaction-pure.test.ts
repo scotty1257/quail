@@ -10,7 +10,6 @@ import {
   digestRequest,
   droppedTurnsRequest,
   fitText,
-  isCompacted,
   keepFrom,
   keptTurns,
   mergePinned,
@@ -20,7 +19,10 @@ import {
   withDigests,
   withSummary,
 } from '../src/agent/compaction';
+import { isCompacted } from '../src/agent/storedcall';
 import { DEFAULTS } from '../src/config';
+// The built-in tools register as their modules load; edit_file and write_file are called by other names here.
+import '../src/tools/edit';
 
 /** One token per character keeps the arithmetic readable. */
 const chars = (m: Message) => m.content.length;
@@ -159,6 +161,23 @@ describe('digests of old tool output', () => {
     ]);
   });
 
+  it('names the tool that ran, not the name the model called it by (#466)', () => {
+    const output = `(ran as run_command)\n${big}`;
+    const msgs = [
+      user('go'),
+      call('bash', [{ command: 'npm test' }]),
+      tool(output, 'bash'),
+      call('call_tool', [{ name: 'Read', arguments: { file_path: 'a.ts' } }]),
+      tool('(ran as read_file)\n1 | a', 'call_tool'),
+    ];
+    expect(digestItems(msgs, [2, 4]).map((d) => d.tool)).toEqual(['run_command', 'read_file']);
+    expect(digestedNote(msgs[2], 'It failed.')).toMatch(/^\[earlier output of run_command, .* call run_command again/);
+    const { messages } = withDigests(msgs, [2], new Map(), 'to free context', (t) => t.length);
+    expect(messages[2].content).toMatch(/^\[output removed .* call run_command again/);
+    // The call itself stays as the model wrote it: it is part of the cached prefix.
+    expect(messages.filter((_, i) => i !== 2)).toEqual(msgs.filter((_, i) => i !== 2));
+  });
+
   it('builds a standalone request: the instruction, then each output with its call', () => {
     const [system, outputs] = digestRequest([
       { id: 7, tool: 'run_command', args: '{"command":"npm test"}', content: 'FAIL a.test.ts' },
@@ -265,6 +284,38 @@ describe('a summary of turns about to be dropped', () => {
     );
     expect(turns).toMatch(/characters left out[\s\S]*END\n\nquail: The checks failed\.\n\nAssistant: Fixed\.$/);
     expect(renderTurns([user('x'.repeat(5000))], 500, (t) => t.length).length).toBeLessThanOrEqual(500);
+  });
+
+  it('names an edit made under another name as one, so the summary can say the file changed (#466)', () => {
+    const render = (name: string, content: string) =>
+      renderTurns(
+        [
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              { function: { name, arguments: { path: 'a.ts' } } },
+              { function: { name: 'read_file', arguments: { path: 'b.ts' } } },
+            ],
+          },
+          tool(content, name),
+          tool('1 | b'),
+        ],
+        100_000,
+        (t) => t.length,
+      );
+    for (const [name, content, ran] of [
+      ['Write', '(ran as write_file)\nWrote a.ts.', 'write_file'],
+      ['Edit', '(ran as edit_file)\nEdited a.ts.', 'edit_file'],
+      ['functions.edit_file', 'Edited a.ts.', 'edit_file'],
+      ['Edit_File', 'Edited a.ts.', 'edit_file'],
+      ['open_file', 'an MCP server answered', 'open_file'],
+    ] as const) {
+      const turns = render(name, content);
+      expect(turns).toContain(`Assistant called ${ran} {"path":"a.ts"}`);
+      expect(turns).toContain(`Output of ${ran}:\n`);
+      expect(turns).toContain('Assistant called read_file {"path":"b.ts"}');
+    }
   });
 
   it('asks for pinned facts after the turns, carrying the facts already pinned', () => {
