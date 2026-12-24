@@ -71,21 +71,28 @@ export const add = (a: Value, b: Value) =>
     (x, y) => ratio(x.n * y.d + y.n * x.d, x.d * y.d),
     (x, y) => x + y,
   );
-export const multiply = (a: Value, b: Value) =>
-  combine(
-    a,
-    b,
-    (x, y) => ratio(x.n * y.n, x.d * y.d),
-    (x, y) => x * y,
-  );
+/** An exact 0. A double of 0 may stand for a number too small for one. */
+const isNothing = (v: Value) => typeof v !== 'number' && v.n === 0n;
+/** Exact when a factor is an exact 0, whatever the other one was rounded to. */
+export const multiply = (a: Value, b: Value): Value =>
+  isNothing(a) || isNothing(b)
+    ? ratio(0n)
+    : combine(
+        a,
+        b,
+        (x, y) => ratio(x.n * y.n, x.d * y.d),
+        (x, y) => x * y,
+      );
 /** a / b for a `b` that isn't 0. */
-export const divide = (a: Value, b: Value) =>
-  combine(
-    a,
-    b,
-    (x, y) => ratio(x.n * y.d, x.d * y.n),
-    (x, y) => x / y,
-  );
+export const divide = (a: Value, b: Value): Value =>
+  isNothing(a)
+    ? a
+    : combine(
+        a,
+        b,
+        (x, y) => ratio(x.n * y.d, x.d * y.n),
+        (x, y) => x / y,
+      );
 /** What is left of a / b, with the sign of `a`, for a `b` that isn't 0. Meaningless unless `a` and a / b have units. */
 export const remainder = (a: Value, b: Value) =>
   combine(
@@ -128,12 +135,18 @@ export function exactIf(v: number, check: (exact: Value) => boolean): Value {
 }
 
 /**
+ * How near a whole number a double can be and still be on the right side of it. sqrt(2) * sqrt(2) - 2 is 0 and comes out
+ * as 4e-16, and the error of larger numbers that cancel is larger, so this is far more than the noise of one result.
+ */
+const WHOLE_MARGIN = 2 ** -20;
+
+/**
  * The largest whole number that isn't above `v`. It is exact for a double too, unless the double has no units or is so
  * near a whole number that the error of a few calculations could have taken it to the other side.
  */
 export function floor(v: Value): Value {
   if (typeof v !== 'number') return ratio((v.n - (((v.n % v.d) + v.d) % v.d)) / v.d);
-  const isSure = hasUnits(v) && Math.abs(v - Math.round(v)) > Math.abs(v) * 2 ** -40;
+  const isSure = hasUnits(v) && Math.abs(v - Math.round(v)) > Math.max(WHOLE_MARGIN, Math.abs(v) * 2 ** -40);
   return isSure ? ratio(BigInt(Math.floor(v))) : Math.floor(v);
 }
 

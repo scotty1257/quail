@@ -63,6 +63,14 @@ describe('calculate shows the digits it says it has', () => {
     ['round(1000 * 1.05^10.5, 2)', '= 1669.12'],
     ['floor(sqrt(50))', '= 7'],
     ['floor(sqrt(2)^2)', '≈ 2'],
+    // Nothing times a rounded number is still nothing, as in the interest on an empty account
+    ['ceil(0 * pi)', '= 0'],
+    ['floor((500 - 500) * (1 + 0.0425/12)^360)', '= 0'],
+    ['floor(ln(1) / ln(2))', '= 0'],
+    // These are 0, but come out as a tiny number on one side of it, so the 1 may be wrong
+    ['ceil(sin(pi))', '≈ 1'],
+    ['ceil(sqrt(2) * sqrt(2) - 2)', '≈ 1'],
+    ['ceil(1000000 * (1.05^0.5)^2 - 1050000)', '≈ 1'],
     ['abs((3 - 10) / 10^400)', '= 7e-400'],
   ])('%s %s', async (expression, shown) => {
     expect((await calculate(expression)).output).toBe(`${expression} ${shown}`);
