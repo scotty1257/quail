@@ -11,7 +11,7 @@
 
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
-import { pastedText } from './input';
+import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
@@ -80,6 +80,9 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   const selection = addSelection(term, parent, (y) => rowCells(term, y));
   const scrollbar = addScrollbar(term, parent);
   takePastes(term, parent);
+  takeInsertedText(term, parent);
+  wheelInPrograms(term);
+  const keys = takeKeys(term, parent);
   const selected = () => {
     const span = selection.span();
     if (!span) return '';
@@ -156,15 +159,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       term.renderer?.setTheme(colors);
     },
     onKey(fn) {
-      // ghostty-web's own hook (attachCustomKeyEventHandler) prevents the default of every key it is told to skip, and
-      // Electron gives the menu only keys whose default was left alone. So keys are sorted ahead of its listener.
-      const sort = (e: KeyboardEvent) => {
-        const owner = fn(e);
-        if (owner === 'shell') return;
-        e.stopImmediatePropagation();
-        if (owner === 'pane') e.preventDefault();
-      };
-      parent.addEventListener('keydown', sort, { capture: true });
+      keys.ownerOf = fn;
     },
     dispose() {
       selection.dispose();
@@ -172,6 +167,64 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       term.dispose();
     },
   };
+}
+
+/**
+ * Sorts each keydown by whose it is (`ownerOf`, which the pane sets) and sends the shell's that ghostty-web would
+ * encode wrongly or drop (encodeKey); the rest of the shell's go on to it.
+ *
+ * ghostty-web's own hook (attachCustomKeyEventHandler) prevents the default of every key it is told to skip, and
+ * Electron gives the menu only keys whose default was left alone. So keys are sorted ahead of its listener.
+ */
+function takeKeys(term: Terminal, parent: HTMLElement): { ownerOf: (e: KeyboardEvent) => KeyOwner } {
+  const keys = { ownerOf: (_e: KeyboardEvent): KeyOwner => 'shell' };
+  const sort = (e: KeyboardEvent) => {
+    const owner = keys.ownerOf(e);
+    if (owner === 'shell') {
+      // 229 is a key the input method took, as is every key while it composes.
+      const data = e.isComposing || e.keyCode === 229 ? undefined : encodeKey(e);
+      if (data === undefined) return;
+      term.input(data, true);
+    }
+    e.stopImmediatePropagation();
+    if (owner !== 'app') e.preventDefault();
+  };
+  parent.addEventListener('keydown', sort, { capture: true });
+  return keys;
+}
+
+/**
+ * Sends text that comes without a key: dictation, the emoji picker, a replacement. ghostty-web cancels it all. Text an
+ * input method composes comes to ghostty-web when it is done (compositionend).
+ */
+function takeInsertedText(term: Terminal, parent: HTMLElement): void {
+  const insert = (e: InputEvent) => {
+    if (e.isComposing || (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText')) return;
+    const text = pastedText(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
+    if (text) term.input(text, true);
+  };
+  parent.addEventListener('beforeinput', insert, { capture: true });
+}
+
+/**
+ * Turns the wheel into arrow keys in a full-screen program, a row of movement to a press, and no more than a screenful
+ * for one flick. ghostty-web's own sends arrows most of these programs did not ask for, and none for a slow step.
+ */
+function wheelInPrograms(term: Terminal): void {
+  const counted = wheelRows();
+  term.attachCustomWheelEventHandler((e) => {
+    if (term.buffer.active.type !== 'alternate') return false;
+    const rowHeight = term.renderer?.getMetrics().height ?? 1;
+    // A mouse may count in lines or pages instead of pixels.
+    const units: Record<number, number> = {
+      [WheelEvent.DOM_DELTA_LINE]: rowHeight,
+      [WheelEvent.DOM_DELTA_PAGE]: rowHeight * term.rows,
+    };
+    const rows = counted(e.deltaY * (units[e.deltaMode] ?? 1), rowHeight);
+    const sent = Math.max(-term.rows, Math.min(term.rows, rows));
+    if (sent !== 0) term.input(arrowKeys(sent, term.getMode(1)), true);
+    return true;
+  });
 }
 
 /**

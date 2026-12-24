@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pastedText } from '../web/src/terminal/input';
+import { arrowKeys, encodeKey, pastedText, wheelRows } from '../web/src/terminal/input';
 import { cellText, clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
 import { cellAt, inOrder, spanInView, wordAround } from '../web/src/terminal/selection';
 import { inTerminal } from './terminal-harness';
@@ -131,6 +131,90 @@ describe('pastedText', () => {
 });
 
 /* These run the real emulator and the real ghostty WASM in a hidden Electron window (test/terminal-harness.ts). */
+describe('encodeKey', () => {
+  const NONE = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  const key = (name: string, mods: Partial<typeof NONE> = {}, code = '') =>
+    encodeKey({ key: name, code, ...NONE, ...mods });
+
+  it('sends the control character for Control with a letter or a bracket, Escape, Tab and Return among them', () => {
+    expect(['c', 'd', 'z', 'r', 'v', 'C'].map((k) => key(k, { ctrlKey: true }))).toEqual([
+      '\x03',
+      '\x04',
+      '\x1a',
+      '\x12',
+      '\x16',
+      '\x03',
+    ]);
+    expect(['[', 'i', 'm', '\\', ']', '^', '_', '-', '/', ' ', '@'].map((k) => key(k, { ctrlKey: true }))).toEqual([
+      '\x1b',
+      '\t',
+      '\r',
+      '\x1c',
+      '\x1d',
+      '\x1e',
+      '\x1f',
+      '\x1f',
+      '\x1f',
+      '\0',
+      '\0',
+    ]);
+    // A key Control changes nothing about types itself, not an escape code the shell prints.
+    expect([',', ';', '='].map((k) => key(k, { ctrlKey: true }))).toEqual([',', ';', '=']);
+    expect(['Enter', 'Escape', 'Tab'].map((k) => key(k, { ctrlKey: true }))).toEqual(['\r', '\x1b', '\t']);
+  });
+
+  it('goes by the key itself on a keyboard that types another alphabet', () => {
+    expect(key('с', { ctrlKey: true }, 'KeyC')).toBe('\x03');
+  });
+
+  it('sends back-tab for Shift+Tab', () => {
+    expect(key('Tab', { shiftKey: true })).toBe('\x1b[Z');
+  });
+
+  it('sends the character Option types, and moves by words with Option and an arrow', () => {
+    expect(key('ø', { altKey: true }, 'KeyO')).toBe('ø');
+    expect(key('Ø', { altKey: true, shiftKey: true }, 'KeyO')).toBe('Ø');
+    expect(key('#', { altKey: true }, 'Digit3')).toBe('#');
+    expect(key('ArrowLeft', { altKey: true })).toBe('\x1bb');
+    expect(key('ArrowRight', { altKey: true })).toBe('\x1bf');
+    // An accent waiting for its letter (⌥E) is the input method's.
+    expect(key('Dead', { altKey: true }, 'KeyE')).toBeUndefined();
+  });
+
+  it('tells Shift and Option apart on the function keys, as Terminal.app does', () => {
+    expect(['F5', 'F12', 'Delete'].map((k) => key(k, { shiftKey: true }))).toEqual([
+      '\x1b[25~',
+      '\x1b[34~',
+      '\x1b[3;2~',
+    ]);
+    expect(['F1', 'F12'].map((k) => key(k, { altKey: true }))).toEqual(['\x1b[17~', '\x1b[31~']);
+  });
+
+  it('leaves the keys the library gets right to it', () => {
+    for (const k of ['a', 'é', 'ArrowUp', 'Enter', 'Tab', 'Escape', 'Backspace', 'F5']) expect(key(k)).toBeUndefined();
+    expect(key('A', { shiftKey: true })).toBeUndefined();
+    expect(key('ArrowUp', { ctrlKey: true })).toBeUndefined();
+    expect(key('c', { metaKey: true })).toBeUndefined();
+  });
+});
+
+describe('the wheel in a full-screen program', () => {
+  it('adds small steps up to whole rows, and starts over when the direction changes', () => {
+    const rows = wheelRows();
+    expect([6, 6, 6, 6, 6].map((dy) => rows(dy, 15))).toEqual([0, 0, 1, 0, 1]);
+    expect(rows(100, 15)).toBe(6);
+    // 10 px down are left over; they are not taken off the way up.
+    expect(rows(-15, 15)).toBe(-1);
+  });
+
+  it("is so many presses of an arrow, in the program's own mode", () => {
+    expect(arrowKeys(2, false)).toBe('\x1b[B\x1b[B');
+    expect(arrowKeys(-1, false)).toBe('\x1b[A');
+    expect(arrowKeys(1, true)).toBe('\x1bOB');
+    expect(arrowKeys(-2, true)).toBe('\x1bOA\x1bOA');
+  });
+});
+
 describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', () => {
   it('⌘K clears the scrollback and leaves the line being typed at the top', async () => {
     const after = await inTerminal(`
@@ -396,6 +480,87 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     // Electron offers a key to the menu only when the page left its default alone.
     expect(got.app).toEqual({ sent: '', prevented: false });
     expect(got.shell).toEqual({ sent: '\x03', prevented: true });
+  }, 60_000);
+
+  it('sends what the wheel turns as the arrows the program asked for, and scrolls the scrollback otherwise', async () => {
+    const got = await inTerminal(`
+      const wheel = (deltaY, n = 1) => {
+        sent.length = 0;
+        for (let i = 0; i < n; i++)
+          box.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+        return sent.join('');
+      };
+      const thumb = () => document.querySelector('.terminal-scrollbar > div').style.top;
+      emu.write(Array.from({ length: 90 }, (_, i) => 'line ' + i).join('\\r\\n'));
+      await wait();
+      const bottom = thumb();
+      const inShell = wheel(-60);
+      await wait();
+      const moved = thumb() !== bottom;
+      emu.write('\\x1b[?1049h');
+      const row = box.querySelector('canvas').getBoundingClientRect().height / size.rows;
+      const plain = wheel(row * 2);
+      emu.write('\\x1b[?1h');
+      const asked = wheel(-row * 2);
+      const slow = wheel(row / 5, 10);
+      const flick = wheel(row * 1000).length / 3;
+      return { inShell, moved, plain, asked, slow, flick, rows: size.rows };
+    `);
+    expect(got).toMatchObject({
+      inShell: '',
+      moved: true,
+      plain: '\x1b[B\x1b[B',
+      asked: '\x1bOA\x1bOA',
+      slow: '\x1bOB\x1bOB',
+    });
+    expect(got.flick).toBe(got.rows);
+  }, 60_000);
+
+  it('sends the keys and the inserted text the library drops, once each', async () => {
+    const got = await inTerminal(`
+      const press = (key, code, mods = {}) => {
+        sent.length = 0;
+        const e = new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...mods });
+        box.dispatchEvent(e);
+        return sent.join('') + (e.defaultPrevented ? '' : ' (left to the page)');
+      };
+      const insert = (data, init = {}) => {
+        sent.length = 0;
+        box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true, ...init }));
+        return sent.join('');
+      };
+      const compose = (data) => {
+        sent.length = 0;
+        box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        insert('', { inputType: 'insertCompositionText', data: 'に', isComposing: true });
+        const during = press('に', 'KeyN', { isComposing: true });
+        insert(data, { isComposing: true });
+        box.dispatchEvent(new CompositionEvent('compositionend', { data, bubbles: true }));
+        return [during, sent.join('')];
+      };
+      return {
+        keys: [
+          press('v', 'KeyV', { ctrlKey: true }),
+          press('[', 'BracketLeft', { ctrlKey: true }),
+          press('Tab', 'Tab', { shiftKey: true }),
+          press('ø', 'KeyO', { altKey: true }),
+          press('é', 'Digit2'),
+          press('c', 'KeyC', { ctrlKey: true }),
+          press('ArrowUp', 'ArrowUp'),
+        ],
+        inserted: insert('héllo 日本 👍'),
+        replaced: insert('naïve', { inputType: 'insertReplacementText' }),
+        hidden: insert('a\\x1b[201~\\x03b'),
+        composed: compose('日本'),
+      };
+    `);
+    expect(got).toEqual({
+      keys: ['\x16', '\x1b', '\x1b[Z', 'ø', 'é', '\x03', '\x1b[A'],
+      inserted: 'héllo 日本 👍',
+      replaced: 'naïve',
+      hidden: 'ab',
+      composed: [' (left to the page)', '日本'],
+    });
   }, 60_000);
 
   it('keeps its size, its text and its scrollback while no page shows it', async () => {
