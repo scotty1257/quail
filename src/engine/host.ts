@@ -680,7 +680,8 @@ export class SessionHost {
     this.refreshQueue(live);
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.recall'>({ text: null });
-    const [input] = live.queue.splice(index, 1);
+    const input = this.take(live, index);
+    if (!input) return ok<'queue.recall'>({ text: null }, () => this.queueChanged(live));
     input.writing?.abort();
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
     const text = input.line ?? (input.mentions ? input.text : '');
@@ -785,7 +786,8 @@ export class SessionHost {
   /**
    * The conversation has no saved row, since /clear or because nothing was said yet. What it took along from another
    * one waits here, and stays saved there until this one is saved too: the engine may be killed at any moment. Another
-   * engine that has that one open keeps it, and sends what it queued there itself.
+   * engine that has that one open keeps it, and sends what it queued there itself. When that one's row is gone (every
+   * message was deleted), each lists what waited until one sends or saves it (store.claimMessage).
    */
   private awaitSave(live: Live): void {
     const { queue: here, queueSaved: saved } = live;
@@ -798,7 +800,7 @@ export class SessionHost {
       return queueToSave(stillWaiting(there, here, saved.ids));
     });
     live.queue = queue;
-    if (others || !found) live.queueSaved = { uid: undefined, ids: new Set() };
+    if (others && found) live.queueSaved = { uid: undefined, ids: new Set() };
   }
 
   /**
@@ -811,14 +813,16 @@ export class SessionHost {
     let along = here;
     let queue = here;
     store.inTransaction(() => {
-      if (from.uid !== undefined) {
-        const others = store.openElsewhere(from.uid, this.engine);
-        store.changeQueue(from.uid, (kept) => {
+      const first = from.uid;
+      if (first !== undefined) {
+        const others = store.openElsewhere(first, this.engine);
+        const found = store.changeQueue(first, (kept) => {
           const there = keptQueue(kept);
           along = stillWaiting(here, there, from.ids).filter((input) => !(others && input.kept));
           const taken = savedIds(along);
           return queueToSave(stillWaiting(there, here, from.ids).filter(({ id }) => !(id && taken.has(id))));
         });
+        if (!found) along = here.filter(({ id }) => !id || !from.ids.has(id) || store.claimMessage(first, id));
       }
       store.changeQueue(uid, (kept) => {
         queue = sharedQueue(along, keptQueue(kept), new Set());
@@ -830,8 +834,8 @@ export class SessionHost {
   }
 
   /**
-   * Takes a message out of the queue to send it, or returns undefined when another engine on the same conversation took
-   * it first, a moment after both listed it.
+   * Takes a message out of the queue, to send it or to hand it back, or returns undefined when another engine on the
+   * same conversation took it first: a moment after both listed it, or since the conversation is gone.
    */
   private take(live: Live, index: number): Input | undefined {
     const [input] = live.queue.splice(index, 1);
@@ -839,12 +843,13 @@ export class SessionHost {
     if (!uid || !input.id || !ids.has(input.id)) return input;
     let there = true;
     try {
-      store.changeQueue(uid, (kept) => {
+      const found = store.changeQueue(uid, (kept) => {
         const waiting = keptQueue(kept);
         const rest = waiting.filter(({ id }) => id !== input.id);
         there = rest.length < waiting.length;
         return queueToSave(rest);
       });
+      if (!found) there = store.claimMessage(uid, input.id);
     } catch {
       // As in syncQueue: the queue goes on without the database.
     }
@@ -1663,10 +1668,14 @@ export class SessionHost {
     await live.turn?.done;
     live.session.save();
     this.syncQueue(live);
-    const waiting = live.queue.find((input) => !input.writing);
+    const firstWaiting = () => live.queue.find((input) => !input.writing);
+    const waiting = firstWaiting();
     // An empty one that nothing waits in any more goes, but not while another window may go on in it.
     if (!waiting && this.openInAnother(live)) return;
-    if (live.session.keepUnsaid(waiting && queueLabel(waiting))) this.syncQueue(live);
+    if (!live.session.keepUnsaid(waiting && queueLabel(waiting))) return;
+    this.syncQueue(live);
+    // Another window had taken what waited here (store.claimMessage).
+    if (!firstWaiting()) live.session.keepUnsaid(undefined);
   }
 
   /** Whether another running engine has the conversation open too; assumed when the database can't say. */

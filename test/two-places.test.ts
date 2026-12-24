@@ -736,6 +736,58 @@ describe('a queued message, with two engines on the conversation', () => {
     expect(told.join()).not.toMatch(/waits?/);
   });
 
+  describe('in a conversation that is gone', () => {
+    const everyMessage = (c: ReturnType<typeof client>, sessionId: string) =>
+      c.result('session.revise', { sessionId, action: 'delete', turn: 1 });
+    const ways: [string, (c: ReturnType<typeof client>, id: string) => unknown][] = [
+      ['deleted elsewhere', (_c, id) => store.deleteSessionsById([id])],
+      ['emptied of every message in one of them', everyMessage],
+    ];
+    const hotel = (sessionId: string) => ({ sessionId, index: 0, text: 'and the hotel' });
+    const asked = () => fake.requests.filter((r) => typed(String(r.messages.at(-1)?.content)) === 'and the hotel');
+
+    it.each(ways)('is sent once, by the first that sends it (%s)', async (_how, end) => {
+      for (const order of ['first', 'second']) {
+        fake.requests.length = 0;
+        const { id, ...windows } = await both('and the hotel');
+        await end(windows.first, id);
+        const [sends, late] = order === 'first' ? [windows.first, windows.second] : [windows.second, windows.first];
+        await sends.ended((await sends.result('queue.send', hotel(id))).turnId);
+        expect(await late.result('queue.send', hotel(id))).toEqual({ turnId: null });
+        expect(waiting(late)).toEqual({ kind: 'queue.updated', items: [] });
+        expect(asked()).toHaveLength(1);
+      }
+    });
+
+    it.each(ways)('is not sent by one after it was dropped in the other (%s)', async (_how, end) => {
+      const { id, first, second } = await both('and the hotel');
+      await end(first, id);
+      expect(await second.result('queue.recall', hotel(id))).toEqual({ text: 'and the hotel' });
+      expect(await first.result('queue.send', hotel(id))).toEqual({ turnId: null });
+      expect(asked()).toEqual([]);
+    });
+
+    it('is saved in one of the conversations that the two go on in, and in no empty one', async () => {
+      const { id, hub, first, second } = await both('and the hotel');
+      await everyMessage(first, id);
+      await second.turn(id, 'on the second');
+      await hub.closeAll();
+      expect(rows()).toHaveLength(1);
+      expect(rows().flatMap((r) => waitingIn(r.id))).toEqual(['and the hotel']);
+    });
+
+    it('is still there when every message is deleted a second time', async () => {
+      const { id, first } = await both('and the hotel');
+      await everyMessage(first, id);
+      await first.turn(id, 'a new start');
+      await everyMessage(first, id);
+      await first.turn(id, 'another');
+      expect(waitingIn(id)).toEqual(['and the hotel']);
+      await first.ended((await first.result('queue.send', hotel(id))).turnId);
+      expect(saved(id)).toEqual(['another', 'and the hotel']);
+    });
+  });
+
   /** The queue as a quail from before messages had ids saved it. */
   const savedByOlder = (id: string, ...texts: string[]) =>
     store
