@@ -330,12 +330,26 @@ export function addFlag(s: Scene, target: string, text: string): { scene: Scene;
   };
 }
 
+/** "1", "1 and 2", "1, 2 and 4". */
+const listed = (items: string[]) =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
 /** The ModelError for a flag id the scene has no flag for, naming the ones it has. */
 function noFlag(s: Scene, id: number): ModelError {
-  const ids = s.flags.map((f) => String(f.id));
-  if (ids.length === 0) return new ModelError(`There is no flag ${id}: there are no flags yet.`);
-  const list = ids.length === 1 ? ids[0] : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}`;
-  return new ModelError(`There is no flag ${id}. The flags are ${list}.`);
+  if (s.flags.length === 0) return new ModelError(`There is no flag ${id}: there are no flags yet.`);
+  return new ModelError(`There is no flag ${id}. The flags are ${listed(s.flags.map((f) => String(f.id)))}.`);
+}
+
+/**
+ * The id of the flag a remove means when it gives a piece and no id: the only flag on `target`. With none or several
+ * there, or no piece given, it throws a ModelError listing the flags there are rather than guess.
+ */
+export function onlyFlagOn(s: Scene, target: string | undefined): number {
+  const there = s.flags.filter((f) => f.target === target);
+  if (there.length === 1) return there[0].id;
+  if (s.flags.length === 0) throw new ModelError('There are no flags to remove.');
+  const flags = listed(s.flags.map((f) => `${f.id} on ${f.target}`));
+  throw new ModelError(`Give the id of the flag to remove. The flags are ${flags}.`);
 }
 
 /** Changes a flag's text. Throws a ModelError naming the flags there are for an unknown id. */

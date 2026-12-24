@@ -11,6 +11,7 @@ import {
   colorWords,
   DEFAULT_PART_COLOR,
   editFlag,
+  onlyFlagOn,
   pan,
   parseColor,
   removeFlag,
@@ -299,13 +300,15 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
       return { output: [`Selected ${names.join(', ')}.`, ...described, ...more].join('\n'), summary: names.join(', ') };
     }
     case 'flag': {
-      // Flags are numbered from 1, so id 0 adds one. A remove keeps its id, to be refused rather than add a flag.
-      const id = a.remove ? a.id : givenNumber(a.id);
+      if (a.remove) {
+        // The id counts as sent, 0 too: a wrong one is refused, never read as another flag.
+        const gone = a.id ?? onlyFlagOn(scene, a.target ? oneTarget(part, a.target, 'A flag') : undefined);
+        viewer.update(removeFlag(scene, gone));
+        return { output: `Removed flag ${gone}.`, summary: `removed flag ${gone}` };
+      }
+      // Flags are numbered from 1, so id 0 is one the model doesn't use, and the call adds a flag.
+      const id = givenNumber(a.id);
       if (id !== undefined) {
-        if (a.remove) {
-          viewer.update(removeFlag(scene, id));
-          return { output: `Removed flag ${id}.`, summary: `removed flag ${id}` };
-        }
         if (a.text === undefined) throw new ModelError(`Give text to change flag ${id}, or remove true to remove it.`);
         const next = editFlag(scene, id, a.text);
         viewer.update(next);
