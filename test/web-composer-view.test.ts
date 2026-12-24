@@ -233,13 +233,13 @@ describe('code typed between fences in the box', () => {
   it('draws a copy behind the field, hidden from a screen reader, with the code coloured', () => {
     const html = holding('see\n```ts\nconst a = 1\n```');
     const inRow = row(html);
-    expect(inRow).toMatch(/<div class="composer-mirror" aria-hidden="true">/);
+    expect(inRow).toMatch(/<div class="composer-mirror" dir="auto" aria-hidden="true">/);
     expect(inRow.indexOf('composer-mirror')).toBeLessThan(inRow.indexOf('<textarea'));
     expect(inRow).toMatch(/<textarea[^>]*data-code="true"/);
     const copy = mirror(html);
     expect(copy).toContain('class="composer-code"');
     expect(copy).toContain('<span class="tok-keyword">const</span>');
-    expect(copy.startsWith('<div class="composer-mirror" aria-hidden="true">see\n')).toBe(true);
+    expect(copy.startsWith('<div class="composer-mirror" dir="auto" aria-hidden="true">see\n')).toBe(true);
   });
 
   it('gives a final empty line its height, as the field does, on the code fill while its block is open', () => {

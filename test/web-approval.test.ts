@@ -636,9 +636,9 @@ describe('a plan on the approval card', () => {
   it('is drawn as an answer’s Markdown, waiting and answered, with no HTML or picture of its own', () => {
     for (const answer of [undefined, 'yes']) {
       const html = card(plan({ answer }));
-      expect(html).toContain('<div class="approval-preview approval-plan"><div class="md"><h2>Goal</h2>');
-      expect(html).toContain('<code>priority</code>');
-      expect(html).toContain('<ol>');
+      expect(html).toContain('<div class="approval-preview approval-plan"><div class="md"><h2 dir="auto">Goal</h2>');
+      expect(html).toContain('<code dir="ltr">priority</code>');
+      expect(html).toContain('<ol dir="auto">');
       expect(html).not.toContain('## Goal');
       expect(html).not.toContain('<img');
       expect(html).not.toContain('https://x.test');

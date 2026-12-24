@@ -58,12 +58,12 @@ describe('renderMarkdown', () => {
         '[docs](https://example.com/docs) and <mailto:me@example.com>',
       ].join('\n'),
     );
-    expect(out).toContain('<h1>Title</h1>');
+    expect(out).toContain('<h1 dir="auto">Title</h1>');
     expect(out).toContain('<strong>bold</strong>');
     expect(out).toContain('<em>soft</em>');
-    expect(out).toContain('<code>code</code>');
-    expect(out).toMatch(/<ul><li>one<\/li><li>two<\/li><\/ul>/);
-    expect(out).toContain('<ol>');
+    expect(out).toContain('<code dir="ltr">code</code>');
+    expect(out).toMatch(/<ul dir="auto"><li>one<\/li><li>two<\/li><\/ul>/);
+    expect(out).toContain('<ol dir="auto">');
     expect(out).toMatch(/<table>.*<th>a<\/th>.*<td>2<\/td>/);
     expect(out).toMatch(/<pre[^>]*><code[^>]*>const x = 1 &lt; 2;<\/code><\/pre>/);
     expect(out).toContain('href="https://example.com/docs"');
@@ -141,6 +141,6 @@ describe('a task list', () => {
   });
 
   it('leaves an ordinary bullet list alone', () => {
-    expect(html('- one\n- two')).toBe('<div class="md"><ul><li>one</li><li>two</li></ul></div>');
+    expect(html('- one\n- two')).toBe('<div class="md"><ul dir="auto"><li>one</li><li>two</li></ul></div>');
   });
 });

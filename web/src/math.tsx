@@ -48,7 +48,8 @@ function rememberLength(tex: string, display: boolean, length: number) {
 /**
  * One piece of math from an answer, typeset by KaTeX into an element this component owns and React leaves empty.
  * `block` is a display block on lines of its own (a div); otherwise it sits in the text, inline or, for `$$…$$` in a
- * sentence, as display math. TeX KaTeX can't read shows as its source, as inline code.
+ * sentence, as display math. TeX KaTeX can't read shows as its source, as inline code. Math is written left to right in
+ * a right-to-left sentence too, and KaTeX lays its glyphs out for that alone.
  */
 export function MathView({ tex, display, block }: { tex: string; display: boolean; block?: boolean }): ReactNode {
   const ref = useRef<HTMLElement>(null);
@@ -61,13 +62,17 @@ export function MathView({ tex, display, block }: { tex: string; display: boolea
     else setFailed(key);
   }, [tex, display, key]);
   if (failed === key) {
-    const source = <code className="math-source">{tex}</code>;
+    const source = (
+      <code className="math-source" dir="ltr">
+        {tex}
+      </code>
+    );
     return block ? <p>{source}</p> : source;
   }
   const className = display ? 'math math-display' : 'math';
   return block ? (
-    <div ref={ref as RefObject<HTMLDivElement>} className={className} />
+    <div ref={ref as RefObject<HTMLDivElement>} className={className} dir="ltr" />
   ) : (
-    <span ref={ref as RefObject<HTMLSpanElement>} className={className} />
+    <span ref={ref as RefObject<HTMLSpanElement>} className={className} dir="ltr" />
   );
 }

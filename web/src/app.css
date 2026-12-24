@@ -19,6 +19,51 @@
 }
 
 /*
+ * Words the owner or the model wrote read in the direction of their own first letter, line by line, whatever stands
+ * around them: an Arabic title in the sidebar, a Hebrew item in an English list, a search as it is typed. A cut one
+ * keeps its start and has its … at the end it is read to. The side a whole list, quote or table stands on is its own
+ * `dir` (markdown.tsx).
+ */
+.md p,
+.md :is(h1, h2, h3, h4, h5, h6),
+.md li,
+.md th,
+.md td,
+input,
+textarea,
+.user-bubble,
+.queued-edit,
+.thinking-text,
+.mark-line-text,
+.approval-question,
+.question-option > *,
+.answered-ask,
+.answered-card > p,
+.answered-note,
+.chat-name,
+.shell-title,
+.shell-recent-title > *,
+.row-title,
+.session-description,
+.session-snippet {
+  unicode-bidi: plaintext;
+}
+
+/*
+ * One of a list stands on the side the list does, beside its number, its bar or its tick box, whichever way it reads.
+ * The value takes the side from the parent's direction; Chromium knows it by its prefixed name only. A table's cells,
+ * a quote's paragraphs and the waiting messages set it beside the rest of their own rules.
+ */
+.md li,
+.mark-line-text,
+.shell-recent-title > *,
+.row-title,
+.session-description,
+.session-snippet {
+  text-align: -webkit-match-parent;
+}
+
+/*
  * The pixel art: the bird is 20 by 16 art pixels and the egg 14 by 16. --quail-pixel is one art pixel, a whole number
  * of CSS pixels so the edges stay hard; a size class in the Frame section sets it.
  */
@@ -5487,6 +5532,8 @@ button.row-title:disabled {
 .code-block {
   margin-block: var(--spacing-3);
   overflow: hidden;
+  /* Not the side of a right-to-left list it stands in. */
+  text-align: start;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-container);
   background-color: var(--quail-code-fill);
@@ -5742,6 +5789,11 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+/* Beside the bar, whichever way it reads. */
+.md blockquote > p {
+  text-align: -webkit-match-parent;
+}
+
 .table-scroll {
   max-width: 100%;
   overflow-x: auto;
@@ -5768,7 +5820,7 @@ button.row-title:disabled {
   overflow-wrap: normal;
   padding: var(--spacing-1) var(--spacing-3);
   border-block-end: var(--spacing-0-5) solid var(--color-border);
-  text-align: start;
+  text-align: -webkit-match-parent;
 }
 
 /* A column's alignment as the table's rule gives it (`---:`, `:---:`), as the terminal and a shared page draw it. */
@@ -5797,6 +5849,11 @@ button.row-title:disabled {
 .assistant .md > h5,
 .assistant .md > h6 {
   max-width: var(--quail-measure);
+}
+
+/* A right-to-left one stands at the right of the column, in line with the lists and tables, which fill it. */
+.assistant .md > :dir(rtl) {
+  margin-inline-end: auto;
 }
 
 /*
@@ -8480,6 +8537,8 @@ button.row-title:disabled {
   text-indent: 0;
   text-transform: none;
   text-rendering: auto;
+  /* Each line in its own direction, as the box's dir="auto" lays them out. */
+  unicode-bidi: plaintext;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -8492,6 +8551,7 @@ button.row-title:disabled {
  */
 .composer-code {
   display: block;
+  unicode-bidi: plaintext;
   margin-inline: calc(-1 * var(--spacing-3));
   padding-inline: var(--spacing-3);
   border-radius: var(--radius-inner);
@@ -8941,7 +9001,7 @@ button.row-title:disabled {
   color: var(--color-text-primary);
   font: inherit;
   font-size: var(--font-size-sm);
-  text-align: start;
+  text-align: -webkit-match-parent;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -58,20 +58,24 @@ function byClass(node: FakeNode, cls: string): FakeNode[] {
 describe('math in the web client', () => {
   it('draws math tokens as the math component, with no source left in the text', () => {
     const out = html('Area $\\pi r^2$ and \\(a_i\\).');
-    expect(out).toBe('<div class="md"><p>Area <span class="math"></span> and <span class="math"></span>.</p></div>');
+    expect(out).toBe(
+      '<div class="md"><p dir="auto">Area <span class="math" dir="ltr"></span> and <span class="math" dir="ltr"></span>.</p></div>',
+    );
   });
 
   it('draws a display block as a block, and $$ in a sentence as display math in place', () => {
-    expect(html('$$\nE = mc^2\n$$')).toBe('<div class="md"><div class="math math-display"></div></div>');
+    expect(html('$$\nE = mc^2\n$$')).toBe('<div class="md"><div class="math math-display" dir="ltr"></div></div>');
     expect(html('so $$x$$ holds')).toBe(
-      '<div class="md"><p>so <span class="math math-display"></span> holds</p></div>',
+      '<div class="md"><p dir="auto">so <span class="math math-display" dir="ltr"></span> holds</p></div>',
     );
   });
 
   it('leaves prices, escaped dollars and code untouched', () => {
-    expect(html('It costs $5 and $10.')).toBe('<div class="md"><p>It costs $5 and $10.</p></div>');
-    expect(html('Pay \\$5 now.')).toBe('<div class="md"><p>Pay $5 now.</p></div>');
-    expect(html('Run `echo $x$`.')).toBe('<div class="md"><p>Run <code>echo $x$</code>.</p></div>');
+    expect(html('It costs $5 and $10.')).toBe('<div class="md"><p dir="auto">It costs $5 and $10.</p></div>');
+    expect(html('Pay \\$5 now.')).toBe('<div class="md"><p dir="auto">Pay $5 now.</p></div>');
+    expect(html('Run `echo $x$`.')).toBe(
+      '<div class="md"><p dir="auto">Run <code dir="ltr">echo $x$</code>.</p></div>',
+    );
   });
 
   it('typesets math with KaTeX in a running page', async () => {

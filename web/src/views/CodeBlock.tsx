@@ -128,7 +128,7 @@ export const CodeBlock = memo(function CodeBlock({
   };
 
   return (
-    <div className={rises ? 'code-block rise-code' : 'code-block'}>
+    <div className={rises ? 'code-block rise-code' : 'code-block'} dir="ltr">
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
         <IconButton

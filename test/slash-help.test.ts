@@ -19,7 +19,7 @@ beforeAll(() => {
 /** The page's text, with each piece of code between ‹ and ›, so code that swallows the words after it shows. */
 const onPage = () =>
   renderToStaticMarkup(createElement(Markdown, { text: help }))
-    .replace(/<code>/g, '‹')
+    .replace(/<code\b[^>]*>/g, '‹')
     .replace(/<\/code>/g, '›')
     .replace(/<[^>]*>/g, '');
 

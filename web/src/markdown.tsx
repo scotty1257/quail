@@ -36,6 +36,8 @@ interface Draw {
   sources?: readonly Source[];
   /** Drawing a link's text: a citation inside it stays text, since a link can't hold another. */
   inLink?: boolean;
+  /** Drawing what a list, a quote or a table holds, which stands on the side that block does (blockDir). */
+  inBlock?: boolean;
 }
 
 /**
@@ -151,19 +153,44 @@ function blocks(tokens: Token[], d: Draw): ReactNode[] {
   return tokens.map((t, i) => block(t, i, d));
 }
 
+/**
+ * The `dir` of a block: the browser takes its direction from its first letter, so an Arabic list has its numbers at
+ * the right. Only an outermost block has one, because the browser looks past anything inside with a `dir` of its own:
+ * a list whose every paragraph had one would find no letter. What is inside stands on the block's side, and still
+ * reads in its own direction, by the stylesheet. Code and math are `ltr`, which also keeps them out of the search.
+ */
+const blockDir = (d: Draw) => (d.inBlock ? undefined : 'auto');
+
+/** What a list, a quote or a table holds, drawn as inside it. */
+function inside<T>(d: Draw, draw: () => T): T {
+  const outer = d.inBlock;
+  d.inBlock = true;
+  const drawn = draw();
+  d.inBlock = outer;
+  return drawn;
+}
+
 function block(t: Token, key: number, d: Draw): ReactNode {
   if (isMathToken(t)) return math(t, key, d);
   switch (t.type) {
     case 'heading': {
       const Tag = `h${Math.min(Math.max(t.depth, 1), 6)}` as 'h1';
-      return <Tag key={key}>{inline(t.tokens, d)}</Tag>;
+      return (
+        <Tag key={key} dir={blockDir(d)}>
+          {inline(t.tokens, d)}
+        </Tag>
+      );
     }
     case 'paragraph':
-      return <p key={key}>{inline(t.tokens, d)}</p>;
+      return paragraph(inline(t.tokens, d), key, d);
     case 'code':
       return code(t as Tokens.Code, key, d);
     case 'blockquote':
-      return <blockquote key={key}>{blocks(t.tokens ?? [], d)}</blockquote>;
+      return (
+        <blockquote key={key} dir={blockDir(d)}>
+          {inside(d, () => blocks(t.tokens ?? [], d))}
+        </blockquote>
+      );
     case 'list':
       return list(t as Tokens.List, key, d);
     case 'table':
@@ -175,12 +202,20 @@ function block(t: Token, key: number, d: Draw): ReactNode {
     case 'def':
       return null;
     case 'html':
-      return <p key={key}>{isLineBreak(t.text) ? <br /> : leaf(t.text, d)}</p>;
+      return paragraph(isLineBreak(t.text) ? <br /> : leaf(t.text, d), key, d);
     case 'text':
-      return <p key={key}>{'tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.text, d)}</p>;
+      return paragraph('tokens' in t && t.tokens ? inline(t.tokens, d) : prose(t.text, d), key, d);
     default:
-      return 'raw' in t ? <p key={key}>{leaf(String(t.raw), d)}</p> : null;
+      return 'raw' in t ? paragraph(leaf(String(t.raw), d), key, d) : null;
   }
+}
+
+function paragraph(words: ReactNode, key: number, d: Draw): ReactNode {
+  return (
+    <p key={key} dir={blockDir(d)}>
+      {words}
+    </p>
+  );
 }
 
 /**
@@ -205,19 +240,25 @@ function math(t: MathToken, key: number, d: Draw): ReactNode {
 }
 
 function list(t: Tokens.List, key: number, d: Draw): ReactNode {
-  const items = t.items.map((item, i) => (
-    // A tight list's items are bare text tokens: draw them inline so each item is one line, not a paragraph.
-    // A task item's checkbox token is drawn inline too, so the box and its words share a line.
-    <li key={i} className={item.task ? 'task' : undefined}>
-      {item.tokens.map((c, j) => (c.type === 'text' || c.type === 'checkbox' ? inlineText(c, j, d) : block(c, j, d)))}
-    </li>
-  ));
+  // A tight list's items are bare text tokens: draw them inline so each item is one line, not a paragraph.
+  // A task item's checkbox token is drawn inline too, so the box and its words share a line.
+  const itemPart = (c: Token, j: number) =>
+    c.type === 'text' || c.type === 'checkbox' ? inlineText(c, j, d) : block(c, j, d);
+  const items = inside(d, () =>
+    t.items.map((item, i) => (
+      <li key={i} className={item.task ? 'task' : undefined}>
+        {item.tokens.map(itemPart)}
+      </li>
+    )),
+  );
   return t.ordered ? (
-    <ol key={key} start={t.start === '' || t.start === 1 ? undefined : Number(t.start)}>
+    <ol key={key} dir={blockDir(d)} start={t.start === '' || t.start === 1 ? undefined : Number(t.start)}>
       {items}
     </ol>
   ) : (
-    <ul key={key}>{items}</ul>
+    <ul key={key} dir={blockDir(d)}>
+      {items}
+    </ul>
   );
 }
 
@@ -227,7 +268,7 @@ const columnAlign = (t: Tokens.Table, column: number) =>
 
 function table(t: Tokens.Table, key: number, d: Draw): ReactNode {
   return (
-    <div key={key} className="table-scroll">
+    <div key={key} className="table-scroll" dir={blockDir(d)}>
       <table>
         <thead>
           <tr>
@@ -277,7 +318,11 @@ function span(t: Token, key: number, d: Draw): ReactNode {
     case 'del':
       return <del key={key}>{inline(t.tokens, d)}</del>;
     case 'codespan':
-      return <code key={key}>{leaf(t.text, d)}</code>;
+      return (
+        <code key={key} dir="ltr">
+          {leaf(t.text, d)}
+        </code>
+      );
     case 'br':
       return <br key={key} />;
     case 'link': {

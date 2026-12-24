@@ -1462,7 +1462,7 @@ describe('the browser stylesheet', () => {
         '> ```',
       ].join('\n');
       const md = renderToStaticMarkup(createElement(Markdown, { text }));
-      const holders = [...md.matchAll(/<(li|blockquote)>(.*?)<\/\1>/gs)].map((m) => m[2]);
+      const holders = [...md.matchAll(/<(li|blockquote)\b[^>]*>(.*?)<\/\1>/gs)].map((m) => m[2]);
       // The classes the rules leave uncapped are the ones Markdown gives a code block and a table.
       const wide = [...NOTHING_WIDE.matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
       const holdsWide = (html: string) => wide.some((c) => new RegExp(`class="${c}"`).test(html));

@@ -467,7 +467,7 @@ export function ComposerMirror({ text, mirrorRef }: { text: string; mirrorRef?: 
   // The last part is an open block's opener or body exactly when the empty last line is in that block.
   const tailInBlock = tail !== null && insideFence(text, text.length);
   return (
-    <div ref={mirrorRef} className="composer-mirror" aria-hidden="true">
+    <div ref={mirrorRef} className="composer-mirror" dir="auto" aria-hidden="true">
       {parts.map((part, i) =>
         part.code ? (
           <span key={i} className="composer-code">
@@ -1023,6 +1023,7 @@ export function Composer({
               ref={area}
               id={areaId}
               className="composer-text"
+              dir="auto"
               data-code={code || undefined}
               value={text}
               rows={1}
