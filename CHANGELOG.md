@@ -671,6 +671,13 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Searching your conversations for a word with an accent is faster, and typing on ends the search for the earlier words.
 - `@` completion finds files with accents in their names, however macOS stored them. So do the terminal's lists, the model filters and the settings search, and ctrl+r marks the right letters.
 - Holding Enter on a button no longer does more once the focus moves on: no blank lines in a document after Save anyway, no second clone after Dismiss, and no model picked from a list that has just opened.
+- Saving a document in the desktop app never replaces a file you were not asked about, and never writes through a folder that was swapped for a link to another place. Saving a document that was deleted, or whose path now leads to another file, asks first.
+- When a folder's access list blocks a save, the message names the folder and no hidden copy stays behind. A document you deleted and save again gets its folder's normal access rights.
+- A document in UTF-16 without a byte-order mark is refused instead of damaged, and one with two marks keeps both.
+- A dev server, hook, check or other command quail started always ends when quail does, also when quail crashes, hangs or is killed, so its port is free again the next time you start. A command that ignores being stopped can no longer escape by freezing or killing the process that watches it.
+- A `TMOUT` set in your shell no longer ends commands early, and hooks no longer show a stray "Operation not permitted" now and then.
+- MCP servers end with quail too, and get two seconds to save first. When a server's launcher ends, the server it started ends as well.
+- An MCP server that can't start says why: the command was not found, the file is not executable, its folder does not exist, or the Python or Node it needs is gone.
 
 ## [0.4.0] - 2026-12-11
 
