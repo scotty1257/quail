@@ -657,6 +657,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A flag that takes one value, such as `-m` or `-r`, is refused by name when it is given twice, and quail says that `--deny` wins when the same rule is in `--allow` too.
 - Words after `--` are sent as you typed them, also when they look like `--worktree=name`.
 - `quail memory` answers with commands you can run in a shell, such as `quail memory list`.
+- What you send runs in the order you sent it, even when a message and a command reach Quail at the same moment, also right after a command that takes a moment to prepare. One press of Stop (Esc in the terminal) ends such a command, also when its message begins to run at that moment.
+- A command that takes a moment to prepare shows in the conversation as soon as you send it. If you stop it, also after reloading the page, it comes back to the message box with its pictures. If it fails instead, the conversation says so.
+- Messages that could not be sent come back to the box in the order you typed them, with their pictures, and one that came back keeps its place above later ones after you change it.
+- A briefing you stop while it gathers its data says that it was stopped.
+- Pasting code never takes back what you typed before it, and a picture you add while editing a message is still there when you come back.
+- Quitting the terminal lists a command that was still being prepared among what was not sent.
 
 ## [0.4.0] - 2026-12-11
 
