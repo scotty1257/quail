@@ -81,14 +81,15 @@ export function replayedStep(
 
 /**
  * How many calls of the assistant message at `index` had their turn. Those that didn't end have the result the session
- * gives when it repairs a step (INTERRUPTED_BY_USER). The first of them is the one that was running when the turn was
- * stopped or quail quit, unless the call before it is where the turn stopped; the rest never started.
+ * gives when it repairs a step (INTERRUPTED_BY_USER), and they are the last ones: a call before one with a result of
+ * its own ran, whatever it answered. The first of them is the one that was running when the turn was stopped or quail
+ * quit, unless the call before it is where the turn stopped; the rest never started.
  */
 function reachedCalls(messages: readonly Message[], index: number): number {
   const calls = messages[index]?.tool_calls ?? [];
   const results = storedResults(messages, index);
-  const open = results.findIndex((r) => r && asAnswered(r.content) === INTERRUPTED_BY_USER);
-  if (open < 0) return calls.length;
+  const open = results.findLastIndex((r) => !r || asAnswered(r.content) !== INTERRUPTED_BY_USER) + 1;
+  if (open === calls.length) return open;
   const before = results[open - 1];
   return before && stoppedTurn(calls[open - 1], before.content) ? open : open + 1;
 }

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Conversation } from '../src/agent/conversation';
 import { RERUN_DECLINED } from '../src/agent/rerun';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
+import { INTERRUPTED_BY_USER } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
@@ -175,6 +176,25 @@ describe('a call that did not finish reads the same once its conversation is reo
     const rows = ['read_file done: ', 'run_command failed: interrupted'];
     expect(terminalReopened({ conversation, tools: s.tools })).toEqual(rows);
     expect(terminalLive(eventsOf(conversation.view.messages, s))).toEqual(rows);
+  });
+
+  it("when a call's own answer is quail's words for one that was interrupted: those after it ran", async () => {
+    const { s } = await turn([], {});
+    const step = [READ, command('echo one'), WRITE];
+    const messages = (...results: string[]): Message[] => [
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: '', tool_calls: step },
+      ...results.map((content, k) => ({ role: 'tool', content, tool_name: step[k].function.name })),
+    ];
+    const rows = (...results: string[]) =>
+      terminalReopened({ conversation: Conversation.load({ messages: messages(...results) }), tools: s.tools });
+    expect(rows(INTERRUPTED_BY_USER, 'one\n[exit 0]', 'Wrote b.txt')).toEqual([
+      'read_file failed: interrupted',
+      'run_command done: ',
+      'write_file done: ',
+    ]);
+    expect(rows(INTERRUPTED_BY_USER, 'one\n[exit 0]')).toHaveLength(3);
+    expect(rows(INTERRUPTED_BY_USER)).toHaveLength(1);
   });
 
   it('when the owner said no to a rerun outside the sandbox, or to a plan: nothing after it started', async () => {
