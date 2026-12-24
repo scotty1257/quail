@@ -89,7 +89,8 @@ function mergeFailed(box: Unsent, failed: Unsent, place: number): Unsent {
 /** A box on the page now, as the store reaches it. */
 export interface LiveBox {
   add(late: Late): void;
-  error(message: string): void;
+  /** `refused`: it says that a file picked for this box was not attached. */
+  error(message: string, refused?: boolean): void;
   /** Whether an Enter there waits for pictures. */
   waits?(): boolean;
 }
@@ -110,9 +111,9 @@ export interface UnsentStore {
   /**
    * Something failed for a composer that has gone. Its conversation's box says `message` when it is on the page;
    * another conversation's box says `elsewhere`, which names what failed; with no box on the page, `message` waits
-   * for the conversation to be opened again.
+   * for the conversation to be opened again. `refused` goes with it to that conversation's box (LiveBox.error).
    */
-  fail(sessionId: string | undefined, message: string, elsewhere: string): void;
+  fail(sessionId: string | undefined, message: string, elsewhere: string, refused?: boolean): void;
 }
 
 /** The most the drafts' images take together, as sent.ts caps a conversation's sent images: 8 MiB. */
@@ -123,7 +124,7 @@ const HOME = '';
 const kept = new Map<string, Unsent>();
 const live = new Map<string, LiveBox>();
 const coming = new Map<string, Set<Promise<boolean>>>();
-const failures = new Map<string, string>();
+const failures = new Map<string, { message: string; refused?: boolean }>();
 /** Conversations deleted here: what is still on its way back to one has no box to return to. */
 const deleted = new Set<string>();
 /**
@@ -177,7 +178,7 @@ export const unsentStore: UnsentStore = {
     live.set(sessionId, box);
     const failure = failures.get(sessionId);
     failures.delete(sessionId);
-    if (failure !== undefined) box.error(failure);
+    if (failure) box.error(failure.message, failure.refused);
     return () => {
       if (live.get(sessionId) === box) live.delete(sessionId);
     };
@@ -188,14 +189,14 @@ export const unsentStore: UnsentStore = {
     if (box) box.add(late);
     else unsentStore.keep(sessionId, mergeLate(kept.get(sessionId) ?? { text: '', attached: [] }, late));
   },
-  fail: (sessionId = HOME, message, elsewhere) => {
+  fail: (sessionId = HOME, message, elsewhere, refused) => {
     if (closed) return;
     const own = live.get(sessionId);
     const other = [...live.values()].at(-1);
     if (deleted.has(sessionId)) return other?.error(DELETED_UNSENT);
-    if (own) own.error(message);
+    if (own) own.error(message, refused);
     else if (other) other.error(elsewhere);
-    else failures.set(sessionId, message);
+    else failures.set(sessionId, { message, refused });
   },
 };
 

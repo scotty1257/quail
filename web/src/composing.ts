@@ -299,7 +299,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   };
   /** Counts the Enters that waited for pictures and what stopped one, so each knows whether it still holds. */
   let enters = 0;
-  /** When a file was last said not to be attached, and where, until an Enter has been held for it (refusedUnseen). */
+  /** When this box last said that a file was not attached, and where, until an Enter has been held for it (refusedUnseen). */
   let lastRefusal: { sessionId?: string; at: number } | undefined;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
@@ -427,6 +427,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     else onError(message);
   }
 
+  /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */
+  function complainRefused(refusal: string) {
+    if (disposed && deps.unsent) deps.unsent.fail(ctx.sessionId, refusal, `${PICTURE_UNATTACHED} ${refusal}`, true);
+    else sayRefused(refusal);
+  }
+
+  function sayRefused(refusal: string) {
+    lastRefusal = { sessionId: ctx.sessionId, at: Date.now() };
+    onError(refusal);
+  }
+
   /**
    * Sends a line and its images: through a divert or the page's own send when there is one, else to the
    * conversation (a `/` line as a command). A message's images are remembered beside its conversation (sent.ts) so
@@ -502,8 +513,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     else join(late);
     const refusal = refusalLine(refused);
     if (!refusal) return true;
-    complain(refusal, PICTURE_UNATTACHED);
-    lastRefusal = { sessionId: ctx.sessionId, at: Date.now() };
+    complainRefused(refusal);
     return false;
   }
 
@@ -733,9 +743,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (kept && kept !== restoredAs && kept !== told) change({ text: kept.text, attached: kept.attached });
       connected = true;
       let failure = '';
-      const error = (message: string) => {
+      const error = (message: string, refused?: boolean) => {
         failure = `${message} `;
-        onError(message);
+        if (refused) sayRefused(message);
+        else onError(message);
       };
       const gone = deps.unsent?.live(ctx.sessionId, { add: join, error, waits: () => snap.waiting });
       const dropped = droppedLine(kept);

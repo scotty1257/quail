@@ -399,6 +399,85 @@ describe('a composer the owner has left', () => {
     expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
   });
 
+  describe('whose picture is refused', () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** Conversation a, left with a file on its way that will be refused; `refuse` ends the reading of it. */
+    function leaving(o: { enter?: boolean } = {}) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const errors: string[] = [];
+      const sent: unknown[] = [];
+      const deps = {
+        onError: (m: string) => errors.push(m),
+        request: async (method: string, params: { text?: string }) => {
+          if (method === 'turn.submit') sent.push(params.text);
+          return {};
+        },
+      };
+      let fail: (e: Error) => void = () => {};
+      const a = composer('a', { ...deps, readFile: () => new Promise((_, reject) => (fail = reject)) });
+      a.c.type('look at this');
+      const attaching = a.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+      const left = o.enter ? a.c.submit() : undefined;
+      a.leave();
+      const refuse = async () => {
+        fail(new Error('unreadable'));
+        await Promise.all([attaching, left]);
+      };
+      return { errors, sent, refuse, comeBack: () => composer('a', deps) };
+    }
+
+    it('holds an Enter pressed as the refusal shows, once, whether it came while they were away or since', async () => {
+      for (const enter of [false, true]) {
+        for (const away of [true, false]) {
+          const p = leaving({ enter });
+          if (away) await p.refuse();
+          const back = p.comeBack();
+          if (!away) await p.refuse();
+          expect(p.errors).toEqual([expect.stringContaining('“shot.png” was not attached')]);
+          await back.c.submit();
+          expect(p.sent).toEqual([]);
+          expect(back.text()).toBe('look at this');
+          await back.c.submit();
+          await back.c.submit();
+          expect(p.sent).toEqual(['look at this']);
+          back.leave();
+        }
+      }
+    });
+
+    it('sends at the next Enter when one there was already waiting for it', async () => {
+      const p = leaving({ enter: true });
+      const back = p.comeBack();
+      const waiting = back.c.submit();
+      await p.refuse();
+      await waiting;
+      expect(p.sent).toEqual([]);
+      expect(p.errors).toHaveLength(1);
+      await back.c.submit();
+      expect(p.sent).toEqual(['look at this']);
+    });
+
+    it('sends at once when it was said before the owner left, since it is not on the page they come back to', async () => {
+      const p = leaving();
+      const a = p.comeBack();
+      await p.refuse();
+      a.leave();
+      await p.comeBack().c.submit();
+      expect(p.sent).toEqual(['look at this']);
+    });
+
+    it('sends at once when it was said in another conversation', async () => {
+      const p = leaving();
+      const b = composer('b', { onError: (m) => p.errors.push(m) });
+      await p.refuse();
+      expect(p.errors).toHaveLength(1);
+      b.leave();
+      await p.comeBack().c.submit();
+      expect(p.sent).toEqual(['look at this']);
+    });
+  });
+
   it('keeps a queued message that was taken back as the owner left', async () => {
     let answer: (reply: unknown) => void = () => {};
     const a = composer('a', { request: () => new Promise((resolve) => (answer = resolve)) });
