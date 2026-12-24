@@ -332,6 +332,7 @@ describe('the phase through the store', () => {
     const followers = new Map<string, Follower>();
     const fences: (() => void)[] = [];
     const connection = {
+      onState: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver.push(fn);
         return () => {};

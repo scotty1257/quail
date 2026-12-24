@@ -660,7 +660,7 @@ describe('the store follows how full the context is', () => {
 
   /** A connection whose session.open and session.attach answer with `reply`. */
   const replying = (reply: Record<string, unknown>) =>
-    ({ onEvent: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
+    ({ onEvent: () => {}, onState: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
   const opened = async (reply: Record<string, unknown>) => {
     const conversations = new Conversations(replying({ sessionId: 's1', mode: 'chat', model: 'm', ...reply }));
     return conversations.get(await conversations.open({ cwd: '/srv/notes', mode: 'chat' }))?.status;

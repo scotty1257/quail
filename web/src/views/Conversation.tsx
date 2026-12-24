@@ -21,7 +21,7 @@ import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
 import { useComposerController } from '../composing';
-import type { Connection, EventFrame } from '../connection';
+import type { Connection, EventFrame, UnsureMessage } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
@@ -67,7 +67,7 @@ import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
 import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
-import { ErrorLine, Loading, RetryLine } from './page';
+import { ErrorLine, Loading, RetryLine, UnsureLine } from './page';
 import { useRevisions } from './Revise';
 import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
@@ -96,11 +96,20 @@ interface ConversationProps {
   sessionId: string;
   /** Why the page does not hear from the conversation (Conversations.stopped); none while it does or is asking. */
   stopped?: Stopped;
+  /** The messages sent here that the page cannot say arrived (Connection.unsure). */
+  unsure?: readonly UnsureMessage[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
 }
 
-function ConversationView({ connection, conversations, sessionId, stopped, onGo }: ConversationProps): ReactNode {
+function ConversationView({
+  connection,
+  conversations,
+  sessionId,
+  stopped,
+  unsure = [],
+  onGo,
+}: ConversationProps): ReactNode {
   // Steady while an answer streams: only LiveTranscript draws its words.
   const steady = useRef<ConversationState>(undefined);
   const now = () => {
@@ -484,6 +493,7 @@ function ConversationView({ connection, conversations, sessionId, stopped, onGo 
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
             <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
               {stoppedLine}
+              <UnsureLine messages={unsure} />
               <ErrorLine text={error} onDismiss={() => setError(undefined)} />
               {question && (
                 <PromptDialog

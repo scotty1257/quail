@@ -12,7 +12,7 @@ import { oncePerFrame } from './frames';
 import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
-import { forgetSentImages, resetSentImages } from './sent';
+import { cutSentImages, forgetSentImages, resetSentImages } from './sent';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -472,6 +472,9 @@ export class Conversations {
     private readonly connection: Connection,
     private readonly now: () => number = Date.now,
   ) {
+    connection.onState((state) => {
+      if (state === 'offline') cutSentImages();
+    });
     connection.onEvent((frame) => {
       // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
       // conversation lets them go. A reset frame comes in order with every frame before it, so the page knows what

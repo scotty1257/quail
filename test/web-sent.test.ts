@@ -200,6 +200,7 @@ describe("a conversation's sent images, as the page keeps them", () => {
   const hub = () => {
     let deliver: (f: EventFrame) => void = () => {};
     const connection = {
+      onState: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver = fn;
       },
@@ -227,6 +228,7 @@ describe("a conversation's sent images, as the page keeps them", () => {
 
   it('lets them go when attaching again finds the conversation rebuilt', async () => {
     const connection = {
+      onState: () => {},
       onEvent: () => {},
       follow: () => {},
       request: async () => ({ reset: true }),
@@ -493,6 +495,7 @@ describe('a revise in the page, end to end', () => {
   const hub = () => {
     let deliver: (f: EventFrame) => void = () => {};
     const connection = {
+      onState: () => () => {},
       onEvent: (fn: (f: EventFrame) => void) => {
         deliver = fn;
       },
@@ -538,6 +541,7 @@ describe('a revise in the page, end to end', () => {
   /** A page whose attach reply says the frames it missed are gone: the transcript is rebuilt from the save. */
   const rebuiltOnAttach = () =>
     new Conversations({
+      onState: () => {},
       onEvent: () => {},
       follow: () => {},
       request: async () => ({ reset: true }),

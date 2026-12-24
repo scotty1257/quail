@@ -70,6 +70,7 @@ async function page() {
   const followers = new Map<string, Follower>();
   const asked: { method: string; resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }[] = [];
   const connection = {
+    onState: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       delivers.push(fn);
       return () => {};

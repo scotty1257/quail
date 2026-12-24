@@ -31,6 +31,8 @@ export interface Send {
   turnId?: string;
   /** The engine queued it behind the running turn: it is matched by its words when it runs. */
   queued?: boolean;
+  /** The connection dropped before its reply, which comes later from the engine that answered it (cutSent). */
+  cut?: true;
 }
 
 /** A message's images carried over a reset, waiting for the replay to draw the message again. */
@@ -132,6 +134,11 @@ export function answerSend(state: SentState, id: number, reply: Record<string, u
   return { ...state, pending: state.pending.map((s) => (s.id === id ? { ...s, ...bound } : s)) };
 }
 
+/** The connection dropped: what became of the sends still waiting for a reply is learned on a later one. */
+export function cutSent(state: SentState): SentState {
+  return { ...state, pending: state.pending.map((s) => (s.turnId === undefined ? { ...s, cut: true } : s)) };
+}
+
 /** Drops a send that failed: its images are back in the composer, and must not land on a later message. */
 export function forgetSend(state: SentState, id: number): SentState {
   return { ...state, pending: state.pending.filter((s) => s.id !== id) };
@@ -189,7 +196,9 @@ export type ResetCause = 'heard' | 'missed';
  * back (settleSent); images carried over an earlier reset and not given back yet go. Over a reset that followed
  * frames the page missed, nothing is carried: a replayed message with an old number and words may be another
  * device's, sent after it deleted this page's (and an edit or retry this page asked for goes too). A send still
- * waiting for its reply stays, since the reply binds it to its own turn. A queued one goes, and its message shows
+ * waiting for its reply stays, since the reply binds it to its own turn. One the connection dropped under goes over
+ * missed frames: its reply names a turn of the engine that took it, and a reopened one counts its turns from t1 again,
+ * so another message would take its images. A queued one goes, and its message shows
  * without images: it is matched by its words, and every message in the rebuilt transcript is new to the page, so an
  * earlier message with the same words would take its images. An edit or retry this page asked for waits for one reset
  * heard before its answer (Resend); a second means something else changed the conversation, and its images go.
@@ -202,7 +211,7 @@ export function resetSent(state: SentState, cause: ResetCause = 'heard'): SentSt
   const resend =
     cause === 'heard' && state.resend && !state.resend.reset ? { ...state.resend, reset: true } : undefined;
   return {
-    pending: state.pending.filter((s) => s.turnId === undefined && !s.queued),
+    pending: state.pending.filter((s) => s.turnId === undefined && !s.queued && !(s.cut && cause === 'missed')),
     seen: new Set(),
     byBlock: {},
     said: {},
@@ -340,6 +349,11 @@ export function resendingSent(sessionId: string, turn: number, text?: string): R
  */
 export function resetSentImages(sessionId: string, cause: ResetCause): void {
   if (sessions.has(sessionId)) update(sessionId, (state) => resetSent(state, cause));
+}
+
+/** The connection dropped, under every conversation (cutSent). */
+export function cutSentImages(): void {
+  for (const sessionId of sessions.keys()) update(sessionId, cutSent);
 }
 
 /** A conversation closed: everything remembered for it goes. */

@@ -48,6 +48,35 @@ describe('a conversation the page stopped hearing from', () => {
   });
 });
 
+describe('a message the page cannot say arrived', () => {
+  const draw = (unsure: { text: string; sent: boolean }[]) => {
+    const state = asked({ mode: 'chat' });
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
+    return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's', unsure }));
+  };
+
+  it('is shown by the message box with what happens to it, so it is not typed again', () => {
+    const out = draw([{ text: 'buy milk', sent: true }]);
+    expect(out).toContain('buy milk');
+    expect(out).toContain('Checking whether your last message arrived. If it didn’t, it comes back here.');
+  });
+
+  it('waits for the connection when it was written while offline', () => {
+    const out = draw([
+      { text: 'buy milk', sent: false },
+      { text: `and ${'eggs '.repeat(200)}`, sent: false },
+    ]);
+    expect(out).toContain('Your messages go when Quail is connected again. Any that can’t come back here.');
+    expect(out).toContain('buy milk');
+    // A long one is cut: the line is a reminder, not the message.
+    expect(out.match(/eggs/g)?.length).toBeLessThan(60);
+  });
+
+  it('says nothing otherwise', () => {
+    expect(draw([])).not.toMatch(/Checking whether|connected again/);
+  });
+});
+
 /** The corner's row: from its start to the conversation under it. */
 const corner = (out: string) => /<div class="chat-corner">(.*?)<div class="conversation"[^>]*>/.exec(out)?.[1] ?? '';
 

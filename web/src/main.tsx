@@ -440,11 +440,15 @@ function useDesktopWindow(
   );
 }
 
-/** A conversation's page, with why the page does not hear from it when it does not. */
+/** A conversation's page, with why the page does not hear from it when it does not, and what it cannot say arrived. */
 function OpenConversation({ sessionId, onGo }: { sessionId: string; onGo: (route: Route) => void }) {
   const stopped = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
     () => conversations.stopped(sessionId),
+  );
+  const unsure = useSyncExternalStore(
+    (fn) => connection.onUnsure(fn),
+    () => connection.unsure(sessionId),
   );
   return (
     <Conversation
@@ -452,6 +456,7 @@ function OpenConversation({ sessionId, onGo }: { sessionId: string; onGo: (route
       conversations={conversations}
       sessionId={sessionId}
       stopped={stopped}
+      unsure={unsure}
       onGo={onGo}
     />
   );

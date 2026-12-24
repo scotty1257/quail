@@ -35,6 +35,8 @@ function page() {
       method === 'session.snapshot'
         ? new Promise<object>((resolve) => fences.push(() => resolve({})))
         : Promise.resolve({ cwd: '/Users/me/quail' }),
+    onState: () => () => {},
+    onSaved: () => () => {},
   } as unknown as Connection;
   const conversations = new Conversations(connection);
   const announcer = new Announcer(conversations);

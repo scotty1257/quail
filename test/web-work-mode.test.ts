@@ -71,7 +71,7 @@ describe("home's pickers, for Work", () => {
 describe('a work conversation in the page', () => {
   /** A connection whose session.open and session.attach answer as the engine does for a work conversation. */
   const connection = (reply: Record<string, unknown>) =>
-    ({ onEvent: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
+    ({ onEvent: () => {}, onState: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
 
   it('keeps the mode the open reply names, which the status line shows and the app records for Open Recent', async () => {
     const conversations = new Conversations(connection({ sessionId: 's1', mode: 'work', model: 'm', auto: false }));

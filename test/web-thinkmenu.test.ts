@@ -18,7 +18,7 @@ vi.mock('@astryxdesign/core/DropdownMenu', () => ({
 
 describe('the level and levels from the open and attach replies', () => {
   const replying = (reply: Record<string, unknown>) =>
-    ({ onEvent: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
+    ({ onEvent: () => {}, onState: () => {}, follow: () => {}, request: async () => reply }) as unknown as Connection;
   const levels = ['off', 'low', 'medium', 'high'];
 
   it('reads them from the open reply, so the menu shows before anything changes', async () => {

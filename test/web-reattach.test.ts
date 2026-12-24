@@ -61,7 +61,9 @@ function project() {
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { type ComposerController, createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
+import { sentImages } from '../web/src/sent';
 import { Conversations } from '../web/src/store';
+import { forgetUnsentOnSignOut, type UnsentStore, unsentStore } from '../web/src/unsent';
 
 /** A socket wired straight into the hub, as test/web-connection.test.ts has it. */
 class FakeSocket implements WebSocketLike {
@@ -276,21 +278,34 @@ describe('a connection that drops while a conversation is rebuilt', () => {
 
 describe('a connection that drops around a message', () => {
   /** A page with a composer on one conversation, as Conversation.tsx wires it, and what its error line said. */
-  async function writing(p = page()) {
+  async function writing(p = page(), unsent?: UnsentStore) {
     const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
     const errors: string[] = [];
-    const composer = createComposer({ connection: p.connection, onError: (m) => errors.push(m) });
+    const composer = createComposer({
+      connection: p.connection,
+      onError: (m) => errors.push(m),
+      ...(unsent ? { unsent } : {}),
+      readFile: async (file) => (file as unknown as { data: string }).data,
+    });
     const at = () => p.conversations.get(id);
     const context = () => composer.setContext({ sessionId: id, held: false, queue: at()?.queue ?? [] });
-    const send = (text: string) => {
+    const send = async (text: string, pictures: string[] = []) => {
       context();
+      if (pictures.length)
+        await composer.attach(pictures.map((data) => ({ type: 'image/png', name: 'a.png', data }) as never));
       composer.type(text);
       return composer.submit();
+    };
+    /** Each message with the pictures the page draws under it. */
+    const pictures = () => {
+      const blocks = at()?.transcript.blocks ?? [];
+      const under = sentImages(id, blocks);
+      return blocks.flatMap((b) => (b.kind === 'user' ? [`${b.text} [${under.get(b.id)?.join() ?? ''}]`] : []));
     };
     const words = () => (at()?.transcript.blocks ?? []).flatMap((b) => (b.kind === 'user' ? [b.text] : []));
     const idle = () => waitFor(() => (hub.live()[0]?.busy === false ? 1 : undefined), 'the turn to end');
     const back = () => waitFor(() => (p.sockets.length === 2 && p.states.at(-1) === 'ready' ? 1 : undefined), 'ready');
-    return { ...p, id, errors, composer, context, send, words, idle, back, at };
+    return { ...p, id, errors, composer, context, send, pictures, words, idle, back, at };
   }
   /** The same, with a turn running and `queued` waiting behind it. */
   async function queueing(...queued: string[]) {
@@ -390,6 +405,43 @@ describe('a connection that drops around a message', () => {
     expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
   });
 
+  it('puts no picture under another message once the engine was closed and counts its turns again', async () => {
+    fake.capabilities = ['completion', 'tools', 'thinking', 'vision'];
+    await newHub({ idleCloseMs: 30 });
+    fake.script = [{ content: 'A cat.' }, { content: 'Fine.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('what is this?', ['iVBORw0KGgo=']);
+    await waitFor(() => (late.length > 0 && hub.live().length === 0 ? 1 : undefined), 'the close');
+    for (const open of late.splice(0)) open();
+    await sending;
+    await waitFor(() => (w.conversations.caughtUp(w.id) ? 1 : undefined), 'the rebuild');
+    w.pictures();
+    await w.send('thanks');
+    await waitFor(() => (w.words().length === 2 ? 1 : undefined), 'the next message');
+    await w.idle();
+    // The rebuilt transcript has no pictures, and the first message of the new engine is another message.
+    expect(w.pictures()).toEqual(['what is this? []', 'thanks []']);
+  });
+
+  it('keeps the picture of a message written while offline, whatever was closed meanwhile', async () => {
+    fake.capabilities = ['completion', 'tools', 'thinking', 'vision'];
+    await newHub({ idleCloseMs: 30 });
+    fake.script = [{ content: 'Hello.' }, { content: 'A cat.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    await w.send('hi');
+    await w.idle();
+    w.sockets[0].drop();
+    await waitFor(() => (late.length > 0 && hub.live().length === 0 ? 1 : undefined), 'the close');
+    const sending = w.send('what is this?', ['iVBORw0KGgo=']);
+    for (const open of late.splice(0)) open();
+    await sending;
+    await waitFor(() => (w.words().length === 2 ? 1 : undefined), 'the message');
+    expect(w.pictures()).toEqual(['hi []', 'what is this? [iVBORw0KGgo=]']);
+  });
+
   it('keeps a queued message that was stopped elsewhere, though nobody watches the conversation', async () => {
     await newHub({ idleCloseMs: 40 });
     // Slow enough that "two" is queued behind it; Stop cuts it short.
@@ -426,6 +478,91 @@ describe('a connection that drops around a message', () => {
     // Sent again by the owner, it is a new message.
     await w.composer.submit();
     await waitFor(() => (w.words().length === 1 ? 1 : undefined), 'the message');
+  });
+
+  it('forgets a message the server signed the page out around', async () => {
+    let signedIn = true;
+    const sockets: FakeSocket[] = [];
+    const states: ConnectionState[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      probeSignedIn: async () => signedIn,
+      schedule: (_ms, fn) => setTimeout(fn, 0),
+      socket: () => {
+        if (signedIn) return sockets[sockets.push(new FakeSocket()) - 1];
+        const refused = { send() {}, close() {}, onopen: null, onmessage: null, onclose: null, onerror: null };
+        setTimeout(() => (refused as WebSocketLike).onclose?.({ code: 1006 }), 0);
+        return refused as WebSocketLike;
+      },
+    });
+    const stop = forgetUnsentOnSignOut(connection);
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    const w = await writing({ connection, sockets, states, conversations: new Conversations(connection) }, unsentStore);
+    const gone = w.composer.connect({ focus() {} });
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: false };
+    const sending = w.send('a private message');
+    await waitFor(() => (w.sockets[0].cutAt === undefined ? 1 : undefined), 'the send');
+    signedIn = false;
+    await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'the sign-out');
+    // The sign-in page takes the app's place, and the message goes no further than that.
+    gone();
+    w.composer.dispose();
+    await sending;
+    signedIn = true;
+    connection.connect();
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'the next sign-in');
+    const said: string[] = [];
+    const home = createComposer({ connection, onError: (m) => said.push(m), unsent: unsentStore });
+    home.setContext({ held: false, queue: [] });
+    home.connect({ focus() {} });
+    await settled();
+    expect(unsentStore.get(w.id)).toBeUndefined();
+    expect(said).toEqual([]);
+    stop();
+  });
+
+  it('says which message it cannot tell about until it can', async () => {
+    fake.script = [{ content: 'Hello.' }, { content: 'Milk.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    const told: unknown[] = [];
+    w.connection.onUnsure(() => told.push(w.connection.unsure(w.id)));
+    await w.send('hi');
+    await w.idle();
+    expect(told).toEqual([]);
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('buy milk');
+    await waitFor(() => (late.length > 0 ? 1 : undefined), 'the drop');
+    await settled();
+    expect(w.connection.unsure(w.id)).toEqual([{ text: 'buy milk', sent: true }]);
+    expect(w.connection.unsure('another')).toEqual([]);
+    for (const open of late.splice(0)) open();
+    await sending;
+    expect(w.connection.unsure(w.id)).toEqual([]);
+    expect(told.at(-1)).toEqual([]);
+  });
+
+  it('says so of a message written while offline too, until it goes', async () => {
+    fake.script = [{ content: 'Hello.', delayMs: 50 }, { content: 'Hello again.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].drop();
+    await waitFor(() => (late.length > 0 ? 1 : undefined), 'the drop');
+    const sending = [w.send('hi'), w.send('and hello')];
+    await settled();
+    expect(w.connection.unsure(w.id)).toEqual([
+      { text: 'hi', sent: false },
+      { text: 'and hello', sent: false },
+    ]);
+    for (const open of late.splice(0)) open();
+    await Promise.all(sending);
+    expect(w.connection.unsure(w.id)).toEqual([]);
+    // The engine takes the first, and the second waits its turn behind it.
+    await waitFor(() => (w.words().length === 2 ? 1 : undefined), 'both messages');
+    await w.idle();
+    expect(w.words()).toEqual(['hi', 'and hello']);
+    expect(w.composer.getSnapshot().text).toBe('');
   });
 
   it('gives the message back when the engine restarted and cannot know', async () => {

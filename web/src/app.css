@@ -3376,6 +3376,12 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/* The words of messages the page cannot say arrived (UnsureLine), one to a line, as the owner wrote them. */
+.unsure-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .prompt {
   display: flex;
   flex-direction: column;

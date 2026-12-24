@@ -60,6 +60,15 @@ export async function untilAnswered<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A message this page sent and cannot say arrived, for as long as it can't (Connection.unsure). */
+export interface UnsureMessage {
+  text: string;
+  /** It had gone out when the connection dropped. One that had not goes with the next connection. */
+  sent: boolean;
+}
+
+const NONE_UNSURE: readonly UnsureMessage[] = [];
+
 export interface ConnectionOptions {
   url: string;
   socket?: (url: string) => WebSocketLike;
@@ -142,9 +151,15 @@ export class Connection {
     string,
     /**
      * `sent` once it has gone out on a socket: until then the engine cannot have heard of it. `attaches` is the
-     * conversation a session.attach is for.
+     * conversation a session.attach is for, and `message` what a turn.submit says.
      */
-    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; sent?: true; attaches?: string }
+    {
+      resolve: (r: Record<string, unknown>) => void;
+      reject: (e: Error) => void;
+      sent?: true;
+      attaches?: string;
+      message?: { sessionId: string; text: string };
+    }
   >();
   /** How many connections in a row have dropped with each conversation's attach unanswered; none once it is answered. */
   private readonly attachDrops = new Map<string, number>();
@@ -164,6 +179,11 @@ export class Connection {
     string,
     { resolve: (r: { result: Record<string, unknown>; bytes: ArrayBuffer }) => void; reject: (e: Error) => void }
   >();
+  /** The messages each conversation's page cannot say arrived, oldest first, by request id. */
+  private readonly unsures = new Map<string, { requestId: string; message: UnsureMessage }[]>();
+  /** What unsure() gives for each conversation: a new array each time it changes, as useSyncExternalStore needs. */
+  private readonly unsureViews = new Map<string, readonly UnsureMessage[]>();
+  private readonly unsureListeners = new Set<() => void>();
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
   private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
@@ -197,8 +217,6 @@ export class Connection {
    * cancelled too, so it cannot open a second socket after a quick sign-in. `connect()` starts again after that.
    */
   signedOut(): void {
-    this.stopped = true;
-    this.epoch += 1;
     const socket = this.socket;
     this.socket = undefined;
     if (socket) {
@@ -207,6 +225,16 @@ export class Connection {
       socket.onclose = null;
       socket.close();
     }
+    this.endSession();
+  }
+
+  /**
+   * The sign-in is over, by the owner or by the server: no timer or probe of it counts any more, and what waits for an
+   * answer fails now, so a message cut off before cannot come back after the next sign-in.
+   */
+  private endSession(): void {
+    this.stopped = true;
+    this.epoch += 1;
     this.failWaiting();
     this.setState('signedOut');
   }
@@ -222,7 +250,12 @@ export class Connection {
     const requestId = this.newRequestId();
     const { sessionId } = sessionOf(params);
     const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject, ...(method === 'session.attach' ? { attaches: sessionId } : {}) });
+      this.pending.set(requestId, {
+        resolve,
+        reject,
+        ...(method === 'session.attach' ? { attaches: sessionId } : {}),
+        ...messageOf(method, params),
+      });
       this.ask(requestId, method, params);
     });
     const { epoch } = this;
@@ -230,6 +263,10 @@ export class Connection {
       ONCE_METHODS.has(method) && sessionId !== undefined
         ? reply.catch((e) => this.outcomeOf(e, { sessionId, asked: requestId, epoch }))
         : reply;
+    if (method === 'turn.submit' && sessionId !== undefined) {
+      const known = () => this.setUnsure(sessionId, requestId, undefined);
+      heard.then(known, known);
+    }
     // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
     return heard as Promise<unknown> as Promise<MethodResult<M>>;
   }
@@ -267,8 +304,13 @@ export class Connection {
       text: JSON.stringify({ kind: 'request', requestId, method, params }),
       ...sessionOf(params),
     };
-    if (this.state === 'ready') this.transmit(request);
-    else this.queued.push(request);
+    if (this.state === 'ready') {
+      this.transmit(request);
+      return;
+    }
+    this.queued.push(request);
+    const message = this.pending.get(requestId)?.message;
+    if (message) this.setUnsure(message.sessionId, requestId, { text: message.text, sent: false });
   }
 
   /** Puts a request on the socket, unless it has failed meanwhile. */
@@ -277,6 +319,33 @@ export class Connection {
     if (!waiting) return;
     waiting.sent = true;
     this.socket?.send(text);
+    if (waiting.message) this.setUnsure(waiting.message.sessionId, requestId, undefined);
+  }
+
+  /** Notes that the page can't say a message arrived, or (undefined) that it knows, or will be told on this socket. */
+  private setUnsure(sessionId: string, requestId: string, message: UnsureMessage | undefined): void {
+    const before = this.unsures.get(sessionId) ?? [];
+    const after = before.filter((u) => u.requestId !== requestId);
+    if (message) after.push({ requestId, message });
+    else if (after.length === before.length) return;
+    if (after.length) this.unsures.set(sessionId, after);
+    else this.unsures.delete(sessionId);
+    this.unsureViews.set(
+      sessionId,
+      after.map((u) => u.message),
+    );
+    for (const fn of this.unsureListeners) fn();
+  }
+
+  /** The messages sent to a conversation that the page cannot say arrived: the connection is away, or just back. */
+  unsure(sessionId: string): readonly UnsureMessage[] {
+    return this.unsureViews.get(sessionId) ?? NONE_UNSURE;
+  }
+
+  /** Calls `fn` when what unsure() gives changes. */
+  onUnsure(fn: () => void): () => void {
+    this.unsureListeners.add(fn);
+    return () => this.unsureListeners.delete(fn);
   }
 
   /**
@@ -452,6 +521,8 @@ export class Connection {
    */
   private lost(): void {
     const cut = [...this.pending.values()].flatMap((w) => (w.sent && w.attaches !== undefined ? [w.attaches] : []));
+    for (const [requestId, { sent, message }] of this.pending)
+      if (sent && message) this.setUnsure(message.sessionId, requestId, { text: message.text, sent: true });
     this.failWaiting();
     for (const sessionId of new Set(cut)) this.attachCut(sessionId);
     this.setState('offline');
@@ -488,10 +559,7 @@ export class Connection {
     const signedIn = await (this.o.probeSignedIn?.() ?? Promise.resolve(true)).catch(() => true);
     // An answer about a session the owner has since signed out of says nothing about the one that followed.
     if (epoch !== this.epoch) return signedIn;
-    if (!signedIn) {
-      this.stopped = true;
-      this.setState('signedOut');
-    }
+    if (!signedIn) this.endSession();
     return signedIn;
   }
 
@@ -547,6 +615,13 @@ function browserSocket(url: string): WebSocketLike {
 function sessionOf(params: unknown): { sessionId?: string } {
   const id = (params as { sessionId?: unknown } | null)?.sessionId;
   return typeof id === 'string' ? { sessionId: id } : {};
+}
+
+/** The conversation and the words of a message being sent, for saying which one the page cannot tell about. */
+function messageOf(method: Method, params: unknown): { message?: { sessionId: string; text: string } } {
+  if (method !== 'turn.submit') return {};
+  const { sessionId, text } = params as MethodParams<'turn.submit'>;
+  return { message: { sessionId, text } };
 }
 
 /** `bytes` random bytes in hex. Not crypto.randomUUID, which a page has only over https or on localhost. */

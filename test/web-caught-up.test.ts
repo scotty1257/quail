@@ -24,6 +24,7 @@ function page() {
   const followers = new Map<string, Follower>();
   const asked: Asked[] = [];
   const connection = {
+    onState: () => () => {},
     onEvent: (fn: (f: EventFrame) => void) => {
       deliver = fn;
       return () => {};

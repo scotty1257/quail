@@ -17,7 +17,7 @@ import {
   useState,
 } from 'react';
 import { afterPageLoad } from '../arrive';
-import { type Connection, connectionDropped } from '../connection';
+import { type Connection, connectionDropped, type UnsureMessage } from '../connection';
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 
@@ -265,6 +265,36 @@ export function RetryLine({
       role="alert"
       collapsible={false}
       endContent={<Retry label={label} onRetry={onRetry} next={next} />}
+    />
+  );
+}
+
+/** How much of a message the line about it shows: enough to know it by. */
+const UNSURE_SHOWN = 200;
+
+const excerpt = (text: string) => (text.length > UNSURE_SHOWN ? `${text.slice(0, UNSURE_SHOWN).trimEnd()}…` : text);
+
+/**
+ * The messages the page cannot say arrived, by the box they left: without this they are nowhere on screen while the
+ * connection is away, and the owner types them again.
+ */
+export function UnsureLine({ messages }: { messages: readonly UnsureMessage[] }) {
+  if (messages.length === 0) return null;
+  const one = messages.length === 1;
+  const title = messages.some((m) => m.sent)
+    ? one
+      ? 'Checking whether your last message arrived. If it didn’t, it comes back here.'
+      : 'Checking whether your last messages arrived. Any that didn’t come back here.'
+    : one
+      ? 'Your message goes when Quail is connected again. If it can’t, it comes back here.'
+      : 'Your messages go when Quail is connected again. Any that can’t come back here.';
+  return (
+    <RisingBanner
+      status="info"
+      title={title}
+      description={<span className="unsure-text">{messages.map((m) => excerpt(m.text)).join('\n')}</span>}
+      role="status"
+      collapsible={false}
     />
   );
 }
