@@ -4,6 +4,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { Announcer } from './announcer';
 import { allowHeld, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
@@ -40,6 +41,7 @@ import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
 import { trackViewport } from './viewport';
+import { Announcements } from './views/Announcements';
 import { ApprovePage } from './views/Approve';
 import { AppSignInPage } from './views/AppSignIn';
 import { Conversation } from './views/Conversation';
@@ -85,6 +87,8 @@ const request = connection.request.bind(connection) as Connection['request'];
 const saved = savedStore(request);
 /** Which conversations run or wait for an answer, for the marks in Recent. */
 const live = liveActivity(connection);
+/** Tells a screen reader what happens in the conversation on screen, and when the page is offline. */
+const announcer = new Announcer(conversations);
 
 /** How long after a turn starts its first message is saved, so a new conversation is in the list by then. */
 const FIRST_SAVE_MS = 1500;
@@ -199,6 +203,13 @@ function App() {
     const again = setTimeout(() => saved.refresh(), FIRST_SAVE_MS);
     return () => clearTimeout(again);
   }, [state, activities]);
+
+  const notice = (state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined;
+  useEffect(() => announcer.show(openId), [openId]);
+  useEffect(() => {
+    if (state === 'offline' && notice) announcer.offline(notice);
+    if (state === 'ready') announcer.online();
+  }, [state, notice]);
 
   // Every other page comes in through here, so each glides in the same way (morph.ts); flushSync draws the new page
   // inside the transition's update, where the browser looks for it.
@@ -318,7 +329,7 @@ function App() {
   return (
     <Shell
       current={route.page}
-      notice={(state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined}
+      notice={notice}
       error={error}
       recent={withActivity(
         recentItems(
@@ -502,6 +513,8 @@ const root = document.getElementById('root');
 if (root)
   createRoot(root).render(
     <Root>
+      {/* First, since it is out of the flow where it stands: after the app it would lengthen the page by a line. */}
+      <Announcements announcer={announcer} />
       {bridge && documentPath !== undefined ? <DocumentPage path={documentPath} desktop={bridge} /> : <App />}
       {bridge && <FindBar desktop={bridge} />}
     </Root>,

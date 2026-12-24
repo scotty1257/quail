@@ -55,9 +55,9 @@ describe('Hatch', () => {
     expect(html(75)).toContain('Done in 1 min 15 s');
   });
 
-  it('is one status line a screen reader hears once, with the art hidden from it', () => {
+  it('leaves saying it to the announcer, so a screen reader hears it once, with the art hidden from it', () => {
     const out = html(41);
-    expect(out.match(/role="status"/g)).toHaveLength(1);
+    expect(out).not.toMatch(/role="status"|aria-live/);
     expect(out).toContain('hatch-wobble');
     expect(out).toContain('hatch-cap');
     expect(out).toContain('hatch-chick');
@@ -75,6 +75,5 @@ describe('Hatch', () => {
     expect(out).toContain('Done in 41.0 s');
     expect(out).not.toMatch(/hatch-/);
     expect(out).not.toContain('<canvas');
-    expect(out).toContain('role="status"');
   });
 });
