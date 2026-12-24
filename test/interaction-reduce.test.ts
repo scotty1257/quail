@@ -573,6 +573,23 @@ describe('a tool call that ended without starting (#480)', () => {
     expect(allowed.map((b) => b.kind)).toEqual(['approval', 'tool']);
   });
 
+  it('has one for a call stopped after another of the same tool was sent back, which its card says nothing of', () => {
+    const rows = blocks(
+      asked('run_command'),
+      answered({ feedback: 'not that one' }),
+      ended('run_command', refused('declined')),
+      ended('run_command', refused('interrupted'), 'c2'),
+    );
+    expect(rows).toMatchObject([{ kind: 'approval' }, { kind: 'tool', callId: 'c2', summary: 'interrupted' }]);
+    const expired = { controller: { kind: 'approval.expired', decisionId: 'd1' } };
+    expect(blocks(asked('run_command'), expired, ended('run_command', refused('interrupted')))).toHaveLength(1);
+  });
+
+  it('has none for a call that ran and failed, whose start this page never saw', () => {
+    for (const summary of ['exit 1 · 3 lines', 'no match', 'earlier', undefined])
+      expect(blocks(ended('run_command', { isError: true, summary }))).toEqual([]);
+  });
+
   it('has none when the call did not fail (an answered question, an approved plan) or is hidden', () => {
     expect(blocks(asked('ask_user'), answered({ pick: 1 }), ended('ask_user', { summary: 'SQLite' }))).toHaveLength(1);
     expect(blocks(ended('exit_plan', { summary: 'approved' }))).toEqual([]);

@@ -7,6 +7,7 @@ import { readSources } from './citations';
 import { readFinanceDisplay } from './finance';
 import { readShownImages } from './images';
 import { readMapDisplay } from './map';
+import { UNRUN_SUMMARIES } from './refusals';
 import { stripContext } from './strip';
 import { readWeatherDisplay } from './weather';
 
@@ -364,14 +365,15 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
   return withBlocks(state, state.blocks.with(at, { ...tool, progress }));
 }
 
-/** How a call ends on the owner's word: their no to it or to a plan, or their Stop while it waited for them. */
+/** How a call ends on the owner's no to it or to a plan. A Stop while it waited for them settles its card as a no too. */
 const OWNERS_WORD: ReadonlySet<string> = new Set(['declined', 'plan rejected', 'changes requested', 'interrupted']);
 
 /**
  * A call that failed before it started, because quail refused it (bad arguments, an unknown tool, a rule, a hook):
  * its failed row is made here, where the terminal draws it. There is none for a call whose card says what came of it,
  * which the page keeps in view and the terminal does not: one the owner declined or stopped, or, since it did not
- * fail, an answered question or an approved plan.
+ * fail, an answered question or an approved plan. A call that ran and failed started before this page did, which
+ * begins in the middle of the turn.
  */
 function addUnstarted(
   state: TranscriptState,
@@ -380,8 +382,8 @@ function addUnstarted(
 ): TranscriptState {
   const { isError, hidden, summary } = end.result ?? {};
   const turnId = turnOf(state);
-  if (!isError || hidden || (OWNERS_WORD.has(summary ?? '') && refusedOnCard(state.blocks, turnId, end.name)))
-    return state;
+  if (!isError || hidden || summary === undefined || !UNRUN_SUMMARIES.has(summary)) return state;
+  if (OWNERS_WORD.has(summary) && refusedOnCard(state.blocks, turnId, end.name, summary)) return state;
   return append(endDraft(state, turnId), {
     id,
     kind: 'tool',
@@ -396,10 +398,14 @@ function addUnstarted(
   });
 }
 
-/** Whether the newest card of this tool in the turn is settled, and not with a yes. */
-function refusedOnCard(blocks: readonly Block[], turnId: string, tool: string): boolean {
+/**
+ * Whether the newest card of this tool in the turn says how a call with this summary ended: it is settled, and not
+ * with a yes. A card sent back with words is an earlier call's when this one was stopped, since a Stop is no answer.
+ */
+function refusedOnCard(blocks: readonly Block[], turnId: string, tool: string, summary: string): boolean {
   const card = blocks.findLast((b) => b.kind === 'approval' && b.turnId === turnId && b.tool === tool);
-  return card?.kind === 'approval' && card.answer !== undefined && !ALLOWS.has(card.answer);
+  if (card?.kind !== 'approval' || card.answer === undefined || ALLOWS.has(card.answer)) return false;
+  return summary !== 'interrupted' || card.answer !== 'feedback';
 }
 
 /**

@@ -23,7 +23,7 @@ import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { savedConversation } from '../interaction/lifecycle';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
-import { type ReplayBody, replayFrames } from '../interaction/replay';
+import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
@@ -116,11 +116,15 @@ type ErrorBody = { code: ErrorCode; message: string };
 /** What a request produced: a result, or an error. `after` runs once the reply is sent (a turn starts then). */
 type Served = { ok: true; result: MethodResult<Method>; after?: () => void } | { ok: false; error: ErrorBody };
 
+type CallStart = Extract<AgentEvent, { type: 'tool_start' }>;
+
 /** One turn in flight: its id, the signal that interrupts it, and the promise that settles when it has ended. */
 interface RunningTurn {
   turnId: string;
   controller: AbortController;
   done: Promise<void>;
+  /** The call that is running now, so a replay can show it as running. */
+  call?: CallStart;
 }
 
 /** The one conversation this host serves. */
@@ -1017,14 +1021,18 @@ export class SessionHost {
       ...(busy ? [{ body: { controller: statusFrame(session, true) } }] : []),
       ...(live.queue.length ? [{ body: { controller: queueFrame(live) } }] : []),
     ];
-    // Decisions still waiting come last: a page that starts over from this replay has nothing else to draw their
-    // cards from, and the turn would wait on the owner for ever. Answered ones are gone from both maps.
+    // The call that is running and the decisions still waiting come last: a page that starts over from this replay has
+    // nothing else to draw them from, and the turn would wait on the owner for ever. Answered decisions are gone from
+    // both maps.
     const waiting = [
+      ...(live.turn?.call ? [{ turnId: live.turn.turnId, body: { event: live.turn.call } }] : []),
       ...[...live.approvals.values()].map((a) => ({ turnId: a.turnId, body: { controller: a.requested } })),
       ...[...live.prompts.values()].map((p) => ({ body: { controller: p.requested } })),
     ];
+    const { messages, numbering } = session.conversation.view;
+    const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
-      ...replayFrames(session.conversation.view.messages, session.tools, session.conversation.view.numbering.turns),
+      ...replayFrames(saved, session.tools, numbering.turns),
       ...holding,
       ...waiting,
     ];
@@ -1168,6 +1176,7 @@ export class SessionHost {
           ...(label ? { label } : {}),
         });
         for await (const event of events) {
+          turn.call = runningAfter(event, turn.call);
           this.emitEvent(live, turnId, projectEvent(event));
           if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
         }
@@ -1496,6 +1505,12 @@ const REFUSAL_CODES: Record<RefusalReason, ErrorCode> = {
   shape: 'unavailable',
   files: 'unavailable',
 };
+
+/** The call running once `event` is out, `call` being the one before it. A step runs its calls one after another. */
+function runningAfter(event: AgentEvent, call: CallStart | undefined): CallStart | undefined {
+  if (event.type === 'tool_start') return event;
+  return event.type === 'tool_end' ? undefined : call;
+}
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output

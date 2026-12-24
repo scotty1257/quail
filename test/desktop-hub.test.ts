@@ -240,6 +240,44 @@ describe('the session hub', () => {
     expect(blocks).toContainEqual(['assistant', 'one two three four five six seven eight']);
   });
 
+  it('a page that starts over in the middle of a step gets one row for each call, and the running one as running', async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    const call = (name: string, args: Record<string, unknown>) => ({ function: { name, arguments: args } });
+    const calls = [
+      call('read_file', { path: 'a.txt' }),
+      call('task', { agent: 'explore', task: 'Look around.' }),
+      call('read_file', { offset: 3 }),
+      call('list_dir', {}),
+    ];
+    const { until, release } = held();
+    fake.script = [{ tool_calls: calls }, { content: 'Nothing here.', until }, { content: 'done' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'go' });
+    const running = (f: EventFrame) => f.event?.type === 'tool_start' && f.event.name === 'task';
+    await waitFor(() => a.events().find(running), 'the subagent to start');
+
+    const b = client();
+    expect((await b.result('session.attach', { sessionId, afterSeq: 1 })).reset).toBe(true);
+    const rows = () =>
+      blocksOf(b.events()).flatMap((x) => (x.kind === 'tool' ? [[x.name, x.state, x.summary ?? '']] : []));
+    expect(rows()).toEqual([
+      ['read_file', 'done', 'earlier'],
+      ['task', 'running', ''],
+    ]);
+    release();
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(rows().map(([name, state]) => [name, state])).toEqual([
+      ['read_file', 'done'],
+      ['task', 'done'],
+      ['read_file', 'error'],
+      ['list_dir', 'done'],
+    ]);
+  });
+
   it('two clients see the same frames, and an approval is answered once', async () => {
     const cwd = projectDir();
     scriptApprovalTurn(cwd);

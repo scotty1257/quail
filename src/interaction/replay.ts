@@ -125,6 +125,18 @@ export function replayedResults(messages: readonly Message[], index: number): To
   });
 }
 
+/**
+ * The messages of a conversation whose turn is running, without the calls of its last step that have no result yet.
+ * Those are still to run, and each gets its row from the events to come: replayed as well, it had two.
+ */
+export function withoutOpenCalls(messages: readonly Message[]): readonly Message[] {
+  const at = messages.findLastIndex((m) => m.role !== 'tool');
+  const calls = messages[at]?.tool_calls ?? [];
+  const answered = messages.length - at - 1;
+  if (calls.length <= answered) return messages;
+  return messages.with(at, { ...messages[at], tool_calls: calls.slice(0, answered) });
+}
+
 const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 
 /**
