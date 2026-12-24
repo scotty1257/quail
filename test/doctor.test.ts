@@ -109,6 +109,37 @@ describe('the terminal check', () => {
   });
 });
 
+describe('the project settings check', () => {
+  const check = async (settings?: string, page = false) => {
+    noHostedKeys();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-doctor-proj-'));
+    if (settings !== undefined) {
+      mkdirSync(join(cwd, '.quail'));
+      writeFileSync(join(cwd, '.quail', 'settings.toml'), settings);
+    }
+    const checks = await runDoctor(offline(), { tty: null, ...(page ? { at: 'app' as const } : { cwd }) });
+    return checks.find((c) => c.name === 'Project settings');
+  };
+
+  it('says what in the file doesn’t apply, without its values', async () => {
+    const found = await check('[permissions]\naskNetworkAfterSecrets = true\n[models]\ncode = "fake"\n');
+    expect(found).toMatchObject({
+      status: 'warn',
+      detail: expect.stringMatching(
+        /settings\.toml, permissions\.askNetworkAfterSecrets \(line 2\) works only in your own config\.toml.* models \(line 3\) works only/,
+      ),
+    });
+    expect(found?.detail).not.toContain('fake');
+  });
+
+  it('is ok for a right file, and left out without one or where no project is open', async () => {
+    expect(await check('[permissions]\ndeny = ["read_file(a)"]\n')).toMatchObject({ status: 'ok' });
+    expect(await check()).toBeUndefined();
+    expect(await check(undefined, true)).toBeUndefined();
+  });
+});
+
 describe('diskUsage', () => {
   it('adds up files under a directory', () => {
     const d = mkdtempSync(join(tmpdir(), 'qdu-'));

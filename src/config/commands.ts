@@ -7,7 +7,7 @@ import { lineFinder, MAX_REPORTED, type SettingPath, shownName } from './rules';
 
 /*
  * Mistakes in the [checks] and [[hooks]] of a project's settings.toml, which would leave a check or a hook out without
- * a word. validateConfig finds those of config.toml; a project's file takes fewer checks.
+ * a word, and settings such a file doesn't take. validateConfig finds those of config.toml.
  */
 
 type Table = Record<string, unknown>;
@@ -29,10 +29,18 @@ const PROJECT_CHECKS: Record<string, string> = {
   maxRounds: 'maxRounds = 3',
 };
 
+/** What a project's file is read for. Every other setting is for the owner's config.toml alone. */
+const PROJECT_TABLES = ['permissions', 'checks', 'hooks'];
+const OWNERS_ALONE = "works only in your own config.toml, so it doesn't apply here.";
+
+/** The most settings of config.toml one issue names. */
+const MAX_NAMED = 3;
+
 /**
- * An issue for each mistake in the checks and hooks of `raw`, parsed from `text`. It never shows a value, or a name that
- * isn't nearly one quail knows (shownName). `tools` are those a hook can run for, and `trusted` says whether the file
- * may have its patterns tried (checkHookMatches).
+ * An issue for each mistake in the checks and hooks of `raw`, parsed from `text`, and for the settings that only
+ * config.toml takes. It never shows a value, or a name that isn't nearly one quail knows (shownName). `tools` are those
+ * a hook can run for, and `trusted` says whether the file may have its patterns tried (checkHookMatches). The rules are
+ * to be checked first: checkRules takes the lists it reports out of `raw`.
  */
 export function checkCommands(
   raw: Table,
@@ -43,6 +51,7 @@ export function checkCommands(
   const mistakes = [
     ...misnamedTables(raw),
     ...misplacedChecks(raw),
+    ...otherPermissions(raw.permissions),
     ...checkMistakes(raw.checks),
     ...hookMistakes(raw.hooks),
   ];
@@ -52,8 +61,59 @@ export function checkCommands(
     if (typeof message === 'function') return { path: name, message: message(line ? ` (line ${line})` : '') };
     return { path: name, message: `${line ? `(line ${line}) ` : ''}${message}` };
   });
-  return tools ? [...issues, ...checkHookMatches(raw.hooks, tools, lineOf, trusted)] : issues;
+  const matches = tools ? checkHookMatches(raw.hooks, tools, lineOf, trusted) : [];
+  return [...issues, ...matches, ...otherSettings(raw, lineOf)];
 }
+
+/** What else is in a project's [permissions]: askNetworkAfterSecrets reads as if it guarded the project, and doesn't. */
+function otherPermissions(permissions: unknown): Mistake[] {
+  if (!isTable(permissions)) return [];
+  const others = Object.keys(permissions).filter((name) => !['allow', 'deny', 'ask'].includes(name) && !isCheck(name));
+  return others.map((name) =>
+    Object.hasOwn(DEFAULTS.permissions, name)
+      ? { at: ['permissions', name], name: `permissions.${name}`, message: OWNERS_ALONE }
+      : { at: ['permissions', name], name: 'permissions', message: unknownSetting("so it doesn't apply") },
+  );
+}
+
+/** An issue for the settings of config.toml outside PROJECT_TABLES, and one for those quail doesn't know. */
+function otherSettings(raw: Table, lineOf: (path: SettingPath) => number | undefined): ConfigIssue[] {
+  const others = Object.keys(raw).filter(
+    (name) => !PROJECT_TABLES.includes(name) && !misnamedTable(name) && !isCheck(name) && holdsAnything(raw[name]),
+  );
+  const owners = others.filter((name) => Object.hasOwn(DEFAULTS, name));
+  const unknown = others.filter((name) => !Object.hasOwn(DEFAULTS, name));
+  const issues: ConfigIssue[] = [];
+  if (owners.length) {
+    const named = owners.slice(0, MAX_NAMED).map((name) => {
+      const line = lineOf([name]);
+      return line ? `${name} (line ${line})` : name;
+    });
+    if (owners.length > MAX_NAMED) named.push(`${owners.length - MAX_NAMED} more`);
+    const message =
+      owners.length === 1
+        ? `${OWNERS_ALONE} Move it there.`
+        : "work only in your own config.toml, so they don't apply here. Move them there.";
+    issues.push({
+      path: named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0],
+      message,
+    });
+  }
+  if (unknown.length) {
+    const one = unknown.length === 1;
+    const line = lineOf([unknown[0]]);
+    const where = line ? ` (${one ? '' : 'the first on '}line ${line})` : '';
+    issues.push({
+      path: `${one ? 'a setting' : `${unknown.length} settings`} quail doesn't know${where}`,
+      message: `${one ? 'does' : 'do'} nothing. A project's file takes only [permissions], [checks] and [[hooks]].`,
+    });
+  }
+  return issues;
+}
+
+/** Whether a setting has something in it: checkRules leaves a table empty when it reported what was there. */
+const holdsAnything = (value: unknown): boolean =>
+  Array.isArray(value) ? value.some(holdsAnything) : !isTable(value) || Object.keys(value).length > 0;
 
 /** Whether an issue of config.toml's is about a hook or a check, also one under a wrong name or in the wrong place. */
 export function isAboutCommands({ path }: ConfigIssue): boolean {
@@ -85,10 +145,14 @@ function checksIn(table: Table, at: SettingPath): Mistake[] {
   });
 }
 
-/** `[check]`, `[[hook]]`: a table nothing reads. Another section of config.toml is not one of these misspelt. */
+/** The table that `name` was probably meant to be. Another section of config.toml is not one of these misspelt. */
+const misnamedTable = (name: string) =>
+  Object.hasOwn(DEFAULTS, name) ? undefined : nearest(name, ['checks', 'hooks']);
+
+/** `[check]`, `[[hook]]`: a table nothing reads. */
 function misnamedTables(raw: Table): Mistake[] {
   return Object.keys(raw).flatMap((name) => {
-    const near = Object.hasOwn(DEFAULTS, name) ? undefined : nearest(name, ['checks', 'hooks']);
+    const near = misnamedTable(name);
     if (!near) return [];
     const header = near === 'hooks' ? '[[hooks]]' : '[checks]';
     const message = `is not a setting, so nothing in it runs. Did you mean ${header}?`;
@@ -122,7 +186,7 @@ const unknownSetting = (off: string) => (where: string) => `has a setting quail 
 function checkMistake(name: string, value: unknown, near?: string): string | undefined {
   const defaults: Table = { ...DEFAULTS.checks };
   if (!Object.hasOwn(defaults, name)) return `is not a setting, so it doesn't apply. Did you mean \`checks.${near}\`?`;
-  if (!Object.hasOwn(PROJECT_CHECKS, name)) return "works only in your own config.toml, so it doesn't apply here.";
+  if (!Object.hasOwn(PROJECT_CHECKS, name)) return OWNERS_ALONE;
   if (typeof value === typeof defaults[name]) return undefined;
   const type = typeof defaults[name] === 'number' ? 'a number' : 'text';
   return `should be ${type}, so it doesn't apply. Write it as ${PROJECT_CHECKS[name]}.`;

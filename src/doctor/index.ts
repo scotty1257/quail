@@ -7,7 +7,7 @@ import { mcpChecks } from './mcp';
 import { modelChecks, thinkingCheck } from './models';
 import { nvidiaCheck, openRouterCheck } from './providers';
 import { screenCheck } from './screen';
-import { configChecks, dataDirCheck, nodeCheck } from './setup';
+import { configChecks, dataDirCheck, nodeCheck, projectSettingsCheck } from './setup';
 import { skillsCheck } from './skills';
 import { cloudChecks, gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './system';
 import { voiceCheck, voiceOutputCheck } from './voice';
@@ -18,7 +18,7 @@ import { voiceCheck, voiceOutputCheck } from './voice';
  */
 
 /**
- * Everything quail depends on, checked in order; `cwd` is the project whose skills count, and `progress` hears about a
+ * Everything quail depends on, checked in order; `cwd` is the project whose settings and skills count, and `progress` hears about a
  * slow step before it starts. The advice names what can be done where it is read (`at`). `tty` is the terminal to
  * check, stdout when left out; null is a page, which has none and needs none, so the check is left out. Never throws.
  */
@@ -32,9 +32,12 @@ export async function runDoctor(
   } = {},
 ): Promise<Check[]> {
   const at = o.at ?? surface();
+  // A page's Health is about no one project.
+  const project = o.cwd ?? (at === 'terminal' ? process.cwd() : undefined);
   return [
     nodeCheck(),
     ...configChecks(config, at),
+    ...[project && projectSettingsCheck(config, project)].filter((c) => !!c),
     dataDirCheck(at),
     ...(await localChecks(config, { at })),
     ...(await modelChecks(config, at)),

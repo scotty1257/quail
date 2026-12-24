@@ -450,10 +450,10 @@ describe('a settings.toml with a mistake in its checks or hooks', () => {
     }
   });
 
-  it('says nothing of a file without mistakes, or of the other tables config.toml has', () => {
-    const checks = ['[checks]', 'afterEdit = "a"', 'verify = ""', 'maxRounds = 2'];
-    const hook = ['[[hooks]]', 'event = "PreToolUse"', 'match = "edit_file|mcp_.*"', 'command = "a"', 'timeout = 5'];
-    expect(said(...checks, ...hook, 'failClosed = true', '[tools]', 'surface = "core"')).toBeUndefined();
+  it('says nothing of a file without mistakes', () => {
+    const rules = ['[permissions]', 'deny = ["read_file(a)"]', 'ask = []', '[models]', '[checks]', 'afterEdit = "a"'];
+    const hook = ['[[hooks]]', 'event = "PreToolUse"', 'match = "edit_file|write_.*"', 'command = "a"', 'timeout = 5'];
+    expect(said(...rules, 'verify = ""', 'maxRounds = 2', ...hook, 'failClosed = true')).toBeUndefined();
   });
 
   it('says the rules first, and at most ten mistakes', () => {
@@ -471,6 +471,68 @@ describe('a settings.toml with a mistake in its checks or hooks', () => {
     const after = loadSettings(structuredClone(DEFAULTS), dir);
     expect(after.mistakes).toBe(s.mistakes);
     expect([after.hooks.length, after.checks.verify]).toEqual([1, 'fake']);
+  });
+});
+
+describe('a settings.toml with settings that work only in config.toml', () => {
+  /** What is said of the file after its name, and the settings it gives. */
+  const load = (...text: string[]) => {
+    const dir = project({ '.quail/settings.toml': `${text.join('\n')}\n` });
+    const s = loadSettings(structuredClone(DEFAULTS), dir);
+    return { s, said: s.mistakes?.replace(`In ${join(dir, '.quail/settings.toml')}, `, '') };
+  };
+  const TAKES = "A project's file takes only [permissions], [checks] and [[hooks]].";
+
+  it('names askNetworkAfterSecrets, and its rules still apply', () => {
+    const { s, said } = load('[permissions]', 'askNetworkAfterSecrets = true', 'deny = ["read_file(fake)"]');
+    expect(said).toBe(
+      "permissions.askNetworkAfterSecrets (line 2) works only in your own config.toml, so it doesn't apply here.",
+    );
+    expect(s.rules.deny).toEqual(['read_file(fake)']);
+  });
+
+  it.each([
+    [
+      ['maxSteps = 5'],
+      "maxSteps (line 1) works only in your own config.toml, so it doesn't apply here. Move it there.",
+    ],
+    [
+      ['[web]', 'provider = "fake"', '', '[models]', 'code = "fake"'],
+      "web (line 1) and models (line 4) work only in your own config.toml, so they don't apply here. Move them there.",
+    ],
+    [
+      [
+        '[mcp.servers.fake]',
+        'command = "fake"',
+        '[ui]',
+        'x = 1',
+        '[web]',
+        'x = 1',
+        '[think]',
+        'x = 1',
+        '[lsp]',
+        'x = 1',
+      ],
+      "mcp (line 1), ui (line 3), web (line 5) and 2 more work only in your own config.toml, so they don't apply here. Move them there.",
+    ],
+  ])('names a section or setting of config.toml: %j', (text, sentence) => {
+    expect(load(...text).said).toBe(sentence);
+  });
+
+  it.each([
+    [['[permissions]', 'fake = 5'], "permissions has a setting quail doesn't know (line 2), so it doesn't apply."],
+    [['[fake]', 'x = 1'], `a setting quail doesn't know (line 1) does nothing. ${TAKES}`],
+    [['fake = "x"', '[fake2]', 'x = 1'], `2 settings quail doesn't know (the first on line 1) do nothing. ${TAKES}`],
+    // Another section of config.toml spelt wrong wouldn't work here either.
+    [['[model]', 'x = 1'], `a setting quail doesn't know (line 1) does nothing. ${TAKES}`],
+  ])('says so of one that is no setting at all, without its name: %j', (text, sentence) => {
+    expect(load(...text).said).toBe(sentence);
+  });
+
+  it('says it once of a table whose rules are reported', () => {
+    expect(load('[rules]', 'deny = ["read_file"]').said).toBe(
+      "deny is not under [permissions] (line 2), so its rules don't apply. Move it there.",
+    );
   });
 });
 

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { CONFIG_FILE, SERVER_CONFIG_FILE } from '../advice';
 import type { Config } from '../config';
 import { configPath, dataDir } from '../paths';
+import { loadSettings, projectProblem } from '../settings';
 import { surface } from '../util/surface';
 import type { Check } from './check';
 
@@ -19,6 +20,14 @@ export function nodeCheck(): Check {
         detail: `${process.versions.node} — quail needs 22.13 or newer (node:sqlite)`,
         fix: 'Install a current Node.js (e.g. `brew install node`)',
       };
+}
+
+/** What in the settings.toml of the project at `cwd` doesn't apply; undefined when it has no such file. */
+export function projectSettingsCheck(config: Config, cwd: string): Check | undefined {
+  const settings = loadSettings(config, cwd);
+  if (!settings.projectFile) return undefined;
+  const problem = projectProblem(settings);
+  return { name: 'Project settings', status: problem ? 'warn' : 'ok', detail: problem ?? settings.projectFile };
 }
 
 /** Whether the config file parsed and validated, and whether the selected profile loaded. */
