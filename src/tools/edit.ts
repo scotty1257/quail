@@ -519,7 +519,10 @@ export function renderDiff(
 
 // ── matching ────────────────────────────────────────────────────────────────
 
-type Match = { ok: true; result: string; fuzzy: boolean; count: number } | { ok: false; error: string };
+type Match =
+  | { ok: true; result: string; fuzzy: boolean; count: number }
+  /** `recopy`: old_string isn't what the file has, so the answer shows the lines to copy it from. */
+  | { ok: false; error: string; recopy?: boolean };
 
 /** Where a piece of the file's text starts and ends. */
 type Span = { from: number; to: number };
@@ -558,6 +561,16 @@ const lineEndAt = (text: string, at: number): LineEnd | '' =>
 /** Text split at its line ends, whichever they are. */
 const linesOf = (text: string) => text.split(/\r?\n/);
 
+/** How many of `newLines` repeat `oldLines` from the start and from the end: the context a model copies into both. */
+function repeatedLines(oldLines: string[], newLines: string[]): { head: number; tail: number } {
+  const shorter = Math.min(oldLines.length, newLines.length);
+  let head = 0;
+  while (head < shorter && oldLines[head] === newLines[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && oldLines.at(-1 - tail) === newLines.at(-1 - tail)) tail++;
+  return { head, tail };
+}
+
 /**
  * The line end for each of `newLines`, which replace `oldLines`. `ends` are the ones `oldLines` have in the file, the
  * last being what follows the match ('' when it stops inside a line or at the end of the file).
@@ -567,11 +580,7 @@ const linesOf = (text: string) => text.split(/\r?\n/);
  * that went with a repeated line and only new lines come after it.
  */
 function lineEndsFor(oldLines: string[], ends: (LineEnd | '')[], newLines: string[], eol: LineEnd): string[] {
-  const shorter = Math.min(oldLines.length, newLines.length);
-  let head = 0;
-  while (head < shorter && oldLines[head] === newLines[head]) head++;
-  let tail = 0;
-  while (tail < shorter - head && oldLines.at(-1 - tail) === newLines.at(-1 - tail)) tail++;
+  const { head, tail } = repeatedLines(oldLines, newLines);
   const after = ends.at(-1) ?? '';
   return newLines.map((_, j) => {
     const fromEnd = newLines.length - j;
@@ -629,23 +638,31 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   for (let i = 0; i + want.length <= lines.length; i++) {
     if (want.every((w, j) => lines[i + j].trim() === w)) hits.push(i);
   }
-  if (hits.length !== 1) {
+  if (hits.length === 0)
     return {
       ok: false,
-      error:
-        hits.length === 0
-          ? 'old_string not found. Re-read the file and copy the exact lines (including indentation).'
-          : `old_string matches ${hits.length} places when ignoring whitespace. Include more context.`,
+      error: 'old_string not found. Re-read the file and copy the exact lines (including indentation).',
+      recopy: true,
     };
-  }
+  if (hits.length > 1)
+    return {
+      ok: false,
+      error: `old_string matches ${hits.length} places when ignoring whitespace. Include more context.`,
+    };
   const at = spanOfLines(lines, hits[0], want.length);
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
   if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1 };
-  // Re-indent the replacement relative to the file's actual indentation.
   const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
   const newLines = linesOf(body);
-  const indented = indentLines(indentOf(lines[hits[0]]), indentOf(oldLines[0]), oldStr, newLines);
+  const indented = fitIndents(oldLines, linesOf(text.slice(at.from, at.to)), newLines);
+  if (!indented)
+    return {
+      ok: false,
+      error:
+        "old_string matches only when ignoring whitespace, and its lines are not indented like the file's, so quail can't tell how far to indent the new ones. Nothing was changed.",
+      recopy: true,
+    };
   return { ok: true, result: replaceCopies(text, [at], oldLines, newLines, indented), fuzzy: true, count: 1 };
 }
 
@@ -665,6 +682,87 @@ function withoutLines(text: string, { from, to }: Span): string {
 
 /** The leading spaces and tabs of a line. */
 const indentOf = (l: string) => l.match(/^[ \t]*/)![0];
+
+/** The indent a line of old_string was sent with, and the one it has in the file. */
+type Indent = { sent: string; real: string };
+
+/**
+ * `newLines` with the indents they need in the file, for an `oldLines` that matched `fileLines` only ignoring
+ * whitespace. A line repeated from the start or end of `oldLines` stays exactly as the file has it. Undefined when
+ * there is no telling where a line goes: Python reads a wrong guess as an error, or as other code (#364).
+ */
+function fitIndents(oldLines: string[], fileLines: string[], newLines: string[]): string[] | undefined {
+  const { head, tail } = repeatedLines(oldLines, newLines);
+  const placed = placeLines(oldLines, fileLines, newLines);
+  const fitted: string[] = [];
+  for (const [j, line] of placed.entries()) {
+    const fromEnd = newLines.length - j;
+    const kept = j < head ? fileLines[j] : fromEnd <= tail ? fileLines.at(-fromEnd) : undefined;
+    const fit = kept ?? line;
+    if (fit === undefined) return;
+    fitted.push(fit);
+  }
+  return fitted;
+}
+
+/** Each of `newLines` moved to its indent in the file, or undefined for one whose place can't be told. */
+function placeLines(oldLines: string[], fileLines: string[], newLines: string[]): (string | undefined)[] {
+  const inString = literalLines(oldLines) ?? [];
+  const isCode = (k: number) => !inString[k] && oldLines[k].trim() !== '';
+  const code: Indent[] = oldLines.flatMap((l, k) =>
+    isCode(k) ? [{ sent: indentOf(l), real: indentOf(fileLines[k]) }] : [],
+  );
+  const shift = evenShift(code);
+  if (shift) return moveLines(newLines, shift);
+  // The model's spaces for the file's tabs: right for the new lines when it gives the old ones their real indents.
+  const inTabs = (lines: string[]) => indentLines(code[0].real, code[0].sent, oldLines, lines);
+  if (inTabs(oldLines).every((l, k) => !isCode(k) || indentOf(l) === indentOf(fileLines[k]))) return inTabs(newLines);
+  // A copy that starts at the first word loses that line's indent only; the other lines still tell the rest.
+  const shiftOfRest = evenShift(code.slice(1));
+  const oneForOne = isLineForLine(oldLines, newLines);
+  return moveLines(newLines, (indent, j) => {
+    // A line sent like the one it replaces belongs where that one is, even if every line lost its indent.
+    if (oneForOne && isCode(j) && indentOf(oldLines[j]) === indent) return indentOf(fileLines[j]);
+    const real = new Set(code.filter((c) => c.sent === indent).map((c) => c.real));
+    if (real.size === 1) return [...real][0];
+    return real.size === 0 ? shiftOfRest?.(indent) : undefined;
+  });
+}
+
+/** Whether each new line stands in for the old one at its place: as many lines, and none of the old ones moved. */
+function isLineForLine(oldLines: string[], newLines: string[]): boolean {
+  const old = new Set(oldLines.map((l) => l.trim()));
+  return (
+    newLines.length === oldLines.length &&
+    newLines.every((l, j) => l.trim() === oldLines[j].trim() || !old.has(l.trim()))
+  );
+}
+
+/** How far a block was moved as a whole when it was sent: the same indent taken off, or put on, every line. */
+function evenShift(code: Indent[]): ((indent: string) => string) | undefined {
+  const [first = { sent: '', real: '' }] = code;
+  const lost = first.real.endsWith(first.sent) ? first.real.slice(0, first.real.length - first.sent.length) : undefined;
+  if (lost !== undefined && code.every((c) => c.real === lost + c.sent)) return (indent) => lost + indent;
+  const added = first.sent.endsWith(first.real)
+    ? first.sent.slice(0, first.sent.length - first.real.length)
+    : undefined;
+  if (added !== undefined && code.every((c) => c.sent === added + c.real))
+    return (indent) => indent.slice(added.length);
+}
+
+/**
+ * `lines` with each indent replaced by what `place` gives for it. Blank lines come out empty, and lines inside a
+ * multi-line string stay as they are: see indentLines.
+ */
+function moveLines(lines: string[], place: (indent: string, j: number) => string | undefined): (string | undefined)[] {
+  const inString = literalLines(lines) ?? [];
+  return lines.map((l, j) => {
+    if (/^[ \t]*$/.test(l)) return '';
+    if (inString[j]) return l;
+    const indent = place(indentOf(l), j);
+    return indent === undefined ? undefined : indent + l.slice(indentOf(l).length);
+  });
+}
 
 /**
  * The lines that start inside a multi-line string: an unterminated backtick (Go raw strings, JS templates), a
@@ -697,7 +795,8 @@ function literalLines(lines: string[]): boolean[] | undefined {
 const QUOTES = ['`', '"""', "'''"];
 
 /**
- * Re-indents the model's replacement lines to fit the file; blank lines stay empty (indented like the rest they would
+ * Re-indents the model's replacement lines to fit a file that indents with other characters than the model did (for
+ * the same ones, evenShift says how far the whole block goes); blank lines stay empty (indented like the rest they would
  * be lines of spaces, which the model can't see in read_file and a formatter or linter then fails the edit for; blank
  * means spaces and tabs only, since a form feed or a no-break space is something the model wrote).
  *
@@ -708,13 +807,12 @@ const QUOTES = ['`', '"""', "'''"];
  * whose spaces are data. Anything else keeps the model's spaces after the file's first-line indent, as a space-indented
  * file does.
  */
-function indentLines(actualIndent: string, givenIndent: string, oldStr: string, newLines: string[]): string[] {
+function indentLines(actualIndent: string, givenIndent: string, oldLines: string[], newLines: string[]): string[] {
   const plain = (l: string) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l);
   const base = givenIndent.startsWith(' ') ? givenIndent.length : 0;
   const tabFile = /^\t+$/.test(actualIndent) && base > 0;
   const skip = literalLines(newLines);
   if (!skip) return newLines.map((l) => (/^[ \t]*$/.test(l) ? '' : plain(l)));
-  const oldLines = oldStr.split('\n');
   const oldSkip = literalLines(oldLines) ?? [];
   const code = newLines.filter((l, i) => !skip[i] && l.trim() !== '');
   const oldCode = oldLines.filter((l, i) => !oldSkip[i] && l.trim() !== '');
@@ -982,7 +1080,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
       return {
         ok: false,
-        error: `${which}${m.error}${missing ? whereToCopy(cur, e.old_string) : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
+        error: `${which}${m.error}${m.recopy ? whereToCopy(cur, e.old_string) : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
       };
     }
     cur = m.result;

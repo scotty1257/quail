@@ -43,12 +43,12 @@ describe('applyEdit', () => {
     const r = applyEdit(file, 'return', 'yield', true);
     expect(r.ok && r.count).toBe(2);
   });
-  it('matches ignoring indentation drift and re-indents', () => {
+  it("matches ignoring indentation drift and keeps the file's indents", () => {
     const r = applyEdit(file, 'function b() {\n  return 2;\n}', 'function b() {\n  return 3;\n}');
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.fuzzy).toBe(true);
-      expect(r.result).toContain('function b() {\n  return 3;\n}');
+      expect(r.result).toContain('function b() {\n    return 3;\n}');
     }
   });
   it('reports not found', () => {

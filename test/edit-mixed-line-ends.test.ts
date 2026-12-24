@@ -61,7 +61,7 @@ describe('a file with both LF and CRLF lines (#320)', () => {
     ['adding after it, with its line end', 'a\nb\r\nd\ne\n', 'b\n', 'b\nc\n', 'a\nb\r\nc\nd\ne\n'],
     ['adding before it', 'a\nb\r\nd\ne\n', 'b', 'c\nb', 'a\nc\nb\r\nd\ne\n'],
     ['adding after it in a CRLF file', 'a\r\nb\nd\r\ne\r\n', 'b', 'b\nc', 'a\r\nb\nc\r\nd\r\ne\r\n'],
-    ['adding after it, ignoring whitespace', 'a\n  b\r\nd\ne\n', 'b  ', 'b  \nc', 'a\n  b  \r\n  c\nd\ne\n'],
+    ['adding after it, ignoring whitespace', 'a\n  b\r\nd\ne\n', 'b  ', 'b  \nc', 'a\n  b\r\n  c\nd\ne\n'],
     ['removing the line after it', 'a\nb\r\nd\ne\n', 'b\nd', 'b', 'a\nb\r\ne\n'],
     ['adding after it at the end of the file', 'a\nb\nc\r\nd', 'c\nd', 'c\nd\ne', 'a\nb\nc\r\nd\ne'],
     ['changing it', 'a\nb\r\nd\ne\n', 'b', 'B', 'a\nB\r\nd\ne\n'],
@@ -132,7 +132,7 @@ describe('edit_file on a CRLF file', () => {
       'starts with a blank line',
       'top\r\n\r\nfoo  \r\nbar\r\nend\r\n',
       { old_string: '\nfoo\nbar', new_string: '\nfoo\nbaz' },
-      'top\r\n\r\nfoo\r\nbaz\r\nend\r\n',
+      'top\r\n\r\nfoo  \r\nbaz\r\nend\r\n',
     ],
     ['is the last line, and is deleted', 'top\r\nfoo\r\n  bar', { old_string: 'bar  ', new_string: '' }, 'top\r\nfoo'],
   ])(
