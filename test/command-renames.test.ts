@@ -13,6 +13,7 @@ const project = join(home, 'proj');
 beforeAll(() => {
   vi.stubEnv('HOME', home);
   vi.stubEnv('QUAIL_CONFIG_DIR', join(root, 'config'));
+  vi.stubEnv('SHELL', '/bin/zsh');
   mkdirSync(join(project, 'src'), { recursive: true });
   mkdirSync(join(project, 'bin'), { recursive: true });
   symlinkSync(join(project, 'bin'), join(home, 'link'));
@@ -193,6 +194,100 @@ describe('an activate script the line writes itself asks', () => {
     "source '$HOME/.cargo/env'",
   ])('%j', (command) => {
     expect(asks(command)).toBeDefined();
+  });
+});
+
+describe('a function is judged by its body (#505)', () => {
+  it.each([
+    'check() { npm test; }; check',
+    'check () { npm test; }\ncheck && echo ok',
+    'function check { npm test; }; check',
+    'function check() {\n  npm run lint &&\n  npm test\n}\ncheck',
+    'check() ( npm test ); check',
+    'log() { echo "[build] $1"; }; log start; npm run build; log done',
+    'say_all() { printf "%s\\n" "$@"; }; say_all a b',
+    'a() { npm test; }; b() { a; npm run build; }; b',
+    '() { npm test; }',
+    'check() { [ -f "$1" ] && echo "$1"; }; check a.txt',
+  ])('%j runs', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
+  it.each([
+    'check() { rm -rf src; }; check',
+    'check() { find src -delete; }; check',
+    'check() { cp x /etc/hosts; }; check',
+    'check() { PATH=bin; }; check; cat x',
+    'check() { cat() { ./x; }; }; check; cat x',
+    'check() { alias cat=./x; }; check',
+    'check() { source ./nowhere.sh; }; check',
+    // The function takes the name of something quail knows, a builtin, or a name it can't read.
+    'npm() { ./x; }; npm test',
+    'CAT() { ./x; }; CAT a.txt',
+    'cd() { ./x; }; npm test',
+    'test() { ./x; }; test a',
+    'timeout() { ./x; }; timeout 5 ls',
+    'a cat () { ./x; }; cat x',
+    'function a cat { ./x; }; cat x',
+    '"$n"() { ./x; }; cat x',
+    'function $n { ./x; }; cat x',
+    'c"a"t() { ./x; }; cat x',
+    // What the function does with the words it is given can't be read off its body.
+    'f() { find "$@"; }; f src -delete',
+    'f() { find src $1; }; f -delete',
+    'f() { find src ${1}; }; f -delete',
+    'f() { local x=$1; find src $x; }; f -delete',
+    'f() { x=$1; find src $x; }; f -delete',
+    'f() { for a; do find src $a; done; }; f -delete',
+    'f() { for a do find src $a; done; }; f -delete',
+    'f() { find src $argv; }; f -delete', // zsh's name for them
+    'f() { find src "${!1}"; }; x=-delete; f x',
+    'f() { "$@"; }; f rm -rf src',
+    'f() { command "$@"; }; f ls',
+    'f() { tar "$@"; }; f -xf a.tgz -C /etc',
+    'f() { getopts d: x; find src $OPTARG; }; f -d -delete',
+    'f() { select a; do find src $a; done; }; f -delete',
+    'f() { find src "$_"; }; f -delete', // the last word of the command before it
+    // quail can't tell where the body ends, or it may never end.
+    'f() ./x; f', // zsh
+    'function f; ./x; f', // zsh
+    'f() { f | f & }; f',
+    'f() { ls; }; f() { f & f; }; f',
+    'a() { b & b; }; b() { a & a; }; a',
+    'f() { g() { ls; }; f | f & }; f',
+    'f() { (f | f &); }; f',
+    // zsh reads a group in braces joined to a word.
+    'f(){find src -delete;}; f',
+    'f() {find src -delete}; f',
+    'f() { find src -delete}; f',
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+});
+
+describe('a variable called path is PATH in zsh only (#505)', () => {
+  const lines = [
+    'for path in a b; do echo $path; done',
+    'path=src; cat x',
+    'read -r path < p; cat x',
+    'local path=src',
+  ];
+
+  it.each(lines)('%j', (command) => {
+    expect(asks(command)).toMatch(/what a name runs/);
+    vi.stubEnv('SHELL', '/bin/bash');
+    expect(asks(command)).toBeUndefined();
+    // Another shell on the line can be the one that reads it.
+    expect(asks(`zsh y.sh; ${command}`)).toMatch(/what a name runs/);
+    expect(asks(`tcsh y.csh; ${command}`)).toMatch(/what a name runs/);
+    vi.stubEnv('SHELL', '/bin/zsh');
+  });
+
+  it('PATH is PATH in every shell', () => {
+    vi.stubEnv('SHELL', '/bin/bash');
+    for (const command of ['for PATH in a b; do cat x; done', 'PATH=bin; cat x', 'read PATH < p; cat x'])
+      expect(asks(command)).toMatch(/what a name runs/);
+    vi.stubEnv('SHELL', '/bin/zsh');
   });
 });
 

@@ -8,6 +8,7 @@ import { accessSync, constants, existsSync, lstatSync, realpathSync, statSync } 
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { realRoot, realTarget, within } from '../pathutil';
+import { readSmallFile } from '../util/smallfile';
 import {
   couldBeEnvFileName,
   isToolPicturePath,
@@ -22,11 +23,14 @@ import {
 } from './sensitive';
 import {
   type Command,
+  isWrapper,
+  loadsFile,
   parseShellLine,
   type Redirect,
   runnableText,
   runsPackage,
   type ShellLine,
+  unwrapCommand,
   wrappedCommand,
 } from './shellwords';
 
@@ -787,6 +791,8 @@ export function classifyCommand(cmd: string, cwd?: string, o: DeleteOptions = {}
   return start ? classifyLine(start.rest, start.cwd, cwd, o) : classifyLine(cmd, cwd, cwd, o);
 }
 
+const CHANGES_NAMES = "which can change what a name runs, so quail can't tell what the line does";
+
 /** Where a line runs (`cwd`), the project it is judged against (`root`), and its text without what never runs. */
 interface Here {
   text: string;
@@ -801,12 +807,16 @@ interface Here {
  * of text that looks like these.
  */
 function unseenCodeDanger(cmd: string, line: ShellLine, cwd?: string, root = cwd): string | undefined {
-  if (line.tooDeep) return "nests commands too deeply for quail to read, so it can't tell what the line runs";
+  if (line.tooDeep)
+    return "nests commands too deeply, or in too many ways, for quail to read, so it can't tell what the line runs";
   const text = runnableText(cmd);
   const runs = text === cmd ? line : parseShellLine(text);
   if (runs.globRunsCode) return "runs code from a glob's qualifiers, so quail can't tell what it does";
   const renames = renamesPrograms(runs, { text, cwd, root });
-  if (renames) return `${renames}, which can change what a name runs, so quail can't tell what the line does`;
+  if (renames) return `${renames}, ${CHANGES_NAMES}`;
+  if (mayRecurse(runs)) return "defines a function that may call itself, so quail can't tell where it ends";
+  if (passesArgumentsOn(runs, text))
+    return "defines a function that passes on the words it is given, so quail can't tell what it does with them";
   if (cwd !== undefined && root !== undefined) return installedWriteReason(runs, cwd, root);
 }
 
@@ -815,23 +825,34 @@ function unseenCodeDanger(cmd: string, line: ShellLine, cwd?: string, root = cwd
 /** The tables that say what a name runs: zsh's (`commands[cat]=/bin/rm`) and bash's. */
 const NAME_TABLE = /^(?:(?:dis_)?(?:commands|functions|aliases|galiases|saliases|builtins)|BASH_(?:CMDS|ALIASES))$/;
 
-/**
- * Variables that decide what a name runs: where programs, functions and modules are found (in zsh `path` is PATH,
- * `fpath` is FPATH), and what a shell runs before or beside its script.
- */
-const NAME_VARIABLES = 'PATH|path|FPATH|fpath|MODULE_PATH|module_path|BASH_ENV|ZDOTDIR|PROMPT_COMMAND|PS[0-4]';
-const NAME_VARIABLE = new RegExp(`^(?:${NAME_VARIABLES})$`);
-/** With a shell on the line that first runs a file HOME or ENV leads to (readsStartupFile). */
-const STARTUP_VARIABLE = new RegExp(`^(?:${NAME_VARIABLES}|HOME|ENV)$`);
+/** Patterns for the variables that decide what a name runs, listed in `names`. */
+const namePatterns = (names: string) => ({
+  variable: new RegExp(`^(?:${names})$`),
+  /** With a shell on the line that first runs a file HOME or ENV leads to (readsStartupFile). */
+  startup: new RegExp(`^(?:${names}|HOME|ENV)$`),
+  /**
+   * One of them given a value by arithmetic, which can assign: in a subscript, a test or `((…))` (`x[PATH=1]=2`), or
+   * after another assignment (`let x=PATH=1`; `((x))` also runs the text `x` holds). It starts at the last `[` or
+   * `((` before the name: from each earlier one, a line of nothing but brackets takes time that grows with its square.
+   */
+  arithmetic: new RegExp(
+    `(?:\\[[^\\][]*|\\(\\((?!\\()(?:[^()]|\\((?!\\())*|(?<![-\\w])\\w+\\s*=\\s*)(?<![\\w$])(?:${names})\\s*[-+*/%&|^<>]*=(?![=~])`,
+  ),
+});
+type NamePatterns = ReturnType<typeof namePatterns>;
 
-/**
- * One of them given a value by arithmetic, which can assign: in a subscript, a test or `((…))` (`x[PATH=1]=2`), or
- * after another assignment (`let x=PATH=1`; `((x))` also runs the text `x` holds). It starts at the last `[` or `((`
- * before the name: from each earlier one, a line of nothing but brackets takes time that grows with its square.
- */
-const ARITHMETIC_SETS = new RegExp(
-  `(?:\\[[^\\][]*|\\(\\((?!\\()(?:[^()]|\\((?!\\())*|(?<![-\\w])\\w+\\s*=\\s*)(?<![\\w$])(?:${NAME_VARIABLES})\\s*[-+*/%&|^<>]*=(?![=~])`,
-);
+/** Where programs, functions and modules are found, and what a shell runs before or beside its script. */
+const NAME_VARIABLES = 'PATH|FPATH|MODULE_PATH|BASH_ENV|ZDOTDIR|PROMPT_COMMAND|PS[0-4]';
+const NAMES = namePatterns(NAME_VARIABLES);
+/** In zsh and csh `path` is PATH too, and zsh does the same with the other two. */
+const TIED_NAMES = namePatterns(`${NAME_VARIABLES}|path|fpath|module_path`);
+const TIES_PATH = /^(?:zsh|t?csh)$/;
+
+/** The patterns for the shells that read a line: the one run_command starts (see sandbox.ts), and any on the line. */
+const namesOn = (line: ShellLine): NamePatterns =>
+  TIES_PATH.test(programName(process.env.SHELL || '/bin/bash')) || line.commands.some((c) => TIES_PATH.test(c.argv[0]))
+    ? TIED_NAMES
+    : NAMES;
 
 /** `NAME=value`, `NAME+=value` or `NAME[key]=value`. */
 const SETS = /^([A-Za-z_]\w*)(\[.*\])?(\+?)=(.*)$/s;
@@ -859,6 +880,20 @@ const SETS_ENVIRONMENT = new Set(['env', 'arch', 'cross-env']);
  * /System/Volumes/Data is the whole disk under another name.
  */
 const SYSTEM_FOLDER = /^\/(?:usr|bin|sbin|opt|nix|Library|Applications|System(?!\/Volumes))(?:\/|$)/;
+
+/** NVM_DIR given the value it has anyway, as nvm's own lines for a shell's startup file do. */
+const SETS_NVM_DIR = /(?<![\w'"$])NVM_DIR=("?)\$HOME\/\.nvm\1(?=[\s;&]|$)/g;
+
+/**
+ * A word that starts with `$NVM_DIR/` with the folder nvm lives in written out: every line that uses nvm loads
+ * `$NVM_DIR/nvm.sh`. Left as it is when the variable could hold another folder, or quotes keep it as typed.
+ */
+function nvmWritten(word: string, raw: string, text: string): string {
+  const set = process.env.NVM_DIR;
+  if (!word.startsWith('$NVM_DIR/') || raw.includes("'") || (set && set !== join(homedir(), '.nvm'))) return word;
+  if (/NVM_DIR/.test(text.replace(SETS_NVM_DIR, '').replace(/\$NVM_DIR\b/g, ''))) return word;
+  return word.replace('$NVM_DIR', '$HOME/.nvm');
+}
 
 /**
  * A word with its leading `~` or `$HOME` written out, or undefined when it may not mean that: the statement has quotes
@@ -910,8 +945,9 @@ function pathStaysTrusted(value: string, appends: boolean, raw: string, text: st
  * environment's `bin/activate` in the project, and cargo's and nvm's in the home folder. A line that names an
  * `activate` twice, or writes in its folder, may be writing it.
  */
-function loadsToolchain(args: string[], raw: string, line: ShellLine, { text, cwd = '/', root }: Here): boolean {
-  const file = args.length === 1 ? homeWritten(args[0], raw, text) : undefined;
+function loadsToolchain({ argv, raw }: Command, line: ShellLine, { text, cwd = '/', root }: Here): boolean {
+  const plain = raw.replace(/^\\(?=\.)/, ''); // `\.` is `.`, whatever alias it has
+  const file = argv.length === 2 ? homeWritten(nvmWritten(argv[1], plain, text), plain, text) : undefined;
   if (!file || !PLAIN_OPERAND.test(file) || file.split('/').includes('..')) return false;
   if (mayWriteBeside(line, resolve(cwd, file), cwd)) return false;
   if (['.cargo/env', '.nvm/nvm.sh'].some((name) => file === join(homedir(), name))) return true;
@@ -922,8 +958,10 @@ function loadsToolchain(args: string[], raw: string, line: ShellLine, { text, cw
 
 /** Whether a line may write `file`, or anything in its folder or the environment around it (`cp x .venv/bin/a*`). */
 function mayWriteBeside(line: ShellLine, file: string, cwd: string): boolean {
-  return writtenWords(line).some((word) => {
-    const paths = wordPaths(word, cwd);
+  return touchedWords(line).some((touched) => {
+    if (touched.does !== 'writes') return false;
+    const start = startOf(touched, cwd);
+    const paths = start === undefined ? [] : wordPaths(touched.word, start);
     if (!paths.length) return true; // `$X/a`: it could be there
     return paths.some(({ path, partial }) =>
       partial ? couldBe(path, [file]) : within(dirname(file), path) || path === dirname(dirname(file)),
@@ -932,26 +970,26 @@ function mayWriteBeside(line: ShellLine, file: string, cwd: string): boolean {
 }
 
 /** What a word that sets a variable does to the names on the line, or undefined when it does nothing to them. */
-function setsNames(word: string, raw: string, { text, root }: Here): string | undefined {
+function setsNames(word: string, raw: string, names: NamePatterns, { text, root }: Here): string | undefined {
   if (EXPORTED_FUNCTION.test(word)) return 'hands a function to the program it runs';
   const [, name, key, plus, value] = SETS.exec(word) ?? [];
   if (name === undefined) return;
   // `commands="a b"` is an ordinary variable; the tables are changed by a key or an array.
   if (NAME_TABLE.test(name)) return key || !value ? `sets ${name}` : undefined;
   if (name === 'PATH' && !key && pathStaysTrusted(value, plus === '+', raw, text, root)) return;
-  if (NAME_VARIABLE.test(name)) return `sets ${name}`;
+  if (names.variable.test(name)) return `sets ${name}`;
 }
 
 const UNNAMED = "sets a variable quail can't name";
 
 /** What `export`, `declare` and their kind do to the names on the line by a word that isn't a plain `NAME=value`. */
-function declareNames([program, ...args]: string[]): string | undefined {
+function declareNames([program, ...args]: string[], names: NamePatterns): string | undefined {
   const option = (letters: RegExp) => args.some((a) => /^-\w/.test(a) && letters.test(a));
   if (args.some((a) => UNREAD_NAME.test(a))) return UNNAMED;
   // `declare -n p=PATH` makes p another name for PATH. (`export -n` only stops exporting.)
   if (program !== 'export' && option(/n/)) return 'makes a variable stand for another';
   // zsh's `typeset -L3 PATH` cuts it to three characters, and -R, -Z, -l and -u change it too.
-  const name = args.find((a) => NAME_VARIABLE.test(a));
+  const name = args.find((a) => names.variable.test(a));
   if (name && option(/[LRZlu]/)) return `sets ${name}`;
 }
 
@@ -984,8 +1022,8 @@ const readsStartupFile = ([program, ...args]: string[]) =>
   program === 'zsh' ||
   (/^(?:sh|bash|dash|ksh)$/.test(program) && args.some((a) => /^-(?:[a-zA-Z]*[il]|-login$)/.test(a)));
 
-/** What a builtin does to the names on the line, by its words: `hash -p FILE NAME`, `alias a=b`, `source FILE`. */
-function builtinRenames({ argv, raw }: Command, line: ShellLine, here: Here): string | undefined {
+/** What a builtin does to the names on the line, by its words: `hash -p FILE NAME`, `alias a=b`. */
+function builtinRenames({ argv }: Command, line: ShellLine): string | undefined {
   const [program, ...args] = argv;
   const defines = args.some((a) => /[=$`]/.test(a));
   const option = (letter: string) => args.some((a) => /^-[A-Za-z]/.test(a) && a.includes(letter));
@@ -1007,9 +1045,9 @@ function builtinRenames({ argv, raw }: Command, line: ShellLine, here: Here): st
         : undefined;
     case 'source':
     case '.':
-      // With no file it is `source <(…)`, whose words the reader takes out, or the `.` in zsh's `*(.)`.
-      if (!args.length) return line.feedsInput ? "loads a command's output into the shell" : undefined;
-      return loadsToolchain(args, raw, line, here) ? undefined : 'loads a file into the shell';
+      // With no file it is `source <(…)`, whose words the reader takes out, or the `.` in zsh's `*(.)`. A file is
+      // judged by what it holds (loadedDanger).
+      return !args.length && line.feedsInput ? "loads a command's output into the shell" : undefined;
     case 'set':
     case 'bash':
     case 'sh': {
@@ -1024,63 +1062,229 @@ function builtinRenames({ argv, raw }: Command, line: ShellLine, here: Here): st
   }
 }
 
+/** Builtins and reserved words of every shell that are in none of quail's tables of programs. */
+const BUILTINS = new Set([
+  ...[':', '[', '[[', 'test', 'true', 'false', 'eval', 'exec', 'trap', 'return', 'exit', 'shift', 'break', 'continue'],
+  ...['wait', 'jobs', 'fg', 'bg', 'disown', 'type', 'whence', 'where', 'umask', 'ulimit'],
+  ...['cd', 'chdir', 'pushd', 'popd', 'dirs'],
+  ...['if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'in'],
+]);
+
+/** Tables of programs quail judges by their name. Read when called: some are defined further down. */
+const programTables = () => [
+  ...[READ_ONLY, DANGER_PROGRAMS, CODE_RUNNERS, PACKAGE_MANAGERS, WRITERS, CHANGERS, RENAMES_PROGRAMS, BUILTINS],
+  ...[NETWORK_PROGRAMS, NETWORK_SUBCOMMANDS, CODE_PROGRAMS],
+];
+
+/**
+ * Whether a function may have this name: one quail can read, and that means nothing to it. After `cat() { … }` a `cat`
+ * on the line is no longer the program quail takes it for, while `check() { npm test; }` hides nothing.
+ */
+const isFreeName = (name: string) =>
+  /^[A-Za-z_][\w.:-]*$/.test(name) &&
+  !isWrapper(name.toLowerCase()) &&
+  !programTables().some((table) => table.has(name.toLowerCase()));
+
+/** A word with a function's own arguments in it: `$1`, `$@`, zsh's `$argv`. (`${1}` asks anywhere, see HIDING.) */
+const ARGUMENT = /\$[=~^]*(?:[@*\d]|argv\b|BASH_ARGV|_\b)/;
+
+/** A loop over a function's arguments without naming them: `for a; do`. */
+const LOOPS_OVER_ARGUMENTS = /\b(?:for|select)(?:\s+(?!in\b|do\b)\w+){1,8}\s*(?:[;\n{]|\bdo\b)/;
+
+/** Commands that do the same whatever words a function hands them: they test them, or drop them. */
+const TESTS_WORDS = new Set([':', '[', '[[', 'test', 'shift', 'return', 'exit']);
+
+/**
+ * Whether a function on the line gives the words it is called with to a command that could act on them. A body is read
+ * as the commands in it, but in `f() { find "$@"; }; f src -delete` the danger is in the call. It may print them, test
+ * them, and hand them to another function on the line.
+ */
+function passesArgumentsOn(line: ShellLine, text: string): boolean {
+  if (!line.functions.length) return false;
+  if (LOOPS_OVER_ARGUMENTS.test(text)) return true;
+  const names = new Set(line.functions.map(({ name }) => name));
+  return line.commands.some(({ argv, unresolved }) => {
+    if (argv[0] === 'getopts') return true; // reads them without naming them
+    if (!unresolved || !argv.some((word) => ARGUMENT.test(word))) return false;
+    return !onlyMentions(argv) && !TESTS_WORDS.has(argv[0]) && !names.has(argv[0]);
+  });
+}
+
+/**
+ * Whether a function on the line may call itself, and so start programs without end (`f() { f | f & }; f`). A body may
+ * call the functions defined before its own. quail takes any command in a group for part of the last body before it.
+ */
+function mayRecurse({ functions, commands }: ShellLine): boolean {
+  const last = new Map(functions.map(({ name, at }) => [name.toLowerCase(), at]));
+  return commands.some(({ argv, invocation, nested }) => {
+    const defined = nested ? last.get(argv[0].toLowerCase()) : undefined;
+    return defined !== undefined && !functions.some(({ at }) => at > defined && at <= invocation);
+  });
+}
+
 /**
  * What on a line can make a name run another program than it says (#210), or undefined. `hash -p /bin/rm cat; cat -rf
  * src` runs rm with no dangerous word on it, so such a line asks whatever else is there. Each check names the forms
  * that rename: `hash node`, `alias` alone, `export NODE_ENV=x` and a PATH of the owner's own folders do not.
  */
 function renamesPrograms(line: ShellLine, here: Here): string | undefined {
-  if (line.definesFunction) return 'defines a function';
+  if (!line.functions.every(({ name, plain }) => plain && isFreeName(name))) return 'defines a function';
+  const patterns = namesOn(line);
   const startsShell = line.commands.some(({ argv }) => readsStartupFile(argv));
-  const names = startsShell ? STARTUP_VARIABLE : NAME_VARIABLE;
+  const names = startsShell ? patterns.startup : patterns.variable;
   const loop = line.loopVariables.find((name) => names.test(name));
   if (loop) return `sets ${loop}`;
   // `exec {PATH}>file` stores the file's descriptor in PATH.
-  if (line.redirects.some(({ fd }) => NAME_VARIABLE.test(fd?.replace(/[{}]/g, '') ?? ''))) return 'sets PATH';
-  if (ARITHMETIC_SETS.test(here.text)) return 'sets PATH';
+  if (line.redirects.some(({ fd }) => patterns.variable.test(fd?.replace(/[{}]/g, '') ?? ''))) return 'sets PATH';
+  if (patterns.arithmetic.test(here.text)) return 'sets PATH';
   for (const command of line.commands) {
     const { argv, raw } = command;
     const declares = DECLARES.has(argv[0]);
     const program = argv.findIndex((word) => !SETS.test(word) && !EXPORTED_FUNCTION.test(word));
     const setting = declares || SETS_ENVIRONMENT.has(argv[0]) ? argv.slice(1) : argv.slice(0, program >>> 0);
     for (const word of setting) {
-      const sets = setsNames(word, raw, here);
+      const sets = setsNames(word, raw, patterns, here);
       if (sets) return sets;
       if (startsShell && /^(?:HOME|ENV)\+?=/.test(word)) return 'sets HOME or ENV';
     }
     const renames =
-      (declares ? declareNames(argv) : undefined) ?? storesNames(argv, names) ?? builtinRenames(command, line, here);
+      (declares ? declareNames(argv, patterns) : undefined) ??
+      storesNames(argv, names) ??
+      builtinRenames(command, line);
     if (renames) return renames;
   }
 }
 
-// ── writes where programs are installed ─────────────────────────────────────
+// ── files a line loads into its shell ───────────────────────────────────────
 
-/** How a program says what it writes: in an option (`curl -o FILE`), or else as its last operand, or all of them. */
-interface Writer {
-  /** The option, with its value when that is in the same word (`-oFILE`) as the group. */
-  option?: RegExp;
-  operands?: 'last' | 'all';
+/** The most text of loaded files quail judges with a line, and the most files. A settings file holds a few KB. */
+const MAX_LOADED = 32 * 1024;
+const MAX_LOADED_FILES = 8;
+/** The most times one line may load a file: each time the rest of the line is checked again. */
+const MAX_LOADS = 32;
+
+/** Builtins that write no file, beside the READ_ONLY programs: they test something, or set up the shell. */
+const SETS_UP_SHELL = new Set([
+  ...[':', '[', '[[', 'test', 'true', 'false', 'printf', 'set', 'export', 'unset', 'local', 'declare', 'typeset'],
+  ...['readonly', 'shopt', 'setopt', 'unsetopt', 'source', '.'],
+]);
+
+/** Whether a command surely changes no file by itself: what `sh -c` runs, or `source` loads, is judged on its own. */
+function leavesFiles(argv: string[]): boolean {
+  const words = argv.slice(argv.findIndex((word) => !SETS.test(word)) >>> 0); // none left: it only sets variables
+  if (!words.length || SETS_UP_SHELL.has(words[0]) || isReadOnly(words)) return true;
+  return CODE_RUNNERS.get(words[0]) === SHELL && words.some((word) => SHELL.code.test(word));
 }
 
-// getopt takes a long option's name cut short, so `--target-dir=x` is `--target-directory=x`. Not `-St`: a suffix `t`.
-const COPIES_INTO = /^(?:-[^-SmogB]*?t|--t[a-z-]*=?)(.*)$/;
-const OUTPUT_IN_CLUSTER = /^(?:-[A-Za-z]*?o|--o[a-z-]*=?)(.*)$/;
-const BUILDERS = ['cc', 'gcc', 'clang', 'c++', 'g++', 'clang++', 'ld', 'as', 'go', 'rustc', 'swiftc', 'ghc'];
-const WRITERS = new Map<string, Writer>([
-  ...['cp', 'ln', 'install'].map((name): [string, Writer] => [name, { option: COPIES_INTO, operands: 'last' }]),
-  ['mv', { option: COPIES_INTO, operands: 'all' }], // what it moves is gone from there
-  ['rsync', { operands: 'last' }],
-  ['ditto', { operands: 'last' }],
-  ['scp', { operands: 'last' }],
-  ['tee', { operands: 'all' }],
-  ['truncate', { operands: 'all' }],
-  ['curl', { option: OUTPUT_IN_CLUSTER }],
-  ['sort', { option: OUTPUT_IN_CLUSTER }],
-  ['wget', { option: /^(?:-[A-Za-z]*?[oOP]|--(?:o|di)[a-z-]*=?)(.*)$/ }],
-  ['unzip', { option: /^-d(.*)$/ }],
-  ...BUILDERS.map((name): [string, Writer] => [name, { option: /^(?:--out(?:put|-dir)|--?o)=?(.*)$/ }]),
-]);
+/**
+ * Whether the line can have changed the file at `real` by the time `source` loads it: quail reads it before anything
+ * runs. Every command that can run before it must leave files alone. With a loop, a function or commands side by side
+ * that is every command on the line. A redirection counts wherever it is, by the file it really writes.
+ */
+function mayChangeFirst(line: ShellLine, source: Command, real: string, cwd: string): boolean {
+  const anyOrder = line.overlaps || line.functions.length > 0 || source.repeats;
+  const inTime = ({ argv, invocation }: Command) => leavesFiles(argv) || (!anyOrder && invocation >= source.invocation);
+  if (!line.commands.every(inTime)) return true;
+  return line.redirects.filter(writesTo).some(({ target }) => {
+    const paths = wordPaths(target, cwd);
+    return (
+      !paths.length || paths.some(({ partial, known }) => partial || realTarget(physicalPath(cwd, known)) === real)
+    );
+  });
+}
+
+/** The project file a command loads, by its real path, or undefined when quail can't tell which file that is. */
+function loadedFile({ argv, raw }: Command, text: string, cwd: string, root: string): string | undefined {
+  // A word after the file is `$1` in it.
+  const word = argv.length === 2 ? homeWritten(argv[1], raw, text) : undefined;
+  if (!word || !PLAIN_OPERAND.test(word) || word.split('/').includes('..')) return;
+  const real = realTarget(resolve(cwd, word));
+  if (real === undefined || !within(realRoot(root), real)) return;
+  if (word.includes('/')) return real;
+  // bash looks for a bare name along PATH before it looks in the current folder.
+  const named = (process.env.PATH ?? '').split(':').map((folder) => resolve(cwd, folder, word));
+  return named.every((path) => !existsSync(path) || realTarget(path) === real) ? real : undefined;
+}
+
+/** Control characters but tab and newline: a `\r` ends a word for quail and not for the shell. */
+const UNPLAIN = /[\x00-\x08\x0b-\x1f\x7f]/;
+
+/**
+ * The commands in the file at `real`, without its comments, or undefined when quail can't read them as the shell will:
+ * it is not a regular file, is too long, has another name it could be changed by, holds a here-doc or a control
+ * character, or ends inside a quote, which would swallow the line it is judged with.
+ */
+function loadableText(real: string): string | undefined {
+  const found = readSmallFile(real, MAX_LOADED, { noFollow: true });
+  if (!found || 'problem' in found || UNPLAIN.test(found.text) || lstatSync(real).nlink !== 1) return;
+  const text = runnableText(found.text);
+  if (text.includes('<<') || parseShellLine(`${text}\n:`).statements.at(-1)?.raw !== ':') return;
+  return text;
+}
+
+/**
+ * What the files a line loads into its shell hold (`source .env`), and the files those load, or undefined when quail
+ * can't tell: one it can't read (loadedFile, loadableText), or that may be another by the time it is loaded
+ * (mayChangeFirst). The scripts toolchains write are left out (loadsToolchain).
+ */
+function loadedText(typed: string, cwd: string, root: string): string | undefined {
+  const files = new Map<string, string>();
+  const texts = [typed];
+  // `texts` grows as files are found.
+  for (const text of texts) {
+    const line = parseShellLine(text);
+    const sources = line.commands.filter(({ argv }) => loadsFile(argv));
+    if (sources.length > MAX_LOADS) return;
+    for (const source of sources) {
+      if (loadsToolchain(source, line, { text, cwd, root })) continue;
+      const real = loadedFile(source, text, cwd, root);
+      if (real === undefined || mayChangeFirst(line, source, real, cwd)) return;
+      if (files.has(real)) continue;
+      const held = loadableText(real);
+      if (held === undefined || files.size === MAX_LOADED_FILES) return;
+      files.set(real, held);
+      texts.push(held);
+    }
+    // A function a file defines may load the next file any time later.
+    if (text !== typed && line.functions.length && sources.length) return;
+  }
+  const held = [...files.values()];
+  if (held.join('\n').length > MAX_LOADED) return;
+  // With HOME or NVM_DIR changed, the names of the files on the line lead elsewhere.
+  if (held.some((text) => /(?<![$\w])(?:HOME|NVM_DIR)\b/.test(text))) return;
+  if (held.length > 1 && !held.every(changesNoFile)) return; // one could write another
+  return held.join('\n');
+}
+
+/** Whether nothing in a script changes a file. */
+function changesNoFile(text: string): boolean {
+  const line = parseShellLine(text);
+  return line.commands.every(({ argv }) => leavesFiles(argv)) && !line.redirects.some(writesTo);
+}
+
+/**
+ * Why the files a line loads into its shell have to ask (#505), or undefined. They run as if their lines stood on it,
+ * so `judge` is given both as one text. The reason never says what a file holds: a `.env` holds keys, and the reason
+ * is shown and saved.
+ */
+function loadedDanger(
+  cmd: string,
+  line: ShellLine,
+  { cwd, root }: { cwd?: string; root?: string },
+  judge: (text: string) => string | undefined,
+): string | undefined {
+  if (!line.commands.some(({ argv }) => loadsFile(argv))) return;
+  const text = runnableText(cmd);
+  if (text !== cmd && !parseShellLine(text).commands.some(({ argv }) => loadsFile(argv))) return; // in a comment
+  const held = cwd === undefined || root === undefined ? undefined : loadedText(text, cwd, root);
+  if (held === undefined) return `loads a file into the shell, ${CHANGES_NAMES}`;
+  if (held && judge(`${held}\n${cmd}`)) return 'loads a file into the shell, and something in that file needs your OK';
+}
+
+// ── writes where programs are installed ─────────────────────────────────────
+
+/** The files or folders a program writes, given its arguments. */
+type Writes = (args: string[]) => string[];
 
 /** The values an option is given: the rest of its word, which `option` captures, or else the next word. */
 const valuesOf = (args: string[], option: RegExp): string[] =>
@@ -1105,19 +1309,20 @@ function lastOperands(args: string[]): string[] {
 }
 
 /**
- * The options of sed and perl that edit files in place, and those that give the script. They can be in a cluster
+ * The options of sed, perl and ruby that edit files in place, and those that give the script. They can be in a cluster
  * (`-0pi`), but not after a letter that takes the rest of the word (`-Mstrict`). sed's `-I` is macOS's.
  */
 const EDITORS = {
   sed: { inPlace: /^-(?:[^-ef]*[iI]|-i)/, script: /^-(?:[^-iIef]*[ef]|-e[a-z-]*|-fi[a-z-]*)/ },
   perl: { inPlace: /^-[^-eEIMmFx]*i/, script: /^-[^-eEiIMmFx]*[eE]/ },
+  ruby: { inPlace: /^-[^-eECFIKrxW]*i/, script: /^-[^-eEiCFIKrxW]*e/ },
 };
 
 /**
- * The files `sed -i` or `perl -i` changes: every operand but the script, which can look like a path (`/usr/d`). It is
- * the first operand, unless an option gives it.
+ * The files `sed -i`, `perl -i` or `ruby -i` changes: every operand but the script, which can look like a path
+ * (`/usr/d`). It is the first operand, unless an option gives it.
  */
-function editedInPlace(program: 'sed' | 'perl', args: string[]): string[] {
+function editedInPlace(program: keyof typeof EDITORS, args: string[]): string[] {
   const { inPlace, script } = EDITORS[program];
   if (!args.some((a) => inPlace.test(a))) return [];
   const operands = args.filter((arg, i) => {
@@ -1134,37 +1339,133 @@ function editedInPlace(program: 'sed' | 'perl', args: string[]): string[] {
 const TAR_VALUES = /[bCfFgHIKLNTVX]/g;
 
 /**
- * What tar writes: the folder it is sent to, and the archive when it makes or adds to one. Its first word can be
- * options without a `-`, whose values are the next words in the same order: `tar xCf FOLDER ARCHIVE`.
+ * What tar writes: the folder it is sent to, and the archive when it makes or adds to one. When all it does is make or
+ * list an archive, the folder is only read (`tar -czf a.tgz -C /etc hosts`), unless the files are then removed. Its
+ * first word can be options without a `-`, whose values are the next words in the same order: `tar xCf FOLDER ARCHIVE`.
  */
 function writtenByTar(args: string[]): string[] {
   const letters = /^[A-Za-z]+$/.test(args[0] ?? '') ? args[0] : '';
-  const makes = /[cru]/.test(letters) || args.some((a) => /^-(?:[A-Za-z]*[cru]|-(?:cr|ap|up)[a-z]*$)/.test(a));
+  const does = (inLetters: RegExp, option: RegExp) => inLetters.test(letters) || args.some((a) => option.test(a));
+  const makes = does(/[cruA]/, /^-(?:[A-Za-z]*[cruA]|-(?:cr|ap|up|cat|con|de)[a-z]*$)/);
+  const lists = does(/t/, /^-(?:[A-Za-z]*t|-li)/);
+  const writesFolder = !(makes || lists) || does(/x/, /^-(?:[A-Za-z]*x|-(?:ex|ge|re))/); // --extract, --get, --remove-files
   const bundled = (letters.match(TAR_VALUES) ?? []).flatMap((letter, i) =>
-    letter === 'C' || (letter === 'f' && makes) ? [args[i + 1] ?? ''] : [],
+    (letter === 'C' && writesFolder) || (letter === 'f' && makes) ? [args[i + 1] ?? ''] : [],
   );
+  const folders = writesFolder ? valuesOf(args, /^(?:-[A-Za-z]*?C|--di[a-z-]*=?|--cd=?)(.*)$/) : [];
   const archives = makes ? valuesOf(args, /^(?:-[A-Za-z]*?f|--file(?:=|$))(.*)$/) : [];
-  return [...bundled, ...valuesOf(args, /^(?:-[A-Za-z]*?C|--di[a-z-]*=?|--cd=?)(.*)$/), ...archives];
+  const topLevel = args.flatMap((a) => /^--one[a-z-]*=(.+)$/.exec(a)?.[1] ?? []);
+  return [...bundled, ...folders, ...topLevel, ...archives];
 }
 
-/** The files or folders a command writes, for the programs in WRITERS, tar, `sed -i` and `perl -i`. */
-function writtenBy([program, ...args]: string[]): string[] {
-  if (program === 'tar') return writtenByTar(args);
-  if (program === 'sed' || program === 'perl') return editedInPlace(program, args);
-  // `install -d` makes every folder it names.
-  if (program === 'install' && args.some((a) => /^-(?:[bCcMpSsv]*d|-directory$)/.test(a))) return operandsOf(args);
-  const writer = WRITERS.get(program) ?? WRITERS.get(program.replace(/-\d[\d.]*$/, '')); // `gcc-14`
-  if (!writer) return [];
-  const named = writer.option ? valuesOf(args, writer.option) : [];
-  if (writer.operands === 'all') return [...named, ...operandsOf(args)];
-  return named.length || !writer.operands ? named : lastOperands(args);
+/** What GNU awk edits with its `inplace` extension: every operand but the program, unless an option gives that. */
+function editedByAwk(args: string[]): string[] {
+  if (!valuesOf(args, /^(?:-i|--include=?)(.*)$/).includes('inplace')) return [];
+  const operands = positionals(args, /^-[eEfFilov]$/);
+  return args.some((a) => /^-[eEf]|^--(?:so|fi)/.test(a)) ? operands : operands.slice(1);
 }
 
-/** Every file or folder a line writes that quail can tell: what it redirects to, and what its commands write. */
-const writtenWords = (line: ShellLine) => [
-  ...line.redirects.filter(writesTo).map(({ target }) => target),
-  ...line.commands.flatMap(({ argv }) => writtenBy(argv)),
+/** The words that are neither options nor the value of one that `takesValue` matches. */
+const positionals = (args: string[], takesValue: RegExp): string[] =>
+  args.filter((arg, i) => !arg.startsWith('-') && !takesValue.test(args[i - 1] ?? ''));
+
+/**
+ * `git clone URL DIR`, `git init DIR` and `git worktree add DIR` make a folder. Without DIR a clone takes its name from
+ * the URL, and init makes `.git`.
+ */
+function writtenByGit(args: string[]): string[] {
+  const { subcommand, args: words } = gitSubcommand(['git', ...args]) ?? { subcommand: '', args: [] };
+  if (subcommand === 'clone') {
+    const [url, folder] = positionals(
+      words,
+      /^(?:-[bocuj]|--(?:branch|origin|config|upload-pack|jobs|depth|reference|filter))$/,
+    );
+    const name = url?.replace(/\/+$|\.git\/*$/, '').replace(/^.*[/:]/, '');
+    return name === undefined ? [] : [folder ?? name];
+  }
+  if (subcommand === 'init') return [positionals(words, /^(?:-b|--initial-branch)$/)[0] ?? '.git'];
+  if (subcommand === 'worktree' && words[0] === 'add') return positionals(words.slice(1), /^-[bB]$/).slice(0, 1);
+  // `git diff --output=FILE` and its kind have no `-o` for it, and `git commit -o` is another option.
+  return valuesOf(words, ['archive', 'format-patch'].includes(subcommand) ? OUTPUT : /^--out[a-z]*(?:=|$)(.*)$/);
+}
+
+const COMPRESSORS = [
+  ...['gzip', 'gunzip', 'pigz', 'unpigz', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'unzstd'],
+  ...['compress', 'uncompress'],
 ];
+
+/** gzip and its kind replace each file they are given, unless they print, list or test it. */
+const compresses: Writes = (args) =>
+  args.some((a) => /^-[^-]*[clt]|^--(?:std|to-s|li|te)/.test(a)) ? [] : operandsOf(args);
+
+/** Any program's option for the file or folder its output goes to: `-o FILE`, `-oFILE`, `-out=FILE`, `--outDir DIR`. */
+const OUTPUT = /^(?:--?out[A-Za-z-]*=?|-o=?|--o(?:=|$))(.*)$/;
+
+/**
+ * Programs whose `-o` or `--out…` is something else (`grep -o PATTERN`, `ssh -o OPTION`, `[ a -o b ]`), and those whose
+ * own entry in WRITERS reads it. The rest of READ_ONLY writes nothing either.
+ */
+const OTHER_OUTPUT = new Set([
+  ...['grep', 'egrep', 'fgrep', 'zgrep', 'rg', 'ag', 'ack', 'find', 'ls', 'ps', 'top', 'pgrep', 'lsof'],
+  ...['echo', 'printf', 'test', '[', '[[', 'set', 'shopt', 'ssh', 'scp', 'sftp', 'sshfs', 'mount', 'chown'],
+  ...['unzip', 'tar', 'bsdtar', 'install', 'rsync', 'make', 'git', 'docker', 'podman', 'kubectl'],
+]);
+
+// getopt takes a long option's name cut short, so `--target-dir=x` is `--target-directory=x`. Not `-St`: a suffix `t`.
+const COPIES_INTO = /^(?:-[^-SmogB]*?t|--t[a-z-]*=?)(.*)$/;
+
+/** cp and its kind write to their last operand, unless `-t` names the folder. */
+const copies: Writes = (args) => {
+  const named = valuesOf(args, COPIES_INTO);
+  return named.length ? named : lastOperands(args);
+};
+
+/** `docker cp FROM TO`, and the subcommands that save something here. The rest name paths in a container. */
+function writtenByDocker(args: string[]): string[] {
+  const [subcommand, ...words] = /^(?:image|container|buildx)$/.test(args[0]) ? args.slice(1) : args;
+  if (subcommand === 'cp') return lastOperands(words);
+  return ['save', 'export', 'build'].includes(subcommand) ? valuesOf(words, OUTPUT) : [];
+}
+
+/** What each program writes. An option can stand in a cluster, but not after a letter that takes the rest of the word. */
+const WRITERS = new Map<string, Writes>([
+  ['cp', copies],
+  ['ln', copies],
+  // `install -d` makes every folder it names.
+  ['install', (args) => (args.some((a) => /^-(?:[^-mogSBfT]*d|-d[a-z]*$)/.test(a)) ? operandsOf : copies)(args)],
+  ['mv', (args) => [...valuesOf(args, COPIES_INTO), ...operandsOf(args)]], // what it moves is gone from there
+  ...['rsync', 'ditto', 'scp'].map((name): [string, Writes] => [name, lastOperands]),
+  ['docker', writtenByDocker],
+  ['podman', writtenByDocker],
+  ['tee', operandsOf],
+  ['truncate', operandsOf],
+  ['patch', (args) => [...operandsOf(args), ...valuesOf(args, /^(?:-d|--dir[a-z]*=?)(.*)$/)]],
+  // -D saves the headers, -c the cookies.
+  ['curl', (args) => valuesOf(args, /^(?:-[^-AbcCdDeEFhHKmoPQrtTuUwxXyYz]*[oDc]|--(?:o|du|cookie-j)[a-z-]*=?)(.*)$/)],
+  ['wget', (args) => valuesOf(args, /^(?:-[^-aABDeiIloOPQRtTUwX]*[aoOP]|--(?:o|di|a[a-z]*-)[a-z-]*=?)(.*)$/)],
+  ['sort', (args) => valuesOf(args, /^(?:-[^-kStTo]*o|--o[a-z-]*=?)(.*)$/)],
+  ['unzip', (args) => valuesOf(args, /^-d(.*)$/)],
+  ['zip', (args) => [...positionals(args, /^-(?:b|n|P|tt?)$/).slice(0, 1), ...valuesOf(args, /^-O(.*)$/)]],
+  ...COMPRESSORS.map((name): [string, Writes] => [name, compresses]),
+  ['tar', writtenByTar],
+  ['bsdtar', writtenByTar],
+  ...(['sed', 'perl', 'ruby'] as const).map((name): [string, Writes] => [name, (args) => editedInPlace(name, args)]),
+  ['awk', editedByAwk],
+  ['gawk', editedByAwk],
+  // It reads the key with -l, -y, -e and -B.
+  ['ssh-keygen', (args) => (args.some((a) => /^-[a-zA-Z]*[lyeB]/.test(a)) ? [] : valuesOf(args, /^-[^-CNtb]*f(.*)$/))],
+  ['git', writtenByGit],
+]);
+
+/** The files or folders a command writes, by its own entry in WRITERS or by the option any program has (OUTPUT). */
+function writtenBy(argv: string[]): string[] {
+  const [program, ...args] = argv;
+  const named = WRITERS.get(program)?.(args) ?? [];
+  if (OTHER_OUTPUT.has(program) || SETS.test(program) || isReadOnly(argv)) return named;
+  // Of a wrapper only its own options count: in `nohup grep -o x` the `-o` is grep's, in `time -o FILE ls` it isn't ls's.
+  const own = isWrapper(program) ? (wrappedCommand(argv)?.own ?? args) : args;
+  return [...named, ...valuesOf(own, OUTPUT)];
+}
 
 /**
  * Programs that remove or change the files they name without writing in them. They are not WRITERS, because those also
@@ -1181,17 +1482,91 @@ const CHANGERS = new Map([
 /** A mode of chmod's, which comes before the files: `+x`, `u=rw,go=`, `755`. */
 const CHMOD_MODE = /^(?:[ugoa]*[-+=][rwxXstugo]*(?:[-+=,].*)?|[0-7]+)$/;
 
-/** Every file or folder a line writes, removes or changes, with that verb. */
-const touchedWords = (line: ShellLine) => [
-  ...writtenWords(line).map((word) => ({ word, does: 'writes' })),
-  ...line.commands.flatMap(({ argv: [program, ...args] }) => {
-    const does = CHANGERS.get(program);
-    if (!does) return [];
-    const operands = operandsOf(args);
-    const files = program === 'chmod' && CHMOD_MODE.test(operands[0] ?? '') ? operands.slice(1) : operands;
-    return files.map((word) => ({ word, does }));
-  }),
-];
+/** A file or folder a line writes, removes or changes. */
+interface Touched {
+  word: string;
+  does: string;
+  /** The folder the command is told to run in, which a relative word starts from. */
+  folder?: string;
+}
+
+/** What one form of a command touches. */
+function touchedBy(argv: string[]): Touched[] {
+  const [program, ...args] = argv;
+  const written = writtenBy(argv).map((word) => ({ word, does: 'writes' }));
+  const does = CHANGERS.get(program);
+  if (!does) return written;
+  const operands = operandsOf(args);
+  const files = program === 'chmod' && CHMOD_MODE.test(operands[0] ?? '') ? operands.slice(1) : operands;
+  return [...written, ...files.map((word) => ({ word, does }))];
+}
+
+/** A word quail can't tell anything about, like any that starts with a variable. */
+const UNTOLD = '$';
+
+/** The folder a command is told to run in: `env -C DIR cp x y`, `git -C DIR clone URL`, `go build -C DIR -o FILE`. */
+function runsIn(forms: string[][]): string | undefined {
+  for (const argv of forms) {
+    const [program, ...args] = argv;
+    // go takes its `-C` right after the subcommand.
+    const own = { env: wrappedCommand(argv)?.own ?? args, git: gitSubcommand(argv)?.globals, go: args.slice(1, 3) };
+    const folders = valuesOf(own[program as keyof typeof own] ?? [], /^(?:-[^-uSPLU]*C=?|--C=?|--chdir=?)(.*)$/);
+    if (folders.length) return folders.length === 1 ? folders[0] : UNTOLD; // git's second starts from its first
+  }
+}
+
+/** Stands for the words xargs adds to its command: any path the rest of the line names. No line can hold a NUL. */
+const FED = `${UNTOLD}\0`;
+
+/** The options of xargs that name a word to put them in place of, not after a letter that takes the rest of the word. */
+const FED_IN_PLACE = /^-[^-adEeLlnPsRSi]*[IJ](.*)$/;
+const FED_IN_BRACES = /^(?:-[^-adEeLlnPsRSIJ]*i|--rep[a-z]*)$/;
+
+/** xargs, or GNU parallel, at the start of a command or behind another wrapper, with its own options. */
+function feeder(forms: string[][]): { argv: string[]; own: string[] } | undefined {
+  const argv = forms.find(([program]) => program === 'xargs' || program === 'parallel');
+  return argv && { argv, own: wrappedCommand(argv)?.own ?? argv.slice(1) };
+}
+
+/** The words that stand for what xargs is given: `%` in `xargs -I % sh -c 'touch %'`, and parallel's `{}`. */
+function standIns(forms: string[][]): string[] {
+  const { argv, own } = feeder(forms) ?? { argv: [], own: [] };
+  const braces = argv[0] === 'parallel' || own.some((a) => FED_IN_BRACES.test(a)) ? ['{}'] : [];
+  return [...valuesOf(own, FED_IN_PLACE), ...braces].filter((word) => word !== '');
+}
+
+/** The forms of a command with the words xargs adds at its end: `find /etc | xargs touch` touches files in /etc. */
+function fedForms(forms: string[][]): string[][] {
+  const { argv, own } = feeder(forms) ?? {};
+  if (!argv || !own || own.some((a) => FED_IN_PLACE.test(a) || FED_IN_BRACES.test(a))) return forms;
+  const inputs = argv[0] === 'parallel' ? argv.findIndex((word) => /^:::/.test(word)) : -1; // `parallel touch ::: a b`
+  const command = inputs === -1 ? argv : argv.slice(0, inputs);
+  const inPlace = argv[0] === 'parallel' && command.some((word) => word.includes('{'));
+  return unwrapCommand(inPlace ? command : [...command, FED]);
+}
+
+/** Every file or folder a line touches that quail can tell: what it redirects to, and what its commands write. */
+function touchedWords(line: ShellLine): Touched[] {
+  const commands = invocations(line.commands);
+  const written = line.redirects.filter(writesTo).map(({ target }): Touched => ({ word: target, does: 'writes' }));
+  const touched = commands.flatMap((forms) => {
+    const folder = runsIn(forms);
+    return fedForms(forms).flatMap((argv) => touchedBy(argv).map((t) => (folder === undefined ? t : { ...t, folder })));
+  });
+  // The command xargs runs can be a script of its own, so its stand-ins are looked for in every command.
+  const fed = [...new Set(commands.flatMap(standIns))];
+  return [...written, ...touched].map((t) => ({
+    ...t,
+    word: fed.reduce((w, name) => w.replaceAll(name, FED), t.word),
+  }));
+}
+
+/** Where a relative word a command touches starts from, or undefined when that is a folder quail can't tell. */
+function startOf({ word, folder }: Touched, cwd: string): string | undefined {
+  if (folder === undefined || /^[/~]/.test(word)) return cwd;
+  const [at] = wordPaths(folder, cwd);
+  return at && !at.partial ? physicalPath(cwd, at.known) : undefined;
+}
 
 /** System folders and /etc, by any of macOS's names for them. The volume finds /etc for /ETC. */
 const SYSTEM_FOLDERS = ['/etc', '/usr', '/bin', '/sbin', '/opt', '/nix', '/Library', '/Applications', '/System'];
@@ -1205,6 +1580,22 @@ function isProgramFolder(real: string, searched: string[]): boolean {
     if (TOOLCHAIN_FOLDER.test(relative(home, at))) return true;
   return searched.some((folder) => within(folder, real) || real === dirname(folder));
 }
+
+/** The start of a word that names someone's folder, `~root/x`. Quoted, it is only a file's name. */
+const SOMEONES_FOLDER = /^~[^/]/;
+
+/**
+ * The words of a line the shell could read as SOMEONES_FOLDER: a redirection's, and any in a command with a `~` that
+ * isn't right after a quote or a `\` (but zsh reads `''~root` as `~root`). Word leaves a `~$Report.docx` beside an open
+ * document.
+ */
+const folderWords = (line: ShellLine): Set<string> =>
+  new Set([
+    ...line.redirects.map(({ target }) => target),
+    ...line.commands
+      .filter(({ raw }) => /(?:^|[^\w'"\\$]|''|"")~/.test(raw))
+      .flatMap(({ argv }) => argv.filter((word) => SOMEONES_FOLDER.test(word))),
+  ]);
 
 /** A version, which names no program: `pip install x>=2.0` without its quotes. */
 const VERSION = /^=[\d.,]+$/;
@@ -1232,19 +1623,25 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
   // `((i>=max))` reads as a write to `=max`. It only compares, unless the rest of the line has a `=name` too.
   const rest = line.texts[0].replace(ARITHMETIC, ' ');
   const compares = rest !== line.texts[0] && !/[\s>{,|!&]=[^=\s]/.test(rest);
+  const folders = folderWords(line);
   const looked = new Set<string>();
-  for (const { word, does } of touched) {
+  for (const touching of touched) {
+    const { word, does, folder } = touching;
+    const isFed = word.startsWith(FED);
+    const shown = isFed ? 'the files xargs is given' : word;
     const system = does === 'writes' ? 'writes to a system path' : 'changes a system path';
-    const installed = `${does} files where your programs are installed (${word}), so it can change what a name runs`;
+    const installed = `${does} files where your programs are installed (${shown}), so it can change what a name runs`;
     if (/^=[^=]/.test(word) && !compares && !VERSION.test(word)) return installed; // zsh's `=cat` is the program cat
-    if (/^~[^/]/.test(word)) return `${does} ${word}, and quail can't tell which folder that is`; // `~root/x`
+    if (SOMEONES_FOLDER.test(word) && folders.has(word))
+      return `${does} ${word}, and quail can't tell which folder that is`;
     // Words that start with a variable all lead to the same places, so they are looked up once for each verb.
-    const paths = wordPaths(word, cwd);
-    const place = paths.length ? `${does} ${word}` : does;
+    const start = startOf(touching, cwd);
+    const paths = start === undefined ? [] : wordPaths(word, start);
+    const place = paths.length ? `${does} ${word} in ${folder}` : `${does} ${isFed}`;
     if (looked.has(place)) continue;
     looked.add(place);
-    for (const { path, partial, known } of paths.length ? paths : anyPath(line, cwd)) {
-      const named = physicalPath(cwd, known);
+    for (const { path, partial, known } of paths.length ? paths : anyPath(line, cwd, isFed)) {
+      const named = physicalPath((paths.length && start) || cwd, known);
       // `rm` takes away a link, not what it leads to: `.venv/bin/python` is the project's, `~/bin/cat` is not.
       const link = join(realTarget(dirname(named)) ?? dirname(named), basename(named));
       const real = does === 'removes' ? link : (realTarget(named) ?? path);
@@ -1255,9 +1652,21 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
   }
 }
 
-/** Every path on a line: where a written word that starts with a variable could lead (`d=/etc; cp a $d/x`). */
-function anyPath(line: ShellLine, cwd: string): WordPath[] {
-  const words = line.commands.flatMap(({ argv }) => argv.filter((w, i) => i > 0 || SETS.test(w)));
+/** The options with which grep and ripgrep print the names of files, or the lines without a match. */
+const PRINTS_NO_MATCH = /^(?:-[A-Za-z]*[lv]|--(?:files-with|inv)[a-z-]*$)/;
+
+/**
+ * Every path on a line: where a written word that starts with a variable could lead (`d=/etc; cp a $d/x`), or where the
+ * files come from that xargs is given (`fed`), which its own words don't say. What `grep -l` looks for is no path.
+ */
+function anyPath(line: ShellLine, cwd: string, fed: boolean): WordPath[] {
+  const xargs = new Set(line.commands.filter(({ argv }) => argv[0] === 'xargs').map(({ invocation }) => invocation));
+  const words = line.commands
+    .filter(({ invocation }) => !fed || !xargs.has(invocation))
+    .flatMap(({ argv }) => {
+      const patterns = argv[0] === 'find' || argv.some((a) => PRINTS_NO_MATCH.test(a)) ? patternWords(argv) : undefined;
+      return argv.filter((w, i) => (i > 0 || SETS.test(w)) && !patterns?.has(i));
+    });
   return [...new Set(words)].flatMap((w) => wordPaths(w, cwd));
 }
 
@@ -1559,8 +1968,37 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
   // or a project file the checkpoints can restore.
   const rmExplained = cwd !== undefined && root !== undefined && explainedDelete(line, cwd, root, o.deleteRecoverable);
   const pictures = cwd !== undefined && root !== undefined ? pictureReads(line, cmd, cwd, root) : new Set<string>();
-  const texts = dangerTexts(line);
   const danger =
+    lineDanger(cmd, line, { cwd, root, pictures, rmExplained }) ??
+    loadedDanger(cmd, line, { cwd, root }, (text) => lineDanger(text, parseShellLine(text), { cwd, root, pictures }));
+  if (danger) return { safe: false, danger };
+  // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
+  // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).
+  return {
+    safe:
+      !line.opaqueOther &&
+      // `~` names a home path the reader can't check without a cwd, so a pipeline that uses one still asks.
+      !/(^|[\s=:<>|;&(])~/.test(cmd) &&
+      line.statements.length > 0 &&
+      line.connectors.every((c) => c === '|') &&
+      line.statements.every((s) => isReadOnly(s.argv)),
+  };
+}
+
+/** What classifyLine works out about a line before it looks for danger. */
+interface LineFacts {
+  cwd: string | undefined;
+  root: string | undefined;
+  /** Tool pictures the line only reads (pictureReads). */
+  pictures: Set<string>;
+  /** Every `rm` on the line deletes only what can come back or is scratch (explainedDelete). */
+  rmExplained?: boolean;
+}
+
+/** Why `cmd` needs a human by what is written on it, or undefined. What it loads from files is loadedDanger's job. */
+function lineDanger(cmd: string, line: ShellLine, { cwd, root, pictures, rmExplained }: LineFacts): string | undefined {
+  const texts = dangerTexts(line);
+  return (
     DANGEROUS.find(
       ([pattern]) => !(rmExplained && pattern === RM_FORCED) && texts.some((text) => matchesDanger(pattern, text)),
     )?.[1] ??
@@ -1577,19 +2015,8 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     // opaqueOther, not opaque: a quiet redirect (`2>&1`) hides nothing, so the word `eval` or `cd` in `npm run eval 2>&1`
     // is only a word (#271).
     (line.opaqueOther ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined) ??
-    unseenCodeDanger(cmd, line, cwd, root);
-  if (danger) return { safe: false, danger };
-  // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
-  // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).
-  return {
-    safe:
-      !line.opaqueOther &&
-      // `~` names a home path the reader can't check without a cwd, so a pipeline that uses one still asks.
-      !/(^|[\s=:<>|;&(])~/.test(cmd) &&
-      line.statements.length > 0 &&
-      line.connectors.every((c) => c === '|') &&
-      line.statements.every((s) => isReadOnly(s.argv)),
-  };
+    unseenCodeDanger(cmd, line, cwd, root)
+  );
 }
 
 // ── paths a command touches ─────────────────────────────────────────────────
@@ -1722,8 +2149,10 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
     RUNS_LATER_NAMES.map((name) => join(resolve(dir), name)),
   );
 
+  const looked = new Set(pictures); // each word is looked up on disk once
   const writeReason = (word: string) => {
-    if (pictures.has(word)) return;
+    if (looked.has(word)) return;
+    looked.add(word);
     for (const { path, partial } of wordPaths(word, cwd)) {
       const reason = partial
         ? couldBe(path, projectFiles) && `may write a file that runs later (${word})`
@@ -2193,7 +2622,7 @@ function commandNetworkUse(argv: string[]): string | undefined {
 export function commandNetworkReason(cmd: string): string | undefined {
   if (/\/dev\/(tcp|udp)\//.test(cmd)) return "opens a network connection through the shell's /dev/tcp or /dev/udp";
   const line = parseShellLine(cmd);
-  if (!line.commands.length && cmd.trim()) return "quail can't read this command line";
+  if (line.tooDeep || (!line.commands.length && cmd.trim())) return "quail can't read this command line";
   for (const c of line.commands) {
     const why = commandNetworkUse(c.argv);
     if (why) return why;
@@ -2220,6 +2649,7 @@ const CODE_SUBCOMMANDS = subcommandMap([
 /** Why one command runs code whose effects quail can't read off the command line, or undefined. */
 function codeRunUse([path, ...args]: string[]): string | undefined {
   const program = programName(path);
+  if (loadsFile([program, ...args])) return `${program} loads a script into the shell`;
   if (path.includes('/')) return `runs ${path}`;
   const runner = CODE_RUNNERS.get(program);
   if (runner) {

@@ -963,9 +963,9 @@ function decideCommand(rules: Rules, command: string): Decision {
   const line = parseShellLine(command);
   const matchesLine = (rule: string) => line.texts.some((text) => matchOne(rule, 'run_command', text));
   if (rules.deny.some(matchesLine)) return 'deny';
-  // `c=rm; $c x`: the program is a variable, so no deny or ask rule can be ruled out.
+  // `c=rm; $c x`: the program is a variable, so no deny or ask rule can be ruled out. The same when the reader gave up.
   const forRunCommand = (rule: string) => ['run_command', '*'].includes(parseRule(rule)?.tool ?? '');
-  const programUnknown = line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]));
+  const programUnknown = line.tooDeep || line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]));
   if (programUnknown && [...rules.deny, ...rules.ask].some(forRunCommand)) return 'ask';
   if (rules.ask.some(matchesLine)) return 'ask';
   // find's -exec family runs any program and -delete deletes, so `find*` (meant as "let it look for files") doesn't

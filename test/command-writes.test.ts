@@ -243,6 +243,253 @@ it('a GNU rm behind a wrapper that changes folder is not taken for a delete quai
     expect(classifyCommand(`env -C ../other ${rm} -rf src`, project, { deleteRecoverable }).danger).toBeDefined();
 });
 
+describe('a word is another folder only where the shell reads it so (#505)', () => {
+  // Word leaves such a file beside an open document.
+  it.each([
+    "rm '~$Report.docx'",
+    'rm \\~\\$Report.docx',
+    'touch "~a"',
+    "cp '~$a.docx' b.docx",
+    'sh -c \'rm "~a"\'',
+    'tar -czf a.tgz -C /etc hosts',
+    'tar czf a.tgz -C /usr/share dict',
+    'tar cCf /etc a.tgz hosts',
+    'tar --create --file=a.tgz --directory=/etc hosts',
+    'tar -tzf a.tgz -C /etc',
+    'tar -rf a.tar -C /etc hosts',
+  ])('%j runs', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
+  it.each([
+    'rm ~root/x',
+    'rm ~$USER/x',
+    'rm -- ~root/x',
+    'rm {~root/x,b}',
+    "rm '~a' ~root/x",
+    "rm '~root/x' ~root/x",
+    "sh -c 'rm ~root/x'",
+    'sh -c "rm "~root/x', // the inner shell sees it unquoted
+    "rm ''~root/x", // zsh drops the empty quotes first
+    'tar -czf /etc/a.tgz src',
+    'tar -czf a.tgz --remove-files -C /etc hosts', // takes them away once they are in the archive
+    'tar -xzf a.tgz -C /etc',
+    'tar xCf /etc a.tgz',
+    'tar -C /etc -f a.tgz', // it doesn't say which
+    'tar --extract -czf a.tgz -C /etc', // it says both
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+});
+
+describe('more ways to write to a system path (#505)', () => {
+  it.each([
+    // The files come from the command before.
+    "find /etc -name '*.conf' | xargs sed -i 's/a/b/'",
+    "find /etc -name '*.conf' -print0 | xargs -0 sed -i 's/a/b/'",
+    "find /usr/local/lib -name '*.js' | xargs perl -pi -e 's/a/b/'",
+    'echo /etc/hosts | xargs touch',
+    'echo /etc/hosts | xargs -n1 -t touch',
+    'ls /usr/local/bin/x* | xargs chmod -x',
+    'echo /usr/local/x | xargs mkdir -p',
+    'echo /etc/hosts | xargs cp a.txt',
+    'echo /etc/hosts | xargs env X=1 touch',
+    'echo /etc/hosts | xargs -0t touch', // options quail doesn't know together
+    'echo /etc/hosts | xargs -I{} cp a.txt {}',
+    'cat a | parallel touch ::: /etc/hosts',
+    'find /etc -name hosts | xargs -I % touch %',
+    'find /etc -name hosts | xargs -0I% touch %',
+    "find /etc -name hosts | xargs -I % sh -c 'touch %'",
+    'find /etc -name hosts | xargs -J % cp a.txt %',
+    'echo /usr/local/bin | xargs -I@ cp a.txt @/x',
+    'find /etc -name hosts | parallel touch {}',
+    'parallel cp {} /etc/ ::: a.txt b.txt',
+    'grep -rl foo /etc | xargs touch',
+    'grep /etc/ list.txt | xargs touch', // it prints the lines that name them
+    'rg -L /etc/hosts list.txt | xargs touch',
+    // Any program's -o or --out…
+    'git archive -o /usr/local/x.tar HEAD',
+    'git archive --output=/usr/local/x.tar HEAD',
+    'git format-patch -o /usr/local/x main',
+    'zig cc a.c -o /usr/local/bin/x',
+    'musl-gcc a.c -o /usr/local/bin/x',
+    'aarch64-linux-gnu-gcc a.c -o/usr/local/bin/x',
+    'ccache gcc a.c -o /usr/local/bin/x',
+    'gcc-14 a.c -o /usr/local/bin/x',
+    'deno compile --output /usr/local/bin/x a.ts',
+    'bun build a.ts --outfile=/usr/local/bin/x',
+    'npx esbuild a.ts --outfile=/usr/local/bin/x',
+    'npx tsc --outDir /usr/local/x',
+    'openssl genrsa -out /etc/ssl/x.pem',
+    'terraform plan -out=/etc/x',
+    'node build.js --output-dir /usr/local/x',
+    'emcc a.c -o /usr/local/x',
+    'gcc a.c -o ~/bin/cat',
+    'go build --o /usr/local/bin/x .',
+    'docker save -o /usr/local/x.tar app',
+    'docker image save app --output=/usr/local/x.tar',
+    'docker build -o /usr/local/x .',
+    'git diff --output=/usr/local/x',
+    'time -o /etc/x ls',
+    'nohup time -o /etc/x ls',
+    // Their own way to say it.
+    'git clone http://localhost/x.git /usr/local/x',
+    'git clone --depth 1 -b main http://localhost/x.git /usr/local/x',
+    'git clone http://localhost/x.git ~/bin',
+    'git -C /usr/local clone http://localhost/x.git',
+    'git -C /usr/local clone http://localhost/x.git y',
+    'git -C /usr -C local clone http://localhost/x.git y',
+    'git init /usr/local/x',
+    'git -C /usr/local init',
+    'git worktree add /usr/local/x',
+    'patch /etc/hosts fix.patch',
+    'patch /etc/hosts < fix.patch',
+    'patch -d /etc < fix.patch',
+    'docker cp web:/x /usr/local/x',
+    'podman cp web:/x /usr/local/x',
+    'curl -#Lo /usr/local/bin/x http://localhost/',
+    'curl -4Lo /usr/local/bin/x http://localhost/',
+    'curl -fsSL4o /usr/local/bin/x http://localhost/',
+    'curl -sD /etc/x http://localhost/',
+    'wget -4O /etc/hosts http://localhost/',
+    'wget -q4O/etc/hosts http://localhost/',
+    'zip /usr/local/x.zip a',
+    'zip -r /usr/local/x.zip src',
+    'zip -qr -P pw /usr/local/x.zip src',
+    'gzip /etc/hosts',
+    'gzip -9 /etc/hosts',
+    'gunzip /usr/share/x.gz',
+    'bzip2 -k /etc/hosts',
+    'xz /etc/hosts',
+    'pigz /etc/hosts',
+    "ruby -i -pe '$_.upcase!' /etc/hosts",
+    "ruby -pi.bak -e 'x' /etc/hosts",
+    "gawk -i inplace '{print}' /etc/hosts",
+    "awk -iinplace -v x=1 '{print}' /etc/hosts",
+    'ssh-keygen -t ed25519 -f /etc/ssh/x',
+    "ssh-keygen -qN '' -f /etc/ssh/x",
+    'env -C /etc cp x hosts',
+    'env --chdir=/etc cp x hosts',
+    'env -C /etc touch hosts',
+    'env -iC /etc cp x hosts',
+    'env -C "$D" cp x hosts; ls /etc',
+    'go build -C src -o ../../bin/x',
+    'install -Dd /usr/local/x',
+    'install -Cdv /usr/local/x',
+    'install --dir /usr/local/x',
+    'tar -xf a.tgz --one-top-level=/usr/local/x',
+    'tar -Af /usr/local/x.tar b.tar',
+    'bsdtar -xf a.tgz -C /usr/local',
+  ])('%j', (command) => {
+    expect(asks(command)).toMatch(/system path|programs are installed/);
+  });
+
+  it.each([
+    "find . -name '*.ts' | xargs sed -i '' 's/a/b/'",
+    "git ls-files | xargs sed -i '' '/usr/d'",
+    "grep -rl foo src | xargs perl -pi -e 's|/usr/bin|/bin|'",
+    // The path is what grep looks for, not where the files are.
+    "grep -rl /usr/local src | xargs sed -i '' 's|/usr/local|/opt/homebrew|g'",
+    "rg -l -e /etc/hosts | xargs sed -i '' 's|/etc/hosts|/tmp/hosts|g'",
+    'git ls-files | grep -v /usr/x | xargs touch',
+    "find . -name '*.ts' | xargs -I % sed -i '' '/usr/d' %",
+    'find /usr/share/dict -type f | xargs -I % cp % dist',
+    'find /usr/share/dict -type f | xargs -I F cp F dist/F',
+    'find /usr/share/dict -type f | parallel cp {} dist',
+    'git diff --output-indicator-new=/ main',
+    "find . -name '*.sh' -print0 | xargs -0 chmod +x",
+    'find /usr/share/dict -type f | xargs -I{} cp {} dist',
+    'find /usr/share/dict -type f | xargs -J % cp % dist',
+    'find /etc -name hosts | xargs grep -o localhost',
+    'find /etc -name hosts | xargs wc -l',
+    'git clone http://localhost/x.git',
+    'git clone --depth 1 http://localhost/x.git',
+    'git clone -b main /usr/local/src/x.git',
+    'git clone /usr/local/src/x.git x',
+    'git worktree add ../x -b x',
+    'git init app',
+    'git fetch -o /usr/x origin',
+    'git commit -o /usr/x',
+    'git log -o /usr/x',
+    'patch -p1 < fix.patch',
+    'patch -p1 -i /tmp/fix.patch',
+    'patch src/a.ts fix.patch',
+    'docker cp a.conf web:/etc/nginx/a.conf',
+    'docker cp web:/etc/nginx/a.conf .',
+    'docker run --rm -v "$PWD":/w gcc gcc /w/a.c -o /usr/local/bin/x',
+    'docker compose exec web tar -czf /usr/share/x.tgz a',
+    'python -O /usr/share/x.py',
+    'gcc -O /usr/local/src/a.c',
+    'gcc -O2 -c a.c -o a.o',
+    'xcodebuild test -only-testing:App/Tests',
+    'cat urls | xargs -n1 curl -O',
+    'find . -name "*.gz" | xargs gunzip',
+    'time -p ls /usr/bin',
+    'npx tailwindcss -i in.css -o out.css',
+    'npx tsc --outDir dist -p /usr/share/x',
+    'grep -o /usr/bin a.txt',
+    'nohup grep -o /usr/bin a.txt',
+    'X=1 grep -o "$p" /etc/hosts',
+    'ls -o /usr/bin',
+    'ps -o pid,comm',
+    'ps -o "$f" | grep /usr/bin',
+    'ssh -o "$opt" host ls /usr/bin',
+    'unzip -o /usr/share/x.zip -d dist',
+    '[ "$a" -o "$b" ] && ls /usr/bin',
+    '[ -f /etc/a -o -f /etc/b ]',
+    "find /usr/share -name a -o -path /usr/share/b -exec wc -l {} ';'",
+    'set -o pipefail; ls /usr/bin | wc -l',
+    'bash -o pipefail -c "ls /usr/bin | wc -l"',
+    'rsync -o /usr/share/x dist/',
+    'make -o /usr/x all',
+    'echo -o /etc/x',
+    'curl -sd @/usr/share/x http://localhost/',
+    'curl -dhello http://localhost/ -H "x: /etc/o"',
+    'curl -#fSL http://localhost/ -o dist/x',
+    'zip -r a.zip src /usr/share/dict/words',
+    'gzip -c /etc/hosts > hosts.gz',
+    'gzip -l /usr/share/x.gz',
+    'gunzip -c /usr/share/x.gz > x',
+    'gzip dist/a.js',
+    "ruby -e 'puts 1' /etc/hosts",
+    "ruby -ne 'print' /etc/hosts",
+    'ruby -Ilib x.rb /etc/hosts',
+    "gawk '{print}' /etc/hosts",
+    "gawk -i inplace '/usr/' a.txt",
+    'ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub',
+    'ssh-keygen -yf /etc/ssh/x',
+    'ssh-keygen -t ed25519 -f ./key',
+    'env -C src cp a.ts b.ts',
+    'go build -C src -o ../dist/x',
+    'go build -C /usr/local/go/src -o /tmp/x',
+    'install -D a.txt dist/a.txt',
+    'install -d dist/a',
+    'install -o root a.txt dist/a.txt',
+    'tar -xf a.tgz --one-top-level',
+    'tar -xf a.tgz --one-top-level=vendor',
+  ])('%j does not', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('git makes a folder of its own (#505)', () => {
+  // `tools` in the home folder is on PATH, so what changes the home folder itself asks.
+  it.each([
+    'git clone http://localhost/x.git',
+    'git clone git@localhost:x.git',
+    'git clone http://localhost/x/',
+    'git init',
+    'git init -b main',
+  ])('%j does not ask beside a folder of programs', (command) => {
+    expect(classifyCommand(command, home).danger).toBeUndefined();
+  });
+
+  it('asks when the clone is that folder, or holds the script the line loads', () => {
+    expect(classifyCommand('git clone http://localhost/tools.git', home).danger).toMatch(/programs are installed/);
+    expect(asks('git clone http://localhost/venv.git && . venv/bin/activate')).toBeDefined();
+  });
+});
+
 describe('ordinary copies run unasked', () => {
   it.each([
     'cp src/a.ts src/b.ts',

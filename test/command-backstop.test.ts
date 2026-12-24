@@ -512,6 +512,49 @@ describe('zsh code quail cannot read asks (#316)', () => {
   });
 });
 
+describe('a command only one of the shells sees (#505)', () => {
+  it.each([
+    // zsh reads a group in braces joined to a word; bash looks for a program called `{find`.
+    '{find src -delete}',
+    '{find src -delete;}',
+    'true; {find src -delete}',
+    '{ find src -delete}',
+    '{ls;{find src -delete}}',
+    'if true; then {find src -delete}; fi',
+    'time {find src -delete}',
+    "sh -c '{find src -delete}'",
+    // `$$` is a process id, so in bash and sh the quote after it is an ordinary one, which a `\\` doesn't escape.
+    "echo $$'\\'; find src -delete #'",
+    "echo $$$$'\\'; find src -delete #'",
+    "echo a$$'\\'; find src -delete #'",
+    "echo \"$$\"$$'\\'; find src -delete #'",
+    // Here it escapes one in every shell, or nothing is hidden.
+    "echo $'\\''; find src -delete #'",
+    "echo $$$'\\''; find src -delete #'",
+    "echo $$'\\''; find src -delete #'", // zsh
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it('a deny rule matches it too', () => {
+    const rules = { allow: [], ask: [], deny: ['run_command(find*)'] };
+    for (const command of ['{find src -name x}', "echo $$'\\'; find src -name x #'"])
+      expect(run(rules, command)).toBe('deny');
+  });
+
+  it.each([
+    'echo {a,b} c}',
+    'docker ps --format {{.Names}}',
+    'git show HEAD@{1}',
+    'cp src/{a,b}.ts dist',
+    'echo $$',
+    "echo $$ 'a b'",
+    'node server.js & echo $$ > run.pid',
+  ])('%j runs', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
 describe('commands nested too deeply to read ask', () => {
   it('asks for ten levels of sh -c', () => {
     const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;

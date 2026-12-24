@@ -198,15 +198,22 @@ describe('the session hub', () => {
     ],
     ['in a git option', "git -c core.pager='find a.txt -delete' log", 'recursive/forced delete'],
     ['whose name runs another program', 'hash -p /bin/rm cat; cat a.txt', expect.stringContaining('uses hash')],
+    [
+      'that loads a file it may have written',
+      'echo WORD=two > .env; . ./.env',
+      expect.stringContaining('loads a file into the shell'),
+    ],
+    ['that names its output after -o', 'zig cc a.c -o ~/bin/cat', expect.stringContaining('programs are installed')],
   ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {
     await hub.closeAll();
     hub = new SessionHub({ config: { ...testConfig(), autoApprove: true }, roots: [root] });
     const cwd = projectDir();
     writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    writeFileSync(join(cwd, '.env'), 'WORD=one\n');
     const command = (text: string) => ({
       tool_calls: [{ function: { name: 'run_command', arguments: { command: text } } }],
     });
-    fake.script = [command('echo one > b.txt'), command(line), { content: 'done' }];
+    fake.script = [command('. ./.env; echo $WORD > b.txt'), command(line), { content: 'done' }];
     const a = client();
     const opened = await a.result('session.open', { cwd, mode: 'code' });
     expect(opened.auto).toBe(true);

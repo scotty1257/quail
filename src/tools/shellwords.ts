@@ -30,6 +30,19 @@ export interface Statement {
 export interface Command extends Statement {
   /** Forms of the same invocation share this number: `sudo rm x` and `rm x` are one invocation. */
   invocation: number;
+  /** A loop starts before it on the line, so what stands after it can run before it does again. */
+  repeats?: boolean;
+  /** It is in a group (`{ … }`, `( … )`) or in a nested script, so it can be part of a function's body. */
+  nested?: boolean;
+}
+
+/** A function a line defines: `cat() { … }`, `function cat { … }`. It takes its name from any program. */
+export interface FunctionDefinition {
+  name: string;
+  /** The invocation of the first command after its name. */
+  at: number;
+  /** Its body is a group, and it is not itself defined in one, so where the body ends is plain. */
+  plain: boolean;
 }
 
 /** A redirection and its file, from any level of the line (`$(…)` and `sh -c` included). Here-docs are left out. */
@@ -65,12 +78,17 @@ export interface ShellLine {
    * its own, so this is the only way an interpreter with no script gets code to run. True when the line can't be read.
    */
   feedsInput: boolean;
-  /** Commands are nested deeper than MAX_DEPTH, so some are missing from `commands`. */
+  /**
+   * Commands are nested deeper than MAX_DEPTH, or there are too many ways to read the line (LISTED_WORDS), so some are
+   * missing from `commands`.
+   */
   tooDeep: boolean;
   /** A zsh glob on the line could run code from its own text: `*(e:'rm x':)` (see QUALIFIER_CODE). */
   globRunsCode: boolean;
-  /** The line defines a function, which takes its name from any program (`cat() { … }`, `function cat { … }`). */
-  definesFunction: boolean;
+  /** The functions the line defines, in order. */
+  functions: FunctionDefinition[];
+  /** Commands can run side by side: after a `&`, in `<(…)`, or with a pipe out of a group or a loaded file. */
+  overlaps: boolean;
   /** The variables a `for`, `select`, `foreach` or `coproc` on the line sets, with any word read as one of them. */
   loopVariables: string[];
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
@@ -79,6 +97,13 @@ export interface ShellLine {
 
 /** How deep substitutions and nested scripts may go before the reader gives up and calls the line opaque. */
 const MAX_DEPTH = 8;
+
+/**
+ * How many words the reader lists for a line before it gives up in the same way: this many, and ten for each
+ * character. When a wrapper has an option quail doesn't know, its command could start at any later word, so 300 files
+ * after `npx --x eslint` take 45,000 words, and 20,000 would take more memory than node has.
+ */
+const LISTED_WORDS = 50_000;
 
 /**
  * A line is read twice. The first reading takes `#` and here-doc bodies as ordinary text. The second skips comments
@@ -104,7 +129,8 @@ export function parseShellLine(line: string): ShellLine {
       redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
       feedsInput: literal.found.feedsInput || aware.found.feedsInput,
       globRunsCode: literal.found.globRunsCode || aware.found.globRunsCode,
-      definesFunction: literal.found.definesFunction || aware.found.definesFunction,
+      functions: [...literal.found.functions, ...aware.found.functions.map((f) => ({ ...f, at: f.at + invocations }))],
+      overlaps: literal.found.overlaps || aware.found.overlaps,
       loopVariables: [...literal.found.loopVariables, ...aware.found.loopVariables],
     },
   });
@@ -144,8 +170,12 @@ function readLine(line: string, literal: boolean): Reading {
     invocations: 0,
     feedsInput: false,
     globRunsCode: false,
-    definesFunction: false,
+    functions: [],
+    overlaps: false,
     loopVariables: [],
+    looped: false,
+    backgrounded: false,
+    wordsLeft: LISTED_WORDS + 10 * line.length,
     literal,
     diverged: false,
     inert: [],
@@ -165,8 +195,8 @@ function readLine(line: string, literal: boolean): Reading {
 function shellLine(line: string, { found, ...reading }: Reading): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
-  const { commands, redirects, feedsInput, globRunsCode, definesFunction, loopVariables } = found;
-  const seen = { commands, redirects, feedsInput, globRunsCode, definesFunction, loopVariables };
+  const { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables } = found;
+  const seen = { commands, redirects, feedsInput, globRunsCode, functions, overlaps, loopVariables };
   return { ...reading, ...seen, texts: [...texts] };
 }
 
@@ -181,8 +211,15 @@ interface Found {
   invocations: number;
   feedsInput: boolean;
   globRunsCode: boolean;
-  definesFunction: boolean;
+  functions: FunctionDefinition[];
+  overlaps: boolean;
   loopVariables: string[];
+  /** A loop has started (see Command.repeats). */
+  looped: boolean;
+  /** A command has been sent to the background, so the next one runs beside it. */
+  backgrounded: boolean;
+  /** How many more words may be listed (see LISTED_WORDS). */
+  wordsLeft: number;
   /** Take `#` and here-doc bodies as ordinary text (see parseShellLine). */
   literal: boolean;
   /** This reading met a comment or a here-doc, so it differs from the literal one. */
@@ -221,6 +258,12 @@ const KEYWORDS = new Set([
 ]);
 /** Reserved words whose next words name a variable the shell sets. */
 const SETS_VARIABLE = new Set(['for', 'select', 'foreach', 'coproc']);
+/** Reserved words after which a command can run more than once, or beside the ones that follow it (`coproc`). */
+const LOOPS = new Set(['for', 'select', 'foreach', 'while', 'until', 'coproc']);
+/** The builtins that run a file's lines in the shell itself: `source FILE`, `. FILE`. */
+const LOADS = new Set(['source', '.']);
+/** Whether a command loads a file into the shell it runs in. */
+export const loadsFile = ([program, file]: string[]) => LOADS.has(program) && file !== undefined;
 const GLOB = new Set(['*', '?', '[']);
 
 /**
@@ -237,6 +280,9 @@ const QUALIFIER_CODE = /e(.).*\1|e[[{<]|\+\w|\$/s;
 
 /** The `()` of a function definition. bash allows blanks between them, and a line that a `\` joins to the next. */
 const EMPTY_PARENS = /\((?:[ \t]|\\\r?\n)*\)/y;
+
+/** What stands between a function's name and a body that is a group. zsh takes any command as the body. */
+const GROUP_FOLLOWS = /(?:\s|\\\r?\n)*[{(]/y;
 
 /**
  * A subscript or glob (`src/[id]`), a test (`[[ -d "$x" ]]`) and a group (`(a b)`) with no `#`, `<` or nested bracket
@@ -279,6 +325,13 @@ function hereDocBody(src: string, from: number, doc: HereDoc): { body: string; n
   }
 }
 
+/** A part of a script and what to put in its place, for a shell that reads it another way (see Reader.readAs). */
+interface Respelling {
+  at: number;
+  end: number;
+  as: string;
+}
+
 interface Word {
   text: string;
   /** Some part was quoted or escaped, so it can't be a keyword. */
@@ -317,6 +370,8 @@ class Reader {
   private readonly inSubstitution: boolean;
   private i: number;
   private argv: string[] = [];
+  /** The next word can be the program: only assignments, or `time`, came before it in the statement. */
+  private atProgram = true;
   /** Where the current statement's text starts and ends. */
   private from = -1;
   private to = -1;
@@ -324,6 +379,8 @@ class Reader {
   private testEnd: number | undefined;
   /** The statement follows a SETS_VARIABLE word. */
   private setsVariable = false;
+  /** The statement follows `function`, so its words are names. */
+  private namesFunction = false;
   /** Where the statement has a `!` right after an operator that writes: zsh reads `>! f` as `>| f`. */
   private forcedWrites: number[] = [];
   /** The next word is the file of this redirection operator. */
@@ -333,6 +390,12 @@ class Reader {
   /** The word being read has an expansion in it. */
   private wordExpands = false;
   private parens = 0;
+  /** How many `{ … }` groups are open. */
+  private braces = 0;
+  /** What to respell so that this reader sees the script as another shell does (see readAs). */
+  private zsh: Respelling[] = [];
+  private bash: Respelling[] = [];
+  private dash: Respelling[] = [];
   /** Set inside `((…))` to the parenthesis depth outside it: `<<` there is a shift, not a here-doc. */
   private arithmetic: number | undefined;
   /** The here-docs opened on this line, in order. */
@@ -381,7 +444,8 @@ class Reader {
         this.markOpaque(); // a subshell, a function definition, a case pattern
         this.meetBracket();
         if (c === '(' && this.opensCodeQualifier()) this.found.globRunsCode = true;
-        if (c === '(' && this.opensFunction()) this.found.definesFunction = true;
+        if (c === '(' && this.opensFunction()) this.defineFunctions(EMPTY_PARENS.lastIndex);
+        if (c === '(' && this.redirectTarget !== undefined) this.found.overlaps = true; // `<(…)` runs beside its command
         this.endStatement();
         if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
@@ -404,8 +468,9 @@ class Reader {
       }
       const separator = operatorAt(s, this.i, SEPARATORS);
       if (separator) {
-        if (separator === '|' || separator === '|&') this.found.feedsInput = true;
-        this.endStatement();
+        if (separator === '|' || separator === '|&') this.endPiped();
+        else this.endStatement();
+        if (separator === '&' || DISOWNS.has(separator)) this.found.backgrounded = true;
         this.pending = separator;
         if (DISOWNS.has(separator)) {
           this.markOpaque(); // only zsh reads it this way
@@ -420,7 +485,24 @@ class Reader {
     }
     if (this.inSubstitution) this.markOpaque(); // never closed
     this.endStatement();
+    for (const respellings of [this.zsh, this.bash, this.dash]) if (respellings.length) this.readAs(respellings);
     return this.i;
+  }
+
+  /**
+   * Reads the script again as another shell does, where that could show commands this reading takes for something else:
+   * - zsh runs ls in a group for `{ls}`, and ends the group in `{ ls}`, where bash looks for a program called `{ls`;
+   * - bash takes `$$` for the process id wherever it stands, so in `$$'\'` the quotes are ordinary ones;
+   * - dash has no `$'…'` at all.
+   */
+  private readAs(respellings: Respelling[]) {
+    let text = '';
+    let from = 0;
+    for (const { at, end, as } of respellings) {
+      text += this.src.slice(from, at) + as;
+      from = end;
+    }
+    readScript(text + this.src.slice(from), this.depth + 1, this.found);
   }
 
   /** Whether the `#` here starts a comment. Not in `((…))`, where it can be a number's base. */
@@ -463,6 +545,18 @@ class Reader {
     if (!this.argv.length || this.redirectTarget !== undefined || this.opensArray()) return false;
     EMPTY_PARENS.lastIndex = this.i;
     return EMPTY_PARENS.test(this.src);
+  }
+
+  /** Notes the functions the statement's words name, whose body starts at `body`. */
+  private defineFunctions(body: number) {
+    GROUP_FOLLOWS.lastIndex = body;
+    const plain = GROUP_FOLLOWS.test(this.src) && !this.isNested();
+    const at = this.found.invocations;
+    this.found.functions.push(...this.argv.map((name) => ({ name, at, plain })));
+  }
+
+  private isNested() {
+    return this.depth > 0 || this.parens > 0 || this.braces > 0;
   }
 
   /** Notes text the shell surely takes as a comment or a here-doc body, so runnableText can leave it out. */
@@ -552,12 +646,14 @@ class Reader {
     if (!w.quoted && (w.text === '{' || w.text === '}')) {
       this.markOpaque();
       this.endStatement();
+      this.braces = Math.max(0, this.braces + (w.text === '{' ? 1 : -1));
       return;
     }
-    const commandPosition = this.argv.every((word) => ASSIGNMENT.test(word));
+    const commandPosition = this.atProgram && this.argv.at(-1) !== 'time';
     if (commandPosition && !w.quoted && KEYWORDS.has(w.text)) {
       this.markOpaque();
-      if (w.text === 'function') this.found.definesFunction = true;
+      if (w.text === 'function') this.namesFunction = true;
+      if (LOOPS.has(w.text)) this.found.looped = true;
       this.setsVariable = SETS_VARIABLE.has(w.text);
       return;
     }
@@ -565,6 +661,7 @@ class Reader {
     if (w.glob && (commandPosition || w.globAtStart || w.text.startsWith('-'))) this.markOpaque();
     this.touch(w.start, w.end);
     this.argv.push(w.text);
+    this.atProgram &&= ASSIGNMENT.test(w.text) || w.text === 'time';
     if (w.expands) this.unresolved = true;
     if (w.text === ']]' && !w.quoted) this.testEnd ??= w.end;
   }
@@ -572,6 +669,15 @@ class Reader {
   private touch(start: number, end: number) {
     if (this.from < 0) this.from = start;
     this.to = end;
+  }
+
+  /** Ends a statement whose output a `|` hands on. */
+  private endPiped() {
+    this.found.feedsInput = true;
+    const isGroup = !this.argv.length; // `{ …; } |`, `done |`: every command in it runs beside the next one
+    const from = this.found.commands.length;
+    this.endStatement();
+    if (isGroup || this.found.commands.slice(from).some(({ argv }) => loadsFile(argv))) this.found.overlaps = true;
   }
 
   private endStatement() {
@@ -588,7 +694,8 @@ class Reader {
       this.statements.push(statement);
       if (this.pending !== undefined) this.connectors.push(this.pending);
       this.pending = undefined;
-      collect(statement, this.depth, this.found);
+      if (this.namesFunction) this.defineFunctions(this.to);
+      collect(statement, this.depth, this.found, this.isNested());
       // Read again as a script of its own, so where the shell sees no test this only adds commands.
       const afterTest = this.testEnd === undefined ? '' : this.src.slice(this.testEnd, this.to);
       if (afterTest.trim()) readScript(afterTest, this.depth + 1, this.found);
@@ -597,6 +704,8 @@ class Reader {
     }
     this.testEnd = undefined;
     this.setsVariable = false;
+    this.namesFunction = false;
+    this.atProgram = true;
     this.argv = [];
     this.from = this.to = -1;
     this.redirectTarget = undefined;
@@ -622,19 +731,27 @@ class Reader {
       end: this.i,
     };
     this.wordExpands = false;
+    let braces = 0; // open in this word
+    let dollars = 0; // that stand alone right before this character
     while (this.i < s.length && !WORD_END.has(s[this.i])) {
       const c = s[this.i];
       if (c === '\\') this.readEscape(w);
       else if (c === "'") this.readSingleQuoted(w);
       else if (c === '"') this.readDoubleQuoted(w);
       else if (c === '`') w.text += this.readBackticks();
-      else if (c === '$' && s[this.i + 1] === "'") this.readAnsiC(w);
+      else if (c === '$' && s[this.i + 1] === "'") this.readAnsiC(w, dollars % 2 === 1);
       else if (c === '$' && s[this.i + 1] === '"') {
         this.markOpaque(); // `$"…"` is translated through the locale, so what runs may differ
         this.i++;
         this.readDoubleQuoted(w);
-      } else if (c === '$') w.text += this.readDollar();
-      else {
+      } else if (c === '$') {
+        const read = this.readDollar();
+        w.text += read;
+        if (read === '$') {
+          dollars++;
+          continue;
+        }
+      } else {
         if (GLOB.has(c)) {
           // `[` on its own is the test command; in a word it can be a subscript or `$[…]`.
           if (c === '[' && (w.text || !BLANKS.has(s[this.i + 1]))) this.meetBracket();
@@ -643,9 +760,16 @@ class Reader {
         }
         // Brace expansion and groups, or a `#` after a `\r`, which the shell reads differently.
         if (c === '{' || c === '}' || (c === '#' && this.i === w.start)) this.markOpaque();
+        const isWord = this.i === w.start && (this.i + 1 === s.length || WORD_END.has(s[this.i + 1]));
+        const opensGroup = c === '{' && this.i === w.start && this.atProgram && this.redirectTarget === undefined;
+        const closesGroup = c === '}' && braces === 0;
+        if ((opensGroup || closesGroup) && !isWord) this.zsh.push({ at: this.i, end: this.i + 1, as: ` ${c} ` });
+        else if (c === '{') braces++;
+        else if (c === '}') braces--;
         w.text += c;
         this.i++;
       }
+      dollars = 0;
     }
     w.end = this.i;
     w.expands = this.wordExpands;
@@ -682,10 +806,13 @@ class Reader {
 
   /**
    * `$'…'` (bash and zsh ANSI-C quoting): decoded, so `$'\x72m'` is seen as `rm` by deny rules. The line is still
-   * opaque, because sh and dash read it differently.
+   * opaque, because sh and dash read it differently. After a `$` that takes this one (`isPid`, in `$$'…'`) bash reads
+   * ordinary quotes. That only changes where they end when there is a `\'` in them.
    */
-  private readAnsiC(w: Word) {
+  private readAnsiC(w: Word, isPid: boolean) {
     const s = this.src;
+    const plain = { at: this.i + 1, end: this.i + 1, as: '""' };
+    let escapesQuote = false;
     this.markOpaque();
     w.quoted = true;
     this.i += 2;
@@ -694,11 +821,15 @@ class Reader {
         w.text += s[this.i++];
         continue;
       }
+      escapesQuote ||= s[this.i + 1] === "'";
       const [text, length] = ansiCEscape(s, this.i + 1);
       w.text += text;
       this.i += 1 + length;
     }
     if (this.i < s.length) this.i++; // the closing quote; an unclosed one is already opaque
+    if (!escapesQuote) return;
+    if (isPid) this.bash.push(plain);
+    this.dash.push(plain);
   }
 
   /** Inside double quotes `\` escapes only `$ \` " \`, and `$` and backticks still expand. */
@@ -823,17 +954,27 @@ function readScript(code: string, depth: number, found: Found) {
  * Records a statement's command in each unwrapped form, as written and with its braces expanded, and reads any shell
  * code hidden in its arguments.
  */
-function collect(statement: Statement, depth: number, found: Found) {
+function collect(statement: Statement, depth: number, found: Found, nested = depth > 0) {
   if (depth > MAX_DEPTH) throw new TooDeep();
   const invocation = found.invocations++;
+  if (found.backgrounded) found.overlaps = true;
   const expanded = expandWords(statement.argv);
   const unresolved = statement.unresolved || expanded === undefined;
   const variants = [statement.argv];
   if (expanded && expanded.join('\0') !== statement.argv.join('\0')) variants.push(expanded);
+  const list = (words: number) => {
+    found.wordsLeft -= words;
+    if (found.wordsLeft < 0) throw new TooDeep();
+  };
   for (const variant of variants)
-    for (const argv of unwrapCommand(variant)) {
-      found.commands.push({ argv, raw: statement.raw, invocation, ...(unresolved && { unresolved: true }) });
-      for (const code of [...embeddedScripts(argv), ...variableScripts(argv)]) readScript(code, depth + 1, found);
+    for (const argv of unwrapCommand(variant, list)) {
+      found.commands.push({
+        ...{ argv, raw: statement.raw, invocation },
+        ...(unresolved && { unresolved: true }),
+        ...(found.looped && { repeats: true }),
+        ...(nested && { nested: true }),
+      });
+      for (const code of [...embeddedScripts(argv, list), ...variableScripts(argv)]) readScript(code, depth + 1, found);
       for (const inner of findExecCommands(argv))
         collect({ argv: inner, raw: statement.raw, unresolved }, depth + 1, found);
     }
@@ -952,7 +1093,7 @@ const TAKES_SCRIPT = new Set(['su', 'flock', 'script', 'emulate']);
  * `su -c CODE`, `flock FILE -c CODE`, zsh's `emulate sh -c CODE`, `npx -c CODE`, `git -c core.pager=CODE`, the code an
  * `alias NAME=CODE` stands for, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
  */
-export function embeddedScripts([program, ...args]: string[]): string[] {
+export function embeddedScripts([program, ...args]: string[], list: ListWords = () => {}): string[] {
   if (SHELLS.has(program)) {
     const script = shellScript(args);
     return script === undefined ? [] : [script];
@@ -972,7 +1113,7 @@ export function embeddedScripts([program, ...args]: string[]): string[] {
     return [...commandOptionValues(wrapped.args, '--call'), ...line];
   }
   if (!wrapped.wrapper.runsScript) return [];
-  return certain ? [rest.join(' ')] : suffixes(rest).map((words) => words.join(' '));
+  return certain ? [rest.join(' ')] : suffixes(rest, list).map((words) => words.join(' '));
 }
 
 /** The values of `-c CODE`, `-lc CODE`, and with `long` as `--command`, `--command CODE` and `--command=CODE`. */
@@ -1203,6 +1344,9 @@ const GNU_TOOLS = new Set([
 const plainName = (program = '') =>
   program.startsWith('g') && GNU_TOOLS.has(program.slice(1)) ? program.slice(1) : program;
 
+/** Whether a program of this name runs the rest of its words as another command. */
+export const isWrapper = (program: string) => WRAPPERS.has(plainName(program));
+
 /** The wrapper a command starts with and the wrapper's arguments, or undefined when it is no wrapper. */
 function wrapperOf([program, ...args]: string[]): { wrapper: Wrapper; args: string[] } | undefined {
   const wrapper = WRAPPERS.get(plainName(program));
@@ -1225,17 +1369,18 @@ export const runsPackage = (argv: string[]) => wrapperOf(argv)?.wrapper === PACK
  * becomes a form of its own. A GNU tool gets a form with its plain name too (`grm x` gives `rm x`). Deny and ask rules
  * are matched against every form.
  */
-export function unwrapCommand(argv: string[]): string[][] {
+export function unwrapCommand(argv: string[], list: ListWords = () => {}): string[][] {
   const forms = [argv];
   let rest = argv;
   // Each round removes a wrapper's name, so the line's length bounds the rounds.
   for (let rounds = argv.join(' ').length + 1; rounds > 0 && rest.length; rounds--) {
+    list(rest.length);
     rest = addProgram(forms, rest);
     const wrapped = wrapperOf(rest);
     if (!wrapped) break;
     const skipped = skipWrapper(wrapped.wrapper, wrapped.args);
     if (!skipped.certain) {
-      for (const suffix of suffixes(skipped.rest)) addProgram(forms, suffix);
+      for (const suffix of suffixes(skipped.rest, list)) addProgram(forms, suffix);
       break;
     }
     rest = skipped.rest;
@@ -1258,8 +1403,14 @@ export function wrappedCommand(argv: string[]): { own: string[]; command: string
   return { own: argv.slice(1, argv.length - rest.length), command: rest };
 }
 
+/** Told how many words are about to be listed; throws when that is too many (see LISTED_WORDS). */
+type ListWords = (words: number) => void;
+
 /** `[a, b, c]` → `[a, b, c]`, `[b, c]`, `[c]`. */
-const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
+function suffixes(words: string[], list: ListWords): string[][] {
+  list((words.length * (words.length + 1)) / 2);
+  return words.map((_, i) => words.slice(i));
+}
 
 function addForm(forms: string[][], form: string[]) {
   const same = (other: string[]) => other.length === form.length && other.every((word, i) => word === form[i]);
