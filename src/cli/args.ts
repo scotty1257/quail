@@ -50,7 +50,7 @@ export const OPTIONS = {
 /** A command line that quail cannot read (an unknown flag, a flag missing its value): reported in a sentence, not a stack. */
 export class UsageError extends Error {}
 
-const parseFlags = (args: string[]) => parseArgs({ args, allowPositionals: true, options: OPTIONS });
+const parseFlags = (args: string[]) => parseArgs({ args, allowPositionals: true, options: OPTIONS, tokens: true });
 
 /** The parsed flags, typed from OPTIONS (booleans as boolean, strings as string, repeatable ones as arrays). */
 export type CliValues = ReturnType<typeof parseFlags>['values'];
@@ -63,6 +63,8 @@ export interface CliArgs {
   positionals: string[];
   /** The positional words after the subcommand. */
   rest: string[];
+  /** The positional words and the values of -p in the order they were typed, for gatherPrompt. */
+  words: { text: string; print: boolean }[];
   values: CliValues;
   /** The name from --worktree=name, if one was given. */
   worktreeName: string | undefined;
@@ -110,8 +112,12 @@ export function parseCliArgs(argv: string[]): CliArgs {
     if (typeof code === 'string' && code.startsWith('ERR_PARSE_ARGS_')) throw new UsageError(usageMessage(e as never));
     throw e;
   }
-  const { values, positionals } = parsed;
+  const { values, positionals, tokens } = parsed;
   const empty = emptyFlag(values);
   if (empty) throw new UsageError(missingValue(`--${empty}`));
-  return { sub: positionals[0], positionals, rest: positionals.slice(1), values, worktreeName };
+  const words = tokens.flatMap((t) => {
+    if (t.kind === 'positional') return [{ text: t.value, print: false }];
+    return t.kind === 'option' && t.name === 'print' ? [{ text: t.value ?? '', print: true }] : [];
+  });
+  return { sub: positionals[0], positionals, rest: positionals.slice(1), words, values, worktreeName };
 }

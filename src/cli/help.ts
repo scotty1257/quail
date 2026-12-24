@@ -50,7 +50,7 @@ ${chalk.bold('Options')}
   -m, --model <name>             use a specific model
   -c, --continue                 continue the latest session here
   -r, --resume <id>              resume a session by id
-  -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
+  -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks); piped text goes with it
       --auto                     code and work mode: approve edits & commands automatically; serve: allow auto: true sessions
       --port <n>                 serve, web: the port to listen on (default: 4317 for serve, web.port in the config for web)
       --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)

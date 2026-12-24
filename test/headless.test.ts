@@ -54,12 +54,26 @@ function writeConfig(home: string, text: string) {
 }
 
 /**
- * Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. A home with
- * no config gets testConfig(). `onStdout` sees the output as it arrives.
+ * Run quail against the fake Ollama, with `stdin` piped in. `onStdout` is called as output arrives.
  */
 async function quail(home: string, cwd: string, args: string[], stdin = '', onStdout?: () => void) {
+  const child = run(process.execPath, [bundle, ...args], { cwd, env: envFor(home), timeout: 30_000 });
+  // stdin is a pipe: close it, or `quail ask` waits for piped input forever.
+  child.child.stdin?.end(stdin);
+  if (onStdout) child.child.stdout?.on('data', onStdout);
+  return child;
+}
+
+/** Run a shell command line in which `quail` is the bundle, in the environment quail() uses. Its stdin stays open. */
+function shell(home: string, cwd: string, line: string) {
+  const quail = `quail() { ${JSON.stringify(process.execPath)} ${JSON.stringify(bundle)} "$@"; }`;
+  return run('/bin/bash', ['-c', `set -o pipefail; ${quail}; ${line}`], { cwd, env: envFor(home), timeout: 30_000 });
+}
+
+/** The environment of a run: nothing from the developer's shell. A home with no config gets testConfig(). */
+function envFor(home: string) {
   if (!existsSync(join(home, '.config', 'quail', 'config.toml'))) writeConfig(home, testConfig());
-  const env = {
+  return {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),
@@ -69,11 +83,6 @@ async function quail(home: string, cwd: string, args: string[], stdin = '', onSt
     OLLAMA_HOST: fake.host,
     NODE_ENV: 'production',
   };
-  const child = run(process.execPath, [bundle, ...args], { cwd, env, timeout: 30_000 });
-  // stdin is a pipe: close it, or `quail ask` waits for piped input forever.
-  child.child.stdin?.end(stdin);
-  if (onStdout) child.child.stdout?.on('data', onStdout);
-  return child;
 }
 
 /** The last user message the fake received, without quail's <context> block. */
@@ -302,6 +311,93 @@ describe('quail code -p and quail work -p', () => {
     },
     60_000,
   );
+});
+
+describe('what goes with quail -p', () => {
+  it('sends every word of a prompt typed without quotes', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'four' }];
+    await quail(home, cwd, ['-p', 'what', 'is', 'two', 'plus', 'two']);
+    expect(lastUserMessage()).toContain('what is two plus two');
+  }, 60_000);
+
+  it.each([
+    ['quail -p', ['-p', 'summarise this']],
+    ['quail code -p', ['code', '-p', 'summarise this']],
+    ['a prompt without -p', ['chat', 'summarise this']],
+  ])(
+    '%s sends piped text after the prompt, as quail ask does',
+    async (_, args) => {
+      const { home, cwd } = dirs();
+      fake.script = [{ content: 'fine' }];
+      await quail(home, cwd, args, 'PIPED TEXT\n');
+      expect(lastUserMessage()).toMatch(/summarise this\n\n<input>\nPIPED TEXT\n<\/input>$/);
+    },
+    60_000,
+  );
+
+  it('sends the prompt alone, and says so, when stdin is open but nothing ever comes', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'hello' }];
+    const { stdout, stderr } = await shell(home, cwd, 'quail -p hi');
+    expect(stdout).toContain('hello');
+    expect(stderr).toMatch(/nothing was piped in within 5 seconds.*< \/dev\/null/);
+    expect(lastUserMessage()).not.toContain('<input>');
+  }, 60_000);
+
+  it('does not wait for a stdin that has already ended', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'hello' }];
+    const { stdout, stderr } = await shell(home, cwd, 'quail -p hi < /dev/null');
+    expect(stdout).toContain('hello');
+    expect(stderr).toBe('');
+  }, 60_000);
+});
+
+describe('quail -p when what reads its output goes away', () => {
+  const long = Array.from({ length: 20_000 }, (_, i) => `line ${i} of a long answer`).join('\n');
+  /** The saved messages of the one conversation in `home`, as text. */
+  const savedText = (home: string) => {
+    const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'));
+    const rows = db.prepare('SELECT messages FROM sessions').all() as { messages: string }[];
+    db.close();
+    return rows.map((r) => r.messages).join('\n');
+  };
+
+  it.each(['text', 'stream-json'])(
+    '%s output cut by head ends quietly, with the conversation saved',
+    async (format) => {
+      const { home, cwd } = dirs();
+      fake.script = [{ content: long }];
+      const { stdout, stderr } = await shell(
+        home,
+        cwd,
+        `quail -p "tell me a lot" --output-format ${format} < /dev/null | head -1`,
+      );
+      expect(stdout.trim().split('\n')).toHaveLength(1);
+      expect(stderr).toBe('');
+      expect(savedText(home)).toContain('tell me a lot');
+      expect(savedText(home)).toContain('line 0 of a long answer');
+    },
+    60_000,
+  );
+
+  it('says nothing on a closed stderr either', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: long }];
+    const line = 'quail code --worktree=cut -p "tell me a lot" < /dev/null 2>&1 | head -1';
+    await run('git', ['init', '-q'], { cwd, env: envFor(home) });
+    await run(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@quail.invalid', 'commit', '-q', '--allow-empty', '-m', 'x'],
+      {
+        cwd,
+        env: envFor(home),
+      },
+    );
+    await expect(shell(home, cwd, line)).resolves.toMatchObject({ stderr: '' });
+    expect(savedText(home)).toContain('tell me a lot');
+  }, 60_000);
 });
 
 describe('quail subcommands', () => {

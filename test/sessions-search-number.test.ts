@@ -6,7 +6,7 @@ import * as store from '../src/store/db';
 function run(rest: string[]): string {
   const lines: string[] = [];
   const log = vi.spyOn(console, 'log').mockImplementation((s = '') => void lines.push(String(s)));
-  sessionsCommand(DEFAULTS, { sub: 'sessions', rest, positionals: [], values: {}, worktreeName: undefined });
+  sessionsCommand(DEFAULTS, { sub: 'sessions', rest, positionals: [], words: [], values: {}, worktreeName: undefined });
   log.mockRestore();
   return lines.join('\n');
 }

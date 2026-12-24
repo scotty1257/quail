@@ -8,6 +8,7 @@ import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import type { ToolResult } from '../tools/registry';
+import { onClosedPipe } from './closedpipe';
 import { fail } from './fail';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
@@ -125,6 +126,13 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     shutdown.run();
     process.exit(signalExitCode('SIGINT'));
   });
+  // Whatever read the answer has gone, as `| head -2` does: stop as ctrl+c does, which saves the reply so far. The
+  // reader had what it wanted, so that is no failure of the run.
+  let readerGone = false;
+  onClosedPipe(process.stdout, () => {
+    readerGone = true;
+    ac.abort();
+  });
   const err = (s: string) =>
     format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
   const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -223,6 +231,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
       }
     }
   } catch (e) {
+    if (readerGone) return;
     error = (e as Error).message;
     if (format === 'text') fail(error);
   }

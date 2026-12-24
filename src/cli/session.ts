@@ -24,6 +24,7 @@ import { fail } from './fail';
 import { type OutputFormat, runHeadless } from './headless';
 import { offerTrust, runInteractive } from './interactive';
 import { startMcpServers } from './mcp';
+import { PIPE_WAIT_MS, readPiped } from './stdin';
 
 /**
  * The saved session `--resume <id>` names, by its id or the start of it. Stops quail with a sentence when none
@@ -75,14 +76,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (values.resume) resumed = sessionToResume(values.resume);
   let { mode, fromRepo } = modeFor(resumed?.mode);
   const rest = isMode(sub) || today ? positionals.slice(1) : positionals;
-  // What the owner typed is kept apart from what was piped in: only the typed words are read for @mentions.
   const typed = (values.print ?? rest.join(' ')).trim();
-  let piped: string | undefined;
-  if (mode === 'ask') {
-    piped = (await readStdin()).trim() || undefined;
-    if (!typed && !piped) fail('Nothing to ask. Usage: quail ask "your question"');
-  }
-  const prompt = typed || piped || '';
 
   const format = values['output-format'] ?? 'text';
   if (!['text', 'json', 'stream-json'].includes(format))
@@ -96,13 +90,17 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     mode,
     today,
     print: values.print !== undefined,
-    prompt,
+    prompt: typed,
     stdinTTY: !!process.stdin.isTTY,
     stdoutTTY: !!process.stdout.isTTY,
   });
   if (frontEnd.kind === 'error') fail(frontEnd.message);
   const headlessRun = frontEnd.kind === 'headless';
-  if (values['output-format'] && !headlessRun) fail('--output-format is for headless runs: add -p "…"');
+  if (values['output-format'] && !headlessRun)
+    fail(`--output-format is for headless runs: ${today ? 'send the output to a file or a pipe' : 'add -p "…"'}`);
+  // Kept apart from what the owner typed: only the typed words are read for @mentions. `quail today` takes neither.
+  const piped = mode === 'ask' || (headlessRun && !today) ? await pipedText(mode) : '';
+  if (mode === 'ask' && !typed && !piped) fail('Nothing to ask. Usage: quail ask "your question"');
 
   // From here on every way out (quitting, a signal, a crash) runs the same steps once; see src/shutdown.ts.
   // Headless runs handle SIGINT themselves: the first one stops the turn and still prints the result.
@@ -179,12 +177,22 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   });
 }
 
-/** Piped input for `quail ask`; empty at a terminal. */
-async function readStdin(): Promise<string> {
+/**
+ * What was piped in to go with the prompt; empty at a terminal. `quail ask` waits for it as long as it takes. Any
+ * other run goes on without it when nothing comes, and says so.
+ */
+async function pipedText(mode: Mode): Promise<string> {
   if (process.stdin.isTTY) return '';
-  const chunks: Buffer[] = [];
-  for await (const c of process.stdin) chunks.push(c as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
+  const text = await readPiped(process.stdin, mode === 'ask' ? undefined : PIPE_WAIT_MS).catch((e: Error) =>
+    fail(`Couldn't read what was piped in: ${e.message}`),
+  );
+  if (text === undefined)
+    process.stderr.write(
+      chalk.hex(theme.warn)(
+        `quail: nothing was piped in within ${PIPE_WAIT_MS / 1000} seconds, so the prompt was sent alone. For a slow command, save its output to a file and add < file. To skip this wait, add < /dev/null.\n`,
+      ),
+    );
+  return text?.trim() ?? '';
 }
 
 /**

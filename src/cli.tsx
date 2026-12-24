@@ -1,10 +1,12 @@
 import chalk from 'chalk';
 import pkg from '../package.json';
 import { type CliArgs, parseCliArgs, UsageError } from './cli/args';
+import { onClosedPipe } from './cli/closedpipe';
 import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
 import { refuseUnreadFlags } from './cli/flags';
 import { HELP } from './cli/help';
+import { gatherPrompt } from './cli/prompt';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
 import { setLinks } from './links';
@@ -12,15 +14,18 @@ import { theme } from './style';
 
 /** quail's entry point: parse the arguments once, load the config, then run a subcommand or a session. */
 async function main() {
+  // A command whose reader has gone (`quail memory export | head -1`) finishes quietly; headless also stops its turn.
+  for (const stream of [process.stdout, process.stderr]) onClosedPipe(stream, () => {});
   const argv = process.argv.slice(2);
-  const args = parseCliArgs(argv);
-  if (args.values.version) return console.log(pkg.version);
-  if (args.values.help) return console.log(HELP);
+  const typed = parseCliArgs(argv);
+  if (typed.values.version) return console.log(pkg.version);
+  if (typed.values.help) return console.log(HELP);
   const meant = mistypedCommand(argv);
   if (meant)
     fail(
       `Unknown command ${chalk.bold(argv[0])}. Did you mean ${chalk.bold(`quail ${meant}`)}? To send it as a chat message, run ${chalk.bold(`quail chat ${argv[0]}`)}`,
     );
+  const args = gatherPrompt(typed);
   refuseUnreadFlags(args);
   const config = startupConfig(args);
   return (commandFor(args.sub) ?? sessionCommand)(config, args);
