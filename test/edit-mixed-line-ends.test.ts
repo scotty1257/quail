@@ -127,6 +127,23 @@ describe('edit_file on a CRLF file', () => {
     expect(p.text()).toBe('a\nb\nc\n');
   });
 
+  it.each([
+    [
+      'starts with a blank line',
+      'top\r\n\r\nfoo  \r\nbar\r\nend\r\n',
+      { old_string: '\nfoo\nbar', new_string: '\nfoo\nbaz' },
+      'top\r\n\r\nfoo\r\nbaz\r\nend\r\n',
+    ],
+    ['is the last line, and is deleted', 'top\r\nfoo\r\n  bar', { old_string: 'bar  ', new_string: '' }, 'top\r\nfoo'],
+  ])(
+    'leaves no stray carriage return when old_string matches ignoring whitespace and %s',
+    async (_, text, change, after) => {
+      const p = project(text);
+      expect((await p.edit(change)).output).toContain('matched ignoring whitespace');
+      expect(p.text()).toBe(after);
+    },
+  );
+
   it('replaces every copy at its own place when the lines before it end in CRLF', async () => {
     const p = project('a\r\nb\r\nx y\r\nc\nx y\r\nx y');
     await p.edit({ old_string: 'x y', new_string: 'z', replace_all: true });

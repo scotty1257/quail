@@ -587,27 +587,29 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
           : `old_string matches ${hits.length} places when ignoring whitespace. Include more context.`,
     };
   }
-  // Re-indent the replacement relative to the file's actual indentation.
-  const i = hits[0];
-  const actualIndent = lines[i].match(/^\s*/)![0];
-  const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
+  const at = spanOfLines(lines, hits[0], want.length);
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
-  if (body === '') lines.splice(i, want.length);
-  else {
-    const from = lines.slice(0, i).join('\n').length + (i > 0 ? 1 : 0);
-    // Without the \r of the last matched line, which belongs to its line end.
-    const found = lines
-      .slice(i, i + want.length)
-      .join('\n')
-      .replace(/\r$/, '');
-    const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
-    const newLines = linesOf(body);
-    const indented = indentLines(actualIndent, givenIndent, oldStr, newLines);
-    const result = replaceCopies(text, [{ from, to: from + found.length }], oldLines, newLines, indented);
-    return { ok: true, result, fuzzy: true, count: 1 };
-  }
-  return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
+  if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1 };
+  // Re-indent the replacement relative to the file's actual indentation.
+  const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
+  const newLines = linesOf(body);
+  const indented = indentLines(indentOf(lines[hits[0]]), indentOf(oldLines[0]), oldStr, newLines);
+  return { ok: true, result: replaceCopies(text, [at], oldLines, newLines, indented), fuzzy: true, count: 1 };
+}
+
+/** Where `count` of a file's `lines` (split at \n) are in its text from line `first`, without the last one's line end. */
+function spanOfLines(lines: string[], first: number, count: number): Span {
+  const from = lines.slice(0, first).reduce((length, line) => length + line.length + 1, 0);
+  const found = lines.slice(first, first + count).join('\n');
+  return { from, to: from + found.replace(/\r$/, '').length };
+}
+
+/** `text` without the whole lines at `span`: their line end goes too, or the one before them at the end of the file. */
+function withoutLines(text: string, { from, to }: Span): string {
+  const end = lineEndAt(text, to);
+  const before = text.slice(0, from);
+  return end ? before + text.slice(to + end.length) : before.replace(/\r?\n$/, '');
 }
 
 /** The leading spaces and tabs of a line. */
