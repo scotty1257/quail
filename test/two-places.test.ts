@@ -751,6 +751,28 @@ describe('the checkpoints of a project conversation', { timeout: 30_000 }, () =>
 });
 
 describe('what a save changes', () => {
+  it('a model picked with nothing said since is still saved after the turns of the other side were taken in', async () => {
+    const id = await chat();
+    const s = terminal(id);
+    s.model = 'picked';
+    await say(terminal(id), 'elsewhere');
+    expect(s.catchUp()).toBeDefined();
+    s.save();
+    expect(store.loadSessionById(id)?.model).toBe('picked');
+    expect(saved(id)).toEqual(['first', 'elsewhere']);
+  });
+
+  it('a model picked elsewhere stays when nothing was picked here', async () => {
+    const id = await chat();
+    const s = terminal(id);
+    const other = terminal(id);
+    other.model = 'picked';
+    await say(other, 'elsewhere');
+    s.catchUp();
+    s.save();
+    expect(store.loadSessionById(id)?.model).toBe('picked');
+  });
+
   it('a name given elsewhere is not put back', async () => {
     const id = await chat();
     const s = terminal(id);

@@ -839,7 +839,7 @@ export class Session {
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.lastPromptTokens = 0; // measured again with the next reply
-    this.savedCopy.read(newer, this.snapshot());
+    this.savedCopy.read(newer, this.snapshot(), before);
     return elsewhere
       ? `This is how the conversation went on in the other window. What was said here is saved as “${before.about.title}”.`
       : 'This conversation went on in another window. It is up to date here now.';

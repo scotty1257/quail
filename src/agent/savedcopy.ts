@@ -96,12 +96,17 @@ export class SavedCopy {
     }
   }
 
-  /** The conversation was read from `saved`, and `now` is how the Session has it, before anything is said. */
-  read(saved: ReadRow, now: Snapshot): void {
+  /**
+   * The conversation was read from `saved`, and `now` is how the Session has it, before anything is said. `before` is
+   * how it had it until then, when it took the row in: what was changed here and not saved yet still is to be saved.
+   */
+  read(saved: ReadRow, now: Snapshot, before?: Snapshot): void {
     const about = aboutColumns(now.about);
+    const unsaved = before && this.seen && changedColumns(this.seen.about, aboutColumns(before.about));
     // The scene's part is read back in the background, so the session has none yet: what is saved is what it will have.
     // Mockups it could not read ('') are still in the row, for the next save to clear.
-    this.wrote(saved, now, { ...about, view3d: saved.view3d, mockups: about.mockups || saved.mockups });
+    const read = { ...about, view3d: saved.view3d, mockups: about.mockups || saved.mockups };
+    this.wrote(saved, now, unsaved ? without(read, unsaved) : read);
   }
 
   /**
@@ -229,6 +234,12 @@ export class SavedCopy {
 function changedColumns(seen: AboutColumns, now: AboutColumns): AboutColumns {
   const changed = Object.entries(now).map(([k, v]) => [k, v === seen[k as keyof AboutColumns] ? null : v]);
   return Object.fromEntries(changed) as AboutColumns;
+}
+
+/** `about` with null for each column that has a value in `these`. */
+function without(about: AboutColumns, these: AboutColumns): AboutColumns {
+  const kept = Object.entries(about).map(([k, v]) => [k, these[k as keyof AboutColumns] === null ? v : null]);
+  return Object.fromEntries(kept) as AboutColumns;
 }
 
 /** `now` over `seen`: a null column of `now` was left as it was seen. */
