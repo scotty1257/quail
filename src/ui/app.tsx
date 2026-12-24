@@ -526,6 +526,8 @@ export function App({
       });
   const boxWidth = (columns || 80) - INSET.left - INSET.right;
   const boxRows = layout.transcript - above.rows;
+  // The approval and question boxes need every row of a short window, where the status bar's own blank row is enough.
+  const rowsUnderBox = promptHidden ? 0 : 1;
 
   // Fullscreen keeps the banner mounted while it is in view, so its egg spins; inline prints it once into <Static>.
   const renderItem = useItemRenderer({ session, version, columns, width, expanded, animate: fullscreen });
@@ -625,7 +627,8 @@ export function App({
             req={approval.req}
             width={boxWidth}
             // Less the blank row under the box: the box may fill the rest, and must not pass it.
-            maxRows={boxRows - 1}
+            maxRows={boxRows - rowsUnderBox}
+            rowsUnder={rowsUnderBox}
             onAnswer={answerApproval}
           />
         ) : approval ? (
@@ -634,7 +637,8 @@ export function App({
             autoAvailable={isProjectMode(session.mode)}
             auto={session.auto}
             width={boxWidth}
-            maxRows={boxRows - 1}
+            maxRows={boxRows - rowsUnderBox}
+            rowsUnder={rowsUnderBox}
             onAnswer={answerApproval}
           />
         ) : null}

@@ -99,9 +99,9 @@ export interface QuestionLayout {
  * A question may hold six options of 200 characters under 300 of its own, about 28 rows at 80 columns, and a
  * fullscreen terminal draws nothing past its last row: the keys, "Something else" and the text box being typed in
  * were the first to go. So when everything does not fit whole, the blank rows go first, and then every row but the
- * selected one is cut to one line (moving the cursor shows each option in full). If the question and the selected row
- * still need more rows than are left they share them, each cut with an ellipsis and neither below one line. When the
- * list has more lines than that leaves, the keys go, and under a text box the options that are not being answered.
+ * selected one is cut to one line (moving the cursor shows each option in full). Then the line that names the keys
+ * goes. If the question and the selected row still need more rows than are left they share them, each cut with an
+ * ellipsis and neither below one line. Under a text box the keys stay, and the options that are not being answered go.
  * Then the box is as short as it gets: a question with six options needs eight rows.
  */
 export function questionLayout(
@@ -125,10 +125,10 @@ export function questionLayout(
   const others = texts.length - 1;
   const isTight = room < others + 2;
   const otherRows = isTight && o.typing ? 0 : 1;
-  const hint = !isTight || !!o.typing;
+  const selected = rows[o.sel]?.length ?? 1;
+  const hint = !!o.typing || room - others >= title.length + selected;
   // That leaves this many for the question and the selected row together. The selected row may take half before the
   // question takes what it needs, and then has whatever the question left.
-  const selected = rows[o.sel]?.length ?? 1;
   const shared = Math.max(2, (hint ? room : o.maxRows) - others * otherRows);
   const titleRows = Math.min(title.length, shared - Math.min(selected, Math.floor(shared / 2)));
   const selectedRows = Math.min(selected, shared - titleRows);

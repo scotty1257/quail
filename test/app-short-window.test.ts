@@ -196,3 +196,18 @@ describe.each([
     }
   });
 });
+
+it('shows a question of two lines whole over six options in a window of 80×12', { timeout: 30_000 }, async () => {
+  const question = `Which way should this go? ${'The parser is used in many places. '.repeat(3)}Think of that.`;
+  calling('ask_user', { question, options: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'] });
+  const a = await fullscreenApp(fake, { columns: 80, rows: 12, mode: 'code' });
+  try {
+    await a.run('go');
+    await until(() => a.has('Which way'), 'the question');
+    await wait(100);
+    for (const text of ['Think of that.', '❯ 1. One', '6. Six', '7. ']) expect(a.has(text), text).toBe(true);
+    expect(hasStatusBar(a.screen())).toBe(true);
+  } finally {
+    a.stop();
+  }
+});

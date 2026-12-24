@@ -151,7 +151,18 @@ describe('fitting the question box in the rows it has', () => {
     expect(cut(tight.rows[0])).toBe(true);
     expect(tight.title.length).toBeGreaterThanOrEqual(1);
     expect(tight.rows[0].length).toBeGreaterThanOrEqual(1);
-    expect(height(tight)).toBeLessThanOrEqual(10 - 1);
+    expect(tight.hint).toBe(false);
+    expect(height(tight)).toBeLessThanOrEqual(10);
+  });
+
+  it('leaves out the line of keys before it cuts the question', () => {
+    const text = `Which way should this go? ${'It is used in many places. '.repeat(3).trim()}`;
+    const six = { text, options: ['One', 'Two', 'Three', 'Four', 'Five', 'Six'] };
+    const roomy = questionLayout(six, { sel: 0, width: 77, maxRows: 10 });
+    expect(roomy).toMatchObject({ hint: true, spaced: false });
+    const tight = questionLayout(six, { sel: 0, width: 77, maxRows: 9 });
+    expect(tight.hint).toBe(false);
+    expect(words(tight.title)).toBe(text);
   });
 
   it('leaves room for the text box while an answer is typed', () => {

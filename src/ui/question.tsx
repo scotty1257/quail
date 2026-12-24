@@ -36,6 +36,7 @@ export function Question({
   onAnswer,
   width,
   maxRows,
+  rowsUnder = 1,
 }: {
   req: ApprovalRequest;
   onAnswer: (a: ApprovalAnswer) => void;
@@ -43,6 +44,8 @@ export function Question({
   width: number;
   /** The rows the box may take, so its last lines stay on a short screen (see questionLayout). */
   maxRows: number;
+  /** The blank rows under it: none in a window too short for the prompt, where the status bar has its own. */
+  rowsUnder?: number;
 }) {
   // Held in a ref and read by the key handler, not from the last render: keys that arrive in one read (↓ ↓ enter)
   // are handled before the box is drawn again, and each must see where the one before it left the cursor. It is
@@ -102,7 +105,7 @@ export function Question({
       backgroundColor={theme.panel}
       paddingX={1}
       paddingY={fit.spaced ? 1 : 0}
-      marginBottom={1}
+      marginBottom={rowsUnder}
       borderStyle="bold"
       borderTop={false}
       borderRight={false}

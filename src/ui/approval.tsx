@@ -55,6 +55,7 @@ export function Approval({
   auto,
   width = 80,
   maxRows = Number.POSITIVE_INFINITY,
+  rowsUnder = 1,
 }: {
   req: ApprovalRequest;
   onAnswer: (a: ApprovalAnswer) => void;
@@ -65,6 +66,8 @@ export function Approval({
   width?: number;
   /** The rows it may take. */
   maxRows?: number;
+  /** The blank rows under it: none in a window too short for the prompt, where the status bar has its own. */
+  rowsUnder?: number;
 }) {
   // In a ref, as in the question box: keys that arrive in one read (↓ ↓ enter) are handled before the box is drawn
   // again, and Enter must answer with the row the arrows moved to, not with the "yes" the last frame had selected. Kept
@@ -187,7 +190,7 @@ export function Approval({
       backgroundColor={theme.panel}
       paddingX={1}
       paddingY={gap}
-      marginBottom={1}
+      marginBottom={rowsUnder}
       borderStyle="bold"
       borderTop={false}
       borderRight={false}
