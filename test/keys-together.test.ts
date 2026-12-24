@@ -144,6 +144,16 @@ describe('the prompt, given several keys in one read', () => {
     expect(await sent(['one\rtwo\r'])).toEqual(['one', 'two']);
   });
 
+  it('sends nothing more of a read that ran a command, and keeps the text', async () => {
+    // What follows a command may be meant for the box it opens: a key for /connect, say.
+    expect(await sent(['/connect openrouter\rsk-1\rmore\r'])).toEqual(['/connect openrouter']);
+    expect(await sent(['/connect openrouter\rsk-1\r', '\r'])).toEqual(['/connect openrouter', 'sk-1']);
+    expect(await sent(['/connect openrouter\x1b[13u\x1b[200~sk-1\r\x1b[201~\x1b[13u'])).toEqual([
+      '/connect openrouter',
+    ]);
+    expect(await sent(['see /connect\rtwo\r'])).toEqual(['see /connect', 'two']);
+  });
+
   it('does what ctrl keys do, and never types them', async () => {
     expect(await sent([`one two three${CTRL.w}${CTRL.w}`, '\r'])).toEqual(['one ']);
     expect(await sent(['old text', `${CTRL.u}new text\r`])).toEqual(['new text']);

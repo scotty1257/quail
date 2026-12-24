@@ -10,6 +10,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { credentialsPath } from '../src/config/credentials';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
+import { loadHistory } from '../src/ui/history';
 import { FakeOllama, held } from './fake-ollama';
 
 /*
@@ -64,8 +65,8 @@ async function until(done: () => boolean, what: string, ms = 10_000) {
   }
 }
 
-/** The app in chat mode, its /connect box open and holding `sk-1`. */
-async function connecting() {
+/** The app in chat mode, at its prompt. */
+async function started() {
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 30 }) as unknown as NodeJS.WriteStream;
@@ -99,10 +100,16 @@ async function connecting() {
     await until(() => plain().includes('Connect openrouter'), 'the box');
   };
   await until(() => plain().includes('Message quail'), 'the prompt');
-  await open();
-  stdin.push('sk-1');
-  await until(() => plain().includes('key ••••'), 'the key');
   return { plain, open, press: (keys: string) => stdin.push(keys), stop: () => ink.unmount() };
+}
+
+/** The app with its /connect box open and holding `sk-1`. */
+async function connecting() {
+  const a = await started();
+  await a.open();
+  a.press('sk-1');
+  await until(() => a.plain().includes('key ••••'), 'the key');
+  return a;
 }
 
 describe('/connect in the terminal app', { timeout: 30_000 }, () => {
@@ -125,6 +132,21 @@ describe('/connect in the terminal app', { timeout: 30_000 }, () => {
       expect(existsSync(credentialsPath())).toBe(false);
       expect(a.plain()).not.toContain('Connected openrouter');
       expect(a.plain()).toContain('Connect openrouter');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('sends and saves nothing of a key typed ahead of the box, and leaves it in the prompt', async () => {
+    const a = await started();
+    try {
+      a.press('/connect openrouter\rsk-ahead\r');
+      await until(() => a.plain().includes('Connect openrouter'), 'the box');
+      await wait(100);
+      expect(JSON.stringify(fake.requests)).not.toContain('sk-ahead');
+      expect(loadHistory()).toEqual(['/connect openrouter']);
+      expect(a.plain()).toContain('› sk-ahead');
+      expect(check.asked).toBe(0);
     } finally {
       a.stop();
     }

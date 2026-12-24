@@ -259,8 +259,13 @@ export function TextInput({
     if (text) searchFor(at, text);
   };
 
+  // Set from a line that runs a command to the end of its read. What came with it may have been typed for the box the
+  // command opens, which isn't there yet: Enter would send a key meant for /connect to the model, and save it.
+  const ranCommand = useRef(false);
+
   useKeyInput(
     eachKey((input, key) => {
+      if (ranCommand.current && key.return && !key.shift && !key.meta) return;
       const searching = searchNow();
       if (searching) return searchKey(searching, input, key);
       const s = v.current;
@@ -300,6 +305,13 @@ export function TextInput({
         set('', 0);
         const full = expandPastes(s, pastes.current);
         trimPastes(pastes.current);
+        if (s.trimStart().startsWith('/')) {
+          ranCommand.current = true;
+          // Runs once the keys of this read are handled, all in one go.
+          setImmediate(() => {
+            ranCommand.current = false;
+          });
+        }
         onSubmit(full, full === s ? undefined : s);
         return;
       }
