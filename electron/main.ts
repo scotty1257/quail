@@ -61,6 +61,7 @@ import {
   engineStoppedNotice,
   QuitQuestion,
   quitStep,
+  signalStep,
   windowShowing,
 } from './attention';
 import { readClipboardImages, ScreenCapture } from './capture';
@@ -272,6 +273,7 @@ let lastFocusedId: number | undefined;
 let quitting = false;
 const quitQuestion = new QuitQuestion();
 let quitBySignal = false;
+let lastSignalAt: number | undefined;
 let engineClosed = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let engineLog: WriteStream | undefined;
@@ -314,12 +316,6 @@ if (SMOKE) {
     // Closing a window never stops work; on macOS the app also stays open with no window, as Mac apps do.
     if (process.platform !== 'darwin') app.quit();
   });
-  // Ctrl-C on `npm run desktop` quits as Quit does, so the engine saves its conversations first.
-  for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.on(signal, () => {
-      quitBySignal = true;
-      app.quit();
-    });
   // Registered before `ready`: a folder dropped on the Dock icon of an app that isn't running arrives during launch.
   app.on('open-file', (event, path) => {
     event.preventDefault();
@@ -338,7 +334,23 @@ if (SMOKE) {
   app.quit();
 }
 
+/** Ctrl-C on `npm run desktop`, or a plain `kill`: quits as Quit does, so the engine saves its conversations first. */
+function quitOnSignal(): void {
+  const sinceLastMs = lastSignalAt === undefined ? undefined : Date.now() - lastSignalAt;
+  const step = signalStep({ sinceLastMs, shuttingDown: quitting });
+  lastSignalAt = Date.now();
+  if (step === 'exit') app.exit(1);
+  if (step !== 'quit') return;
+  quitBySignal = true;
+  app.quit();
+  // Counted from here: an unsaved document's question holds up the second signal of one Ctrl-C until it is answered.
+  lastSignalAt = Date.now();
+}
+
 async function launch(): Promise<void> {
+  // Not before `ready`: while Electron comes up it puts its own handler for these in place of any set earlier. That
+  // one quits as ⌘Q does, question and all, and lets the next signal kill the app.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, quitOnSignal);
   const staticRoot = builtClient();
   if (!staticRoot) return;
   // Before any window: a new window's background and its title bar follow the theme it opens in.
@@ -1085,10 +1097,14 @@ function shutDownAndQuit(): void {
   quitting = true;
   terminals.closeAll();
   saveWindows();
-  void engine.shutdown().finally(() => {
-    engineClosed = true;
-    app.quit();
-  });
+  // On the next turn of the event loop: with no engine to wait for, this would run while Electron is still inside the
+  // Quit that before-quit held back, and Electron then closes the windows but never exits.
+  void engine.shutdown().finally(() =>
+    setImmediate(() => {
+      engineClosed = true;
+      app.quit();
+    }),
+  );
 }
 
 /** Rebuilds the menu bar from the focused window's state and the recent folders. */

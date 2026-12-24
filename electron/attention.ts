@@ -60,6 +60,22 @@ export function quitStep(s: {
 }
 
 /**
+ * How soon after a signal another is part of the same request: Ctrl-C on `npm run desktop` sends two at once, the
+ * terminal's to every process and the one Electron's launcher passes on.
+ */
+export const SAME_SIGNAL_MS = 1_000;
+
+/**
+ * What a SIGINT or SIGTERM does: quit, nothing (it belongs to the last one), or end the app at once, when one before it
+ * has already asked and the engine is still saving. `sinceLastMs` is undefined for the first.
+ */
+export function signalStep(s: { sinceLastMs?: number; shuttingDown: boolean }): 'quit' | 'ignore' | 'exit' {
+  if (s.sinceLastMs === undefined) return 'quit';
+  if (s.sinceLastMs < SAME_SIGNAL_MS) return 'ignore';
+  return s.shuttingDown ? 'exit' : 'quit';
+}
+
+/**
  * Quit's question, one at a time. `asking` is true while the dialog is up and false again however it ends: a dialog
  * that fails counts as Cancel, so quitStep can never be left waiting on a question nobody can answer.
  */

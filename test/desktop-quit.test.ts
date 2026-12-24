@@ -29,6 +29,14 @@ const fake = await vi.hoisted(async () => {
     nextId: 1,
     engine: undefined as any,
     exited: false,
+    /* app.exit's codes: the app ended at once, with no Quit. */
+    killed: [] as number[],
+    /* Whether the engine answers `shutdown`; a hung one says nothing. */
+    engineHangs: false,
+    /* A Quit from macOS itself is still inside its before-quit (see quitNatively). */
+    inNativeQuit: false,
+    /* How many listeners each quit signal had as Electron came up, and so lost to its own handler. */
+    signalsLost: [] as number[],
     /* powerSaveBlocker.start's types, in order (each id is its position from 1), and the ids stopped. */
     wakeLocks: [] as string[],
     wakeReleased: [] as number[],
@@ -102,16 +110,24 @@ const fake = await vi.hoisted(async () => {
     setAppLogsPath() {},
     getPath: () => process.env.HOME as string,
     requestSingleInstanceLock: () => true,
-    whenReady: () => Promise.resolve(),
+    /* Electron puts its own handler for these signals in place while it comes up, over any the script has by then. */
+    whenReady: async () => {
+      state.signalsLost = ['SIGINT', 'SIGTERM'].map((signal) => process.listenerCount(signal));
+    },
     addRecentDocument() {},
     setBadgeCount() {},
     focus(o?: { steal?: boolean }) {
       if (o?.steal) state.stole++;
     },
-    exit() {},
+    exit: (code: number) => state.killed.push(code),
     dock: { bounce() {}, hide() {} },
     /* Electron's order: before-quit, then every window is asked to close, and one that refuses ends the Quit. */
     quit() {
+      if (state.inNativeQuit) {
+        // As in Electron: the windows close, and the exit is lost when the Quit it runs inside turns out held back.
+        for (const win of [...windows]) win.close();
+        return;
+      }
       let prevented = false;
       app.emit('before-quit', { preventDefault: () => (prevented = true) });
       if (prevented) return;
@@ -124,9 +140,10 @@ const fake = await vi.hoisted(async () => {
     const child = new EventEmitter() as any;
     child.stderr = undefined;
     child.kill = () => {};
+    const hangs = state.engineHangs;
     child.postMessage = (msg: any) => {
       posted.push(msg.type);
-      if (msg.type === 'shutdown') queueMicrotask(() => child.emit('message', { type: 'closed' }));
+      if (msg.type === 'shutdown' && !hangs) queueMicrotask(() => child.emit('message', { type: 'closed' }));
     };
     state.engine = child;
     queueMicrotask(() =>
@@ -249,6 +266,10 @@ beforeEach(() => {
     quit: 0,
     quitAsked: 0,
     exited: false,
+    killed: [],
+    engineHangs: false,
+    inNativeQuit: false,
+    signalsLost: [],
     wakeLocks: [],
     wakeReleased: [],
     tray: undefined,
@@ -384,6 +405,93 @@ describe('Quit with unsaved changes in a document window', () => {
     expect(shutdowns()).toBe(0);
     await quit();
     expect(fake.state.quitAsked).toBe(1);
+  });
+});
+
+/* A Quit from the Dock or a signal Electron took: promises settle before Electron is out of before-quit. */
+async function quitNatively() {
+  let prevented = false;
+  fake.app.emit('before-quit', { preventDefault: () => (prevented = true) });
+  fake.state.inNativeQuit = true;
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  fake.state.inNativeQuit = false;
+  if (!prevented) fake.state.exited = true;
+  await settle();
+}
+
+describe('SIGINT and SIGTERM', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('are listened to only once Electron is up, or its own handler replaces the app', async () => {
+    const [int, term] = SIGNALS.map((signal) => process.listenerCount(signal));
+    await launchApp();
+    expect(fake.state.signalsLost).toEqual([int, term]);
+    expect(SIGNALS.map((signal) => process.listenerCount(signal))).toEqual([int + 1, term + 1]);
+  });
+
+  it.each(SIGNALS)('%s mid-turn saves every conversation and exits, with no question', async (signal) => {
+    await launchApp();
+    startTurn();
+    process.emit(signal);
+    await settle();
+    expect(fake.state.quitAsked).toBe(0);
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('count as one when they come together, as Ctrl-C on npm run desktop sends two', async () => {
+    fake.state.engineHangs = true;
+    await launchApp();
+    process.emit('SIGINT');
+    process.emit('SIGINT');
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.killed).toEqual([]);
+  });
+
+  it('ask about an unsaved document once, however long the answer takes', async () => {
+    await launchApp();
+    editedDocument('notes.md');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const ask = vi.spyOn(fake.electron.dialog, 'showMessageBoxSync').mockImplementation((_win, o) => {
+      fake.state.asked.push(o.message);
+      vi.setSystemTime(Date.now() + 60_000);
+      return 1;
+    });
+    process.emit('SIGINT');
+    process.emit('SIGINT');
+    ask.mockRestore();
+    expect(fake.state.asked).toHaveLength(1);
+    expect(shutdowns()).toBe(0);
+  });
+
+  it('exit at once the second time, when the engine is slow to save', async () => {
+    fake.state.engineHangs = true;
+    await launchApp();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    process.emit('SIGINT');
+    vi.setSystemTime(Date.now() + 1_500);
+    process.emit('SIGINT');
+    expect(fake.state.killed).toEqual([1]);
+  });
+
+  it('wait for a Quit already under way, the first time', async () => {
+    fake.state.engineHangs = true;
+    await launchApp();
+    fake.app.quit();
+    process.emit('SIGTERM');
+    expect(shutdowns()).toBe(1);
+    expect(fake.state.killed).toEqual([]);
+  });
+});
+
+describe('Quit with no engine running', () => {
+  it('exits, though there is nothing to wait for while Electron is still in before-quit', async () => {
+    await launchApp();
+    fake.state.engine.emit('exit', 1);
+    await quitNatively();
+    expect(fake.state.exited).toBe(true);
   });
 });
 

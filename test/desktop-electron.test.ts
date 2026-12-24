@@ -12,6 +12,8 @@ import {
   QuitQuestion,
   quitQuestion,
   quitStep,
+  SAME_SIGNAL_MS,
+  signalStep,
   windowShowing,
 } from '../electron/attention';
 import { documentPagePath } from '../electron/documents';
@@ -804,6 +806,23 @@ describe('quitQuestion', () => {
     expect(quitQuestion({ waiting: 0, running: 1 }, true)).toBe(
       'A turn is still running in 1 conversation, and a command in a terminal. Quit anyway? Each conversation is saved up to where it stops, and the command ends.',
     );
+  });
+});
+
+describe('signalStep', () => {
+  it('quits on the first signal, whatever is under way', () => {
+    expect(signalStep({ shuttingDown: false })).toBe('quit');
+    expect(signalStep({ shuttingDown: true })).toBe('quit');
+  });
+
+  it('takes a signal straight after another as the same one', () => {
+    expect(signalStep({ sinceLastMs: 5, shuttingDown: true })).toBe('ignore');
+    expect(signalStep({ sinceLastMs: 5, shuttingDown: false })).toBe('ignore');
+  });
+
+  it('ends the app on a later one while the engine saves, and asks again when the last Quit was cancelled', () => {
+    expect(signalStep({ sinceLastMs: SAME_SIGNAL_MS, shuttingDown: true })).toBe('exit');
+    expect(signalStep({ sinceLastMs: SAME_SIGNAL_MS, shuttingDown: false })).toBe('quit');
   });
 });
 
