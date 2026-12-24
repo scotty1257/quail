@@ -205,13 +205,14 @@ function knownTools(tools: Tool[] = []): Map<string, ToolParameters | undefined>
 
 /**
  * A native call under the declared name of the tool it spells another way (Read_File, functions.read_file), so that
- * everything that reads the stored call by name (a reopened transcript, /retry, the egress guard) finds the tool, and
- * a hosted API that refuses a dot in a name takes the conversation back. An alias (bash) stays as the model wrote it:
- * its result says which tool ran.
+ * everything that reads the stored call by name (a reopened transcript, /retry) finds the tool, and a hosted API that
+ * refuses a dot in a name takes the conversation back: functions.bash becomes run_command for that reason. A plain
+ * alias (bash) stays as the model wrote it: its result says which tool ran.
  */
 function underDeclaredName(call: ToolCall, known: KnownTools): ToolCall {
   const { name, calledAs } = resolveToolName(call.function.name, known);
-  return calledAs || name === call.function.name ? call : { ...call, function: { ...call.function, name } };
+  const plainAlias = calledAs && /^[\w-]+$/.test(calledAs);
+  return plainAlias || name === call.function.name ? call : { ...call, function: { ...call.function, name } };
 }
 
 function assistantMessage(

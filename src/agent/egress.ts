@@ -1,18 +1,20 @@
 import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
-import type { Message } from 'ollama';
+import type { Message, ToolCall } from 'ollama';
 import type { Config } from '../config';
 import { effectiveMcpServers } from '../extensions/mcpservers';
+import { resolveToolName } from '../llm/toolnames';
 import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import type { Viewer3d } from '../model3d/viewer';
 import { realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
-import { builtinTool, type Risk, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
+import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
 import { SKILL_TOOL } from '../tools/skill';
+import { registeredTools } from '../tools/traits';
 import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
-import { unwrapCall } from './request';
+import { canonicalArguments, unwrapCall } from './request';
 
 /**
  * The egress guard: once a conversation has read a secret or a file outside the project, every call that can send
@@ -202,6 +204,23 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
 }
 
 /**
+ * A saved call as quail ran it: under its tool's name, with the arguments the tool was given. History keeps what the
+ * model wrote, and `Bash {"cmd": "cat .env"}` read by that name and that key would look harmless. The tool is this
+ * session's, or the built-in one when this session doesn't declare it.
+ */
+function savedCall(
+  call: ToolCall,
+  tools: ReadonlyMap<string, ToolDef>,
+): { name: string; args: Record<string, unknown> } {
+  const written = unwrapCall(call.function.name, call.function.arguments);
+  const here = resolveToolName(written.name, tools).name;
+  const name = tools.has(here) ? here : resolveToolName(written.name, registeredTools()).name;
+  const args = canonicalArguments(written.args);
+  const tool = tools.get(name) ?? builtinTool(name);
+  return { name, args: tool ? savedArgs(tool, args) : args };
+}
+
+/**
  * What a call of a tool that shows the model what is at its `path` argument (ToolTraits.showsPath) read there. A
  * folder tool, and code_nav without a path, read the project. A tool quail can't see into has any path judged as a
  * folder, since it may be either.
@@ -347,11 +366,11 @@ export class EgressGuard {
   /**
    * Look at messages not seen before. User messages (attachments, `!` commands) always; the tool calls in assistant
    * messages only with `tools`, for a conversation loaded from disk, where quail can't tell which calls ran (a
-   * declined one counts too, which only ever asks more). `tools` finds a call's tool by name. `viewer3d` is the
+   * declined one counts too, which only ever asks more). `tools` are this session's, by name. `viewer3d` is the
    * conversation's 3D viewer: view3d calls are judged on the part it has open, or is opening again from the saved
    * scene; with no such part, quail can't tell what they looked at, and they taint (fails closed).
    */
-  scan(messages: readonly Message[], cwd: string, tools?: (name: string) => ToolDef | undefined, viewer3d?: Viewer3d) {
+  scan(messages: readonly Message[], cwd: string, tools?: ReadonlyMap<string, ToolDef>, viewer3d?: Viewer3d) {
     const viewer = viewer3d?.path ? viewer3d : undefined;
     for (const m of messages) {
       if (this.seen.has(m)) continue;
@@ -359,10 +378,8 @@ export class EgressGuard {
       if (m.role === 'user') this.note(userTaint(m.content, cwd));
       if (tools && m.role === 'assistant')
         for (const c of m.tool_calls ?? []) {
-          const { name, args } = unwrapCall(c.function.name, c.function.arguments);
-          this.note(
-            callTaint(name, (args ?? {}) as Record<string, unknown>, { cwd, tool: tools(name), viewer3d: viewer }),
-          );
+          const { name, args } = savedCall(c, tools);
+          this.note(callTaint(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
         }
     }
   }

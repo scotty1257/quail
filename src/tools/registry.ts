@@ -354,7 +354,7 @@ export function parseArgs(
     }
   }
   const shape = t.schema.shape as Record<string, z.ZodType>;
-  const required = new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
+  const required = requiredArguments(t);
   const repairs: string[] = [];
   const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required, repairs);
   const first = t.schema.safeParse(named);
@@ -388,6 +388,17 @@ export function parseArgs(
     ok: false,
     error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.`,
   };
+}
+
+const requiredArguments = (t: ToolDef) => new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
+
+/**
+ * A saved call's arguments as the tool was given them when it ran, renamed and repaired as parseArgs does. When the
+ * tool no longer takes them, they are only renamed: whoever judges the call still sees what it named.
+ */
+export function savedArgs(t: ToolDef, args: Record<string, unknown>): Record<string, unknown> {
+  const parsed = parseArgs(t, args);
+  return parsed.ok ? parsed.args : renameAliases(args, t.schema.shape, requiredArguments(t));
 }
 
 /** A successful parse; `repairs` is attached only when there is one, so a clean call's result stays as it was. */

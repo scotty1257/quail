@@ -373,7 +373,7 @@ describe('AGENT-11: a tool call written as text', () => {
 
   it('holds back such a call right after a code block, with words after it (#317)', () => {
     const block = 'Run this:\n```sh\nnpm test\n```\n';
-    const { all } = stream(`${block}{"name":"Read","arguments":{"path":"a.ts"}}\nThen I will fix it.`);
+    const { all } = stream(`${block}{"name":"Read_File","arguments":{"path":"a.ts"}}\nThen I will fix it.`);
     expect(all).toBe(`${block}\nThen I will fix it.`);
   });
 

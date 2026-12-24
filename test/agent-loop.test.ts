@@ -160,6 +160,17 @@ describe('tool calls whose name is spelled another way (#317)', () => {
     expect(result.content).toContain('the text');
   });
 
+  it('keeps a native functions.bash under a name a hosted API takes back', async () => {
+    const s = await session('code', { escalateAfter: 1 });
+    s.auto = true;
+    fake.script = [call('functions.bash', { command: 'echo hi' }), { content: 'done' }];
+    const evs = await collect(s.run('say hi', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command').map((e) => e.result.isError ?? false)).toEqual([false]);
+    const [asked, result] = s.conversation.view.messages.slice(-3);
+    expect(asked.tool_calls?.map((c) => c.function.name)).toEqual(['run_command']);
+    expect(result).toMatchObject({ role: 'tool', tool_name: 'run_command' });
+  });
+
   it('runs a bash call written as text, after asking', async () => {
     const s = await session('code', { escalateAfter: 1 });
     s.auto = true;

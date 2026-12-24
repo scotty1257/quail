@@ -72,13 +72,17 @@ export interface KnownTools extends ToolNames {
  * any of these behind a namespace. An alias counts only when its target is in `known`, and `calledAs` (the name as the
  * model wrote it) is returned only for that case. A name that stands for no known tool comes back as it is.
  *
- * Every reader of a call's name uses this, for native calls and for calls written as text, so the two accept the same
- * names. Telemetry uses it too, so a call quail ran is never counted as a parse failure for a name it resolved.
+ * What runs a call uses this, native or written as text, so the two accept the same names; so do telemetry, which must
+ * not count a call quail ran as a parse failure, and the egress guard's look at a saved conversation. Other code that
+ * reads a stored call by its name (revise.ts, replay.ts, compaction.ts) sees an alias as the model wrote it, since
+ * that is how history keeps it (see underDeclaredName in client.ts).
  */
 export function resolveToolName(name: string, known: ToolNames): { name: string; calledAs?: string } {
   if (known.has(name)) return { name };
   const lower = name.toLowerCase();
-  const sameName = [...known.keys()].find((k) => k.toLowerCase() === lower);
+  const spelled = (as: string) => [...known.keys()].find((k) => k.toLowerCase() === as);
+  // An MCP tool is declared as server_tool, so with a server called `tools`, tools.read_file is its read_file.
+  const sameName = spelled(lower) ?? spelled(lower.replace(/[.:/]/g, '_'));
   if (sameName) return { name: sameName };
   const target = Object.hasOwn(TOOL_ALIASES, lower) ? TOOL_ALIASES[lower] : undefined;
   if (target && known.has(target)) return { name: target, calledAs: name };

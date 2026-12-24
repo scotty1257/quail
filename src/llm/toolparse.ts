@@ -45,72 +45,136 @@ function callsAt(text: string, start: number, end: number, known: KnownTools, pl
     .filter((call): call is ToolCall => call !== undefined);
 }
 
-/**
- * How a possible call stands in the text around it. `marked`: a marker such as `<tool_call>` says it is a call.
- * `reads`:
- * - 'quoted' when the answer only shows it: in inline code, or in a sentence or code block that words follow;
- * - 'open' when no words follow it there yet: a call, unless the reply goes on in words;
- * - 'call' otherwise.
- */
+/** How a possible call stands in the text around it. */
 interface Place {
+  /** A marker says it is a call: `<tool_call>` before it, or a code block labelled `tool_call` around it. */
   marked: boolean;
-  reads: 'call' | 'open' | 'quoted';
+  /** What it stands in. A sentence doesn't count for a call behind a marker: that one is on a line of its own. */
+  within: 'inline code' | 'code block' | 'sentence' | 'own line';
+  /** Whether words follow it, or follow the run of calls it is in. While the reply streams, they may still come. */
+  wordsFollow: boolean;
 }
 
-/** A marker right before the call, or one the call starts with. */
-const MARKER_BEFORE = /(?:<\|?tool_calls?(?:_start|_begin)?\|?>|\[TOOL_CALLS\]|<function_calls?>)\s*$/i;
+/** A marker right before the call, with the code block it may put the call in, or one the call starts with. */
+const MARKER_BEFORE =
+  /(?:<\|?tool_calls?(?:_start|_begin)?\|?>|\[TOOL_CALLS\]|<function_calls?>)\s*(?:(?:`{3,}|~{3,})[\w-]*\s*)?$/i;
 const MARKER_WITHIN = '<function=';
-/** A code block labelled as holding a call, right before it. */
-const CALL_BLOCK_BEFORE = /^```(?:tool_calls?|tool_code)[ \t]*\n\s*$/i;
-/** The end marker of a call. */
-const MARKER_AFTER = /^\s*(?:<[/|][^>\n]*>|\[\/TOOL_CALLS\])/;
-/** A whole code block. */
-const CODE_BLOCK = /^\s*```[^\n]*\n(?:[\s\S]*?\n)?[ \t]*```[ \t]*(?=\n|$)/;
-/** Another call comes next, not in a code block. */
-const NEXT_CALL = /^(?:<\|?(?:tool_call|function)|\[TOOL_CALLS\]|\[?\s*\{)/;
-/** Too little of what comes next has arrived to tell: nothing, a code block still open, or the start of a marker. */
-const UNFINISHED = /^(?:`{0,2}$|```|<[^>\s]*$|\[\/?\w*$)/;
+/** The end markers of a call. */
+const MARKER_AFTER = /^(?:\s*(?:<[/|][^>\n]*>|\[\/TOOL_CALLS\]))+/;
+/** The start of a marker, of which too little has arrived to tell which one. */
+const PARTIAL_MARKER = /^(?:<tool_call>\s*)?(?:<[^>\s]*|\[\/\w*)$/;
+/** The labels of a code block that holds calls. */
+const CALL_LABEL = /^(?:tool_calls?|tool_code)$/i;
 
 /** How the possible call at `text[start, end)` stands in `text`. */
 function placeOf(text: string, start: number, end: number): Place {
   const before = text.slice(0, start);
   const lead = before.replace(MARKER_BEFORE, '');
-  if (CALL_BLOCK_BEFORE.test(lead.slice(lead.lastIndexOf('```')))) return { marked: true, reads: 'call' };
-  const marked = lead !== before || text.startsWith(MARKER_WITHIN, start);
-  if (/(?<!`)`$/.test(lead)) return { marked, reads: 'quoted' };
-  const inBlock = (lead.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1;
-  const inSentence = !marked && !/(?:^|\n)[ \t]*$/.test(lead);
-  if (!inBlock && !inSentence) return { marked, reads: 'call' };
-  let next = text.slice(end).replace(MARKER_AFTER, '');
-  if (inBlock) next = next.replace(/^\s*```/, '');
-  // Blocks after it may be more calls, or more examples: the words after them all decide.
-  while (CODE_BLOCK.test(next)) next = next.replace(CODE_BLOCK, '');
-  next = next.trimStart();
-  if (UNFINISHED.test(next)) return { marked, reads: 'open' };
-  return { marked, reads: NEXT_CALL.test(next) ? 'call' : 'quoted' };
+  const line = lead.slice(lead.lastIndexOf('\n') + 1);
+  const block = openBlock(lead);
+  const labelled = CALL_LABEL.test(block.label);
+  const marked = labelled || lead !== before || text.startsWith(MARKER_WITHIN, start);
+  const wordsFollow = wordsAfter(text.slice(end), block.fence);
+  if (endsInInlineCode(line)) return { marked, within: 'inline code', wordsFollow };
+  if (block.fence && !labelled) return { marked, within: 'code block', wordsFollow };
+  return { marked, within: marked || !line.trim() ? 'own line' : 'sentence', wordsFollow };
+}
+
+/**
+ * The code block still open at the end of `text`: its fence, of three or more backticks or tildes, and its label. Both
+ * are empty when none is open. A block ends at a fence of its own kind and at least its own length, so one that shows
+ * Markdown can hold others.
+ */
+function openBlock(text: string): { fence: string; label: string } {
+  let open = { fence: '', label: '' };
+  for (const [, fence, after] of text.matchAll(/^[ \t]*(`{3,}|~{3,})([^\n]*)$/gm)) {
+    const label = after.trim();
+    if (!open.fence) open = label.includes('`') ? open : { fence, label };
+    else if (!label && fence.startsWith(open.fence)) open = { fence: '', label: '' };
+  }
+  return open;
+}
+
+/** Whether inline code is still open at the end of `line`: a run of one or two backticks, or `<code>`, with no other. */
+function endsInInlineCode(line: string): boolean {
+  const ticks = line.replace(/`{3,}/g, '').match(/`+/g) ?? [];
+  return ticks.length % 2 === 1 || /<code\b[^>]*>\s*$/i.test(line);
+}
+
+/**
+ * Whether words come after a call, given the `text` after it and the fence of the code block it is in. Calls that
+ * follow it belong to the same run, so what comes after the last one decides. A code block that holds no call is part
+ * of what the answer says. False while too little has arrived to tell.
+ */
+function wordsAfter(text: string, fence: string): boolean {
+  let next = text;
+  for (;;) {
+    next = next.replace(MARKER_AFTER, '').trimStart();
+    const closing = /^(`{3,}|~{3,})[ \t]*(?=\n|$)/.exec(next);
+    if (fence && closing?.[1].startsWith(fence)) {
+      next = next.slice(closing[0].length).trimStart();
+      fence = '';
+    }
+    if (!next || PARTIAL_MARKER.test(next)) return false;
+    const length = callLength(next);
+    if (length === 'wait') return false;
+    if (!length) return true;
+    fence = /^(?:`{3,}|~{3,})/.exec(next)?.[0] ?? fence;
+    next = next.slice(length);
+  }
+}
+
+/** How much of `s` the call it opens with takes, its marker or fence included: 0 when it opens with none. */
+function callLength(s: string): number | 'wait' {
+  const xml = /^(?:<tool_call>\s*)?<function=[^>\s]+>(?:[\s\S]*?(<\/function>))?/.exec(s);
+  if (xml) return xml[1] ? xml[0].length : 'wait';
+  const verdict = verdictAt(s, 0);
+  if (verdict !== 'maybe') return verdict === 'wait' ? 'wait' : 0;
+  const start = jsonStart(s, 0);
+  if (typeof start === 'object') return 0;
+  const end = start === 'wait' ? -1 : jsonEnd(s, start);
+  return end < 0 ? 'wait' : end;
+}
+
+/**
+ * Whether the answer only shows the call: in inline code, or in a sentence or a code block that words follow. After a
+ * call on a line of its own, words are the model talking on, unless the call uses another harness's name (bash, Read):
+ * quail never taught the model that one, so words after it are likely to be about it.
+ */
+function isQuoted(place: Place, foreign: boolean): boolean {
+  if (place.within === 'inline code') return true;
+  if (place.within === 'own line') return foreign && !place.marked && place.wordsFollow;
+  return place.wordsFollow;
 }
 
 /** Where a call says its arguments: under a key of their own, or beside its name. */
 type Shape = 'stated' | 'flat';
 
 /**
- * Whether JSON that names a tool is a call being made, not data that shares the name or a call the answer shows. One
- * that is quoted never is, and one behind a marker always is: if its arguments are wrong, the tool's answer says so.
- * Otherwise they have to fit what the tool `takes`. A name that only stands for the tool (bash, Read) is a common
- * word, so a menu or a task list can hold one: its arguments have to be stated.
+ * Whether JSON that names a tool is a call being made, not data that shares the name or a call the answer shows:
+ * - One the answer quotes never is.
+ * - One behind a marker always is: if its arguments are wrong, the tool's answer says so.
+ * - One with a description beside its name is a tool's definition, unless the tool takes a description there.
+ * - Another harness's name for a tool (bash, Read) is a common word, which a menu or a task list can hold too, so such
+ *   a call has to state its arguments.
+ * - Any other has to fit what the tool `takes`.
  */
-function isMade(
-  args: object,
-  o: { place: Place; shape: Shape; exact: boolean; takes: ToolParameters | undefined },
-): boolean {
-  if (o.place.reads === 'quoted') return false;
-  if (o.place.marked) return true;
-  if (o.shape === 'flat' && !o.exact) return false;
-  return fits(args as Record<string, unknown>, o.shape, o.takes);
+function isMade(call: {
+  args: Record<string, unknown>;
+  shape: Shape;
+  /** The name is another harness's, not a spelling of quail's own. */
+  foreign: boolean;
+  describesItself: boolean;
+  takes: ToolParameters | undefined;
+  place: Place;
+}): boolean {
+  const { args, shape, foreign, takes, place } = call;
+  if (isQuoted(place, foreign)) return false;
+  if (place.marked) return true;
+  if (call.describesItself && (shape === 'stated' || !takes?.properties?.description)) return false;
+  if (foreign && shape === 'flat') return false;
+  return fits(args, shape, takes);
 }
-
-/** Arguments a call may carry that no tool takes: Claude Code's Bash wants a description of the command. */
-const EXTRA_ARGUMENTS = new Set(['description']);
 
 /**
  * Whether `args` can be the arguments of a tool with these parameters, by their keys. Stated ones need one the tool
@@ -124,7 +188,7 @@ function fits(args: Record<string, unknown>, shape: Shape, takes: ToolParameters
   if (!properties) return true;
   const required = takes.required ?? [];
   const sent = renameAliases(args, properties, new Set(required));
-  const keys = Object.keys(sent).filter((k) => !EXTRA_ARGUMENTS.has(k) || Object.hasOwn(properties, k));
+  const keys = Object.keys(sent);
   const taken = keys.filter((k) => Object.hasOwn(properties, k));
   if (taken.some((k) => isSchemaFor(properties[k], sent[k]))) return false;
   if (shape === 'stated') return taken.length > 0 || !keys.length || !Object.keys(properties).length;
@@ -147,10 +211,10 @@ const FUNCTION_BLOCK = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g;
 function extractFunctionCalls(text: string, known: KnownTools, before: string): { calls: ToolCall[]; rest: string } {
   const calls: ToolCall[] = [];
   const rest = text.replace(FUNCTION_BLOCK, (block, written: string, body: string, at: number) => {
-    const { name } = resolveToolName(written, known);
+    const { name, calledAs } = resolveToolName(written, known);
     if (!known.has(name)) return block;
     const start = before.length + at;
-    if (placeOf(before + text, start, start + block.length).reads === 'quoted') return block;
+    if (isQuoted(placeOf(before + text, start, start + block.length), !!calledAs)) return block;
     calls.push({ function: { name, arguments: parameters(body) } });
     return '';
   });
@@ -182,9 +246,8 @@ function callCandidates(obj: unknown): unknown[] {
  * top, so the closing fence of one block and the opening fence of the next are never taken for an empty block.
  */
 function dropEmptyFences(text: string): string {
-  return text.replace(/^[ \t]*```[\w-]*[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, (block, body: string) =>
-    body.trim() ? block : '',
-  );
+  const blocks = /^[ \t]*(`{3,}|~{3,})[\w-]*[ \t]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
+  return text.replace(blocks, (block, _fence, body: string) => (body.trim() ? block : ''));
 }
 
 /**
@@ -244,7 +307,7 @@ function objectVerdict(s: string, i: number): Verdict {
 /** Could a tool call start at `s[i]`? Never copies the tail. */
 function verdictAt(s: string, i: number): Verdict {
   const c = s[i];
-  if (c !== '<' && c !== '[' && c !== '{' && c !== '`') return 'text';
+  if (!'<[{`~'.includes(c)) return 'text';
   for (const m of CALL_MARKERS) {
     if (s.startsWith(m, i)) return 'maybe';
     if (s.length - i < m.length && m.startsWith(s.slice(i))) return 'wait';
@@ -255,13 +318,12 @@ function verdictAt(s: string, i: number): Verdict {
     if (j === s.length) return 'wait';
     return s[j] === '{' ? objectVerdict(s, j) : 'text';
   }
-  if (c === '`' && (i === 0 || s[i - 1] === '\n')) {
-    if (s.length - i < 3) return '```'.startsWith(s.slice(i)) ? 'wait' : 'text';
-    if (!s.startsWith('```', i)) return 'text';
-    const nl = s.indexOf('\n', i);
-    if (nl < 0) return s.length - i < 40 ? 'wait' : 'text';
-    if (!/^(?:json|tool_calls?|tool_code)?$/i.test(s.slice(i + 3, nl).trim())) return 'text';
-    const j = nextNonSpace(s, nl + 1);
+  if ((c === '`' || c === '~') && (i === 0 || s[i - 1] === '\n')) {
+    const head = s.slice(i, i + 40);
+    const opener = /^(?:`{3,}|~{3,})([^\n]*)\n/.exec(head);
+    if (!opener) return head.length < 40 && /^(?:`{1,2}|~{1,2}|(?:`{3}|~{3})[^\n]*)$/.test(head) ? 'wait' : 'text';
+    if (!/^(?:json|tool_calls?|tool_code)?$/i.test(opener[1].trim())) return 'text';
+    const j = nextNonSpace(s, i + opener[0].length);
     if (j === s.length) return 'wait';
     return s[j] === '{' || s[j] === '[' ? verdictAt(s, j) : 'text';
   }
@@ -276,7 +338,7 @@ function jsonStart(s: string, h: number): number | 'wait' | { release: number } 
   let end: number;
   if (s.startsWith('[TOOL_CALLS]', h)) end = h + '[TOOL_CALLS]'.length;
   else if (s[h] === '{' || s[h] === '[') return h;
-  else if (s[h] === '`') end = s.indexOf('\n', h) + 1;
+  else if (s[h] === '`' || s[h] === '~') end = s.indexOf('\n', h) + 1;
   else {
     const gt = s.indexOf('>', h);
     if (gt < 0) return s.length - h < 40 ? 'wait' : { release: h + 1 };
@@ -364,9 +426,11 @@ export class ToolCallFilter {
     const { start, end } = this.json;
     if (end < 0) return 'wait';
     const place = placeOf(s, start, end);
-    if (!callsAt(s, start, end, this.known, () => place).length) return end;
-    // Still open, it is a call or a quoted one: what the reply says next decides.
-    this.call = place.reads !== 'open';
+    const isCall = (wordsFollow: boolean) =>
+      callsAt(s, start, end, this.known, () => ({ ...place, wordsFollow })).length > 0;
+    if (!isCall(place.wordsFollow)) return end;
+    // A call so far. It stays held for good, unless words after it would make it one the answer only shows.
+    this.call = isCall(true);
     return 'wait';
   }
 
@@ -465,7 +529,7 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
   const fn = (r.function && typeof r.function === 'object' ? r.function : r) as Record<string, unknown>;
   const written = fn.name ?? fn.tool ?? fn.tool_name;
   if (typeof written !== 'string') return;
-  const { name } = resolveToolName(written, known);
+  const { name, calledAs } = resolveToolName(written, known);
   if (!known.has(name)) return;
   const stated = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? undefined;
   const shape: Shape = stated === undefined ? 'flat' : 'stated';
@@ -478,35 +542,42 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
     }
   }
   if (typeof args !== 'object' || args === null) return;
-  if (!isMade(args, { place: place(), shape, exact: name === written, takes: known.get?.(name) })) return;
+  const made = isMade({
+    args: args as Record<string, unknown>,
+    shape,
+    foreign: !!calledAs,
+    describesItself: 'description' in fn,
+    takes: known.get?.(name),
+    place: place(),
+  });
+  if (!made) return;
   return { function: { name, arguments: args as Record<string, unknown> } };
 }
 
-/** Yield balanced top-level {...} or [...] spans, respecting strings. */
+/** The index after the bracket that closes the one at `s[start]`, respecting strings, or -1 while it is open. */
+function jsonEnd(s: string, start: number): number {
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < s.length; i++) {
+    const c = s[i];
+    if (inStr) {
+      if (c === '\\') i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') depth++;
+    else if ((c === '}' || c === ']') && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Yield balanced top-level {...} or [...] spans. */
 function* jsonObjects(s: string): Generator<{ start: number; end: number }> {
-  for (let i = 0; i < s.length; i++) {
-    const open = s[i];
-    if (open !== '{' && open !== '[') continue;
-    let depth = 0;
-    let inStr = false;
-    for (let j = i; j < s.length; j++) {
-      const c = s[j];
-      if (inStr) {
-        if (c === '\\') j++;
-        else if (c === '"') inStr = false;
-        continue;
-      }
-      if (c === '"') inStr = true;
-      else if (c === '{' || c === '[') depth++;
-      else if (c === '}' || c === ']') {
-        depth--;
-        if (depth === 0) {
-          yield { start: i, end: j + 1 };
-          i = j;
-          break;
-        }
-      }
-    }
+  for (let start = 0; start < s.length; start++) {
+    if (s[start] !== '{' && s[start] !== '[') continue;
+    const end = jsonEnd(s, start);
+    if (end < 0) continue;
+    yield { start, end };
+    start = end - 1;
   }
 }
 
