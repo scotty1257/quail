@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { projectsDir } from '../paths';
@@ -95,7 +96,8 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
     // Fly sets FLY_APP_NAME on its machines; only there is Fly-Client-IP the proxy's word rather than the client's.
     trustProxy: process.env.FLY_APP_NAME !== undefined,
   }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
-  console.log(`quail web on ${options.host}:${options.port}, answering at ${options.origin}`);
+  const { port } = server.address() as AddressInfo; // the one the system picked, for --port 0
+  console.log(`quail web on ${options.host}:${port}, answering at ${options.origin}`);
   // Said once at startup: a container without whisper.cpp or the Kokoro model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
   console.log(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');

@@ -106,13 +106,13 @@ describe('auto mode in the cloud', () => {
   });
 });
 
-describe('a deploy restarts the server', () => {
+describe('quail web as its own process', () => {
   const repo = join(__dirname, '..');
   const bundle = join(repo, 'dist', `web-sigterm-test-${process.pid}.mjs`);
   const webDir = join(repo, 'dist', 'web');
   const madeWebDir = !existsSync(join(webDir, 'index.html'));
   const fake = new FakeOllama();
-  let child: ChildProcess | undefined;
+  const servers: ChildProcess[] = [];
 
   beforeAll(async () => {
     await build({
@@ -135,14 +135,14 @@ describe('a deploy restarts the server', () => {
   }, 60_000);
 
   afterAll(() => {
-    child?.kill('SIGKILL');
+    for (const server of servers) server.kill('SIGKILL');
     rmSync(bundle, { force: true });
     if (madeWebDir) rmSync(webDir, { recursive: true, force: true });
     fake.close();
   });
 
-  it('SIGTERM saves a running conversation before exit', async () => {
-    const data = process.env.QUAIL_DATA_DIR as string;
+  /** Starts `quail web` on a free port and waits until it says which. */
+  async function serve() {
     const config = temp('config');
     const projects = temp('projects');
     writeFileSync(
@@ -153,34 +153,49 @@ describe('a deploy restarts the server', () => {
         'checkpoints = false',
         '[models]',
         ...Object.keys(DEFAULTS.models).map((m) => `${m} = "small"`),
+        '[local]',
+        'start = false',
         '[memory]',
         'capture = "off"',
       ].join('\n'),
     );
-    const session = startSession('test', Date.now());
-    store.closeDb();
-    fake.script = [{ content: 'never finishes', hang: true }];
-
-    const port = 20_000 + (process.pid % 20_000);
-    child = spawn(process.execPath, [bundle, 'web', '--port', String(port), '--origin', 'https://quail.example'], {
+    const server = spawn(process.execPath, [bundle, 'web', '--port', '0', '--origin', 'https://quail.example'], {
       env: {
         PATH: process.env.PATH,
         HOME: temp('home'),
         QUAIL_CONFIG_DIR: config,
-        QUAIL_DATA_DIR: data,
+        QUAIL_DATA_DIR: process.env.QUAIL_DATA_DIR,
         QUAIL_DB: process.env.QUAIL_DB,
         QUAIL_PROJECTS_DIR: projects,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    servers.push(server);
     let output = '';
-    child.stdout?.on('data', (c) => (output += c));
-    child.stderr?.on('data', (c) => (output += c));
-    const exited = new Promise<number | null>((resolve) => child?.once('exit', (code) => resolve(code)));
+    server.stdout.on('data', (c) => (output += c));
+    server.stderr.on('data', (c) => (output += c));
+    const exited = new Promise<number | null>((resolve) => server.once('exit', (code) => resolve(code)));
     await until(
-      () => output.includes('quail web on'),
+      () => output.includes('answering at'),
       () => `the server to start; it said: ${output}`,
     );
+    return { server, projects, exited, port: Number(/quail web on 127\.0\.0\.1:(\d+),/.exec(output)?.[1]) };
+  }
+
+  it('prints the port the system picked for --port 0', async () => {
+    const { server, exited, port } = await serve();
+    expect(port).toBeGreaterThan(0);
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    expect(res.headers.has('content-security-policy')).toBe(true);
+    server.kill('SIGTERM');
+    expect(await exited).toBe(0);
+  }, 30_000);
+
+  it('SIGTERM saves a running conversation before exit', async () => {
+    const session = startSession('test', Date.now());
+    store.closeDb();
+    fake.script = [{ content: 'never finishes', hang: true }];
+    const { server, projects, exited, port } = await serve();
 
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
       headers: { cookie: `__Host-quail=${session}`, origin: 'https://quail.example', host: 'quail.example' },
@@ -222,7 +237,7 @@ describe('a deploy restarts the server', () => {
       () => 'the model request',
     );
 
-    child.kill('SIGTERM');
+    server.kill('SIGTERM');
     expect(await exited).toBe(0);
     ws.terminate();
     store.closeDb();
