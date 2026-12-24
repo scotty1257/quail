@@ -1047,7 +1047,7 @@ export const editFileTool = defineTool({
 /** The answer to a write of what the file already holds: it isn't written, so /undo has no step that reverts nothing. */
 const sameContent = (path: string) => ({
   output: `${path} already has exactly this content, so nothing changed.`,
-  summary: 'no lines changed',
+  summary: 'already applied',
 });
 
 /** How many lines `text` holds: a final newline ends the last line rather than starting another. */

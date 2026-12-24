@@ -180,6 +180,8 @@ describe('edit_file when old_string and new_string are the same (#320)', () => {
     const r = await p.write(args);
     expect(r.isError).toBeFalsy();
     expect(r.output).toBe('a.txt already has exactly this content, so nothing changed.');
+    // Quail web shows no chip for a file whose call ends this way.
+    expect(r.summary).toBe('already applied');
     expect(p.text()).toBe(text);
     expect(await p.undo()).toBeUndefined();
   });

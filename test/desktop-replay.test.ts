@@ -275,6 +275,11 @@ describe('a reopened edit: whether it changed its file', () => {
     expect(ends(again)).toEqual([{ output: '', summary: 'already applied' }]);
   });
 
+  it('says the same for a write of what the file already held, which did not fail', () => {
+    const same = turn([edit, 'src/a.ts already has exactly this content, so nothing changed.']);
+    expect(ends(same)).toEqual([{ output: '', summary: 'already applied' }]);
+  });
+
   it("leaves every other tool's call as it was", () => {
     const run: Call = { function: { name: 'run_command', arguments: { command: 'npm test' } } };
     expect(ends(turn([run, 'exit 1\n1 failed']))).toEqual([{ output: '', summary: 'earlier' }]);

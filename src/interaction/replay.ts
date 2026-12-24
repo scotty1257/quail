@@ -114,16 +114,18 @@ function ranTool(raw: NonNullable<Message['tool_calls']>[number], result: string
 /**
  * How an edit_file or write_file call ends when reopened, read from the first words of its saved result, which are the
  * tools' own (src/tools/edit.ts): "Edited", "Created", "Wrote" or "Appended" (write_file with append) for a call that
- * changed its file, which ends as "earlier"; "This change is already in" for an edit sent again, which ends
- * "already applied" as it did live; and anything else (not found, no match, a refused rewrite, a failed write, a
- * hook's refusal) for one that changed nothing, which ends failed. The lines it changed are not kept: "Edited" names
- * none, and "Created", "Wrote" and "Appended" give line counts, not what changed.
+ * changed its file, which ends as "earlier"; "This change is already in" for an edit sent again, and "already has
+ * exactly this content" for such a write, which end "already applied" as they did live; and anything else (not found,
+ * no match, a refused rewrite, a failed write, a hook's refusal) for one that changed nothing, which ends failed. The
+ * lines it changed are not kept: "Edited" names none, and "Created", "Wrote" and "Appended" give line counts, not what
+ * changed.
  */
 function replayedEdit(content: string): ToolResult {
   // The note ToolRunner puts first when the owner changed the call before approving it.
   const said = asAnswered(content).replace(/^\[The user edited this call before running it: .*\]\n/, '');
   if (/^(?:Edited|Created|Wrote|Appended) /.test(said)) return { output: '', summary: 'earlier' };
-  if (said.startsWith('This change is already in ')) return { output: '', summary: 'already applied' };
+  if (/^This change is already in |^.+ already has exactly this content, so nothing changed\./.test(said))
+    return { output: '', summary: 'already applied' };
   return { output: '', isError: true, summary: 'earlier' };
 }
 
