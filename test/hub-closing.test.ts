@@ -306,6 +306,17 @@ describe('a queued message when its conversation closes', () => {
     await waitFor(() => (texts().at(-1)?.includes('And before that?') ? true : undefined), 'the queued message');
   });
 
+  it('is still there when the page closes the conversation just as the engine stops', async () => {
+    hub = newHub();
+    const c = client();
+    const sessionId = await queuedBehind(c, { text: 'and then book the train' });
+    const closed = c.result('session.close', { sessionId });
+    await Promise.all([closed, hub.closeAll()]);
+    expect(savedQueue(store.loadSessionById(sessionId)?.queued ?? null).map((q) => q.text)).toEqual([
+      'and then book the train',
+    ]);
+  });
+
   it('is still there when the engine dies without closing the conversation', async () => {
     hub = newHub();
     const c = client();

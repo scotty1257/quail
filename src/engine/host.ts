@@ -136,10 +136,10 @@ interface Live {
    */
   queue: Input[];
   /**
-   * The queue came back with a saved conversation, and may be weeks old: nothing in it starts, whatever else ends,
-   * until the owner sends one of its messages (sendQueued) or none is left.
+   * Nothing in the queue starts, whatever else ends, until the owner sends one of its messages (sendQueued) or none is
+   * left: it came back with a saved conversation, and may be weeks old, or the conversation is closing (retire).
    */
-  queueRestored: boolean;
+  queueHeld: boolean;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<
     string,
@@ -443,7 +443,7 @@ export class SessionHost {
       turns: 0,
       working: new Map(),
       queue,
-      queueRestored: queue.length > 0,
+      queueHeld: queue.length > 0,
       prompts: new Map(),
       approvals: new Map(),
       promptCount: 0,
@@ -487,7 +487,7 @@ export class SessionHost {
       linkViewer();
       const { messages, numbering } = session.conversation.view;
       for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
-      // Messages that were waiting when it closed wait again, and only the owner sends them (Live.queueRestored).
+      // Messages that were waiting when it closed wait again, and only the owner sends them (Live.queueHeld).
       if (live.queue.length) this.emitController(live, undefined, queueFrame(live));
     });
   }
@@ -621,7 +621,7 @@ export class SessionHost {
     const index = queuedAt(live.queue.map(queueLabel), at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     live.queue = live.queue.map((queued) => sentBy(queued, sender));
-    live.queueRestored = false;
+    live.queueHeld = false;
     const [input] = live.queue.splice(index, 1);
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
@@ -631,15 +631,15 @@ export class SessionHost {
   }
 
   private queueChanged(live: Live): void {
-    if (!live.queue.length) live.queueRestored = false;
+    if (!live.queue.length) live.queueHeld = false;
     this.emitController(live, live.turn?.turnId, queueFrame(live));
-    this.saveQueue(live, live.queue);
+    this.saveQueue(live);
   }
 
   /** Never throws, as Session.save doesn't: a throw while a conversation closes would end the engine, others and all. */
-  private saveQueue(live: Live, queue: Input[]): void {
+  private saveQueue(live: Live): void {
     try {
-      store.saveQueue(live.session.id, queueToSave(queue));
+      store.saveQueue(live.session.id, queueToSave(live.queue));
     } catch {
       // The database is busy, full or read-only. The queue goes on without it; its next change, or the close, saves it.
     }
@@ -1146,7 +1146,7 @@ export class SessionHost {
 
   /** Start the oldest waiting message, when nothing holds the conversation any more. */
   private runQueued(live: Live): void {
-    if (held(live) || this.live !== live || live.queueRestored) return;
+    if (held(live) || this.live !== live || live.queueHeld) return;
     const next = live.queue.shift();
     if (next === undefined) return;
     this.queueChanged(live);
@@ -1204,9 +1204,7 @@ export class SessionHost {
    * and waits for them to end, so the session can be saved as they left it, with the messages still queued.
    */
   private async retire(live: Live): Promise<void> {
-    // Set aside, so that nothing that ends here starts one of them.
-    const waiting = live.queue;
-    live.queue = [];
+    live.queueHeld = true;
     this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
@@ -1216,7 +1214,7 @@ export class SessionHost {
     await running?.done;
     await Promise.all(commands.map(([, { ended }]) => ended));
     live.session.save();
-    this.saveQueue(live, [...waiting, ...live.queue]);
+    this.saveQueue(live);
   }
 
   private forget(live: Live): void {
