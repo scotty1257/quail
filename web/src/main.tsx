@@ -196,6 +196,7 @@ function App() {
   // when the open conversation's title changes. A change made through the store reads it again by itself.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
   useEffect(() => {
+    saved.onScreen(openId);
     if (state === 'ready') saved.refresh();
   }, [state, route.page, openId, liveTitle]);
 
@@ -336,10 +337,7 @@ function App() {
       notice={notice}
       error={error}
       recent={withActivity(
-        recentItems(
-          savedRows.slice(0, RECENT_LIMIT),
-          openId ? { id: openId, title: liveTitle, mode: liveMode, gone } : undefined,
-        ),
+        recentItems(savedRows, openId ? { id: openId, title: liveTitle, mode: liveMode, gone } : undefined),
         activities,
       )}
       currentId={openId}

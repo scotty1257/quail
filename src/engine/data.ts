@@ -15,6 +15,7 @@ import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../ext
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
+import { cutSessionRows } from '../interaction/sessionrows';
 import { BLANK_TITLE, sessionTitle } from '../interaction/text';
 import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
@@ -306,12 +307,18 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
 
 /**
  * The saved conversations, each with its optional one-sentence `description`: the pinned ones first, most recently
- * pinned first and however old, then the newest of the rest, `limit` in all. A search's hits stay in their own order,
+ * pinned first and however old, then the newest of the rest, `limit` in all (cutSessionRows says who gives way). The
+ * one named by `include` is among them however old it is, if it is saved. A search's hits stay in their own order,
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
  * was pinned. Only the rows that are sent are described, after the limit and the mode filter (see describeSessions
  * for what a description costs).
  */
-async function sessionsList(params: { mode?: string; query?: string; limit?: number }): Promise<DataResult> {
+async function sessionsList(params: {
+  mode?: string;
+  query?: string;
+  limit?: number;
+  include?: string;
+}): Promise<DataResult> {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const pinned = store.pinnedSessions(params.mode);
@@ -323,7 +330,16 @@ async function sessionsList(params: { mode?: string; query?: string; limit?: num
   } else {
     // Asked for as many more as are pinned, so the rest still fill the limit once the pinned ones are taken out.
     const rest = store.listSessions(params.mode, limit + pinned.length).filter((r) => !pinnedAt.has(r.id));
-    rows = [...pinned.map(({ pinnedAt: _, ...row }) => row), ...rest].slice(0, limit);
+    const { include } = params;
+    const known = include === undefined || pinnedAt.has(include) || rest.some((r) => r.id === include);
+    const older = known ? undefined : store.sessionRow(include);
+    if (older) rest.push(older);
+    rows = cutSessionRows<store.SearchHit>(
+      pinned.map(({ pinnedAt: _, ...row }) => row),
+      rest,
+      limit,
+      include,
+    );
   }
   const sessions = store.describeSessions(rows).map((row) => {
     const at = pinnedAt.get(row.id);

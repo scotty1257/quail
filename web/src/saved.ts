@@ -40,6 +40,11 @@ export interface SavedStore {
    */
   refresh(): void;
   /**
+   * The conversation on screen, or undefined for none. Each read of the list asks for its row too: it may be older than
+   * the rows the lists want, and without it nothing would say when it was saved, or that it was (recentItems).
+   */
+  onScreen(id: string | undefined): void;
+  /**
    * The conversations whose title or messages hold the phrase; not kept, since each search box has its own words. A
    * search the connection dropped under is asked again, as nothing else would: the list alone is read on reconnecting.
    */
@@ -74,6 +79,7 @@ export function savedStore(request: Request): SavedStore {
   // The limit the latest request asked for, so a listener wanting no more than that does not ask again.
   let asked = 0;
   let scheduled = false;
+  let shownId: string | undefined;
   // The changes this page is making now: each reads the list again itself when it is done.
   let changing = 0;
   let gathering = false;
@@ -90,7 +96,7 @@ export function savedStore(request: Request): SavedStore {
     if (limit === 0) return;
     const mine = ++sent;
     asked = limit;
-    request('sessions.list', { limit }).then(
+    request('sessions.list', { limit, ...(shownId ? { include: shownId } : {}) }).then(
       (reply) => mine === sent && set({ rows: reply.sessions, limit, error: undefined }),
       (e: unknown) => mine === sent && set({ error: e instanceof Error ? e.message : String(e) }),
     );
@@ -126,6 +132,9 @@ export function savedStore(request: Request): SavedStore {
       };
     },
     refresh,
+    onScreen(id) {
+      shownId = id;
+    },
     async search(query) {
       const reply = await untilAnswered(() => request('sessions.list', { query: query.trim(), limit: SESSIONS_LIMIT }));
       return reply.sessions;

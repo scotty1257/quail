@@ -496,5 +496,9 @@ is then refused, or was a removed project, `saved` still follows with an empty `
 closed conversation attaches again: it opens from its save, or the refusal says why it cannot. The hub sends nothing when
 a conversation is saved or titled by its own turns, and the stdio helper never sends this frame.
 
+`sessions.list` takes an optional `include`, the whole id of the conversation a client has open: its row is among those
+sent however old it is, so the client knows when it was last saved. An id nothing is saved under adds no row. A list
+cut by `limit` keeps room for the newest three conversations however many are pinned.
+
 Each row of `episodes.list` also says `saved`: whether the conversation it sums up is saved here. Memory keeps the
 summary of one that was deleted, and of one from another machine, so a client links only the saved ones.

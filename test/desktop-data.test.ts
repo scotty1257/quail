@@ -443,6 +443,30 @@ describe('sessions', () => {
       expect((await listed({ limit: 2, mode: 'code' })).map((r) => r.id)).toEqual([]);
     });
 
+    it('leaves room for the newest three of the rest, and always sends the one asked for by id', async () => {
+      const save = (id: string, updated: number) => {
+        saveSession(id, id);
+        store.getDb().prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(updated, id);
+      };
+      for (let i = 1; i <= 9; i++) {
+        save(`s-p${i}`, i);
+        await result('sessions.pin', { sessionId: `s-p${i}`, pinned: true });
+        store.getDb().prepare('UPDATE sessions SET pinned_at = ? WHERE id = ?').run(i, `s-p${i}`);
+      }
+      for (let i = 1; i <= 20; i++) save(`s-${i}`, 100 + i);
+      const ids = async (params: Record<string, unknown>) => (await listed(params)).map((r) => r.id);
+      const pins = ['s-p9', 's-p8', 's-p7', 's-p6', 's-p5'];
+      expect(await ids({ limit: 8 })).toEqual([...pins, 's-20', 's-19', 's-18']);
+      // The page's open conversation, however old, with when it was last saved.
+      expect(await ids({ limit: 8, include: 's-1' })).toEqual([...pins, 's-20', 's-19', 's-1']);
+      expect((await listed({ limit: 8, include: 's-1' })).at(-1)?.updated).toBe(101);
+      expect(await ids({ limit: 8, include: 's-p1' })).toEqual([...pins.slice(0, 4), 's-p1', 's-20', 's-19', 's-18']);
+      expect(await ids({ limit: 8, include: 's-20' })).toEqual([...pins, 's-20', 's-19', 's-18']);
+      // One not saved yet, or the start of an id, adds nothing.
+      expect(await ids({ limit: 8, include: 'not-saved' })).toEqual([...pins, 's-20', 's-19', 's-18']);
+      expect(await ids({ limit: 8, include: 's-' })).toEqual([...pins, 's-20', 's-19', 's-18']);
+    });
+
     it('marks the pinned ones among a search’s hits', async () => {
       saveSession('s-a', 'Porto', 'porto');
       saveSession('s-b', 'Lisbon', 'lisbon too');

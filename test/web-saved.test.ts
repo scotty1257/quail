@@ -235,6 +235,21 @@ describe('the saved-conversations store', () => {
     expect(store.view().edits).toBe(edits + 1);
   });
 
+  it('asks for the row of the conversation on screen too, which may be older than the rows it wants', async () => {
+    const engine = fakeEngine([row('a', 1)]);
+    const store = savedStore(engine.request);
+    listen(store, RECENT_LIMIT);
+    store.onScreen('old');
+    await settle();
+    store.onScreen(undefined);
+    store.refresh();
+    await settle();
+    expect(engine.sent).toEqual([
+      ['sessions.list', { limit: RECENT_LIMIT, include: 'old' }],
+      ['sessions.list', { limit: RECENT_LIMIT }],
+    ]);
+  });
+
   it('leaves the list alone while it deletes several itself, and reads it once at the end', async () => {
     const engine = fakeEngine([row('a', 1), row('b', 2), row('c', 3)]);
     // The engine tells every page of each delete, the one that asked for it too.

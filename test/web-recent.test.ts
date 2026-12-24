@@ -120,6 +120,28 @@ describe('pinned conversations in Recent', () => {
     expect(recentItems(saved, { id: 'new', title: 'N' }).map((r) => r.id)).toEqual(['p', 'new', 'a']);
   });
 
+  it('leaves room for the open conversation and some recent ones, however many are pinned', () => {
+    const pinned = Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, title: 'P', updated: 1, pinnedAt: 50 - i }));
+    const many = [...pinned, ...rows(20)];
+    const ids = (current?: Parameters<typeof recentItems>[1]) => recentItems(many, current).map((r) => r.id);
+    const kept = ['p0', 'p1', 'p2', 'p3', 'p4'];
+    expect(ids()).toEqual([...kept, 's0', 's1', 's2']);
+    expect(ids({ id: 'new', title: 'N' })).toEqual([...kept, 'new', 's0', 's1']);
+    expect(ids({ id: 's15' })).toEqual([...kept, 's0', 's1', 's15']);
+    expect(ids({ id: 'p8' })).toEqual(['p0', 'p1', 'p2', 'p3', 'p8', 's0', 's1', 's2']);
+  });
+
+  it('keeps an old open conversation under its own day', () => {
+    const now = new Date(2026, 11, 12, 12).getTime();
+    const days = (n: number) => new Date(2026, 11, 12 - n, 12).getTime();
+    const today = rows(8).map((r) => ({ ...r, updated: now }));
+    const items = recentItems([...today, { id: 'old', title: 'Old', updated: days(5) }], { id: 'old', title: 'Old' });
+    expect(recentGroups(items, now).map((g) => [g.label, g.items.length])).toEqual([
+      ['Today', 7],
+      ['Last 7 days', 1],
+    ]);
+  });
+
   it('lists them under Pinned, before the days, however old they are', () => {
     const now = new Date(2026, 11, 12, 12).getTime();
     const groups = recentGroups(recentItems(saved), now);

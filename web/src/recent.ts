@@ -1,4 +1,5 @@
 import type { SessionRow } from '../../src/engine/protocol/results';
+import { cutSessionRows } from '../../src/interaction/sessionrows';
 import type { Activities, ChatActivity } from './live';
 import { type Mode, shownMode } from './pickers';
 
@@ -55,9 +56,10 @@ const modeOf = (value: string | undefined): { mode?: Mode } => {
 const nameOf = (title: string | null | undefined): string => title?.trim() || UNTITLED;
 
 /**
- * The rail's list: the pinned conversations and then the newest saved ones, in the order sessions.list sends them,
- * with the open one always present. A conversation that has not been saved yet (just started) is not in sessions.list,
- * so it is put first after the pinned ones; its live title and mode win over the saved ones.
+ * The rail's list, cut from all the rows the page was sent: the pinned conversations and then the newest saved ones, in
+ * the order sessions.list sends them, with the open one always present. The page asks for the open one's row by its id
+ * (SavedStore.onScreen), so one that is not among them has not been saved yet (just started), and is put first after
+ * the pinned ones. Its live title and mode win over the saved ones.
  */
 export function recentItems(saved: SavedConversation[], current?: OpenConversation): RecentItem[] {
   const rows: RecentItem[] = saved.map((s) => ({
@@ -67,21 +69,13 @@ export function recentItems(saved: SavedConversation[], current?: OpenConversati
     ...(s.pinnedAt !== undefined ? { pinned: true } : {}),
     ...modeOf(current?.id === s.id ? (current.mode ?? s.mode) : s.mode),
   }));
-  if (!current || current.gone) return rows.slice(0, RECENT_LIMIT);
-  if (rows.some((r) => r.id === current.id)) {
-    // A saved current conversation that fell outside the limit cannot happen (the list is the newest), but the cut
-    // below must never drop it.
-    const kept = rows.slice(0, RECENT_LIMIT);
-    return kept.some((r) => r.id === current.id)
-      ? kept
-      : [...kept.slice(0, RECENT_LIMIT - 1), ...rows.filter((r) => r.id === current.id)];
-  }
+  const open = current?.gone ? undefined : current;
   const pinned = rows.filter((r) => r.pinned);
   const rest = rows.filter((r) => !r.pinned);
-  return [...pinned, { id: current.id, title: nameOf(current.title), ...modeOf(current.mode) }, ...rest].slice(
-    0,
-    RECENT_LIMIT,
-  );
+  if (open && !rows.some((r) => r.id === open.id)) {
+    rest.unshift({ id: open.id, title: nameOf(open.title), ...modeOf(open.mode) });
+  }
+  return cutSessionRows(pinned, rest, RECENT_LIMIT, open?.id);
 }
 
 /** The groups Recent lists its conversations under: the pinned ones, then by date, newest first. */

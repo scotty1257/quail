@@ -194,6 +194,8 @@ function dataMethodSchemas() {
       mode: z.string().min(1).optional(),
       query: z.string().optional(),
       limit: z.number().int().min(1).max(500).optional(),
+      /** 1.25: the whole id of a conversation to list too, however old, when it is saved: the one a page has open. */
+      include: z.string().min(1).optional(),
     }),
     /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
     'sessions.inspect': z.strictObject({ sessionId }),

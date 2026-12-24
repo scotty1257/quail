@@ -347,6 +347,14 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
     .all(...args) as unknown as SessionRow[];
 }
 
+/** The row listSessions would give the session saved under exactly this id, however old, or undefined for none. */
+export function sessionRow(id: string): SessionRow | undefined {
+  const sql = 'SELECT id, mode, model, title, cwd, created, updated FROM sessions WHERE id = ?';
+  const row = getDb().prepare(sql).get(id) as unknown as SessionRow | undefined;
+  // Compared again here, as hasSession does.
+  return row?.id === id ? row : undefined;
+}
+
 /**
  * Matches ids that start with the bound text, taken literally. LIKE would read `%` and `_` in what the user typed
  * as wildcards, so `quail sessions rm %%%%` would delete every session. Bind the prefix twice.
