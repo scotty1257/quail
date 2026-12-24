@@ -171,6 +171,25 @@ describe('edit_file when old_string and new_string are the same (#320)', () => {
     expect(await p.undo()).toBeUndefined();
   });
 
+  it('does not call a text already there when quail wrote it and it is gone again', async () => {
+    const p = project('mode = 1\n');
+    await p.edit({ old_string: 'mode = 1', new_string: 'mode = 2' });
+    const same = { old_string: 'mode = 2', new_string: 'mode = 2' };
+    expect((await p.edit(same)).output).toMatch(/^This change is already in a\.txt/);
+    await p.undo();
+    const undone = await p.edit(same);
+    expect(undone.output).toMatch(/^Nothing changed in a\.txt/);
+    expect(undone.isError).toBe(true);
+    await p.edit({ old_string: 'mode = 1', new_string: 'mode = 3' });
+    expect((await p.edit(same)).output).toMatch(/^Nothing changed in a\.txt/);
+  });
+
+  it('answers a second deletion in a file that the first one emptied', async () => {
+    const p = project('one');
+    await p.edit({ old_string: 'one', new_string: '' });
+    expect((await p.edit({ old_string: ' ', new_string: '' })).output).toMatch(/^Nothing changed in a\.txt/);
+  });
+
   it.each([
     ['the same content', 'one\ntwo\n', { content: 'one\ntwo\n' }],
     ['the same content with the other line end', 'one\r\ntwo\r\n', { content: 'one\ntwo\n' }],

@@ -530,9 +530,10 @@ type Match =
 /** Where a piece of the file's text starts and ends. */
 type Span = { from: number; to: number };
 
-/** Where each copy of `part` is in `text`, one after the other. */
+/** Where each copy of `part` is in `text`, one after the other. An empty part is nowhere. */
 function placesOf(text: string, part: string): Span[] {
   const places: Span[] = [];
+  if (part === '') return places;
   for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length))
     places.push({ from: at, to: at + part.length });
   return places;
@@ -1144,7 +1145,10 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
   let count = 0;
   let written = '';
   for (const [i, e] of edits.entries()) {
-    if (e.old_string !== '' && e.old_string === e.new_string) continue; // nothing to change, wherever it is
+    if (e.old_string !== '' && e.old_string === e.new_string) {
+      written = e.new_string;
+      continue; // nothing to change, wherever it is
+    }
     const lazy = lazyPlaceholder(e.new_string, e.old_string, a.path);
     if (lazy)
       return {
@@ -1220,8 +1224,10 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
-    // An edit that only changed whitespace still matches (ignoring whitespace) when it is sent again.
-    if (m.result === before && wasWritten(ctx.conversation, abs, m.lastNew)) return alreadyApplied(a.path);
+    // An edit that only changed whitespace still matches (ignoring whitespace) when it is sent again. The text has to be
+    // there, though: quail may have written it and changed or undone it since.
+    if (m.result === before && wasWritten(ctx.conversation, abs, m.lastNew) && copiesOf(before, m.written).length > 0)
+      return alreadyApplied(a.path);
     if (m.result === before)
       return {
         output: `Nothing changed in ${a.path}: the edit leaves the text as it is. Send the text you want there as new_string, or continue with the next step if the file is already right.`,
