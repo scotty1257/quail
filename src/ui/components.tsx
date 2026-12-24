@@ -3,15 +3,17 @@ import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
+import { type CardDisplay, cardPlacement } from '../interaction/card';
 import { readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { readWeatherDisplay } from '../interaction/weather';
-import { fileLink, webLink } from '../links';
+import { fileLink, linksEnabled, webLink } from '../links';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
+import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
@@ -304,6 +306,9 @@ export function ToolLine({
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   const oneRow = compactRow({ compact, running, result, outcome });
+  const card = result && terminalCard(result, name, expanded ?? false);
+  // A card from the work itself stands where its raw text would.
+  const replaced = card && cardPlacement(card, name) === 'detail';
   if (result && answeredQuestion({ name, running, result, outcome }))
     return (
       <Box marginBottom={compact ? 0 : 1}>
@@ -372,7 +377,8 @@ export function ToolLine({
           <ImagesLink result={result} />
           <WeatherCard result={result} width={width - 2} />
           <FinanceCard result={result} width={width - 2} />
-          {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
+          {card ? <ToolCard card={card} width={width - 2} /> : null}
+          {result.display && !replaced ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
       {result && oneRow ? (
@@ -381,6 +387,7 @@ export function ToolLine({
           <ImagesLink result={result} />
           <WeatherCard result={result} width={width - 2} />
           <FinanceCard result={result} width={width - 2} />
+          {card ? <ToolCard card={card} width={width - 2} /> : null}
         </Box>
       ) : null}
     </Box>
@@ -551,6 +558,42 @@ function FinanceCard({ result, width }: { result: ToolResult; width: number }) {
       ))}
     </Box>
   );
+}
+
+/** The theme colour of each tool card tone. */
+const CARD_COLOR: Record<CardTone, keyof typeof theme> = {
+  text: 'text',
+  muted: 'muted',
+  faint: 'faint',
+  accent: 'accent',
+  warn: 'warn',
+  error: 'err',
+};
+
+/**
+ * The card under a tool row (see cardLines). JSON sits in a panel, as a code block does; a screen reader gets no
+ * panel.
+ */
+function ToolCard({ card, width }: { card: CardDisplay; width: number }) {
+  const plain = screenReader();
+  const panel = card.kind === 'json' && !plain;
+  const lines = cardLines(card, {
+    // The panel pads a column either side.
+    width: panel ? width - 2 : width,
+    plain,
+    now: Date.now(),
+    links: linksEnabled(),
+  });
+  const drawn = lines.map((line, i) => (
+    <Text key={i}>
+      {line.map((seg, j) => (
+        <Text key={j} color={theme[CARD_COLOR[seg.tone]]}>
+          {seg.href ? fileLink(seg.href, seg.text) : seg.text}
+        </Text>
+      ))}
+    </Text>
+  ));
+  return panel ? <Panel bg={theme.panel2}>{drawn}</Panel> : <Box flexDirection="column">{drawn}</Box>;
 }
 
 /** Tool output (a diff, a written file) folds to its first lines; ctrl+o expands it. */
