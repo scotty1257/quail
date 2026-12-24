@@ -137,6 +137,8 @@ export function startupNotices(
   const recovered = takeDbRecovery();
   if (recovered) out.push([recovered, 'warn']);
   if (o.trusted) out.push([o.trusted, 'ok']);
+  // Ask mode says this one too: the rules that are off can be about the web tools it has.
+  if (s.settings.unreadable) out.push([s.settings.unreadable, 'warn']);
   if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
   const autoWarning = autoModeWarning(s);
   if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);

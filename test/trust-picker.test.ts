@@ -73,7 +73,7 @@ describe('what a project needs trust for, as data', () => {
   it('has nothing when settings.toml is broken: trusting would not help', () => {
     const dir = project({ '.quail/settings.toml': 'hooks = [', 'AGENTS.md': 'x' });
     const s = settingsOf(dir);
-    expect(s.untrusted).toMatch(/couldn't parse/);
+    expect(s.unreadable).toMatch(/can't read/);
     expect(s.trustNeeds).toBeUndefined();
   });
 });

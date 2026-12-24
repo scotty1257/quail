@@ -24,7 +24,9 @@ export async function runHeadless(session: Session, message: Draft, format: Outp
   if (nothingToSend(message)) fail('Nothing to do: pass a prompt to -p');
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
-  if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
+  const { unreadable, untrusted } = session.settings;
+  if (unreadable) process.stderr.write(chalk.hex(theme.warn)(`quail: ${unreadable}\n`));
+  if (untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${untrusted}\n`));
   const recovered = takeDbRecovery();
   if (recovered) process.stderr.write(chalk.hex(theme.warn)(`quail: ${recovered}\n`));
   const autoWarning = autoModeWarning(session);

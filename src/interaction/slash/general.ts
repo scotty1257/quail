@@ -256,7 +256,7 @@ export function cmdTrust(ctx: CommandContext) {
   const s = ctx.host.session();
   const files = trustProject(s.cwd);
   s.reloadSettings();
-  ctx.host.notice(trustedSummary(files, s.cwd), 'ok');
+  ctx.host.notice(trustedSummary(files, s.cwd), s.settings.unreadable ? 'warn' : 'ok');
 }
 
 export function cmdPermissions(ctx: CommandContext) {
@@ -267,6 +267,7 @@ export function cmdPermissions(ctx: CommandContext) {
   md(
     [
       '**Permissions** _(deny > ask > allow; dangerous commands always ask)_',
+      ...(st.unreadable ? ['', `▲ ${st.unreadable}`, ''] : []),
       `- allow: ${list(st.rules.allow)}`,
       `- ask: ${list(st.rules.ask)}`,
       `- deny: ${list(st.rules.deny)}`,

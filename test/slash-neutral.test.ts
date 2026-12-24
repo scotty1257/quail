@@ -55,6 +55,16 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
 }
 
 describe('commands without the terminal UI', () => {
+  it('/permissions says first that the project’s rules are off when its settings can’t be read', async () => {
+    const unreadable = "quail can't read /p/.quail/settings.toml, so this project's deny and ask rules don't apply";
+    const settings = { rules: { allow: [], ask: [], deny: ['read_file(a)'] }, hooks: [], checks: {}, unreadable };
+    const { host, calls } = recordingHost({ settings } as unknown as Partial<Session>);
+    expect(await runCommand(host, '/permissions')).toBe('ran');
+    const lines = calls.said[0].split('\n').filter(Boolean);
+    expect(lines[1]).toBe(`▲ ${unreadable}`);
+    expect(lines).toContain('- deny: `read_file(a)`');
+  });
+
   it('/context opens the front end’s own view when it has one, and prints the report when it has none', async () => {
     const contextSnapshot = () => ({
       system: 'You are quail.',

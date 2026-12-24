@@ -151,15 +151,54 @@ describe('a settings.toml that can’t be read', () => {
     }
   });
 
+  const settingsWith = (text: string) =>
+    loadSettings(structuredClone(DEFAULTS), project({ '.quail/settings.toml': text }));
+  const RULES_OFF = "so this project's deny and ask rules don't apply until you fix it:";
+
   it('is reported with the line at fault only, and never a key', () => {
-    const said = (text: string) =>
-      loadSettings(structuredClone(DEFAULTS), project({ '.quail/settings.toml': text })).untrusted ?? '';
+    const said = (text: string) => settingsWith(text).unreadable ?? '';
     expect(said(BROKEN)).toMatch(
-      /^couldn't parse .*settings\.toml: Invalid TOML document: invalid value \(line 9, `mode = …`\)\n/,
+      /^quail can't read \/.*\/\.quail\/settings\.toml, so .* invalid value \(line 9, `mode = …`\)\. Text values need quotes, .*"\.$/,
     );
+    expect(said(BROKEN)).toContain(RULES_OFF);
     expect(said(BROKEN)).not.toContain('fake-');
     expect(said('API_TOKEN = fake-one\n')).toContain('(line 1, `API_TOKEN = …`)');
     expect(said('API_TOKEN = fake-one\n')).not.toContain('fake-one');
+  });
+
+  it('says the same of a file it leaves unread', () => {
+    const { unreadable } = settingsWith(`# ${'x'.repeat(256 * 1024)}\n`);
+    expect(unreadable).toContain(`${RULES_OFF} it's over 256 KB. Make it`);
+  });
+
+  it('is not something to trust, before or after /trust', () => {
+    const dir = project({ '.quail/settings.toml': BROKEN, 'AGENTS.md': 'Use tabs.' });
+    for (const trust of [false, true]) {
+      if (trust) trustProject(dir);
+      const s = loadSettings(structuredClone(DEFAULTS), dir);
+      expect(s.unreadable).toContain(RULES_OFF);
+      expect(s.unreadable).not.toContain('/trust');
+      expect(s.untrusted).toBeUndefined();
+      expect(s.trustNeeds).toBeUndefined();
+    }
+  });
+
+  it('is not among what /trust says it turned on', () => {
+    const only = project({ '.quail/settings.toml': BROKEN });
+    expect(trustedSummary(trustProject(only), only)).toMatch(/^quail can't read .*settings\.toml, so/);
+    const both = project({ '.quail/settings.toml': BROKEN, 'AGENTS.md': 'Use tabs.' });
+    const said = trustedSummary(trustProject(both), both);
+    expect(said).toMatch(/^Trusted AGENTS\.md as they are now/);
+    expect(said).toContain(RULES_OFF);
+    expect(said).not.toContain('Trusting runs these hooks');
+  });
+
+  it('leaves your own rules on', () => {
+    const config = structuredClone(DEFAULTS);
+    config.permissions = { ...config.permissions, allow: ['fetch_url'], deny: ['read_file(a)'], ask: ['run_command'] };
+    const dir = project({ '.quail/settings.toml': BROKEN });
+    const { rules } = loadSettings(config, dir, { deny: ['read_file(b)'] });
+    expect(rules).toEqual({ allow: ['fetch_url'], deny: ['read_file(a)', 'read_file(b)'], ask: ['run_command'] });
   });
 });
 

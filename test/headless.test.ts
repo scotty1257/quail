@@ -134,6 +134,23 @@ describe('quail -p', () => {
   }, 60_000);
 });
 
+describe('quail -p in a project whose settings file has a mistake', () => {
+  it('says on stderr that its rules are off, and tells the model nothing', async () => {
+    const { home, cwd } = dirs();
+    mkdirSync(join(cwd, '.quail'));
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), '[permissions]\ndeny = ["fake-rule"]\nmode = fake-value\n');
+    fake.script = [{ content: 'hello there' }];
+    const { stdout, stderr } = await headless(home, cwd, 'say hello');
+    expect(stdout.trim()).toBe('hello there');
+    expect(stderr).toMatch(
+      /quail: quail can't read .*settings\.toml, so this project's deny and ask rules don't apply/,
+    );
+    expect(stderr).toContain('(line 3, `mode = …`)');
+    expect(stderr).not.toMatch(/\/trust|fake-/);
+    expect(JSON.stringify(fake.requests.at(-1))).not.toMatch(/can't read|deny and ask rules/);
+  }, 60_000);
+});
+
 describe('quail -c when the newest conversation in the folder is damaged', () => {
   const CUT = '[{"role":"user","content":"cut of';
   /** A git repository with one commit, made without the developer's git identity or config. */

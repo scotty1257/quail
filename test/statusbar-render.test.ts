@@ -117,6 +117,13 @@ describe('statusGroups', () => {
     expect(rank.egress).toBeGreaterThan(rank.cache);
     expect(rank.trust).toBeGreaterThan(rank.tokens);
   });
+  it('points at the settings file, not at /trust, when quail can’t read it', () => {
+    const hint = (s: Partial<Session['settings']>) => bar(session({ settings: s as Session['settings'] }), 160);
+    expect(hint({ untrusted: 'x' })).toContain('▲ /trust');
+    expect(hint({ unreadable: 'x' })).toContain('▲ fix settings.toml');
+    expect(hint({ unreadable: 'x' })).not.toContain('/trust');
+    expect(hint({})).not.toContain('▲');
+  });
 });
 
 describe('the header', () => {

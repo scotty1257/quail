@@ -48,8 +48,13 @@ export interface Settings {
   checks: Checks;
   /** The project wants trust-requiring things (settings, command shell) that stay off until /trust: what and why. */
   untrusted?: string;
-  /** The same as `untrusted`, as data for the start-up trust picker; unset when trusting wouldn't help (a parse error). */
+  /** The same as `untrusted`, as data for the start-up trust picker. */
   trustNeeds?: TrustNeeds;
+  /**
+   * Why the project's settings.toml can't be read, and that its deny and ask rules are off until it is fixed. `untrusted`
+   * and `trustNeeds` are then unset: trusting wouldn't help. For the person on every surface, never for the model.
+   */
+  unreadable?: string;
   /** The user trusted this project directory with its settings and command files as they are now (/trust). */
   trusted: boolean;
   projectFile?: string;
@@ -473,9 +478,14 @@ function trustedNames(files: string[]): string[] {
 export function trustedSummary(files: string[], cwd: string, o: { beforeSession?: boolean } = {}): string {
   const servers = allProjectServerBinaries(cwd);
   const parts: string[] = [];
-  if (files.length)
+  const settings = files.includes(SETTINGS_FILE) ? trustFile(cwd, SETTINGS_FILE) : undefined;
+  const read = settings && readProjectSettings(cwd, settings);
+  const unreadable = read && 'unreadable' in read ? read.unreadable : undefined;
+  // Trusting a file quail can't read turns nothing on.
+  const on = unreadable ? files.filter((f) => f !== SETTINGS_FILE) : files;
+  if (on.length)
     parts.push(
-      `Trusted ${trustedNames(files).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
+      `Trusted ${trustedNames(on).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
     );
   // The system prompt is frozen for the cache and agents load with the session, so these wait for a new one.
   if (
@@ -483,7 +493,8 @@ export function trustedSummary(files: string[], cwd: string, o: { beforeSession?
     files.some((f) => PROJECT_INSTRUCTION_FILES.includes(f) || f.startsWith(`${PROJECT_AGENTS_DIR}/`))
   )
     parts.push('Project instructions and agents take effect in a new session (restart quail).');
-  if (files.includes(SETTINGS_FILE)) parts.push(SCRIPTS_CAVEAT);
+  if (unreadable) parts.push(unreadable);
+  else if (settings) parts.push(SCRIPTS_CAVEAT);
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
   if (!parts.length)
@@ -516,6 +527,26 @@ export function saveRule(key: string, rule: string) {
 
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
+/**
+ * The project's settings.toml, parsed, or the sentence that says it can't be read (Settings.unreadable). The sentence
+ * leads with the rules, as losing those is what can do harm: in auto mode a command the project denies runs unasked.
+ */
+function readProjectSettings(
+  cwd: string,
+  file: TrustFile,
+): { parsed: Record<string, unknown> } | { unreadable: string } {
+  const unreadable = (why: string) => ({
+    unreadable: `quail can't read ${projectSettingsPath(cwd)}, so this project's deny and ask rules don't apply until you fix it: ${why}`,
+  });
+  if (file.problem) return unreadable(`${file.problem}. Make it a regular file of at most 256 KB that you can read.`);
+  try {
+    return { parsed: parse(file.text) as Record<string, unknown> };
+  } catch (e) {
+    const why = explainTomlError((e as Error).message).replace(/\n+/g, '. ');
+    return unreadable(why.endsWith('.') ? why : `${why}.`);
+  }
+}
+
 export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> = {}): Settings {
   const key = projectKey(cwd);
   const rules: Rules = {
@@ -546,20 +577,14 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
   const settings = files.find((f) => f.path === SETTINGS_FILE);
   if (settings === undefined) return untrusted();
-  const p = projectSettingsPath(cwd);
-  out.projectFile = p;
-  if (settings.problem) {
-    out.untrusted = `quail ignored ${p}: ${settings.problem}. Make it a regular file of at most 256 KB.`;
+  out.projectFile = projectSettingsPath(cwd);
+  const read = readProjectSettings(cwd, settings);
+  // Fails closed: nothing of the file is used, so it allows and runs nothing.
+  if ('unreadable' in read) {
+    out.unreadable = read.unreadable;
     return out;
   }
-  const text = settings.text;
-  let proj: Record<string, unknown>;
-  try {
-    proj = parse(text) as Record<string, unknown>;
-  } catch (e) {
-    out.untrusted = `couldn't parse ${p}: ${explainTomlError((e as Error).message)}`;
-    return out;
-  }
+  const proj = read.parsed;
   const perms = (proj.permissions ?? {}) as Record<string, unknown>;
   rules.deny.push(...strs(perms.deny));
   rules.ask.push(...strs(perms.ask));

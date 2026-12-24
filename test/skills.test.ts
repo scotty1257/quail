@@ -325,7 +325,7 @@ describe('project files that are not small regular files', () => {
       ['.quail/settings.toml', "it isn't a regular file"],
       ['.quail/commands/zero.md', "it isn't a regular file"],
     ]);
-    expect(loadSettings(structuredClone(DEFAULTS), cwd).untrusted).toContain("it isn't a regular file");
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).unreadable).toContain("it isn't a regular file");
     expect(loadCommands(cwd).map((c) => c.name)).toContain('/fine');
     expect(loadCommands(cwd).map((c) => c.name)).not.toContain('/zero');
   });

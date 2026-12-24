@@ -67,4 +67,10 @@ describe('startupNotices', () => {
     });
     expect(startupNotices(s, { oneShot: true, mcp: [] })).toEqual([]);
   });
+
+  it('says that the project’s rules are off whenever its settings can’t be read, in ask mode too', () => {
+    const s = session({ settings: { unreadable: "quail can't read settings.toml" } });
+    for (const oneShot of [false, true])
+      expect(startupNotices(s, { oneShot, mcp: [] })).toEqual([["quail can't read settings.toml", 'warn']]);
+  });
 });

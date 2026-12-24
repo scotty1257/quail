@@ -497,6 +497,25 @@ export class Session {
     this.settings = loadSettings(this.config, this.cwd, this.cliRules);
   }
 
+  /**
+   * While the project's settings file can't be read, looks again before each message, so that fixing the file is all it
+   * takes to get its deny and ask rules back. Returns the notice to show when something changed. A subagent keeps the
+   * settings its parent handed it.
+   */
+  private retrySettings(): AgentEvent | undefined {
+    const before = this.settings.unreadable;
+    if (!before || this.ephemeral) return undefined;
+    this.reloadSettings();
+    const { unreadable } = this.settings;
+    if (unreadable === before) return undefined;
+    if (unreadable) return { type: 'notice', text: unreadable };
+    return {
+      type: 'notice',
+      text: "quail has read this project's settings again: its deny and ask rules apply now.",
+      tone: 'info',
+    };
+  }
+
   save() {
     const { messages } = this.conversation.view;
     if (!messages.length || this.ephemeral) return;
@@ -1135,6 +1154,8 @@ export class Session {
   }
 
   private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
+    const settingsNotice = this.retrySettings();
+    if (settingsNotice) yield settingsNotice;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
