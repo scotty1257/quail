@@ -738,6 +738,20 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(asked()).toEqual([OWN, COMMANDS, OWN]);
   });
 
+  it('keeps the thinking the owner picks while a command that names only its own runs', async () => {
+    writeFileSync(join(commandsDir(), 'ponder.md'), '---\nthink: true\n---\nPonder $ARGUMENTS');
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/think on' });
+    await call('command.invoke', { sessionId, line: '/ponder this' });
+    await call('command.invoke', { sessionId, line: '/think off' });
+    expect(notices().at(-1)).toMatch(/^Thinking: off \(saved for small\)/);
+    await turnsEnded(1);
+    fake.script = [{ content: 'Yes.' }];
+    await call('turn.submit', { sessionId, text: 'thanks' });
+    await turnsEnded(2);
+    expect(asked().at(-1)).toEqual(OWN);
+  });
+
   it('gives the model back after a stop', async () => {
     const sessionId = await openQuiet();
     fake.responder = () => ({ content: 'Whisking. '.repeat(40), delayMs: 20 });

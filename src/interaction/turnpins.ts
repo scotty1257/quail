@@ -16,7 +16,8 @@ export function pinForTurn(s: Pick<Session, 'model' | 'think' | 'save'>, pins: T
   if (pins.model) s.model = pins.model;
   if (pins.think !== undefined) s.think = pins.think;
   return () => {
-    if (pins.think !== undefined) s.think = think;
+    // A level the owner picked meanwhile stays, unless it was for the command's model.
+    if (pins.model || s.think === pins.think) s.think = think;
     if (!pins.model) return;
     s.model = model;
     s.save();
