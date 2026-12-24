@@ -11,7 +11,7 @@ import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/provi
 import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
-import { addRecord, supersedeRecord } from '../src/store/memory';
+import { addRecord, forgetRecord, recordByUid, supersedeRecord } from '../src/store/memory';
 import { savedRows, savedStore } from '../web/src/saved';
 import { deleteReport, SESSIONS_LIMIT, totalConversations } from '../web/src/sessions';
 import { FakeOllama } from './fake-ollama';
@@ -521,6 +521,18 @@ describe('memory', () => {
     expect(await result('memory.people', {})).toEqual({ people: expect.any(Array) });
     expect(await result('episodes.list', {})).toEqual({ episodes: [] });
     expect(await result('memory.profile', {})).toEqual({ profile: null });
+  });
+
+  it('refuses an edit to a fact another device forgot, and leaves it as it was', async () => {
+    const porto = addRecord({ text: 'Lives in Porto.', kind: 'fact', source: 'user' });
+    forgetRecord(porto.uid);
+    const refused = await call('memory.edit', { uid: porto.uid, text: 'Lives in Lisbon.' });
+    expect(refused.ok === false && refused.error).toEqual({
+      code: 'notFound',
+      message:
+        'This fact was forgotten or replaced after the page loaded, so your change was not saved. To keep it, copy your text and add it as a new fact.',
+    });
+    expect(recordByUid(porto.uid)).toMatchObject({ text: 'Lives in Porto.', status: 'deleted' });
   });
 
   it('refuses an unknown memory', async () => {

@@ -3,6 +3,11 @@ export function viewportHeight(height: number | undefined): string | undefined {
   return height === undefined ? undefined : `${height}px`;
 }
 
+/** A touch screen: focusing a text field there raises the keyboard over half the page before anything is read. */
+export function coarsePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
 /** What the page reads of the window to tell whether an on-screen keyboard is up. */
 export interface ViewportReading {
   /** The layout viewport's height (window.innerHeight), which a phone's keyboard does not shrink. */

@@ -46,6 +46,7 @@ import {
   writePickedModel,
 } from '../modelpicker';
 import { browserStorage } from '../theme';
+import { coarsePointer } from '../viewport';
 import { LabMark } from './LabMark';
 import { MenuPopover } from './MenuPopover';
 import { LoadError, type Loaded, Loading, type Request, useLoad } from './page';
@@ -86,11 +87,6 @@ export function useModels(
     reload();
   }, [reload]);
   return { ...modelsToShow(rememberedModels(), loaded), reload, refresh };
-}
-
-/** A touch screen: focusing the filter box there raises the keyboard over half the list before anything is read. */
-function coarsePointer(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 }
 
 /** The line in place of the rows when the filters leave none, with the way back. */

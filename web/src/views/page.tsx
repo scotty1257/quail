@@ -2,9 +2,20 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { afterPageLoad } from '../arrive';
 import { type Connection, connectionDropped } from '../connection';
+import { useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -201,4 +212,48 @@ export async function saveAndClose(run: RunPending, save: () => Promise<unknown>
     return true;
   });
   if (saved) close();
+}
+
+/**
+ * A key handler for a form or question that Escape closes. The key goes no further, so nothing behind the form takes
+ * it too, and one that only ends an input method's word is left to it.
+ */
+export function onEscape(close: () => void): (e: ReactKeyboardEvent) => void {
+  return (e) => {
+    if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+}
+
+/**
+ * The form a list row opens under itself in place of its buttons. Escape cancels it, and when it closes holding the
+ * focus, the button that opened it (`opener`), back in the row, takes it.
+ */
+export function RowForm({
+  opener,
+  onSave,
+  onCancel,
+  children,
+}: {
+  opener: RefObject<HTMLElement | null>;
+  onSave: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}): ReactNode {
+  const form = useRef<HTMLFormElement>(null);
+  useFocusAfter(form, () => opener.current);
+  return (
+    <form
+      ref={form}
+      onKeyDown={onEscape(onCancel)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave();
+      }}
+    >
+      {children}
+    </form>
+  );
 }

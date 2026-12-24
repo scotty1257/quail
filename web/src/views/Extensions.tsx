@@ -6,7 +6,7 @@ import { Section } from '@astryxdesign/core/Section';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type {
   ExtensionPluginRow,
   ExtensionServerRow,
@@ -43,25 +43,61 @@ import {
   skillGroups,
   skillTarget,
 } from '../extensionspage';
+import { useFocusAfter, useFocusAfterRow } from '../focus';
 import { Search } from '../icons';
 import { ServerEditor, ServerForm, SkillEditor, SkillForm, SkillViewer } from './ExtensionForms';
 import { NothingYet } from './Nest';
 import { ErrorLine, LoadError, Loading, Page, type Request, RisingBanner, useLoad, usePending } from './page';
 
+/** The button that opened an editor, which takes the focus back as the editor closes. */
+type Opener = RefObject<HTMLButtonElement | null>;
+
+/** An editor under the row or heading whose button opened it, as a list item (`inList`) or a block of its own. */
+function EditorUnder({
+  opener,
+  inList = false,
+  children,
+}: {
+  opener: Opener;
+  inList?: boolean;
+  children: ReactNode;
+}): ReactNode {
+  const box = useRef<HTMLElement>(null);
+  useFocusAfter(box, () => opener.current);
+  const hold = (element: HTMLElement | null) => {
+    box.current = element;
+  };
+  if (!inList) return <div ref={hold}>{children}</div>;
+  return (
+    <li ref={hold} className="fact-more">
+      {children}
+    </li>
+  );
+}
+
+/** The ref for an extension's row: one that is removed while it holds the focus passes it to the nearest row. */
+function useExtensionRow(): RefObject<HTMLLIElement | null> {
+  const row = useRef<HTMLLIElement>(null);
+  useFocusAfterRow(row);
+  return row;
+}
+
 /** A row's Edit or View button, which opens its editor under it (and shuts any other). */
 function OpenButton({
+  opener,
   label,
   name,
   open,
   onOpen,
 }: {
+  opener: Opener;
   label: string;
   /** The accessible name, naming the item: "Edit the github server". */
   name: string;
   open: boolean;
   onOpen: () => void;
 }): ReactNode {
-  return <Button variant="ghost" label={label} aria-label={name} aria-expanded={open} onClick={onOpen} />;
+  return <Button ref={opener} variant="ghost" label={label} aria-label={name} aria-expanded={open} onClick={onOpen} />;
 }
 
 /**
@@ -112,9 +148,13 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
   const key = skillKey(skill);
   const open = isEditing(ctx, 'skill', key);
   const close = () => ctx.setEditing(undefined);
+  const row = useExtensionRow();
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <>
       <ListItem
+        ref={row}
+        data-row="extension"
         label={<span className="row-title">{skill.name}</span>}
         description={
           <Text type="supporting">{rowLine(skill.description, skill.note !== undefined && noteText(skill.note))}</Text>
@@ -123,6 +163,7 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
           ctx.canEdit && (
             <span className="row-actions">
               <OpenButton
+                opener={opener}
                 label={skill.editable ? 'Edit' : 'View'}
                 name={`${skill.editable ? 'Edit' : 'View'} the ${skill.name} skill`}
                 open={open}
@@ -139,23 +180,34 @@ function SkillItem({ skill, ctx }: { skill: ExtensionSkillRow; ctx: RowContext }
         }
       />
       {open && (
-        <li className="fact-more">
+        <EditorUnder opener={opener} inList>
           {skill.editable ? (
             <SkillEditor skill={skill} actions={ctx.actions} onClose={close} />
           ) : (
             <SkillViewer skill={skill} actions={ctx.actions} onClose={close} />
           )}
-        </li>
+        </EditorUnder>
       )}
     </>
   );
 }
 
 /** A section's Add button, which opens the form for a new item at the top of the section. */
-function AddButton({ label, kind, ctx }: { label: string; kind: 'skill' | 'server'; ctx: RowContext }): ReactNode {
+function AddButton({
+  opener,
+  label,
+  kind,
+  ctx,
+}: {
+  opener: Opener;
+  label: string;
+  kind: 'skill' | 'server';
+  ctx: RowContext;
+}): ReactNode {
   const open = isEditing(ctx, kind, 'new');
   return (
     <Button
+      ref={opener}
       variant="ghost"
       size="sm"
       label={label}
@@ -177,21 +229,24 @@ function SkillsSection({
   ctx: RowContext;
   searching: boolean;
 }): ReactNode {
+  const adder = useRef<HTMLButtonElement>(null);
   return (
     <section className="page-section" aria-labelledby="extensions-skills">
       <div className="profile-head">
         <Heading level={2} id="extensions-skills">
           Skills
         </Heading>
-        {ctx.canEdit && <AddButton label="Add a skill" kind="skill" ctx={ctx} />}
+        {ctx.canEdit && <AddButton opener={adder} label="Add a skill" kind="skill" ctx={ctx} />}
       </div>
       {isEditing(ctx, 'skill', 'new') && (
-        <SkillForm
-          start={{ name: '', description: '', body: '' }}
-          create
-          actions={ctx.actions}
-          onClose={() => ctx.setEditing(undefined)}
-        />
+        <EditorUnder opener={adder}>
+          <SkillForm
+            start={{ name: '', description: '', body: '' }}
+            create
+            actions={ctx.actions}
+            onClose={() => ctx.setEditing(undefined)}
+          />
+        </EditorUnder>
       )}
       {skills.length === 0 && <NothingYet text={searching ? NO_MATCH_TEXT : emptyText('skills', ctx.canEdit)} />}
       {skillGroups(skills, plugins).map((group) => (
@@ -212,9 +267,13 @@ function SkillsSection({
 function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowContext }): ReactNode {
   const from = server.origin === 'config' ? undefined : `from ${server.origin.replace(/^plugin:/, 'plugin ')}`;
   const open = isEditing(ctx, 'server', server.name);
+  const row = useExtensionRow();
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <>
       <ListItem
+        ref={row}
+        data-row="extension"
         label={
           <span className="row-title">
             {server.name} {server.trust && <Badge variant="warning" label="Runs tools without asking" />}
@@ -235,6 +294,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
             <span className="row-actions">
               {server.editable && (
                 <OpenButton
+                  opener={opener}
                   label="Edit"
                   name={`Edit the ${server.name} server`}
                   open={open}
@@ -255,14 +315,14 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
         }
       />
       {open && (
-        <li className="fact-more">
+        <EditorUnder opener={opener} inList>
           <ServerEditor
             name={server.name}
             actions={ctx.actions}
             onChanged={ctx.onServerChanged}
             onClose={() => ctx.setEditing(undefined)}
           />
-        </li>
+        </EditorUnder>
       )}
     </>
   );
@@ -319,6 +379,7 @@ function ServersSection({
     />
   );
   const canRestart = mcpAvailable && ctx.canEdit;
+  const adder = useRef<HTMLButtonElement>(null);
   return (
     <section className="page-section" aria-labelledby="extensions-servers">
       <div className="profile-head">
@@ -327,7 +388,7 @@ function ServersSection({
         </Heading>
         {ctx.canEdit && (
           <span className="row-actions">
-            <AddButton label="Add a server" kind="server" ctx={ctx} />
+            <AddButton opener={adder} label="Add a server" kind="server" ctx={ctx} />
             {canRestart && restartButton}
           </span>
         )}
@@ -335,13 +396,15 @@ function ServersSection({
       {!mcpAvailable && <Text type="supporting">{MCP_IN_APP_TEXT}</Text>}
       {change && <RisingBanner status="info" title={serverChangeText(change, canRestart)} collapsible={false} />}
       {isEditing(ctx, 'server', 'new') && (
-        <ServerForm
-          start={emptyServerDraft()}
-          create
-          actions={ctx.actions}
-          onChanged={ctx.onServerChanged}
-          onClose={() => ctx.setEditing(undefined)}
-        />
+        <EditorUnder opener={adder}>
+          <ServerForm
+            start={emptyServerDraft()}
+            create
+            actions={ctx.actions}
+            onChanged={ctx.onServerChanged}
+            onClose={() => ctx.setEditing(undefined)}
+          />
+        </EditorUnder>
       )}
       {statuses && <RestartResult statuses={statuses} />}
       {servers.length === 0 && <NothingYet text={searching ? NO_MATCH_TEXT : emptyText('servers', ctx.canEdit)} />}

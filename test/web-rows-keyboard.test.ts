@@ -1,0 +1,158 @@
+import { createElement, useState } from 'react';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { extensionsList, serverRow, skillRow } from './fake-extensions';
+import { fakePage } from './mounted-page';
+
+/*
+ * The other pages with rows that open a form or can be removed, used from the keyboard as Memory is
+ * (web-memory-keyboard.test.ts): Projects on the web and in the app, Extensions, and the app's keys.
+ */
+
+const page = fakePage();
+let Projects: typeof import('../web/src/views/Projects');
+let Settings: typeof import('../web/src/views/Settings');
+let Extensions: typeof import('../web/src/views/Extensions');
+beforeAll(async () => {
+  Projects = await import('../web/src/views/Projects');
+  Settings = await import('../web/src/views/Settings');
+  Extensions = await import('../web/src/views/Extensions');
+});
+afterEach(() => page.close());
+afterAll(() => vi.unstubAllGlobals());
+
+describe('Remove on the Projects page', () => {
+  /** An engine with these clones; `refusal` is why it won't remove one. */
+  const engine = (names: string[], refusal?: string) => {
+    let left = names;
+    return (async (method: string, p: { name: string }) => {
+      if (method === 'projects.remove' && refusal) throw new Error(refusal);
+      if (method === 'projects.remove') left = left.filter((n) => n !== p.name);
+      return { projects: left.map((name) => ({ name, path: `/p/${name}`, branch: 'main', dirty: false, updated: 0 })) };
+    }) as never;
+  };
+  const show = (request: never) => page.show(createElement(Projects.ProjectsPage, { request, onOpen: async () => {} }));
+
+  it('asks with the focus on Keep it, and Escape or Keep it gives it back to Remove', async () => {
+    await show(engine(['one', 'two']));
+    for (const back of [() => page.key('Escape'), () => page.press('Keep it')]) {
+      await page.press('Remove', 1);
+      expect(page.focused()).toBe('Keep it');
+      await back();
+      expect(page.focused()).toBe('Remove #2');
+    }
+  });
+
+  it('gives it back from the question’s own Remove too', async () => {
+    await show(engine(['one', 'two']));
+    await page.press('Remove', 1);
+    page.controls('Remove')[1].focus();
+    await page.key('Escape');
+    expect(page.controls('Keep it')).toHaveLength(0);
+    expect(page.focused()).toBe('Remove #2');
+  });
+
+  it('moves the focus to the next project, and to the egg after the last one', async () => {
+    await show(engine(['one', 'two']));
+    await page.press('Remove', 0);
+    await page.press('Remove', 0);
+    expect(page.focused()).toBe('two');
+    await page.press('Remove');
+    await page.press('Remove');
+    expect(page.win.document.activeElement?.className).toContain('nest-button');
+  });
+
+  it('keeps the question and the focus when the engine refuses', async () => {
+    await show(engine(['one', 'two'], 'A conversation is working in one.'));
+    await page.press('Remove', 0);
+    await page.press('Remove', 0);
+    expect(page.text()).toContain('A conversation is working in one.');
+    expect(page.focused()).toBe('Remove #1');
+  });
+});
+
+it('Forget on a folder in the app moves the focus to the next folder', async () => {
+  let folders = ['/a/one', '/a/two'].map((path) => ({ path, mode: 'code' as const, at: 0 }));
+  const desktop = {
+    recentFolders: async () => folders,
+    forgetFolder: async (path: string) => {
+      folders = folders.filter((f) => f.path !== path);
+    },
+    chooseFolder: async () => undefined,
+    reveal: () => {},
+  };
+  await page.show(createElement(Projects.LocalProjectsPage, { desktop: desktop as never, onOpen: async () => {} }));
+  await page.press('Forget', 0);
+  expect(page.focused()).toBe('two');
+});
+
+/** The row over a Keychain that Remove empties. */
+function Key({ source }: { source: string }) {
+  const [now, setNow] = useState(source);
+  const bridge = { setKey: async () => ({ ok: true }), removeKey: async () => ({ ok: true }) };
+  return createElement(Settings.KeyRow, {
+    status: { name: 'TAVILY_API_KEY', source: now } as never,
+    bridge: bridge as never,
+    onChanged: () => setNow('none'),
+  });
+}
+describe('a key in the app’s Settings', () => {
+  const show = (source: string) => page.show(createElement(Key, { source }));
+
+  it('gives the focus back to Set when its form closes, and Escape closes it', async () => {
+    await show('none');
+    for (const back of [() => page.key('Escape'), () => page.press('Cancel')]) {
+      await page.press('Set');
+      expect(page.focused()).toBe('New value for TAVILY_API_KEY');
+      await back();
+      expect(page.focused()).toBe('Set');
+    }
+  });
+
+  it('gives it to Set when the key is removed', async () => {
+    await show('keychain');
+    await page.press('Remove');
+    expect(page.controls('Remove')).toHaveLength(0);
+    expect(page.focused()).toBe('Set');
+  });
+});
+
+describe('an editor on the Extensions page', () => {
+  const show = async () => {
+    let list = extensionsList({
+      servers: [serverRow({ name: 'one' }), serverRow({ name: 'two' })],
+      skills: [skillRow()],
+    });
+    const request = (async (method: string, p: { name: string }) => {
+      // Answers on a later tick, as an engine does: the editor closes before the list without its server is here.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (method === 'extensions.list') return list;
+      if (method === 'extensions.get')
+        return {
+          kind: 'server',
+          server: { name: p.name, command: 'npx', args: [], env: {}, enabled: true, trust: false },
+        };
+      if (method === 'extensions.mcp.remove') list = { ...list, servers: [serverRow({ name: 'two' })] };
+      return {};
+    }) as never;
+    await page.show(createElement(Extensions.ExtensionsPage, { request }));
+  };
+
+  it('gives the focus back to the button that opened it', async () => {
+    await show();
+    await page.press('Add a skill');
+    expect(page.focused()).toBe('Name');
+    await page.press('Cancel');
+    expect(page.focused()).toBe('Add a skill');
+    await page.press('Edit the two server');
+    await page.press('Cancel');
+    expect(page.focused()).toBe('Edit the two server');
+  });
+
+  it('moves the focus to the next server when one is removed', async () => {
+    await show();
+    await page.press('Edit the one server');
+    await page.press('Remove');
+    await page.press('Remove');
+    expect(page.focused()).toBe('Edit the two server');
+  });
+});

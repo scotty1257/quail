@@ -10,8 +10,9 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
+import { useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { rowAction } from '../rowname';
@@ -22,6 +23,7 @@ import {
   Loading,
   Page,
   type Request,
+  RowForm,
   saveAndClose,
   shortDate,
   useLoad,
@@ -140,6 +142,13 @@ function ProfileSection({ profile, rebuild }: { profile?: Profile | null; rebuil
   );
 }
 
+/** What stands in place of the facts when there are none: whether nothing is remembered, or the search found none. */
+export function noFactsText(o: { searching: boolean; conversations: number }): string {
+  if (!o.searching) return 'Nothing remembered yet. Add a fact, or just talk to Quail.';
+  // The conversations it did find are listed right under this line.
+  return o.conversations > 0 ? 'No fact matches that search.' : 'Nothing in memory matches that search.';
+}
+
 /**
  * What quail remembers, as the owner reads it: the profile first, then the facts grouped by kind, each with where it
  * came from, when, the conversation it came from and a badge when it is sensitive. Pure: the page passes the data in.
@@ -150,6 +159,8 @@ export function MemoryView({
   actions,
   rebuild,
   searching = false,
+  conversations = 0,
+  lastFocus,
 }: {
   memories: MemoryRecord[];
   profile?: Profile | null;
@@ -157,19 +168,15 @@ export function MemoryView({
   rebuild: ProfileRebuild;
   /** The list is the matches of a search, so an empty one means nothing matched, not that nothing is remembered. */
   searching?: boolean;
+  /** How many past conversations the page lists under the facts, which a search that matches no fact may still find. */
+  conversations?: number;
+  /** What takes the focus when the last fact is forgotten. */
+  lastFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
   return (
     <>
       <ProfileSection profile={profile} rebuild={rebuild} />
-      {memories.length === 0 && (
-        <NothingYet
-          text={
-            searching
-              ? 'Nothing in memory matches that search.'
-              : 'Nothing remembered yet. Add a fact, or just talk to Quail.'
-          }
-        />
-      )}
+      {memories.length === 0 && <NothingYet text={noFactsText({ searching, conversations })} />}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
         if (!facts.length) return null;
@@ -178,7 +185,7 @@ export function MemoryView({
             <Heading level={2}>{heading}</Heading>
             <List hasDividers>
               {facts.map((m) => (
-                <Fact key={m.uid} memory={m} actions={actions} />
+                <Fact key={m.uid} memory={m} actions={actions} lastFocus={lastFocus} />
               ))}
             </List>
           </div>
@@ -196,30 +203,83 @@ export interface FactStart {
 }
 
 /**
+ * A fact's history: opened and closed by `toggle`, and read again while it is open whenever the page's data is, so an
+ * edit or an undo shows in it at once. `events` is undefined while it is closed. A failed read closes it.
+ */
+function useHistory(
+  memory: MemoryRecord,
+  actions: MemoryActions,
+  fail: (message: string) => void,
+  start?: MemoryEvent[],
+) {
+  const [open, setOpen] = useState(!!start);
+  const [events, setEvents] = useState(start);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a reload gives the fact a new record; the actions are the same.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    actions.history(memory.uid).then(
+      (found) => live && setEvents(found),
+      (e: Error) => {
+        if (!live) return;
+        setOpen(false);
+        fail(e.message);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, memory]);
+  const toggle = () => {
+    setEvents(undefined);
+    setOpen((o) => !o);
+  };
+  return { open, events: open ? events : undefined, toggle };
+}
+
+/**
  * One remembered fact as a list row. The edit form, the history and the error sit in a second list item under the
- * row, not in ListItem's label or description, which are inline or paragraph elements that cannot hold them.
+ * row, not in ListItem's label or description, which are inline or paragraph elements that cannot hold them. A fact
+ * that is forgotten passes the focus to its neighbour, and the last one to `lastFocus`.
  */
 export function Fact({
   memory,
   actions,
+  lastFocus,
   start = {},
 }: {
   memory: MemoryRecord;
   actions: MemoryActions;
+  lastFocus?: RefObject<HTMLElement | null>;
   start?: FactStart;
 }) {
   const [editing, setEditing] = useState(start.editing ?? false);
   const [text, setText] = useState(memory.text);
-  const [history, setHistory] = useState<MemoryEvent[] | undefined>(start.history);
   const [error, setError] = useState<string | undefined>(start.error);
+  const history = useHistory(memory, actions, setError, start.history);
   const [saving, runSave] = usePending();
   const [forgetting, runForget] = usePending();
   const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message));
-  const hasMore = editing || !!history || !!error;
+  const hasMore = editing || !!history.events || !!error;
+  const row = useRef<HTMLLIElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  useFocusAfterRow(row, () => lastFocus?.current);
+  const save = () => {
+    if (!text.trim()) return;
+    void run(
+      saveAndClose(
+        runSave,
+        () => actions.edit(memory.uid, text.trim()),
+        () => setEditing(false),
+      ),
+    );
+  };
   return (
     <>
       <ListItem
+        ref={row}
         className="fact-row"
+        data-row="fact"
         label={
           <span className="row-title">
             {memory.text} {memory.sensitive && <Badge variant="warning" label="Sensitive" />}
@@ -243,6 +303,7 @@ export function Fact({
           !editing && (
             <span className="row-actions">
               <Button
+                ref={editButton}
                 variant="ghost"
                 label="Edit"
                 aria-label={rowAction('Edit', memory.text)}
@@ -256,8 +317,8 @@ export function Fact({
                 variant="ghost"
                 label="History"
                 aria-label={rowAction('History', memory.text)}
-                aria-expanded={!!history}
-                onClick={() => void run(actions.history(memory.uid).then(setHistory))}
+                aria-expanded={history.open}
+                onClick={history.toggle}
               />
               <Button
                 variant="destructive"
@@ -273,30 +334,18 @@ export function Fact({
       {hasMore && (
         <li className="fact-more">
           {editing && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (text.trim())
-                  void run(
-                    saveAndClose(
-                      runSave,
-                      () => actions.edit(memory.uid, text.trim()),
-                      () => setEditing(false),
-                    ),
-                  );
-              }}
-            >
-              <TextArea label="Fact" value={text} onChange={setText} />
+            <RowForm opener={editButton} onSave={save} onCancel={() => setEditing(false)}>
+              <TextArea label="Fact" value={text} onChange={setText} hasAutoFocus />
               <div className="row-actions">
                 <Button variant="ghost" label="Cancel" onClick={() => setEditing(false)} />
                 <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
               </div>
-            </form>
+            </RowForm>
           )}
-          {history && (
+          {history.events && (
             <Section variant="muted">
               <ol className="history" aria-label="History">
-                {history.map((e) => (
+                {history.events.map((e) => (
                   <li key={e.uid}>
                     {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
                   </li>
@@ -345,10 +394,14 @@ export function memoryMenuItems(state: { undoing: boolean; loaded: boolean }): M
 /**
  * The line under the Memory page's title while an undo or a profile rebuild runs: the menu closes on a press, and a
  * rebuild, which runs the fast model over up to 300 facts, can take many seconds, so a screen reader hears what is
- * happening. Empty when nothing runs.
+ * happening. It also says that a fact was saved when the list can't show it (`addedHidden`). Empty otherwise.
  */
-export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): string {
-  return [state.undoing && 'Undoing the last change…', state.rebuilding && 'Rebuilding profile…']
+export function memoryStatus(state: { undoing: boolean; rebuilding: boolean; addedHidden?: boolean }): string {
+  return [
+    state.undoing && 'Undoing the last change…',
+    state.rebuilding && 'Rebuilding profile…',
+    state.addedHidden && 'Saved. The fact is not in the list because it does not match your search.',
+  ]
     .filter(Boolean)
     .join(' ');
 }
@@ -379,6 +432,23 @@ async function everyMemory(request: Request): Promise<MemoryRecord[]> {
   }
 }
 
+/** A fact just added, with the search and the list as they were: `before` is the data the page held then. */
+interface Added {
+  uid: string;
+  query: string;
+  before?: MemoryData;
+}
+
+/**
+ * Whether the list leaves out the fact just added because of the search. Not said before the list has been read again
+ * after the save, nor once the search has changed: what it hides then is no surprise.
+ */
+function addedHidden(added: Added | undefined, now: { query: string; data?: MemoryData }): boolean {
+  if (!added || !now.data || !now.query.trim()) return false;
+  if (added.query !== now.query || added.before === now.data) return false;
+  return !now.data.memories.some((m) => m.uid === added.uid);
+}
+
 interface MemoryData {
   memories: MemoryRecord[];
   /** How many memories the list leaves out because they did not fit. */
@@ -407,12 +477,15 @@ export function MemoryPage({
   const [rebuildPending, runRebuild] = usePending();
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
+  const [added, setAdded] = useState<Added>();
+  const addField = useRef<HTMLInputElement>(null);
   const loaded = useLoad<MemoryData>(async () => {
+    const wanted = query.trim() ? { query: query.trim() } : {};
     const [m, p, people, episodes] = await Promise.all([
-      request('memory.list', query.trim() ? { query: query.trim() } : {}),
+      request('memory.list', wanted),
       request('memory.profile', {}),
       request('memory.people', {}),
-      request('episodes.list', {}),
+      request('episodes.list', wanted),
     ]);
     return {
       memories: m.memories,
@@ -432,6 +505,15 @@ export function MemoryPage({
   };
   const actions = memoryActions(request, loaded.reload);
   const data = loaded.data;
+  const add = (text: string) => {
+    // Cleared first, so the line is said again when a second fact is hidden too.
+    setAdded(undefined);
+    const saved = request('memory.add', { text }).then(({ memory }) => {
+      setAdding('');
+      setAdded({ uid: memory.uid, query, before: data });
+    });
+    void runAdd(() => act(saved));
+  };
   const cut = data && cutLine({ shown: data.memories.length, more: data.more, searching: !!query.trim() });
 
   function exportAll() {
@@ -497,7 +579,11 @@ export function MemoryPage({
       {/* Always in the page, empty until an action runs: a screen reader announces a change to a live region it
           already knows, and may miss one that arrives with its words. */}
       <p className="memory-status" role="status" aria-live="polite">
-        {memoryStatus({ undoing: undoPending, rebuilding: rebuildPending })}
+        {memoryStatus({
+          undoing: undoPending,
+          rebuilding: rebuildPending,
+          addedHidden: addedHidden(added, { query, data }),
+        })}
       </p>
       {notice && <Markdown text={notice} />}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
@@ -505,11 +591,16 @@ export function MemoryPage({
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!adding.trim()) return;
-          void runAdd(() => act(request('memory.add', { text: adding.trim() }).then(() => setAdding(''))));
+          if (adding.trim()) add(adding.trim());
         }}
       >
-        <TextInput label="Add a fact" value={adding} onChange={setAdding} placeholder="Prefers tea in the morning" />
+        <TextInput
+          ref={addField}
+          label="Add a fact"
+          value={adding}
+          onChange={setAdding}
+          placeholder="Prefers tea in the morning"
+        />
         <Button
           type="submit"
           variant="primary"
@@ -529,6 +620,8 @@ export function MemoryPage({
           actions={actions}
           rebuild={rebuild}
           searching={!!query.trim()}
+          conversations={data.episodes.length}
+          lastFocus={addField}
         />
       ) : (
         !loaded.error && <Loading text="Loading memory…" />

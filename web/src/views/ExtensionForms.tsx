@@ -4,7 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { ExtensionSkillRow } from '../../../src/engine/protocol/results';
 import type { EditorActions, ServerChange } from '../extensionsactions';
 import {
@@ -16,6 +16,7 @@ import {
   skillDraftProblem,
   skillSaveParams,
 } from '../extensionspage';
+import { Confirm, useConfirmedDelete } from './Confirm';
 import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from './page';
 
 /*
@@ -23,88 +24,6 @@ import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from
  * form. Each saves once however often its button is pressed (usePending), stays open with what was typed when the
  * engine refuses, and shows the engine's sentence.
  */
-
-/**
- * The wiring of a destructive button that asks first: whether the question shows, whether the action runs, and the
- * focus. "Keep it" puts the focus back on the button that asked, which the question had replaced, so the keyboard
- * is where it was. The action runs once however often it is confirmed; when it works, `done` runs, and when the
- * engine refuses, `fail` gets its sentence.
- */
-export function useConfirmedDelete(
-  action: () => Promise<void>,
-  done: () => void,
-  fail: (message: string) => void,
-): {
-  confirming: boolean;
-  busy: boolean;
-  /** For the button that asks: the focus comes back to it on Keep it. */
-  askRef: RefObject<HTMLButtonElement | null>;
-  ask: () => void;
-  keep: () => void;
-  confirm: () => void;
-} {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, run] = usePending();
-  const askRef = useRef<HTMLButtonElement>(null);
-  const kept = useRef(false);
-  useEffect(() => {
-    if (confirming || !kept.current) return;
-    kept.current = false;
-    askRef.current?.focus();
-  }, [confirming]);
-  return {
-    confirming,
-    busy,
-    askRef,
-    ask: () => setConfirming(true),
-    keep: () => {
-      kept.current = true;
-      setConfirming(false);
-    },
-    confirm: () =>
-      void run(async () => {
-        await action();
-        return true;
-      }).then(
-        (worked) => worked && done(),
-        (e: Error) => fail(e.message),
-      ),
-  };
-}
-
-/**
- * An inline "are you sure" for a destructive button: the question, said by a screen reader as it appears, a way
- * back, which takes the focus so Enter or Esc-then-Tab never lands on the action by surprise, and the button that
- * does it, which says so while it runs.
- */
-function Confirm({
-  question,
-  action,
-  doing,
-  confirm,
-}: {
-  question: string;
-  action: string;
-  doing: string;
-  confirm: ReturnType<typeof useConfirmedDelete>;
-}): ReactNode {
-  const keepRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => keepRef.current?.focus(), []);
-  return (
-    <span className="row-actions">
-      <span role="status">
-        <Text type="supporting">{question}</Text>
-      </span>
-      <Button ref={keepRef} variant="ghost" label="Keep it" onClick={confirm.keep} />
-      <Button
-        variant="destructive"
-        label={confirm.busy ? doing : action}
-        isDisabled={confirm.busy}
-        onClick={confirm.confirm}
-      />
-    </span>
-  );
-}
 
 /**
  * The skill form: a name (only for a new skill: a skill's name is its folder), the one-line description the model

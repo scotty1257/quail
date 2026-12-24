@@ -166,7 +166,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'memory.add':
       return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
     case 'memory.edit':
-      return withMemory(frame.params.uid, (r) => ok<'memory.edit'>({ memory: editRecord(r.uid, frame.params.text) }));
+      return memoryEdit(frame.params.uid, frame.params.text);
     case 'memory.forget':
       return withMemory(frame.params.uid, (r) => ok<'memory.forget'>({ forgotten: forgetRecord(r.uid) }));
     case 'memory.restore':
@@ -456,6 +456,20 @@ function inOneFrame(records: MemoryRecord[]): MemoryRecord[] {
     return room < 0 && i > 0;
   });
   return over < 0 ? records : records.slice(0, over);
+}
+
+/**
+ * Changes a fact's words. One that another device or conversation forgot or replaced since the page loaded is left as
+ * it is, as `/memory edit` leaves it: the change would be saved where nothing shows or uses it.
+ */
+function memoryEdit(uid: string, text: string): DataResult {
+  return withMemory(uid, (r) => {
+    if (r.status === 'active') return ok<'memory.edit'>({ memory: editRecord(r.uid, text) });
+    return failure(
+      'notFound',
+      'This fact was forgotten or replaced after the page loaded, so your change was not saved. To keep it, copy your text and add it as a new fact.',
+    );
+  });
 }
 
 function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataResult {

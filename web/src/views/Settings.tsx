@@ -15,6 +15,7 @@ import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, 
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
+import { useFocusAfter } from '../focus';
 import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
@@ -47,7 +48,18 @@ import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { setReadAloud, useReadAloud } from '../voice/readaloud';
 import { ModelPicker, useModels } from './ModelPicker';
-import { ErrorLine, LoadError, type Loaded, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
+import {
+  ErrorLine,
+  LoadError,
+  type Loaded,
+  Loading,
+  Page,
+  type Request,
+  RowForm,
+  shortDate,
+  useLoad,
+  usePending,
+} from './page';
 
 export type { FieldWithValue };
 
@@ -1014,6 +1026,33 @@ export async function keyResult(
   return { text, failed: false };
 }
 
+/** A key's Remove button. It goes with the key it removed, and gives the focus it held to Set beside it. */
+function RemoveKey({
+  name,
+  removing,
+  onRemove,
+  setButton,
+}: {
+  /** The key's name, for the button's accessible name. */
+  name: string;
+  removing: boolean;
+  onRemove: () => void;
+  setButton: RefObject<HTMLButtonElement | null>;
+}): ReactNode {
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfter(button, () => setButton.current);
+  return (
+    <Button
+      ref={button}
+      variant="destructive"
+      label={removing ? 'Removing…' : 'Remove'}
+      aria-label={rowAction(removing ? 'Removing…' : 'Remove', name)}
+      isDisabled={removing}
+      onClick={onRemove}
+    />
+  );
+}
+
 /**
  * One key: its name, where its value comes from, Set and (when the Keychain holds it) Remove. Set opens a password
  * field under the row; what was typed goes to the Keychain and is cleared, and nothing is ever read back. `start`
@@ -1035,6 +1074,7 @@ export function KeyRow({
   const [result, setResult] = useState<KeyResult | undefined>(start.result);
   const [saving, runSave] = usePending();
   const [removing, runRemove] = usePending();
+  const setButton = useRef<HTMLButtonElement>(null);
   const finish = (r: KeyResult | undefined) => {
     if (!r) return;
     setResult(r);
@@ -1042,6 +1082,10 @@ export function KeyRow({
     setValue('');
     setEditing(false);
     onChanged();
+  };
+  const cancel = () => {
+    setValue('');
+    setEditing(false);
   };
   const save = () =>
     void runSave(() => keyResult('set', status.name, () => bridge.setKey(status.name, value))).then(finish);
@@ -1056,6 +1100,7 @@ export function KeyRow({
           !editing && (
             <span className="row-actions">
               <Button
+                ref={setButton}
                 variant="ghost"
                 label="Set"
                 aria-label={rowAction('Set', status.name)}
@@ -1065,13 +1110,7 @@ export function KeyRow({
                 }}
               />
               {keyRemovable(status.source) && (
-                <Button
-                  variant="destructive"
-                  label={removing ? 'Removing…' : 'Remove'}
-                  aria-label={rowAction(removing ? 'Removing…' : 'Remove', status.name)}
-                  isDisabled={removing}
-                  onClick={remove}
-                />
+                <RemoveKey name={status.name} removing={removing} onRemove={remove} setButton={setButton} />
               )}
             </span>
           )
@@ -1080,12 +1119,7 @@ export function KeyRow({
       {(editing || result) && (
         <li className="fact-more">
           {editing && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (value.trim() && !saving) save();
-              }}
-            >
+            <RowForm opener={setButton} onSave={() => value.trim() && !saving && save()} onCancel={cancel}>
               <TextInput
                 type="password"
                 label={`New value for ${status.name}`}
@@ -1096,14 +1130,7 @@ export function KeyRow({
                 hasAutoFocus
               />
               <div className="row-actions">
-                <Button
-                  variant="ghost"
-                  label="Cancel"
-                  onClick={() => {
-                    setValue('');
-                    setEditing(false);
-                  }}
-                />
+                <Button variant="ghost" label="Cancel" onClick={cancel} />
                 <Button
                   type="submit"
                   variant="primary"
@@ -1111,7 +1138,7 @@ export function KeyRow({
                   isDisabled={!value.trim() || saving}
                 />
               </div>
-            </form>
+            </RowForm>
           )}
           {result && (
             <Text type="supporting" role="status">

@@ -3,10 +3,12 @@ import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, type Ref, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import type { ProjectRow } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
+import { useFocusAfterRow } from '../focus';
 import { rowAction } from '../rowname';
+import { Confirm, useConfirmedDelete } from './Confirm';
 import { FolderPath } from './FolderPath';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
@@ -36,17 +38,27 @@ export function ProjectItem({
   project,
   onOpen,
   onRemove,
+  eggRef,
   startConfirming = false,
 }: {
   project: ProjectRow;
+  /** The page's egg, which takes the focus when the last clone is removed. */
+  eggRef?: RefObject<HTMLButtonElement | null>;
   startConfirming?: boolean;
   /** Starts a conversation in the clone, in the mode asked for; the row's name opens it in code mode. */
   onOpen: (mode: ProjectMode) => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
-  const [confirming, setConfirming] = useState(startConfirming);
+  const row = useRef<HTMLLIElement>(null);
+  useFocusAfterRow(row, () => eggRef?.current);
+  // The page says why a removal was refused, over the list, and the question stays for another try.
+  const removal = useConfirmedDelete(
+    onRemove,
+    () => {},
+    () => {},
+    startConfirming,
+  );
   const [opening, runOpen] = usePending();
-  const [removing, runRemove] = usePending();
   // Which button was pressed, so that one says Opening… while both wait.
   const [openingIn, setOpeningIn] = useState<ProjectMode>('code');
   const open = (mode: ProjectMode) => {
@@ -55,7 +67,9 @@ export function ProjectItem({
   };
   return (
     <ListItem
+      ref={row}
       className="project-row"
+      data-row="project"
       label={
         <button type="button" className="row-title" disabled={opening} onClick={() => open('code')}>
           {project.name}
@@ -67,23 +81,14 @@ export function ProjectItem({
         </Text>
       }
       endContent={
-        confirming ? (
-          <span className="row-actions">
-            <Text type="supporting">Remove the clone from the server?</Text>
-            <Button
-              variant="ghost"
-              label="Keep it"
-              aria-label={rowAction('Keep it', project.name)}
-              onClick={() => setConfirming(false)}
-            />
-            <Button
-              variant="destructive"
-              label={removing ? 'Removing…' : 'Remove'}
-              aria-label={rowAction(removing ? 'Removing…' : 'Remove', project.name)}
-              isDisabled={removing}
-              onClick={() => void runRemove(onRemove)}
-            />
-          </span>
+        removal.confirming ? (
+          <Confirm
+            question="Remove the clone from the server?"
+            action="Remove"
+            doing="Removing…"
+            subject={project.name}
+            confirm={removal}
+          />
         ) : (
           <span className="row-actions">
             {projectOpenActions(opening ? openingIn : undefined).map((action) => (
@@ -97,10 +102,11 @@ export function ProjectItem({
               />
             ))}
             <Button
+              ref={removal.askRef}
               variant="destructive"
               label="Remove"
               aria-label={rowAction('Remove', project.name)}
-              onClick={() => setConfirming(true)}
+              onClick={removal.ask}
             />
           </span>
         )
@@ -209,7 +215,7 @@ export function ProjectsView({
   onClone: (url: string, name: string) => Promise<void>;
   onOpen: (project: ProjectRow, mode: ProjectMode) => Promise<void>;
   onRemove: (project: ProjectRow) => Promise<void>;
-  eggRef?: Ref<HTMLButtonElement>;
+  eggRef?: RefObject<HTMLButtonElement | null>;
   children?: ReactNode;
 }): ReactNode {
   return (
@@ -226,7 +232,13 @@ export function ProjectsView({
       {children}
       <List hasDividers>
         {projects?.map((p) => (
-          <ProjectItem key={p.name} project={p} onOpen={(mode) => onOpen(p, mode)} onRemove={() => onRemove(p)} />
+          <ProjectItem
+            key={p.name}
+            project={p}
+            eggRef={eggRef}
+            onOpen={(mode) => onOpen(p, mode)}
+            onRemove={() => onRemove(p)}
+          />
         ))}
       </List>
     </>
@@ -316,20 +328,27 @@ export async function chosenFolderStart(
  */
 function LocalFolderItem({
   folder,
+  eggRef,
   onOpen,
   onReveal,
   onForget,
 }: {
   folder: RecentFolder;
+  /** The page's egg, which takes the focus when the last folder is forgotten. */
+  eggRef?: RefObject<HTMLButtonElement | null>;
   onOpen: (o: { continue?: boolean }) => Promise<void>;
   onReveal: () => void;
   onForget: () => Promise<void>;
 }) {
+  const row = useRef<HTMLLIElement>(null);
+  useFocusAfterRow(row, () => eggRef?.current);
   const [opening, run] = usePending();
   const open = (o: { continue?: boolean }) => void run(() => onOpen(o));
   const name = folderName(folder.path);
   return (
     <ListItem
+      ref={row}
+      data-row="folder"
       label={
         <button type="button" className="row-title" disabled={opening} onClick={() => open({})}>
           {name}
@@ -384,16 +403,19 @@ export function LocalProjectsView({
   onChoose,
   onReveal,
   onForget,
+  eggRef,
 }: {
   folders: RecentFolder[];
   onOpen: (start: FolderStart) => Promise<void>;
   onChoose: () => Promise<void>;
   onReveal: (path: string) => void;
   onForget: (path: string) => Promise<void>;
+  eggRef?: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
   return (
     <>
       <NestAction
+        buttonRef={eggRef}
         label="Open a folder"
         hint={folders.length === 0 ? 'No folders yet. Open a folder to work in it.' : undefined}
         onPress={() => void onChoose()}
@@ -403,6 +425,7 @@ export function LocalProjectsView({
           <LocalFolderItem
             key={f.path}
             folder={f}
+            eggRef={eggRef}
             onOpen={(o) => onOpen(folderStart(f, o))}
             onReveal={() => onReveal(f.path)}
             onForget={() => onForget(f.path)}
@@ -426,6 +449,7 @@ export function LocalProjectsPage({
   onOpen: (start: FolderStart) => Promise<void>;
 }): ReactNode {
   const [error, setError] = useState<string>();
+  const egg = useRef<HTMLButtonElement>(null);
   const folders = useLoad(() => desktop.recentFolders(), []);
   const fail = (e: Error) => setError(e.message);
   const open = (start: FolderStart) => onOpen(start).catch(fail);
@@ -445,6 +469,7 @@ export function LocalProjectsPage({
           onChoose={choose}
           onReveal={desktop.reveal}
           onForget={(path) => desktop.forgetFolder(path).then(folders.reload, fail)}
+          eggRef={egg}
         />
       )}
     </Page>

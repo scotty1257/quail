@@ -1,0 +1,73 @@
+import { type RefObject, useLayoutEffect, useRef } from 'react';
+import { coarsePointer } from './viewport';
+
+/*
+ * Where the keyboard's focus goes when the control that had it goes away: a form closes, a card is answered, a row is
+ * removed. The browser drops such a focus on the page itself, so the next Tab starts from the top and typing goes
+ * nowhere. The part that goes away hands the focus on, and only when it held it: whoever has moved on is left alone.
+ */
+
+/** What can take the focus next, looked up once the part has gone; nothing when there is no such control. */
+type Next = () => HTMLElement | null | undefined;
+
+/** A part of the page as a ref holds it. */
+type Part = RefObject<HTMLElement | null>;
+
+/**
+ * Hands the focus from `part`, which is about to go, to `next`. It waits for the page to be redrawn, and does nothing
+ * when something else has taken the focus by then (a form that opens in the part's place). On a touch screen a text
+ * field is passed over: the on-screen keyboard would rise after a tap that asked for no such thing.
+ */
+export function handOn(part: HTMLElement | null, next: Next): void {
+  const held = document.activeElement;
+  if (!held || !part?.contains(held)) return;
+  queueMicrotask(() => {
+    const now = document.activeElement;
+    if (now && now !== document.body && now !== held) return;
+    const to = next();
+    if (!to?.isConnected || (coarsePointer() && to.matches('input, textarea'))) return;
+    to.focus();
+  });
+}
+
+/**
+ * For the component that goes away: when it leaves the page holding the focus, `next` takes it. `gone` is for a part
+ * that stays drawn but can no longer be used (an answered card, `inert` until its answer lands).
+ */
+export function useFocusAfter(part: Part, next: Next, gone = false): void {
+  const latest = useRef(next);
+  latest.current = next;
+  // The cleanup runs as `gone` turns true and as the component goes, both before the browser drops the focus.
+  useLayoutEffect(() => {
+    if (gone) return;
+    return () => handOn(part.current, () => latest.current());
+  }, [part, gone]);
+}
+
+/** The rows that can take over from `row`, nearest first: the ones after it, then back up from it. */
+export function neighbours<T>(row: T, rows: readonly T[]): T[] {
+  const at = rows.indexOf(row);
+  return at < 0 ? [...rows] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
+}
+
+/**
+ * For a row of a list: when it is removed holding the focus, the first button of its nearest neighbour takes it, so
+ * the keyboard stays where the work is and the next Enter opens or edits something, and never removes a second row.
+ * The page's rows of one kind, across its lists, carry the same `data-row`; `last`, when given, takes the focus once
+ * none is left.
+ */
+export function useFocusAfterRow(row: Part, last: Next = () => null): void {
+  const latest = useRef(last);
+  latest.current = last;
+  useLayoutEffect(
+    () => () => {
+      const gone = row.current;
+      if (!gone?.contains(document.activeElement)) return;
+      const rows = document.querySelectorAll<HTMLElement>(`[data-row="${gone.dataset.row}"]`);
+      const others = neighbours(gone, [...rows]);
+      const button = (r: HTMLElement) => (r.isConnected ? r.querySelector<HTMLElement>('button') : null);
+      handOn(gone, () => others.map(button).find((b) => b) ?? latest.current());
+    },
+    [row],
+  );
+}
