@@ -14,6 +14,7 @@ import {
   keptTurns,
   leftOutNotice,
   mergePinned,
+  messageTokens,
   oldToolOutput,
   parseDigests,
   parsePinned,
@@ -27,6 +28,7 @@ import { isCompacted } from '../src/agent/storedcall';
 import { withAttached } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { stripContext } from '../src/interaction/strip';
+import { estimateTokens } from '../src/llm/tokens';
 // The built-in tools register as their modules load; edit_file and write_file are called by other names here.
 import '../src/tools/edit';
 
@@ -434,6 +436,30 @@ describe('shortenMessages', () => {
     expect(args.path).toBe('a.ts');
     expect(args.content).toMatch(CUT);
     expect(left.map((l) => l.name)).toEqual(['a write_file call']);
+  });
+
+  it.each([
+    ['code', 'const total = items.reduce((sum, item) => sum + item.price, 0);\n'],
+    ['prose', 'The quick brown fox jumps over the lazy dog and runs away from it. '],
+  ])('with real sizes, fills the room and no more, and keeps the owner’s words, next to a long call: %s', (_, line) => {
+    const sizeOf = messageTokens('m', 'preserve');
+    const tokens = (text: string) => estimateTokens(text, { model: 'm' });
+    const write = (content: string): Message => ({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.ts', content } } }],
+    });
+    const asked = 'Why does the total come out wrong for a long list? '.repeat(580);
+    const msgs = [write(line.repeat(99_000 / line.length)), tool('ok', 'write_file'), user(asked)];
+    for (const room of [12_000, 20_000, 30_000]) {
+      const { messages, left } = shortenMessages(msgs, room, sizeOf, tokens);
+      const sent = messages.map(asSent);
+      const size = sent.reduce((a, m) => a + sizeOf(m), 0);
+      expect(size).toBeLessThanOrEqual(room);
+      expect(size).toBeGreaterThan(room * 0.8);
+      expect(sent[2].content).toBe(asked);
+      expect(left.map((l) => l.name)).toEqual(['a write_file call']);
+    }
   });
 
   it('does not cut an emoji in half', () => {

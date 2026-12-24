@@ -409,24 +409,18 @@ export function shortenMessages<M extends Message>(
   sizeOf: (m: Message) => number,
   tokens: (text: string) => number,
 ): { messages: M[]; left: LeftOut[] } {
-  const whole = messages.map(withoutSent);
-  const sizes = { own: [] as number[], other: [] as number[] };
-  for (const m of whole)
-    mapTexts(m, (text, _, own) => {
-      sizes[own ? 'own' : 'other'].push(tokens(text));
-      return text;
-    });
-  const sum = (ns: readonly number[]) => ns.reduce((a, n) => a + n, 0);
-  // What can't be cut: a summary in front of a message, the JSON around a call's arguments.
-  const fixed = sum(whole.map(sizeOf)) - sum(sizes.own) - sum(sizes.other);
+  const whole = messages.map(withoutSent).map((m) => sizedTexts(m, sizeOf, tokens));
+  const sizesOf = (own: boolean) => whole.flatMap((w) => w.texts.filter((t) => t.own === own).map((t) => t.size));
+  const sizes = { own: sizesOf(true), other: sizesOf(false) };
+  const fixed = sum(whole.map((w) => w.fixed));
   const otherCap = Math.max(SHORTEST_CUT, capFor(sizes.other, room - fixed - sum(sizes.own)));
   const others = sum(sizes.other.map((n) => Math.min(n, otherCap)));
   const ownCap = Math.max(SHORTEST_CUT, capFor(sizes.own, room - fixed - others));
   const left: LeftOut[] = [];
-  const shortened = whole.map((m) => {
+  const shortened = whole.map(({ m, sizeIn }) => {
     let cut = false;
     const sent = mapTexts(m, (text, name, own) => {
-      const fitted = fitText(text, own ? ownCap : otherCap, tokens);
+      const fitted = fitText(text, own ? ownCap : otherCap, sizeIn);
       if (fitted.length >= text.length) return text;
       cut = true;
       left.push({ name, chars: text.length - fitted.length, of: text.length });
@@ -436,6 +430,42 @@ export function shortenMessages<M extends Message>(
   });
   return { messages: shortened, left };
 }
+
+/** A message with the sizes of what can be cut from it, its texts, and of what can't. */
+interface SizedTexts<M> {
+  m: M;
+  /** What can't be cut: a summary in front of a message, the JSON around a call's arguments. */
+  fixed: number;
+  texts: { own: boolean; size: number }[];
+  /** The size of a text where it stands in this message. */
+  sizeIn: (text: string) => number;
+}
+
+/**
+ * The sizes of a message's texts, which add up to the message's own: a text in a call is JSON there, and takes about
+ * half as many tokens again as it does by itself.
+ */
+function sizedTexts<M extends Message>(
+  m: M,
+  sizeOf: (m: Message) => number,
+  tokens: (text: string) => number,
+): SizedTexts<M> {
+  const texts: SizedTexts<M>['texts'] = [];
+  const emptied = mapTexts(m, (text, _, own) => {
+    texts.push({ own, size: tokens(text) });
+    return '';
+  });
+  const fixed = sizeOf({ ...m, ...emptied });
+  const scale = (sizeOf(m) - fixed) / Math.max(1, sum(texts.map((t) => t.size)));
+  return {
+    m,
+    fixed,
+    texts: texts.map(({ own, size }) => ({ own, size: size * scale })),
+    sizeIn: (text) => tokens(text) * scale,
+  };
+}
+
+const sum = (ns: readonly number[]) => ns.reduce((a, n) => a + n, 0);
 
 /** `m` as it was before anything was left out of what requests carry for it. */
 function withoutSent<M extends Message>(m: M): M {
