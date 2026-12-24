@@ -96,6 +96,8 @@ export class FakeOllama {
   requests: FakeRequest[] = [];
   /** Report prompt_eval_cached_count (newer Ollama) or leave it out (older builds). */
   reportCached = true;
+  /** Whether the final chunk says how many tokens the prompt and the reply were. */
+  reportsCounts = true;
   host = '';
   /** Answer some requests without consuming the script (e.g. compaction requests). */
   responder?: (req: FakeRequest) => Reply | undefined;
@@ -201,10 +203,9 @@ export class FakeOllama {
             message: { role: 'assistant', content: '', tool_calls: r.tool_calls },
             done: true,
             done_reason: r.doneReason ?? 'stop',
-            prompt_eval_count: promptTokens,
+            ...(this.reportsCounts ? { prompt_eval_count: promptTokens, eval_count: 10 } : {}),
             ...(this.reportCached ? { prompt_eval_cached_count: cached } : {}),
             prompt_eval_duration: Math.max(1, promptTokens - cached) * 1e6, // 1 ms per evaluated token
-            eval_count: 10,
             eval_duration: 1e8,
             load_duration: (r.loadMs ?? 1) * 1e6,
           }) + '\n',
@@ -247,6 +248,7 @@ export class FakeOllama {
     this.thinkInTemplate = false;
     this.ps = [];
     this.psCalls = 0;
+    this.reportsCounts = true;
     this.capabilities = ['completion', 'tools', 'thinking'];
     this.showing = undefined;
   }

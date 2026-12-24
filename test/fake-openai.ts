@@ -71,6 +71,8 @@ export class FakeOpenAI {
   refused = 0;
   /** Characters the server counts to a token; fewer than 4 stand for dense text that quail underestimates. */
   charsPerToken = 4;
+  /** Whether replies end with the usage chunk; a proxy that drops it, or an old server, reports no counts. */
+  reportsUsage = true;
   /** Every POST /slots/<id>?action=… in order: the slot, the action, the body and how many chats came before it. */
   slotActions: { slot: string; action: string; body: Record<string, unknown>; chatsBefore: number }[] = [];
   /** Answer every slot action with this status and message (the server's 400 or 501), instead of doing it. */
@@ -229,14 +231,15 @@ export class FakeOpenAI {
             },
           });
         else send({ choices: [{ delta: {}, finish_reason: finish }] });
-        send({
-          choices: [],
-          usage: {
-            prompt_tokens: promptTokens,
-            completion_tokens: decodeTokens,
-            ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
-          },
-        });
+        if (this.reportsUsage)
+          send({
+            choices: [],
+            usage: {
+              prompt_tokens: promptTokens,
+              completion_tokens: decodeTokens,
+              ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+            },
+          });
         if (r.sseEnd === 'no-done') return res.end();
         res.end(r.sseEnd === 'done-no-newline' ? 'data: [DONE]' : 'data: [DONE]\n\n');
       });
@@ -356,6 +359,7 @@ export class FakeOpenAI {
     this.namesSizes = true;
     this.refused = 0;
     this.charsPerToken = 4;
+    this.reportsUsage = true;
     this.slotActions = [];
     this.slotError = undefined;
     this.requests = [];

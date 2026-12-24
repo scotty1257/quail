@@ -24,6 +24,7 @@ import { explainRouterError } from './llamalog';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
 import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
+import { estimatePrompt, estimateReply } from './tokens';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
 
@@ -646,7 +647,9 @@ export class OpenAIBackend implements Backend {
     const raw = { ...cutOff, ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}) };
 
     const wallMs = Date.now() - started;
-    const decodeTokens = timings?.predicted_n ?? usage.completion_tokens ?? 0;
+    const known = `${r.provider}/${req.model}`; // the model's name in calibration.json
+    const reply = { content, thinking, tool_calls: toolCalls };
+    const decodeTokens = timings?.predicted_n ?? (usage.completion_tokens || estimateReply(known, reply));
     const reasoningReported = usage.completion_tokens_details?.reasoning_tokens;
     const base = {
       backend: this.name,
@@ -683,7 +686,8 @@ export class OpenAIBackend implements Backend {
       };
       return;
     }
-    const promptTokens = usage.prompt_tokens ?? 0;
+    // No prompt is 0 tokens long: a 0 is a server that doesn't count, like a missing usage.
+    const promptTokens = usage.prompt_tokens || estimatePrompt(known, req);
     const cached = usage.prompt_tokens_details?.cached_tokens;
     const decodeMs = ttft ? wallMs - ttft : 0;
     yield {
@@ -695,6 +699,7 @@ export class OpenAIBackend implements Backend {
       metrics: {
         ...base,
         promptTokens,
+        ...(usage.prompt_tokens ? {} : { promptEstimated: true }),
         cachedTokens: cached ?? 0,
         cachedEstimated: cached === undefined,
         evaluatedTokens: promptTokens - (cached ?? 0),

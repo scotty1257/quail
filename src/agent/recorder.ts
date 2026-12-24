@@ -170,6 +170,7 @@ export class RequestRecorder {
     const fullReprocess =
       !!extended &&
       !stats.metrics.reloaded &&
+      !stats.metrics.promptEstimated &&
       extended.promptTokens > 1024 &&
       stats.metrics.cachedTokens < extended.promptTokens * 0.5 &&
       !cacheUnseen(stats.metrics);
@@ -205,7 +206,8 @@ export class RequestRecorder {
     c.perf.add(r);
     record(r);
     // Every real count teaches the estimator this model's characters per token.
-    if (stats.metrics.promptTokens) calibrateTokens(c.model, requestChars(msgs, toolsJson), stats.metrics.promptTokens);
+    const { promptTokens, promptEstimated } = stats.metrics;
+    if (promptTokens && !promptEstimated) calibrateTokens(c.model, requestChars(msgs, toolsJson), promptTokens);
     return extended;
   }
 

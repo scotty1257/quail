@@ -1996,6 +1996,7 @@ export class Session {
       state.lastThink !== undefined &&
       o.stepThink !== state.lastThink &&
       !stats.metrics.reloaded &&
+      !stats.metrics.promptEstimated &&
       observeThinkToggle(this.model, {
         evaluated: stats.metrics.evaluatedTokens,
         promptTokens: stats.metrics.promptTokens,

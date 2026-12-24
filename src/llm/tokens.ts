@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { Message } from 'ollama';
+import type { ChatRequest } from './backend';
 import { blend, type ContentKind, calibration, updateCalibration } from './calibration';
 
 /**
@@ -36,6 +38,27 @@ export function estimateTokens(
   if (typeof o === 'number') return Math.ceil(text.length / o);
   const cpt = charsPerToken(o.kind ?? classify(text), o.model);
   return Math.ceil((text.length / cpt) * (1 + (o.headroom ?? 0.15)));
+}
+
+type Said = Pick<Message, 'content' | 'thinking' | 'tool_calls'>;
+
+/**
+ * A reply's tokens, for a server that reports none (no headroom: it stands in for a count). `model` is the name
+ * calibration knows the model by.
+ */
+export function estimateReply(model: string, m: Said): number {
+  const parts = [m.thinking, m.content, m.tool_calls?.length ? JSON.stringify(m.tool_calls) : ''];
+  return parts.reduce((a: number, text) => (text ? a + estimateTokens(text, { model, headroom: 0 }) : a), 0);
+}
+
+/**
+ * A request's prompt tokens, for a server that reports none (as estimateReply). Read as 0, they would keep the
+ * context meter empty, and the conversation would never be compacted.
+ */
+export function estimatePrompt(model: string, req: Pick<ChatRequest, 'messages' | 'tools' | 'replayThinking'>): number {
+  const tools = req.tools?.length ? estimateTokens(JSON.stringify(req.tools), { model, headroom: 0 }) : 0;
+  const sent = req.messages.map((m) => (req.replayThinking ? m : { ...m, thinking: undefined }));
+  return sent.reduce((a, m) => a + estimateReply(model, m), tools);
 }
 
 /**

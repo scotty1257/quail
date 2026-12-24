@@ -22,6 +22,7 @@ import {
 } from './backend';
 import { calibration, recordColdPrefill } from './calibration';
 import { takesThinkLevels } from './thinklevels';
+import { estimatePrompt, estimateReply } from './tokens';
 
 /** Fields newer Ollama builds add to the final chunk (not in the client's types yet). */
 interface DoneChunk {
@@ -204,21 +205,23 @@ export class OllamaBackend implements Backend {
     if (!done) throw truncatedError(`Ollama at ${shownAddress(this.host)}`);
 
     const d = done;
-    const promptTokens = d.prompt_eval_count ?? 0;
+    const promptTokens = d.prompt_eval_count || estimatePrompt(req.model, req);
     const prefillMs = (d.prompt_eval_duration ?? 0) / 1e6;
     const loadMs = (d.load_duration ?? 0) / 1e6;
-    const decodeTokens = d.eval_count ?? 0;
+    const decodeTokens = d.eval_count || estimateReply(req.model, { content, thinking, tool_calls: toolCalls });
     let cachedTokens: number;
     let cachedEstimated = false;
     if (typeof d.prompt_eval_cached_count === 'number') {
       this.caps.cachedTokenCount = true;
       cachedTokens = d.prompt_eval_cached_count;
-      if (cachedTokens === 0) recordColdPrefill(req.model, promptTokens, prefillMs);
     } else {
       this.caps.cachedTokenCount = false;
       cachedEstimated = true;
       cachedTokens = estimateCached(req.model, promptTokens, prefillMs, loadMs);
     }
+    // A cold prompt calibrates the rate, when the server counted it: one it reports as uncached, or a model just loaded.
+    const cold = cachedEstimated ? loadMs > RELOAD_MS : cachedTokens === 0;
+    if (cold && d.prompt_eval_count) recordColdPrefill(req.model, d.prompt_eval_count, prefillMs);
     yield {
       type: 'done',
       content,
@@ -227,6 +230,7 @@ export class OllamaBackend implements Backend {
       metrics: {
         backend: this.name,
         promptTokens,
+        ...(d.prompt_eval_count ? {} : { promptEstimated: true }),
         cachedTokens,
         cachedEstimated,
         evaluatedTokens: Math.max(0, promptTokens - cachedTokens),
@@ -261,13 +265,10 @@ export class OllamaBackend implements Backend {
 
 /**
  * Without a reported count: tokens the server evaluated ≈ prefill time × this model's cold prefill rate, and the
- * rest of the prompt was cached. A just-loaded model has an empty cache, which also calibrates the rate.
+ * rest of the prompt was cached. A just-loaded model has an empty cache.
  */
 function estimateCached(model: string, promptTokens: number, prefillMs: number, loadMs: number): number {
-  if (loadMs > RELOAD_MS) {
-    recordColdPrefill(model, promptTokens, prefillMs);
-    return 0;
-  }
+  if (loadMs > RELOAD_MS) return 0;
   const rate = calibration(model).coldPrefill?.tokPerMs;
   if (!rate) return 0; // unknown: assume nothing was reused rather than overstate it
   const evaluated = Math.min(promptTokens, Math.round(prefillMs * rate));

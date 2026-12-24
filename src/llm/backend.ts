@@ -77,6 +77,8 @@ export interface RequestMetrics {
   backend: string;
   /** All prompt tokens of the request (server count, or quail's estimate when the server has none). */
   promptTokens: number;
+  /** The server reported no count: promptTokens is an estimate, which nothing may be learned from. */
+  promptEstimated?: true;
   /** Prompt tokens reused from the server's KV cache. */
   cachedTokens: number;
   /** cachedTokens is inferred from prefill time rather than reported by the server. */
