@@ -137,19 +137,21 @@ function cutCall(text: string, from: number, passed: number, known: KnownTools):
   const { length } = text;
   const cutAt = (at: number) => ({ start: Math.max(from, wrapperStart(text, at)), end: length });
   const lastEnded = [...text.matchAll(CALL_ENDED)].at(-1)?.index ?? -1;
+  const wordsAfter = { json: WORDS.test(text.slice(text.lastIndexOf('"') + 1)), xml: goesOnInWords(text) };
   let next = Math.max(from, passed);
   for (const { index } of text.matchAll(CALL_START)) {
     if (index < next) continue;
     if (reply.isHopeless) return;
     if (text[index] === '<') {
-      if (index > lastEnded && isCutXml(reply, index, known)) return cutAt(index);
+      if (index > lastEnded && !wordsAfter.xml && isCutXml(reply, index, known)) return cutAt(index);
       continue;
     }
     if (reply.leftOpen(index) !== undefined && !reply.isMarked(index)) continue;
     const scan = scanFrom(index);
     const end = reply.scan(scan);
     if (end >= 0) next = end;
-    else if (index > lastEnded && isCutJson(reply, scan, index, known)) return cutAt(index);
+    else if (index > lastEnded && (scan.inString || !wordsAfter.json) && isCutJson(reply, scan, index, known))
+      return cutAt(index);
   }
   // Only the marker had come, or a part of it.
   const begun = CUT_MARKER.exec(text.slice(-MARKER_LENGTH))?.[1].length ?? 0;
@@ -163,20 +165,46 @@ function opensLine(reply: ReplyText, at: number): boolean {
   return within === 'own line' && /(?:^|\n)[ \t]*$/.test(reply.text.slice(0, wrapperStart(reply.text, at)));
 }
 
+/** Words, where JSON has none but `true`, `false` and `null`. */
+const WORDS = /\p{L}\s+\p{L}|[a-z]{6}|(?![a-z])\p{L}/iu;
+/** Arguments that are one line. When the model forgot the end of one, what follows a line break is its answer. */
+const ONE_LINE = new Set(['path', 'file_path', 'url', 'pattern', 'query']);
+
+/** Whether such an argument has words on a line below its own. */
+function goesOnBelow(key: string, value: string): boolean {
+  if (!ONE_LINE.has(key)) return false;
+  const lines = value.split('\n').filter((line) => line.trim());
+  return lines.slice(1).some((line) => !line.trimStart().startsWith('<'));
+}
+
+/** Whether the last parameter that a text in the XML shape gives a value has words after it that can't be a call's. */
+function goesOnInWords(text: string): boolean {
+  const [, key, value] = /^<parameter=([^<>\s]+)>([\s\S]*)$/.exec(text.slice(text.lastIndexOf('<parameter='))) ?? [];
+  if (value === undefined) return false;
+  const end = value.lastIndexOf('</parameter>');
+  if (end >= 0) return /^\s*[^\s<]/.test(value.slice(end + '</parameter>'.length));
+  return goesOnBelow(key, value);
+}
+
 /** The name in the JSON of a call. */
 const CALL_NAME = /"(?:name|tool|tool_name|function)"\s*:\s*"([^"]*)"/;
+
+/** The key of a call that has one for its arguments. */
+const STATES_ARGUMENTS = new RegExp(`"(?:${ARGUMENT_KEYS.join('|')})"\\s*:`);
 
 /** Whether the JSON at `start`, which `scan` found open at the reply's end, is a call. */
 function isCutJson(reply: ReplyText, scan: JsonScan, start: number, known: KnownTools): boolean {
   const json = reply.text.slice(start);
   const place = { ...reply.placeOf(start, reply.text.length), wordsFollow: true };
-  if (place.marked) {
-    const written = CALL_NAME.exec(json)?.[1];
-    if (written === undefined) return opensLine(reply, start);
-    const { name, calledAs } = resolveToolName(written, known);
-    return known.has(name) && !isQuoted(place, !!calledAs);
-  }
+  const written = CALL_NAME.exec(json)?.[1];
+  if (place.marked && written === undefined) return opensLine(reply, start);
+  const { name, calledAs } = resolveToolName(written ?? '', known);
   const calls = callsIn(parseCut(json, scan), known, () => place);
+  const given = calls.flatMap((call) => Object.entries(call.function.arguments));
+  if (given.some(([key, value]) => goesOnBelow(key, String(value)))) return false;
+  if (place.marked) return known.has(name) && !isQuoted(place, !!calledAs);
+  // A plan or a route as JSON has a name and steps too, and the key that would tell may not have come.
+  if (!name.includes('_') && !STATES_ARGUMENTS.test(json)) return false;
   // Of a definition, no more than the names of the arguments may have come.
   const mayDefine = /"(?:parameters|input_schema)"\s*:/.test(json);
   return calls.some((call) => !mayDefine || !Object.values(call.function.arguments).every(isObject));

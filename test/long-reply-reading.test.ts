@@ -64,6 +64,8 @@ const BEFORE = {
   'a call by another name': '{"name":"Bash","arguments":{"command":"ls"}}',
   'an open parameter': '<function=write_file><parameter=path>a</parameter><parameter=content>',
   'an open string': '<tool_call>{"name":"write_file","arguments":{"path":"a","content":"',
+  'an open path': '<function=read_file><parameter=path>a',
+  'an open path in JSON': '<tool_call>{"name":"read_file","arguments":{"path":"a',
   'an open code block': `${fence}xml\n`,
   'a call': '{"name":"now"}\n',
 };

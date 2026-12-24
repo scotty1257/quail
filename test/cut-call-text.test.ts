@@ -14,6 +14,8 @@ const known = new Map<string, ToolParameters>([
     },
   ],
 ]);
+// What these take comes from words that data can name as well: a workout plan, a route.
+known.set('plan', { properties: { steps: { type: 'array' } }, required: ['steps'] });
 const without = (text: string) => withoutCalls(text, known);
 
 const READ = '{"name": "read_file", "arguments": {"path": "a.txt"}}';
@@ -86,6 +88,26 @@ describe('a cut reply', () => {
   ])('keeps what the answer says after %s', (_what, call) => {
     const text = `${call}It says hello, and it goes on to`;
     expect(withoutCalls(text, known, { mayReason: true })).toBe(text);
+  });
+
+  const SAID = '\n\nThe file says hello, and\nthen it goes on to';
+  it.each([
+    ['a last bracket', '<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}'],
+    ['a last bracket, in Japanese', '<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}', '\n\n内容は'],
+    ['a quote', '<tool_call>{"name": "read_file", "arguments": {"path": "a.txt}}'],
+    ['a quote, without a marker', '{"name": "read_file", "arguments": {"path": "a.txt}}'],
+    ['the end of a parameter', '<function=read_file>\n<parameter=path>\na.txt'],
+    ['the end of the block', '<function=write_file>\n<parameter=content>\none two\n</parameter>'],
+  ])('keeps the answer after a call whose model forgot %s', (_what, call, said = SAID) => {
+    expect(without(call + said)).toBe(call + said);
+    expect(without(call)).toBe('');
+  });
+
+  it('keeps data that has a name and keys as a call of a tool has them', () => {
+    for (const text of ['{"name": "Plan", "steps": ["Warm up", "Run thr', '{"name": "plan", "steps": ["Warm up"], "da'])
+      expect(without(text)).toBe(text);
+    expect(without('{"name": "write_file", "path": "a.txt", "content": "one tw')).toBe('');
+    expect(without('{"name": "plan", "arguments": {"steps": ["Warm up", "Run thr')).toBe('');
   });
 
   it('keeps a tag the answer speaks of when it takes a call out', () => {
