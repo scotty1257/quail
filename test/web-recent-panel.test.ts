@@ -220,17 +220,13 @@ describe("Recent on a phone's width", () => {
     const menuId = betaMore()?.getAttribute('aria-controls');
     const rowMenu = body.querySelectorAll('[id]').find((e) => e.getAttribute('id') === menuId);
     await press(rowMenu?.querySelectorAll('[role="menuitem"]').find((i) => i.textContent === 'Rename'));
+    const field = () => body.querySelector('form.shell-recent-rename')?.querySelector('input');
+    await vi.waitFor(() => act(async () => expect(field()).toBeTruthy()), 4000);
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      field()?.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
     });
-    const field = body.querySelector('form.shell-recent-rename')?.querySelector('input');
-    expect(field).not.toBeNull();
-    await act(async () => {
-      field?.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
-      // The row's ⋯ takes the focus on the next frame, once the row is drawn again.
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-    expect(focused()).toBe(betaMore());
+    // The row's ⋯ takes the focus on the next frame, once the row is drawn again.
+    await vi.waitFor(() => act(async () => expect(focused()).toBe(betaMore())), 4000);
   });
 });
 

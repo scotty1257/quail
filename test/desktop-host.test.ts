@@ -23,7 +23,7 @@ import { skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { addRecord } from '../src/store/memory';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -596,7 +596,8 @@ describe('session host', () => {
   it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
-    fake.script = [{ content: 'one two three four five', delayMs: 20 }, { content: 'second' }];
+    const { until, release } = held();
+    fake.script = [{ content: 'one two three four five', until }, { content: 'second' }];
     await submit(sessionId, 'first');
     for (const text of ['next', 'later']) {
       const q = request('turn.submit', { sessionId, text, queue: true });
@@ -606,6 +607,7 @@ describe('session host', () => {
     const recall = request('queue.recall', { sessionId });
     await host.handle(recall);
     expect(replyFor(recall.requestId)).toMatchObject({ ok: true, result: { text: 'later' } });
+    release();
     await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
     expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'next']);
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
@@ -614,7 +616,8 @@ describe('session host', () => {
   it('takes a queued message back by its place, finding it where it went, and nothing once it is not queued', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
-    fake.script = [{ content: 'one two three four five', delayMs: 40 }, { content: 'second' }];
+    const { until, release } = held();
+    fake.script = [{ content: 'one two three four five', until }, { content: 'second' }];
     await submit(sessionId, 'first');
     for (const text of ['next', 'later', 'last'])
       await host.handle(request('turn.submit', { sessionId, text, queue: true }));
@@ -632,6 +635,7 @@ describe('session host', () => {
     // One that is no longer queued takes nothing.
     expect(await recall({ index: 0, text: 'later' })).toMatchObject({ ok: true, result: { text: null } });
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['last'] });
+    release();
     await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
     expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'last']);
   });

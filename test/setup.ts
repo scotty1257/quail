@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { refusingRealServers } from './real-servers';
 
 /**
  * Runs before every test file: a fresh temp HOME with quail's config and data directories inside it, so no test can
@@ -28,3 +29,6 @@ process.env.QUAIL_OLLAMA_BIN = join(home, 'no-ollama');
 delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;
 delete process.env.QUAIL_VOICE_DIR;
+
+// No test asks the developer's own model servers, or openrouter.ai, for anything.
+globalThis.fetch = refusingRealServers(globalThis.fetch);

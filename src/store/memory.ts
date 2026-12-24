@@ -336,8 +336,8 @@ export function restoreRecord(uid: string): boolean {
   return setStatus(uid, ['deleted', 'superseded'], 'active', 'restore');
 }
 
-/** Active memories, newest first. */
-export function activeRecords(limit = 500): MemoryRecord[] {
+/** Active memories, newest first: all of them, or the newest `limit`. A negative LIMIT is none in SQLite. */
+export function activeRecords(limit = -1): MemoryRecord[] {
   return (
     getDb()
       .prepare(`SELECT * FROM memories WHERE status = 'active' ORDER BY created DESC, id DESC LIMIT ?`)

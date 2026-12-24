@@ -145,6 +145,16 @@ describe('the saved-conversations store', () => {
     expect(l.rows()).toEqual(['a', 'b']);
   });
 
+  it('gives a search its hits once the connection is back when it dropped before the answer', async () => {
+    const engine = fakeEngine([row('a', 2, { title: 'Fix the parser' })]);
+    let drops = 2;
+    const store = savedStore((async (method: string, params: Record<string, unknown>) => {
+      if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
+      return (engine.request as (m: string, p: unknown) => Promise<unknown>)(method, params);
+    }) as never);
+    expect((await store.search('parser')).map((r) => r.id)).toEqual(['a']);
+  });
+
   it('renames through the engine, and every listener sees the new title', async () => {
     const engine = fakeEngine([row('a', 2), row('b', 1)]);
     const store = savedStore(engine.request);

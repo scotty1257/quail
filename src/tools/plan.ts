@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, type PlanStep, traitsFor } from './registry';
+import { defineTool, givenNumber, type PlanStep, traitsFor } from './registry';
 
 const mark: Record<PlanStep['status'], string> = { pending: '[ ]', in_progress: '[>]', done: '[x]' };
 
@@ -77,6 +77,8 @@ function repeatNote(startedAgain: number | undefined, sameStepsOnly: boolean): s
  * tool calls; quail re-shows the plan on every step and the model just ticks steps off. start=N also ticks every
  * earlier step, because models often skip the done calls when they move on. The calls are idempotent: local models
  * often resend the plan they already wrote, or start the step they are on, and neither should reset their progress.
+ * A start or done of 0 or less counts as left out. Any other number that is no step, such as 1.5, refuses the whole
+ * call and changes nothing.
  */
 export const planTool = defineTool({
   name: 'plan',
@@ -93,17 +95,19 @@ export const planTool = defineTool({
     a.steps
       ? `${a.steps.length} steps`
       : [a.done && `✓ ${a.done}`, a.start && `→ ${a.start}`].filter(Boolean).join(' '),
-  async run({ steps, start, done }, ctx) {
+  async run({ steps, ...numbers }, ctx) {
+    const start = givenNumber(numbers.start);
+    const done = givenNumber(numbers.done);
     let plan = [...(ctx.plan ?? [])].map((s) => ({ ...s }));
     const newSteps = (steps ?? []).map((text) => String(text).trim()).filter(Boolean);
     const unchanged = newSteps.length > 0 && sameSteps(plan, newSteps);
     if (newSteps.length && !unchanged) plan = newSteps.map((text) => ({ text, status: 'pending' as const }));
     if (!plan.length)
       return { output: 'There is no plan yet. Call plan with steps first.', isError: true, summary: 'no plan' };
-    const bad = [done, start].find((n) => n !== undefined && (n < 1 || n > plan.length));
+    const bad = [done, start].find((n) => n !== undefined && !(Number.isInteger(n) && n <= plan.length));
     if (bad !== undefined)
       return {
-        output: `There is no step ${bad}; the plan has ${plan.length} steps.`,
+        output: `There is no step ${bad}: the steps are numbered 1 to ${plan.length}. Nothing was changed; send the call again with a step from 1 to ${plan.length}, or leave that number out.`,
         isError: true,
         summary: 'no such step',
       };

@@ -3,6 +3,7 @@ import pkg from '../package.json';
 import { type CliArgs, parseCliArgs, UsageError } from './cli/args';
 import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
+import { refuseUnreadFlags } from './cli/flags';
 import { HELP } from './cli/help';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
@@ -20,6 +21,7 @@ async function main() {
     fail(
       `Unknown command ${chalk.bold(argv[0])}. Did you mean ${chalk.bold(`quail ${meant}`)}? To send it as a chat message, run ${chalk.bold(`quail chat ${argv[0]}`)}`,
     );
+  refuseUnreadFlags(args);
   const config = startupConfig(args);
   return (commandFor(args.sub) ?? sessionCommand)(config, args);
 }

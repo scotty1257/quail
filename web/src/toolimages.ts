@@ -1,4 +1,4 @@
-import type { Connection } from './connection';
+import { type Connection, connectionDropped } from './connection';
 
 /** A tool's saved image as the page holds it: the bytes from the engine and the type it said they are. */
 export interface ToolImageBytes {
@@ -43,7 +43,7 @@ export async function readToolImage(
     const { result, bytes } = await connection.requestBinary('image.read', { sessionId, path });
     return { bytes, mime: typeof result.mime === 'string' ? result.mime : 'image/png' };
   } catch (e) {
-    if ((e as { code?: unknown } | undefined)?.code === 'offline') throw new ImageUnreachable();
+    if (connectionDropped(e)) throw new ImageUnreachable();
     throw new ImageNotFound();
   }
 }

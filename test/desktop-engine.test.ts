@@ -22,6 +22,7 @@ import {
 import { type Config, DEFAULTS } from '../src/config';
 import type { FramePort } from '../src/engine/channel';
 import { PROTOCOL } from '../src/engine/protocol';
+import { CAPTURE_EXIT_MS } from '../src/memory/capture';
 import * as store from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
 import { FakeOllama } from './fake-ollama';
@@ -302,7 +303,14 @@ describe('the engine process', () => {
       closeDb: () => steps.push('closeDb'),
       startMcp: (c) => {
         startedWith = c;
-        return { ready: Promise.resolve(), status: () => [], reload: async () => [], stop: () => steps.push('stop') };
+        return {
+          ready: Promise.resolve(),
+          status: () => [],
+          reload: async () => [],
+          applySwitches: async () => {},
+          stopUnused: () => {},
+          stop: () => steps.push('stop'),
+        };
       },
     });
     expect(startedWith).toBe(config);
@@ -403,8 +411,8 @@ describe("the engine's own process", () => {
     engine = undefined;
   });
 
-  it("guards a shutdown with the engine's own five seconds", () => {
-    expect(ENGINE_SHUTDOWN_GUARD_MS).toBe(5_000);
+  it('gives a shutdown five seconds for saving, after the time a last memory capture may take', () => {
+    expect(ENGINE_SHUTDOWN_GUARD_MS).toBe(CAPTURE_EXIT_MS + 5_000);
   });
 });
 

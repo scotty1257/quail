@@ -23,6 +23,7 @@ import { DEFAULTS } from '../src/config';
 import { loadSettings, type TrustNeeds, trustedInstructions, trustedSummary, trustProject } from '../src/settings';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { shouldOfferTrust, type TrustChoice, trustPickerKey, trustPickerText } from '../src/ui/trustpicker';
+import { watchWrites } from './helpers';
 
 beforeEach(() => {
   vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-picker-data-')));
@@ -175,11 +176,9 @@ function terminal() {
   stdout.columns = 120;
   stdout.rows = 40;
   let all = '';
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    all += String(chunk);
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    all += chunk;
+  });
   return { stdin, stdout, text: () => all };
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -217,8 +216,7 @@ describe('the picker on screen', () => {
     stdin.write('2');
     await wait(50);
     stdin.write('\x03');
-    await wait(50);
-    expect(chosen).toEqual(['trust', 'quit']);
+    await vi.waitFor(() => expect(chosen).toEqual(['trust', 'quit']), 4000);
     app.unmount();
   });
 });

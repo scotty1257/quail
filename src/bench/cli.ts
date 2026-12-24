@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
 import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
 import { dataDir } from '../paths';
 import { theme } from '../style';
+import { wholeNumber } from '../util/number';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { type ReplayOptions, runForced } from './forced';
 import { liveTotals, runLive, sessionFixture, TIMED_OUT } from './live';
@@ -66,16 +68,18 @@ function resultsPath(label: string) {
 }
 
 function fixtures(dir?: string): Fixture[] {
-  if (dir) return loadFixtures(resolve(dir));
+  if (dir) {
+    const found = loadFixtures(resolve(dir));
+    if (!found.length) fail(`no fixtures in ${dir}`);
+    return found;
+  }
   return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
 }
 
 function tasks(arg?: string) {
-  if (!arg) return LIVE_TASKS;
-  const want = arg.split(',').map((s) => s.trim());
-  const unknown = want.filter((w) => !LIVE_TASKS.some((t) => t.id === w));
+  const { tasks: picked, unknown } = namedTasks(LIVE_TASKS, arg);
   if (unknown.length) fail(`unknown task(s): ${unknown.join(', ')} — have: ${LIVE_TASKS.map((t) => t.id).join(', ')}`);
-  return LIVE_TASKS.filter((t) => want.includes(t.id));
+  return picked;
 }
 
 function isolateDb() {
@@ -162,6 +166,8 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
     }
 
     case 'run': {
+      // Read before the replay, which takes minutes: a mistyped task must not be found out after it.
+      const ts = tasks(a.tasks);
       const fx = fixtures(a.fixtures);
       const header = await benchHeader(config, model, a.label ?? 'run', settings);
       let forced: BenchResult['forced'];
@@ -170,7 +176,6 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
         forced = await runForced(config.host, fx, replay);
       } else say(dim('no fixtures yet: skipping forced replay (quail bench record)'));
       isolateDb();
-      const ts = tasks(a.tasks);
       say(dim(`live · ${ts.length} tasks · think ${settings.think}`));
       const { results } = await runLive(config, ts, { model, log: say });
       return finish({ ...header, forced, live: { tasks: results, totals: liveTotals(results) } }, a.out);
@@ -317,15 +322,23 @@ async function verifyPrefixes({ config, model, a, settings, replay, replayThinki
   return;
 }
 
+/** The depths `--depths 8k,16k` names, in tokens: whole numbers, with k for 1,024. */
+function parseDepths(text: string): number[] {
+  return text.split(',').map((word) => {
+    const [, digits, k] = /^\s*(\d+)(k?)\s*$/i.exec(word) ?? [];
+    const n = wholeNumber(digits, 1);
+    if (n === undefined) fail(`--depths takes token counts such as 8k,16k,32768 (got "${word.trim()}")`);
+    return k ? n * 1024 : n;
+  });
+}
+
 /** Effective context: plant facts early, ask for them late, and save the deepest depth that held. */
 async function probeContext({ config, model, a, settings }: BenchRun) {
   const { fillerCorpus, probeDepth, saveBudget, effectiveBudget } = await import('./context');
   const ctx = numCtx(config, model);
-  const depths = (a.depths ?? '8k,16k,32k,64k')
-    .split(',')
-    .map((d) => Math.round(parseFloat(d) * (/k$/i.test(d.trim()) ? 1024 : 1)))
-    .filter((d) => d > 0);
+  const depths = parseDepths(a.depths ?? '8k,16k,32k,64k');
   const usable = depths.filter((d) => d <= ctx - 1024);
+  if (!usable.length) fail(`no depth fits num_ctx ${ctx}: the deepest it can test is ${ctx - 1024} tokens`);
   if (usable.length < depths.length)
     say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
   say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));

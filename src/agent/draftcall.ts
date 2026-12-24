@@ -1,7 +1,7 @@
 import type { DraftedCall } from '../llm/backend';
+import { resolveToolName } from '../llm/toolnames';
 import { type ToolDef, traitsOf } from '../tools/registry';
 import type { AgentEvent } from './events';
-import { resolveToolName } from './toolcall';
 
 /** The `path` argument at the head of unfinished argument JSON, once its closing quote has arrived. */
 const PATH_ARGUMENT = /"path"\s*:\s*("(?:[^"\\]|\\.)*")/;

@@ -29,6 +29,8 @@ function quail(...args: string[]) {
   return spawnSync(process.execPath, [bundle, ...args], {
     cwd: home,
     encoding: 'utf8',
+    // A command that should have been refused may run instead, and a server would run for ever.
+    timeout: 10_000,
     env: { PATH: process.env.PATH ?? '', HOME: home },
   });
 }
@@ -52,5 +54,14 @@ describe('a command line quail cannot read', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/needs a value/);
     expect(r.stderr).not.toMatch(/\n\s+at /);
+  });
+});
+
+describe('a flag the subcommand does not read', () => {
+  it('is refused by name, with the ones it takes, before anything starts', () => {
+    const r = quail('serve', '--port', '0', '--host', '0.0.0.0');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("quail serve doesn't take --host. It takes --auto, --port, --token.");
+    expect(r.stdout).toBe('');
   });
 });

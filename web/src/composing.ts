@@ -2,7 +2,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import { routeInput } from '../../src/interaction/input';
 import { type Attachment, attachmentFrom, type Picture } from './attachment';
 import { type CommandEntry, completeMention, mentionAt, queuedRecall, recalledFrom, sendLine } from './composer';
-import type { Connection } from './connection';
+import { type Connection, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
@@ -40,10 +40,11 @@ function mergedCommands(r: CommandListReply): CommandEntry[] {
 /**
  * Asks the engine for the commands `sessionId`'s menu offers: that conversation's skills (a trusted project's
  * included), or on home the user's alone. When the engine refuses the conversation (notFound: one this page no
- * longer follows), the list without one, so the built-ins always show. Rejects only when that fails too.
+ * longer follows), the list without one, so the built-ins always show. Rejects only when that fails too. A dropped
+ * connection is no refusal: the same list is asked for again, or the menu would lack the conversation's own skills.
  */
 async function askForCommands(connection: Pick<Connection, 'request'>, sessionId?: string): Promise<CommandEntry[]> {
-  const ask = (params: { sessionId?: string }) => connection.request('command.list', params);
+  const ask = (params: { sessionId?: string }) => untilAnswered(() => connection.request('command.list', params));
   const reply = sessionId ? await ask({ sessionId }).catch(() => ask({})) : await ask({});
   return mergedCommands(reply);
 }

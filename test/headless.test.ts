@@ -231,6 +231,43 @@ describe('quail -p when quail stops the turn early', () => {
       error: expect.stringMatching(/empty reply/),
     });
   }, 60_000);
+
+  /** A file that fails the check, then an empty reply: the check sends the model back to work. */
+  const brokenThenEmpty = [
+    { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'x.txt', content: 'bad\n' } } }] },
+    { content: '' },
+  ];
+  /** Runs it with a check that wants "good" in x.txt; the exit code and the JSON result. */
+  async function runWithCheck(): Promise<{ code: number; result: Record<string, unknown> }> {
+    const { home, cwd } = dirs();
+    writeConfig(home, `${testConfig()}[checks]\nverify = "grep -q good x.txt"\n`);
+    const words = ['-m', 'small', '--auto', '--output-format', 'json', 'code', '-p', 'make x good'];
+    const done = await quail(home, cwd, words).then(
+      ({ stdout }) => ({ code: 0, stdout }),
+      (e: { code: number; stdout: string }) => e,
+    );
+    return { code: done.code, result: JSON.parse(done.stdout) };
+  }
+
+  it('exits 0 when the model sent an empty reply part way and then finished the work', async () => {
+    const fix = { path: 'x.txt', old_string: 'bad', new_string: 'good' };
+    fake.script = [
+      ...brokenThenEmpty,
+      { tool_calls: [{ function: { name: 'edit_file', arguments: fix } }] },
+      { content: 'All fixed.' },
+    ];
+    const { code, result } = await runWithCheck();
+    expect(result).toMatchObject({ result: 'All fixed.', is_error: false });
+    expect(result.error).toBeUndefined();
+    expect(code).toBe(0);
+  }, 60_000);
+
+  it('exits 1 when the model was sent back to work and only sent empty replies', async () => {
+    fake.script = [...brokenThenEmpty, ...Array.from({ length: 6 }, () => ({ content: '' }))];
+    const { code, result } = await runWithCheck();
+    expect(result).toMatchObject({ is_error: true, error: expect.stringMatching(/empty reply/) });
+    expect(code).toBe(1);
+  }, 60_000);
 });
 
 describe('quail subcommands', () => {

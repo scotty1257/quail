@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { lstat, readdir, stat } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   buildMatchesCard,
@@ -11,8 +12,11 @@ import {
 } from '../interaction/card';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
+import { decodeText, linesIn, linesInFile } from '../util/filetext';
+import { bytes } from '../util/format';
+import { readPlainFile, specialFileNote, specialKind, specialKindAt } from '../util/plainfile';
 import { notFoundHint } from './nearfiles';
-import { defineTool, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -89,16 +93,36 @@ const REREAD_MAX_CHARS = 8000;
 /** How many lines read_file returns when the call gives no limit. */
 const READ_LIMIT = 400;
 
+/** The most characters read_file returns. */
+const READ_MAX_CHARS = 30_000;
+
+/** The biggest file read_file loads whole. Of a bigger one it reads only up to the lines asked for. */
+const LOADED_MAX_BYTES = 5_000_000;
+
+/** What read_file keeps free, of READ_MAX_CHARS, for the note after the lines of a file it didn't read to the end. */
+const NOTE_CHARS = 200;
+
+/** Lines of the text file at `abs`, which has `size` bytes; undefined for a binary file. */
+async function readRange(abs: string, size: number, start: number, count: number, signal: AbortSignal) {
+  if (size > LOADED_MAX_BYTES) {
+    const perLine = String(start + count).length + 2; // the number, the bar and the newline
+    return linesInFile(abs, { start, count, room: READ_MAX_CHARS - NOTE_CHARS, perLine, signal });
+  }
+  const text = decodeText(await readPlainFile(abs));
+  return text.includes('\u0000') ? undefined : linesIn(text, start, count);
+}
+
 /** How many lines above a `path:line` location read_file starts, so the named line sits near the top of the output. */
 const LINES_ABOVE = 10;
 
 /**
  * Turns a `path:line` or `path:line:column` location, as grep, compiler errors and tracebacks print it, into the file
- * and an offset LINES_ABOVE lines before the line. An explicit offset wins, and a Windows drive path (`C:\x`) has no
- * line suffix, so it is left alone. Pure, so the admission step can run it before the permission checks.
+ * and an offset LINES_ABOVE lines before the line. An explicit offset wins, unless it is 0 or less (see givenNumber).
+ * A Windows drive path (`C:\x`) has no line suffix, so it is left alone. Pure, so the admission step can run it before
+ * the permission checks.
  */
 export function splitLineSuffix<A extends { path: string; offset?: number }>(args: A): A {
-  if (args.offset !== undefined) return args;
+  if (givenNumber(args.offset) !== undefined) return args;
   const m = /^(.+?):(\d+)(?::\d+)?$/.exec(args.path);
   if (!m) return args;
   const split = { ...args, path: m[1], offset: Math.max(1, Number(m[2]) - LINES_ABOVE) };
@@ -136,32 +160,34 @@ export const readFileTool = defineTool({
       return { output: `File not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
     if (info.isDirectory())
       return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
-    if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };
-    const text = await readFile(abs, 'utf8');
-    if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
-    // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
-    const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+    const special = specialKind(info);
+    if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
+    const start = Math.max(1, Math.floor(offset));
+    // A limit below 1 would read nothing, which no call means: it counts as left out.
+    const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
+    const range = await readRange(abs, info.size, start, count, ctx.signal);
+    if (!range) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
+    const { lines: slice, total } = range;
     // A range with no lines in it gets a sentence, never an empty result: a small model paging past the end (or
     // re-reading its old range after an edit shortened the file) can't tell an empty answer from a failed read.
-    if (text === '') return { output: `${path} is empty.`, summary: 'empty' };
-    const start = Math.max(1, Math.floor(offset));
-    if (start > lines.length) {
-      const length = `${lines.length} line${lines.length === 1 ? '' : 's'}`;
+    if (total === 0) return { output: `${path} is empty.`, summary: 'empty' };
+    if (total !== undefined && start > total) {
+      const length = `${total} line${total === 1 ? '' : 's'}`;
       return {
         output: `${path} has ${length}, so there is nothing at line ${namedLine.get(args) ?? start}. Read it from an earlier offset.`,
         summary: 'past the end',
       };
     }
-    // A limit below 1 would read nothing, which no call means: it counts as left out.
-    const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
-    const slice = lines.slice(start - 1, start - 1 + count);
     const width = String(start + slice.length).length;
     const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
+    const next = start + slice.length;
     const more =
-      start - 1 + slice.length < lines.length
-        ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)`
-        : '';
-    const output = truncate(body + more, 30000);
+      total === undefined
+        ? `\n… more lines follow: read on with offset ${next}, or use grep to find a place in this file (${bytes(info.size)})`
+        : next <= total
+          ? `\n… ${total - next + 1} more lines (use offset)`
+          : '';
+    const output = truncate(body + more, READ_MAX_CHARS);
     if (ctx.inContext?.('read_file', output)) {
       // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
       // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
@@ -290,11 +316,17 @@ export const grepTool = defineTool({
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
+    // rg passes over a pipe or device it meets in a folder, but reads one it is given, and never comes back.
+    const special = await specialKindAt(target);
+    if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
     const blocked = blockedFiles(ctx);
     const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
     if (glob) args.push(`--glob=${glob}`);
+    const inRepo = inGitRepo(target);
+    if (!inRepo) args.push(...outsideGitFlags(target)); // after the model's glob: the last glob that matches wins
+    const nothingNote = inRepo ? HIDDEN_NOTE : OUTSIDE_GIT_NOTE;
     const search = (flags: string[]) =>
-      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], pattern, target, ctx, blocked);
+      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], pattern, target, ctx, blocked, nothingNote);
     // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
     // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
     const withCaseRetry = async (flags: string[]) => {
@@ -318,6 +350,32 @@ export const grepTool = defineTool({
   },
 });
 
+/**
+ * Whether `abs` is in a git repository, told as rg tells it: by a .git in the folder or one above it (a file, not a
+ * folder, in a worktree).
+ */
+function inGitRepo(abs: string): boolean {
+  let dir = realTarget(abs) ?? abs;
+  while (!existsSync(join(dir, '.git'))) {
+    if (dir === dirname(dir)) return false;
+    dir = dirname(dir);
+  }
+  return true;
+}
+
+/**
+ * How rg searches outside a git repository. There it ignores .gitignore unless told not to, and filled the results
+ * with matches in node_modules (#322); the folders list_dir skips are skipped too, since many such projects have no
+ * .gitignore. In a repository .gitignore alone decides: a build folder that is tracked is source.
+ *
+ * A search in or under one of those folders was asked for by name, so it doesn't follow .gitignore: a `dist/**` there
+ * would hide everything in the folder.
+ */
+function outsideGitFlags(target: string): string[] {
+  const named = target.split('/').some((name) => IGNORED.has(name));
+  return [...(named ? [] : ['--no-require-git']), ...[...IGNORED].map((name) => `--glob=!${name}`)];
+}
+
 /** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
 const PLAIN_TEXT_NOTE = "Searched as plain text: the pattern isn't a valid regex.";
 
@@ -337,7 +395,7 @@ const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e),
 /**
  * Runs rg with `args` and formats its matches as file:line:text, leaving out files the deny or ask rules cover. The
  * first search and the plain-text retry both come through here, so their filtering can't differ. Rejects when rg fails
- * (exit 1 means no matches, not a failure).
+ * (exit 1 means no matches, not a failure). `nothingNote` follows "No matches.": it says what wasn't searched.
  */
 async function searchWithRg(
   args: string[],
@@ -345,6 +403,7 @@ async function searchWithRg(
   target: string,
   ctx: { cwd: string; signal: AbortSignal },
   blocked: ReturnType<typeof blockedFiles>,
+  nothingNote: string,
 ) {
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
@@ -390,7 +449,7 @@ async function searchWithRg(
       .filter((p) => !blocked.test(p))
       .map((p) => shownPath(ctx.cwd, p)),
   );
-  if (!lines.length) return { output: `No matches.\n${HIDDEN_NOTE}${skipped}${blocked.note()}`, summary: 'no matches' };
+  if (!lines.length) return { output: `No matches.\n${nothingNote}${skipped}${blocked.note()}`, summary: 'no matches' };
   const cut = cutNote(lines.length, overCap, stopped, dropped);
   return {
     output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
@@ -564,6 +623,10 @@ function runRg(
  */
 const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give their path to search them.";
 
+/** HIDDEN_NOTE for a search outside a git repository, which skips more (outsideGitFlags). */
+const OUTSIDE_GIT_NOTE =
+  "Hidden folders, .gitignore'd files, and folders like node_modules, dist and build were skipped; give their path to search them.";
+
 /**
  * The files rg could not read, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
  * file it can't open (permission denied) and for a bad pattern or path. Only the first is a partial result, so any
@@ -721,10 +784,10 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (!s || s.isSymbolicLink()) return;
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-      } else if (s.size >= 2_000_000) {
+      } else if (s.isFile() && s.size >= 2_000_000) {
         skipped ||= !blocked.covers(p);
-      } else if (!blocked.test(p)) {
-        const text = await readFile(p, 'utf8').catch(() => {
+      } else if (s.isFile() && !blocked.test(p)) {
+        const text = await readPlainFile(p).then(decodeText, () => {
           skipped = true;
           return '';
         });

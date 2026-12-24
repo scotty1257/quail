@@ -17,6 +17,7 @@ const beforeRead = vi.hoisted(() => ({ hook: undefined as undefined | ((path: st
 vi.mock('../src/util/smallfile', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/util/smallfile')>();
   return {
+    ...real,
     readSmallFile: (...args: Parameters<typeof real.readSmallFile>) => {
       beforeRead.hook?.(args[0]);
       return real.readSmallFile(...args);

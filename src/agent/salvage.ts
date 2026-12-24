@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import type { ToolCall } from 'ollama';
+import { resolveToolName } from '../llm/toolnames';
 import { resolvePath } from '../pathutil';
 import { targetPath } from '../tools/edit';
 import type { ToolDef } from '../tools/registry';
-import { resolveToolName } from './toolcall';
 
 /**
  * Salvaging a write_file whose reply hit its token limit mid-content. A long file can take minutes to generate on the

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Message } from 'ollama';
 import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
@@ -19,8 +19,9 @@ import { isHosted } from '../llm/providers';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
-import { listProjectFiles, projectFiles, sh } from '../repo/project';
+import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
+import type { Listing } from '../repo/tree';
 import { decide, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
@@ -553,18 +554,19 @@ function visibleFiles(s: Session, files: string[]): string[] {
 
 /**
  * Code mode's <project_files> block: the Environment, the trusted project instructions, the file list and the repo
- * map, as the system prompt carried them before they moved out of it. `files` is the list it was built from, which
+ * map, as the system prompt carried them before they moved out of it. `listing` is the list it was built from, which
  * later "Files changed this session" lines are measured against, or undefined when the files could not be listed
  * (listProjectFiles): the block then says so, and no changes are measured until a block with a list goes out. The map is the tree-sitter one once the index has
  * settled, else the regex fallback (repoMapText). Several thousand tokens: it is sent once per conversation, and again
  * only when compaction or a cut took the message that carried it.
  */
-export function projectFilesBlock(s: Session): { text: string; files: string[] | undefined } {
+export function projectFilesBlock(s: Session): { text: string; listing: Listing | undefined } {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
   const denied = deniedInPrompt(s.settings.rules, cwd);
   const listed = listProjectFiles(cwd);
-  const files = listed && visibleFiles(s, listed);
+  const listing = listed && { ...listed, paths: visibleFiles(s, listed.paths) };
+  const files = listing?.paths;
   const map = repoMapText(cwd, files ?? [], denied);
   // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
   const instructions = trustedInstructions(cwd)
@@ -593,7 +595,7 @@ export function projectFilesBlock(s: Session): { text: string; files: string[] |
       : '## Files\n(the file list could not be read: use list_dir and grep)',
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
   ];
-  return { text: `<project_files>\n${sections.filter(Boolean).join('\n\n')}\n</project_files>`, files };
+  return { text: `<project_files>\n${sections.filter(Boolean).join('\n\n')}\n</project_files>`, listing };
 }
 
 /** The most created and deleted files one "Files changed this session" message names. */
@@ -602,19 +604,22 @@ const CHANGED_FILES_SHOWN = 20;
 /**
  * The files created (`+`) and deleted (`-`) in `now` since the list `before` was sent, one per line, or '' when
  * none were. A build that writes hundreds of untracked files is cut to CHANGED_FILES_SHOWN lines and a count.
+ *
+ * A path in only one of them may have been there all along. Outside git a list can stop early or lack a folder's
+ * files (#341), and `git init` turns a list with folders and ignored files into git's, which has neither (#381). So a
+ * path is called deleted only when `gone` finds nothing there or only its case changed, and created only when `before`
+ * covered it.
  */
-export function filesChanged(before: ReadonlySet<string>, now: readonly string[]): string {
-  const current = new Set(now);
-  const lines = [
-    ...[...current]
-      .filter((f) => !before.has(f))
-      .sort()
-      .map((f) => `+ ${f}`),
-    ...[...before]
-      .filter((f) => !current.has(f))
-      .sort()
-      .map((f) => `- ${f}`),
-  ];
+export function filesChanged(before: Listing, now: readonly string[], gone: (file: string) => boolean): string {
+  // Git composes accents (NFC) the disk may hold decomposed, and names a repository inside the project `lib/`.
+  const key = (f: string) => f.normalize('NFC').replace(/\/$/, '');
+  const old = new Set(before.paths.map(key));
+  const current = new Set(now.map(key));
+  const created = [...new Set(now)].filter((f) => !old.has(key(f)) && before.covers(f));
+  // On a disk that ignores case, as the Mac's does, the old name of `Button.tsx` → `button.tsx` still finds the file.
+  const recased = new Set(created.map((f) => key(f).toLowerCase()));
+  const deleted = before.paths.filter((f) => !current.has(key(f)) && (recased.has(key(f).toLowerCase()) || gone(f)));
+  const lines = [...created.sort().map((f) => `+ ${f}`), ...[...new Set(deleted)].sort().map((f) => `- ${f}`)];
   const more = lines.length - CHANGED_FILES_SHOWN;
   return [...lines.slice(0, CHANGED_FILES_SHOWN), ...(more > 0 ? [`… ${more} more`] : [])].join('\n');
 }
@@ -768,7 +773,9 @@ export function createSession(o: {
       : prompt;
   // The <project_files> block this session last sent, and the files it listed. The conversation's projectFiles memo
   // says whether a message still carries it.
-  let shownProject: { block: string; files?: ReadonlySet<string> } | undefined;
+  let shownProject: { block: string; listing?: Listing } | undefined;
+  const projectShown = (s: Session) =>
+    !!shownProject && s.conversation.view.told.projectFiles?.text === shownProject.block;
 
   /**
    * Code mode's project block for this turn: the whole block when no message in the conversation carries it (the
@@ -779,9 +786,9 @@ export function createSession(o: {
    */
   function projectContext(s: Session): string | undefined {
     const told = s.conversation.view.told;
-    if (!shownProject || told.projectFiles?.text !== shownProject.block) {
+    if (!shownProject || !projectShown(s)) {
       const built = projectFilesBlock(s);
-      shownProject = { block: built.text, files: built.files && new Set(built.files) };
+      shownProject = { block: built.text, listing: built.listing };
       // Told once the message carrying it is in the conversation (a hook may still block it).
       s.turnTells.projectFiles = built.text;
       s.turnTells.projectChanges = ''; // the list just sent is current
@@ -789,9 +796,11 @@ export function createSession(o: {
     }
     // A listing that failed (git timed out) says nothing about what changed: read as such, every file was deleted.
     const listed = listProjectFiles(s.cwd);
-    if (!shownProject.files || !listed) return;
+    const sent = shownProject.listing;
+    if (!sent || !listed) return;
     // Measured against the list as the rules show it now, so a file a newly added deny rule hides is not "deleted".
-    const changes = filesChanged(new Set(visibleFiles(s, [...shownProject.files])), visibleFiles(s, listed));
+    const before = { ...sent, paths: visibleFiles(s, sent.paths) };
+    const changes = filesChanged(before, visibleFiles(s, listed.paths), (f) => isGone(join(s.cwd, f)));
     if (changes === (told.projectChanges?.text ?? '')) return;
     s.turnTells.projectChanges = changes;
     const list = changes ? `\n${changes}` : ' none, the file list sent before is current again';
@@ -824,11 +833,8 @@ export function createSession(o: {
     const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
-      // The first turn waits (briefly) for the tree-sitter repo map, so the project block carries it.
-      await Promise.race([
-        prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)),
-        new Promise((r) => setTimeout(r, 15000)),
-      ]);
+      // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
+      if (!projectShown(s)) await Promise.race([prepareRepoIndex(s.cwd), new Promise((r) => setTimeout(r, 15000))]);
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
       const project = projectContext(s);
@@ -884,7 +890,7 @@ export function createSession(o: {
       0,
       taskTool(agents, { model: o.config.models.agent, main: o.model ?? o.config.models[o.mode] }),
     );
-  if (o.mode === 'code') void prepareRepoIndex(o.cwd, () => projectFiles(o.cwd)); // start parsing now; the first turn waits for it
+  if (o.mode === 'code') void prepareRepoIndex(o.cwd); // start parsing now; the first turn waits for it
 
   const session = new Session({
     config: o.config,

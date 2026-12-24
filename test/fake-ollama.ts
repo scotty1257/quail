@@ -30,6 +30,13 @@ export type Reply = {
   cutArguments?: string;
   /** Stream nothing until the client gives up (watchdog tests). */
   hang?: boolean;
+  /**
+   * FakeOllama: stream nothing until this resolves, for a test that does something while the reply is awaited. A
+   * delayMs long enough on a quiet Mac runs out on a busy one, and the turn is over before the test has acted (#345).
+   */
+  until?: Promise<unknown>;
+  /** FakeOllama: content streamed before `until`, for a test that acts in the middle of a reply. */
+  first?: string;
   doneReason?: string;
   /** Stream the content, then close the response without the final chunk (a server that died mid-reply). */
   truncate?: boolean;
@@ -74,6 +81,15 @@ export const renderFake = (r: Pick<FakeRequest, 'messages' | 'tools'>) =>
         `<${m.role}>${m.thinking ? `<think>${m.thinking}</think>` : ''}${m.content}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}`,
     )
     .join('');
+
+/** A promise for a scripted reply's `until`, and the function that lets the reply go. */
+export function held(): { until: Promise<void>; release: () => void } {
+  let release = () => {};
+  const until = new Promise<void>((r) => {
+    release = r;
+  });
+  return { until, release };
+}
 
 export class FakeOllama {
   script: Reply[] = [];
@@ -167,6 +183,8 @@ export class FakeOllama {
           }
           return true;
         };
+        if (r.first && !(await send('content', r.first))) return;
+        await r.until;
         if (r.thinking && !(await send('thinking', r.thinking))) return;
         if (!(await send('content', r.content ?? ''))) return;
         if (r.truncate) return res.end();

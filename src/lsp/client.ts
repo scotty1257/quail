@@ -1,8 +1,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { languageServerEnv } from '../util/childenv';
+import { readPlainFileSync } from '../util/plainfile';
 import { type Diagnostic, frame, type IncomingMessage, normUri, takeFrames } from './protocol';
 import { languageId, type ResolvedServer } from './servers';
 
@@ -165,7 +165,7 @@ export class LspClient {
     const uri = pathToFileURL(path).href;
     let text: string;
     try {
-      text = readFileSync(path, 'utf8');
+      text = readPlainFileSync(path).toString('utf8');
     } catch {
       return uri;
     }

@@ -220,6 +220,77 @@ describe('view3d', () => {
     expect(s.viewer3d?.scene?.nextFlagId).toBe(2);
   });
 
+  // Models that fill in every parameter send 0 for the numbers they don't use (#318).
+  it('reads 0 as left out where it cannot be meant', async () => {
+    const s = await session();
+    const [, view, fit, pan, flag] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'view', preset: 'top', azimuth: 0, elevation: 0 },
+      { action: 'zoom', target: 'f2', factor: 0 },
+      { action: 'pan', direction: 'left', amount: 0 },
+      { action: 'flag', target: 'f2', text: 'check this hole', id: 0 },
+    );
+    expect(view).toContain('the top view (');
+    expect(fit).toMatch(/^Zoomed to fit f2/);
+    expect(pan).toMatch(/^Panned left by 0\.25/);
+    expect(flag).toMatch(/^Added flag 1 on f2/);
+  });
+
+  it('still takes 0 as an angle, and never adds a flag for a remove', async () => {
+    const s = await session();
+    const [, , level, removed] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'view', preset: 'top' },
+      { action: 'view', azimuth: 0, elevation: 0 },
+      { action: 'flag', target: 'f2', text: 'x', id: 0, remove: true },
+    );
+    expect(level).toContain('the front view (');
+    expect(removed).toMatch(/^There is no flag 0/);
+    expect(s.viewer3d?.scene?.flags).toEqual([]);
+  });
+
+  // A remove without an id used to pin a new flag to the piece instead (#343).
+  it('a remove that names a piece takes its only flag off', async () => {
+    const s = await session();
+    const [, , , removed] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'flag', target: 'f1', text: 'keep' },
+      { action: 'flag', target: 'f2', text: 'check this hole' },
+      { action: 'flag', target: 'F2', text: 'check this hole', remove: true },
+    );
+    expect(removed).toBe('Removed flag 2.');
+    expect(s.viewer3d?.scene?.flags).toEqual([{ id: 1, target: 'f1', text: 'keep' }]);
+  });
+
+  it('a remove that could mean several flags, or none, lists them and changes nothing', async () => {
+    const s = await session();
+    const [, none] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'flag', target: 'f2', text: 'x', remove: true },
+    );
+    expect(none).toBe('There are no flags to remove.');
+    await turn(
+      s,
+      { action: 'flag', target: 'f2', text: 'one' },
+      { action: 'flag', target: 'f2', text: 'two' },
+      { action: 'flag', target: 'f5', text: 'three' },
+    );
+    const before = structuredClone(s.viewer3d?.scene);
+    const outs = await turn(
+      s,
+      { action: 'flag', target: 'f2', text: 'one', remove: true },
+      { action: 'flag', target: 'f1', text: 'one', remove: true },
+      { action: 'flag', remove: true },
+    );
+    for (const out of outs)
+      expect(out).toBe('Give the id of the flag to remove. The flags are 1 on f2, 2 on f2 and 3 on f5.');
+    expect(s.viewer3d?.scene).toEqual(before);
+  });
+
   it('an unknown piece names the valid range and leaves the scene unchanged', async () => {
     const s = await session();
     await turn(s, { action: 'open', path: 'cube.stl' }, { action: 'color', target: 'f2', color: 'blue' });

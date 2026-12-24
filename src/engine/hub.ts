@@ -13,10 +13,11 @@ import {
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
+import { flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
-import type { ShownImage } from '../tools/registry';
+import type { ShownImage, ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { type DataContext, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
@@ -72,8 +73,9 @@ export interface HubOptions {
   /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
   offeredModels?: HostOptions['offeredModels'];
   /**
-   * The MCP servers this engine runs (the desktop app's). Every session waits for their first start, since their
-   * tools are part of the cached prompt prefix. Absent: the engine runs none (quail web).
+   * The MCP servers this engine runs (the desktop app's). Every session waits for their first start, and for a switch
+   * or a restart under way, since their tools are part of the cached prompt prefix. Absent: the engine runs none
+   * (quail web).
    */
   mcp?: McpHost;
 }
@@ -270,7 +272,10 @@ export class SessionHub {
     return 'service' in this.voiceState ? this.voiceState.service : undefined;
   }
 
-  /** Interrupt every turn, save every conversation and close them all (the server is stopping). */
+  /**
+   * Interrupt every turn, save every conversation and close them all, then remember what was just said in them (the
+   * process is stopping).
+   */
   async closeAll(): Promise<void> {
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
@@ -279,6 +284,9 @@ export class SessionHub {
     this.opening.clear();
     for (const c of all) clearTimeout(c.idleTimer);
     await Promise.all(all.map((c) => c.host.closeAll()));
+    // Here and not in the host's closeAll: only a process that is ending has to run these early. After an idle close
+    // they keep their own time.
+    await flushAllCaptures();
   }
 
   /** The conversations running now, for session.live and the server's home page. */
@@ -445,7 +453,26 @@ export class SessionHub {
       liveCwds: () => this.live().map((c) => c.cwd),
       operator: client.operator,
       mcp: this.mcp,
+      applySwitches: async () => this.mcp?.applySwitches(() => this.toolsInUse()),
     };
+  }
+
+  /** The tools of every open conversation, and of those opening: the MCP servers behind them must go on running. */
+  private toolsInUse(): ToolDef[] {
+    const hosts = [...[...this.conversations.values()].map((c) => c.host), ...this.opening];
+    return hosts.flatMap((host) => host.tools());
+  }
+
+  /** Takes a conversation that is closing out of the running ones, and lets go of the servers only it still used. */
+  private unregister(sessionId: string, conversation: Conversation): void {
+    this.conversations.delete(sessionId);
+    this.tellActivity(conversation);
+    this.stopUnusedServers();
+  }
+
+  /** Stops the MCP servers that are switched off and that no open conversation has tools of any more. */
+  private stopUnusedServers(): void {
+    this.mcp?.stopUnused(this.toolsInUse());
   }
 
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {
@@ -513,6 +540,7 @@ export class SessionHub {
       config: this.config,
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       viewers: () => conversation?.clients.size ?? 0,
+      toolsReplaced: () => this.stopUnusedServers(),
       send: (frame) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
@@ -645,14 +673,19 @@ export class SessionHub {
       detached: false,
     };
     const host = this.newHost(nobody);
-    await host.handle(
-      this.renamed(nobody, {
-        kind: 'request',
-        requestId: `reopen-${sessionId}`,
-        method: 'session.open',
-        params: { cwd: saved.cwd, resume: sessionId },
-      }),
-    );
+    this.opening.add(host);
+    try {
+      await host.handle(
+        this.renamed(nobody, {
+          kind: 'request',
+          requestId: `reopen-${sessionId}`,
+          method: 'session.open',
+          params: { cwd: saved.cwd, resume: sessionId },
+        }),
+      );
+    } finally {
+      this.opening.delete(host);
+    }
     const conversation = this.conversations.get(sessionId);
     if (!conversation) return refusal ? { refusal } : NO_SUCH_CONVERSATION;
     conversation.clients.clear();
@@ -734,8 +767,7 @@ export class SessionHub {
     conversation.idleTimer = setTimeout(() => {
       if (conversation.clients.size > 0) return;
       if (conversation.host.info()?.busy) return this.scheduleIdleClose(sessionId, conversation);
-      this.conversations.delete(sessionId);
-      this.tellActivity(conversation);
+      this.unregister(sessionId, conversation);
       const closed = conversation.host.closeAll().finally(() => this.closing.delete(sessionId));
       this.closing.set(sessionId, closed);
     }, this.idleCloseMs);
@@ -758,8 +790,7 @@ export class SessionHub {
     this.deleting.add(sessionId);
     held.push(sessionId);
     clearTimeout(conversation.idleTimer);
-    this.conversations.delete(sessionId);
-    this.tellActivity(conversation);
+    this.unregister(sessionId, conversation);
     const closed = conversation.host.closeIfIdle().then(() => undefined);
     this.closing.set(
       sessionId,
@@ -780,8 +811,7 @@ export class SessionHub {
     const conversation = this.conversations.get(sessionId);
     if (!conversation || conversation.host.info() !== undefined) return;
     clearTimeout(conversation.idleTimer);
-    this.conversations.delete(sessionId);
-    this.tellActivity(conversation);
+    this.unregister(sessionId, conversation);
     for (const client of conversation.clients) client.following.delete(sessionId);
   }
 

@@ -52,14 +52,23 @@ function provenance(r: MemoryRecord): string {
   return bits.length ? ` _${bits.join(' · ')}_` : '';
 }
 
+/** The most memories /memory prints, and the most matches a search does: a transcript is no place for thousands. */
+const LISTED = 500;
+const MATCHES = 12;
+
 function list(): MemoryCommandResult {
-  const records = activeRecords(500);
+  const all = activeRecords();
+  const records = all.slice(0, LISTED);
   if (!records.length) return { markdown: "_No memories yet. Tell me about yourself and I'll remember what matters._" };
   const groups = MEMORY_KINDS.flatMap((kind) => {
     const of = records.filter((r) => r.kind === kind);
     if (!of.length) return [];
     return [`**${title(kind)}**\n${of.map((r) => `- ${r.text} \`#${r.id}\`${provenance(r)}`).join('\n')}`];
   });
+  if (all.length > LISTED)
+    groups.push(
+      `_These are the newest ${LISTED} of ${all.length}. \`/memory search <text>\` looks through all of them._`,
+    );
   return {
     markdown: `**What I remember** _(\`/memory forget <id>\`, \`/memory undo\`)_\n\n${groups.join('\n\n')}`,
   };
@@ -67,11 +76,14 @@ function list(): MemoryCommandResult {
 
 async function search(c: Config, q: string): Promise<MemoryCommandResult> {
   if (!q) return error('Usage: /memory search <text>');
-  const facts = await recall(c, q, 12);
+  // One more than is shown, to know whether there were more.
+  const found = await recall(c, q, MATCHES + 1);
+  const facts = found.slice(0, MATCHES);
   const past = searchEpisodes(q, 5);
   if (!facts.length && !past.length) return info(`Nothing about "${q}".`);
   const parts = [];
   if (facts.length) parts.push(facts.map((m) => `- ${m.text} \`#${m.id}\``).join('\n'));
+  if (found.length > MATCHES) parts.push(`_These are the ${MATCHES} closest. Add a word to narrow it down._`);
   if (past.length)
     parts.push(
       `**Past conversations**\n${past.map((e) => `- \`${e.sessionId.slice(0, 8)}\` ${e.title} — ${e.summary} _(${day(e.at)})_`).join('\n')}`,

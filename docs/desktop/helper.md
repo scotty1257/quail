@@ -353,7 +353,12 @@ sees it, and a line replayed from a saved conversation carries the card its resu
 
 ## Protocol 1.24
 
-1.24 adds one method and optional fields, and changes no earlier shape.
+1.24 adds one method, one optional parameter and optional fields, and changes no earlier shape.
+
+A `memory.list` reply gives as
+many memories as fit in one frame, newest first, and says in `more` how many older ones it left out; a reply that holds
+them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
+`kind`, `query` and `entity`. A uid no memory has is `notFound`.
 
 A `tool_end` event's `result` may carry a `card`, for a client to draw. It has one of eight shapes, named by `kind`:
 

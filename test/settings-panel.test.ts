@@ -71,7 +71,7 @@ describe('the settings panel', () => {
     }
     stdin.write(ENTER);
     await wait(80);
-    expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = false/);
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = false/), 4000);
     expect(text()).toContain('Takes effect next time quail starts');
     expect(onClose).not.toHaveBeenCalled();
     app.unmount();
@@ -86,18 +86,18 @@ describe('the settings panel', () => {
       await wait(10);
     }
     stdin.write(ENTER);
-    await wait(80);
+    // The file starts with `true`, so the second enter counts only once the first has turned it off.
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = false/), 4000);
     stdin.write(ENTER);
     await wait(80);
-    expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = true/);
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = true/), 4000);
     app.unmount();
   });
 
   it('calls onClose on escape', async () => {
     const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     stdin.write(ESC);
-    await wait(80);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1), 4000);
     app.unmount();
   });
 });

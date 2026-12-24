@@ -291,9 +291,11 @@ describe('AGENT-11: a tool call written as text', () => {
 
   it('leaves none of its wrapper in the answer text', () => {
     for (const [what, call] of Object.entries(wrapped)) {
-      const r = extractToolCalls(`Let me look.\n${call}\nThen I will fix it.`, known);
+      // In a plain code block with words after it, a call is an example the answer shows (#354).
+      const after = what === 'a json fence' ? '' : '\nThen I will fix it.';
+      const r = extractToolCalls(`Let me look.\n${call}${after}`, known);
       expect(r.calls, what).toHaveLength(1);
-      expect(r.rest, what).toBe('Let me look.\n\nThen I will fix it.');
+      expect(r.rest, what).toBe(after ? 'Let me look.\n\nThen I will fix it.' : 'Let me look.');
     }
   });
 
@@ -353,6 +355,59 @@ describe('AGENT-11: a tool call written as text', () => {
     for (const call of [`<tool_calls>[${json}]</tool_calls>`, `<tool_call>${json}</tool_call>`]) {
       const text = `Reading it.\n\n\n\n${call}\nThen I will fix it.`;
       expect(stream(text).all).toBe('Reading it.\n\n\n\nThen I will fix it.');
+    }
+  });
+
+  it("holds back a call under another harness's name, or with a raw newline in a string (#317)", () => {
+    for (const call of [
+      '{"name":"Read","arguments":{"path":"a.ts"}}',
+      '```json\n{"name":"functions.read_file","arguments":{"path":"a.ts"}}\n```',
+      '<tool_call>{"name":"Read_File","path":"a.ts"}</tool_call>',
+      '<tool_call>{"name":"read_file","arguments":{"path":"a\n\t.ts"}}</tool_call>',
+    ]) {
+      const { live, all } = stream(`Let me look.\n${call}`);
+      expect(live, call).toBe('Let me look.\n');
+      expect(all, call).toBe('Let me look.\n');
+    }
+  });
+
+  it('holds back such a call right after a code block, with words after it (#317)', () => {
+    const block = 'Run this:\n```sh\nnpm test\n```\n';
+    const { all } = stream(`${block}{"name":"Read_File","arguments":{"path":"a.ts"}}\nThen I will fix it.`);
+    expect(all).toBe(`${block}\nThen I will fix it.`);
+  });
+
+  it('streams on past a call that the answer only quotes (#317)', () => {
+    const json = '{"name":"Read","arguments":{"path":"a.ts"}}';
+    for (const text of [
+      `quail runs \`${json}\` as read_file, and so on.`,
+      `Another harness sends this:\n\`\`\`json\n${json}\n\`\`\`\nquail runs it as read_file.`,
+      `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as read_file.`,
+    ])
+      expect(stream(text).live, text).toBe(text);
+  });
+
+  it('keeps an example call and a package.json in the answer through chatStream, and streams on (#354)', async () => {
+    const parameters = { type: 'object', properties: { action: { type: 'string' } }, required: ['action'] };
+    const tools = [{ type: 'function', function: { name: 'memory', description: 'remember', parameters } }];
+    for (const json of [
+      '{"name": "memory", "version": "1.0.0"}',
+      '{"name": "memory", "arguments": {"action": "search"}}',
+    ]) {
+      const answer = `Here it is:\n\`\`\`json\n${json}\n\`\`\`\nThen run npm install now.`;
+      ollama.script = [{ content: answer }];
+      const events: StreamEvent[] = [];
+      for await (const ev of chatStream(ollama.host, {
+        model: 'small',
+        messages: [{ role: 'user', content: 'x' }],
+        tools,
+      }))
+        events.push(ev);
+      const texts = events.flatMap((e) => (e.type === 'text' ? [e.text] : []));
+      expect(texts.join('')).toBe(answer);
+      expect(texts.at(-1), 'the words after the block arrive one by one').toBe('now.');
+      const { message } = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
+      expect(message).toEqual({ role: 'assistant', content: answer });
     }
   });
 
@@ -440,6 +495,21 @@ describe('#45: streamed tool calls keep their arguments', () => {
     expect(done).toMatchObject({
       type: 'done',
       toolCalls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+    });
+  });
+
+  it('reads arguments whose string holds a raw newline or tab, in any split (#317)', async () => {
+    const done = await toolCallsFrom([
+      {
+        tool_calls: [
+          { index: 0, id: 'a', function: { name: 'write_file', arguments: '{"path":"a.py","content":"if x:\n' } },
+        ],
+      },
+      { tool_calls: [{ index: 0, function: { arguments: '\tprint(x)\n"' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [{ function: { name: 'write_file', arguments: { path: 'a.py', content: 'if x:\n\tprint(x)\n' } } }],
     });
   });
 

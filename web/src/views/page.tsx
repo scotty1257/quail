@@ -4,7 +4,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { afterPageLoad } from '../arrive';
-import type { Connection } from '../connection';
+import { type Connection, connectionDropped } from '../connection';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -17,7 +17,11 @@ export interface Loaded<T> {
   reload: () => void;
 }
 
-/** Loads a page's data when it opens and again on reload(); an error is kept as text to show, never thrown. */
+/**
+ * Loads a page's data when it opens and again on reload(); an error is kept as text to show, never thrown. A load that
+ * failed because the connection dropped says so and is asked for again at once: the request waits for the connection,
+ * so the page fills in when it is back, with no press of Retry.
+ */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
@@ -31,7 +35,11 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
         setData(d);
         setError(undefined);
       })
-      .catch((e: Error) => live && setError(e.message));
+      .catch((e: Error) => {
+        if (!live) return;
+        setError(e.message);
+        if (connectionDropped(e)) setTick((t) => t + 1);
+      });
     return () => {
       live = false;
     };

@@ -325,6 +325,11 @@ describe('savedFile', () => {
     expect(file({ name: 'out/', mime: 'text/html' }).name).toBe('quail.html');
   });
 
+  it('keeps an emoji made of several whole, and still takes out what could disguise the name', () => {
+    expect(file({ name: '👩\u200D💻 notes.md' }).name).toBe('👩\u200D💻 notes.md');
+    expect(file({ name: 'notes\u202Egpj\u200B.md' }).name).toBe('notesgpj.md');
+  });
+
   it('saves a type it does not share as plain text, never as a page', () => {
     expect(file({ name: 'x.svg', mime: 'image/svg+xml' })).toEqual({ name: 'x.svg.txt', mime: 'text/plain' });
     expect(file({ name: 'x', mime: '' })).toEqual({ name: 'x', mime: 'text/plain' });

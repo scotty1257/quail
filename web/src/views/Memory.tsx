@@ -351,8 +351,33 @@ export function memoryStatus(state: { undoing: boolean; rebuilding: boolean }): 
 /** The icon before each of the menu's items. */
 const MENU_ICON: Record<MemoryMenuItem['id'], AppIcon> = { undo: UndoIcon, export: Download };
 
+/**
+ * The line over a list the engine cut to fit (`more` is how many it left out), or undefined when it is whole. A
+ * search looks through every memory, so it is the way to one that isn't shown.
+ */
+export function cutLine(list: { shown: number; more?: number; searching: boolean }): string | undefined {
+  if (!list.more) return undefined;
+  const [shown, all] = [list.shown, list.shown + list.more].map((n) => n.toLocaleString('en-US'));
+  return list.searching
+    ? `These are the newest ${shown} of ${all} matches. Add a word to narrow it down.`
+    : `These are the newest ${shown} of ${all}. Search looks through all of them.`;
+}
+
+/** Every memory, newest first. One reply holds what fits in a frame, so this asks for the rest until there is none. */
+async function everyMemory(request: Request): Promise<MemoryRecord[]> {
+  const all: MemoryRecord[] = [];
+  for (;;) {
+    const last = all.at(-1);
+    const { memories, more } = await request('memory.list', last ? { after: last.uid } : {});
+    all.push(...memories);
+    if (!more) return all;
+  }
+}
+
 interface MemoryData {
   memories: MemoryRecord[];
+  /** How many memories the list leaves out because they did not fit. */
+  more?: number;
   profile: Profile | null;
   people: MemoryEntity[];
   episodes: Episode[];
@@ -386,6 +411,7 @@ export function MemoryPage({
     ]);
     return {
       memories: m.memories,
+      more: m.more,
       profile: p.profile,
       people: people.people,
       episodes: episodes.episodes,
@@ -401,14 +427,13 @@ export function MemoryPage({
   };
   const actions = memoryActions(request, loaded.reload);
   const data = loaded.data;
+  const cut = data && cutLine({ shown: data.memories.length, more: data.more, searching: !!query.trim() });
 
   function exportAll() {
-    if (!data) return;
-    // The loaded list is only the matches while a search is typed, so an export fetches everything.
-    const everything = query.trim()
-      ? request('memory.list', {}).then((m) => m.memories)
-      : Promise.resolve(data.memories);
-    void everything.then((memories) => download(memories)).catch((e: Error) => setError(e.message));
+    // Asked for again: the loaded list is only the matches while a search is typed, and only what fit in a frame.
+    void everyMemory(request)
+      .then(download)
+      .catch((e: Error) => setError(e.message));
   }
 
   function download(memories: MemoryRecord[]) {
@@ -490,6 +515,7 @@ export function MemoryPage({
       <div className="field-row">
         <TextInput type="search" label="Search memory" value={query} onChange={onQuery} />
       </div>
+      {cut && <Text type="supporting">{cut}</Text>}
       <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
         <MemoryView

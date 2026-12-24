@@ -2,13 +2,13 @@ import type { Message, Tool } from 'ollama';
 import type { Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
+import { resolveToolName } from '../llm/toolnames';
 import { fromMetrics, record, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
 import { requestHash } from '../util/hash';
 import type { ToolOutcome } from './failures';
 import { unwrapCall } from './request';
-import { resolveToolName } from './toolcall';
 
 /** A request as sent, to find where the next one stops extending it. */
 export interface SentRequest {

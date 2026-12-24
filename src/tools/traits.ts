@@ -145,6 +145,11 @@ export function registeredTool(name: string): Registered | undefined {
   return builtins.get(name);
 }
 
+/** The registered built-in tools by name, to resolve a name against (resolveToolName). */
+export function registeredTools(): ReadonlyMap<string, Registered> {
+  return builtins;
+}
+
 /** The traits of the built-in tool of this name; UNKNOWN_TRAITS for any other name (fails closed). */
 export function traitsByName(name: string): ToolTraits {
   return traitsOf(builtins.get(name));

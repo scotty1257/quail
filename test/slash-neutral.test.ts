@@ -95,6 +95,22 @@ describe('commands without the terminal UI', () => {
     expect(calls.said[0]).toContain('- `/help` — show commands');
   });
 
+  it('/rename keeps joined emoji and Persian spelling, takes out what turns the text round, and refuses a blank name', async () => {
+    const { host, s, calls } = recordingHost({ title: 'Old' });
+    expect(await runCommand(host, '/rename 👩\u200D💻 setup')).toBe('ran');
+    expect(s.title).toBe('👩\u200D💻 setup');
+    await runCommand(host, '/rename می\u200Cخواهم');
+    expect(s.title).toBe('می\u200Cخواهم');
+    await runCommand(host, '/rename Plan\u202Egnp.txt\u200Bx');
+    expect(s.title).toBe('Plan gnp.txt x');
+    await runCommand(host, '/rename \u200B\u202E');
+    expect(s.title).toBe('Plan gnp.txt x');
+    expect(calls.notices.at(-1)).toEqual([
+      'Give the conversation a name with at least one visible character.',
+      'error',
+    ]);
+  });
+
   it('says an unknown word is unknown, and leaves the notice to the caller', async () => {
     const { host, calls } = recordingHost();
     expect(await runCommand(host, '/frobnicate')).toBe('unknown');
@@ -140,7 +156,9 @@ describe('commands without the terminal UI', () => {
 
   it('/model <id> tells the status line, and says a hosted model sends messages to its provider', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
-    const { host, s, calls } = recordingHost({ mode: 'chat', model: 'small' } as never);
+    const { host, s, calls } = recordingHost({ mode: 'chat', model: 'small' } as never, {
+      offeredModels: async () => ({ ids: ['openrouter/qwen/qwen3-coder'] }),
+    });
     await runCommand(host, '/model openrouter/qwen/qwen3-coder');
     expect(s.model).toBe('openrouter/qwen/qwen3-coder');
     expect(host.refresh).toHaveBeenCalledTimes(1);

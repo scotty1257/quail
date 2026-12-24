@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile } from '../extensions/plugins';
 import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
+import { smallFileText } from '../util/smallfile';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -71,12 +72,10 @@ Your final message is all the main agent will see: say what you found or changed
   },
 ];
 
-function readAgent(file: string, source: AgentDef['source']): AgentDef | undefined {
-  try {
-    return parseAgent(file, readFileSync(file, 'utf8'), source);
-  } catch {
-    return;
-  }
+/** One of the user's own agents. The project's come from trustedAgentFiles, already read. */
+function readUserAgent(file: string): AgentDef | undefined {
+  const text = smallFileText(file, MAX_TRUST_FILE);
+  return text === undefined ? undefined : parseAgent(file, text, 'user');
 }
 
 /** A folder's entries, or none when it can't be read (a plugin folder removed since it was found). */
@@ -146,7 +145,7 @@ export function loadAgents(cwd: string): AgentDef[] {
   const dir = agentsDir();
   for (const f of existsSync(dir) ? readdirSync(dir) : []) {
     if (!f.endsWith('.md')) continue;
-    const a = readAgent(join(dir, f), 'user');
+    const a = readUserAgent(join(dir, f));
     if (a) out.set(a.name, a);
   }
   for (const p of enabledPlugins()) {

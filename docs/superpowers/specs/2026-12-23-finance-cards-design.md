@@ -67,8 +67,9 @@ Three rules the build added:
 - One of several symbols failing leaves the others drawn, and the text says which was not found.
 
 **What the model reads.** A few plain lines per symbol: name, symbol, exchange, price and currency, change over the
-range, the range's low and high, and the market time. Then one closing line: "The user sees these numbers on a card
-with a chart: answer in a sentence or two about what they mean, without repeating them." No recommendation wording.
+range, the range's low and high, and the market time. Then one closing line: "The user already sees these figures on a card with a chart. Answer in one or two sentences: give a figure
+only if the user asked for it, and do not list the others or describe the card." (`FINANCE_CARD_LINE`; the first
+wording, "say what they mean, without repeating them", made Ornith describe the card.) No recommendation wording.
 Analyst targets and ratings are left out of both the text and the card **(call)**.
 
 **Prompts.** The ask and chat prompts name the two tools. `webLine` (`src/modes/index.ts`) and grounding

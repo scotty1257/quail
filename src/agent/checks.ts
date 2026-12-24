@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { smallFileText } from '../util/smallfile';
 
 /**
  * Compiler and test feedback without configuration: when `[checks] verify` isn't set, detect the
@@ -14,11 +15,14 @@ const onPath = (bin: string) => (process.env.PATH ?? '').split(delimiter).some((
 
 function readJson(p: string): Record<string, unknown> | undefined {
   try {
-    return JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+    return JSON.parse(smallFileText(p) ?? '') as Record<string, unknown>;
   } catch {
     return undefined;
   }
 }
+
+/** The text of the project's pyproject.toml, empty when it has none quail can read. */
+const pyproject = (cwd: string): string => smallFileText(join(cwd, 'pyproject.toml')) ?? '';
 
 function rootFiles(cwd: string): string[] {
   try {
@@ -39,7 +43,7 @@ export function detectBuild(cwd: string): string | undefined {
   if (sln && onPath('dotnet')) return `dotnet build "${sln}" --nologo -v q -clp:NoSummary -p:GenerateFullPaths=false`;
   if (files.some((f) => /^(pyproject\.toml|setup\.py|setup\.cfg)$/.test(f))) {
     if (existsSync(join(cwd, 'node_modules', '.bin', 'pyright')) || onPath('pyright')) return 'pyright';
-    if (onPath('mypy') && /\[tool\.mypy\]/.test(safeRead(join(cwd, 'pyproject.toml')))) return 'mypy .';
+    if (onPath('mypy') && /\[tool\.mypy\]/.test(pyproject(cwd))) return 'mypy .';
   }
   if (files.includes('CMakeLists.txt') && existsSync(join(cwd, 'build', 'CMakeCache.txt')))
     return 'cmake --build build';
@@ -58,9 +62,7 @@ export function detectTest(cwd: string): string | undefined {
   const sln = files.find((f) => /\.(sln|slnx)$/.test(f));
   if (sln && onPath('dotnet')) return `dotnet test "${sln}" --nologo -v q`;
   if (
-    (files.includes('pytest.ini') ||
-      files.includes('tests') ||
-      /\[tool\.pytest/.test(safeRead(join(cwd, 'pyproject.toml')))) &&
+    (files.includes('pytest.ini') || files.includes('tests') || /\[tool\.pytest/.test(pyproject(cwd))) &&
     onPath('pytest')
   )
     return 'pytest -q -x';
@@ -93,14 +95,6 @@ function detectUnittest(cwd: string, files: string[]): string | undefined {
   const pattern = patternFor(testFiles);
   if (!pattern && inTests.includes('__init__.py')) return `${python} -m unittest`;
   return `${python} -m unittest discover -s tests${pattern}`;
-}
-
-function safeRead(p: string): string {
-  try {
-    return readFileSync(p, 'utf8');
-  } catch {
-    return '';
-  }
 }
 
 /** The verify command to use when none is configured. */

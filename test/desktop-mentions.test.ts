@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
 import * as store from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { tempDir } from './helpers';
 
 /** `@file` sent from the web page or the desktop app attaches as in the terminal (#231). */
@@ -201,9 +201,11 @@ describe('@mentions from a client of the hub', () => {
 
   it('attaches the file of a queued message, which comes back to the composer as typed', async () => {
     const c = await conversation();
-    fake.script.push({ content: 'first', delayMs: 300 }, { content: 'second' });
+    const { until, release } = held();
+    fake.script.push({ content: 'first', until }, { content: 'second' });
     await c.result('turn.submit', { sessionId: c.sessionId, text: 'hello' });
     await c.result('turn.submit', { sessionId: c.sessionId, text: 'summarise @notes.md', queue: true });
+    release();
     await c.turnsEnded(2);
     expect(sent()).toContain('the launch is on heron-seven');
     expect(c.controllers('queue.updated')[0].items).toEqual(['summarise @notes.md']);
@@ -367,12 +369,14 @@ describe("only the owner's own words decide what a resend attaches (#231)", () =
   it('hands a queued custom command back as the line that was typed', async () => {
     command('Read @.env please\n');
     const c = await conversation();
-    fake.script.push({ content: 'first', delayMs: 500 });
+    const { until, release } = held();
+    fake.script.push({ content: 'first', until });
     await c.result('turn.submit', { sessionId: c.sessionId, text: 'hello' });
     await c.result('command.invoke', { sessionId: c.sessionId, line: '/x' });
     expect(c.controllers('queue.updated').at(-1)?.items).toEqual(['/x']);
     const back = await c.result('queue.recall', { sessionId: c.sessionId, index: 0, text: '/x' });
     expect(back.text).toBe('/x');
+    release();
     await c.turnsEnded(1);
   });
 });

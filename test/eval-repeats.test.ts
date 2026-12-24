@@ -6,7 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import {
   compareRuns,
   loadEvalHistory,
-  parseRuns,
+  namedTasks,
   runEval,
   selectTasks,
   suggestModels,
@@ -121,11 +121,17 @@ describe('summarize', () => {
   });
 });
 
-describe('parseRuns', () => {
-  it('defaults to one run and accepts whole numbers from 1 up', () => {
-    expect(parseRuns(undefined)).toBe(1);
-    expect(parseRuns('10')).toBe(10);
-    for (const bad of ['0', '-2', '1.5', 'ten', '']) expect(parseRuns(bad)).toBeUndefined();
+describe('namedTasks', () => {
+  const task = (id: string): Task => ({ id, suite: 'code', prompt: '', check: () => true });
+  const all = [task('a'), task('b'), task('c')];
+
+  it('picks the tasks named, in their own order, and every one when none is', () => {
+    expect(namedTasks(all, 'c, a')).toEqual({ tasks: [all[0], all[2]], unknown: [] });
+    expect(namedTasks(all, undefined)).toEqual({ tasks: all, unknown: [] });
+  });
+
+  it('hands back the names no task has, an empty one included', () => {
+    expect(namedTasks(all, 'a,nope,').unknown).toEqual(['nope', '']);
   });
 });
 

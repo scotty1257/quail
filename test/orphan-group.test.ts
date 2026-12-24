@@ -39,5 +39,6 @@ describe('a process a command leaves behind with & (#109)', () => {
     const job = runningJobs().find((j) => j.cwd === cwd);
     expect(job?.pid && alive(job.pid)).toBe(true);
     killJobsIn(cwd);
-  });
+    // run_command itself waits 3 s before it leaves a command in the background.
+  }, 15_000);
 });

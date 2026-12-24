@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SessionRow } from '../../src/engine/protocol/results';
-import type { Connection } from './connection';
+import { type Connection, untilAnswered } from './connection';
 import { type DeleteOutcome, deleteEach, SESSIONS_LIMIT } from './sessions';
 
 type Request = Connection['request'];
@@ -39,7 +39,10 @@ export interface SavedStore {
    * so an earlier one that comes back late cannot undo a change.
    */
   refresh(): void;
-  /** The conversations whose title or messages hold the phrase; not kept, since each search box has its own words. */
+  /**
+   * The conversations whose title or messages hold the phrase; not kept, since each search box has its own words. A
+   * search the connection dropped under is asked again, as nothing else would: the list alone is read on reconnecting.
+   */
   search(query: string): Promise<SessionRow[]>;
   rename(id: string, title: string): Promise<void>;
   /** Pins the conversation to the top of the lists, or unpins it. */
@@ -101,7 +104,7 @@ export function savedStore(request: Request): SavedStore {
     },
     refresh,
     async search(query) {
-      const reply = await request('sessions.list', { query: query.trim(), limit: SESSIONS_LIMIT });
+      const reply = await untilAnswered(() => request('sessions.list', { query: query.trim(), limit: SESSIONS_LIMIT }));
       return reply.sessions;
     },
     async rename(sessionId, title) {

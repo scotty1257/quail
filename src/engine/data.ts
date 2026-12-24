@@ -14,6 +14,7 @@ import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../ext
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
+import { BLANK_TITLE, sessionTitle } from '../interaction/text';
 import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
@@ -40,6 +41,7 @@ import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
 import type { MethodResult } from './protocol/results';
+import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { cloneProject, listProjects, removeProject } from './workspace';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -115,6 +117,11 @@ export interface DataContext {
   catalogFetch?: typeof fetch;
   /** The engine's MCP servers, when it runs them (the desktop app); quail web runs none. */
   mcp?: McpHost;
+  /**
+   * Brings those servers in line with the Extensions page's switches after one changed, without taking a server from
+   * under an open conversation (the hub knows which those are).
+   */
+  applySwitches?: () => Promise<void>;
 }
 
 export type DataResult =
@@ -156,7 +163,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'sessions.delete':
       return sessionsDelete(ctx, frame.params.sessionIds);
     case 'memory.list':
-      return ok<'memory.list'>({ memories: memoryList(frame.params) });
+      return memoryList(frame.params);
     case 'memory.add':
       return ok<'memory.add'>({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
     case 'memory.edit':
@@ -233,7 +240,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'extensions.mcp.remove':
       return extensionsMcpRemove(frame.params.name);
     case 'extensions.enable':
-      return extensionsEnable(frame.params.kind, frame.params.id, frame.params.enabled);
+      return extensionsEnable(ctx, frame.params);
     case 'extensions.restart':
       if (!ctx.mcp) return failure('unavailable', 'MCP servers run in the desktop app.');
       return ok<'extensions.restart'>({ servers: await ctx.mcp.reload() });
@@ -353,9 +360,8 @@ function sessionsInspect(id: string): DataResult {
  * (nothing said) is renamed in memory only.
  */
 function sessionsRename(ctx: DataContext, id: string, wanted: string): DataResult {
-  // One line: control and invisible characters (a newline, an escape, bidi overrides, zero-width marks) become spaces, and the ends are trimmed.
-  const title = wanted.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').trim();
-  if (!title) return failure('invalid', 'Give the conversation a name with at least one visible character.');
+  const title = sessionTitle(wanted);
+  if (!title) return failure('invalid', BLANK_TITLE);
   const live = ctx.renameLive?.(id, title) === true;
   const saved = store.renameSession(id, title);
   return live || saved
@@ -425,12 +431,34 @@ function realOrSelf(path: string): string {
   }
 }
 
-function memoryList(params: { kind?: string; query?: string; entity?: number }): MemoryRecord[] {
+/**
+ * The active memories that match, newest first, as many as fit in one frame; `more` says how many did not. `after`
+ * goes on from a memory an earlier reply gave: found by its place in time, so one forgotten since still marks it.
+ */
+function memoryList(params: { kind?: string; query?: string; entity?: number; after?: string }): DataResult {
   let records = params.entity === undefined ? activeRecords() : recordsAbout(params.entity);
   if (params.kind) records = records.filter((r) => r.kind === params.kind);
   const query = params.query?.trim().toLowerCase();
   if (query) records = records.filter((r) => r.text.toLowerCase().includes(query));
-  return records;
+  const list = (rest: MemoryRecord[]) => {
+    const memories = inOneFrame(rest);
+    const more = rest.length - memories.length;
+    return ok<'memory.list'>({ memories, ...(more ? { more } : {}) });
+  };
+  if (params.after === undefined) return list(records);
+  return withMemory(params.after, (last) =>
+    list(records.filter((r) => r.created < last.created || (r.created === last.created && r.id < last.id))),
+  );
+}
+
+/** The first of `records` that fit in one reply. Always at least one, so a client asking for the rest gets there. */
+function inOneFrame(records: MemoryRecord[]): MemoryRecord[] {
+  let room = MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES;
+  const over = records.findIndex((r, i) => {
+    room -= Buffer.byteLength(JSON.stringify(r)) + 1;
+    return room < 0 && i > 0;
+  });
+  return over < 0 ? records : records.slice(0, over);
 }
 
 function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataResult {
@@ -570,15 +598,26 @@ function extensionsMcpRemove(name: string): DataResult {
   });
 }
 
+/** The params of extensions.enable: what is switched, and to which side. */
+type EnableParams = Extract<DataRequest, { method: 'extensions.enable' }>['params'];
+
 /** A skill's origin as its on/off id spells it: one of the skill folders, or an installed plugin's. */
 const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
 
 /**
  * Turns a skill, MCP server or plugin on or off for new conversations. A config.toml server's switch is its
  * `enabled` key there; a plugin server's and a skill's are in extensions.json. Ids are checked against their forms
- * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved.
+ * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved. The reply to a
+ * server's or a plugin's waits for the servers it starts, so the list the page reads next shows how they run.
  */
-function extensionsEnable(kind: 'skill' | 'server' | 'plugin', id: string, enabled: boolean): DataResult {
+async function extensionsEnable(ctx: DataContext, params: EnableParams): Promise<DataResult> {
+  const saved = saveSwitch(params);
+  if (saved.ok && params.kind !== 'skill') await ctx.applySwitches?.();
+  return saved;
+}
+
+/** Checks and saves one switch where its kind is kept. */
+function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
   /** Runs `write`, then replies with the new state. */
   const save = (write: () => void) =>
     sentenceOnThrow(() => {
@@ -598,6 +637,9 @@ function extensionsEnable(kind: 'skill' | 'server' | 'plugin', id: string, enabl
     if (!discoverPlugins().plugins.some((p) => p.id === id)) {
       return failure('notFound', `No installed Claude Code plugin is called ${id}.`);
     }
+    // The servers are brought in line from config.toml right after the save. When it can't be read this throws first,
+    // so the switch isn't saved by a request that is answered with an error.
+    loadConfig();
     return save(() => setPluginEnabled(id, enabled));
   }
   const server = effectiveMcpServers(loadConfig()).find((s) => s.name === id);

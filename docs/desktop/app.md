@@ -177,8 +177,9 @@ Changes pane or a document, but not the sidebar, the terminal pane, text boxes o
 page's own (`web/src/views/Find.tsx`), not Electron's `findInPage`, which would match the bar's text and the sidebar's.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
-stops what the engine started: background commands, MCP servers and language servers. A save that hangs gets five
-seconds before the engine exits anyway. The next launch reopens the windows that were open, on the pages they showed.
+stops what the engine started: background commands, MCP servers and language servers. Quit within seconds of an answer
+and the engine first remembers what you said (`memory.capture = "auto"`), for ten seconds at most. One that hangs exits
+anyway after fifteen. The next launch reopens the windows that were open, on the pages they showed.
 Logging out, restarting or shutting down the Mac quits Quail without the question, as Ctrl-C does on a development
 run, so every conversation is saved and the logout isn't held up; a document with unsaved changes still asks.
 

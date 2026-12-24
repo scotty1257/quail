@@ -6,6 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/engine/data';
 import { type HubConnection, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
+import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
@@ -469,6 +470,40 @@ describe('memory', () => {
     await result('memory.restore', { uid: porto.uid });
     const history = (await result('memory.history', { uid: porto.uid })).events as { op: string }[];
     expect(history.map((e) => e.op)).toEqual(['add', 'edit', 'delete', 'restore']);
+  });
+
+  it('finds and lists a memory older than the newest 500', async () => {
+    addRecord({ text: 'Is allergic to penicillin.', source: 'user' });
+    for (let i = 0; i < 500; i++) addRecord({ text: `Fact number ${i}.`, source: 'user' });
+    const found = await result('memory.list', { query: 'penicillin' });
+    expect(found).toEqual({ memories: [expect.objectContaining({ text: 'Is allergic to penicillin.' })] });
+    const all = await result('memory.list', {});
+    expect((all.memories as unknown[]).length).toBe(501);
+    expect(all.more).toBeUndefined();
+  });
+
+  it('cuts a list that would not fit in a frame, says how many it left out, and gives them when asked', async () => {
+    const texts = Array.from({ length: 600 }, (_, i) => `${i} ${'é'.repeat(1900)}`);
+    for (const text of texts) addRecord({ text, source: 'user' });
+    const seen: string[] = [];
+    let after: string | undefined;
+    for (let replies = 1; ; replies++) {
+      const reply = await result('memory.list', after ? { after } : {});
+      expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(MAX_FRAME_BYTES);
+      const memories = reply.memories as { uid: string; text: string }[];
+      seen.push(...memories.map((m) => m.text));
+      expect(reply.more ?? 0).toBe(texts.length - seen.length);
+      // A memory forgotten between two replies is still a place to go on from.
+      if (replies === 1) await result('memory.forget', { uid: memories[memories.length - 1].uid });
+      if (!reply.more) {
+        expect(replies).toBeGreaterThan(1);
+        break;
+      }
+      after = memories[memories.length - 1].uid;
+    }
+    expect(seen).toEqual(texts.toReversed());
+    const lost = await call('memory.list', { after: 'nope' });
+    expect(lost.ok === false && lost.error.code).toBe('notFound');
   });
 
   it('memory.undo restores the superseded fact', async () => {

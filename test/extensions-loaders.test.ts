@@ -284,5 +284,7 @@ describe('doctor with plugins', () => {
     setPluginEnabled('sp@market', true);
     const checks = await mcpChecks(configWith({}));
     expect(checks).toEqual([expect.objectContaining({ name: 'MCP sp-fake', status: 'ok' })]);
+    // `quail doctor` started it for the check, so it stops it too.
+    expect(mcpClients()).toEqual([]);
   });
 });

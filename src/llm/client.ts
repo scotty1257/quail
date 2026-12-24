@@ -14,6 +14,7 @@ import { noteModelUse } from './modeluse';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
+import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
 
 export type { Message, RequestMetrics, Think, Tool, ToolCall };
@@ -60,8 +61,8 @@ export interface ChatOptions {
   /** Send each assistant message's reasoning back to the server. */
   replayThinking?: boolean;
   templateKwargs?: Record<string, unknown>;
-  /** Tools the model may name that aren't declared (the long tail): recognized when written as text. */
-  extraToolNames?: string[];
+  /** Tools the model may call that aren't declared (the long tail): recognized when written as text. */
+  extraTools?: Tool[];
   signal?: AbortSignal;
 }
 
@@ -129,9 +130,8 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
   let emitted = false;
   // With tools on, a call the model writes as text is held back from the stream, so its wrapper never shows.
-  const filter = useTools
-    ? new ToolCallFilter(new Set([...useTools.map((t) => t.function.name!), ...(o.extraToolNames ?? [])]))
-    : undefined;
+  const known = knownTools(useTools && [...useTools, ...(o.extraTools ?? [])]);
+  const filter = useTools ? new ToolCallFilter(known) : undefined;
   try {
     for await (const ev of backend.chat({
       model: id,
@@ -161,13 +161,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         continue;
       }
       const m = ev.metrics;
-      const { message, recovered } = assistantMessage(
-        ev.content,
-        ev.thinking,
-        ev.toolCalls,
-        useTools,
-        o.extraToolNames,
-      );
+      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known);
       const tail = filter?.finish(recovered > 0);
       if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
@@ -204,19 +198,35 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   }
 }
 
+/** The tools a reply may call, each with the arguments it takes; none when the request declares no tools. */
+function knownTools(tools: Tool[] = []): Map<string, ToolParameters | undefined> {
+  return new Map(tools.map((t) => [t.function.name!, t.function.parameters as ToolParameters | undefined]));
+}
+
+/**
+ * A native call under the declared name of the tool it spells another way (Read_File, functions.read_file), so that
+ * everything that reads the stored call by name (a reopened transcript, /retry) finds the tool, and a hosted API that
+ * refuses a dot in a name takes the conversation back: functions.bash becomes run_command for that reason. A plain
+ * alias (bash) stays as the model wrote it: its result says which tool ran.
+ */
+function underDeclaredName(call: ToolCall, known: KnownTools): ToolCall {
+  const { name, calledAs } = resolveToolName(call.function.name, known);
+  const plainAlias = calledAs && /^[\w-]+$/.test(calledAs);
+  return plainAlias || name === call.function.name ? call : { ...call, function: { ...call.function, name } };
+}
+
 function assistantMessage(
   content: string,
   thinking: string,
   toolCalls: ToolCall[],
-  tools?: Tool[],
-  extra: string[] = [],
+  known: Map<string, ToolParameters | undefined>,
 ): { message: Message; recovered: number } {
+  toolCalls = toolCalls.map((call) => underDeclaredName(call, known));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
-  if (!toolCalls.length && tools?.length) {
-    const names = new Set([...tools.map((t) => t.function.name!), ...extra]);
-    let found = extractToolCalls(content, names);
-    if (!found.calls.length && names.has('edit_file')) found = extractEditBlocks(content);
+  if (!toolCalls.length && known.size) {
+    let found = extractToolCalls(content, known);
+    if (!found.calls.length && known.has('edit_file')) found = extractEditBlocks(content);
     if (found.calls.length) {
       toolCalls = found.calls;
       content = found.rest;

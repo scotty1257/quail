@@ -16,7 +16,7 @@ steps to run yourself, in order.
 - There is no `sandbox-exec` on Linux. The container is the boundary, and auto mode says so when you turn it on.
   Every command still asks first unless you switch auto on.
 - On a deploy, Fly sends SIGTERM. quail stops each running turn, saves every conversation (an interrupted reply is
-  marked as interrupted) and exits within `kill_timeout`.
+  marked as interrupted), spends up to 10 seconds remembering what was just said, and exits within `kill_timeout`.
 
 ## Voice
 

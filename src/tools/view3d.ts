@@ -11,6 +11,7 @@ import {
   colorWords,
   DEFAULT_PART_COLOR,
   editFlag,
+  onlyFlagOn,
   pan,
   parseColor,
   removeFlag,
@@ -25,7 +26,7 @@ import {
 import type { ReadPartFile, Viewer3d } from '../model3d/viewer';
 import { resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
-import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
+import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor } from './registry';
 import { displayPath, readTaintReason, secretPathReason } from './sensitive';
 
 /** The tool's name. */
@@ -233,11 +234,15 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
       }
       if (!a.preset && a.azimuth === undefined && a.elevation === undefined)
         throw new ModelError('Give preset (front, back, left, right, top, bottom, iso), or azimuth and elevation.');
-      const next = setView(scene, { preset: a.preset, azimuth: a.azimuth, elevation: a.elevation }, part);
+      // Both angles as 0 beside a preset are a model filling in every parameter: taken as sent, "top" showed the front.
+      const unused = a.preset && a.azimuth === 0 && a.elevation === 0;
+      const angles = unused ? {} : { azimuth: a.azimuth, elevation: a.elevation };
+      const next = setView(scene, { preset: a.preset, ...angles }, part);
       return changed(next, a.preset ? `Turned to the ${a.preset} view.` : 'Turned the view.');
     }
     case 'zoom': {
-      if (a.factor !== undefined) return changed(zoom(scene, part, { factor: a.factor }), `Zoomed by ${a.factor}.`);
+      // A factor of 0 is one the model doesn't use, so it fits the target or the part. A negative one is refused.
+      if (a.factor) return changed(zoom(scene, part, { factor: a.factor }), `Zoomed by ${a.factor}.`);
       if (a.target !== undefined && a.target !== 'part') {
         const name = oneTarget(part, a.target, 'zoom');
         return changed(zoom(scene, part, { target: name }), `Zoomed to fit ${name}.`);
@@ -246,7 +251,7 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
     }
     case 'pan': {
       if (!a.direction) throw new ModelError('Give direction: left, right, up or down.');
-      const amount = a.amount ?? DEFAULT_PAN;
+      const amount = a.amount || DEFAULT_PAN;
       if (!(amount > 0 && amount <= 2))
         throw new ModelError(`Pan amount ${amount} can't be used. Give a share of the view, like 0.25.`);
       return changed(pan(scene, a.direction, amount), `Panned ${a.direction} by ${amount} of the view.`);
@@ -295,27 +300,33 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
       return { output: [`Selected ${names.join(', ')}.`, ...described, ...more].join('\n'), summary: names.join(', ') };
     }
     case 'flag': {
-      if (a.id !== undefined) {
-        if (a.remove) {
-          viewer.update(removeFlag(scene, a.id));
-          return { output: `Removed flag ${a.id}.`, summary: `removed flag ${a.id}` };
-        }
-        if (a.text === undefined)
-          throw new ModelError(`Give text to change flag ${a.id}, or remove true to remove it.`);
-        const next = editFlag(scene, a.id, a.text);
+      if (a.remove) {
+        // The id counts as sent, 0 too: a wrong one is refused, never read as another flag.
+        const gone = a.id ?? onlyFlagOn(scene, a.target ? oneTarget(part, a.target, 'A flag') : undefined);
+        viewer.update(removeFlag(scene, gone));
+        return { output: `Removed flag ${gone}.`, summary: `removed flag ${gone}` };
+      }
+      // Flags are numbered from 1, so id 0 is one the model doesn't use, and the call adds a flag.
+      const id = givenNumber(a.id);
+      if (id !== undefined) {
+        if (a.text === undefined) throw new ModelError(`Give text to change flag ${id}, or remove true to remove it.`);
+        const next = editFlag(scene, id, a.text);
         viewer.update(next);
-        const flag = next.flags.find((f) => f.id === a.id)!;
+        const flag = next.flags.find((f) => f.id === id)!;
         return {
-          output: `Changed flag ${a.id} on ${flag.target}: ${JSON.stringify(flag.text)}.`,
-          summary: `flag ${a.id}`,
+          output: `Changed flag ${id} on ${flag.target}: ${JSON.stringify(flag.text)}.`,
+          summary: `flag ${id}`,
         };
       }
       const target = oneTarget(part, a.target, 'A flag');
       if (a.text === undefined) throw new ModelError('Give text, a short note to pin to the piece.');
-      const { scene: next, id } = addFlag(scene, target, a.text);
+      const { scene: next, id: added } = addFlag(scene, target, a.text);
       viewer.update(next);
       const text = next.flags.at(-1)!.text;
-      return { output: `Added flag ${id} on ${target}: ${JSON.stringify(text)}.`, summary: `flag ${id} on ${target}` };
+      return {
+        output: `Added flag ${added} on ${target}: ${JSON.stringify(text)}.`,
+        summary: `flag ${added} on ${target}`,
+      };
     }
     case 'snapshot':
       return snapshot(a, viewer, part, scene, ctx);

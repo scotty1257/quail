@@ -4,7 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MethodResult } from '../../../src/engine/protocol/results';
-import type { Connection } from '../connection';
+import { type Connection, untilAnswered } from '../connection';
 import {
   type DiffFile,
   type DiffFocus,
@@ -81,7 +81,8 @@ export function useDiffReading({
     let stale = false;
     generation.current += 1;
     setLoaded((l) => (l.scope === scope ? { reply: l.reply, scope, reading: true } : { reading: true }));
-    connection.request('session.diff', { sessionId, scope }).then(
+    // Over a dropped connection it goes on reading, with the changes still on screen: only the engine says it can't.
+    untilAnswered(() => connection.request('session.diff', { sessionId, scope })).then(
       (reply) => {
         if (!stale) setLoaded({ reply, scope, reading: false });
       },

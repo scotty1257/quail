@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { type Listing, listTree } from './tree';
 
 /**
  * Room for git's output. execFileSync's default is 1 MiB: a repository whose file names pass that made the call throw,
@@ -38,23 +39,40 @@ export function insideGitWorkTree(cwd: string): boolean {
  * which is no file at all (#252).
  */
 export function projectFiles(cwd: string): string[] {
-  return listProjectFiles(cwd) ?? [];
+  return listProjectFiles(cwd)?.paths ?? [];
 }
 
 /**
- * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
- * failed or timed out inside a repository, or the walk of a folder outside one failed. A caller comparing two lists
- * (code mode's "Files changed this session") must not read a failed listing as every file deleted.
+ * Whether nothing is at `path` any more, also when a file took the place of a folder on the way to it (ENOTDIR). A
+ * path quail may not look at counts as still there.
  */
-export function listProjectFiles(cwd: string): string[] | undefined {
+export function isGone(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOTDIR';
+  }
+}
+
+/** The most files and folders listed in a folder outside a repository; the walk stops there. */
+const MAX_WALKED_PATHS = 2000;
+
+/** What the walk of a folder outside a repository leaves out, as a repository's .gitignore would. */
+const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__']);
+
+/**
+ * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
+ * failed or timed out inside a repository, or a folder outside one could not be read. A caller comparing two lists
+ * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path only one
+ * of them has as created or deleted (see filesChanged).
+ */
+export function listProjectFiles(cwd: string): Listing | undefined {
   const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
-  if (listed !== undefined) return listed.split('\0').filter(Boolean);
+  if (listed !== undefined) return { paths: listed.split('\0').filter(Boolean), covers: () => true };
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
   if (insideGitWorkTree(cwd)) return undefined;
   try {
-    return readdirSync(cwd, { recursive: true, encoding: 'utf8' })
-      .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
-      .slice(0, 2000);
+    return listTree(cwd, MAX_WALKED_PATHS, NOT_PROJECT_FILES);
   } catch {
     return undefined;
   }

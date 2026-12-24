@@ -1,7 +1,9 @@
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
-import { codeMap as regexCodeMap } from './codemap';
+import { readPlainFileSync } from '../util/plainfile';
+import { MAX_MAPPED_FILES, codeMap as regexCodeMap } from './codemap';
+import { listProjectFiles } from './project';
 
 /**
  * Repo map (the Aider approach): parse every source file with tree-sitter, pull out definitions
@@ -89,7 +91,6 @@ const DEFS = new Set([
 /** Containers whose children are still "top level" (namespaces, export wrappers, impl/class bodies). */
 const BODY_FIELDS = ['body', 'declarations'];
 
-const MAX_FILES = 3000;
 const MAX_BYTES = 300_000;
 
 export interface Def {
@@ -237,6 +238,15 @@ export interface RepoIndex {
   budget: number;
   /** The map of every file. */
   map: string;
+  /** What each source file held when it was parsed, so the next index parses only the files changed since. */
+  parsed: ReadonlyMap<string, ParsedFile>;
+}
+
+/** A source file as it was parsed. `tags` is undefined for one that is too big or can't be parsed. */
+interface ParsedFile {
+  /** Its change time, size and inode: any write or replacement gives a new one, also one that keeps the old mtime. */
+  stamp: string;
+  tags: FileTags | undefined;
 }
 
 const isSource = (f: string) =>
@@ -245,22 +255,44 @@ const isSource = (f: string) =>
   !/\.(min|d)\.\w+$/.test(f);
 const isTest = (f: string) => /(^|\/)(test|tests|__tests__|spec)\/|[._-](test|spec)\.\w+$/.test(f);
 
-/** Parse the project and build the ranked map. */
-export async function buildRepoIndex(cwd: string, files: string[], budget = 7000): Promise<RepoIndex | undefined> {
+/** `file` parsed, or `last` when it hasn't changed since; undefined when it isn't there. */
+async function parseSource(cwd: string, file: string, last?: ParsedFile): Promise<ParsedFile | undefined> {
+  const path = join(cwd, file);
+  const info = statSync(path, { throwIfNoEntry: false });
+  if (!info) return undefined;
+  const stamp = `${info.ctimeMs}:${info.size}:${info.ino}`;
+  if (last?.stamp === stamp) return last;
+  if (info.size > MAX_BYTES) return { stamp, tags: undefined };
+  return { stamp, tags: await tagFile(file, readPlainFileSync(path).toString('utf8')) };
+}
+
+/** How long files are parsed before anything else waiting in the process gets a turn. */
+const PARSE_SLICE_MS = 25;
+
+/**
+ * Parse the project and build the ranked map. Given the `last` index of the same folder, only the files that changed
+ * since are parsed, and `last` itself comes back when none did. Measured on quail's own 1,340 source files, with git's
+ * listing: 3 s to parse them all, 25 ms when nothing changed, 46 ms after a change to one.
+ */
+export async function buildRepoIndex(
+  cwd: string,
+  files: string[],
+  budget = 7000,
+  last?: RepoIndex,
+): Promise<RepoIndex | undefined> {
   if (!(await init())) return;
-  const tags = new Map<string, FileTags>();
-  for (const f of files.filter(isSource).slice(0, MAX_FILES)) {
-    let text: string;
-    try {
-      const p = join(cwd, f);
-      if (statSync(p).size > MAX_BYTES) continue;
-      text = readFileSync(p, 'utf8');
-    } catch {
-      continue;
-    }
-    const t = await tagFile(f, text).catch(() => undefined);
-    if (t) tags.set(f, t);
+  const parsed = new Map<string, ParsedFile>();
+  let sliceEnd = performance.now() + PARSE_SLICE_MS;
+  for (const f of files.filter(isSource).slice(0, MAX_MAPPED_FILES)) {
+    const file = await parseSource(cwd, f, last?.parsed.get(f)).catch(() => undefined);
+    if (file) parsed.set(f, file);
+    if (performance.now() < sliceEnd) continue;
+    await new Promise((resolve) => setImmediate(resolve));
+    sliceEnd = performance.now() + PARSE_SLICE_MS;
   }
+  if (last && parsed.size === last.parsed.size && [...parsed].every(([f, file]) => last.parsed.get(f) === file))
+    return last;
+  const tags = new Map([...parsed].flatMap(([f, file]) => (file.tags ? [[f, file.tags] as const] : [])));
 
   const defs = new Map<string, { file: string; line: number; signature: string; container?: string }[]>();
   for (const [file, t] of tags)
@@ -289,7 +321,7 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
   const ranked = [...tags.keys()]
     .sort((a, b) => score.get(b)! - score.get(a)! || a.localeCompare(b))
     .map((file) => ({ file, defs: tags.get(file)!.defs }));
-  return { defs, ranked, budget, map: renderMap(ranked, budget) };
+  return { defs, ranked, budget, map: renderMap(ranked, budget), parsed };
 }
 
 /** The map text: files in rank order with their signatures, then names only once `budget` characters are used. */
@@ -324,19 +356,41 @@ function renderMap(ranked: RankedFile[], budget: number): string {
   return blocks.join('\n');
 }
 
-// One index per directory per process: a subagent's first message repeats its parent's map byte for byte, and a
-// map built once is not worth parsing the repository again for.
-const indexes = new Map<string, Promise<RepoIndex | undefined>>();
+// Per folder: the last index built, the newest build asked for, and that build again while it hasn't started.
 const ready = new Map<string, RepoIndex | undefined>();
+const newest = new Map<string, Promise<RepoIndex | undefined>>();
+const waiting = new Map<string, Promise<RepoIndex | undefined>>();
 
-export function prepareRepoIndex(cwd: string, files: () => string[]): Promise<RepoIndex | undefined> {
-  let p = indexes.get(cwd);
-  if (!p) {
-    p = buildRepoIndex(cwd, files()).catch(() => undefined);
-    indexes.set(cwd, p);
-    void p.then((r) => ready.set(cwd, r));
-  }
-  return p;
+/**
+ * The index of `cwd` with its files as they are now. Every new conversation and every lookup asks for it, so it is
+ * built from the last one (buildRepoIndex). The map a conversation was sent doesn't move with it: that text is kept
+ * with the conversation (shownProject in src/modes), and its subagents repeat it.
+ *
+ * One build runs at a time in a folder. A call that comes while one runs gets the next, since the running one may
+ * already be past a file that was just written; calls before that one starts share it. Files that can't be listed
+ * (git timed out) leave the last index as it was.
+ */
+export function prepareRepoIndex(
+  cwd: string,
+  files: () => string[] | undefined = () => listProjectFiles(cwd)?.paths,
+): Promise<RepoIndex | undefined> {
+  const shared = waiting.get(cwd);
+  if (shared) return shared;
+  const build = async () => {
+    await newest.get(cwd);
+    waiting.delete(cwd);
+    try {
+      const listed = files();
+      if (listed) ready.set(cwd, await buildRepoIndex(cwd, listed, undefined, ready.get(cwd)));
+    } catch {
+      // The last index stands.
+    }
+    return ready.get(cwd);
+  };
+  const next = build();
+  waiting.set(cwd, next);
+  newest.set(cwd, next);
+  return next;
 }
 
 /**

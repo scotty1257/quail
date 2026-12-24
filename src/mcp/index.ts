@@ -1,6 +1,7 @@
 import type { Config } from '../config';
 import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
 import type { ToolDef } from '../tools/registry';
+import { aboutLine } from './about';
 import { McpClient } from './client';
 import { type PromptCommand, promptCommands } from './prompts';
 import { resourceTools } from './resources';
@@ -24,6 +25,15 @@ const skipped = new Set<string>();
 /** Names of servers whose start (handshake and lists) hasn't finished: none of their tools are offered yet. */
 const starting = new Set<string>();
 
+/**
+ * Servers switched off while an open conversation still had their tools (see switchMcp), with the settings each runs
+ * with. No new conversation gets their tools, and no list shows them; they run until nobody needs them.
+ */
+const retired = new Map<McpClient, string>();
+
+/** The servers behind each tool mcpTools gave out: a conversation has the tools of every server running then. */
+const offeredBy = new WeakMap<ToolDef, McpClient[]>();
+
 function runningClients(): McpClient[] {
   return mcpClients().filter((c) => c.alive && !starting.has(c.name));
 }
@@ -42,7 +52,9 @@ export function mcpTools(builtins: Set<string> = new Set()): ToolDef[] {
   const running = runningClients();
   const { defs, warnings } = collectMcpTools(running, (s) => trusted.has(s), builtins);
   for (const w of warnings) skipped.add(w);
-  return [...defs, ...resourceTools(running, (s) => trusted.has(s))];
+  const tools = [...defs, ...resourceTools(running, (s) => trusted.has(s))];
+  for (const t of tools) offeredBy.set(t, running);
+  return tools;
 }
 
 /** The /<server>:<prompt> commands of the running servers, for /help, the completer and typed commands. */
@@ -192,12 +204,14 @@ export async function startMcpServersFrom(
  * The config of each running server, as a string that is the same for the same settings whatever the key order
  * (keys sorted at every level), so reloadMcp can tell an unchanged server from a changed one. `trust` is part of it:
  * a server that loses trust is restarted, so an open conversation's tools from it, built as trusted, stop working
- * rather than keep running without asking.
+ * rather than keep running without asking. `enabled` is not: only a server that is on has a key, and switching one off
+ * and on again writes `enabled = true` where the key was left out before.
  */
 const configKeys = new Map<string, string>();
 
 function serverKey(cfg: McpServerConfig): string {
-  return JSON.stringify(sortKeys(cfg));
+  const { enabled: _, ...settings } = cfg;
+  return JSON.stringify(sortKeys(settings));
 }
 
 function sortKeys(v: unknown): unknown {
@@ -220,7 +234,8 @@ const RESTARTED = 'restarted with new settings; open a new conversation to use t
  * changed or is no longer running is stopped with a reason: its calls in flight fail with that reason and later calls
  * get an error result. New and changed ones, and the dead ones, start in parallel. `stopped` names only the removed
  * and changed ones that were running when it stopped them; a dead one restarted is only in `started` (or `failed`).
- * `trusted` and the warnings are rebuilt from the new set.
+ * `trusted` and the warnings are rebuilt from the new set. A server switchMcp left running for the open conversations
+ * is stopped too.
  */
 export async function reloadMcp(servers: Record<string, McpServerConfig>, timeoutMs = 10_000): Promise<McpReload> {
   stopOnExit();
@@ -233,10 +248,7 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
     if (!cfg) {
       const wasAlive = c.alive;
       c.stop(REMOVED);
-      clients.delete(name);
-      configKeys.delete(name);
-      failedAtStart.delete(name);
-      starting.delete(name);
+      forgetServer(name);
       if (wasAlive) stopped.push(name);
     } else if (c.alive && configKeys.get(name) === serverKey(cfg)) {
       kept.push(name);
@@ -247,12 +259,73 @@ export async function reloadMcp(servers: Record<string, McpServerConfig>, timeou
     }
   }
   for (const [name, cfg] of wanted) if (!clients.has(name)) toStart.push([name, cfg]);
+  stopUnusedMcp([]);
   trusted.clear();
   for (const [name, s] of wanted) if (s.trust) trusted.add(name);
   const { started, failed } = await startAll(toStart, timeoutMs);
   skipped.clear();
   collectWarnings();
   return { started: started.sort(), kept, stopped, failed };
+}
+
+/**
+ * Bring the servers in line with the switches of the extensions page, for the conversations opened from now on.
+ * `servers` are the ones that are on, and `inUse` the tools of the open conversations. Unlike reloadMcp it takes
+ * nothing from a running conversation, whose tool list is part of its cached prefix: a server switched off goes on
+ * running while one of them has its tools, and one that is on is left as it is, even if its settings changed or it
+ * died (Restart servers is for those). Switched on again, a server still running with the same settings is used again
+ * instead of started twice.
+ */
+export async function switchMcp(
+  servers: Record<string, McpServerConfig>,
+  inUse: Iterable<ToolDef>,
+  timeoutMs = 10_000,
+): Promise<void> {
+  stopOnExit();
+  const wanted = new Map(enabledServers(servers));
+  for (const [name, c] of clients) {
+    if (wanted.has(name)) continue;
+    retired.set(c, configKeys.get(name) ?? '');
+    forgetServer(name);
+  }
+  const switchedOn = [...wanted].filter(([name]) => !clients.has(name));
+  for (const [name, cfg] of switchedOn) if (cfg.trust) trusted.add(name);
+  const toStart = switchedOn.filter(([name, cfg]) => !useAgain(name, cfg));
+  stopUnusedMcp(inUse);
+  await startAll(toStart, timeoutMs);
+  skipped.clear();
+  collectWarnings();
+}
+
+/** Drops a server from the ones quail runs and shows. Its client is the caller's to stop. */
+function forgetServer(name: string): void {
+  clients.delete(name);
+  configKeys.delete(name);
+  failedAtStart.delete(name);
+  starting.delete(name);
+  trusted.delete(name);
+}
+
+/** Takes back a server switched off earlier that still runs with these settings. False when there is none. */
+function useAgain(name: string, cfg: McpServerConfig): boolean {
+  const key = serverKey(cfg);
+  const client = [...retired.keys()].find((c) => c.name === name && c.alive && retired.get(c) === key);
+  if (!client) return false;
+  retired.delete(client);
+  clients.set(name, client);
+  configKeys.set(name, key);
+  return true;
+}
+
+/** Stops the servers that were switched off and that no tool in `inUse` (the open conversations' tools) needs. */
+export function stopUnusedMcp(inUse: Iterable<ToolDef>): void {
+  if (!retired.size) return;
+  const needed = new Set([...inUse].flatMap((t) => offeredBy.get(t) ?? []));
+  for (const c of retired.keys()) {
+    if (needed.has(c)) continue;
+    c.stop(REMOVED);
+    retired.delete(c);
+  }
 }
 
 /** Each server quail knows of, running or not, for the extensions page. */
@@ -284,8 +357,9 @@ export function mcpStatus(): McpStatus[] {
 
 /** Stop every server (close connections, kill child processes) and forget them, so a later start begins clean. */
 export function stopMcp() {
-  for (const c of clients.values()) c.stop();
+  for (const c of [...clients.values(), ...retired.keys()]) c.stop();
   clients.clear();
+  retired.clear();
   configKeys.clear();
   failedAtStart.clear();
   starting.clear();
@@ -295,8 +369,6 @@ export function stopMcp() {
 
 /** At most this many tools, and this many prompts, listed per server in /mcp. */
 const REPORT_LIMIT = 30;
-
-const firstLine = (text = '') => text.split('\n')[0].slice(0, 90);
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
@@ -325,10 +397,10 @@ export function mcpReport(): string {
     if (!c.alive) continue;
     for (const t of c.tools.slice(0, REPORT_LIMIT))
       lines.push(
-        `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${firstLine(t.description)}`,
+        `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${aboutLine(t.description, t.title, t.annotations?.title).slice(0, 90)}`,
       );
     for (const p of promptCommands([c]).slice(0, REPORT_LIMIT))
-      lines.push(`  - \`${p.name}\` — ${firstLine(p.description)}`);
+      lines.push(`  - \`${p.name}\` — ${p.description.slice(0, 90)}`);
   }
   if (skipped.size) lines.push('', ...[...skipped].map((w) => `- ⚠ ${w}`));
   return lines.join('\n');

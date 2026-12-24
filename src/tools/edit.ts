@@ -1,13 +1,18 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
-import { access, chmod, link, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
+import { textEncoding } from '../util/filetext';
+import { type LineEnd, lineEnd } from '../util/lineend';
+import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, type ToolContext, traitsFor } from './registry';
@@ -30,14 +35,22 @@ type Loaded =
 async function load(abs: string, path: string): Promise<Loaded> {
   let bytes: Buffer;
   try {
-    bytes = await readFile(abs);
+    bytes = await readPlainFile(abs);
   } catch (e) {
+    if (e instanceof SpecialFileError)
+      return { state: 'unusable', error: specialFileNote(path, e.kind), summary: 'not a regular file' };
     const err = e as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') return { state: 'missing' };
     if (err.code === 'EISDIR')
       return { state: 'unusable', error: `${path} is a directory.`, summary: 'is a directory' };
     return { state: 'unusable', error: `Couldn't read ${path}: ${err.message}`, summary: 'unreadable' };
   }
+  if (textEncoding(bytes) !== 'utf-8')
+    return {
+      state: 'unusable',
+      error: `${path} is UTF-16 text, and changing it here would corrupt it. Leave it alone, or ask the user to convert it to UTF-8.`,
+      summary: 'not UTF-8',
+    };
   if (bytes.includes(0))
     return {
       state: 'unusable',
@@ -65,14 +78,8 @@ const encode = (text: string, bom: boolean) => {
   return bom ? Buffer.concat([BOM, body]) : body;
 };
 
-/**
- * The line ending a file uses: CRLF when its text has one, else LF. The model only writes \n, so without this an edit
- * to a CRLF file adds LF lines and the file ends up mixed (every line shows as changed in git).
- */
-const lineEnd = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
-
 /** `text` with each line end (a \n, or a \r\n already there) written as `eol`, so a CRLF is never doubled. */
-const asLineEnds = (text: string, eol: string) => (eol === '\n' ? text : text.replace(/\r?\n/g, eol));
+const asLineEnds = (text: string, eol: LineEnd) => text.replace(/\r?\n/g, eol);
 
 /** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
 export const targetPath = (cwd: string, path: string) => {
@@ -99,33 +106,41 @@ function checkStillReal(dir: string): void {
     throw new Error(`${dir} moved while quail was writing (a symlink in its place?), so nothing was written`);
 }
 
+/** What writeAtomic did. `otherNames`: how many more hard links the file had, which still have its old content. */
+type Written = { exists: true } | { exists: false; otherNames: number };
+
 /**
  * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
- * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions. When the folder won't take
- * a new file but the file itself is writable (a sealed folder, a file the user may edit in a folder they don't own),
- * it writes the file in place instead, as an editor would.
+ * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions, and on a Mac its extended
+ * attributes (openCopy). When the folder won't take a new file but the file itself is writable (a sealed folder, a
+ * file the user may edit in a folder they don't own), it writes the file in place instead, as an editor would.
  *
  * `abs` must be a real path. Its folder is checked to still be that real folder after it is made and again just
  * before the file goes in, so a symlink swapped in after the caller's check can't send the write elsewhere. With
  * `exclusive` the file must not exist: the temp file is hard-linked into place, which fails rather than replace a
- * file that appeared meanwhile, and 'exists' comes back with nothing written.
+ * file that appeared meanwhile, and `exists` comes back with nothing written.
+ *
+ * A file with more hard links leaves them behind with the old content, and says so in the result. Writing to all of
+ * them in place would reach files nobody checked: a package manager's store, a backup, a name outside the project.
  */
-async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<'written' | 'exists'> {
+async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<Written> {
   const dir = dirname(abs);
   await mkdir(dir, { recursive: true });
   checkStillReal(dir);
-  const mode = exclusive ? undefined : (await stat(abs).catch(() => undefined))?.mode;
+  const now = exclusive ? undefined : await stat(abs).catch(() => undefined);
+  const mode = now?.mode;
   // Renaming over a read-only file would succeed where writing to it fails: keep read-only meaning read-only.
   if (mode !== undefined) await access(abs, constants.W_OK);
   const tmp = join(dir, `.${basename(abs)}.${randomBytes(4).toString('hex')}.quail-tmp`);
   let fh: Awaited<ReturnType<typeof open>>;
   try {
-    fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
+    const copy = now?.isFile() ? await openCopy(abs, tmp, now.mode) : undefined;
+    fh = copy ?? (await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777));
   } catch (e) {
     if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
     checkStillReal(dir);
     await writeInPlace(abs, data);
-    return 'written';
+    return { exists: false, otherNames: 0 };
   }
   try {
     try {
@@ -138,21 +153,43 @@ async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promis
     if (!exclusive) {
       checkStillReal(dir);
       await rename(tmp, abs);
-      return 'written';
+      return { exists: false, otherNames: (now?.nlink ?? 1) - 1 };
     }
     try {
       checkStillReal(dir);
       await link(tmp, abs);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'exists';
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { exists: true };
       throw e;
     } finally {
       await unlink(tmp).catch(() => {});
     }
-    return 'written';
+    return { exists: false, otherNames: 0 };
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;
+  }
+}
+
+const run = promisify(execFile);
+
+/** How long openCopy waits for a copy, which takes milliseconds: never forever, whatever is at the path by then. */
+const COPY_TIMEOUT_MS = 10_000;
+
+/**
+ * `tmp` made as an emptied copy of the file at `abs` and opened for writing, so the file that replaces it keeps the
+ * extended attributes a Mac stores with a file: its Finder tags and comments (#376, #297). Node's own copy drops
+ * them; `cp -p` keeps them, and -c clones rather than copies the content. Undefined where there are none to keep, or
+ * when the copy failed: an edit without the tags is better than no edit.
+ */
+async function openCopy(abs: string, tmp: string, mode: number) {
+  if (process.platform !== 'darwin') return;
+  try {
+    await run('/bin/cp', ['-cp', abs, tmp], { timeout: COPY_TIMEOUT_MS });
+    await chmod(tmp, (mode & 0o777) | 0o200); // a file writable only by its group is copied as one we can't write to
+    return await open(tmp, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW);
+  } catch {
+    await unlink(tmp).catch(() => {});
   }
 }
 
@@ -165,7 +202,7 @@ class DamagedFile extends Error {}
  * throws DamagedFile.
  */
 async function writeInPlace(abs: string, data: Buffer): Promise<void> {
-  const old = await readFile(abs);
+  const old = await readPlainFile(abs);
   try {
     await writeFile(abs, data);
   } catch (e) {
@@ -372,14 +409,26 @@ async function writeBack(last: UndoEntry): Promise<UndoResult> {
   return { ok: true, path: last.path };
 }
 
-/** Write the change and remember it for /undo; a failed write comes back as a tool result naming `path`. */
+/**
+ * Write the change and remember it for /undo. A failed write comes back as a tool result naming `path`; a good one as
+ * a note to put after the tool's answer, empty unless the file had other hard links.
+ */
 async function commit(ctx: ToolContext, abs: string, path: string, before: Buffer | null, after: Buffer) {
+  let written: Written;
   try {
-    await writeAtomic(abs, after);
+    written = await writeAtomic(abs, after);
   } catch (e) {
-    return writeFailure(path, e);
+    return { failed: writeFailure(path, e) };
   }
   remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
+  return { note: written.exists ? '' : hardLinkNote(path, written.otherNames) };
+}
+
+/** What the model should know when the file it changed had more hard links (writeAtomic). */
+function hardLinkNote(path: string, otherNames: number): string {
+  if (otherNames === 0) return '';
+  const links = otherNames === 1 ? '(a hard link), which still has' : '(hard links), which still have';
+  return `\n${path} had ${countOf(otherNames, 'other name')} ${links} the old content. Tell the user, in case that should change too.`;
 }
 
 /**
@@ -398,7 +447,8 @@ export async function writeOwnerFile(
 ): Promise<{ created: boolean } | { exists: true }> {
   const before = await readRegularFile(abs);
   if (before !== null && !o.overwrite) return { exists: true };
-  if ((await writeAtomic(abs, data, before === null && !o.overwrite)) === 'exists') return { exists: true };
+  if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
+  if ((await writeAtomic(abs, data, before === null && !o.overwrite)).exists) return { exists: true };
   remember({ conversation, path: abs, before, after: data });
   return { created: before === null };
 }
@@ -471,29 +521,99 @@ export function renderDiff(
 
 type Match = { ok: true; result: string; fuzzy: boolean; count: number } | { ok: false; error: string };
 
+/** Where a piece of the file's text starts and ends. */
+type Span = { from: number; to: number };
+
+/** Where each copy of `part` is in `text`, one after the other. */
+function placesOf(text: string, part: string): Span[] {
+  const places: Span[] = [];
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length))
+    places.push({ from: at, to: at + part.length });
+  return places;
+}
+
+/**
+ * Where each copy of `oldStr` is, whichever line ends the file has there: the model writes \n, while a file can hold
+ * \r\n (#300) or a mix of the two (#320). Both texts are searched with \n, and the places are mapped back to the
+ * file's own text. (One regex with \r?\n for each line end overflows V8's stack at about 800 lines.)
+ */
+function copiesOf(text: string, oldStr: string): Span[] {
+  const found = placesOf(text.replace(/\r\n/g, '\n'), oldStr.replace(/\r\n/g, '\n'));
+  // An old_string that ends in a \r on its own is only in the file's own text.
+  if (!found.length) return placesOf(text, oldStr);
+  // Where each \r that was taken out would be in the searched text.
+  const dropped = [...text.matchAll(/\r\n/g)].map((m, before) => m.index - before);
+  let passed = 0;
+  const inFile = (at: number) => {
+    while (passed < dropped.length && dropped[passed] < at) passed++;
+    return at + passed;
+  };
+  return found.map(({ from, to }) => ({ from: inFile(from), to: inFile(to) }));
+}
+
+/** The line end at `at` in `text`, or '' when the text goes on (or stops) there. */
+const lineEndAt = (text: string, at: number): LineEnd | '' =>
+  text.startsWith('\r\n', at) ? '\r\n' : text[at] === '\n' ? '\n' : '';
+
+/** Text split at its line ends, whichever they are. */
+const linesOf = (text: string) => text.split(/\r?\n/);
+
+/**
+ * The line end for each of `newLines`, which replace `oldLines`. `ends` are the ones `oldLines` have in the file, the
+ * last being what follows the match ('' when it stops inside a line or at the end of the file).
+ *
+ * The lines repeated from the start and end of `oldLines` are context the model copied, so they keep the ends they
+ * have; every other line gets `eol`, the file's own. The last line of a change keeps what followed the match, unless
+ * that went with a repeated line and only new lines come after it.
+ */
+function lineEndsFor(oldLines: string[], ends: (LineEnd | '')[], newLines: string[], eol: LineEnd): string[] {
+  const shorter = Math.min(oldLines.length, newLines.length);
+  let head = 0;
+  while (head < shorter && oldLines[head] === newLines[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && oldLines.at(-1 - tail) === newLines.at(-1 - tail)) tail++;
+  const after = ends.at(-1) ?? '';
+  return newLines.map((_, j) => {
+    const fromEnd = newLines.length - j;
+    const own = j < head ? ends[j] : fromEnd <= tail ? ends.at(-fromEnd) : undefined;
+    if (fromEnd > 1) return own || eol;
+    if (!after) return '';
+    return own ?? (head === oldLines.length ? eol : after);
+  });
+}
+
+/**
+ * `text` with `newLines` in place of each of `copies` of `oldLines`, each line with its end from lineEndsFor.
+ * `written` is what goes in the file for `newLines` when that isn't the same text: the lines with a new indent.
+ */
+function replaceCopies(
+  text: string,
+  copies: Span[],
+  oldLines: string[],
+  newLines: string[],
+  written = newLines,
+): string {
+  const eol = lineEnd(text);
+  let out = '';
+  let at = 0;
+  for (const [n, { from, to }] of copies.entries()) {
+    const inside = [...text.slice(from, to).matchAll(/\r?\n/g)].map((m) => m[0] as LineEnd);
+    // The line end after the match is replaced with it, except where the next copy starts with that line end.
+    const after = copies[n + 1]?.from === to ? '' : lineEndAt(text, to);
+    const ends = lineEndsFor(oldLines, [...inside, after], newLines, eol);
+    out += text.slice(at, from) + written.map((line, j) => line + ends[j]).join('');
+    at = to + after.length;
+  }
+  return out + text.slice(at);
+}
+
 /** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
 export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
-  let count = text.split(oldStr).length - 1;
-  // The model writes \n; a CRLF file holds \r\n, so a multi-line old_string finds nothing exactly. Look for it with the
-  // file's own line ends before falling to the line matcher, which can't replace every copy (#300).
-  if (count === 0 && oldStr.includes('\n') && lineEnd(text) === '\r\n') {
-    const crlf = asLineEnds(oldStr, '\r\n');
-    const crlfCount = text.split(crlf).length - 1;
-    if (crlfCount > 0) {
-      oldStr = crlf;
-      count = crlfCount;
-    }
-  }
-  if (count === 1 || (count > 1 && replaceAll)) {
-    const insert = asLineEnds(newStr, lineEnd(text));
-    return {
-      ok: true,
-      result: replaceAll ? text.split(oldStr).join(insert) : text.replace(oldStr, () => insert),
-      fuzzy: false,
-      count,
-    };
-  }
+  const copies = copiesOf(text, oldStr);
+  const count = copies.length;
+  if (count === 1 || (count > 1 && replaceAll))
+    return { ok: true, result: replaceCopies(text, copies, linesOf(oldStr), linesOf(newStr)), fuzzy: false, count };
   if (count > 1)
     return {
       ok: false,
@@ -518,23 +638,29 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
           : `old_string matches ${hits.length} places when ignoring whitespace. Include more context.`,
     };
   }
-  // Re-indent the replacement relative to the file's actual indentation.
-  const i = hits[0];
-  const actualIndent = lines[i].match(/^\s*/)![0];
-  const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
-  // The lines are joined with \n, so a CRLF file needs only the \r on each inserted line.
-  const cr = lineEnd(text) === '\r\n' ? '\r' : '';
+  const at = spanOfLines(lines, hits[0], want.length);
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
-  const newLines = (body === '' ? [] : indentLines(actualIndent, givenIndent, oldStr, body.split(/\r?\n/))).map(
-    (l) => l + cr,
-  );
-  // The file's last line has no \r when the file doesn't end in a newline; the line replacing it mustn't gain one.
-  const last = newLines.length - 1;
-  if (cr && i + want.length === lines.length && !lines[lines.length - 1].endsWith('\r') && last >= 0)
-    newLines[last] = newLines[last].replace(/\r$/, '');
-  lines.splice(i, want.length, ...newLines);
-  return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
+  if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1 };
+  // Re-indent the replacement relative to the file's actual indentation.
+  const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
+  const newLines = linesOf(body);
+  const indented = indentLines(indentOf(lines[hits[0]]), indentOf(oldLines[0]), oldStr, newLines);
+  return { ok: true, result: replaceCopies(text, [at], oldLines, newLines, indented), fuzzy: true, count: 1 };
+}
+
+/** Where `count` of a file's `lines` (split at \n) are in its text from line `first`, without the last one's line end. */
+function spanOfLines(lines: string[], first: number, count: number): Span {
+  const from = lines.slice(0, first).reduce((length, line) => length + line.length + 1, 0);
+  const found = lines.slice(first, first + count).join('\n');
+  return { from, to: from + found.replace(/\r$/, '').length };
+}
+
+/** `text` without the whole lines at `span`: their line end goes too, or the one before them at the end of the file. */
+function withoutLines(text: string, { from, to }: Span): string {
+  const end = lineEndAt(text, to);
+  const before = text.slice(0, from);
+  return end ? before + text.slice(to + end.length) : before.replace(/\r?\n$/, '');
 }
 
 /** The leading spaces and tabs of a line. */
@@ -828,6 +954,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
   let fuzzy = false;
   let count = 0;
   for (const [i, e] of edits.entries()) {
+    if (e.old_string !== '' && e.old_string === e.new_string) continue; // nothing to change, wherever it is
     const lazy = lazyPlaceholder(e.new_string, e.old_string);
     if (lazy)
       return {
@@ -906,16 +1033,28 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
-    const failed = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
-    if (failed) return failed;
+    if (m.result === before)
+      return {
+        output: `Nothing changed in ${a.path}: the edit leaves the text as it is. Send the text you want there as new_string, or continue with the next step if the file is already right.`,
+        isError: true,
+        summary: 'nothing changed',
+      };
+    const saved = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
+    if (saved.failed) return saved.failed;
     noteWritten(ctx.conversation, abs, m.lastNew);
     const d = renderDiff(a.path, before, m.result);
     return {
-      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
+      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}${saved.note}`,
       summary: changedLines(d),
       display: d.text,
     };
   },
+});
+
+/** The answer to a write of what the file already holds: it isn't written, so /undo has no step that reverts nothing. */
+const sameContent = (path: string) => ({
+  output: `${path} already has exactly this content, so nothing changed.`,
+  summary: 'already applied',
 });
 
 /** How many lines `text` holds: a final newline ends the last line rather than starting another. */
@@ -977,17 +1116,17 @@ export const writeFileTool = defineTool({
       };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.
     const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
-    // An existing CRLF file keeps its line endings; a new file is written as given.
-    const content = before !== null ? asLineEnds(bomless, lineEnd(before)) : bomless;
-    const failed =
-      file.state === 'text'
-        ? await commit(ctx, abs, a.path, file.bytes, encode(content, file.bom))
-        : await commit(ctx, abs, a.path, null, encode(a.content, false));
-    if (failed) return failed;
+    // An existing CRLF file keeps its line endings; an LF or a new file is written as given.
+    const content = before !== null && lineEnd(before) === '\r\n' ? asLineEnds(bomless, '\r\n') : bomless;
+    const old = file.state === 'text' ? file.bytes : null;
+    const bytes = encode(content, file.state === 'text' && file.bom);
+    if (old?.equals(bytes)) return sameContent(a.path);
+    const saved = await commit(ctx, abs, a.path, old, bytes);
+    if (saved.failed) return saved.failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
     return {
-      output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).`,
+      output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).${saved.note}`,
       // The diff's count, not `lines`, which counts one more for a file that ends in a newline: quail web's chip for
       // the file reads this, and it should agree with the Changes pane.
       summary: before === null ? `created, ${countOf(d.added, 'line')}` : changedLines(d),
@@ -1026,16 +1165,16 @@ async function appendTo(
     };
   // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
   const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
-  const failed =
-    file.state === 'text'
-      ? await commit(ctx, abs, path, file.bytes, encode(after, file.bom))
-      : await commit(ctx, abs, path, null, encode(after, false));
-  if (failed) return failed;
+  const old = file.state === 'text' ? file.bytes : null;
+  const bytes = encode(after, file.state === 'text' && file.bom);
+  if (old?.equals(bytes)) return sameContent(path);
+  const saved = await commit(ctx, abs, path, old, bytes);
+  if (saved.failed) return saved.failed;
   const d = renderDiff(path, before, after, 40);
   const added = lineCount(after) - lineCount(before);
   const total = lineCount(after);
   return {
-    output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).`,
+    output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).${saved.note}`,
     summary: file.state === 'text' ? changedLines(d) : `created, ${countOf(d.added, 'line')}`,
     display: d.text,
   };

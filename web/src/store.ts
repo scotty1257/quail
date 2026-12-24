@@ -7,9 +7,9 @@ import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../.
 import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
-import type { Connection, EventFrame, MethodParams } from './connection';
+import { type Connection, type EventFrame, type MethodParams, untilAnswered } from './connection';
 import { oncePerFrame } from './frames';
-import { keepSame } from './keep';
+import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
 import { forgetSentImages, resetSentImages } from './sent';
@@ -66,8 +66,8 @@ export interface ConversationState {
   status: StatusLine;
   /** Approvals waiting for an answer, oldest first. */
   pending: PendingDecision[];
-  /** A slash command's question (pick or confirm), while it waits. */
-  prompt?: PromptRequest;
+  /** The questions slash commands wait on (pick or confirm), oldest first: two devices can each ask one. */
+  prompts: PromptRequest[];
   /** Messages waiting to run after the current turn. */
   queue: string[];
   /** The newest tool result in full, which /output shows. */
@@ -124,6 +124,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     turnModels: {},
     status: { mode: 'chat', model: '', auto: false, planMode: false, busy: false, ...status },
     pending: [],
+    prompts: [],
     queue: [],
     cardOutputs: {},
     awaiting: false,
@@ -191,13 +192,14 @@ export function steadyState(
   next: ConversationState | undefined,
 ): ConversationState | undefined {
   if (!prev || !next || prev === next) return next;
-  const { transcript: before, phase, lastSeq: _was, ...rest } = prev;
-  const { blocks } = next.transcript;
+  const { transcript: before, phase, lastSeq: _was, ...around } = prev;
+  const { transcript, phase: nextPhase, lastSeq: _is, ...nextAround } = next;
+  const { blocks } = transcript;
   const steady =
     blocks.length === before.blocks.length &&
     blocks.every((b, i) => onlyGrew(before.blocks[i], b)) &&
-    keepSame(phase, next.phase) === phase &&
-    Object.entries(rest).every(([key, value]) => Object.is(value, next[key as keyof typeof rest]));
+    keepSame(phase, nextPhase) === phase &&
+    sameFields(around, nextAround);
   return steady ? prev : next;
 }
 
@@ -315,9 +317,9 @@ function applyController(s: ConversationState, c: Controller): ConversationState
     case 'approval.expired':
       return { ...s, pending: s.pending.filter((p) => p.decisionId !== c.decisionId) };
     case 'prompt.requested':
-      return { ...s, prompt: c };
+      return { ...s, prompts: [...s.prompts.filter((p) => p.promptId !== c.promptId), c] };
     case 'prompt.closed':
-      return s.prompt?.promptId === c.promptId ? { ...s, prompt: undefined } : s;
+      return { ...s, prompts: s.prompts.filter((p) => p.promptId !== c.promptId) };
     case 'queue.updated':
       return { ...s, queue: c.items };
     case 'status.changed': {
@@ -451,6 +453,12 @@ export class Conversations {
    * transcript after each one made the page visibly scroll through it all.
    */
   private readonly replaying = new Set<string>();
+  /**
+   * The conversations being started over from a reset reply whose replay is not all in yet. The replay's frames are
+   * the saved conversation under borrowed seqs, the newest ones the engine has used, so the last seq of one cut short
+   * says nothing about which frames were missed: the next attach must start it over (see generationOf).
+   */
+  private readonly rebuilding = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly telling = oncePerFrame(() => {
     for (const fn of this.listeners) fn();
@@ -511,6 +519,8 @@ export class Conversations {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       resetSentImages(sessionId, 'missed');
     }
+    // Joining a running conversation can bring a rebuilt replay, as an attach can.
+    if ('reset' in result && result.reset === true) this.rebuilding.add(sessionId);
     const known = otherEngine ? undefined : this.states.get(sessionId);
     const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result), ...mockupsFrom(result) };
     this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
@@ -521,17 +531,19 @@ export class Conversations {
     return sessionId;
   }
 
-  /** Follows a conversation the hub is already running (another tab's, or one reopened from a link). */
+  /**
+   * Follows a conversation the hub is already running (another tab's, or one reopened from a link). Rejects only with
+   * the engine's refusal: over a dropped connection it goes on waiting, as the page shows that it is reconnecting.
+   */
   async attach(sessionId: string): Promise<void> {
     this.follow(sessionId);
-    this.attached(
-      sessionId,
-      await this.connection.request('session.attach', {
+    const ask = () =>
+      this.connection.request('session.attach', {
         sessionId,
         afterSeq: this.lastSeq(sessionId),
         ...this.generationOf(sessionId),
-      }),
-    );
+      });
+    this.attached(sessionId, await untilAnswered(ask));
   }
 
   submit(sessionId: string, text: string, o: { queue?: boolean; images?: string[] } = {}) {
@@ -541,7 +553,7 @@ export class Conversations {
   private follow(sessionId: string): void {
     this.connection.follow(sessionId, {
       lastSeq: () => this.lastSeq(sessionId),
-      generation: () => this.generations.get(sessionId),
+      generation: () => this.generationOf(sessionId).generation,
       attached: (result) => this.attached(sessionId, result),
     });
   }
@@ -550,8 +562,12 @@ export class Conversations {
     return this.states.get(sessionId)?.lastSeq ?? 0;
   }
 
+  /**
+   * The engine generation to send beside `lastSeq`. None while a rebuild is unfinished: the hub resets a client that
+   * has a seq and names no generation, and one that has none yet is sent everything anyway.
+   */
   private generationOf(sessionId: string): { generation?: string } {
-    const generation = this.generations.get(sessionId);
+    const generation = this.rebuilding.has(sessionId) ? undefined : this.generations.get(sessionId);
     return generation === undefined ? {} : { generation };
   }
 
@@ -568,6 +584,7 @@ export class Conversations {
     this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {
+      this.rebuilding.add(sessionId);
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
@@ -604,6 +621,7 @@ export class Conversations {
       () => {
         if (!newest()) return;
         this.replaying.delete(sessionId);
+        this.rebuilding.delete(sessionId);
         const state = this.states.get(sessionId);
         if (state) this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
       },

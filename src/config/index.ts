@@ -235,7 +235,7 @@ export interface Hook {
   /** Regex matched against the tool name (PreToolUse/PostToolUse). Empty = every tool. */
   match?: string;
   command: string;
-  /** Seconds (default 60). */
+  /** Seconds (default 60). Anything but a number above 0 means the default (see hookTimeout). */
   timeout?: number;
   /**
    * PreToolUse only: when the hook fails (can't start, times out, is killed, exits other than 0 or 2), block the

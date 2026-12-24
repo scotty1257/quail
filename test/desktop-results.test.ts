@@ -54,7 +54,7 @@ describe('method results', () => {
 
   it("types the web client's request by its method", () => {
     const list = (c: Connection) => c.request('memory.list', {});
-    expectTypeOf(list).returns.toEqualTypeOf<Promise<{ memories: MemoryRecord[] }>>();
+    expectTypeOf(list).returns.toEqualTypeOf<Promise<{ memories: MemoryRecord[]; more?: number }>>();
     const live = (c: Connection) => c.request('session.live', {});
     expectTypeOf(live).returns.resolves.toHaveProperty('roots').toEqualTypeOf<string[]>();
   });

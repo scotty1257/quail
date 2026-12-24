@@ -7,12 +7,14 @@ import { DEFAULT_PROVIDERS } from '../src/llm/providers';
  */
 
 /**
- * How long the engine's shutdown may take before the engine exits anyway, as the stdio helper allows. The engine
- * exits through process.exit, which runs quail's exit handlers; the main process waits longer than this before it
- * kills the engine (SHUTDOWN_WAIT_MS in engineproc.ts), so that exit always comes first. Here because both sides read
- * it and this module is the one both import.
+ * How long the engine's shutdown may take before the engine exits anyway: five seconds for saving, and the ten that
+ * remembering what was just said may take (CAPTURE_EXIT_MS in src/memory/capture.ts). It takes that long only when
+ * something hangs, or when the app is quit within seconds of an answer. The engine exits through process.exit, which
+ * runs quail's exit handlers; the main process waits longer than this before it kills the engine (SHUTDOWN_WAIT_MS in
+ * engineproc.ts), so that exit always comes first. Here because both sides read it and this module is the one both
+ * import.
  */
-export const ENGINE_SHUTDOWN_GUARD_MS = 5_000;
+export const ENGINE_SHUTDOWN_GUARD_MS = 15_000;
 
 /**
  * The controller kinds the main process needs from every conversation: an approval waiting or settled, a turn running

@@ -1,6 +1,7 @@
 import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RequestError } from '../web/src/connection';
 import type { Request } from '../web/src/views/page';
 import { type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -157,6 +158,37 @@ describe('a failed load shows instead of being dropped', () => {
     };
     const node = await mount(createElement(Settings.SettingsPage, { request: engine, desktop }));
     expect(node.textContent).toContain("Couldn't load engine details: the engine did not answer");
+  });
+
+  it('loads a page by itself once the connection is back, and says it dropped until then', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const asked: { resolve: (v: unknown) => void; reject: (e: Error) => void }[] = [];
+    const request = ((method: string) =>
+      new Promise<unknown>((resolve, reject) => {
+        if (method === 'config.fields') asked.push({ resolve, reject });
+      })) as Request;
+    const desktop = { openSettingsFile: () => {}, engineInfo: () => new Promise<never>(() => {}) };
+    const node = await mount(createElement(Settings.SettingsPage, { request, desktop }));
+    await act(async () => asked[0].reject(new RequestError('offline', 'The connection dropped.')));
+    expect(node.textContent).toContain("Couldn't load settings: The connection dropped.");
+    // Asked again without a press of Retry: the connection holds the request until its next socket is ready.
+    expect(asked).toHaveLength(2);
+    await act(async () => asked[1].resolve({ fields: [] }));
+    expect(node.textContent).not.toContain("Couldn't load settings");
+  });
+
+  it('asks once when the engine refuses a load, and leaves the next ask to Retry', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    let asked = 0;
+    const request = ((method: string) => {
+      if (method !== 'config.fields') return new Promise(() => {});
+      asked += 1;
+      return Promise.reject(new RequestError('unavailable', 'The settings file is unreadable.'));
+    }) as Request;
+    const desktop = { openSettingsFile: () => {}, engineInfo: () => new Promise<never>(() => {}) };
+    const node = await mount(createElement(Settings.SettingsPage, { request, desktop }));
+    expect(node.textContent).toContain("Couldn't load settings: The settings file is unreadable.");
+    expect(asked).toBe(1);
   });
 
   it("shows the app's recent folders that failed to load, with the reason", async () => {

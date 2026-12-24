@@ -1,11 +1,13 @@
-import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
+import { existsSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import type { StoredMessage } from './agent/request';
 import { shareDocument } from './interaction/share';
 import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
+import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
+import { decodeText } from './util/filetext';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 /** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
@@ -315,22 +317,29 @@ function withoutLocation(raw: string): string | undefined {
   return raw.match(/^(.+?):\d+(?:[-:]\d+)?$/)?.[1];
 }
 
+/** The most entries of an attached directory that are listed. */
+const MAX_DIRECTORY_ENTRIES = 200;
+
 /**
- * A directory's first 200 entries, without node_modules, .git and what a deny rule covers. The directory itself
- * counts as approved (the user named it), so ask rules inside it don't hide anything, as readBlocked does for grep.
+ * A directory's first MAX_DIRECTORY_ENTRIES entries, without node_modules, .git and what a deny rule covers. The
+ * directory itself counts as approved (the user named it), so ask rules inside it don't hide anything, as readBlocked
+ * does for grep.
  */
 function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): string {
-  const entries = readdirSync(p, { withFileTypes: true })
-    .filter((e) => !['node_modules', '.git'].includes(e.name))
-    .filter((e) => !readBlocked(rules, 'list_dir', join(p, e.name), cwd, p))
-    .slice(0, 200)
-    .map((e) => `${e.name}${e.isDirectory() ? '/' : ''}`);
-  return `<directory path="${rel}">\n${entries.join('\n')}\n</directory>`;
+  const shown: string[] = [];
+  // The rules are checked one entry at a time, until enough are shown: each check resolves a real path on the disk.
+  for (const e of folderEntries(p)) {
+    if (shown.length >= MAX_DIRECTORY_ENTRIES) break;
+    if (['node_modules', '.git'].includes(e.name)) continue;
+    if (readBlocked(rules, 'list_dir', join(p, e.name), cwd, p)) continue;
+    shown.push(`${e.name}${e.isDirectory() ? '/' : ''}`);
+  }
+  return `<directory path="${rel}">\n${shown.join('\n')}\n</directory>`;
 }
 
 /** A text file cut to `cap` characters and the characters it used, or undefined for a binary file (a NUL byte). */
 function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | undefined {
-  let body = readFileSync(p, 'utf8');
+  let body = decodeText(readFileSync(p));
   if (body.includes('\u0000')) return undefined;
   if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };

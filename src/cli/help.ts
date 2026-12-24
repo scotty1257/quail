@@ -15,6 +15,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live,v06,v06-small,v07-real)
+  quail eval --tasks a,b         run only these tasks of the suites picked
   quail eval --runs 10           run each task 10 times (seeds 0–9) and report pass@1 and pass^10
   quail eval --record <dir>      keep each run's transcript and final diff as <dir>/<model>/<task>/run-<i>.json
   quail eval compare <a> <b>     did task success change between two saved eval runs, beyond noise? (--metric clean)
@@ -51,6 +52,7 @@ ${chalk.bold('Options')}
   -r, --resume <id>              resume a session by id
   -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
       --auto                     code and work mode: approve edits & commands automatically; serve: allow auto: true sessions
+      --port <n>                 serve, web: the port to listen on (default: 4317 for serve, web.port in the config for web)
       --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)
       --plan                     code mode: start in plan mode (read-only, then approve a plan)
   -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>

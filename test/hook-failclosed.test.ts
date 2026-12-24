@@ -62,6 +62,12 @@ describe('a PreToolUse hook with failClosed', () => {
     }, 10_000);
   }
 
+  // 0 reads as "no limit", and read as a number it stopped the hook at once, which here blocked every call (#342).
+  it.each([0, -5, Number.NaN, 'soon'])('gives a hook with timeout = %j the default time', async (timeout) => {
+    const hook = pre('sleep 0.3; echo checked', { failClosed: true, timeout: timeout as number });
+    expect(await run(hook)).toEqual({ context: ['checked'], warnings: [] });
+  });
+
   it('blocks the call when the shell itself cannot start', async () => {
     vi.stubEnv('SHELL', '/nonexistent/sh');
     const out = await run(pre('true', { failClosed: true }));

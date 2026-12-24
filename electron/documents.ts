@@ -109,6 +109,8 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
   try {
     target = realpathSync(path);
     const stat = statSync(target);
+    // Reading or copying a named pipe waits for a writer, which here would freeze the app.
+    if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
     mode = stat.mode & 0o7777;
     if (!force && mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
       return { ok: false, changed: true, error: `${basename(path)} changed on disk since you opened it.` };

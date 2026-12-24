@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
+import { within } from '../util/within';
 import { summariseEpisode } from './episodes';
 import { rememberFact, suggestMemories } from './index';
 import { profileIsStale, rebuildProfile } from './profile';
@@ -10,6 +11,12 @@ import { CAPTURE_FACTS } from './worth';
 
 /** How long after a turn ends capture waits, so a quick follow-up message cancels it instead of racing it. */
 const CAPTURE_DELAY_MS = 20_000;
+
+/**
+ * How long the last captures may hold up quail's stopping (flushAllCaptures). Fly kills the server 30 seconds after it
+ * asks it to stop, and Quit in the desktop app waits this long at most (ENGINE_SHUTDOWN_GUARD_MS allows for it).
+ */
+export const CAPTURE_EXIT_MS = 10_000;
 
 export { looksSecret };
 
@@ -94,9 +101,17 @@ interface Reading {
 }
 const inFlight = new Map<string, Reading>();
 
+/** Saves the facts, then what the conversation is about: when quail is stopping, there may be time for only the first. */
 async function captureFresh(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  // What the conversation is about, replaced as it grows (src/memory/episodes.ts); a failure costs only the episode.
-  await summariseEpisode(c, s).catch(() => undefined);
+  try {
+    return await captureFacts(c, s, fresh);
+  } finally {
+    // Replaced as the conversation grows (src/memory/episodes.ts); a failure costs only the episode.
+    await summariseEpisode(c, s).catch(() => undefined);
+  }
+}
+
+async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });
   const saved: Captured[] = [];
   for (const fact of facts) {
@@ -153,6 +168,8 @@ interface Pending {
   source: PinnedSource;
 }
 const pending = new Map<string, Pending>();
+/** Scheduled captures that are reading or saving now. */
+const running = new Set<Promise<void>>();
 
 /**
  * Capture from a session CAPTURE_DELAY_MS after a turn ends. A new turn cancels it (cancelCapture), so capture never
@@ -163,13 +180,18 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
   cancelCapture(s.id);
   if (c.memory.capture !== 'auto') return;
   const source = pinned(s);
-  const run = async () => {
-    pending.delete(source.id);
+  const captured = async () => {
     try {
       const saved = await captureFromSession(c, source);
       if (saved.length) onSaved(saved);
       await afterCapture(c);
     } catch {}
+  };
+  const run = () => {
+    pending.delete(source.id);
+    const work = captured().finally(() => running.delete(work));
+    running.add(work);
+    return work;
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);
   timer.unref?.();
@@ -233,6 +255,16 @@ export async function flushCapture(sessionId: string): Promise<void> {
   if (!p) return;
   clearTimeout(p.timer);
   await p.run();
+}
+
+/**
+ * Runs every session's scheduled capture now and waits for them, and for any already running, for CAPTURE_EXIT_MS at
+ * most: the process is about to end. What a capture did not get to is read when its conversation goes on, since its
+ * cursor has not moved.
+ */
+export async function flushAllCaptures(): Promise<void> {
+  for (const id of [...pending.keys()]) void flushCapture(id);
+  await within(CAPTURE_EXIT_MS, Promise.all(running));
 }
 
 /** Whether a capture is waiting for this session. */

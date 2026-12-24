@@ -1,34 +1,37 @@
 import type { Config } from '../config';
 import { effectiveMcpServers } from '../extensions/mcpservers';
+import type { McpStatus } from '../mcp';
 import type { Check } from './check';
 
 /**
- * Whether each [mcp.servers] entry, and each server of an enabled Claude Code plugin, starts and lists its tools. Outside the app (no servers running yet) the servers
- * are started for the check and stopped after it.
+ * How each MCP server runs: those of [mcp.servers] and of the enabled Claude Code plugins. Where servers are running
+ * already this only looks. In the desktop app it never does more, even when none is listed: one that is off may still
+ * serve an open conversation, and `config` is the one the app started with. Anywhere else, with none running (`quail
+ * doctor`), the servers are started for the check and stopped after it.
  */
 export async function mcpChecks(config: Config): Promise<Check[]> {
+  const { mcpClients, mcpStatus, startMcp, stopMcp } = await import('../mcp');
+  const { mcpHostRuns } = await import('../mcp/host');
   const servers = effectiveMcpServers(config);
-  if (!servers.length) return [];
+  const forTheCheck = servers.length > 0 && !mcpHostRuns() && mcpClients().length === 0;
+  if (forTheCheck) await startMcp(config, 8000);
   const origin = new Map(servers.map((s) => [s.name, s.origin]));
-  const { mcpClients, startMcp, stopMcp } = await import('../mcp');
-  const already = mcpClients().length > 0;
-  if (!already) await startMcp(config, 8000);
-  const out: Check[] = mcpClients().map((c) =>
-    c.alive
-      ? {
-          name: `MCP ${c.name}`,
-          status: 'ok',
-          detail: `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}${c.serverInfo?.name ? ` · ${c.serverInfo.name}` : ''}`,
-        }
-      : {
-          name: `MCP ${c.name}`,
-          status: 'warn',
-          detail: c.error ?? 'not running',
-          fix: fixFor(c.name, origin.get(c.name)),
-        },
-  );
-  if (!already) stopMcp();
+  const out = mcpStatus().map((s) => serverCheck(s, origin.get(s.name)));
+  if (forTheCheck) stopMcp();
   return out;
+}
+
+/** One server's line: its tools when it runs, else what is wrong and where to fix it. */
+function serverCheck(s: McpStatus, origin: string | undefined): Check {
+  const name = `MCP ${s.name}`;
+  if (s.state === 'running') {
+    const tools = `${s.tools} tool${s.tools === 1 ? '' : 's'}`;
+    return { name, status: 'ok', detail: s.server ? `${tools} · ${s.server}` : tools };
+  }
+  if (s.state === 'starting') {
+    return { name, status: 'warn', detail: 'still starting', fix: 'Check again in a moment' };
+  }
+  return { name, status: 'warn', detail: s.error ?? 'not running', fix: fixFor(s.name, origin) };
 }
 
 /** Where to fix a server that didn't start: its config.toml table, or the plugin that brings it. */

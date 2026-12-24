@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
@@ -10,7 +10,7 @@ import type { Block, Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import * as store from '../src/store/db';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -18,6 +18,8 @@ type EventFrame = Extract<Frame, { kind: 'event' }>;
 
 const fake = new FakeOllama();
 const TIMEOUT_MS = 15_000;
+// The turns with checkpoints run git many times: 2 s on a quiet Mac, and past vitest's 5 s limit on a busy one.
+vi.setConfig({ testTimeout: 2 * TIMEOUT_MS });
 let root = '';
 let hub: SessionHub;
 let nextRequest = 0;
@@ -307,7 +309,8 @@ describe('session.revise', () => {
 
   it('refuses while a turn runs, and a queued message stays queued', async () => {
     const { a, sessionId } = await threeTurns();
-    fake.script = [{ content: 'slow slow slow slow slow slow', delayMs: 40 }, { content: 'queued answer' }];
+    const { until, release } = held();
+    fake.script = [{ content: 'slow answer', until }, { content: 'queued answer' }];
     await a.result('turn.submit', { sessionId, text: 'fourth' });
     await a.result('turn.submit', { sessionId, text: 'fifth', queue: true });
     for (const action of ['retry', 'edit', 'delete']) {
@@ -317,6 +320,7 @@ describe('session.revise', () => {
         expect(reply.error).toEqual({ code: 'busy', message: 'quail is still working. Stop it, then try again.' });
       }
     }
+    release();
     await waitFor(() => a.texts().includes('queued answer'), 'the queued message to run');
     expect(a.userBlocks().map(([n]) => n)).toEqual([1, 2, 3, 4, 5]);
   });
@@ -400,7 +404,8 @@ describe('session.revise when something else is going on', () => {
 
   it('a command that is changing the conversation holds it: a revision is refused and a message waits', async () => {
     const { a, sessionId } = await threeTurns();
-    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 150 } : undefined);
+    const { until, release } = held();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
     await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
     const revised = await a.call('session.revise', { sessionId, action: 'delete', turn: 1 });
@@ -410,6 +415,7 @@ describe('session.revise when something else is going on', () => {
     expect(sent.ok).toBe(false);
     if (!sent.ok) expect(sent.error.code).toBe('busy');
     expect(await a.result('turn.submit', { sessionId, text: 'fourth, queued', queue: true })).toEqual({ queued: true });
+    release();
     expect((await compacting).ok).toBe(true);
     expect(a.texts()).toContain('Conversation summarized');
     // The queued message runs once the command is done, on the compacted conversation.
@@ -423,13 +429,15 @@ describe('session.revise when something else is going on', () => {
 
   it('a running /compact shows as busy where a page looks: the snapshot, the attach reply and the live list', async () => {
     const { a, sessionId } = await threeTurns();
-    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 300 } : undefined);
+    const { until, release } = held();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, until } : undefined);
     const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
     await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
     expect((await a.result('session.snapshot', { sessionId })).busy).toBe(true);
     const b = client();
     expect((await b.result('session.attach', { sessionId, afterSeq: 0 })).busy).toBe(true);
     expect(hub.live().find((c) => c.sessionId === sessionId)?.busy).toBe(true);
+    release();
     expect((await compacting).ok).toBe(true);
     expect((await a.result('session.snapshot', { sessionId })).busy).toBe(false);
     expect(hub.live().find((c) => c.sessionId === sessionId)?.busy).toBe(false);
@@ -507,14 +515,16 @@ describe('session.revise when something else is going on', () => {
 
   it('a command typed while a turn runs is told to stop the turn first', async () => {
     const { a, sessionId } = await threeTurns();
-    fake.script = [{ content: 'slow slow slow slow slow slow', delayMs: 40 }];
+    const { until, release } = held();
+    fake.script = [{ content: 'slow answer', until }];
     await a.result('turn.submit', { sessionId, text: 'fourth' });
     const reply = await a.call('command.invoke', { sessionId, line: '/compact' });
     expect(reply.ok ? undefined : reply.error).toEqual({
       code: 'busy',
       message: '/compact has to wait until quail is done. Stop the turn first.',
     });
-    await waitFor(() => a.texts().includes('slow slow slow slow slow slow'), 'the turn to end');
+    release();
+    await waitFor(() => a.texts().includes('slow answer'), 'the turn to end');
   });
 
   it('closing the conversation stops a /compact that is waiting for its summary', async () => {

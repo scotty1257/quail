@@ -7,11 +7,12 @@ import { marketZone, type Quote } from '../../interaction/finance';
 import { yearIn } from '../../interaction/financewords';
 
 /**
- * The text's closing line when the result carries a card: the numbers are already on screen, so the answer should say
- * what they mean rather than read them out again.
+ * The text's closing line when the result carries a card: the figures are already on screen, so the answer should be
+ * short. Tried live: "say what they mean, without repeating them" made Ornith describe the card ("This card shows…")
+ * and Qwen4 write tables, and a question that asks for one figure ("what's Tesla's P/E?") must still get it.
  */
 export const FINANCE_CARD_LINE =
-  'The user sees these numbers on a card with a chart: answer in a sentence or two about what they mean, without repeating them.';
+  'The user already sees these figures on a card with a chart. Answer in one or two sentences: give a figure only if the user asked for it, and do not list the others or describe the card.';
 
 /** Yahoo's codes for prices in hundredths of a currency, which a model would read as whole dollars or pounds. */
 const MINOR_UNITS: ReadonlyMap<string, { words: string; major: string }> = new Map([

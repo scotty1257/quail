@@ -33,4 +33,12 @@ describe('parseCliArgs', () => {
     expect(() => parseCliArgs(['-m'])).toThrow(UsageError);
     expect(() => parseCliArgs(['-m'])).toThrow(/needs a value.*--help/);
   });
+
+  it('rejects an empty value the same way: a script whose variable is unset must not run on the default', () => {
+    expect(() => parseCliArgs(['eval', '--tasks', ''])).toThrow('The option --tasks needs a value. Run quail --help');
+    expect(() => parseCliArgs(['code', '--resume=', 'x'])).toThrow('--resume needs a value');
+    expect(() => parseCliArgs(['--deny', 'run_command(rm *)', '--deny', ' '])).toThrow('--deny needs a value');
+    // An empty prompt is headless mode's to refuse, or piped input may stand in for it.
+    expect(parseCliArgs(['ask', '-p', '']).values.print).toBe('');
+  });
 });

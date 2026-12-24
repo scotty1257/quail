@@ -68,18 +68,30 @@ export interface CliArgs {
   worktreeName: string | undefined;
 }
 
+const HINT = 'Run quail --help for the options.';
+const missingValue = (flag: string) => `The option ${flag} needs a value. ${HINT}`;
+
+/**
+ * The first flag given an empty value, as a script does when its variable is unset: read on, it would pass for the
+ * flag not being there and quail would run on the default. Not --print: an empty prompt has its own sentence, and
+ * `quail ask` may read the question from a pipe.
+ */
+function emptyFlag(values: CliValues): string | undefined {
+  const given = Object.entries(values).filter(([flag]) => flag !== 'print');
+  return given.find(([, value]) => [value].flat().some((v) => typeof v === 'string' && !v.trim()))?.[0];
+}
+
 /** The sentence for a parseArgs failure, naming the flag it was about. */
 function usageMessage(e: { code: string; message: string }): string {
   const flag = e.message.match(/'(-[^']*)'/)?.[1];
-  const hint = 'Run quail --help for the options.';
-  if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `Unknown option ${flag ?? ''}. ${hint}`.replace('  ', ' ');
-  if (flag && /missing/.test(e.message)) return `The option ${flag} needs a value. ${hint}`;
-  return `${e.message.split('.')[0]}. ${hint}`;
+  if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `Unknown option ${flag ?? ''}. ${HINT}`.replace('  ', ' ');
+  if (flag && /missing/.test(e.message)) return missingValue(flag);
+  return `${e.message.split('.')[0]}. ${HINT}`;
 }
 
 /**
  * Parse quail's arguments (without node and the script path). Throws UsageError on an unknown flag or a flag
- * missing its value; anything else parseArgs throws is a bug and is left as it is.
+ * whose value is missing or empty; anything else parseArgs throws is a bug and is left as it is.
  */
 export function parseCliArgs(argv: string[]): CliArgs {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
@@ -99,5 +111,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     throw e;
   }
   const { values, positionals } = parsed;
+  const empty = emptyFlag(values);
+  if (empty) throw new UsageError(missingValue(`--${empty}`));
   return { sub: positionals[0], positionals, rest: positionals.slice(1), values, worktreeName };
 }

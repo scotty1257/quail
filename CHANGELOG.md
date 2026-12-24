@@ -436,6 +436,45 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web, the desktop app and the terminal: reopening a conversation shows a call you declined or interrupted as one that never ran ("Run … · declined"), instead of as a call that ran.
 - Searching conversations finds what you and quail said, not what quail adds to your messages and tool results: words from a remembered fact, git status, web results, an attached file, a reminder or API hints no longer match every conversation they were added to. A compaction summary and a `!` command's output still match. This applies in quail web, the desktop app, `/sessions` and `quail sessions search`.
 - An approval you declined with a note, or allowed after editing the command, now says so in quail web and the desktop app once it is answered ("Declined with a note", "Allowed after an edit"), instead of just "Answered".
+- A command the model runs with a timeout of 0, a negative one or a very long one is no longer stopped at once: 0 or less means the usual 120 seconds, and a timeout that is too long is cut to the longest quail can wait.
+- A plan the model sends with step 0 filled in is saved instead of lost, and a step number like 1.5 gets a clear answer instead of an error.
+- Searches, API lookups, reading a background job's output, the 3D viewer and screen clicks no longer go wrong when the model fills in 0 for a number it isn't using.
+- A hook with `timeout = 0` is no longer stopped at once, which with `failClosed` blocked every call it matched. Anything but a number above 0 now means the default 60 seconds, and quail tells you when your config has such a timeout.
+- When the model removes a flag in the 3D viewer without giving its number, quail takes off the only flag on that piece or asks which one, instead of adding another.
+- Opening a code session in a very large folder that is not a git repository no longer freezes quail while it lists every file. The same goes for @ completion in a huge folder and for an `[apiDocs]` path that points at one.
+- Outside a git repository, one folder quail may not read no longer hides the whole file list from the model, and in a folder with more than 2,000 files, adding or deleting one no longer makes quail tell the model that another was deleted or created. Attaching a huge folder with @ is faster.
+- When a folder becomes a git repository during a code conversation, quail no longer tells the model that its folders were deleted.
+- `quail serve` no longer stops when it is sent a request it can't read; it answers with an error and keeps its sessions.
+- `quail serve --port 4541` now listens on that port instead of ignoring it, and `quail serve` and `quail web` refuse a value that isn't a port, or a flag they don't use, instead of starting without it.
+- A dropped connection to the 3D or mockup window no longer quits the terminal.
+- In the page and the app, the first question a slash command asks in a conversation (`/model`, `/rewind`, `/delete`) appears at once. It used to stay hidden until something else on the page changed.
+- Auto mode now asks before deleting a file you renamed by upper or lower case only and then edited, or one whose permission to run changed since the turn began.
+- `/rewind` no longer deletes an ignored file your editor saved during the turn when quail then removes the ignore rule. It keeps the file and names it.
+- Every `quail` command refuses an option or value it can't use and names the ones it takes, instead of ignoring it: `quail stats --days abc` no longer means 7 days, and `quail eval --tasks a,b` runs only those tasks.
+- `quail -p` exits 0 when the model sent an empty reply part way but went on to finish; a run that ends on an empty reply still exits 1.
+- quail web and the desktop app: when the connection drops twice in a row, the page goes on following its conversation, so you can send without reloading. A link opened while the connection drops now opens, and Projects, Memory, Health, Changes, mockups, search and the slash menu fill in by themselves once it is back.
+- In the terminal, a key typed just before an approval, a question, an undo conflict or the trust question appears no longer answers it, even when the terminal is slow to draw.
+- In the terminal, a key pressed or text pasted the moment `/context` or `/model` opens now goes to it. Before, Enter or an arrow could be lost, and typed text could land in the prompt behind it.
+- An MCP tool's optional number, flag or list now works when the model sends it as text, instead of the call being refused.
+- MCP tools whose description starts on a new line (FastMCP's do) are now described to the model and found by `tool_search`. A server that sends empty descriptions or results no longer breaks `/mcp` or the call.
+- An MCP server whose url answers with a web page or nothing now fails at once and says so, instead of looking slow.
+- quail web and the app: messages no longer go missing when the connection drops while a conversation is being rebuilt.
+- Renaming a conversation keeps joined emoji, flags and Persian spelling, and `/rename` follows the same rules as the pages.
+- The Memory page's search and Export, and `/memory search`, cover every memory, not only the newest 500, and a list that is cut says so.
+- What you said just before Quail stops is remembered: a redeploy of quail web or quitting the app no longer skips the last automatic memory save, and waits 10 seconds for it at most.
+- A tool call the model writes as text now runs when it uses another harness's name (`bash`, `Read`), different capitals or a prefix (`functions.read_file`), or has real line breaks or tabs inside its text. Before, the JSON showed as the reply and the turn ended. A normal call to `functions.read_file` now runs too.
+- JSON that an answer only shows, such as a tool's definition or a quoted example, is no longer run as a tool and cut out of the answer.
+- Editing a file that has one stray Windows line ending no longer adds more of them or rewrites every line, and an edit that changes nothing now says so instead of leaving an empty step for `/undo`.
+- Editing a file with mixed line endings no longer changes the ending of lines you didn't touch, and a very long edit no longer crashes.
+- quail no longer hangs when asked to read, edit or search a named pipe or a device such as `/dev/zero`; it says what the path is and leaves it alone. Opening a project whose `package.json`, `pyproject.toml` or TypeScript package file is one no longer hangs either.
+- Writing a file with the content it already has now says nothing changed, and leaves no empty step for `/undo`.
+- Searching a project that isn't a git repository now follows `.gitignore` and skips `node_modules`, `dist`, `build` and similar folders; grep still searches an ignored folder when you name it.
+- Edited files keep their Finder tags, and quail says when a file had another hard link.
+- A new code conversation starts with a map of the project as it is now, not as it was when quail first read it.
+- `read_file` reads files over 5 MB in parts, and UTF-16 text files are read as text, also when attached with @.
+- Switching an MCP server or a plugin on or off on the Extensions page now reaches your next conversation without Restart servers. Open conversations keep their tools.
+- Health and `/doctor` in the app no longer stop an MCP server that an open conversation is still using, or start one you switched off. A conversation that changes mode lets go of switched-off servers at once.
+- When two commands ask something at once, from one device or two, both questions are kept: the page shows them one after the other, a reload brings them back, and "Waiting for you" clears once they are answered.
 
 ## [0.4.0] - 2026-12-11
 

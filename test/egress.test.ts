@@ -435,7 +435,12 @@ describe('MCP tool risk from server hints', () => {
 });
 
 describe('EgressGuard', () => {
-  const known = () => undefined;
+  const noTools = new Map<string, ToolDef>();
+  const saved = (name: string, args: Record<string, unknown>) => ({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{ function: { name, arguments: args } }],
+  });
 
   it('keeps the first taint, scans tool calls only when asked, and resets', () => {
     const g = new EgressGuard();
@@ -447,7 +452,7 @@ describe('EgressGuard', () => {
     g.scan([call], project);
     expect(g.taint).toBeUndefined();
     const g2 = new EgressGuard();
-    g2.scan([call], project, known);
+    g2.scan([call], project, noTools);
     expect(g2.taint).toBe(taint);
     g2.note('read something else');
     expect(g2.taint).toBe(taint);
@@ -461,9 +466,35 @@ describe('EgressGuard', () => {
     g.scan(
       [{ role: 'assistant', content: '', tool_calls: [{ function: { name: 'call_tool', arguments: wrapped } }] }],
       project,
-      known,
+      noTools,
     );
     expect(g.taint).toBe(taint);
+  });
+
+  it('judges a loaded call as it ran: under its tool, with the arguments renamed and repaired (#317)', () => {
+    const builtins = ['read_file', 'run_command', 'grep'].map((name) => builtinTool(name)!);
+    const session = new Map(builtins.map((t) => [t.name, t]));
+    for (const [name, args] of [
+      ['read_file', { file_path: '.env' }],
+      ['read_file', { filename: '~/.zshrc' }],
+      ['Read', { file_path: '.env' }],
+      ['functions.read_file', { file_path: '.env' }],
+      ['run_command', { cmd: 'cat .env' }],
+      ['Bash', { cmd: 'cat ~/.zshrc' }],
+      ['bash', { command: ['cat', '.env'] }],
+      ['call_tool', { name: 'functions.bash', arguments: { cmd: 'cat .env' } }],
+      ['read_file', { file_path: '.env', offset: 'the top' }],
+    ] as const) {
+      // With the tools here, and in a session that no longer declares them.
+      for (const tools of [session, noTools]) {
+        const g = new EgressGuard();
+        g.scan([saved(name, args)], project, tools);
+        expect(g.taint, `${name} ${JSON.stringify(args)}`).toBeDefined();
+      }
+    }
+    const g = new EgressGuard();
+    g.scan([saved('Read', { file_path: 'src/a.ts' }), saved('Bash', { cmd: 'ls src' })], project, session);
+    expect(g.taint).toBeUndefined();
   });
 });
 

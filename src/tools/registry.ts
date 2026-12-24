@@ -6,6 +6,7 @@ import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
 import type { WeatherDisplay } from '../interaction/weather';
+import { renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
@@ -268,43 +269,6 @@ function jsonFromString(v: string, type: 'array' | 'object'): unknown {
   return isObject ? parsed : v;
 }
 
-/**
- * Other harnesses' names for a required argument, keyed by the name quail uses. Small models trained on those
- * harnesses send them, and resending the same shape rarely helps, so quail renames the synonym instead of failing.
- */
-const ARG_ALIASES: Record<string, string[]> = {
-  path: ['file_path', 'filepath', 'filename', 'file', 'file_name', 'target_file'],
-  old_string: ['old_str', 'old', 'old_text', 'search'],
-  new_string: ['new_str', 'new', 'new_text', 'replacement'],
-  command: ['cmd', 'shell_command', 'script'],
-  content: ['file_text', 'text', 'contents', 'file_content'],
-  pattern: ['query', 'regex', 'search_pattern'],
-};
-
-/**
- * Moves the value of a well-known synonym onto a required argument the call leaves out, e.g. file_path onto path.
- * Only one synonym may be present: two at once could mean either, so the call is left for zod to reject. Keys the
- * call already sends, and synonyms the schema defines itself (grep has both path and pattern), are never touched.
- * Each rename is also pushed onto `renamed` (as `file_path→path`), so telemetry can count the repairs.
- */
-export function renameAliases(
-  input: Record<string, unknown>,
-  shape: Record<string, unknown>,
-  required: ReadonlySet<string>,
-  renamed?: string[],
-): Record<string, unknown> {
-  const out = { ...input };
-  for (const key of required) {
-    if (key in out) continue;
-    const sent = (ARG_ALIASES[key] ?? []).filter((alias) => alias in input && !(alias in shape));
-    if (sent.length !== 1) continue;
-    out[key] = input[sent[0]];
-    delete out[sent[0]];
-    renamed?.push(`${sent[0]}→${key}`);
-  }
-  return out;
-}
-
 const SHELLS = new Set(['bash', 'sh', 'zsh', '/bin/bash', '/bin/sh', '/bin/zsh']);
 const SHELL_FLAGS = new Set(['-c', '-lc']);
 const PLAIN_WORD = /^[A-Za-z0-9_./:=@%+-]+$/;
@@ -338,13 +302,51 @@ function blankRepair(v: unknown, type: string | undefined): string | undefined {
   return undefined;
 }
 
+/**
+ * An optional number as the call meant it: 0 or less counts as left out. Models that fill in every parameter of a
+ * tool send 0 or -1 for the ones they don't use, and read as a value that stopped a command at once or lost a plan
+ * (#318, #319). Only for an argument where 0 can't be meant: a limit, a timeout, or an id or step counted from 1.
+ */
+export function givenNumber(n: number | undefined): number | undefined {
+  return n !== undefined && n > 0 ? n : undefined;
+}
+
+/** Reads a number sent as text. A blank one comes back unchanged for zod to reject: Number("") is 0. */
+function numberFromString(v: string): number | string {
+  return v.trim() === '' ? v : Number(v);
+}
+
+/** One argument's JSON schema, as far as its type goes. */
+interface ArgSchema {
+  type?: string | string[];
+  anyOf?: ArgSchema[];
+  oneOf?: ArgSchema[];
+}
+
+/** Every type an argument may have, choices inside choices included; undefined for one the schema doesn't name. */
+function possibleTypes(schema: ArgSchema): (string | undefined)[] {
+  if (schema.type !== undefined) return [schema.type].flat();
+  return (schema.anyOf ?? schema.oneOf)?.flatMap(possibleTypes) ?? [undefined];
+}
+
+/**
+ * The type to read an argument as when it was sent as text: the only one it has besides null (FastMCP writes
+ * Optional[int] as `anyOf: [integer, null]`), with an integer read as a number. Undefined when there are several, or
+ * one the schema doesn't name: the text may be meant as it is, so it stays text.
+ */
+function typeToRead(field: z.ZodType): string | undefined {
+  const types = possibleTypes(z.toJSONSchema(field) as ArgSchema).map((t) => (t === 'integer' ? 'number' : t));
+  const besidesNull = new Set(types.filter((t) => t !== 'null'));
+  return besidesNull.size === 1 ? [...besidesNull][0] : undefined;
+}
+
 function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
 
 /**
- * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
- * boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
+ * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see typeToRead
+ * and boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
  * optional argument filled with null or "" in place of leaving it out (see blankRepair).
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
@@ -364,7 +366,7 @@ export function parseArgs(
     }
   }
   const shape = t.schema.shape as Record<string, z.ZodType>;
-  const required = new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
+  const required = requiredArguments(t);
   const repairs: string[] = [];
   const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required, repairs);
   const first = t.schema.safeParse(named);
@@ -374,7 +376,7 @@ export function parseArgs(
   for (const [k, v] of Object.entries(coerced)) {
     const field = shape[k];
     if (!field) continue;
-    const type = (z.toJSONSchema(field) as { type?: string }).type;
+    const type = typeToRead(field);
     const blank = blankRepair(v, type);
     if (blank && !required.has(k) && !field.safeParse(v).success) {
       delete coerced[k];
@@ -387,7 +389,7 @@ export function parseArgs(
       continue;
     }
     if (typeof v !== 'string') continue;
-    if (type === 'number' || type === 'integer') coerced[k] = Number(v);
+    if (type === 'number') coerced[k] = numberFromString(v);
     else if (type === 'boolean') coerced[k] = boolFromString(v);
     else if (type === 'array' || type === 'object') coerced[k] = jsonFromString(v, type);
   }
@@ -400,6 +402,17 @@ export function parseArgs(
   };
 }
 
+const requiredArguments = (t: ToolDef) => new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
+
+/**
+ * A saved call's arguments as the tool was given them when it ran, renamed and repaired as parseArgs does. When the
+ * tool no longer takes them, they are only renamed: whoever judges the call still sees what it named.
+ */
+export function savedArgs(t: ToolDef, args: Record<string, unknown>): Record<string, unknown> {
+  const parsed = parseArgs(t, args);
+  return parsed.ok ? parsed.args : renameAliases(args, t.schema.shape, requiredArguments(t));
+}
+
 /** A successful parse; `repairs` is attached only when there is one, so a clean call's result stays as it was. */
 function okArgs(args: Record<string, unknown>, repairs: string[]) {
   return repairs.length ? { ok: true as const, args, repairs } : { ok: true as const, args };
@@ -408,21 +421,14 @@ function okArgs(args: Record<string, unknown>, repairs: string[]) {
 /** One-line parameter summary from a tool's schema: name(path: string, offset?: integer, …). */
 export function signature(t: ToolDef): string {
   const js = z.toJSONSchema(t.schema) as {
-    properties?: Record<string, { type?: string | string[]; enum?: unknown[]; anyOf?: { type?: string }[] }>;
+    properties?: Record<string, ArgSchema & { enum?: unknown[] }>;
     required?: string[];
   };
   const req = new Set(js.required ?? []);
   const params = Object.entries(js.properties ?? {}).map(([k, v]) => {
     const type = v.enum
       ? v.enum.map((e) => JSON.stringify(e)).join('|')
-      : Array.isArray(v.type)
-        ? v.type.join('|')
-        : (v.type ??
-          v.anyOf
-            ?.map((a) => a.type)
-            .filter(Boolean)
-            .join('|') ??
-          'any');
+      : possibleTypes(v).filter(Boolean).join('|') || 'any';
     return `${k}${req.has(k) ? '' : '?'}: ${type}`;
   });
   return `${t.name}(${params.join(', ')})`;

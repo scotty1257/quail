@@ -8,7 +8,7 @@ import { countOf } from '../util/count';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
 import { type PageMeta, pageMeta, writtenTitle } from './pagemeta';
-import { defineTool, type ToolResult, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
 
 const UA = USER_AGENT;
 
@@ -253,8 +253,10 @@ export const webSearchTool = defineTool({
   risk: 'network',
   traits: traitsFor({}),
   label: (a) => a.query,
-  async run({ query, max_results = 5 }, ctx) {
-    const hits = await search(ctx.config, query, Math.min(max_results, 10), ctx.signal);
+  async run({ query, max_results }, ctx) {
+    // Rounded up to a whole number, because some providers get it as it is.
+    const count = Math.min(Math.ceil(givenNumber(max_results) ?? 5), 10);
+    const hits = await search(ctx.config, query, count, ctx.signal);
     if (!hits.length) return { output: 'No results.', summary: 'no results' };
     const out = hits
       .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${truncate(h.snippet.replace(/\s+/g, ' '), 400)}`)

@@ -380,7 +380,7 @@ describe('TerminalManager', () => {
     // The second shell honours the hangup; the first ignores it.
     ptys[1].exit?.({ exitCode: 0 });
     await new Promise((r) => setTimeout(r, 60));
-    expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']);
+    await vi.waitFor(() => expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']), 4000);
     expect(ptys[1].killed).toEqual(['SIGHUP']);
   });
 
@@ -398,7 +398,7 @@ describe('TerminalManager', () => {
     expect(ptys[0].destroyed).toBe(1);
     expect(manager.running(1)).toBe(0);
     await new Promise((r) => setTimeout(r, 60));
-    expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']);
+    await vi.waitFor(() => expect(ptys[0].killed).toEqual(['SIGHUP', 'SIGKILL']), 4000);
   });
 
   it('forgets a terminal once its exit is posted, so open-and-exit loops leave nothing behind', async () => {

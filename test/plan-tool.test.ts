@@ -127,6 +127,53 @@ describe('plan tool sent the same plan again', () => {
   });
 });
 
+// Models that fill in every parameter send 0 for the ones they don't use, and some number sub-steps 1.5 (#319).
+describe('plan tool sent a number that is no step', () => {
+  it.each([0, -1])('start and done %d count as left out, so the new plan is saved', async (n) => {
+    const { ctx, call } = planSession();
+    const r = await call({ steps: ['A', 'B'], start: n, done: n });
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('[ ] 1. A');
+    expect(ctx.plan?.map((s) => s.text)).toEqual(['A', 'B']);
+  });
+
+  it('0 beside a real step number leaves only the real one', async () => {
+    const { ctx, call } = planSession();
+    await call({ steps: ['A', 'B'], start: 1, done: 0 });
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['in_progress', 'pending']);
+    await call({ start: 0, done: 1 });
+    expect(ctx.plan?.map((s) => s.status)).toEqual(['done', 'in_progress']);
+  });
+
+  it('the same steps with start and done 0 are still "unchanged"', async () => {
+    const { call } = planSession();
+    await call({ steps: ['A', 'B'], start: 1 });
+    expect((await call({ steps: ['A', 'B'], start: 0, done: 0 })).output.startsWith('Plan unchanged.')).toBe(true);
+  });
+
+  it.each([{ start: 1.5 }, { done: 1.5 }, { start: 0.5 }, { start: 3 }, { done: 1, start: 2.5 }])(
+    '%j is refused with the valid range, and the plan stays as it was',
+    async (args) => {
+      const { ctx, call } = planSession();
+      await call({ steps: ['A', 'B'], start: 1 });
+      const before = structuredClone(ctx.plan);
+      const r = await call(args);
+      expect(r.isError).toBe(true);
+      expect(r.output).toMatch(/^There is no step [\d.]+: the steps are numbered 1 to 2\./);
+      expect(ctx.plan).toEqual(before);
+    },
+  );
+
+  it('new steps sent with a bad number are not saved, and the answer says so', async () => {
+    const { ctx, call } = planSession();
+    const r = await call({ steps: ['A', 'B', 'C'], start: 1.5 });
+    expect(r.output).toBe(
+      'There is no step 1.5: the steps are numbered 1 to 3. Nothing was changed; send the call again with a step from 1 to 3, or leave that number out.',
+    );
+    expect(ctx.plan).toBeUndefined();
+  });
+});
+
 describe('plan tool description', () => {
   it('says when to use it without a step count', () => {
     expect(planTool.description).not.toContain('3+ steps');

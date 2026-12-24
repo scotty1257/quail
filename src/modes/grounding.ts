@@ -13,6 +13,28 @@ export interface SearchPlan {
 }
 
 /**
+ * The instructions for the search decision. The market rule stands alone and first: as a clause at the end of the
+ * search=false list, Ornith searched for every price and P/E anyway (tried live), so web figures were mixed into an
+ * answer beside the card, and twice the model answered from them and never called `quote` or `company`.
+ * `grounding = "always"` keeps the rule: it widens everything else.
+ */
+export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string {
+  return [
+    "Decide whether answering the user's latest message needs a web search.",
+    "Rule 1, before anything else: search=false when the message asks for the price or level of a stock, a commodity (gold, oil), a currency pair, a crypto coin or a market index, how one has moved over any period (today, this month, this year, five years), how two or more of these compare, or a listed company's figures (P/E, market cap, revenue, earnings). The quote and company tools give those live; a web search only adds older numbers. Why a price moved, and news about a company, are not rule 1.",
+    'Otherwise search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices of things you buy, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.',
+    'search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, and questions about the user themselves.',
+    ...(mode === 'always'
+      ? [
+          'The user wants answers grounded in the web: for everything outside rule 1, prefer search=true unless it is clearly chit-chat.',
+        ]
+      : []),
+    'Rule 1 decides a question about a market figure, a comparison of stocks included: search=false.',
+    `query: a concise search-engine query (resolve pronouns from the conversation). Today is ${today}.`,
+  ].join('\n');
+}
+
+/**
  * Small models answer factual questions confidently and wrongly. Before answering, a fast
  * model decides whether the question depends on facts worth checking, and writes a query.
  */
@@ -39,11 +61,7 @@ async function planSearch(
     messages: [
       {
         role: 'system',
-        content: `Decide whether answering the user's latest message needs a web search.
-search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices of things you buy, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.
-search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, questions about the user themselves, and a stock, commodity, currency, crypto or index price, or a company's figures: the quote and company tools answer those.
-${mode === 'always' ? 'The user wants answers grounded in the web: prefer search=true unless it is clearly chit-chat.' : ''}
-query: a concise search-engine query (resolve pronouns from the conversation). Today is ${new Date().toDateString()}.`,
+        content: searchPlanPrompt(mode, new Date().toDateString()),
       },
       { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Latest message: ${input}` },
     ],

@@ -1,6 +1,6 @@
 # quail — plan
 
-A local-first harness for small Ollama models with three ways to use it:
+A local-first harness for local models, run through llama.cpp's `llama-server`, with three ways to use it:
 
 | Mode | Command | What it does |
 |---|---|---|
@@ -8,7 +8,8 @@ A local-first harness for small Ollama models with three ways to use it:
 | Chat / assistant | `quail` (or `quail chat`) | Interactive REPL with a persona, persistent memory, and personal tools (notes, todos, time, files). |
 | Code | `quail code` | Agent loop in the current directory: reads files, proposes edits, runs commands, with your approval. |
 
-All three share one core: an Ollama client, a tool registry, an agent loop, and a SQLite store.
+All three share one core: a model client (llama-server, Ollama or OpenRouter), a tool registry, an agent loop, and a
+SQLite store. The terminal, `quail web` and the desktop app are front ends to it.
 
 ---
 
@@ -51,16 +52,6 @@ Paths:
 
 The server is configured in `[local]` and started by quail (src/models/llamastart.ts). Bare model names still go to Ollama;
 `<provider>/<id>` goes to a provider. Switch models with `/model <name>` in the REPL and `-m` on the CLI.
-
----|---|---|
-| ask (fast) | `qwen3.5:4b` | Quick and good general knowledge. Use thinking off for speed and on with `/think`. |
-| assistant | `nemotron-3.5-bolt:e4b` or `qwen3.5:4b` | Benchmark both in Phase 5 and pick one. |
-| code (fast) | `hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M` | Small and tuned for agent work. Check that its tool calling works. |
-| code (heavy) | `qwen3.8:27b-mlx` | Best quality, but 18 GB on a 24 GB machine. Load it on its own (`keep_alive` short, one model at a time) and keep `num_ctx` modest (8–16k). |
-| summarizer / memory extraction | the fast ask model | Cheap background calls. |
-| embeddings (later) | `nomic-embed-text` or `embeddinggemma` (pull it) | For semantic memory search in Phase 6. |
-
-Switch models with `/model <name>` in the REPL and `-m` on the CLI. Each mode has a default in the config.
 
 ---
 
@@ -558,8 +549,13 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   docs/superpowers/plans/2026-12-23-finance-cards.md.
   1. [x] Payload and reader; Yahoo client and symbol lookup; engine path and protocol; the two tools and the prompts;
      terminal card; web card (variant B of the mockups); shared wording and the market's time zone.
-  2. [ ] Tried for real on Ornith-35B in the terminal, quail web and Quail.app: it picks `quote` or `company` unprompted,
-     passes the name as said, picks a sensible range, and does not repeat the card's numbers.
+  2. [x] Tried for real with `quail ask` on Ornith-35B and Qwen4-35B (2026-12-24): both pick `quote` or `company`
+     unprompted with a sensible range, and answer a price or a P/E in a sentence or two. It took two prompt changes:
+     the search decision puts market questions under a first rule (as a clause, Ornith searched for every price, and
+     `grounding = "always"` outweighed it), and the tool result's last line asks for a short answer (the old one
+     made Ornith describe the card). A comparison still gets a long answer with a table.
+  2b. [ ] Seen in the terminal app, quail web and Quail.app with a model driving (the page cards were checked in a
+     browser from live payloads, without a model).
   3. [ ] Later, if Yahoo proves flaky: a keyed provider (Finnhub or FMP) for company figures.
 
 - [ ] **Tool results as cards** (2026-12-23, owner request, outside the 1.0 list below). One display-only field,
@@ -618,15 +614,15 @@ Covey design system, and more page polish such as #178 (motion).
 ## 6. Testing
 
 - Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
-- A fake Ollama server fixture that replays scripted responses, so the agent loop can be tested deterministically.
-- A small live smoke test (opt-in, via the pty driver) that runs against the real server with `qwen3.5:4b`.
+- Fake model servers (`test/fake-ollama.ts`, `test/fake-openai.ts`) that replay scripted responses, so the agent loop can be tested deterministically.
+- Live checks on the default model are run by hand: `quail bench` for speed and the cache prefix, `quail eval` for coding tasks.
 - Evals (Phase 6) for model and prompt quality. These are separate from the tests.
 
 ---
 
 ## 7. Decisions
 
-1. **Interface:** terminal only for now, with a polished look.
+1. **Interface:** the terminal first, then `quail web` and the desktop app on the same engine.
 2. **Network:** allowed. Fetching pages needs no setup, and search is pluggable.
 3. **Autonomy:** quail asks first by default. Auto mode is optional (`shift+tab` / `--auto`), and dangerous commands still ask.
 4. **Language:** TypeScript.

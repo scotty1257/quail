@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Backend, BackendEvent } from '../src/llm/backend';
 import { BackendError } from '../src/llm/backend';
 import { resetCalibrationCache } from '../src/llm/calibration';
@@ -161,8 +161,7 @@ for (const h of adapters) {
         }
       };
       await expect(go()).rejects.toMatchObject({ name: 'AbortError' });
-      await new Promise((r) => setTimeout(r, 100));
-      expect(h.aborted()).toBe(1);
+      await vi.waitFor(() => expect(h.aborted()).toBe(1), 4000);
     });
 
     it('cancels a request that never answers', async () => {

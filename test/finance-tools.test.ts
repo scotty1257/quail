@@ -14,7 +14,7 @@ import { toolCtx } from './helpers';
 
 const yahoo = new FakeYahoo();
 const CARD_LINE =
-  'The user sees these numbers on a card with a chart: answer in a sentence or two about what they mean, without repeating them.';
+  'The user already sees these figures on a card with a chart. Answer in one or two sentences: give a figure only if the user asked for it, and do not list the others or describe the card.';
 /** After hours are over on the day Apple's chart was captured. */
 const CLOSED = Date.parse('2026-12-24T02:00:00Z');
 

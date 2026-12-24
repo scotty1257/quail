@@ -2,10 +2,11 @@ import { PassThrough } from 'node:stream';
 import chalk from 'chalk';
 import { render } from 'ink';
 import { createElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
+import { watchWrites } from './helpers';
 
 /** A terminal Ink can read keys from and draw to. */
 function terminal() {
@@ -18,11 +19,9 @@ function terminal() {
   stdout.columns = 160;
   stdout.rows = 40;
   let all = '';
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    all += String(chunk);
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    all += chunk;
+  });
   return { stdin, stdout, text: () => all };
 }
 
@@ -75,8 +74,7 @@ describe('the rerun dialog', () => {
     expect(screen).not.toContain('Edit the command first');
     await wait(400); // keys typed right after a dialog appears don't answer it
     stdin.write('2');
-    await wait(50);
-    expect(answers).toEqual(['always']);
+    await vi.waitFor(() => expect(answers).toEqual(['always']), 4000);
     app.unmount();
   });
 

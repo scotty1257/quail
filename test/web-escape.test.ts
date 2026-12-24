@@ -229,7 +229,7 @@ describe('Escape on the conversation page', () => {
     await act(async () =>
       root.render(createElement(Conversation, { connection, conversations, sessionId: 's' } as never)),
     );
-    const become = (more: { busy?: boolean; prompt?: unknown; mockups?: unknown }) =>
+    const become = (more: { busy?: boolean; prompts?: unknown[]; mockups?: unknown }) =>
       act(async () => {
         const { busy = state.status.busy, ...rest } = more;
         state = { ...state, ...rest, status: { ...state.status, busy } } as typeof state;
@@ -255,7 +255,7 @@ describe('Escape on the conversation page', () => {
     await p.press();
     expect(p.stops()).toBe(1);
     await p.become({
-      prompt: { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Which model?', items: [] },
+      prompts: [{ kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Which model?', items: [] }],
     });
     await p.press();
     expect(p.stops()).toBe(1);
@@ -294,9 +294,11 @@ describe('Escape on the conversation page', () => {
       win.document.removeEventListener('keydown', last);
       return claimedByMark;
     };
-    await p.become({ prompt: { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Which?', items: [] } });
+    await p.become({
+      prompts: [{ kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Which?', items: [] }],
+    });
     expect(await press()).toBe(false);
-    await p.become({ prompt: undefined });
+    await p.become({ prompts: [] });
     await act(async () => page.compare?.('home'));
     expect(await press()).toBe(false);
     expect(answer?.hasAttribute('data-marked')).toBe(true);

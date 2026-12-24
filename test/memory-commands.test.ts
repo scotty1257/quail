@@ -57,6 +57,28 @@ describe('/memory', () => {
     expect((await run('')).markdown).toMatch(/No memories yet/);
   });
 
+  it('says when the list is cut, and search still finds the oldest', async () => {
+    journal.addRecord({ text: 'Is allergic to penicillin.', source: 'user' });
+    for (let i = 0; i < 499; i++) journal.addRecord({ text: `Fact number ${i}.`, source: 'user' });
+    const whole = (await run('')).markdown ?? '';
+    expect(whole).toContain('penicillin');
+    expect(whole).not.toContain('newest');
+    journal.addRecord({ text: 'One more fact.', source: 'user' });
+    const cut = (await run('')).markdown ?? '';
+    expect(cut).not.toContain('penicillin');
+    expect(cut).toContain('These are the newest 500 of 501. `/memory search <text>` looks through all of them.');
+    expect((await run('search penicillin')).markdown).toBe('- Is allergic to penicillin. `#1`');
+  });
+
+  it('says when a search shows only the closest matches', async () => {
+    for (let i = 0; i < 12; i++) journal.addRecord({ text: `Tea number ${i}.`, source: 'user' });
+    expect((await run('search tea')).markdown).not.toContain('closest');
+    journal.addRecord({ text: 'Tea, again.', source: 'user' });
+    const cut = (await run('search tea')).markdown ?? '';
+    expect(cut.match(/^- /gm)).toHaveLength(12);
+    expect(cut).toContain('These are the 12 closest. Add a word to narrow it down.');
+  });
+
   it('search finds facts and past conversations', async () => {
     journal.addRecord({ text: 'Has been to Kyoto.', source: 'user' });
     storeEpisode({

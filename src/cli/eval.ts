@@ -7,7 +7,7 @@ import {
   comparisonReport,
   loadEvalHistory,
   type Metric,
-  parseRuns,
+  namedTasks,
   readResultsFile,
   runEval,
   saveResults,
@@ -21,8 +21,12 @@ import { SUITE_NAMES, SUITES } from '../eval/suites';
 import { listModels } from '../llm/client';
 import { isRemote } from '../llm/providers';
 import { theme } from '../style';
+import { wholeNumber } from '../util/number';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+
+/** Every name `--suite` takes: eval's own suites, the live coding tasks, and the diff-scored suites. */
+const EVAL_SUITES = ['code', 'assistant', 'ask', 'live', ...SUITE_NAMES];
 
 /** `quail eval compare [--metric clean] <a.json> <b.json>`: did b's task success (or clean pass@1) move beyond noise? */
 function compareCommand(files: string[], metric = 'pass') {
@@ -43,8 +47,9 @@ function compareCommand(files: string[], metric = 'pass') {
 }
 
 /**
- * `quail eval [--models a,b] [--suite …] [--runs K] [--record dir]` runs the eval and suggests models; `--suggest` only suggests;
- * `quail eval compare a.json b.json` compares two saved runs. The CLI picks the tasks (eval's own, bench's live
+ * `quail eval [--models a,b] [--suite …] [--tasks a,b] [--runs K] [--record dir]` runs the eval and suggests models;
+ * `--suggest` only suggests; `quail eval compare a.json b.json` compares two saved runs. A run takes the model for
+ * minutes to hours, so everything typed is checked before it starts. The CLI picks the tasks (eval's own, bench's live
  * coding tasks for `--suite live`, the diff-scored suites of src/eval/suites.ts) so src/eval.ts needn't import
  * src/bench/tasks.ts or the suites, which import it.
  */
@@ -64,13 +69,22 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
       ) + '\n',
     );
   };
-  if (values.suggest) return suggest();
-  const runs = parseRuns(values.runs);
+  if (rest.length) fail(`quail eval doesn't read "${rest.join(' ')}": pick tasks with --suite or --tasks.`);
+  if (values.suggest) {
+    if (Object.keys(values).length > 1) fail('--suggest only reads past runs: leave out the other options.');
+    return suggest();
+  }
+  const runs = values.runs === undefined ? 1 : wholeNumber(values.runs, 1);
   if (runs === undefined) fail(`--runs takes a whole number from 1 up (got "${values.runs}")`);
   const suites = values.suite?.split(',').map((s) => s.trim());
-  const tasks = selectTasks(suites, { live: LIVE_TASKS, ...SUITES });
-  if (!tasks.length)
-    fail(`No tasks in suite "${values.suite}": use code, assistant, ask, live, ${SUITE_NAMES.join(' or ')}`);
+  const noSuite = suites?.find((s) => !EVAL_SUITES.includes(s));
+  if (noSuite !== undefined) fail(`No suite "${noSuite}": use ${EVAL_SUITES.join(', ')}`);
+  const inSuites = selectTasks(suites, { live: LIVE_TASKS, ...SUITES });
+  const { tasks, unknown } = namedTasks(inSuites, values.tasks);
+  if (unknown.length) {
+    const where = suites ? `--suite ${suites.join(',')}` : 'the default suites (--suite picks others)';
+    fail(`No task "${unknown.join('", "')}" in ${where}. It has ${inSuites.map((t) => t.id).join(', ')}`);
+  }
   const needed = missingTools(tasks);
   if (needed.length) fail(needed.join('\n  '));
   const models = values.models
@@ -79,6 +93,7 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
         .map((m) => m.trim())
         .filter(Boolean)
     : [...new Set([config.models.ask, config.models.chat, config.models.code])];
+  if (!models.length) fail(`--models takes model names separated by commas (got "${values.models}")`);
   const missing = await unpulledModels(models, isRemote, async () =>
     (await listModels(config.host)).map((m) => m.name),
   ).catch((e: Error) => fail(e.message));

@@ -11,6 +11,12 @@ export const PROTOCOL = { major: 1, minor: 24 } as const;
 export const MAX_FRAME_BYTES = 1_048_576;
 
 /**
+ * Room to leave in a reply whose size follows its data (a document, a long list) for everything but the data: the
+ * frame's own fields, and a request id the hub lengthens with the client's number.
+ */
+export const REPLY_OVERHEAD_BYTES = 1024;
+
+/**
  * What an engine can offer. A hello that requires anything else is refused, naming the missing capability. `hub`
  * (1.1) is the session hub's: many conversations, attach and replay, prompts. `viewer3d` (1.4) is the 3D viewer's
  * frames and the binary mesh message, which only the hub serves. `voice` (1.5) is speech in and out (the voice.*

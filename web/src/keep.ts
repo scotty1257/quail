@@ -28,3 +28,14 @@ export function keepSame<T>(prev: unknown, next: T): T {
   }
   return (same ? prev : kept) as T;
 }
+
+/**
+ * Whether two objects hold the same values, one level down. A field only one of them has counts as the difference it
+ * is: looking at the fields of the first alone missed the first question a conversation asked. One that is there but
+ * undefined is as good as absent.
+ */
+export function sameFields(a: object, b: object): boolean {
+  const holds = (whole: object, part: object) =>
+    Object.entries(part).every(([key, value]) => Object.is((whole as Fields)[key], value));
+  return holds(a, b) && holds(b, a);
+}

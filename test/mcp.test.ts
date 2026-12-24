@@ -202,6 +202,66 @@ describe('MCP over HTTP: broken and stuck connections', () => {
     server.close();
   });
 
+  it.each([
+    {
+      what: 'a web page',
+      type: 'text/html',
+      body: '<!doctype html><title>Sign in</title>',
+      why: /a web page, not JSON/,
+    },
+    { what: 'an empty body', type: 'application/json', body: '', why: /empty, not JSON/ },
+    { what: 'plain text', type: 'text/plain', body: 'try later', why: /not JSON: try later/ },
+    { what: 'an answer to nothing', type: 'application/json', body: '{"id":null}', why: /didn't answer.*"id":null/ },
+    { what: 'only a 202', status: 202, type: 'text/plain', body: '', why: /empty, not JSON/ },
+  ])(
+    'fails a request at once when the reply is $what, at start and in a call',
+    async ({ status = 200, type, body, why }) => {
+      const odd = (res: ServerResponse) => res.writeHead(status, { 'content-type': type }).end(body);
+      const { server, url } = await serverWith((_req, res) => odd(res));
+      const c = new McpClient('web', { url });
+      await c.start(5000);
+      const t0 = Date.now();
+      await expect(c.callTool('t', {}, undefined, 5000)).rejects.toThrow(why);
+      // One odd reply doesn't take the server down: the next call may be fine.
+      expect(c.alive).toBe(true);
+      c.stop();
+      server.close();
+
+      const signIn = createServer((_req, res) => odd(res));
+      await new Promise<void>((r) => signIn.listen(0, '127.0.0.1', r));
+      const atStart = new McpClient('web', { url: `http://127.0.0.1:${(signIn.address() as AddressInfo).port}/mcp` });
+      await expect(atStart.start(5000)).rejects.toThrow(why);
+      expect(Date.now() - t0).toBeLessThan(2000);
+      signIn.close();
+    },
+  );
+
+  it('answers a ping whose id is the same as the call in progress without failing the call', async () => {
+    let callId: number | undefined;
+    const server = createServer(async (req, res) => {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      const reply = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: msg.id, result });
+      // The notification and the answer to the ping: 200 with nothing in it, as some servers send.
+      if (msg.method === undefined || msg.id === undefined) return res.writeHead(200).end();
+      if (msg.method === 'initialize') return res.writeHead(200).end(reply({ serverInfo: { name: 'x' } }));
+      if (msg.method === 'tools/list') return res.writeHead(200).end(reply({ tools: [{ name: 't' }] }));
+      callId = msg.id;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, method: 'ping' })}\n\n`);
+      setTimeout(() => res.end(`data: ${reply({ content: [{ type: 'text', text: 'done' }] })}\n\n`), 100);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const c = new McpClient('pings', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` });
+    await c.start(5000);
+    expect(await c.callTool('t', {}, undefined, 5000)).toMatchObject({ output: 'done' });
+    expect(callId).toBeTypeOf('number');
+    c.stop();
+    server.close();
+  });
+
   it('closes the connection when a request times out, and stop() closes the rest', async () => {
     const closed: string[] = [];
     let n = 0;

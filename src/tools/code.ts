@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
@@ -11,23 +10,28 @@ import { resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
+import { readPlainFile, specialFileNote, specialKindAt } from '../util/plainfile';
 import { blockedFiles, type FoundMatch, matchesCard, rel, secretPathReason } from './fs';
-import { defineTool, type ToolContext, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, type ToolContext, traitsFor, truncate } from './registry';
 
-async function readLines(abs: string): Promise<string[] | undefined> {
+/** A file's text, or undefined when it can't be read. */
+async function readText(abs: string): Promise<string | undefined> {
   try {
-    return (await readFile(abs, 'utf8')).split('\n');
+    return (await readPlainFile(abs)).toString('utf8');
   } catch {
     return undefined;
   }
 }
 
+const readLines = async (abs: string): Promise<string[] | undefined> => (await readText(abs))?.split('\n');
+
 /** Find where `symbol` appears in a file (near `line` when given). Small models are bad at columns, so we work them out. */
-export function locate(lines: string[], symbol: string, line?: number): Position | undefined {
+export function locate(lines: string[], symbol: string, sentLine?: number): Position | undefined {
+  const line = givenNumber(sentLine);
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
   const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
   const order: number[] = [];
-  if (line && line > 0) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
+  if (line) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
   for (let i = 0; i < lines.length; i++) order.push(i);
   // Prefer a line that also contains the qualifier (Type.member) when one was given.
   const qualifier = symbol.includes('.') ? symbol.split('.').slice(-2)[0] : undefined;
@@ -166,7 +170,7 @@ const MAP_DEFINITIONS = 10;
 const TEXT_REFERENCES = 60;
 
 async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked) {
-  const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+  const idx = await prepareRepoIndex(ctx.cwd);
   const { name, container } = splitSymbol(symbol);
   const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
   if (!found?.length) return undefined;
@@ -251,11 +255,14 @@ export const codeNavTool = defineTool({
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
     const overrides = ctx.config.lsp;
+    const special = a.path && (await specialKindAt(resolvePath(ctx.cwd, a.path)));
+    if (a.path && special)
+      return { output: specialFileNote(a.path, special), isError: true, summary: 'not a regular file' };
 
     if (a.action === 'outline') {
       if (!a.path) return { output: 'outline needs a path.', isError: true };
       const abs = resolvePath(ctx.cwd, a.path);
-      const text = await readFile(abs, 'utf8').catch(() => undefined);
+      const text = await readText(abs);
       if (text === undefined) return { output: `File not found: ${a.path}`, isError: true };
       const tags = await tagFile(abs, text);
       if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };
@@ -300,7 +307,7 @@ export const codeNavTool = defineTool({
     let line = a.line;
     const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
-      const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+      const idx = await prepareRepoIndex(ctx.cwd);
       const { name, container } = splitSymbol(a.symbol);
       const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))) ?? [];
       const hit = inContainer(found, container)[0];
@@ -425,7 +432,7 @@ export const apiDocsTool = defineTool({
         summary: countOf(members.length, 'member'),
       };
     }
-    const hits = idx.search(q, Math.min(a.limit ?? 5, 15));
+    const hits = idx.search(q, Math.min(givenNumber(a.limit) ?? 5, 15));
     if (!hits.length)
       return {
         output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,

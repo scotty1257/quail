@@ -46,12 +46,17 @@ export function cancelsOnOutsidePress(prompt: PromptRequest): boolean {
  * for /rewind) with its answers as buttons. The answer goes to whichever tab asked; every tab closes the dialog when
  * prompt.closed arrives. `null` cancels, and so does Escape wherever the focus is; a press on the page outside a pick
  * cancels it too (`cancelsOnOutsidePress`).
+ *
+ * `later` is how many more questions wait behind this one, which the card says. The next one takes its place, so the
+ * second press of a double click is no answer: it was meant for the question before.
  */
 export function PromptDialog({
   prompt,
+  later = 0,
   onAnswer,
 }: {
   prompt: PromptRequest;
+  later?: number;
   onAnswer: (value: string | null) => void;
 }): ReactNode {
   const confirm = prompt.type === 'confirm';
@@ -75,8 +80,19 @@ export function PromptDialog({
     [presses],
   );
   return (
-    <Card ref={card} className="prompt" role="dialog" aria-label={prompt.title}>
+    <Card
+      ref={card}
+      className="prompt"
+      role="dialog"
+      aria-label={prompt.title}
+      onClickCapture={(e) => {
+        if (e.detail > 1) e.stopPropagation();
+      }}
+    >
       <Heading level={2}>{prompt.title}</Heading>
+      {later > 0 && (
+        <Text type="supporting">{`${later} more ${later === 1 ? 'question' : 'questions'} after this one`}</Text>
+      )}
       {prompt.body && <Text>{prompt.body}</Text>}
       {prompt.patch && <pre className="code">{prompt.patch}</pre>}
       {confirm ? (

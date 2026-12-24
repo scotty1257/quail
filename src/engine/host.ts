@@ -41,7 +41,8 @@ import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
-import type { ToolResult } from '../tools/registry';
+import type { ToolDef, ToolResult } from '../tools/registry';
+import { within } from '../util/within';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import { MockupBridge, type MockupRequest } from './mockuplink';
@@ -49,7 +50,7 @@ import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
 import type { Method } from './protocol/intents';
 import type { ContextFigures, MethodResult, SessionSnapshot } from './protocol/results';
-import { MAX_FRAME_BYTES } from './protocol/version';
+import { MAX_FRAME_BYTES, REPLY_OVERHEAD_BYTES } from './protocol/version';
 import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -82,6 +83,11 @@ export interface HostOptions {
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
    */
   viewers?: () => number;
+  /**
+   * Called when the conversation goes on with other tools (a mode change builds it a new session). The hub passes it
+   * to stop the MCP servers that only the old tools needed.
+   */
+  toolsReplaced?: () => void;
   /**
    * The ids of the models this engine offers, for checking the model a session.open names (`wanted`: that model and
    * the name a profile routes it to). Defaults to the shared list (src/interaction/modellist.ts); the tests pass
@@ -246,6 +252,8 @@ export class SessionHost {
   private readonly config: Config;
   private readonly send: (frame: Frame) => void;
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
+  /** See HostOptions.toolsReplaced. */
+  private readonly toolsReplaced?: () => void;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
@@ -264,6 +272,7 @@ export class SessionHost {
     this.config = o.config;
     this.send = o.send;
     if (o.sendEffect) this.sendEffect = o.sendEffect;
+    if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
     this.hubServed = viewers !== undefined;
@@ -765,6 +774,7 @@ export class SessionHost {
         this.viewer?.follow(next.viewer3d);
         this.mockups?.follow(next.mockups);
         this.statusChanged(live);
+        this.toolsReplaced?.();
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {
@@ -932,6 +942,11 @@ export class SessionHost {
       busy: held(live),
       waiting: live.approvals.size > 0 || live.prompts.size > 0,
     };
+  }
+
+  /** The conversation's tools, for the hub to tell which MCP servers are still needed; none before session.open. */
+  tools(): ToolDef[] {
+    return this.live?.session.tools ?? [];
   }
 
   /** The seq of the newest event frame sent. */
@@ -1440,19 +1455,13 @@ function messageOf(e: unknown): string {
 }
 
 /**
- * Room left in a frame that carries a document for everything but the document: the frame's own fields, and a
- * request id the hub lengthens with the client's number.
- */
-const DOCUMENT_FRAME_OVERHEAD_BYTES = 1024;
-
-/**
  * Why a document can't go to the client in one frame, or undefined when it fits. A frame over the limit is dropped
  * by the transport (the stdio helper logs it and the client hears nothing), and a document cut to fit would be sent
  * on as if it were whole, so both session.share and /export's save refuse with this sentence instead.
  */
 export function tooLargeToSend(file: { name: string; text: string; mime?: string }): string | undefined {
   const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
-  if (bytes + DOCUMENT_FRAME_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
+  if (bytes + REPLY_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
   const size = (bytes / MAX_FRAME_BYTES).toFixed(1);
   return [
     `This conversation is too large to send to the page whole (${size} MB; the limit is 1 MB).`,
@@ -1501,7 +1510,7 @@ function contextOf(session: Session): Served {
  * encodes too large the budget shrinks in proportion and the cut is made again.
  */
 export function diffReply(changes: Changes): MethodResult<'session.diff'> {
-  const room = MAX_FRAME_BYTES - DOCUMENT_FRAME_OVERHEAD_BYTES - Buffer.byteLength(JSON.stringify(changes.heading));
+  const room = MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES - Buffer.byteLength(JSON.stringify(changes.heading));
   const encoded = (patch: string) => Buffer.byteLength(JSON.stringify(patch), 'utf8');
   let budget = room;
   for (;;) {
@@ -1555,14 +1564,4 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
-}
-
-/** `work`'s result, or undefined when it has not settled within `ms`. The timer never keeps the process alive. */
-function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-    timer.unref();
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
+import { specialKind } from '../../util/plainfile';
 import { checkMesh, MAX_FILE_BYTES, type Mesh, ModelError, unreadable } from '../mesh';
 import { readCad } from './cad';
 import { readGltf } from './gltf';
@@ -51,7 +52,8 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
   const info = await stat(path).catch((error: unknown) => {
     throw unreadable(error, name);
   });
-  if (!info.isFile()) throw new ModelError(`${name} is a folder, not a file. Give the path of the part file.`);
+  if (!info.isFile())
+    throw new ModelError(`${name} is ${specialKind(info) ?? 'a folder'}, not a file. Give the path of the part file.`);
   if (info.size > MAX_FILE_BYTES) {
     throw new ModelError(
       `${name} is ${Math.ceil(info.size / 2 ** 20)} MB, and quail opens files of up to ${MAX_FILE_BYTES / 2 ** 20} MB. ` +

@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadNodePty, TerminalManager } from '../electron/terminal';
 
 describe.runIf(process.platform === 'darwin')('Quit while a shell script runs in the terminal', () => {
@@ -32,8 +32,8 @@ describe.runIf(process.platform === 'darwin')('Quit while a shell script runs in
       await new Promise((r) => setTimeout(r, 800));
       type(`${script}\r`);
       await new Promise((r) => setTimeout(r, 1000));
-      expect(out).toContain('deploy.sh');
-      expect(manager.hasBusyTerminal()).toBe(true);
+      await vi.waitFor(() => expect(out).toContain('deploy.sh'), 10_000);
+      await vi.waitFor(() => expect(manager.hasBusyTerminal()).toBe(true), 10_000);
     } finally {
       manager.closeAll();
     }

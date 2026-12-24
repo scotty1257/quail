@@ -102,6 +102,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   });
   if (frontEnd.kind === 'error') fail(frontEnd.message);
   const headlessRun = frontEnd.kind === 'headless';
+  if (values['output-format'] && !headlessRun) fail('--output-format is for headless runs: add -p "…"');
 
   // From here on every way out (quitting, a signal, a crash) runs the same steps once; see src/shutdown.ts.
   // Headless runs handle SIGINT themselves: the first one stops the turn and still prints the result.

@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
+import { hookTimeout } from './config/check';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -1064,11 +1065,12 @@ export async function runHooks(
       is_error: payload.isError,
       prompt: payload.prompt,
     });
+    const timeoutSec = hookTimeout(h.timeout);
     const r = await runShell(h.command, {
       cwd: payload.cwd,
       input,
       env,
-      timeoutSec: h.timeout ?? 60,
+      timeoutSec,
       signal: payload.signal,
       sandbox,
       offline: sandbox ? payload.offline : undefined,
@@ -1083,7 +1085,7 @@ export async function runHooks(
       out.block = `the user stopped this call before the hook \`${h.command}\` finished, so it was not run.`;
       break;
     } else if (failsClosed(h, event)) {
-      const how = hookFailure(r, h.timeout ?? 60);
+      const how = hookFailure(r, timeoutSec);
       out.block = `the hook \`${h.command}\` failed (${how}) and is set to fail closed, so this call was not run. Don't retry it; tell the user the hook needs fixing.`;
       out.warnings.push(
         `Blocked ${payload.tool ?? 'the'} call: PreToolUse hook \`${h.command}\` ${how}, and it has failClosed = true. Fix the hook, or set failClosed = false to let calls run when it fails.${sandboxNote(r, sandbox)}`,

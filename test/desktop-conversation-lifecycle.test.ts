@@ -107,6 +107,16 @@ describe('renaming an open conversation', () => {
     expect(invisible.ok).toBe(false);
   });
 
+  it('keeps emoji made of several and Persian spelling in a new title', async () => {
+    store.saveSession({ id: 's-j', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
+    const a = client();
+    const england = '🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
+    for (const title of ['👩\u200D💻 setup', '👨\u200D👩\u200D👧 trip', 'می\u200Cخواهم', `${england} match`]) {
+      await a.result('sessions.rename', { sessionId: 's-j', title });
+      expect(store.loadSession('s-j')?.title).toBe(title);
+    }
+  });
+
   it('still renames a conversation that is not open', async () => {
     store.saveSession({ id: 's-old', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
     const a = client();
@@ -131,7 +141,7 @@ describe('deleting an open conversation', () => {
   });
 
   it('refuses one with a turn running', async () => {
-    fake.script = [{ content: 'Slow.', delayMs: 600 }];
+    fake.script = [{ hang: true }];
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;
     await a.result('turn.submit', { sessionId, text: 'hi' });
@@ -162,7 +172,7 @@ describe('deleting an open conversation', () => {
   });
 
   it('removes a project whose only conversations are idle, but not one with a turn running', async () => {
-    fake.script = [{ content: 'Hello.' }, { content: 'Slow.', delayMs: 600 }];
+    fake.script = [{ content: 'Hello.' }, { hang: true }];
     const projects = join(root, 'projects');
     const dir = project(projects);
     const name = dir.split('/').at(-1) as string;

@@ -36,6 +36,28 @@ export class RequestError extends Error {
   }
 }
 
+/**
+ * Whether a request failed because the connection dropped before its answer came. That is no refusal: the engine may
+ * have done what was asked, or never heard of it, so nothing the page holds may be let go of because of it.
+ */
+export function connectionDropped(e: unknown): boolean {
+  return (e as { code?: unknown } | null | undefined)?.code === 'offline';
+}
+
+/**
+ * Asks until the engine answers, yes or no: a request a dropped connection failed is made again, and waits for the
+ * next socket. Only for requests that may be made twice (a read, an attach), as the engine may have heard the first.
+ */
+export async function untilAnswered<T>(ask: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!connectionDropped(e)) throw e;
+    }
+  }
+}
+
 export interface ConnectionOptions {
   url: string;
   socket?: (url: string) => WebSocketLike;
@@ -324,7 +346,11 @@ export class Connection {
         ...generationParam(follower.generation?.()),
       }).then(
         (result) => follower.attached(result),
-        () => this.followers.delete(sessionId),
+        // Only the engine's word that there is no such conversation ends the following. After anything else (the
+        // connection dropped again, the engine could not open it just now) the next socket asks again.
+        (e: RequestError) => {
+          if (e.code === 'notFound') this.followers.delete(sessionId);
+        },
       ),
     );
     if (waiting.length === 0) return;

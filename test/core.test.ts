@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { extractToolCalls } from '../src/llm/toolparse';
+import { resolveToolName, type ToolParameters } from '../src/llm/toolnames';
+import { extractToolCalls, ToolCallFilter } from '../src/llm/toolparse';
 import { classifyCommand } from '../src/tools/classify';
 import { applyEdit } from '../src/tools/edit';
 import { defineTool, parseArgs, toOllamaTool } from '../src/tools/registry';
@@ -157,6 +158,326 @@ describe('extractToolCalls repairs near-JSON', () => {
   it('keeps an unknown name as text', () => {
     const text = '{"name": "weather", "x": 1,}';
     expect(extractToolCalls(text, known)).toEqual({ calls: [], rest: text });
+  });
+});
+
+describe('extractToolCalls reads a tool name the way a native call is read (#317)', () => {
+  const tools = new Set(['read_file', 'run_command', 'grep', 'edit_file']);
+  const ls = { function: { name: 'run_command', arguments: { command: 'ls' } } };
+  const readA = { function: { name: 'read_file', arguments: { path: 'a.ts' } } };
+
+  it("recovers another harness's name, another case and a namespace prefix, under quail's own name", () => {
+    for (const [text, call] of [
+      ['{"name":"bash","arguments":{"command":"ls"}}', ls],
+      ['{"name":"Bash","input":{"command":"ls"}}', ls],
+      ['{"name":"functions.bash","arguments":"{\\"command\\":\\"ls\\"}"}', ls],
+      ['{"name":"Read_File","arguments":{"path":"a.ts"}}', readA],
+      ['{"name":"functions.read_file","arguments":{"path":"a.ts"}}', readA],
+      ['{"tool":"default_api.read_file","parameters":{"path":"a.ts"}}', readA],
+      ['{"tool_calls":[{"type":"function","function":{"name":"Read","arguments":{"path":"a.ts"}}}]}', readA],
+      ['```json\n{"name":"Read","arguments":{"path":"a.ts"}}\n```', readA],
+      ['<tool_call>{"name":"bash","arguments":{"command":"ls"}}</tool_call>', ls],
+      ['```\n<tool_call>{"name":"bash","command":"ls"}</tool_call>\n```', ls],
+      ['<function=Bash><parameter=command>ls</parameter></function>', ls],
+    ] as const) {
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [call], rest: '' });
+    }
+  });
+
+  it('takes arguments written beside such a name only inside a tool-call marker', () => {
+    const flat = '{"name":"bash","command":"ls"}';
+    expect(extractToolCalls(`Listing. <tool_call>${flat}</tool_call>`, tools)).toEqual({
+      calls: [ls],
+      rest: 'Listing.',
+    });
+    expect(extractToolCalls(`[TOOL_CALLS][${flat}]`, tools).calls).toEqual([ls]);
+    expect(extractToolCalls(flat, tools)).toEqual({ calls: [], rest: flat });
+  });
+
+  it('recovers such a call at the end of a sentence, and only the one that is not quoted', () => {
+    const json = '{"name":"bash","arguments":{"command":"ls"}}';
+    expect(extractToolCalls(`Let me look. ${json}`, tools)).toEqual({ calls: [ls], rest: 'Let me look.' });
+    expect(extractToolCalls(`I will send \`${json}\` now.\n${json}`, tools)).toEqual({
+      calls: [ls],
+      rest: `I will send \`${json}\` now.`,
+    });
+  });
+
+  it('recovers several fenced calls in a row', () => {
+    const fence = (name: string) => `\`\`\`json\n{"name":"${name}","arguments":{"path":"a.ts"}}\n\`\`\``;
+    expect(extractToolCalls(`Reading.\n${fence('Read')}\n${fence('View')}`, tools)).toEqual({
+      calls: [readA, readA],
+      rest: 'Reading.',
+    });
+  });
+
+  it('leaves JSON alone that only shares a common word with a tool', () => {
+    for (const text of [
+      '{"name": "shell", "version": "1.0.0", "scripts": {"test": "vitest"}}',
+      '[{"name": "Search", "href": "/search"}, {"name": "Edit", "href": "/edit"}]',
+      '{"name": "bash", "type": "stdio", "command": "bash", "args": ["-lc", "server"]}',
+      '{"name": "search", "description": "Search", "parameters": {"type": "object", "properties": {"q": {}}}}',
+      '{"name": "search", "input": "a word"}',
+      '{"name": 5, "arguments": {}}',
+      '{"name": "functions.launch_rockets", "arguments": {}}',
+      '```json\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n```',
+    ])
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [], rest: text });
+  });
+
+  it('leaves a call that an answer about quail quotes', () => {
+    const json = '{"name":"Bash","arguments":{"command":"ls"}}';
+    for (const text of [
+      `quail runs \`${json}\` as run_command.`,
+      `quail runs \`<tool_call>${json}</tool_call>\` as run_command.`,
+      `quail runs \`<function=Bash><parameter=command>ls</parameter></function>\` as run_command.`,
+      `Another harness sends ${json} for a shell command.`,
+      `Another harness sends this:\n\`\`\`json\n${json}\n\`\`\`\nquail runs it as run_command.`,
+      `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as run_command.`,
+    ])
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [], rest: text });
+  });
+});
+
+describe('extractToolCalls tells a call from JSON an answer shows (#354)', () => {
+  const object = (properties: ToolParameters['properties'], required: string[] = []) => ({ properties, required });
+  const text = { type: 'string' };
+  const tools = new Map([
+    ['memory', object({ action: text, text, id: { type: 'number' } }, ['action'])],
+    ['calculate', object({ expression: text }, ['expression'])],
+    ['grep', object({ pattern: text, path: text }, ['pattern'])],
+    ['run_command', object({ command: text }, ['command'])],
+    ['plan', object({ steps: { type: 'array' }, done: { type: 'number' } })],
+    ['list_dir', object({ path: text })],
+    ['now', object({})],
+  ]);
+  const sum = '{"name": "calculate", "arguments": {"expression": "2+2"}}';
+  const add = { function: { name: 'calculate', arguments: { expression: '2+2' } } };
+
+  it("leaves an object whose keys are not the tool's arguments, whatever its name", () => {
+    for (const json of [
+      '{\n  "name": "memory",\n  "version": "1.0.0",\n  "main": "index.js"\n}',
+      '{"name": "memory", "action": "save", "license": "MIT"}',
+      '{"name": "memory", "text": "no action"}',
+      '{"name": "memory", "parameters": {"size": "16GB"}}',
+      '{"name": "calculate", "arguments": ["2+2"]}',
+      '[{"name": "plan", "type": "string"}, {"name": "memory", "type": "string"}]',
+      '{"name": "list_dir"}',
+      '{"name": "now", "version": "2.0.0"}',
+    ]) {
+      for (const answer of [json, `Here it is:\n\n${json}\n\nThen run npm install.`, `\`\`\`json\n${json}\n\`\`\``])
+        expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    }
+  });
+
+  it("leaves a tool's own definition", () => {
+    for (const definition of [
+      '{"name": "calculate", "description": "Sums", "parameters": {"type": "object", "properties": {"expression": {"type": "string"}}}}',
+      '{"type": "function", "function": {"name": "calculate", "parameters": {"type": "object", "properties": {}}}}',
+      '{"name": "calculate", "parameters": {"expression": {"type": "string", "description": "A sum"}}}',
+      '{"name": "calculate", "description": "Sums", "input_schema": {"type": "object", "properties": {}}}',
+    ])
+      expect(extractToolCalls(definition, tools), definition).toEqual({ calls: [], rest: definition });
+  });
+
+  it('recovers a call that passes an object where the tool wants text, so the model hears what is wrong', () => {
+    const write = new Map([['write_file', object({ path: text, content: text }, ['path', 'content'])]]);
+    for (const content of [
+      { port: 3000 },
+      { type: 'module', scripts: {} },
+      { type: 'object', properties: { port: { type: 'number' } } },
+    ]) {
+      const args = { path: 'a.json', content };
+      for (const json of [
+        { name: 'write_file', arguments: args },
+        { name: 'write_file', ...args },
+      ])
+        expect(extractToolCalls(JSON.stringify(json), write), JSON.stringify(json)).toEqual({
+          calls: [{ function: { name: 'write_file', arguments: args } }],
+          rest: '',
+        });
+    }
+  });
+
+  it('leaves a definition whose argument has a schema without a type', () => {
+    const search = new Map([['search', object({ query: text, unit: text }, ['query'])]]);
+    const definition = '{"name": "search", "parameters": {"query": {"type": "string"}, "unit": {"enum": ["C", "F"]}}}';
+    expect(extractToolCalls(definition, search)).toEqual({ calls: [], rest: definition });
+  });
+
+  it('leaves a list that holds a definition, whatever stands beside it', () => {
+    const definitions = [
+      '{"name": "get_weather", "description": "Weather", "parameters": {"city": {"type": "string"}}}',
+      '{"name": "get_weather", "description": "Weather", "input_schema": {"type": "object", "properties": {}}}',
+      '{"name": "get_weather", "parameters": {"type": "object", "properties": {}}}',
+      '{"type": "function", "function": {"name": "get_weather", "description": "Weather", "parameters": {}}}',
+      '{"name": "get_weather", "parameters": {"city": {"type": ["string", "null"]}, "unit": {"enum": ["C", "F"]}}}',
+    ];
+    for (const definition of definitions) {
+      const answer = `Declared and called:\n\n\`\`\`json\n[${definition}, ${sum}]\n\`\`\``;
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    }
+    expect(extractToolCalls(`<tool_calls>[${definitions[0]}, ${sum}]</tool_calls>`, tools).calls).toEqual([add]);
+    expect(extractToolCalls(`[${sum}, ${sum}]`, tools).calls).toEqual([add, add]);
+  });
+
+  it("leaves a call the answer quotes, under quail's own name too", () => {
+    for (const answer of [
+      `A call looks like this:\n\n\`\`\`json\n${sum}\n\`\`\`\n\nThat asks for a sum.`,
+      `A call looks like this:\n\n\`\`\`\n<tool_call>\n${sum}\n</tool_call>\n\`\`\`\n\nThat asks for a sum.`,
+      `First this:\n\`\`\`json\n${sum}\n\`\`\`\n\`\`\`json\n${sum}\n\`\`\`\nBoth ask for a sum.`,
+      `I send \`${sum}\` for a sum.`,
+      `I send \`<tool_call>${sum}</tool_call>\` for a sum.`,
+      `I send ${sum} for a sum.`,
+      'I send `<function=calculate><parameter=expression>2+2</parameter></function>` for a sum.',
+    ])
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+  });
+
+  it('still recovers a call that fits, stated or flat, and one behind a marker whatever its keys', () => {
+    for (const [reply, call] of [
+      [sum, add],
+      [`Let me add.\n\`\`\`json\n${sum}\n\`\`\``, add],
+      [`Let me add.\n${sum}\nThen I will tell you.`, add],
+      ['{"name":"grep","pattern":"x"}', { function: { name: 'grep', arguments: { pattern: 'x' } } }],
+      ['{"name":"grep","query":"x"}', { function: { name: 'grep', arguments: { query: 'x' } } }],
+      ['{"name":"grep","arguments":{"pattern":"x","recursive":true}}', undefined],
+      ['{"name":"list_dir","path":"src"}', { function: { name: 'list_dir', arguments: { path: 'src' } } }],
+      ['{"name":"now","arguments":{}}', { function: { name: 'now', arguments: {} } }],
+      ['<tool_call>{"name":"now"}</tool_call>', { function: { name: 'now', arguments: {} } }],
+      ['<tool_call>{"name":"memory","fact":"x"}</tool_call>', undefined],
+      [`\`\`\`tool_call\n${sum}\n\`\`\`\nThen I will tell you.`, add],
+    ] as const) {
+      const { calls } = extractToolCalls(reply, tools);
+      expect(calls, reply).toHaveLength(1);
+      if (call) expect(calls, reply).toEqual([call]);
+    }
+  });
+});
+
+describe('extractToolCalls reads an example as text, however the answer sets it out (#317)', () => {
+  const text = { type: 'string' };
+  const tools = new Map<string, ToolParameters>([
+    ['read_file', { properties: { path: text }, required: ['path'] }],
+    ['run_command', { properties: { command: text }, required: ['command'] }],
+    ['grep', { properties: { pattern: text, path: text }, required: ['pattern'] }],
+    ['list_dir', { properties: { path: text } }],
+  ]);
+  const read = '{"name":"Read","input":{"file_path":"a.txt"}}';
+  const bash = '{"name":"Bash","input":{"command":"ls"}}';
+  const fenced = (body: string, label = 'json', fence = '```') => `${fence}${label}\n${body}\n${fence}`;
+  const names = (reply: string) => extractToolCalls(reply, tools).calls.map((c) => c.function.name);
+
+  it('leaves a tool definition: an object that describes itself beside its name', () => {
+    for (const definition of [
+      '{"name":"list","description":"List the files in a folder","parameters":{}}',
+      '{"name":"list_dir","description":"List the files in a folder","parameters":{}}',
+      '{"name":"search","description":"Search the web","parameters":{"query":{"type":"string"}}}',
+      '[{"name":"list","description":"Lists files","parameters":{}},{"name":"open","description":"Opens","parameters":{}}]',
+      '{"type":"function","function":{"name":"list","description":"Lists files","parameters":{}}}',
+    ]) {
+      for (const answer of [definition, `Declare it like this:\n\n${fenced(definition)}`]) {
+        expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+        expect(extractToolCalls(answer, new Set(tools.keys())), answer).toEqual({ calls: [], rest: answer });
+      }
+    }
+    expect(names('<tool_call>{"name":"Bash","command":"ls","description":"List files"}</tool_call>')).toEqual([
+      'run_command',
+    ]);
+  });
+
+  it('lets what follows the last call of a run decide for the ones before it', () => {
+    for (const answer of [
+      `Claude Code sends:\n${fenced(read)}\n${fenced(bash)}\nBoth are the names it was trained on.`,
+      `Claude Code sends:\n${fenced(read)}\n${fenced(bash)}\n${fenced(read)}\nAll are names it was trained on.`,
+      `Claude Code sends:\n${fenced(`${read}\n${bash}`)}\nBoth are the names it was trained on.`,
+      `Claude Code sends:\n${fenced(bash)}\n${fenced('ls', 'sh')}\nThe second is what runs.`,
+      `Claude Code sends:\n${fenced(bash)}\n${fenced('ls', 'sh')}`,
+      `Claude Code sends:\n${fenced(bash)}\n${fenced('{"stdout":"a.txt"}')}`,
+    ])
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    expect(names(`Looking.\n${fenced(read)}\n${fenced(bash)}`)).toEqual(['read_file', 'run_command']);
+    expect(names(`Looking.\n${fenced(`${read}\n${bash}`)}`)).toEqual(['read_file', 'run_command']);
+  });
+
+  it('knows every kind of code block and inline code', () => {
+    for (const answer of [
+      `It sends:\n${fenced(bash, 'json', '~~~')}\nand quail runs it.`,
+      `It sends:\n${fenced(bash, 'json', '````')}\nand quail runs it.`,
+      `Write it as:\n${fenced(fenced(bash), 'md', '````')}\nand quail runs it.`,
+      `Write it as:\n${fenced(fenced(bash), 'md', '````')}`,
+      `Write it as:\n${fenced(fenced(bash, 'tool_call'), 'md', '````')}`,
+      `It sends <code>${bash}</code>`,
+      `It sends \`call ${bash}\``,
+      `It sends \`\` ${bash} \`\``,
+    ])
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    expect(extractToolCalls(`Looking.\n${fenced(bash, 'json', '~~~')}`, tools)).toMatchObject({
+      calls: [{ function: { name: 'run_command' } }],
+      rest: 'Looking.',
+    });
+  });
+
+  it("reads another harness's name on a line of its own as an example when words follow it, but not quail's", () => {
+    const answer = `Claude Code sends this:\n${bash}\nquail runs it as run_command.`;
+    expect(extractToolCalls(answer, tools)).toEqual({ calls: [], rest: answer });
+    expect(names(`Looking.\n${bash}`)).toEqual(['run_command']);
+    for (const name of ['read_file', 'functions.read_file', 'Read_File', 'tools/read_file'])
+      for (const args of ['"arguments":{"path":"a.ts"}', '"path":"a.ts"'])
+        expect(names(`{"name":"${name}",${args}}\nI will read it next.`), name).toEqual(['read_file']);
+  });
+
+  it('streams each of these as text, and never shows one that runs', () => {
+    for (const reply of [
+      `Claude Code sends:\n${fenced(read)}\n${fenced(bash)}\nBoth are the names it was trained on.`,
+      `Claude Code sends:\n${fenced(read)}\n${fenced('ls', 'sh')}\nThe second is what runs.`,
+      `Claude Code sends this:\n${bash}\nquail runs it as run_command.`,
+      `It sends:\n${fenced(bash, 'json', '~~~')}\nand quail runs it.`,
+    ])
+      expect(shownWhileStreaming(reply), reply).toBe(reply);
+    for (const call of [fenced(bash, 'json', '~~~'), fenced(bash, '', '````'), `${fenced(read)}\n${fenced(bash)}`])
+      expect(shownWhileStreaming(`Looking.\n${call}`), call).toBe('Looking.\n');
+  });
+
+  /** What a reply shows before it ends, streamed a character at a time. */
+  function shownWhileStreaming(reply: string): string {
+    const filter = new ToolCallFilter(tools);
+    return [...reply].map((c) => filter.push(c)).join('');
+  }
+});
+
+describe('resolveToolName with an MCP server called tools (#317)', () => {
+  it('finds the MCP tool a dotted name spells before it drops the namespace', () => {
+    const known = new Set(['read_file', 'tools_read_file', 'github_list_issues']);
+    for (const name of ['tools.read_file', 'tools/read_file', 'Tools:Read_File', 'functions.tools.read_file'])
+      expect(resolveToolName(name, known), name).toEqual({ name: 'tools_read_file' });
+    expect(resolveToolName('github.list_issues', known)).toEqual({ name: 'github_list_issues' });
+    expect(resolveToolName('tools.read_file', new Set(['read_file']))).toEqual({ name: 'read_file' });
+  });
+});
+
+describe('extractToolCalls repairs raw control characters inside strings (#317)', () => {
+  const known = new Set(['write_file', 'run_command']);
+  const args = (json: string) => extractToolCalls(`<tool_call>${json}</tool_call>`, known).calls[0]?.function.arguments;
+
+  it('keeps a raw newline, carriage return or tab as the character it is', () => {
+    const content = 'if x:\r\n\tprint(x, "}")\n';
+    const raw = content.replaceAll('"', '\\"');
+    expect(args(`{"name":"write_file","arguments":{"path":"a.py","content":"${raw}"}}`)).toEqual({
+      path: 'a.py',
+      content,
+    });
+  });
+  it('leaves an escaped newline beside a raw one as it was written', () => {
+    expect(args('{"name":"write_file","arguments":{"path":"a.py","content":"a\\nb\nc\\\\n"}}')).toEqual({
+      path: 'a.py',
+      content: 'a\nb\nc\\n',
+    });
+  });
+  it('keeps the backslash of a shell line continuation', () => {
+    expect(args('{"name":"run_command","arguments":{"command":"echo a \\\n  b"}}')).toEqual({
+      command: 'echo a \\\n  b',
+    });
   });
 });
 

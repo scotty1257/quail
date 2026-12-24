@@ -1,6 +1,6 @@
 import type { MethodResult } from '../../../src/engine/protocol/results';
 import type { Letter, MockupSummary, WidthName } from '../../../src/mockup/limits';
-import type { Connection } from '../connection';
+import { type Connection, untilAnswered } from '../connection';
 
 /**
  * The narrow interface the Mockups pane depends on: the summary and the pages in, the owner's buttons and picture
@@ -85,7 +85,7 @@ export function sessionMockupSource(
     const key = JSON.stringify([set, letter, changedAt]);
     const kept = pages.get(key);
     if (kept) return kept;
-    const promise = connection.request('mockup.html', { sessionId, set, letter });
+    const promise = untilAnswered(() => connection.request('mockup.html', { sessionId, set, letter }));
     pages.set(key, promise);
     if (pages.size > REMEMBERED_PAGES) pages.delete(pages.keys().next().value as string);
     // A failed fetch is not kept: the next call asks again.

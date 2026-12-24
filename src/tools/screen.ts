@@ -21,7 +21,7 @@ import {
   typeText,
 } from '../screen';
 import { countOf } from '../util/count';
-import { defineTool, type Risk, type ToolDef, type ToolResult, traitsFor } from './registry';
+import { defineTool, givenNumber, type Risk, type ToolDef, type ToolResult, traitsFor } from './registry';
 
 /** The tool's name. */
 export const SCREEN_TOOL = 'screen';
@@ -447,6 +447,18 @@ async function runAction(
   }
 }
 
+/**
+ * Drops an element number of 0 or less from a click that also gives a point. Elements are numbered from 1, so it is
+ * a model filling in every parameter, and the number would win over the point it wants. The point 0,0 is filler as
+ * well: that call stays as sent and is refused, since dropping the number would click the corner of the window.
+ */
+export function fixScreenArgs(a: Args): Args {
+  const { element, ...rest } = a;
+  const unused = element !== undefined && givenNumber(element) === undefined;
+  const hasPoint = a.x !== undefined && a.y !== undefined && (a.x !== 0 || a.y !== 0);
+  return a.action === 'click' && unused && hasPoint ? rest : a;
+}
+
 /** The risk of one call: reading the screen runs, acting on it asks like a shell command (auto mode runs it). */
 export const screenRisk = (a: { action: string }): Risk => (SCREEN_READS.has(a.action) ? 'safe' : 'exec');
 
@@ -482,6 +494,7 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
     risk: screenRisk,
     traits: traitsFor({ desktopInput: true, planMode: 'hidden' }),
     readTaint: screenReadTaint,
+    fixArgs: (a) => fixScreenArgs(a as Args),
     alwaysAsk: (a) => commandAppReason(a as Args, state),
     // A look after an action is how the model checks it: what it reads changes whenever an action succeeds.
     rereads: (a) => SCREEN_READS.has(String(a.action)),

@@ -8,6 +8,7 @@ import type { Question as AskedQuestion } from '../src/interaction/question';
 import { askUserTool } from '../src/tools/ask';
 import { Question } from '../src/ui/question';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
+import { watchWrites } from './helpers';
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
 
@@ -22,11 +23,9 @@ function terminal(columns: number) {
   stdout.columns = columns;
   stdout.rows = 40;
   const frames: string[] = [];
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    frames.push(String(chunk));
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    frames.push(chunk);
+  });
   return { stdin, stdout, last: () => plain(frames.at(-1) ?? '') };
 }
 
@@ -82,8 +81,8 @@ async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 
     patchConsole: false,
     exitOnCtrlC: false,
   });
-  // Ink starts listening for keys in an effect, after the first frame is written.
-  await wait(30);
+  // Its grace period starts once its frame is out; the clock stands still, so that must be before it is moved on.
+  await app.waitUntilRenderFlush();
   const settled = () => {
     now += APPROVAL_GRACE_MS;
   };
@@ -95,7 +94,7 @@ async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 
   /** Another question takes this one's place, as when the model asks again in the same step. */
   const replace = async (next: AskedQuestion) => {
     app.rerender(box(next));
-    await wait(30);
+    await app.waitUntilRenderFlush();
   };
   return { ...t, answers, app, settled, press, replace };
 }

@@ -18,7 +18,7 @@ vi.mock('../src/tools/web', async (orig) => ({
   fetchReadable: async () => ({ title: 'Good', text: 'page text' }),
 }));
 
-const { groundTurn } = await import('../src/modes/grounding');
+const { groundTurn, searchPlanPrompt } = await import('../src/modes/grounding');
 const { DEFAULTS } = await import('../src/config');
 
 describe('groundTurn', () => {
@@ -49,16 +49,40 @@ describe('groundTurn', () => {
     expect(ends.find((e) => e.name === 'fetch_url')?.result.sources).toBeUndefined();
   });
 
-  it('leaves market prices and company figures to the finance tools, and searches for shop prices', async () => {
+  it('puts market questions under rule 1, ahead of every reason to search, and still searches for shop prices', async () => {
     const { complete } = await import('../src/llm/client');
     vi.mocked(complete).mockClear();
     await groundTurn(DEFAULTS, 'how is gold doing?', [], 'always', new AbortController().signal).next();
     const system = vi.mocked(complete).mock.calls[0][1].messages[0].content;
-    const line = (start: string) => system.split('\n').find((l) => l.startsWith(start));
-    expect(line('search=true')).toContain('prices of things you buy');
-    expect(line('search=false')).toContain(
-      "a stock, commodity, currency, crypto or index price, or a company's figures: the quote and company tools answer those",
+    expect(system).toBe(searchPlanPrompt('always', new Date().toDateString()));
+    const lines = system.split('\n');
+    expect(lines[1]).toMatch(
+      /^Rule 1, before anything else: search=false when the message asks for the price or level of a stock/,
     );
+    expect(lines[1]).toContain(
+      "how two or more of these compare, or a listed company's figures (P/E, market cap, revenue, earnings)",
+    );
+    expect(lines[1]).toMatch(/Why a price moved, and news about a company, are not rule 1\.$/);
+    expect(lines[1]).toContain('The quote and company tools give those live');
+    expect(lines[2]).toMatch(/^Otherwise search=true for: /);
+    expect(lines[2]).toContain('prices of things you buy');
+  });
+
+  it('keeps rule 1 when the user asks for grounding always, and says so last in both modes', () => {
+    const always = searchPlanPrompt('always', 'Thu Dec 24 2026').split('\n');
+    const auto = searchPlanPrompt('auto', 'Thu Dec 24 2026').split('\n');
+    expect(always).toContain(
+      'The user wants answers grounded in the web: for everything outside rule 1, prefer search=true unless it is clearly chit-chat.',
+    );
+    expect(auto.join('\n')).not.toContain('grounded in the web');
+    for (const lines of [always, auto]) {
+      expect(lines.at(-2)).toBe(
+        'Rule 1 decides a question about a market figure, a comparison of stocks included: search=false.',
+      );
+      expect(lines.at(-1)).toBe(
+        'query: a concise search-engine query (resolve pronouns from the conversation). Today is Thu Dec 24 2026.',
+      );
+    }
   });
 });
 
