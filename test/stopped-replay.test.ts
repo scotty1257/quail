@@ -6,7 +6,7 @@ import { Conversation } from '../src/agent/conversation';
 import { RERUN_DECLINED } from '../src/agent/rerun';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { stuckNote } from '../src/agent/stuck';
-import { INTERRUPTED_BY_USER } from '../src/agent/toolcall';
+import { HOOK_FEEDBACK, INTERRUPTED_BY_USER } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
@@ -274,10 +274,24 @@ describe('a call that did not finish reads the same once its conversation is reo
       `no${RERUN_DECLINED}\n[exit 0]`,
       `no${RERUN_DECLINED} The user said: not now\n[exit 0]`,
       `${started}\nRead more with jobs action=output id=1; stop it with action=kill.\n[exit 0]`,
-      // What a hook said may hold any words, so an exit line before them is not read.
-      'no\n[exit 1]\n\n[hook feedback]\nTry again.',
+      // The first output of a background command that is still running or went well, and what a hook said of one.
+      `Started background job #1 (running).\nOutput so far:\nno\n[exit 1]${RERUN_DECLINED} The user said: x\nRead more.`,
+      `Started background job #1 (running).\nRead more.${HOOK_FEEDBACK}no\n[exit 1]`,
     ])
       expect(end(said), said).toEqual({ output: '', summary: 'earlier' });
+    // A hook's words come after quail's line, and a command can print what comes before a hook's.
+    for (const said of [`no\n[exit 1]${HOOK_FEEDBACK}Try again.`, `no${HOOK_FEEDBACK}Try again.\n[exit 1]`])
+      expect(end(said), said).toEqual(failed('exit 1 · earlier'));
+    // Two lines that could be quail's say different things, so neither counts.
+    for (const [first, last] of [
+      [0, 1],
+      [1, 0],
+    ])
+      expect(end(`no\n[exit ${first}]${HOOK_FEEDBACK}[exit ${last}]`)).toEqual({ output: '', summary: 'earlier' });
+    // A no to a rerun of a test run whose output was shortened.
+    expect(end(`no\n[exit 1]${RERUN_DECLINED}\n${summarised.split('\n').at(-1)}`)).toEqual(
+      failed('blocked by the sandbox · declined · earlier'),
+    );
     // Another tool's output can end with a command's exit line.
     expect(end('no\n[exit 1]', 'ci_log')).toEqual({ output: '', summary: 'earlier' });
   });

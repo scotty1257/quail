@@ -111,22 +111,43 @@ function stoppedTurn(call: ToolCall, result: string): boolean {
 /**
  * What a command that did not end well had on its row, less what only its output told: its exit code, the time limit,
  * "interrupted", or a no to running it outside the sandbox. Undefined for one that ended well, and for another tool's
- * call. Only quail's own words at the end of the result are read, since a command can print any of them. What a hook
- * said comes after them and can hold any words too, so a result with that is left alone.
+ * call. Only quail's own words at the end of the result are read, since a command can print any of them.
  */
 function commandFailure(call: ToolCall, result: string): string | undefined {
   if (ranTool(call, result) !== 'run_command') return;
   const said = asAnswered(result);
-  if (said.includes(HOOK_FEEDBACK)) return;
-  const status = commandStatus(said);
+  const status = said.includes(HOOK_FEEDBACK) ? statusBesideHook(said) : commandStatus(said);
   if (status) return status === 'exit 0' ? undefined : status;
-  const job = FAILED_JOB.exec(said);
-  if (job) return `job #${job[1]} · ${job[2]}`;
+  if (said.includes(HOOK_FEEDBACK)) return;
+  if (said.startsWith(JOB_STARTED)) {
+    // Its first output is in the middle, and nothing in there is quail's.
+    const job = FAILED_JOB.exec(said);
+    return job ? `job #${job[1]} · ${job[2]}` : undefined;
+  }
   const declined = said.lastIndexOf(RERUN_DECLINED);
   if (declined < 0 || !commandStatus(said.slice(0, declined))) return;
-  const words = said.slice(declined + RERUN_DECLINED.length);
-  return !words || words.startsWith(' The user said: ') ? 'blocked by the sandbox · declined' : undefined;
+  return AFTER_DECLINED.test(said.slice(declined + RERUN_DECLINED.length))
+    ? 'blocked by the sandbox · declined'
+    : undefined;
 }
+
+/** What may follow a no to running a command outside the sandbox: the owner's words, or quail's own notes. */
+const AFTER_DECLINED = /^(?:$| The user said: |\n\[Full output \(|\n\n\[quail\] The command failed again after )/;
+
+/**
+ * How a command ended whose result has a hook's words in it, or printed what quail puts before them. Quail's line is
+ * then right before one of those places or at the very end, and nothing says which, so it counts only when every line
+ * that could be it says the same. A background command and a no to a rerun have no such line, so for them it could
+ * only be a hook's.
+ */
+function statusBesideHook(said: string): string | undefined {
+  if (said.startsWith(JOB_STARTED) || said.includes(RERUN_DECLINED)) return;
+  const found = new Set(said.split(HOOK_FEEDBACK).flatMap((part) => commandStatus(`\n${part}`) ?? []));
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** How run_command's result for a background command begins. */
+const JOB_STARTED = 'Started background job #';
 
 /** run_command's whole result for a background command that had already failed when the call returned. */
 const FAILED_JOB =
