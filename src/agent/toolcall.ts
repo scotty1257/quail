@@ -34,6 +34,18 @@ export function declinedResult(name: string, feedback?: string): string {
   return `The user declined this ${name} call.${feedback ? ` The user said: ${feedback}` : ''} Do not retry it unchanged.`;
 }
 
+/**
+ * The answer to a command, read from the reply's text, that stops inside a quote or a here-doc. The text escapes
+ * nothing, so a `</parameter>` in the command itself ends it early, and the shell would run what is left of a here-doc.
+ * A here-doc also stays open when a blank stands beside its closing word, so it says how that line has to look.
+ */
+export const CUT_COMMAND = [
+  'Not run: the command stops inside a quote or a here-document, so its end is missing.',
+  'Call run_command again with the whole command. Close every quote,',
+  'and end a here-document with its closing word alone on a line, with no spaces.',
+  "The command can't have </parameter> or </function> in it: they end the call early.",
+].join(' ');
+
 /** Comes before what a PostToolUse hook says about a call, at the end of the call's result. */
 export const HOOK_FEEDBACK = '\n\n[hook feedback]\n';
 

@@ -24,6 +24,18 @@ export const FINISH_CHECK_MESSAGE = [
 export const CONTINUE_MESSAGE =
   "[continue] You said what you would do next but didn't do it. Do it now with a tool call, or finish with a short summary if the task is done.";
 
+/**
+ * What a reply is sent back with, once a turn, whose call wasn't run because a `</think>` after it left it in doubt. It
+ * doesn't name the tag, which the model could take for the end of its own reasoning. The call may be quoted from a file
+ * or a page, so nothing of it is in here but the name of the tool.
+ */
+export const thoughtCallMessage = (tool: string): string =>
+  [
+    `[not run] Your last reply had a ${tool} call in what looks like your reasoning, so nothing was run.`,
+    `If you want it run, call ${tool} now and write nothing else.`,
+    'If you were only showing it, or quoting a file or a page, write your answer again with it in a code block.',
+  ].join(' ');
+
 /** Phrases that start an action the model says it is about to take. */
 const ANNOUNCE = /(^|[\s,;])(let me|let's|i'll|i will|i'm going to|i am going to|now i|next,? i)\b/;
 /** Phrases that end a real summary or hand back to the user, even with "I'll" or "let me" in them. */

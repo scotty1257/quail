@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expandBraces, parseShellLine, runnableText, unwrapCommand } from '../src/tools/shellwords';
+import { expandBraces, parseShellLine, runnableText, stopsUnfinished, unwrapCommand } from '../src/tools/shellwords';
 
 const argvs = (line: string) => parseShellLine(line).statements.map((s) => s.argv);
 const raws = (line: string) => parseShellLine(line).statements.map((s) => s.raw);
@@ -137,6 +137,32 @@ describe('runnableText', () => {
   ])('%j gives %j', (line, text) => {
     expect(runnableText(line)).toBe(text);
   });
+});
+
+describe('stopsUnfinished (#490)', () => {
+  it.each([
+    'echo "',
+    "grep -c '",
+    'cat > t.xml <<E',
+    'cat > p.md <<E\nend it with',
+    "cat <<'E' > a\nx",
+    'echo `ls',
+    "echo $'a",
+    'cat <<A <<B\n1\nA\n2',
+  ])('%j stops in the middle', (line) => expect(stopsUnfinished(line)).toBe(true));
+
+  it.each([
+    'ls',
+    `echo 'it' "is"`,
+    "cat <<E\ndon't\nE",
+    "# don't\nls",
+    "echo it\\'s",
+    'cat <<E | sh\necho "a\nE',
+    'cat <<-E\n\tx\n\tE',
+    `python3 - <<'PY'\nprint("it's")\nPY`,
+    'echo $((1<<2))',
+    'x="a\\"b"; ls',
+  ])('%j is whole', (line) => expect(stopsUnfinished(line)).toBe(false));
 });
 
 describe('parseShellLine: opaque lines', () => {

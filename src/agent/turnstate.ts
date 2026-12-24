@@ -68,6 +68,15 @@ export class TurnState {
   triedIt = false;
   /** Times a reply that announced a step without taking it was sent back (checks.continueOnAnnounce, at most two). */
   announceNudges = 0;
+  /** The tool of a call in the last reply that wasn't run because the model may only have thought of it. */
+  thoughtOf: string | undefined;
+  /** The model was told so already this turn; it is told once. */
+  toldThoughtOf = false;
+  /**
+   * The tool of a call written as text that quail didn't run and told the model to make again. The text may be quoted
+   * from a file or a page, so the next such call asks the owner as that one would have, though it is a real one.
+   */
+  sentBack: string | undefined;
   /** The next request runs without thinking (the retry after a watchdog trip). */
   noThinkOnce = false;
   watchdogRetried = false;

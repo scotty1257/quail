@@ -38,6 +38,7 @@ const REFUSALS: readonly RefusalText[] = [
     /^A hook blocked this (\S+) call: (?![\s\S]*\n\[(?:exit -?\d+|timed out after \d+s|interrupted)\](?:\n|$))/,
     'blocked by hook',
   ],
+  [/^Not run: the command stops inside [^\n]*: they end the call early\.$/, 'command cut short', 'run_command'],
   [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
   [/^The user rejected the plan\. Wait for their instructions\.$/, 'plan rejected', 'exit_plan'],
   [

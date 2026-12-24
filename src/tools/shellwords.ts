@@ -152,6 +152,12 @@ export function runnableText(line: string): string {
   return text + line.slice(from);
 }
 
+/**
+ * Whether the line stops inside a quote, backticks or a here-doc: its end is missing. A shell refuses most of these, but
+ * it runs a here-doc without its end, on the part it has. Only what is sure counts, so `$(…` and nested scripts don't.
+ */
+export const stopsUnfinished = (line: string): boolean => readLine(line, false).found.unfinished;
+
 /** What one reading of a line gives. */
 interface Reading {
   statements: Statement[];
@@ -179,6 +185,7 @@ function readLine(line: string, literal: boolean): Reading {
     literal,
     diverged: false,
     inert: [],
+    unfinished: false,
   };
   try {
     const reader = new Reader(line, 0, 0, found);
@@ -226,6 +233,8 @@ interface Found {
   diverged: boolean;
   /** Where the line's own comments and here-doc bodies start and end, in order (see runnableText). */
   inert: [number, number][];
+  /** The line itself stops inside a quote, backticks or a here-doc (see stopsUnfinished). */
+  unfinished: boolean;
 }
 
 /** Operators whose next word is a here-doc delimiter or a here-string, not a file. */
@@ -485,6 +494,7 @@ class Reader {
     }
     if (this.inSubstitution) this.markOpaque(); // never closed
     this.endStatement();
+    if (this.hereDocs.length) this.markUnfinished();
     for (const respellings of [this.zsh, this.bash, this.dash]) if (respellings.length) this.readAs(respellings);
     return this.i;
   }
@@ -503,6 +513,11 @@ class Reader {
       from = end;
     }
     readScript(text + this.src.slice(from), this.depth + 1, this.found);
+  }
+
+  /** A nested script is read by guesses at times (a here-doc's text is one), so only the line itself counts. */
+  private markUnfinished() {
+    if (this.depth === 0) this.found.unfinished = true;
   }
 
   /** Whether the `#` here starts a comment. Not in `((…))`, where it can be a number's base. */
@@ -585,7 +600,7 @@ class Reader {
   private readHereDocs() {
     for (const doc of this.hereDocs.splice(0)) {
       const found = hereDocBody(this.src, this.i, doc);
-      if (!found) return;
+      if (!found) return this.markUnfinished();
       this.markInert(this.i, this.i + found.body.length);
       this.i = found.next;
       readScript(found.body, this.depth + 1, this.found);
@@ -796,6 +811,7 @@ class Reader {
     w.quoted = true;
     if (close < 0) {
       this.markOpaque();
+      this.markUnfinished();
       w.text += s.slice(this.i + 1);
       this.i = s.length;
       return;
@@ -826,7 +842,9 @@ class Reader {
       w.text += text;
       this.i += 1 + length;
     }
-    if (this.i < s.length) this.i++; // the closing quote; an unclosed one is already opaque
+    if (this.i < s.length)
+      this.i++; // the closing quote
+    else this.markUnfinished(); // already opaque
     if (!escapesQuote) return;
     if (isPid) this.bash.push(plain);
     this.dash.push(plain);
@@ -854,7 +872,10 @@ class Reader {
       }
     }
     if (this.i < s.length) this.i++;
-    else this.markOpaque(); // unbalanced
+    else {
+      this.markOpaque(); // unbalanced
+      this.markUnfinished();
+    }
   }
 
   /** `$…` is an expansion, so the line is opaque. The commands inside `$(…)` and `${…}` are still collected. */
@@ -902,6 +923,7 @@ class Reader {
       } else inner += s[this.i++];
     }
     if (this.i < s.length) this.i++;
+    else this.markUnfinished();
     readScript(inner, this.depth + 1, this.found);
     return s.slice(start, this.i);
   }

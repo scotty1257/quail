@@ -18,6 +18,7 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
 import type { Approval } from './approval';
@@ -36,6 +37,7 @@ import {
   admitCall,
   approvedPathFor,
   CallAnswer,
+  CUT_COMMAND,
   declinedResult,
   HOOK_FEEDBACK,
   INTERRUPTED_BEFORE_RUN,
@@ -255,7 +257,8 @@ export class ToolRunner {
       return;
     }
     const taint = this.host.policy.callEgress(tool, args);
-    let need = this.host.approval(tool, args, risk, taint, this.host.recovered(call));
+    const isText = this.host.recovered(call);
+    let need = this.host.approval(tool, args, risk, taint, isText || state.sentBack === name);
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
@@ -264,6 +267,11 @@ export class ToolRunner {
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
         'blocked by permissions',
       );
+      return;
+    }
+    if (isText && name === 'run_command' && stopsUnfinished(String(args.command))) {
+      state.sentBack = name;
+      yield block(CUT_COMMAND, 'command cut short');
       return;
     }
     const pre = await this.host.runHook('PreToolUse', opts.signal, { tool: name, args });
@@ -281,6 +289,7 @@ export class ToolRunner {
     }
     let editedNote = '';
     if (need.ask) {
+      if (state.sentBack === name) state.sentBack = undefined;
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
         const feedback =

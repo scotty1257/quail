@@ -7,7 +7,7 @@ import { Conversation } from '../src/agent/conversation';
 import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
-import { declinedResult, INTERRUPTED_BEFORE_RUN } from '../src/agent/toolcall';
+import { CUT_COMMAND, declinedResult, INTERRUPTED_BEFORE_RUN } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
 import { readQuestion } from '../src/interaction/question';
 import { replayFrames } from '../src/interaction/replay';
@@ -130,6 +130,12 @@ describe('a reopened call that quail refused', () => {
       call('read_file', { path: 'a.txt' }),
       { over: { hooks: [{ event: 'PreToolUse', command: 'echo "not that file" >&2; exit 2' }] } },
       'blocked by hook',
+    ],
+    [
+      'the text of its command stops in the middle',
+      { content: '<function=run_command>\n<parameter=command>\necho "a\n</parameter>\n</function>' },
+      {},
+      'command cut short',
     ],
     [
       'the plan was rejected',
@@ -272,6 +278,7 @@ describe('a reopened call that quail refused', () => {
       'The user wants changes to the plan: Test it.\nTwice.\nKeep investigating if needed, then call exit_plan again with the revised plan.',
     ],
     ['run_command', declinedResult('run_command', 'not\nthat one')],
+    ['run_command', CUT_COMMAND],
     ['run_command', INTERRUPTED_BEFORE_RUN],
   ];
 

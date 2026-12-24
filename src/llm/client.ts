@@ -14,6 +14,7 @@ import { noteModelUse } from './modeluse';
 import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
+import { THINK_CLOSE } from './thinktag';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
 
@@ -29,6 +30,8 @@ export interface Stats {
   metrics: RequestMetrics;
   /** Tool calls that had to be recovered from the reply text (the model didn't use the native field). */
   recoveredCalls: number;
+  /** The tool of a call that wasn't offered, since a `</think>` after it says the model may only have thought of it. */
+  thoughtOf?: string;
   /** The last tool call's raw, unfinished arguments, when the reply ended for length (see BackendEvent 'done'). */
   cutOffArguments?: string;
   /** The raw argument text of each call that could not be read, by its place in the message (see BackendEvent 'done'). */
@@ -165,7 +168,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       const m = ev.metrics;
       // A reply the length limit cut may lack more of a call than its last bracket.
       const ended = m.doneReason !== 'length';
-      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
+      const { message, recovered, thoughtOf } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
       const tail = filter?.finish(recovered > 0, ended, !ev.thinking);
       if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
@@ -179,6 +182,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
           seconds: m.wallMs / 1000,
           metrics: m,
           recoveredCalls: recovered,
+          ...(thoughtOf ? { thoughtOf } : {}),
           ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
           ...(ev.unreadArguments ? { unreadArguments: ev.unreadArguments } : {}),
         },
@@ -220,29 +224,36 @@ function underDeclaredName(call: ToolCall, known: KnownTools): ToolCall {
   return plainAlias || name === call.function.name ? call : { ...call, function: { ...call.function, name } };
 }
 
+/** The calls a reply makes in its text, and the text without them (see extractToolCalls and extractEditBlocks). */
+function writtenCalls(content: string, known: KnownTools, o: { ended: boolean; mayReason?: boolean }) {
+  const found = extractToolCalls(content, known, o);
+  return found.calls.length || !known.has('edit_file') ? found : extractEditBlocks(content, o.mayReason);
+}
+
 function assistantMessage(
   content: string,
   thinking: string,
   toolCalls: ToolCall[],
   known: Map<string, ToolParameters | undefined>,
   ended: boolean,
-): { message: Message; recovered: number } {
+): { message: Message; recovered: number; thoughtOf?: string } {
   toolCalls = toolCalls.map((call) => underDeclaredName(call, known));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
+  let thoughtOf: string | undefined;
   if (!toolCalls.length && known.size) {
-    let found = extractToolCalls(content, known, { ended, mayReason: !thinking });
-    if (!found.calls.length && known.has('edit_file')) found = extractEditBlocks(content, !thinking);
+    const found = writtenCalls(content, known, { ended, mayReason: !thinking });
     if (found.calls.length) {
       toolCalls = found.calls;
       content = found.rest;
       recovered = found.calls.length;
-    }
+    } else if (!thinking && content.includes(THINK_CLOSE))
+      thoughtOf = writtenCalls(content, known, { ended }).calls[0]?.function.name;
   }
   const message: Message = { role: 'assistant', content };
   if (thinking) message.thinking = thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
-  return { message, recovered };
+  return { message, recovered, thoughtOf };
 }
 
 /** Non-streaming helper for background jobs (titles, summaries, memory extraction). */
