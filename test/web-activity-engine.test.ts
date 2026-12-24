@@ -69,7 +69,8 @@ const shape = (blocks: Block[]) =>
   foldActivity(blocks).map((row) => {
     if (row.kind !== 'activity') return 'text' in row ? `${row.kind}: ${row.text.slice(0, 24)}` : row.kind;
     const steps = row.steps.map((x) => (x.kind === 'tool' ? x.name : x.kind)).join(',');
-    return `activity[${steps}]: ${activitySummary(row.steps).text}`;
+    const { text, failed, unrun } = activitySummary(row.steps);
+    return `activity[${steps}]: ${[text, failed, unrun].filter(Boolean).join(', ')}`;
   });
 
 describe('a chat turn folded from what the engine sends', () => {
@@ -110,7 +111,7 @@ describe('a chat turn folded from what the engine sends', () => {
     expect(shape(live)).toEqual([
       'user: census?',
       'assistant: I found the first half: ',
-      'activity[now]: Used now',
+      'activity[now]: 1 step stopped',
       'user: and then?',
       'assistant: The second answer.',
     ]);
