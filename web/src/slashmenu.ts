@@ -107,7 +107,7 @@ const WEB_COMMANDS: Record<string, WebCommand> = {
   },
   '/think': { group: 'Model', here: 'Turn the model’s thinking on or off.' },
   '/web': { group: 'Model', here: 'Change when Quail searches the web: off, auto or always.' },
-  '/say': { group: 'Model', here: 'Turn reading answers aloud on or off.' },
+  '/say': { group: 'Model', here: 'Turn reading answers aloud on this device on or off.' },
   '/retry': { group: 'This conversation', here: 'Run your last message again, undoing its answer first.' },
   '/edit': { group: 'This conversation', here: 'Put a message you sent back in the box to change and send again.' },
   '/delete': { group: 'This conversation', here: 'Delete a message you sent, its answer and everything after it.' },

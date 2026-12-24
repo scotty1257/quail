@@ -416,6 +416,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/resume | slash | Conversations page: open one to resume it |
 | slash:/retry | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/rewind | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/say | slash | /say in the composer, or Read answers aloud on this device in Settings ▸ Voice |
 | slash:/sessions | slash | Conversations page |
 | slash:/settings | slash | Settings page (the command opens it) |
 | slash:/think | slash | Type it in the composer; the hub runs it and shows its output |
@@ -551,7 +552,6 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
-| slash:/say | slash | Reads answers aloud with macOS say, on the machine quail runs on. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:code:screen | tool | A macOS tool; the cloud engine runs on Linux. |

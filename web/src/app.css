@@ -8400,6 +8400,11 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/* Always in the page, for the screen reader; empty it takes no row, nor the gap around one. */
+.composer-note:empty {
+  position: absolute;
+}
+
 .composer-text {
   box-sizing: border-box;
   width: 100%;

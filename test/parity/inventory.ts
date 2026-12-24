@@ -182,7 +182,10 @@ const WEB: Record<string, WebMapping> = {
   'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.modelSwitch),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
-  'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
+  'slash:/say': native(
+    '/say in the composer, or Read answers aloud on this device in Settings ▸ Voice',
+    'test/web-say.test.ts',
+  ),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
   'slash:/edit': native(
     'Edit under each of your messages puts it back in the composer; Enter sends it in place of the old one',

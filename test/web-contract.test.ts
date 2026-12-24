@@ -49,7 +49,8 @@ describe('what a command asks the page to open', () => {
   });
 });
 
-/** Slash commands the web maps elsewhere: a page (sessions, resume, doctor) or not in the browser (say, connect). */
+/** Slash commands the engine doesn't run for a page: it has a page of its own (sessions, resume, doctor), the page
+ * carries it out itself (say), or it is not in the browser (connect). */
 const NOT_IN_COMPOSER = new Set(['/sessions', '/resume', '/doctor', '/say', '/connect']);
 
 describe('slash commands in the browser', () => {

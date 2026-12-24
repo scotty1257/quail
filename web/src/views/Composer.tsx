@@ -68,8 +68,11 @@ import {
   scrollToShow,
 } from '../slashmenu';
 import { isKeyboardFold, watchKeyboardFold } from '../viewport';
+import { sayHere } from '../voice/say';
+import { stopSpeaking } from '../voice/speaker';
 import { type DictationPhase, useDictation } from '../voice/useDictation';
 import { ImageViewer } from './ImageViewer';
+import { RisingBanner } from './page';
 import { ScreenshotPicker } from './ScreenshotPicker';
 import { MicButton, VoiceAnnouncer } from './Voice';
 
@@ -583,9 +586,11 @@ export function Composer({
   /** What sits just before Send: a conversation's context meter. */
   beforeSend?: ReactNode;
 }): ReactNode {
-  const composer = useComposerController({ connection, onError, onDraftChange }, controller);
+  const say = (arg: string) => sayHere(arg, { voice, hush: stopSpeaking });
+  const composer = useComposerController({ connection, onError, onDraftChange, say }, controller);
   composer.setContext({ sessionId, held, queue, queueIds, onSend });
-  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion } = useComposerSnapshot(composer);
+  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion, note } =
+    useComposerSnapshot(composer);
   /**
    * The attachment open in the viewer, as it was when it opened: one made smaller meanwhile, for a picture attached
    * since, must not move under the marks being drawn on it.
@@ -937,6 +942,17 @@ export function Composer({
         onEdit={(i) => void composer.takeQueued(i)}
         onRemove={(i) => void composer.takeQueued(i, { drop: true })}
       />
+      {/* In the page before it has words, or a screen reader would not hear them arrive. */}
+      <div className="composer-note" role="status">
+        {note && (
+          <RisingBanner
+            status="info"
+            title={note}
+            collapsible={false}
+            endContent={<Button variant="ghost" size="sm" label="Dismiss" onClick={composer.dismissNote} />}
+          />
+        )}
+      </div>
       {menu !== 'none' && (
         <ComposerMenu
           id={menuId}

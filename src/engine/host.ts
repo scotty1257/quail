@@ -688,6 +688,7 @@ export class SessionHost {
     const { cmd, args } = parseSlash(line);
     if (OPENED_BY_CLIENT.has(cmd))
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
+    if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
     const outcome = await runCommand(this.commandHost(live, sender, requestId), line);
     this.contextChanged(live);
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
@@ -791,7 +792,7 @@ export class SessionHost {
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
         ...COMMAND_DESCRIPTORS.filter((d) => !OPENED_BY_CLIENT.has(d.name)).map(
-          (d) => [d.name, d.help] as [string, string],
+          (d) => [d.name, d.name === '/say' ? SAY_HELP : d.help] as [string, string],
         ),
         ...ownHelp(live.session.cwd),
       ],
@@ -1395,6 +1396,16 @@ const queueFrame = ({ queue }: Live) => {
  * opens an earlier one itself (session.open with resume).
  */
 const OPENED_BY_CLIENT = new Set(['/resume', '/sessions']);
+
+/*
+ * A page carries out /say itself (web/src/voice/say.ts): it speaks on the device it is open on, by a switch kept
+ * there, and voice.speak here only has the terminal speak. A page from before that still sends the line. The reply
+ * reaches that page alone, and says where its switch is instead of claiming to have turned it.
+ */
+const SAY_ON_AN_OLD_PAGE =
+  'Reload this page to use /say, or turn on "Read answers aloud on this device" in Settings ▸ Voice, which is there when quail can speak.';
+const SAY_NOT_HERE = 'Answers are read aloud only in the terminal, in the desktop app and on quail web.';
+const SAY_HELP = 'read finished answers aloud on this device: /say, /say stop';
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
 type WorkingPhase = Parameters<CommandHost['working']>[0];

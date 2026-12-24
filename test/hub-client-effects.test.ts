@@ -125,6 +125,31 @@ describe('client effects', () => {
     expect(ofKind(laptop.events(), 'command.output').length).toBeGreaterThan(0);
   });
 
+  it('/say, which the page answers itself, tells an older page where the switch is, and no other device', async () => {
+    const laptop = client();
+    const sessionId = (await laptop.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;
+    const phone = client();
+    await phone.result('session.attach', { sessionId, afterSeq: 0 });
+    const before = laptop.frames.length;
+    for (const line of ['/say', '/say on', '/say stop']) {
+      const reply = await phone.call('command.invoke', { sessionId, line });
+      expect(reply).toMatchObject({
+        ok: false,
+        error: {
+          code: 'unavailable',
+          message: expect.stringContaining('"Read answers aloud on this device" in Settings ▸ Voice'),
+        },
+      });
+    }
+    expect(laptop.frames.slice(before)).toEqual([]);
+    expect(phone.events().filter((f) => f.event?.type === 'notice')).toEqual([]);
+    // /help lists it with what it does on a page.
+    await phone.result('command.invoke', { sessionId, line: '/help' });
+    const help = ofKind(phone.events(), 'command.output').map((f) => (f.controller as { markdown: string }).markdown);
+    expect(help.join()).toMatch(/\/say.*on this device/);
+    expect(help.join()).not.toContain('macOS say');
+  });
+
   it('a reload, a reconnect or a second device is never told to carry out an old effect', async () => {
     fake.script = [{ content: 'Hello.' }];
     const a = client();

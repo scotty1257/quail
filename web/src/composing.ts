@@ -16,6 +16,7 @@ import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
 import { droppedLine, type Late, mergeLate, type Unsent, type UnsentStore, unsentStore } from './unsent';
+import { sayArg } from './voice/say';
 
 /*
  * The composer's state and everything that changes it, as a plain object the page draws from: what is in the box,
@@ -89,6 +90,8 @@ export interface ComposerDeps {
   onError: (message: string) => void;
   /** A send is leaving. What it returns is called once the engine has taken it: a page clears its old error then. */
   onSending?: () => () => void;
+  /** Carries out /say with this argument and returns what to say of it (voice/say.ts); without it the line is sent. */
+  say?: (arg: string) => string | undefined;
   /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
   onDraftChange?: (text: string, images: string[]) => void;
   /** Where what is unsent is kept for the next composer here (unsent.ts); a composer without one keeps nothing. */
@@ -142,6 +145,8 @@ export interface ComposerSnapshot {
   suggestion?: { text: string; append?: boolean };
   /** The failed sends that came back to the head of the box (Unsent.returned). */
   returned?: Unsent['returned'];
+  /** What a command the page carried out itself (/say) came to, until the next line or a press on Dismiss. */
+  note?: string;
 }
 
 /** What the composer asks of the view it is drawn in. */
@@ -184,6 +189,7 @@ export interface ComposerController {
     without: (now: string) => { value: string; caret: number } | undefined,
   ) => Promise<void>;
   detach: (id: string) => void;
+  dismissNote: () => void;
   /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
   replaceAttachment: (id: string, picture: Picture) => void;
   /**
@@ -631,13 +637,25 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return back;
   }
 
+  /**
+   * Whether the line was the page's own to carry out: /say, outside an edit. Nothing leaves the page, so what is
+   * attached waits for the next message, as with quail's own commands.
+   */
+  function saidHere(): boolean {
+    const arg = diverted ? undefined : sayArg(snap.text);
+    if (arg === undefined || !deps.say) return false;
+    looks += 1;
+    set({ text: '', menu: 'none', note: deps.say(arg) });
+    return true;
+  }
+
   /** Empties the box and sends what it held. One of quail's own commands takes no images: they stay in the box. */
   async function sendBox() {
     const line = snap.text.trim();
     if (!line || ctx.held) return;
     const [images, attached] = keepsImages() ? [[], snap.attached] : [snap.images, []];
     // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
-    change({ text: '', attached, menu: 'none', sends: snap.sends + 1 });
+    change({ text: '', attached, menu: 'none', sends: snap.sends + 1, note: undefined });
     looks += 1;
     // The send starts first: a divert (Edit) hears it before it hears the box empty.
     const delivering = deliver(line, images);
@@ -670,6 +688,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async submit() {
       // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
       if (snap.waiting || ctx.held || !snap.text.trim()) return;
+      if (saidHere()) return;
       if (refusedUnseen()) return;
       const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
       if (waits && !(await waitToSend())) return;
@@ -737,6 +756,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       view?.focus();
     },
 
+    dismissNote() {
+      set({ note: undefined });
+    },
+
     replaceAttachment(id, picture) {
       if (ctx.held) return;
       stopSending();
@@ -783,6 +806,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     setContext(next) {
+      // It was said where it was typed.
+      if (next.sessionId !== ctx.sessionId && snap.note) change({ note: undefined });
       ctx = next;
       if (restored) return;
       restored = true;
@@ -870,6 +895,7 @@ export function useComposerController(deps: ComposerDeps, given?: ComposerContro
           },
           onError: (message) => latest.current.onError(message),
           onSending: () => latest.current.onSending?.() ?? (() => {}),
+          say: deps.say && ((arg) => latest.current.say?.(arg)),
           unsent: deps.unsent ?? unsentStore,
           onDraftChange: (text, images) => latest.current.onDraftChange?.(text, images),
         }),

@@ -2439,8 +2439,9 @@
     "scenario": "",
     "test": "",
     "web": {
-      "status": "not-in-browser",
-      "reason": "Reads answers aloud with macOS say, on the machine quail runs on."
+      "status": "native",
+      "destination": "/say in the composer, or Read answers aloud on this device in Settings ▸ Voice",
+      "test": "test/web-say.test.ts"
     }
   },
   {

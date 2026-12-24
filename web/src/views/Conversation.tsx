@@ -47,6 +47,7 @@ import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
+import { sayHere } from '../voice/say';
 import { stopSpeaking, useSpeaking } from '../voice/speaker';
 import { takeTalkStart } from '../voice/talkstart';
 import { useTalk } from '../voice/useTalk';
@@ -176,7 +177,12 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     };
   };
   // The composer's state lives here, so Edit can fill the box and send in its place.
-  const composer = useComposerController({ connection, onError: setError, onSending: leaving });
+  const composer = useComposerController({
+    connection,
+    onError: setError,
+    onSending: leaving,
+    say: (arg) => sayHere(arg, { voice, hush }),
+  });
   const revisions = useRevisions({
     connection,
     sessionId,
@@ -208,17 +214,20 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     if (voice && takeTalkStart(sessionId)) talk.toggle();
   }, [voice, sessionId]);
   const speaking = useSpeaking();
-  // Escape stops speech wherever the focus is: in Talk it then listens, outside it just goes quiet.
+  /** Stops speech: in Talk it then listens, outside it just goes quiet. */
+  const hush = useCallback(() => {
+    if (talk.phase === 'speaking') talk.interrupt();
+    else stopSpeaking();
+  }, [talk.phase, talk.interrupt]);
+  // Escape does it wherever the focus is.
   useEffect(() => {
     if (!speaking) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (talk.phase === 'speaking') talk.interrupt();
-      else stopSpeaking();
+      if (e.key === 'Escape') hush();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [speaking, talk.phase, talk.interrupt]);
+  }, [speaking, hush]);
   // What the page had seen when it began showing this conversation, so a turn it did not watch never hatches. Set in
   // render: hatchOnScreen is pure, so a render that runs twice changes nothing.
   const shown = useRef<Shown>(undefined);
