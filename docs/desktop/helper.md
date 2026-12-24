@@ -475,7 +475,11 @@ since. It only reads: it never runs the request, and it waits for one that is st
 The hub remembers the last 64 requests of the kinds that would do something again if they were made again:
 `turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`. It finds them by `requestId`, so a
 client that asks must give every request an id no other client and no earlier connection of its own has used. A client
-must follow the conversation to ask.
+must follow the conversation to ask. The replies it keeps hold at most 8 MiB together, the oldest going first, and a
+deleted conversation's go with it. A request still at work is never forgotten.
+
+A `null` is a promise: the client may make the request again, so the hub refuses that `requestId` with `cancelled` if it
+arrives afterwards, as it can on a socket the server has not seen the end of.
 
 A client cut off partway through the replay that follows a `reset: true` must send its next `session.attach` without a
 `generation`. The replay's frames borrow the newest seqs the engine has used, so the last one it got says nothing about

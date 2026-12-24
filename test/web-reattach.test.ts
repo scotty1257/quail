@@ -75,8 +75,11 @@ class FakeSocket implements WebSocketLike {
   private events = 0;
   /** How many event frames reach the page before the network goes away. */
   cutAfter = Number.POSITIVE_INFINITY;
-  /** The network goes as the page asks for `method`: before the engine hears it, or after, so its reply is lost. */
-  cutAt?: { method: string; heard: boolean };
+  /**
+   * The network goes as the page asks for `method`: before the engine hears it, or after, so its reply is lost. With
+   * `lateMs` the page hears the close first and the engine gets the request that much later, on the old socket.
+   */
+  cutAt?: { method: string; heard: boolean; lateMs?: number };
   constructor() {
     setTimeout(() => this.onopen?.(), 0);
   }
@@ -98,7 +101,10 @@ class FakeSocket implements WebSocketLike {
       // Gone before the engine answers: what it sends from here on reaches nobody.
       if (cut) this.gone = true;
       if (!cut || cut.heard) void this.conn.handle(frame);
-      if (cut) setTimeout(() => this.drop(), 5);
+      if (cut?.lateMs !== undefined) {
+        setTimeout(() => this.onclose?.({ code: 1006 }), 5);
+        setTimeout(() => void this.conn.handle(frame).then(() => this.conn.detach()), cut.lateMs);
+      } else if (cut) setTimeout(() => this.drop(), 5);
     }
   }
   close(): void {
@@ -382,6 +388,44 @@ describe('a connection that drops around a message', () => {
     expect(w.composer.getSnapshot().text).toBe('');
     expect(w.errors).toEqual([]);
     expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
+  });
+
+  it('keeps a queued message that was stopped elsewhere, though nobody watches the conversation', async () => {
+    await newHub({ idleCloseMs: 40 });
+    // Slow enough that "two" is queued behind it; Stop cuts it short.
+    fake.script = [{ content: 'Working on it.', delayMs: 4000 }, { content: 'Did two.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    await w.send('start');
+    const laptop = page();
+    await laptop.conversations.attach(w.id);
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('two');
+    await waitFor(() => (laptop.conversations.get(w.id)?.queue.length === 1 ? 1 : undefined), 'the queue');
+    await laptop.connection.request('turn.interrupt', { sessionId: w.id });
+    await w.idle();
+    laptop.connection.close();
+    await waitFor(() => (late.length > 0 && hub.live()[0]?.clients !== 1 ? 1 : undefined), 'nobody watching');
+    await new Promise((r) => setTimeout(r, 150));
+    for (const open of late.splice(0)) open();
+    await sending;
+    await waitFor(() => (w.conversations.caughtUp(w.id) ? 1 : undefined), 'the page to catch up');
+    expect(w.at()?.queue).toEqual(['two']);
+    expect(w.composer.getSnapshot().text).toBe('');
+  });
+
+  it('runs no message that reaches the engine after the page was told it never came', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const w = await writing();
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: false, lateMs: 120 };
+    await w.send('hi');
+    expect(w.composer.getSnapshot().text).toBe('hi');
+    await new Promise((r) => setTimeout(r, 250));
+    expect(w.words()).toEqual([]);
+    expect(fake.requests).toHaveLength(0);
+    // Sent again by the owner, it is a new message.
+    await w.composer.submit();
+    await waitFor(() => (w.words().length === 1 ? 1 : undefined), 'the message');
   });
 
   it('gives the message back when the engine restarted and cannot know', async () => {
