@@ -4,6 +4,7 @@ import type { NoticeTone } from '../agent/events';
 import { type Draft, readyMessage } from '../agent/ready';
 import type { AgentEvent, Session } from '../agent/session';
 import { namedAsRan } from '../agent/storedcall';
+import { callLabel } from '../interaction/calllabel';
 import { tightenPermissions } from '../privatefs';
 import { runProblems } from '../settings';
 import { shutdown, signalExitCode } from '../shutdown';
@@ -12,24 +13,17 @@ import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import { isLookStuck } from '../tools/envvalues';
 import type { ToolResult } from '../tools/registry';
-import { displaySafe, displayText } from '../util/text';
+import { displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
 import { fail } from './fail';
+import { print } from './print';
 
 /** Added when quail asks because of a call written as text: it does so in every later run too, until someone says yes. */
 const ALLOW_ONE = 'To go on, open the conversation with `quail -c` and allow one such call.';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';
-
-/**
- * Writes the run's words. A terminal gets them with nothing in them it would act on, whatever the model, a tool or a
- * file name put there (displaySafe, which is as safe on an answer that comes in pieces); a pipe gets them as they are.
- */
-function print(stream: NodeJS.WriteStream, text: string): void {
-  stream.write(stream.isTTY ? displaySafe(text) : text);
-}
 
 /**
  * The headless front end: `-p`, ask mode writing to a pipe, or no terminal to draw on. Warns about what the UI
@@ -85,7 +79,11 @@ export const noticeLine = (ev: { text: string; tone?: NoticeTone }) =>
  * can hold a page's title, so neither may carry an escape that writes the clipboard.
  */
 export const toolLine = (ev: Extract<AgentEvent, { type: 'tool_end' }>): string =>
-  `${displayText(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}`)}\n`;
+  `● ${callWords(ev)} → ${displayText(ev.result.summary ?? (ev.result.isError ? 'error' : 'done'))}\n`;
+
+/** A call on one line of its own: a server or the model can choose its name and what it is about. */
+const callWords = (ev: { name: string; label: string }): string =>
+  displayText(`${ev.name} ${callLabel(ev.name, ev.label)}`);
 
 /** Marks a usage whose counts are quail's estimates, in whole or in part, because the server reported none. */
 const estimatedUsage = (estimated: boolean | undefined) => (estimated ? { estimated: true } : {});
@@ -262,8 +260,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
             : declinedReason === RECOVERED_REASON
               ? `${declinedReason}. ${ALLOW_ONE}`
               : (declinedReason ?? 'headless runs only change files or run commands with --auto');
-          if (format === 'text')
-            print(process.stderr, `quail: skipped ${displayText(`${ev.name} ${ev.label}`)} — ${reason}\n`);
+          if (format === 'text') print(process.stderr, `quail: skipped ${callWords(ev)} — ${reason}\n`);
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') {

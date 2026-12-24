@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import { Box, Text } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
+import { callLabel } from '../interaction/calllabel';
 import { type CardDisplay, cardPlacement } from '../interaction/card';
 import { readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
@@ -344,6 +345,7 @@ export function ToolLine({
   // monochrome terminals.
   const dot = running ? flow(spinner(frame), frame) : outcomeMark[outcome];
   const verb = toolVerb[name] ?? name;
+  const shownLabel = detab(callLabel(name, label));
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   const oneRow = compactRow({ compact, running, result, outcome });
   const card = result && terminalCard(result, name, expanded ?? false);
@@ -360,7 +362,7 @@ export function ToolLine({
           <Text bold color={theme.cream}>
             {verb}
           </Text>
-          <Text color={theme.muted}> {detab(label)}</Text>
+          <Text color={theme.muted}> {shownLabel}</Text>
           <Text color={theme.faint}> → </Text>
           <Text color={theme.text}>{compactSummary(result)}</Text>
         </Text>
@@ -379,7 +381,7 @@ export function ToolLine({
         {label ? (
           <Box flexShrink={1} marginLeft={1}>
             <Text color={theme.muted} wrap="truncate-middle">
-              {linkLabel(name, detab(label).replace(/\n/g, ' ⏎ '))}
+              {linkLabel(name, shownLabel.replace(/\n/g, ' ⏎ '))}
             </Text>
           </Box>
         ) : null}

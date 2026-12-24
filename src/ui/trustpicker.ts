@@ -1,6 +1,7 @@
 import type { Mode } from '../config';
 import type { TrustNeeds } from '../settings';
 import type { FrontEnd } from '../startup';
+import { writtenOut } from '../util/text';
 import { type ConflictKey, type ConflictState, conflictKey } from './conflict';
 
 /** What the user chose at the start-up trust picker. `quit` is ctrl+c: leave quail without starting the session. */
@@ -37,7 +38,8 @@ export function shouldOfferTrust(o: {
 export function trustPickerText(n: TrustNeeds): { title: string; needs: string[]; notes: string[] } {
   return {
     title: n.again ? 'This project needs your trust again' : 'This project wants to run its own setup',
-    needs: n.needs,
+    // Names from a project that isn't trusted yet: what can't be seen in one is written out, as on an approval card.
+    needs: n.needs.map(writtenOut),
     notes: [n.caveat, n.note].filter((x): x is string => !!x),
   };
 }

@@ -6,6 +6,7 @@ import { signalExitCode } from '../shutdown';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { redraw, say } from './print';
 
 /** How often the progress line is redrawn: often enough to look live, rarely enough not to flood a slow terminal. */
 const REDRAW_MS = 200;
@@ -32,7 +33,7 @@ export async function pullCommand(
   process.on('SIGINT', stop);
   const live = process.stderr.isTTY;
   let drawn = 0;
-  const clear = () => live && process.stderr.write('\r\x1b[2K');
+  const clear = () => live && redraw('');
   try {
     const result = await pull(repo, quant, {
       folder,
@@ -42,23 +43,23 @@ export async function pullCommand(
         const now = Date.now();
         if (!live || (now - drawn < REDRAW_MS && p.done !== p.total)) return;
         drawn = now;
-        process.stderr.write(`\r\x1b[2K  ${pullLine(p)}`);
+        redraw(`  ${pullLine(p)}`);
       },
     });
     // The download is done: from here ctrl+c should quit at once, not wait on the router check.
     process.off('SIGINT', stop);
     clear();
     const name = `local/${result.id}`;
-    console.log(`${chalk.hex(theme.ok)('✓')} Pulled ${repo} ${result.quant} into ${result.dir}`);
-    if (result.projector) console.log(chalk.hex(theme.faint)(`  with its vision projector ${result.projector}`));
-    console.log(`  It is ${chalk.bold(name)}: switch to it with ${chalk.bold(`/model ${name}`)} in quail`);
+    say(`${chalk.hex(theme.ok)('✓')} Pulled ${repo} ${result.quant} into ${result.dir}`);
+    if (result.projector) say(chalk.hex(theme.faint)(`  with its vision projector ${result.projector}`));
+    say(`  It is ${chalk.bold(name)}: switch to it with ${chalk.bold(`/model ${name}`)} in quail`);
     const local = managedLocal(config, name);
     if (!local) return;
     const note = await afterPull(local, result.id).then(
       routerNote,
       (e: Error) => `Couldn't restart llama-server: ${e.message}`,
     );
-    if (note) console.log(chalk.hex(theme.faint)(`  ${note}`));
+    if (note) say(chalk.hex(theme.faint)(`  ${note}`));
   } catch (e) {
     clear();
     if (ac.signal.aborted)

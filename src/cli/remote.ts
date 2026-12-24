@@ -6,6 +6,7 @@ import { forgetRemoteToken, REMOTE_KEY, syncMemory, syncSummary } from '../memor
 import { configPath } from '../paths';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { say } from './print';
 
 /** How often login asks whether the owner has approved the link, and how long it waits in all (the link's life). */
 const POLL_MS = 2000;
@@ -70,17 +71,17 @@ export async function remoteCommand(config: Config, { rest }: CliArgs) {
     if (!origin) fail('Usage: quail remote login <address>, such as quail remote login https://quail.example.com');
     const device = name.join(' ').trim() || hostname().replace(/\.local$/, '');
     try {
-      const recorded = await remoteLogin(origin, device, { print: (l) => console.log(l) });
-      console.log(`Signed in as ${recorded}. Memory now syncs with ${new URL(origin).origin}.`);
+      const recorded = await remoteLogin(origin, device, { print: say });
+      say(`Signed in as ${recorded}. Memory now syncs with ${new URL(origin).origin}.`);
     } catch (e) {
       fail(`Could not sign in: ${(e as Error).message}`);
     }
     return;
   }
-  if (action === 'status') return console.log(await remoteStatus(config));
+  if (action === 'status') return say(await remoteStatus(config));
   if (action === 'logout') {
     remoteLogout();
-    return console.log('Signed out. Memory stays on this Mac; revoke the device in Settings on quail web too.');
+    return say('Signed out. Memory stays on this Mac; revoke the device in Settings on quail web too.');
   }
   fail('Usage: quail remote login <address> | quail remote status | quail remote logout');
 }

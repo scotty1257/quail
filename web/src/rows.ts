@@ -1,4 +1,5 @@
 import type { Block, NoticeTone } from '../../src/interaction/blocks';
+import { callLabel } from '../../src/interaction/calllabel';
 import { type CardDisplay, cardPlacement, type MergedCard } from '../../src/interaction/card';
 import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { FinanceDisplay } from '../../src/interaction/finance';
@@ -8,6 +9,7 @@ import type { TurnStats, TurnStatsState } from '../../src/interaction/turnstats'
 import type { WeatherDisplay } from '../../src/interaction/weather';
 import { countOf } from '../../src/util/count';
 import { duration } from '../../src/util/duration';
+import { withoutReversal } from '../../src/util/text';
 import {
   type Activity,
   activityPhase,
@@ -828,16 +830,17 @@ function runTime(calls: ToolBlock[]): string {
 function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
   const output = block.id === ctx.lastToolId ? ctx.lastOutput : undefined;
   const stopped = wasStopped(block);
-  const detail =
+  const reported =
     block.state === 'running'
       ? (block.progress ?? 'running')
       : stopped
         ? block.summary?.replace(/^interrupted/, 'stopped')
         : summaryOf(block);
+  const detail = reported === undefined ? undefined : withoutReversal(reported);
   return {
     id: block.id,
     name: block.name,
-    label: block.label,
+    label: callLabel(block.name, block.label),
     state: stopped ? 'stopped' : block.state,
     kind: stepKind(block.name),
     waiting: block.state === 'running' && ctx.asking.has(block.turnId),
@@ -1067,15 +1070,15 @@ export function toolHasMore(
   output: LastOutput | undefined,
 ): boolean {
   if (isMine(block, output) && output.text) return true;
-  if (block.label.length > LABEL_FITS) return true;
+  if (callLabel(block.name, block.label).length > LABEL_FITS) return true;
   return detail !== undefined && (detail.length > DETAIL_FITS || detail.includes('\n'));
 }
 
 /** What a tool row shows when opened: the full call, what it reported, and the newest result when it is this one. */
 function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutput | undefined): string {
-  const lines = [`${block.name} ${block.label}`];
+  const lines = [`${block.name} ${callLabel(block.name, block.label)}`];
   if (detail) lines.push(detail);
-  return isMine(block, output) ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
+  return isMine(block, output) ? `${lines.join('\n')}\n\n${withoutReversal(output.text)}` : lines.join('\n');
 }
 
 /**

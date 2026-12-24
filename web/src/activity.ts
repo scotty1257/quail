@@ -1,4 +1,5 @@
 import { ALLOWS, type Block } from '../../src/interaction/blocks';
+import { callLabel } from '../../src/interaction/calllabel';
 import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
@@ -249,7 +250,7 @@ export function currentStep(steps: Step[], draft?: Draft): string {
 
 /** A running tool's verb and what it acts on, on one line. */
 function stepWords(name: string, label = ''): string {
-  const given = label.trim().replace(/\s+/g, ' ');
+  const given = callLabel(name, label).trim().replace(/\s+/g, ' ');
   return `${`${toolRowVerb(name, 'running', given)} ${given}`.trim()}…`;
 }
 

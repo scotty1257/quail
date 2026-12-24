@@ -52,14 +52,10 @@ describe('every transcript render path is safe from untrusted text', () => {
     expect(unsafe(render(createElement(UserMessage, { text: hostile })))).toBe(false);
     expect(unsafe(render(createElement(Notice, { text: hostile, tone: 'warn' })))).toBe(false);
     const result = { output: hostile, summary: hostile, display: hostile };
-    const row = createElement(ToolLine, {
-      name: 'run_command',
-      label: hostile,
-      risk: 'exec',
-      result,
-      ms: 5,
-      expanded: true,
-    });
-    expect(unsafe(render(row))).toBe(false);
+    const row = (name: string) =>
+      createElement(ToolLine, { name, label: hostile, risk: 'exec', result, ms: 5, expanded: true });
+    expect(unsafe(render(row('web_search')))).toBe(false);
+    // A command's row keeps all its words, with the control characters written out: nothing a terminal acts on.
+    expect(render(row('run_command'))).not.toMatch(/\x1b[\]P]|[\x07\x80-\x9f]/);
   });
 });

@@ -13,6 +13,8 @@ import { type Config, DEFAULTS } from '../src/config';
 import { inPlainSight } from '../src/engine/host';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
+import type { Block } from '../src/interaction/blocks';
+import { callLabel } from '../src/interaction/calllabel';
 import { markdownToHtml } from '../src/interaction/share';
 import { quietWebLink, setLinks, webLink } from '../src/links';
 import * as store from '../src/store/db';
@@ -24,7 +26,10 @@ import { Header } from '../src/ui/header';
 import { renderMarkdown } from '../src/ui/markdown';
 import { lastToolOutput } from '../src/ui/transcript';
 import { displaySafe, writtenOut } from '../src/util/text';
+import { draftWords } from '../web/src/activity';
 import { Markdown } from '../web/src/markdown';
+import { turnChanges } from '../web/src/steps';
+import { Transcript } from '../web/src/views/Transcript';
 import { FakeOllama } from './fake-ollama';
 import { inTerminal } from './terminal-harness';
 
@@ -207,6 +212,22 @@ describe('outside the app', () => {
     expect(acts(await printed(true, 'stream-json', events))).toEqual([]);
   });
 
+  it('quail -p shows the whole command it ran or skipped, as a card does', async () => {
+    const call = { id: 'c', name: 'run_command', label: `echo a\x1b]0; echo b\x07`, risk: 'exec' };
+    const ran = {
+      type: 'tool_end',
+      ...call,
+      ms: 1,
+      result: { output: '', summary: 'exit 0' },
+    } as unknown as AgentEvent;
+    const result = { output: 'Denied', summary: 'declined', isError: true };
+    const skipped = { type: 'tool_end', ...call, ms: 1, result } as unknown as AgentEvent;
+    const shown = plain(await printed(true, 'text', [ran, skipped]));
+    expect(shown.includes('● run_command echo a\\u001b]0; echo b\\u0007 → exit 0')).toBe(true);
+    // Its own line, then one for the call that was skipped and one that says why.
+    expect(shown.split('echo a\\u001b]0; echo b\\u0007')).toHaveLength(4);
+  });
+
   it('quail -p gives a pipe the answer as the model wrote it', async () => {
     expect((await printed(false, 'text', events)).includes(pieces.join(''))).toBe(true);
   });
@@ -232,15 +253,14 @@ describe('outside the app', () => {
     expect(turns(lines.join('\n'))).toBe(false);
   });
 
-  it('an approval sent to the page has its hidden characters written out, and the command to edit as it is', async () => {
+  /** What the page is sent when the model calls `name`, which is then declined. */
+  async function askedOnPage(name: string, args: Record<string, unknown>) {
     vi.stubEnv('QUAIL_CONFIG_DIR', join(root, 'config'));
     vi.stubEnv('QUAIL_DATA_DIR', root);
     vi.stubEnv('QUAIL_DB', join(root, 'hub.db'));
-    const command = `echo a\x1b]0; echo b\x07 ${REVERSED}txt.sh`;
-    fake.script.push(
-      { tool_calls: [{ function: { name: 'run_command', arguments: { command } } }] },
-      { content: 'ok' },
-    );
+    await fake.idle();
+    fake.reset();
+    fake.script.push({ tool_calls: [{ function: { name, arguments: args } }] }, { content: 'ok' });
     const frames: Frame[] = [];
     const hub = new SessionHub({ config: testConfig(), roots: [root] });
     const conn = hub.attach({ send: (f) => frames.push(f) });
@@ -258,15 +278,30 @@ describe('outside the app', () => {
         const found = frames.flatMap((f) =>
           f.kind === 'event' && f.controller?.kind === 'approval.requested' ? [f.controller] : [],
         )[0];
-        if (!found) throw new Error('no approval yet');
+        if (!found) throw new Error('nothing asked yet');
         return found;
       },
       { timeout: 15_000 },
     );
-    expect(asked.label).toBe('echo a\\u001b]0; echo b\\u0007 \\u202etxt.sh');
-    expect(asked.command === command).toBe(true);
     await call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
     await hub.closeAll();
+    return asked;
+  }
+
+  it('an approval sent to the page has its hidden characters written out, and the command to edit as it is', async () => {
+    const command = `echo a\x1b]0; echo b\x07 ${REVERSED}txt.sh`;
+    const asked = await askedOnPage('run_command', { command });
+    expect(asked.label).toBe('echo a\\u001b]0; echo b\\u0007 \\u202etxt.sh');
+    expect(asked.command === command).toBe(true);
+  }, 30_000);
+
+  it('a question sent to the page has no reversal in its words or its options, and Arabic as it was written', async () => {
+    const options = [`SQLite${REVERSED}x`, 'بوستغريس (١)'];
+    const asked = await askedOnPage('ask_user', { question: `Which ${REVERSED}database? أيّ قاعدة؟`, options });
+    expect(asked.question).toEqual({
+      text: 'Which database? أيّ قاعدة؟',
+      options: ['SQLitex', 'بوستغريس (١)'],
+    });
   }, 30_000);
 });
 
@@ -291,6 +326,56 @@ describe('an approval frame', () => {
   it('leaves a plan as it was written, and adds no part that was not there', () => {
     const plan = { tool: 'exit_plan', label: 'plan', preview: 'مرحبا\u200F (1)' };
     expect(inPlainSight(plan)).toStrictEqual(plan);
+  });
+});
+
+describe('the row of a call that ran', () => {
+  const command = `echo a\x1b]0; echo b\x07 ${REVERSED}txt.sh`;
+  const shown = 'echo a\\u001b]0; echo b\\u0007 \\u202etxt.sh';
+  const row = (name: string, label: string, over: object = {}): Block =>
+    ({ id: 'a', kind: 'tool', turnId: 't', callId: 'c', name, label, risk: 'exec', state: 'done', ...over }) as Block;
+  /** The page's transcript, with every line open that a test can open. */
+  const page = (mode: string, blocks: Block[], live = false) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, mode, live, onAnswer: async () => true }));
+
+  it('in the terminal shows the whole command, as its card did', () => {
+    const result = { output: 'done', summary: 'exit 0' };
+    const line = { name: 'run_command', label: command, risk: 'exec' as const };
+    for (const el of [
+      createElement(ToolLine, { ...line, result, ms: 1, width: 160 }),
+      createElement(ToolLine, { ...line, running: true, width: 160 }),
+    ])
+      expect(plain(renderToString(el, { columns: 160 })).includes(shown)).toBe(true);
+    const out = lastToolOutput([{ ...line, id: 1, kind: 'tool', ms: 1, result }]);
+    expect(plain('rendered' in out ? out.rendered : '').includes(shown)).toBe(true);
+  });
+
+  it('on the page shows the whole command, as its card did', () => {
+    for (const mode of ['work', 'code'])
+      for (const state of ['running', 'done', 'error'] as const) {
+        const blocks = [row('run_command', command, { state, summary: `exit 1 ${REVERSED}x`, progress: command })];
+        const html = page(mode, blocks, state === 'running');
+        expect(turns(html), `${mode} ${state}`).toBe(false);
+      }
+    expect(page('work', [row('run_command', command)])).toContain(shown);
+    expect(callLabel('run_command', command)).toBe(shown);
+  });
+
+  it('writes out the name of a file that was changed, so it reads as its card did', () => {
+    const name = `note${REVERSED}txt.sh`;
+    expect(callLabel('edit_file', name)).toBe('note\\u202etxt.sh');
+    expect(callLabel('write_file', name)).toBe('note\\u202etxt.sh');
+    const [change] = turnChanges([row('edit_file', name, { summary: '+1 −1' })] as never);
+    // The name is written out; the path stays the file's own, since the chip opens its changes by it.
+    expect(change.name).toBe('note\\u202etxt.sh');
+    expect(change.path === name).toBe(true);
+    expect(turns(draftWords({ name: 'write_file', label: name }))).toBe(false);
+  });
+
+  it('leaves the marks out of any other row, and Arabic as it was written', () => {
+    expect(callLabel('web_search', `gulls ${REVERSED}snrut`)).toBe('gulls snrut');
+    expect(callLabel('web_search', 'طيور النورس (١)')).toBe('طيور النورس (١)');
+    expect(turns(page('work', [row('web_search', `gulls ${REVERSED}snrut`)]))).toBe(false);
   });
 });
 

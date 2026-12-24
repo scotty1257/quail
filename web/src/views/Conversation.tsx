@@ -18,6 +18,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { callLabel } from '../../../src/interaction/calllabel';
+import { withoutReversal } from '../../../src/util/text';
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
@@ -684,9 +686,9 @@ function ConversationView({
                   {state.lastOutput ? (
                     <>
                       <Text as="p" type="supporting">
-                        {state.lastOutput.name} {state.lastOutput.label}
+                        {state.lastOutput.name} {callLabel(state.lastOutput.name, state.lastOutput.label)}
                       </Text>
-                      <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
+                      <pre className="code">{withoutReversal(state.lastOutput.text) || '(no output)'}</pre>
                     </>
                   ) : (
                     <Text as="p" type="supporting">

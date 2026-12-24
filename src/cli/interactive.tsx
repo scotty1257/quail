@@ -19,6 +19,7 @@ import { startKeyReports } from '../ui/keyreports';
 import { captureMouse, setMouseReporting } from '../ui/mouse';
 import { applyLightPalette, theme } from '../ui/theme';
 import { shouldOfferTrust } from '../ui/trustpicker';
+import { displaySafe, withoutReversal } from '../util/text';
 import { openInBrowser, TermViewer } from '../web/termviewer';
 import { fail } from './fail';
 
@@ -169,18 +170,21 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   }
   current.save();
   const saveNotice = current.saveNotice();
-  if (saveNotice) process.stdout.write(`\n${saveNotice}\n`);
+  if (saveNotice) process.stdout.write(`\n${displaySafe(saveNotice)}\n`);
   tellUnsent();
   if (interactive && current.savedId && current.conversation.view.messages.length)
-    process.stdout.write(
-      chalk.hex(theme.faint)(
-        `\n  resume with: quail${current.mode === 'chat' ? '' : ` ${current.mode}`} -r ${current.savedId.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,
-      ),
-    );
+    process.stdout.write(resumeHint({ mode: current.mode, id: current.savedId }, worktree?.cwd));
   shutdown.run();
   process.stdout.write('\n');
   // Don't wait on whatever is still open (a model stream /exit cut off, a slow MCP server): everything is saved.
   process.exit();
+}
+
+/** The line quail leaves behind when it closes: the command that opens the conversation again, and from which worktree. */
+export function resumeHint(session: Pick<Session, 'mode' | 'id'>, worktreeFolder?: string): string {
+  const mode = session.mode === 'chat' ? '' : ` ${session.mode}`;
+  const from = worktreeFolder ? ` (from ${withoutReversal(displaySafe(worktreeFolder))})` : '';
+  return chalk.hex(theme.faint)(`\n  resume with: quail${mode} -r ${session.id.slice(0, 8)}${from}\n`);
 }
 
 /**

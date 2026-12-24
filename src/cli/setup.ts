@@ -6,6 +6,7 @@ import { searchProvider } from '../tools/web';
 import { renderMarkdown } from '../ui/markdown';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { say } from './print';
 
 /**
  * `quail setup search` explains and tests web search; `quail setup tinyfish [--remove]` saves a TinyFish search key;
@@ -47,14 +48,14 @@ With no setup, quail searches **DuckDuckGo** (no key needed). For better or more
    \`[web]\` \`searxngUrl = "http://localhost:8080"\`
 
 Then run \`quail setup search\` again to test it.`;
-  console.log('\n' + renderMarkdown(md) + '\n');
+  say('\n' + renderMarkdown(md) + '\n');
   if (current) {
     const { search } = await import('../tools/web');
     try {
       const hits = await search(config, 'ollama local llm', 3, AbortSignal.timeout(20000));
-      console.log(chalk.hex(theme.ok)(`  ✓ ${current} works — ${hits.length} results (“${hits[0]?.title ?? ''}”)\n`));
+      say(chalk.hex(theme.ok)(`  ✓ ${current} works — ${hits.length} results (“${hits[0]?.title ?? ''}”)\n`));
     } catch (e) {
-      console.log(chalk.hex(theme.err)(`  ✗ ${current} failed: ${(e as Error).message}\n`));
+      say(chalk.hex(theme.err)(`  ✗ ${current} failed: ${(e as Error).message}\n`));
     }
   }
 }

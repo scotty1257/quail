@@ -25,6 +25,7 @@ import { fail } from './fail';
 import { type OutputFormat, runHeadless } from './headless';
 import { offerTrust, runInteractive } from './interactive';
 import { startMcpServers } from './mcp';
+import { note, redraw } from './print';
 import { PIPE_WAIT_MS, pipedMessage } from './stdin';
 
 /**
@@ -131,7 +132,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     process.chdir(cwd);
     // An unchanged worktree is removed however quail stops; one with changes is kept, and this says where.
     const w = worktree;
-    shutdown.onShutdown(() => process.stderr.write(chalk.hex(theme.faint)(`  ${finishWorktree(w).message}\n`)));
+    shutdown.onShutdown(() => note(chalk.hex(theme.faint)(`  ${finishWorktree(w).message}`)));
   }
   shutdown.onShutdown(store.closeDb);
 
@@ -202,11 +203,11 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
  * server (started if it's down and config startOllama allows) and the model installed (offered as a pull at a
  * terminal).
  */
-async function checkModel(config: Config, model: string) {
+export async function checkModel(config: Config, model: string) {
   const local = managedLocal(config, model);
   if (local?.start) {
     const { ensureLlamaServer } = await import('../models/llamastart');
-    const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
+    const log = (s: string) => note(chalk.hex(theme.faint)(`  ${s}`));
     await ensureLlamaServer(local, { log }).catch((e: Error) => fail(e.message));
     const { listLocalModels, missingLocalModel } = await import('../models/local');
     const missing = missingLocalModel(model.slice('local/'.length), await listLocalModels(config), local.models);
@@ -216,8 +217,7 @@ async function checkModel(config: Config, model: string) {
   const remote = remoteModel(model);
   const { prepareModelServer } = await import('../models/providerstart');
   try {
-    for await (const line of prepareModelServer(config, model))
-      process.stderr.write(chalk.hex(theme.faint)(`  ${line}\n`));
+    for await (const line of prepareModelServer(config, model)) note(chalk.hex(theme.faint)(`  ${line}`));
   } catch (e) {
     fail((e as Error).message);
   }
@@ -231,7 +231,7 @@ async function checkModel(config: Config, model: string) {
   } catch (e) {
     // Not running: start it, as you would have (local servers only; config startOllama = false turns this off).
     const { startOllama } = await import('../models/ollamastart');
-    const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
+    const log = (s: string) => note(chalk.hex(theme.faint)(`  ${s}`));
     if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log })))
       models = await listModels(config.host);
     else fail(e instanceof OllamaUnavailable ? e.message : `Ollama error: ${(e as Error).message}`);
@@ -243,10 +243,8 @@ async function checkModel(config: Config, model: string) {
       const { confirm, pullModel } = await import('../models/ollamastart');
       if (await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`)) {
         try {
-          await pullModel(config.host, model, (line) =>
-            process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.accent)(line)}`),
-          );
-          process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
+          await pullModel(config.host, model, (line) => redraw(`  ${chalk.hex(theme.accent)(line)}`));
+          redraw(`  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
           return;
         } catch (e) {
           process.stderr.write('\n');

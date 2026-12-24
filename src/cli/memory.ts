@@ -6,6 +6,7 @@ import { renderMarkdown } from '../ui/markdown';
 import { saveFailure } from '../util/savefailure';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { print, say } from './print';
 
 /**
  * `quail memory [list | add <fact> | rm <id> | export [path] | import <path> | search … | edit … | undo | history …
@@ -16,18 +17,18 @@ export async function memoryCommand(config: Config, { rest: args }: CliArgs) {
   if (action === 'add') {
     const text = rest.join(' ').trim();
     if (!text) fail('Usage: quail memory add <fact>');
-    console.log(`Saved #${store.addMemory(text)}`);
+    say(`Saved #${store.addMemory(text)}`);
     return;
   }
   if (action === 'export') {
     const text = exportJournal();
-    if (!rest[0]) return void process.stdout.write(text);
+    if (!rest[0]) return print(process.stdout, text);
     try {
       writeFileSync(rest[0], text, { mode: 0o600 });
     } catch (e) {
       fail(saveFailure(rest[0], e));
     }
-    console.log(`Wrote ${text ? text.trimEnd().split('\n').length : 0} memory events to ${rest[0]}`);
+    say(`Wrote ${text ? text.trimEnd().split('\n').length : 0} memory events to ${rest[0]}`);
     return;
   }
   if (action === 'import') {
@@ -39,7 +40,7 @@ export async function memoryCommand(config: Config, { rest: args }: CliArgs) {
       fail(`Can't read ${rest[0]}: ${(e as Error).message}`);
     }
     const n = importJournal(text);
-    console.log(
+    say(
       `Imported ${n.applied} memory events (${n.duplicates} already here${n.skipped ? `, ${n.skipped} lines skipped: not memory events` : ''})`,
     );
     return;
@@ -48,9 +49,9 @@ export async function memoryCommand(config: Config, { rest: args }: CliArgs) {
     fail('Usage: quail memory rm <id> (quail memory list shows the ids)');
   }
   const r = await runMemoryCommand(config, [action, ...rest], 'shell');
-  if (r.markdown) console.log(`\n${renderMarkdown(r.markdown)}\n`);
+  if (r.markdown) say(`\n${renderMarkdown(r.markdown)}\n`);
   if (r.notice) {
     if (r.notice.tone === 'error') fail(r.notice.text);
-    console.log(r.notice.text);
+    say(r.notice.text);
   }
 }

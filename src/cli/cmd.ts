@@ -3,9 +3,10 @@ import { PIPED_NOTE } from '../agent/contextnote';
 import { inputBlock } from '../attachments';
 import type { Config } from '../config';
 import { theme } from '../style';
-import { displaySafe, writtenOut } from '../util/text';
+import { writtenOut } from '../util/text';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { say } from './print';
 import { suggestCommand } from './shellcmd';
 import { PIPE_WAIT_MS, pipedText } from './stdin';
 
@@ -22,9 +23,10 @@ export async function cmdCommand(config: Config, { rest, values }: CliArgs) {
   try {
     const { command, explanation } = await suggestCommand(config, request + (await pipedInput()), process.cwd());
     if (!command) fail('No command suggested.');
-    if (values.raw) return process.stdout.write(command);
-    const [shown, why] = [writtenOut(command), displaySafe(explanation)];
-    console.log(`\n  ${chalk.hex(theme.cream)(shown)}\n  ${chalk.hex(theme.faint)(why)}\n`);
+    // Written out for a reader; the shell widget reads --raw through a pipe and gets the command itself.
+    const shown = writtenOut(command);
+    if (values.raw) return process.stdout.write(process.stdout.isTTY ? shown : command);
+    say(`\n  ${chalk.hex(theme.cream)(shown)}\n  ${chalk.hex(theme.faint)(explanation)}\n`);
   } catch (e) {
     fail((e as Error).message);
   }

@@ -14,6 +14,7 @@ import {
   useState,
 } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
+import { callLabel } from '../../../src/interaction/calllabel';
 import type { MergedCard } from '../../../src/interaction/card';
 import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
@@ -605,7 +606,7 @@ function ChangeChips(props: { changes: TurnChanges; session: string; folder?: st
           <button
             type="button"
             className="tool-change"
-            title={file.path}
+            title={callLabel('edit_file', file.path)}
             aria-label={file.label}
             onClick={() => showDiffFile(session, inFolder(file.path, folder), changes.scope)}
           >

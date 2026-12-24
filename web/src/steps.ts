@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import { callLabel } from '../../src/interaction/calllabel';
 import { editedPath } from './activity';
 
 /**
@@ -98,7 +99,7 @@ export function turnChanges(calls: readonly ToolBlock[]): FileChange[] {
   const paths = [...files.keys()];
   return paths.map((path) => {
     const counts = files.get(path);
-    const name = shortName(path, paths);
+    const name = callLabel('edit_file', shortName(path, paths));
     return { path, name, ...(counts ? { counts } : {}), label: changeLabel(name, counts) };
   });
 }

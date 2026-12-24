@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import { credentialsPath, maskKey, saveKey, storedKey } from '../config/credentials';
 import { theme } from '../style';
 import { searchProvider, tinyfishKeyUsable, tinyfishSearch } from '../tools/web';
+import { note, say } from './print';
 import { readSecret } from './setupprovider';
 
 /** Where a TinyFish key is made (the dashboard's API keys page). */
@@ -52,42 +53,38 @@ export async function setupTinyfish(
       saveKey('tinyfish', k);
       return true;
     } catch (e) {
-      process.stderr.write(err(`✗ ${(e as Error).message} — nothing saved.\n`));
+      note(err(`✗ ${(e as Error).message} — nothing saved.`));
       return false;
     }
   };
   const envKey = process.env.TINYFISH_API_KEY;
   if (remove) {
     if (!save(undefined)) return 1;
-    console.log('Removed the saved TinyFish key.');
-    if (envKey) console.log(dim('TINYFISH_API_KEY is still set in your environment, so quail keeps using that key.'));
+    say('Removed the saved TinyFish key.');
+    if (envKey) say(dim('TINYFISH_API_KEY is still set in your environment, so quail keeps using that key.'));
     return 0;
   }
   if (envKey && envKey !== storedKey('tinyfish'))
-    console.log(
-      dim(`TINYFISH_API_KEY is set in your environment (${maskKey(envKey)}); it takes precedence over a saved key.`),
-    );
-  console.log(dim(`Create a key on the API keys page at ${KEY_PAGE}`));
+    say(dim(`TINYFISH_API_KEY is set in your environment (${maskKey(envKey)}); it takes precedence over a saved key.`));
+  say(dim(`Create a key on the API keys page at ${KEY_PAGE}`));
   let key: string;
   try {
     key = await readKey();
   } catch {
-    console.log('Cancelled.');
+    say('Cancelled.');
     return 1;
   }
   if (!key) {
-    process.stderr.write(err('No key entered.\n'));
+    note(err('No key entered.'));
     return 1;
   }
   const v = await checkTinyfishKey(key);
   if (!v.ok) {
-    process.stderr.write(err(`✗ ${v.detail} — nothing saved.\n`));
+    note(err(`✗ ${v.detail} — nothing saved.`));
     return 1;
   }
   if (!save(key)) return 1;
-  console.log(
-    `${ok('✓')} TinyFish: ${v.detail}. Saved ${maskKey(key)} to ${credentialsPath()} (only you can read it).`,
-  );
-  console.log(dim(providerNote(config)));
+  say(`${ok('✓')} TinyFish: ${v.detail}. Saved ${maskKey(key)} to ${credentialsPath()} (only you can read it).`);
+  say(dim(providerNote(config)));
   return 0;
 }

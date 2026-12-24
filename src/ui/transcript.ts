@@ -6,6 +6,7 @@ import { shownText } from '../agent/request';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { currentIssues } from '../config';
+import { callLabel } from '../interaction/calllabel';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { waitingNotice } from '../interaction/lifecycle';
 import { replayedStep } from '../interaction/replay';
@@ -115,7 +116,7 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
     chalk
       .hex(theme.accent)
       .bold(
-        `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(detab(last.label).split('\n')[0], 80)}` : ''}`,
+        `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(detab(callLabel(last.name, last.label)).split('\n')[0], 80)}` : ''}`,
       ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
   return { rendered: [head, ...body].join('\n') };
 }

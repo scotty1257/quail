@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import { credentialsPath, maskKey, saveKey, storedKey } from '../config/credentials';
 import { KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
 import { theme } from '../style';
+import { note, say } from './print';
 
 /** Read a secret from the terminal without echoing it (• per character), or from a pipe. */
 export async function readSecret(prompt: string): Promise<string> {
@@ -66,9 +67,7 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
   const err = (s: string) => chalk.hex(theme.err)(s);
   const dim = (s: string) => chalk.hex(theme.faint)(s);
   if (!known.includes(provider)) {
-    process.stderr.write(
-      err(`No provider "${provider}". Known: ${known.join(', ')} (add more under [providers] in the config).\n`),
-    );
+    note(err(`No provider "${provider}". Known: ${known.join(', ')} (add more under [providers] in the config).`));
     return 1;
   }
   // saveKey refuses to overwrite a credentials.json it can't parse (it would lose the other keys); say so plainly.
@@ -77,42 +76,42 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
       saveKey(provider, k);
       return true;
     } catch (e) {
-      process.stderr.write(err(`✗ ${(e as Error).message} — nothing saved.\n`));
+      note(err(`✗ ${(e as Error).message} — nothing saved.`));
       return false;
     }
   };
   if (remove) {
     if (!save(undefined)) return 1;
-    console.log(`Removed the saved ${provider} key.`);
+    say(`Removed the saved ${provider} key.`);
     return 0;
   }
   const r = remoteModel(`${provider}/x`)!;
   const saved = storedKey(provider);
   if (r.apiKey && r.apiKey !== saved)
-    console.log(
+    say(
       dim(
         `A ${provider} key is already set in your environment or config (${maskKey(r.apiKey)}); it takes precedence over a saved one.`,
       ),
     );
-  if (KEY_PAGES[provider]) console.log(dim(`Create a key at ${KEY_PAGES[provider]}`));
+  if (KEY_PAGES[provider]) say(dim(`Create a key at ${KEY_PAGES[provider]}`));
   let key: string;
   try {
     key = await readSecret(`${provider} API key: `);
   } catch {
-    console.log('Cancelled.');
+    say('Cancelled.');
     return 1;
   }
   if (!key) {
-    process.stderr.write(err('No key entered.\n'));
+    note(err('No key entered.'));
     return 1;
   }
   const v = await verifyKey(provider, key);
   if (!v.ok) {
-    process.stderr.write(err(`✗ ${v.detail} — nothing saved.\n`));
+    note(err(`✗ ${v.detail} — nothing saved.`));
     return 1;
   }
   if (!save(key)) return 1;
-  console.log(`${ok('✓')} ${provider}: ${v.detail}. Saved to ${credentialsPath()} (only you can read it).`);
-  console.log(dim(`Choose a model with /model in quail, or: quail models ${provider} <search>`));
+  say(`${ok('✓')} ${provider}: ${v.detail}. Saved to ${credentialsPath()} (only you can read it).`);
+  say(dim(`Choose a model with /model in quail, or: quail models ${provider} <search>`));
   return 0;
 }
