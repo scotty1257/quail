@@ -11,8 +11,11 @@ export interface RestartableServer {
   name: string;
   /** Where it answers, as src/models/seen.ts knows it. */
   address: string;
-  /** Start it and wait until it answers; throws (`failed`, or why the start failed) when it can't. */
-  restart(failed: Error): Promise<void>;
+  /**
+   * Start it and wait until it answers; throws (`failed`, or why the start failed) when it can't. Returns at once when
+   * `signal` aborts: the server goes on starting, and the turn's next request sees the abort.
+   */
+  restart(failed: Error, signal?: AbortSignal): Promise<void>;
 }
 
 /**
@@ -28,10 +31,10 @@ export function restartableServer(config: Config, model: string): RestartableSer
       ? {
           name: 'llama-server',
           address: localAddress(local.port),
-          async restart() {
+          async restart(_failed, signal) {
             const { ensureLlamaServer } = await import('../models/llamastart');
             try {
-              await ensureLlamaServer(local);
+              await ensureLlamaServer(local, { signal });
             } catch (e) {
               throw new BackendError((e as Error).message, 'unavailable');
             }
@@ -43,10 +46,10 @@ export function restartableServer(config: Config, model: string): RestartableSer
     return {
       name: `the server for ${provider.name}`,
       address: localAddress(provider.port),
-      async restart() {
+      async restart(_failed, signal) {
         const { ensureProviderServer } = await import('../models/providerstart');
         try {
-          await ensureProviderServer(config, provider);
+          await ensureProviderServer(config, provider, { signal });
         } catch (e) {
           throw new BackendError((e as Error).message, 'unavailable');
         }
@@ -56,9 +59,9 @@ export function restartableServer(config: Config, model: string): RestartableSer
   return {
     name: 'Ollama',
     address: config.host,
-    async restart(failed) {
+    async restart(failed, signal) {
       const { startOllama } = await import('../models/ollamastart');
-      if (!(await startOllama(config.host))) throw failed;
+      if (!(await startOllama(config.host, { signal })) && !signal?.aborted) throw failed;
     },
   };
 }

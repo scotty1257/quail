@@ -5,9 +5,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { restartableServer } from '../src/agent/restart';
 import { type Config, DEFAULTS } from '../src/config';
+import { INTERRUPTED_NOTE } from '../src/interaction/strip';
 import { localProvider, setProviders } from '../src/llm/providers';
 import {
   ensureProviderServer,
@@ -18,7 +19,10 @@ import {
   startableProvider,
   stopStartedServers,
 } from '../src/models/providerstart';
+import { createSession } from '../src/modes';
 import { dataDir } from '../src/paths';
+import { FakeOpenAI } from './fake-openai';
+import { tempDir } from './helpers';
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -192,6 +196,144 @@ describe('starting a provider server', () => {
     await expect(ensureProviderServer(config, startableProvider(config, 'quokka/quokka')!)).rejects.toThrow(
       /\/nowhere\/llama-server, which doesn't exist/,
     );
+  });
+});
+
+describe('Stop while a provider server starts', () => {
+  /** A spawn whose server never answers. Each start's child is kept, for a test that ends it. */
+  function heldSpawn() {
+    const started: EventEmitter[] = [];
+    const spawn = () => {
+      const child = Object.assign(new EventEmitter(), { pid: 4242, unref() {} });
+      started.push(child);
+      return child as unknown as ChildProcess;
+    };
+    return { started, spawn };
+  }
+
+  /** A start of quokka's server on a free port that was stopped as soon as the program ran. */
+  async function stoppedStart() {
+    const port = await freePort();
+    const config = configWith(port, [BIN]);
+    const provider = startableProvider(config, 'quokka/quokka')!;
+    const { started, spawn } = heldSpawn();
+    const start = (signal?: AbortSignal) =>
+      ensureProviderServer(config, provider, { spawn, pollMs: 20, ...(signal ? { signal } : {}) });
+    const stop = new AbortController();
+    const first = start(stop.signal);
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+    stop.abort();
+    await first;
+    return { port, started, start };
+  }
+
+  /** Waits until quail has asked /health `times` more, so a start has found the server not answering. */
+  async function askedAgain(times: number) {
+    const asked = vi.spyOn(globalThis, 'fetch');
+    await vi.waitFor(() => expect(asked.mock.calls.length).toBeGreaterThanOrEqual(times));
+    asked.mockRestore();
+  }
+
+  it('ends the wait at once, and the next message waits for the same server', async () => {
+    const { port, started, start } = await stoppedStart();
+    const next = start();
+    await askedAgain(2);
+    await fakeServer(port);
+    await next;
+    expect(started).toHaveLength(1);
+  });
+
+  it('the next message starts its own server when that one ends meanwhile', async () => {
+    const { port, started, start } = await stoppedStart();
+    const next = start();
+    await askedAgain(2);
+    started[0].emit('exit', null, 'SIGTERM');
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    await fakeServer(port);
+    await next;
+  });
+
+  it('leaves a server that stopped by itself to be started again by the next message', async () => {
+    const { port, started, start } = await stoppedStart();
+    started[0].emit('exit', 1, null);
+    const next = start();
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    await fakeServer(port);
+    await next;
+  });
+
+  it('a server stopped to make room for another model is started again, not waited for', async () => {
+    const { port, started, start } = await stoppedStart();
+    expect(stopStartedServers(undefined, { command: () => BIN, kill: () => {} })).toEqual(['quokka']);
+    const next = start();
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    await fakeServer(port);
+    await next;
+  });
+
+  it('starts nothing when it comes while the GPU is being freed', async () => {
+    const [port, localPort] = [await freePort(), await freePort()];
+    let unloading = false;
+    const router = createServer((req, res) => {
+      if (req.url === '/models/unload')
+        unloading = true; // never answered
+      else res.writeHead(200).end(JSON.stringify({ data: [{ id: 'ornith', status: { value: 'loaded' } }] }));
+    });
+    servers.push(router);
+    await new Promise<void>((r) => router.listen(localPort, '127.0.0.1', r));
+    const config = configWith(port, [BIN], localPort);
+    const { started, spawn } = heldSpawn();
+    const stop = new AbortController();
+    const start = ensureProviderServer(config, startableProvider(config, 'quokka/quokka')!, {
+      spawn,
+      pollMs: 20,
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => expect(unloading).toBe(true));
+    stop.abort();
+    await start;
+    expect(started).toHaveLength(0);
+    router.closeAllConnections();
+  });
+
+  it('ends the turn as any stopped one, and the next message is answered once the server is ready', async () => {
+    const llama = new FakeOpenAI('llama');
+    llama.loading = true;
+    await llama.start();
+    const config = configWith(Number(new URL(llama.base).port), [BIN]);
+    Object.assign(config, { grounding: 'off', checkpoints: false });
+    config.local = { ...config.local, start: false };
+    config.models = { ...config.models, chat: 'quokka/quokka', fast: 'quokka/quokka', heavy: '', embed: '' };
+    setProviders(config.providers);
+    const s = createSession({
+      config,
+      mode: 'chat',
+      cwd: tempDir('stop-start'),
+      model: 'quokka/quokka',
+      skills: false,
+    });
+    const notices: string[] = [];
+    const send = async (text: string, signal: AbortSignal) => {
+      for await (const e of s.run(text, { signal, approve: async () => 'yes' }))
+        if (e.type === 'notice') notices.push(e.text);
+    };
+    const stop = new AbortController();
+    const turn = expect(send('hello', stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(notices).toEqual([expect.stringMatching(/^Starting the server for quokka/)]));
+    stop.abort();
+    await turn;
+    expect(llama.requests).toHaveLength(0);
+    expect(s.conversation.view.messages).toMatchObject([
+      { role: 'user', content: expect.stringMatching(/hello$/) },
+      { role: 'assistant', content: INTERRUPTED_NOTE },
+    ]);
+
+    llama.loading = false;
+    llama.script = [{ content: 'good morning' }];
+    await send('go on', new AbortController().signal);
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'good morning' });
+    await llama.close();
+    setProviders(DEFAULTS.providers);
   });
 });
 

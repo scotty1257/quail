@@ -16,6 +16,8 @@ export class FakeOpenAI {
   headers: IncomingHttpHeaders[] = [];
   aborted = 0;
   base = '';
+  /** Answer /health as a server that is still loading its model (503), until it is set back. */
+  loading = false;
   /**
    * Set to act as llama-server's router (`--models-dir`): /v1/models lists these with their load status, POST
    * /models/load loads one (unloading the rest, as `--models-max 1` does), /tokenize and /apply-template need a
@@ -93,7 +95,8 @@ export class FakeOpenAI {
         const json = (status: number, j: unknown) =>
           res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
         const url = new URL(req.url ?? '/', 'http://x');
-        if (url.pathname === '/health') return json(200, { status: 'ok' });
+        if (url.pathname === '/health')
+          return this.loading ? json(503, { error: { message: 'Loading model' } }) : json(200, { status: 'ok' });
         if (this.singleModel && url.pathname === '/v1/models')
           return json(200, {
             object: 'list',

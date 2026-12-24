@@ -8,6 +8,7 @@ import { isRouterList, llamaLogPath } from '../llm/llamalog';
 import { localBaseUrl } from '../llm/providers';
 import { configPath, dataDir, slotsDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { untilStopped } from '../util/within';
 import { mtpModelIds, NO_FLASH_ATTN_CTX, noFlashAttnModelIds, qwen4ModelIds } from './local';
 import { QWEN4_PRESET_LINES } from './sampling';
 import { localAddress, noteServerSeen } from './seen';
@@ -122,6 +123,12 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
   } catch {
     return 'down';
   }
+}
+
+/** llamaHealth after a pause of `ms`: one look of a wait that asks until the server is ready. */
+export async function llamaHealthIn(ms: number, port: number): Promise<LlamaHealth> {
+  await new Promise((r) => setTimeout(r, ms));
+  return llamaHealth(port);
 }
 
 /** Whether `[local] args` set `--slot-save-path` themselves: then the files are theirs, not quail's to manage. */
@@ -270,6 +277,8 @@ export interface LlamaStartOptions {
   /** How long to wait for /health. A cold 21 GB load from disk takes about a minute. */
   timeoutMs?: number;
   pollMs?: number;
+  /** Ends the wait, and not the start: the next message that needs the server waits for the same one. */
+  signal?: AbortSignal;
   /** One progress line. */
   log?: (line: string) => void;
 }
@@ -279,10 +288,12 @@ export interface LlamaStartOptions {
  * that is already loading (another quail started it) is waited for, not started twice. Throws a LlamaStartError
  * naming the fix: llama-server not installed, the models folder missing, the server stopping (with the end of its
  * log), a single-model server (`-m`) on the port, or no answer in time. Ready means the router listens; the model
- * itself loads on the first request that names it (or loadLocalModel).
+ * itself loads on the first request that names it (or loadLocalModel). When `signal` aborts it returns at once, ready
+ * or not.
  */
 export async function ensureLlamaServer(local: LocalServer, o: LlamaStartOptions = {}): Promise<void> {
   await waitForLlamaServer(local, o);
+  if (o.signal?.aborted) return;
   const list = await readModelList(local.port);
   if (list && 'single' in list) throw new LlamaStartError(singleModelMessage(local.port, list.single));
 }
@@ -292,17 +303,20 @@ async function waitForLlamaServer(local: LocalServer, o: LlamaStartOptions): Pro
   const health = await llamaHealth(local.port);
   if (health === 'ok') return;
   const started = Date.now();
-  const run = health === 'down' ? launch(local, o) : undefined;
+  const earlier = running.get(local.port);
+  let run = health === 'down' ? (earlier ?? launch(local, o)) : undefined;
   const timeoutMs = o.timeoutMs ?? 180_000;
   while (Date.now() - started < timeoutMs) {
-    await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
-    const now = await llamaHealth(local.port);
+    const now = await untilStopped(o.signal, llamaHealthIn(o.pollMs ?? 500, local.port));
+    if (o.signal?.aborted) return;
     if (now === 'ok') {
       o.log?.(`llama-server is ready (${Math.round((Date.now() - started) / 1000)} s)`);
       return;
     }
     // Stopped, and no other server took the port: report why. (Another quail's server loading there is waited for.)
-    if (run?.exit && now === 'down') throw new LlamaStartError(stoppedMessage(run));
+    if (!run?.exit || now !== 'down') continue;
+    if (run !== earlier) throw new LlamaStartError(stoppedMessage(run));
+    run = launch(local, o); // the earlier one was on its way out, as after a pull that restarts it
   }
   throw new LlamaStartError(
     `llama-server didn't become ready within ${Math.round(timeoutMs / 1000)} s. It may still be loading the model; the next run waits for it. Its output is in ${llamaLogPath()}.`,
@@ -313,6 +327,12 @@ interface Run {
   logFrom: number;
   exit?: string;
 }
+
+/**
+ * The servers quail started that still run, by port. One takes a few seconds to answer /health, and a message sent
+ * then, after Stop ended the wait of the one before, waits for it instead of starting a second.
+ */
+const running = new Map<number, Run>();
 
 /** Spawn llama-server detached, its output appended to the log. Throws when it can't be started at all. */
 function launch(local: LocalServer, o: LlamaStartOptions): Run {
@@ -335,12 +355,13 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   try {
     // Not the project folder: the server outlives this session and shouldn't hold on to it.
     const child = (o.spawn ?? nodeSpawn)(bin, argv, { detached: true, cwd: homedir(), stdio: ['ignore', fd, fd] });
-    child.on('error', (e) => {
-      run.exit = e.message;
-    });
-    child.on('exit', (code, signal) => {
-      run.exit = signal ? `stopped by ${signal}` : `exit code ${code}`;
-    });
+    running.set(local.port, run);
+    const ended = (how: string) => {
+      run.exit = how;
+      if (running.get(local.port) === run) running.delete(local.port);
+    };
+    child.on('error', (e) => ended(e.message));
+    child.on('exit', (code, signal) => ended(signal ? `stopped by ${signal}` : `exit code ${code}`));
     child.unref();
   } finally {
     closeSync(fd);

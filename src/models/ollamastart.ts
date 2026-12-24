@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { listModels } from '../llm/client';
 import { isLocalHost } from '../util/http';
+import { untilStopped } from '../util/within';
 import { noteServerSeen } from './seen';
 
 /**
@@ -22,11 +23,12 @@ function findOllama(): string | undefined {
 
 /**
  * Start `ollama serve` in the background for `host` (bound to its address and port) and wait until it answers.
- * It keeps running after quail exits, as if you had started it yourself. Returns false when it can't.
+ * It keeps running after quail exits, as if you had started it yourself. Returns false when it can't, and at once when
+ * `signal` aborts, which ends the wait and not the server.
  */
 export async function startOllama(
   host: string,
-  o: { timeoutMs?: number; log?: (s: string) => void } = {},
+  o: { timeoutMs?: number; signal?: AbortSignal; log?: (s: string) => void } = {},
 ): Promise<boolean> {
   if (!isLocalHost(host)) return false;
   const bin = findOllama();
@@ -46,7 +48,8 @@ export async function startOllama(
   }
   const until = Date.now() + (o.timeoutMs ?? 15_000);
   while (Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 300));
+    await untilStopped(o.signal, new Promise((r) => setTimeout(r, 300)));
+    if (o.signal?.aborted) return false;
     try {
       await listModels(host);
       noteServerSeen(host);

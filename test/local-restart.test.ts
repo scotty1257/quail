@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { INTERRUPTED_NOTE } from '../src/interaction/strip';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { llamaHealth } from '../src/models/llamastart';
 import { forgetServersSeen } from '../src/models/seen';
@@ -44,11 +45,19 @@ async function session(startServer: boolean) {
   return createSession({ config, mode: 'chat', cwd, model: 'local/ornith-35b-gguf' });
 }
 
-async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
+async function run(
+  s: Awaited<ReturnType<typeof session>>,
+  input: string,
+  signal: AbortSignal = new AbortController().signal,
+) {
   const evs: AgentEvent[] = [];
-  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+  for await (const e of s.run(input, { signal, approve: async () => 'yes' })) evs.push(e);
   return evs;
 }
+
+/** A start that never finishes: its wait ends only when the signal it was given does. */
+const untilStop = (_local: unknown, o?: { signal?: AbortSignal }) =>
+  new Promise<void>((resolve) => o?.signal?.addEventListener('abort', () => resolve()));
 
 describe('llama-server stopping in the middle of a turn', () => {
   it('is started again from [local] and the step is retried', async () => {
@@ -107,6 +116,19 @@ describe('llama-server stopping in the middle of a turn', () => {
     await llama.start(port);
   });
 
+  it('Stop ends the wait for it to start again, and the turn with it', async () => {
+    const s = await session(true);
+    llama.close();
+    start.ensure.mockImplementation(untilStop);
+    const stop = new AbortController();
+    const turn = expect(run(s, 'hi', stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(start.ensure).toHaveBeenCalled());
+    stop.abort();
+    await turn;
+    expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: INTERRUPTED_NOTE });
+    await llama.start(port);
+  });
+
   it('is left alone when [local] start is off', async () => {
     const s = await session(false);
     llama.close();
@@ -135,6 +157,20 @@ describe('llama-server stopping before a summary (compaction)', () => {
     llama.script = [{ content: summary }];
     expect(await s.compact(new AbortController().signal, { budget: 2000 })).toBe('compacted');
     expect(start.ensure).toHaveBeenCalledTimes(1);
+  });
+
+  it('Stop ends the wait for it to start again, as it ends the summary itself', async () => {
+    const s = await session(true);
+    await run(s, 'hi');
+    s.conversation.apply({ kind: 'append', messages: [...turns(6)] });
+    llama.close();
+    start.ensure.mockImplementation(untilStop);
+    const stop = new AbortController();
+    const compacted = expect(s.compact(stop.signal, { budget: 2000 })).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => expect(start.ensure).toHaveBeenCalled());
+    stop.abort();
+    await compacted;
+    await llama.start(port);
   });
 
   it("doesn't end the turn when it can't be reached: the summary is unfinished and the turn goes on", async () => {

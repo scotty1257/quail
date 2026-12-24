@@ -1174,9 +1174,10 @@ export class Session {
     const server = restartableServer(this.config, this.model);
     if (!server) return undefined;
     try {
-      await server.restart(e);
+      await server.restart(e, signal);
       return await retry();
-    } catch {
+    } catch (again) {
+      if (signal?.aborted) throw again;
       return undefined;
     }
   }
@@ -1241,7 +1242,8 @@ export class Session {
     await this.learnContextWindows();
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
     const { prepareModelServer } = await import('../models/providerstart');
-    for await (const text of prepareModelServer(this.config, this.model)) yield { type: 'notice', text };
+    for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
+      yield { type: 'notice', text };
     if (await this.leaveOutUnseenPictures(opts.signal)) yield { type: 'notice', text: unseenNotice(this.model) };
     this.turns++;
     this.nextStep = 'user';
@@ -1618,7 +1620,7 @@ export class Session {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
       yield { type: 'notice', ...restartNotice(server, failed) };
-      await server.restart(failed);
+      await server.restart(failed, opts.signal);
       state.partial = '';
       this.nextStep = 'retry';
       return 'retry';

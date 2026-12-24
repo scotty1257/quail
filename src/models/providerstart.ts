@@ -5,7 +5,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
-import { expandHome, llamaHealth, managedLocal, readModelList } from './llamastart';
+import { untilStopped } from '../util/within';
+import { expandHome, llamaHealth, llamaHealthIn, managedLocal, readModelList } from './llamastart';
 
 /**
  * Servers quail starts for a provider of the user's own (`[providers.<name>] start`), such as a patched llama.cpp
@@ -106,8 +107,23 @@ export interface ProviderStartOptions {
   kill?: (pid: number) => void;
   timeoutMs?: number;
   pollMs?: number;
+  /** Ends the wait, and not the start: the next message that needs the server waits for the same one. */
+  signal?: AbortSignal;
   log?: (line: string) => void;
 }
+
+/** A server quail started: its provider, where its output begins in the log, and how it ended once it has. */
+interface Run {
+  name: string;
+  logFrom: number;
+  exit?: string;
+}
+
+/**
+ * The servers quail started that still run, by port. One takes a while to answer /health, and a message sent then,
+ * after Stop ended the wait of the one before, waits for it instead of starting a second.
+ */
+const running = new Map<number, Run>();
 
 /**
  * Stop the servers quail started for providers, except `keep`: each is sent SIGTERM when its pid still runs the
@@ -126,6 +142,7 @@ export function stopStartedServers(keep?: string, o: ProviderStartOptions = {}):
       } catch {}
     }
     delete started[name];
+    for (const [port, run] of running) if (run.name === name) running.delete(port);
     changed = true;
   }
   if (changed) writeStarted(started);
@@ -154,7 +171,8 @@ export const providerLogPath = (name: string) => join(dataDir(), `${name}-server
  * Make sure the server for `p` answers, starting it when nothing does: first the GPU is freed (the `[local]` router's
  * model unloaded, the other started servers stopped), then the command runs detached from the home folder, its
  * output in providerLogPath. Waits until /health says ready (a 503 while the model loads is waited out). Throws a
- * ProviderStartError naming the log when it stops or doesn't answer in time.
+ * ProviderStartError naming the log when it stops or doesn't answer in time. When `signal` aborts it returns at once,
+ * ready or not.
  */
 export async function ensureProviderServer(
   config: Config,
@@ -163,52 +181,64 @@ export async function ensureProviderServer(
 ): Promise<void> {
   const health = await llamaHealth(p.port);
   if (health === 'ok') return;
-  let exit: string | undefined;
-  let logFrom = 0;
-  if (health === 'down') {
+  const earlier = running.get(p.port);
+  let run = earlier;
+  if (health === 'down' && !run) {
     if (!existsSync(p.argv[0]))
       throw new ProviderStartError(
         `[providers.${p.name}] start runs ${p.argv[0]}, which doesn't exist. Build it first.`,
       );
     stopStartedServers(p.name, o);
-    await unloadLocalModels(config);
-    const log = providerLogPath(p.name);
-    ensurePrivateDir(dirname(log));
-    logFrom = existsSync(log) ? statSync(log).size : 0;
-    const fd = openSync(log, 'a', 0o600);
-    writeSync(fd, `\n--- quail started ${p.name} ${new Date().toISOString()}: ${p.argv.join(' ')}\n`);
-    o.log?.(`Starting the server for ${p.name} (log: ${log})…`);
-    try {
-      const child = (o.spawn ?? nodeSpawn)(p.argv[0], p.argv.slice(1), {
-        detached: true,
-        cwd: homedir(),
-        stdio: ['ignore', fd, fd],
-      });
-      child.on('error', (e) => {
-        exit = e.message;
-      });
-      child.on('exit', (code, signal) => {
-        exit = signal ? `stopped by ${signal}` : `exit code ${code}`;
-      });
-      child.unref();
-      if (child.pid) writeStarted({ ...readStarted(), [p.name]: { pid: child.pid, bin: p.argv[0] } });
-    } finally {
-      closeSync(fd);
-    }
+    await untilStopped(o.signal, unloadLocalModels(config));
+    if (o.signal?.aborted) return;
+    // Another conversation may have started it while this one freed the GPU.
+    run = running.get(p.port) ?? launch(p, o);
   }
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? 300_000;
   while (Date.now() - started < timeoutMs) {
-    await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
-    if ((await llamaHealth(p.port)) === 'ok') {
+    const now = await untilStopped(o.signal, llamaHealthIn(o.pollMs ?? 500, p.port));
+    if (o.signal?.aborted) return;
+    if (now === 'ok') {
       o.log?.(`${p.name} is ready (${Math.round((Date.now() - started) / 1000)} s)`);
       return;
     }
-    if (exit) throw new ProviderStartError(stoppedMessage(p.name, exit, logFrom));
+    if (!run?.exit) continue;
+    if (run !== earlier) throw new ProviderStartError(stoppedMessage(p.name, run.exit, run.logFrom));
+    run = launch(p, o); // the earlier one was on its way out, as after pkill
   }
   throw new ProviderStartError(
     `The server for ${p.name} didn't become ready within ${Math.round(timeoutMs / 1000)} s. Its output is in ${providerLogPath(p.name)}.`,
   );
+}
+
+/** Runs the start command detached from the home folder, its output in providerLogPath, and remembers the process. */
+function launch(p: StartableProvider, o: ProviderStartOptions): Run {
+  const log = providerLogPath(p.name);
+  ensurePrivateDir(dirname(log));
+  const run: Run = { name: p.name, logFrom: existsSync(log) ? statSync(log).size : 0 };
+  const fd = openSync(log, 'a', 0o600);
+  writeSync(fd, `\n--- quail started ${p.name} ${new Date().toISOString()}: ${p.argv.join(' ')}\n`);
+  o.log?.(`Starting the server for ${p.name} (log: ${log})…`);
+  try {
+    const child = (o.spawn ?? nodeSpawn)(p.argv[0], p.argv.slice(1), {
+      detached: true,
+      cwd: homedir(),
+      stdio: ['ignore', fd, fd],
+    });
+    running.set(p.port, run);
+    const ended = (how: string) => {
+      run.exit = how;
+      if (running.get(p.port) === run) running.delete(p.port);
+    };
+    child.on('error', (e) => ended(e.message));
+    child.on('exit', (code, signal) => ended(signal ? `stopped by ${signal}` : `exit code ${code}`));
+    child.unref();
+    if (child.pid) writeStarted({ ...readStarted(), [p.name]: { pid: child.pid, bin: p.argv[0] } });
+  } finally {
+    closeSync(fd);
+  }
+  return run;
 }
 
 /** Why the server stopped, with the last lines it wrote this run. */

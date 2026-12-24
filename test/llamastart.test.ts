@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS, type LocalServer, loadConfig, numCtx } from '../src/config';
 import { localProvider } from '../src/llm/providers';
 import {
@@ -268,6 +268,46 @@ describe('starting llama-server', () => {
     expect(message).toContain(llamaLogPath());
     expect(message).toContain('failed to load model');
     expect(message).not.toContain('quail started llama-server');
+  });
+
+  describe('after Stop ended the wait for one that is starting', () => {
+    /** A stopped start of a server that never answers, and the next one, which has found it not answering. */
+    async function nextStart() {
+      const port = await freePort();
+      const started: EventEmitter[] = [];
+      const spawn = () => {
+        const child = Object.assign(new EventEmitter(), { unref() {} });
+        started.push(child);
+        return child as unknown as ChildProcess;
+      };
+      const o = { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20 };
+      const stop = new AbortController();
+      const first = ensureLlamaServer(local(port), { ...o, signal: stop.signal });
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+      stop.abort();
+      await first;
+
+      const next = ensureLlamaServer(local(port), o);
+      const asked = vi.spyOn(globalThis, 'fetch');
+      await vi.waitFor(() => expect(asked.mock.calls.length).toBeGreaterThanOrEqual(2));
+      asked.mockRestore();
+      return { port, started, next };
+    }
+
+    it('the next message waits for the same server', async () => {
+      const { port, started, next } = await nextStart();
+      await healthServer(port);
+      await next;
+      expect(started).toHaveLength(1);
+    });
+
+    it('the next message starts its own when that one was on its way out', async () => {
+      const { port, started, next } = await nextStart();
+      started[0].emit('exit', null, 'SIGTERM');
+      await vi.waitFor(() => expect(started).toHaveLength(2));
+      await healthServer(port);
+      await next;
+    });
   });
 
   it('gives up after the timeout, pointing at the log', async () => {

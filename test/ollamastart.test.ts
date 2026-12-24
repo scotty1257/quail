@@ -6,6 +6,24 @@ import { startOllama } from '../src/models/ollamastart';
 import { isLocalHost } from '../src/util/http';
 
 describe('startOllama', () => {
+  it('stops waiting for the server as soon as its signal does', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-ollama-bin-'));
+    const marker = join(dir, 'ran');
+    const bin = join(dir, 'ollama');
+    writeFileSync(bin, `#!/bin/sh\ntouch '${marker}'\n`);
+    chmodSync(bin, 0o755);
+    vi.stubEnv('QUAIL_OLLAMA_BIN', bin);
+    try {
+      const stop = new AbortController();
+      const start = startOllama('http://127.0.0.1:1', { signal: stop.signal });
+      await vi.waitFor(() => expect(existsSync(marker)).toBe(true));
+      stop.abort();
+      expect(await start).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('only starts servers on this machine', async () => {
     expect(isLocalHost('http://127.0.0.1:11434')).toBe(true);
     expect(isLocalHost('localhost:11434')).toBe(true);
