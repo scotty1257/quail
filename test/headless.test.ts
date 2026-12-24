@@ -457,8 +457,9 @@ describe('quail -p when what reads its output goes away', () => {
   );
 
   // The reader leaves once the command has begun, which prints nothing: there is no write to notice it by. The
-  // command ends by itself after ten seconds, so a run that doesn't stop it still ends.
-  it.each(['text', 'json', 'stream-json'])(
+  // command ends by itself after ten seconds, so a run that doesn't stop it still ends. Not on Linux, where an empty
+  // write to a closed pipe succeeds (lookForReader).
+  it.skipIf(process.platform !== 'darwin').each(['text', 'json', 'stream-json'])(
     'stops a silent command that is running, with %s output',
     async (format) => {
       const { home, cwd } = dirs();

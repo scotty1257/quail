@@ -17,15 +17,17 @@ export function onClosedPipe(stream: EventEmitter, gone: () => void): void {
 const LOOK_MS = 500;
 
 /**
- * Finds out that whatever reads `stream` has gone when there is nothing to write, as while a silent command runs: an
- * empty write to a closed pipe fails like any other, which onClosedPipe hears, and puts nothing in an open one. It
- * goes on until the reader leaves or quail does, and never keeps quail running.
+ * Finds out that whatever reads `stream` has gone when there is nothing to write, as while a silent command runs: on
+ * macOS an empty write to a closed pipe fails like any other, which onClosedPipe hears, and puts nothing in an open
+ * one. Linux lets it succeed, so there only a write with something in it finds out. It goes on until the reader leaves
+ * or quail does, and never keeps quail running.
  */
 export function lookForReader(stream: Writable): void {
   const timer = setInterval(() => {
-    if (stream.destroyed) clearInterval(timer);
     // What still waits to be written finds out by itself.
-    else if (!stream.writableLength) stream.write('');
+    if (!stream.writableLength) stream.write('');
   }, LOOK_MS);
   timer.unref();
+  // Node's stdout is never destroyed, so its error is the only sign.
+  for (const over of ['error', 'close']) stream.once(over, () => clearInterval(timer));
 }

@@ -50,6 +50,18 @@ describe('lookForReader', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  // process.stdout is one: Node keeps it usable after a failed write.
+  it('stops at the first failed write of a stream that is never destroyed', async () => {
+    vi.useFakeTimers();
+    const stream = Object.assign(new EventEmitter(), { writableLength: 0, destroyed: false, write: vi.fn() });
+    onClosedPipe(stream, () => {});
+    lookForReader(stream as unknown as Writable);
+    stream.write.mockImplementation(() => stream.emit('error', Object.assign(new Error('EPIPE'), { code: 'EPIPE' })));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(stream.write).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('leaves a stream alone that still has something to write', async () => {
     vi.useFakeTimers();
     const write = vi.fn();
