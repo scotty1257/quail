@@ -9,10 +9,12 @@ import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
 /**
  * Scrolls a button the keyboard reached wholly into view, clear of the held first column (the table's scroll padding).
  * A browser leaves one that shows by 32px or more where it is, most of it under that column. Not for a press: the
- * button would move from under the pointer, and the press be lost.
+ * button would move from under the pointer, and the press be lost. Nor when the window comes back and focuses its button
+ * again, which no element gave the focus to: the page may have been scrolled elsewhere since.
  */
-function showWhole({ currentTarget }: FocusEvent<HTMLElement>): void {
-  if (currentTarget.matches(':focus-visible')) currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+function showWhole({ currentTarget, relatedTarget }: FocusEvent<HTMLElement>): void {
+  if (relatedTarget && currentTarget.matches(':focus-visible'))
+    currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 /** A column's name, which sorts by it: once, the other way, then back to the tool's own order. */

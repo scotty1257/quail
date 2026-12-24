@@ -517,17 +517,21 @@ describe('the cards as drawn', () => {
     expect(node.querySelectorAll('tr')[1].textContent).toContain('Ohio');
   });
 
-  it('brings a column’s button wholly into view when the keyboard reaches it, and not under a press', async () => {
+  it('brings a column’s button wholly into view when the keyboard reaches it, not under a press nor on return', async () => {
     const node = await mount(STATES);
     const birds = button(node, 'Birds');
     const shown = vi.spyOn(birds, 'scrollIntoView');
     const keyboard = vi.spyOn(birds, 'matches').mockReturnValue(false);
+    const reach = (from: FakeNode | null) =>
+      act(async () => void birds.dispatchEvent(Object.assign(new FakeEvent('focusin'), { relatedTarget: from })));
     // A press that moved the button from under the pointer would be lost.
-    await act(async () => birds.focus());
+    await reach(button(node, 'State'));
     expect(shown).not.toHaveBeenCalled();
-    await act(async () => birds.blur());
-    keyboard.mockRestore();
-    await act(async () => birds.focus());
+    keyboard.mockReturnValue(true);
+    // A window that comes back focuses its button again, from nowhere: the page may have been scrolled away since.
+    await reach(null);
+    expect(shown).not.toHaveBeenCalled();
+    await reach(button(node, 'State'));
     expect(shown).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' });
   });
 
