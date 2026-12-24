@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -274,43 +274,50 @@ export function renameConversation(from: string, to: string): void {
       stack.map((entry) => ({ ...entry, conversation: to })),
     );
   const prefix = `${from}\0`;
-  for (const [key, texts] of [...writtenTexts]) {
+  for (const [key, made] of [...madeEdits]) {
     if (!key.startsWith(prefix)) continue;
-    writtenTexts.delete(key);
-    writtenTexts.set(`${to}\0${key.slice(prefix.length)}`, texts);
+    madeEdits.delete(key);
+    madeEdits.set(`${to}\0${key.slice(prefix.length)}`, made);
   }
 }
 
 /** Keep `change` for a later /undo in its conversation: a new one, or one that could not be undone yet. */
 const remember = (change: UndoEntry) => undoStack(change.conversation).push(change);
 
+/** An edit_file change that was made: its strings, and new_string as it went in the file (Match.written). */
+type MadeEdit = { old_string: string; new_string: string; written: string };
+
 /**
- * What quail has written into each file, per conversation: the replacement texts (whitespace squashed) of its
- * edit_file calls. A miss answers "already applied" only for a text in here, because the same line elsewhere in the
- * file (DEBUG = True in another class) says nothing about this edit having been made (#249).
+ * The changes quail has made in each file, per conversation. A miss answers "already applied" only for a text that is
+ * in here, because the same line elsewhere in the file (DEBUG = True in another class) says nothing about this edit
+ * having been made (#249).
  */
-const writtenTexts = new Map<string, Set<string>>();
+const madeEdits = new Map<string, MadeEdit[]>();
 
-/** How many files' records are kept, and how many replacements per file: the oldest go first. */
-const WRITTEN_FILES = 200;
-const WRITTEN_PER_FILE = 50;
+/** How many files' records are kept, and how many changes per file: the oldest go first. */
+const MADE_FILES = 200;
+const MADE_PER_FILE = 50;
 
-const squashed = (s: string) => createHash('sha1').update(s.replace(/\s+/g, ' ').trim()).digest('hex');
-const writtenKey = (conversation: string | undefined, abs: string) => `${conversation ?? ''}\0${abs}`;
+const madeKey = (conversation: string | undefined, abs: string) => `${conversation ?? ''}\0${abs}`;
+const isSameChange = (a: Change, b: Change) => a.old_string === b.old_string && a.new_string === b.new_string;
 
-function noteWritten(conversation: string | undefined, abs: string, newStr: string): void {
-  const key = writtenKey(conversation, abs);
-  const set = writtenTexts.get(key) ?? new Set<string>();
-  set.delete(squashed(newStr));
-  set.add(squashed(newStr));
-  if (set.size > WRITTEN_PER_FILE) set.delete(set.values().next().value as string);
-  writtenTexts.delete(key); // re-inserted last, so Map order is least recently used first
-  writtenTexts.set(key, set);
-  if (writtenTexts.size > WRITTEN_FILES) writtenTexts.delete(writtenTexts.keys().next().value as string);
+function noteMade(conversation: string | undefined, abs: string, edits: MadeEdit[]): void {
+  const key = madeKey(conversation, abs);
+  const before = (madeEdits.get(key) ?? []).filter((m) => !edits.some((e) => isSameChange(e, m)));
+  madeEdits.delete(key); // re-inserted last, so Map order is least recently used first
+  madeEdits.set(key, [...before, ...edits].slice(-MADE_PER_FILE));
+  if (madeEdits.size > MADE_FILES) madeEdits.delete(madeEdits.keys().next().value as string);
 }
 
-const wasWritten = (conversation: string | undefined, abs: string, newStr: string) =>
-  writtenTexts.get(writtenKey(conversation, abs))?.has(squashed(newStr)) ?? false;
+/** What quail has made in one file during a conversation. */
+const madeIn = (conversation: string | undefined, abs: string): MadeEdit[] =>
+  madeEdits.get(madeKey(conversation, abs)) ?? [];
+
+/** Whether one of the changes in `made` wrote `newStr`, whitespace aside. */
+function wasWritten(made: MadeEdit[], newStr: string): boolean {
+  const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+  return made.some((m) => squash(m.new_string) === squash(newStr));
+}
 
 /**
  * The last change can't be undone cleanly because the file changed after quail wrote it: what is there now, what
@@ -645,15 +652,7 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
       error: `old_string appears ${count} times. Include more surrounding lines to make it unique, or set replace_all.`,
     };
 
-  const lines = text.split('\n');
-  const want = oldStr
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((l) => l.trim());
-  const hits: number[] = [];
-  for (let i = 0; i + want.length <= lines.length; i++) {
-    if (want.every((w, j) => lines[i + j].trim() === w)) hits.push(i);
-  }
+  const hits = looseCopies(text, oldStr);
   if (hits.length === 0)
     return {
       ok: false,
@@ -665,7 +664,7 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
       ok: false,
       error: `old_string matches ${hits.length} places when ignoring whitespace. Include more context.`,
     };
-  const at = spanOfLines(lines, hits[0], want.length);
+  const [at] = hits;
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
   if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1, written: '' };
@@ -685,11 +684,37 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   return { ok: true, result, fuzzy: true, count: 1, written: indented.join('\n') };
 }
 
-/** Where `count` of a file's `lines` (split at \n) are in its text from line `first`, without the last one's line end. */
-function spanOfLines(lines: string[], first: number, count: number): Span {
-  const from = lines.slice(0, first).reduce((length, line) => length + line.length + 1, 0);
-  const found = lines.slice(first, first + count).join('\n');
-  return { from, to: from + found.replace(/\r$/, '').length };
+/** The whole lines of `text` that are `oldStr` when spaces around a line are ignored, without the last one's line end. */
+function looseCopies(text: string, oldStr: string): Span[] {
+  const lines = text.split('\n');
+  const want = oldStr
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((l) => l.trim());
+  const found: Span[] = [];
+  let from = 0;
+  for (let i = 0; i + want.length <= lines.length; i++) {
+    if (want.every((w, j) => lines[i + j].trim() === w)) {
+      const block = lines.slice(i, i + want.length).join('\n');
+      found.push({ from, to: from + block.replace(/\r$/, '').length });
+    }
+    from += lines[i].length + 1;
+  }
+  return found;
+}
+
+/**
+ * The line of a change that was made before, when `oldStr` is in the file only inside what that change wrote: the
+ * same change sent again, which would indent its lines once more, or add them twice (#445).
+ */
+function madeAt(text: string, oldStr: string, written: string): number | undefined {
+  const own = copiesOf(text, written);
+  const exact = copiesOf(text, oldStr);
+  // A line that was changed from its first word on was written without its indent.
+  const withoutIndent = ({ from, to }: Span) => ({ from: from + indentOf(text.slice(from, to)).length, to });
+  const found = exact.length ? exact : looseCopies(text, oldStr).map(withoutIndent);
+  const isOwn = (at: Span) => own.some(({ from, to }) => from <= at.from && at.to <= to);
+  return found.length > 0 && found.every(isOwn) ? text.slice(0, own[0].from).split('\n').length : undefined;
 }
 
 /** `text` without the whole lines at `span`: their line end goes too, or the one before them at the end of the file. */
@@ -1130,24 +1155,27 @@ function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; 
 }
 
 type Applied =
-  /** `lastNew` is the last change's new_string, and `written` what it is in the file. */
-  | { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string; written: string }
+  | { ok: true; result: string; fuzzy: boolean; count: number; edits: MadeEdit[] }
   | { ok: 'already'; line: number }
   | { ok: false; error: string };
 
-/** Apply the call's changes in order (all or nothing). */
-function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boolean = () => false): Applied {
+/** Apply the call's changes in order (all or nothing), except one that `made` has and that is still there. */
+function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
   const asked = changesIn(a);
   if (!asked.ok) return asked;
   const edits = asked.changes;
   let cur = text;
   let fuzzy = false;
   let count = 0;
-  let written = '';
+  const applied: MadeEdit[] = [];
   for (const [i, e] of edits.entries()) {
-    if (e.old_string !== '' && e.old_string === e.new_string) {
-      written = e.new_string;
-      continue; // nothing to change, wherever it is
+    const before = made.find((m) => isSameChange(m, e));
+    const there = before && madeAt(cur, e.old_string, before.written);
+    if (there !== undefined && edits.length === 1) return { ok: 'already', line: there };
+    // Nothing to change, wherever it is, or changed before.
+    if (there !== undefined || (e.old_string !== '' && e.old_string === e.new_string)) {
+      applied.push({ ...e, written: before?.written ?? e.new_string });
+      continue;
     }
     const lazy = lazyPlaceholder(e.new_string, e.old_string, a.path);
     if (lazy)
@@ -1160,7 +1188,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
       const missing = m.error.startsWith('old_string not found');
       // Small models re-send an edit that already worked; "not found, copy it exactly" sends them round again.
       const line =
-        missing && edits.length === 1 && wasApplied(e.new_string)
+        missing && edits.length === 1 && wasWritten(made, e.new_string)
           ? appliedAt(cur, e.old_string, e.new_string)
           : undefined;
       if (line !== undefined) return { ok: 'already', line };
@@ -1173,9 +1201,9 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
     cur = m.result;
     fuzzy ||= m.fuzzy;
     count += m.count;
-    written = m.written;
+    applied.push({ ...e, written: m.written });
   }
-  return { ok: true, result: cur, fuzzy, count, lastNew: edits.at(-1)!.new_string, written };
+  return { ok: true, result: cur, fuzzy, count, edits: applied };
 }
 
 export const editFileTool = defineTool({
@@ -1200,9 +1228,10 @@ export const editFileTool = defineTool({
   label: (a) => rel(a.path) + (Array.isArray(a.edits) && a.edits.length ? ` (${countOf(a.edits.length, 'edit')})` : ''),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
-    const file = await load(targetPath(ctx.cwd, a.path), a.path);
+    const abs = targetPath(ctx.cwd, a.path);
+    const file = await load(abs, a.path);
     if (file.state !== 'text') return;
-    const m = applyAll(file.text, a);
+    const m = applyAll(file.text, a, madeIn(ctx.conversation, abs));
     return m.ok === true ? renderDiff(a.path, file.text, m.result).text : undefined;
   },
   async run(a, ctx) {
@@ -1216,7 +1245,8 @@ export const editFileTool = defineTool({
       };
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
-    const m = applyAll(before, a, (n) => wasWritten(ctx.conversation, abs, n));
+    const made = madeIn(ctx.conversation, abs);
+    const m = applyAll(before, a, made);
     if (m.ok === 'already') return alreadyApplied(a.path, m.line);
     if (!m.ok)
       return {
@@ -1226,7 +1256,8 @@ export const editFileTool = defineTool({
       };
     // An edit that only changed whitespace still matches (ignoring whitespace) when it is sent again. The text has to be
     // there, though: quail may have written it and changed or undone it since.
-    if (m.result === before && wasWritten(ctx.conversation, abs, m.lastNew) && copiesOf(before, m.written).length > 0)
+    const last = m.edits.at(-1)!;
+    if (m.result === before && wasWritten(made, last.new_string) && copiesOf(before, last.written).length > 0)
       return alreadyApplied(a.path);
     if (m.result === before)
       return {
@@ -1236,10 +1267,10 @@ export const editFileTool = defineTool({
       };
     const saved = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
     if (saved.failed) return saved.failed;
-    noteWritten(ctx.conversation, abs, m.lastNew);
+    noteMade(ctx.conversation, abs, m.edits);
     const d = renderDiff(a.path, before, m.result);
     return {
-      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.written)}${saved.note}`,
+      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, last.written)}${saved.note}`,
       summary: changedLines(d),
       display: d.text,
     };

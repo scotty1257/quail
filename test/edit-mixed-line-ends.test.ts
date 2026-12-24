@@ -225,7 +225,9 @@ describe('edit_file when old_string and new_string are the same (#320)', () => {
     const done = p.text();
     const again = await p.edit(change);
     expect(again.isError).toBeFalsy();
-    expect(again.output).toBe("This change is already in a.txt. Don't send it again; continue with the next step.");
+    expect(again.output).toBe(
+      "This change is already in a.txt (line 2). Don't send it again; continue with the next step.",
+    );
     expect(p.text()).toBe(done);
   });
 });
