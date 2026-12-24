@@ -601,6 +601,20 @@ describe('putting a pane away', () => {
     expect(later.fetches()).toBe(0);
   });
 
+  it('answers a snapshot the pane was still loading the part for when it was closed during an outage', async () => {
+    const p = await page();
+    await act(async () => {
+      p.open('mesh-1');
+      p.askSnapshot('first');
+    });
+    await p.drop();
+    await p.press('Close the 3D viewer');
+    await p.reconnect();
+    await p.partsArrive();
+    expect(p.shows('.view3d')).toBe(false);
+    expect(p.snapshots()).toEqual([['first', 'mesh-1']]);
+  });
+
   it('answers a snapshot asked for in the message that opened a new part, from the pane that opens for it', async () => {
     const p = await page();
     await act(async () => p.open('mesh-1'));

@@ -262,6 +262,18 @@ describe('sessionMockupSource', () => {
     ]);
   });
 
+  it('sends a picture again when the connection dropped before the engine had it', async () => {
+    let drops = 2;
+    const { connection, requests } = fakeConnection(async () => {
+      if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
+      return { accepted: true };
+    });
+    const source = sessionMockupSource(connection, 's1');
+    source.answerPicture({ pictureId: 'p1', png: 'AAAA', contentHeight: 800, outline: 'page' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(requests.map((r) => [r.method, r.params.png])).toEqual(Array(3).fill(['mockup.picture', 'AAAA']));
+  });
+
   it('open, pick and point send their methods under the session id', () => {
     const { connection, requests } = fakeConnection();
     const source = sessionMockupSource(connection, 's1');

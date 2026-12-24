@@ -1,6 +1,7 @@
 import type { MethodResult } from '../../../src/engine/protocol/results';
 import type { Letter, MockupSummary, WidthName } from '../../../src/mockup/limits';
 import { type Connection, untilAnswered } from '../connection';
+import { sendPicture } from '../pictureanswer';
 
 /**
  * The narrow interface the Mockups pane depends on: the summary and the pages in, the owner's buttons and picture
@@ -125,7 +126,7 @@ export function sessionMockupSource(
             ...(a.png ? { png: a.png } : {}),
             ...(a.png && a.contentHeight !== undefined ? { contentHeight: a.contentHeight } : {}),
           };
-      quietly(connection.request('mockup.picture', answer));
+      sendPicture(() => connection.request('mockup.picture', answer));
     },
     open: (set, letter) => quietly(connection.request('mockup.open', { sessionId, set, letter })),
     pick: (set, letter) => quietly(connection.request('mockup.pick', { sessionId, set, letter })),

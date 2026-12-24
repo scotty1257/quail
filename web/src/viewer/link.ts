@@ -2,7 +2,8 @@ import type { ViewerState } from '../../../src/engine/protocol/results';
 import type { Camera } from '../../../src/model3d/camera';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
-import { type Connection, connectionDropped } from '../connection';
+import { type Connection, untilAnswered } from '../connection';
+import { PICTURE_WAIT_MS, sendPicture } from '../pictureanswer';
 import { snapshotError } from './snapshot';
 
 /**
@@ -89,9 +90,10 @@ export function sessionViewerSource(
     const meshId = current?.meshId;
     if (!meshId) return Promise.reject(new Error('No 3D part is open in this conversation.'));
     if (part?.meshId === meshId) return part.promise;
-    const promise = connection
-      .requestBinary('viewer.mesh', { sessionId })
-      .then(({ bytes }) => decodePart(new Uint8Array(bytes)));
+    // A read, so one the connection dropped is asked for again: the pane goes on loading instead of saying it failed.
+    const promise = untilAnswered(() => connection.requestBinary('viewer.mesh', { sessionId })).then(({ bytes }) =>
+      decodePart(new Uint8Array(bytes)),
+    );
     part = { meshId, promise };
     // A failed fetch is not kept: the next call asks again.
     promise.catch(() => {
@@ -118,7 +120,7 @@ export function sessionViewerSource(
       const answer = a.error
         ? { sessionId, snapshotId: a.snapshotId, visible: [], hiddenFlags: [], error: a.error }
         : { sessionId, snapshotId: a.snapshotId, png: a.png, visible: a.visible, hiddenFlags: a.hiddenFlags };
-      void connection.request('viewer.snapshot', answer).catch(() => {});
+      sendPicture(() => connection.request('viewer.snapshot', answer));
     },
     sendCamera: (camera) =>
       connection.request('viewer.camera', { sessionId, camera: { ...camera, target: [...camera.target] } }).then(
@@ -143,12 +145,6 @@ export function sessionViewerSource(
 }
 
 /**
- * How long a snapshot request is worth asking again: the engine waits 15 s (SNAPSHOT_TIMEOUT_MS in
- * src/engine/viewerlink.ts) and then calls a late answer stale.
- */
-const HELD_SNAPSHOT_MS = 15_000;
-
-/**
  * A source that asks the pane again, once the part has arrived, for each snapshot it was asked for and has not
  * answered. The pane stays silent while there is nothing to draw yet (no pane, or the part still loading), but must not
  * leave the snapshot to its timeout: the model often asks in the same message that opened the part, and the terminal's
@@ -156,8 +152,7 @@ const HELD_SNAPSHOT_MS = 15_000;
  * nothing: the engine calls the second answer stale.
  *
  * When the part can't be had (the engine refused it, or it can't be read), those snapshots are answered with why, and
- * so is each one after until a part is fetched again. A dropped connection is no such answer: the next scene brings
- * the part.
+ * so is each one after until a part is fetched again.
  */
 export function heldSnapshots<S extends ViewerSource>(source: S): S {
   const waiting = new Map<string, { numbers: Scene['numbers']; at: number }>();
@@ -180,7 +175,7 @@ export function heldSnapshots<S extends ViewerSource>(source: S): S {
   });
   const askAgain = () => {
     for (const [snapshotId, w] of waiting) {
-      if (Date.now() - w.at > HELD_SNAPSHOT_MS) waiting.delete(snapshotId);
+      if (Date.now() - w.at > PICTURE_WAIT_MS) waiting.delete(snapshotId);
       else for (const fn of listeners) fn(snapshotId, w.numbers);
     }
   };
@@ -200,7 +195,7 @@ export function heldSnapshots<S extends ViewerSource>(source: S): S {
         () => setTimeout(askAgain, 0),
         (e: Error) => {
           // An older part's failure says nothing of the one now on its way.
-          if (part !== latest || connectionDropped(e)) return;
+          if (part !== latest) return;
           refused = `the part could not be loaded: ${e.message}`;
           giveReason();
         },

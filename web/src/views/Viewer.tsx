@@ -12,7 +12,7 @@ import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
-import { type Connection, connectionDropped } from '../connection';
+import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
 import { Xmark } from '../icons';
 import type { Conversations } from '../store';
@@ -74,18 +74,9 @@ function answerUnseen(source: ViewerSource): () => void {
   let stopped = false;
   // One try for each: a source with heldSnapshots asks again after every fetch, this one's own included.
   const tried = new Set<string>();
-  /** The connection dropped with the part on its way, so a snapshot may still be waiting for it. */
-  let lost = false;
   const offScene = source.onScene((next, nextMesh) => {
     scene = next;
     meshId = nextMesh;
-    if (!lost) return;
-    // As in the pane, the next scene (the one a reconnect brings) fetches it again. Once it is here the source asks
-    // again for each snapshot still waiting (heldSnapshots).
-    lost = false;
-    source.fetchPart().catch((e) => {
-      lost = connectionDropped(e);
-    });
   });
   const offSnapshots = source.onSnapshotRequest((snapshotId, numbers) => {
     if (tried.has(snapshotId)) return;
@@ -96,10 +87,8 @@ function answerUnseen(source: ViewerSource): () => void {
         const answer = drawnOnce(part, scene, (r) => snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
         source.answerSnapshot(answer ?? snapshotError(snapshotId, NO_WEBGL));
       },
-      (e) => {
-        tried.delete(snapshotId);
-        lost = connectionDropped(e);
-      },
+      // The source has answered with why.
+      () => {},
     );
   });
   return () => {

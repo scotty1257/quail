@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import type { Scene } from '../src/model3d/scene';
 import * as store from '../src/store/db';
-import { Connection, type EventFrame, type WebSocketLike } from '../web/src/connection';
+import { Connection, type EventFrame, RequestError, type WebSocketLike } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
 import { heldSnapshots, sessionViewerSource, type ViewerConnection } from '../web/src/viewer/link';
 import { FakeOllama } from './fake-ollama';
@@ -110,8 +110,9 @@ function connect() {
   return { connection, sockets };
 }
 
+/** Gives up under vitest's own 5 s, so a test that waits for what never comes says what that was. */
 async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 4000;
   for (;;) {
     const found = pick();
     if (found !== undefined) return found;
@@ -214,15 +215,15 @@ describe('the scene and part through the connection', () => {
   });
 });
 
-/** A connection that records requests and lets a test send it events. */
-function fakeConnection() {
+/** A connection that records requests, answers them as `answer` says, and lets a test send it events. */
+function fakeConnection(answer: () => Promise<Record<string, unknown>> = async () => ({})) {
   const listeners = new Set<(f: EventFrame) => void>();
   const requests: { method: string; params: Record<string, unknown> }[] = [];
   let seq = 0;
   const connection: ViewerConnection = {
     request: (async (method: string, params: Record<string, unknown>) => {
       requests.push({ method, params });
-      return {};
+      return answer();
     }) as ViewerConnection['request'],
     requestBinary: (async () => {
       throw new Error('no part here');
@@ -312,6 +313,42 @@ describe('snapshot requests', () => {
       hiddenFlags: [],
       error: 'too large',
     });
+  });
+
+  const picture = { snapshotId: 'a', png: 'AAAA', visible: [], hiddenFlags: [] };
+
+  it('sends an answer again when the connection dropped before the engine had it', async () => {
+    let drops = 2;
+    const { connection, requests } = fakeConnection(async () => {
+      if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
+      return { accepted: true };
+    });
+    sessionViewerSource(connection, 's1').answerSnapshot(picture);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(requests.map((r) => [r.method, r.params.png])).toEqual(Array(3).fill(['viewer.snapshot', 'AAAA']));
+  });
+
+  it('sends an answer once when the engine refuses it, and stops once the engine no longer waits', async () => {
+    const refused = fakeConnection(async () => {
+      throw new RequestError('stale', 'That snapshot was already answered.');
+    });
+    sessionViewerSource(refused.connection, 's1').answerSnapshot(picture);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(refused.requests).toHaveLength(1);
+
+    // A line so slow that every connection drops with the picture half sent, four seconds in.
+    vi.useFakeTimers();
+    try {
+      const slow = fakeConnection(async () => {
+        vi.setSystemTime(Date.now() + 4000);
+        throw new RequestError('offline', 'The connection dropped.');
+      });
+      sessionViewerSource(slow.connection, 's1').answerSnapshot(picture);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(slow.requests).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops passing requests on once the listener is removed', () => {

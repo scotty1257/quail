@@ -154,7 +154,7 @@ export class PartRenderer {
   /**
    * `labels` is a 2D canvas laid over `canvas` for piece numbers. `onContext` hears when the WebGL context is lost
    * (true) and when it is back and the part rebuilt (false). Throws when the browser gives no WebGL context; the pane
-   * then shows why and never answers a snapshot.
+   * then shows why, and answers a snapshot with the reason (NO_WEBGL).
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
