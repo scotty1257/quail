@@ -676,6 +676,17 @@ export function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) =>
       }
       return hit;
     },
+    /**
+     * Whether a file is covered, without counting it in the note: for a file that is skipped either way. A rule that
+     * cannot be checked counts as covering it.
+     */
+    covers(abs: string): boolean {
+      try {
+        return seen.get(abs) ?? ctx.readBlocked?.(tool, abs) ?? false;
+      } catch {
+        return true;
+      }
+    },
     note(): string {
       const n = [...seen.values()].filter(Boolean).length;
       if (!n) return '';
@@ -711,7 +722,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
       } else if (s.size >= 2_000_000) {
-        skipped = true;
+        skipped ||= !blocked.covers(p);
       } else if (!blocked.test(p)) {
         const text = await readFile(p, 'utf8').catch(() => {
           skipped = true;

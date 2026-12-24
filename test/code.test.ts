@@ -425,6 +425,17 @@ describe('code_nav cards', () => {
     expect(r.output).not.toContain('long.ts');
   });
 
+  it('keeps its total complete when the file too long to search is one the rules cover', async () => {
+    const d = project();
+    writeFileSync(join(d, 'secret.ts'), 'parseThing();\n'.repeat(20_001));
+    const config = structuredClone(DEFAULTS);
+    config.lsp = { ts: 'off' };
+    const args = { action: 'references', symbol: 'parseThing' };
+    const r = await nav(d, args, { config, ...covered });
+    expect(r.card).not.toHaveProperty('partial');
+    expect(r.output).not.toContain('left out');
+  });
+
   it('counts the locations past the sixtieth', async () => {
     const d = project();
     server({ 'textDocument/references': Array.from({ length: 70 }, () => at(join(d, 'a.ts'), 0, 16, 26)) });

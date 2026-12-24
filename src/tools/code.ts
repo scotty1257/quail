@@ -193,7 +193,7 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
     const lines = await readLines(resolvePath(ctx.cwd, f));
     if (!lines) continue;
     if (lines.length > 20000) {
-      skipped = true;
+      skipped ||= !blocked.covers(resolvePath(ctx.cwd, f));
       continue;
     }
     // Checked only for files that match, so the note counts files that had something to show.

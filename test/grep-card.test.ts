@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type MatchesCard, readCardDisplay } from '../src/interaction/card';
-import { grepTool, utf16Spans } from '../src/tools/fs';
+import { blockedFiles, grepTool, utf16Spans } from '../src/tools/fs';
 import { tempDir, toolCtx } from './helpers';
 
 const hasRg = spawnSync('rg', ['--version']).status === 0;
@@ -205,6 +205,21 @@ describe('grep without rg gives a card too', () => {
     const r = await grep(d, { pattern: 'oldName' });
     expect(r.output).toBe('a.ts:1:oldName');
     expect(r.card).toMatchObject({ total: 1, partial: true });
+  });
+
+  it('keeps its total complete when the file too large to search is one the rules cover', async () => {
+    const d = project({ 'a.ts': 'oldName\n', 'secrets/big.txt': `oldName\n${'x'.repeat(2_000_000)}` });
+    vi.stubEnv('PATH', '');
+    const r = await grep(d, { pattern: 'oldName' }, denying(d));
+    expect(r.output).toBe('a.ts:1:oldName');
+    expect(r.card).not.toHaveProperty('partial');
+    const unchecked = {
+      ...toolCtx(d),
+      readBlocked: () => {
+        throw new Error('no rules');
+      },
+    };
+    expect(blockedFiles(unchecked).covers(join(d, 'a.ts'))).toBe(true);
   });
 
   it('says its total is not complete when it stopped at the cap', async () => {
