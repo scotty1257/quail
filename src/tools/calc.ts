@@ -2,8 +2,11 @@ import { z } from 'zod';
 import {
   add,
   divide,
+  equal,
+  exactIf,
   floor,
   fromWhole,
+  hasUnits,
   isZero,
   lessThan,
   multiply,
@@ -18,12 +21,13 @@ import {
 import { defineTool, traitsFor } from './registry';
 
 const ceil = (v: Value) => negate(floor(negate(v)));
-const isNegative = (v: Value) => lessThan(v, 0);
+const [ZERO, ONE] = [parseValue('0'), parseValue('1')];
+const isNegative = (v: Value) => lessThan(v, ZERO);
 
 /** Functions whose result is exact when their arguments are. */
 const EXACT_FUNCS: Record<string, (...a: Value[]) => Value> = {
   abs: (v) => (isNegative(v) ? negate(v) : v),
-  round: (v, digits = parseValue('0')) => {
+  round: (v, digits = ZERO) => {
     const scale = power(parseValue('10'), digits);
     return divide(floor(add(multiply(v, scale), parseValue('0.5'))), scale);
   },
@@ -51,6 +55,36 @@ const FUNCS: Record<string, (...a: number[]) => number> = {
   atan2: Math.atan2,
   hypot: Math.hypot,
 };
+/**
+ * Whether `result` is exactly what a function gives for exact arguments, checked by undoing the function. The ones that
+ * aren't here (sines, exponentials) give a fraction only where TRIVIAL says so.
+ */
+const UNDONE: Record<string, (result: Value, ...a: Value[]) => boolean> = {
+  sqrt: (r, x) => equal(multiply(r, r), x),
+  cbrt: (r, x) => equal(multiply(r, multiply(r, r)), x),
+  log: (r, x, base = parseValue('10')) => equal(power(base, r), x),
+  log10: (r, x) => equal(power(parseValue('10'), r), x),
+  log2: (r, x) => equal(power(parseValue('2'), r), x),
+  hypot: (r, ...all) =>
+    equal(
+      multiply(r, r),
+      all.reduce((sum, x) => add(sum, multiply(x, x)), ZERO),
+    ),
+};
+/** The one argument for which each of these has an exact result. */
+const TRIVIAL: Record<string, Value> = {
+  sin: ZERO,
+  cos: ZERO,
+  tan: ZERO,
+  asin: ZERO,
+  atan: ZERO,
+  exp: ZERO,
+  acos: ONE,
+  ln: ONE,
+};
+const isExact = (name: string, result: Value, args: Value[]) =>
+  UNDONE[name]?.(result, ...args) ?? (args.length === 1 && name in TRIVIAL && equal(args[0], TRIVIAL[name]));
+
 /** How many arguments each function takes, [min, max]; the rest are variadic. A wrong count is an error, not a guess. */
 const ARITY: Record<string, [number, number]> = {
   round: [1, 2],
@@ -89,7 +123,10 @@ export function evaluate(expr: string): Value {
     if (typeof v !== 'number' || Number.isFinite(v)) return v;
     return fail(Number.isNaN(v) ? 'This has no real result' : 'The result is too large to calculate');
   };
-  const divisor = (v: Value): Value => (isZero(v) ? fail('Division by zero') : v);
+  const divisor = (v: Value): Value => {
+    if (!isZero(v)) return v;
+    return fail(typeof v === 'number' ? 'Division by a number too small to tell from zero' : 'Division by zero');
+  };
   /** Whether s comes next, after any whitespace. */
   const ahead = (s: string) => {
     peek();
@@ -103,11 +140,19 @@ export function evaluate(expr: string): Value {
     return false;
   };
 
+  /** a + b, or an error when all the digits that are known of a large number cancel out. */
+  const sum = (a: Value, b: Value): Value => {
+    const v = real(add(a, b));
+    const [size, larger] = [Math.abs(toNumber(v)), Math.max(...[a, b].map((x) => Math.abs(toNumber(x))))];
+    if ((hasUnits(a) && hasUnits(b)) || size > larger * 2 ** -48) return v;
+    return fail('These numbers are too large and too close to each other to calculate the difference');
+  };
+
   function expression(): Value {
     let v = term();
     for (;;) {
-      if (eat('+')) v = real(add(v, term()));
-      else if (eat('-')) v = real(add(v, negate(term())));
+      if (eat('+')) v = sum(v, term());
+      else if (eat('-')) v = sum(v, negate(term()));
       else return v;
     }
   }
@@ -117,8 +162,11 @@ export function evaluate(expr: string): Value {
       if (ahead('**')) return v;
       if (eat('*')) v = real(multiply(v, unary()));
       else if (eat('/')) v = real(divide(v, divisor(unary())));
-      else if (eat('%')) v = remainder(v, divisor(unary()));
-      else return v;
+      else if (eat('%')) {
+        const by = divisor(unary());
+        if (!hasUnits(v) || !hasUnits(divide(v, by))) fail('No remainder can be taken of a number this large');
+        v = remainder(v, by);
+      } else return v;
     }
   }
   // Unary minus binds looser than ^, so -2^2 = -4.
@@ -202,10 +250,14 @@ export function evaluate(expr: string): Value {
     if (name === 'pow') return raise(args[0], args[1]);
     if (Object.hasOwn(EXACT_FUNCS, name)) return real(EXACT_FUNCS[name](...args));
     const numbers = args.map(toNumber);
+    if (numbers.some((n, k) => !Number.isFinite(n) || (n === 0 && !isZero(args[k]))))
+      fail(`${name} can't work with a number this ${numbers.every(Number.isFinite) ? 'small' : 'large'}`);
     const v = FUNCS[name](...numbers);
     // Infinity is a result past what a double holds, except from a logarithm: ln(0), log(8, 1).
     const none = Number.isNaN(v) || (!Number.isFinite(v) && /^l(n|og)/.test(name));
-    return none ? fail(`${name} has no real result for ${numbers.join(', ')}`) : real(v);
+    return none
+      ? fail(`${name} has no real result for ${numbers.join(', ')}`)
+      : real(exactIf(v, (exact) => isExact(name, exact, args)));
   }
 
   const v = expression();
