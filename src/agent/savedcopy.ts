@@ -44,6 +44,9 @@ const DELETED =
 const splitNotice = (title: string) =>
   `This conversation also went on in another window. Neither side is lost: this one is now saved as its own conversation, “${title}”.`;
 
+const emptiedNotice = (title: string) =>
+  `Every message of this conversation was deleted in another window. Those on screen here are saved again, as “${title}”.`;
+
 /** How much of a long title is kept in front of COPY, inside the 120 characters a title has (sessionTitle). */
 const COPIED_TITLE_CHARS = 100;
 const COPY = ' (second copy)';
@@ -140,7 +143,10 @@ export class SavedCopy {
     if (saved === 'changed') return this.split(this.seen, now, all);
     // The words cut elsewhere are still on screen here, and go on as the conversation they were. Its old id may be
     // another conversation's by now.
-    if (saved === 'emptied') return this.start(randomUUID(), now, overlaid(this.seen.about, all));
+    if (saved === 'emptied') {
+      this.notice = emptiedNotice(now.about.title ?? 'untitled');
+      return this.start(randomUUID(), now, overlaid(this.seen.about, all));
+    }
     if (saved !== 'deleted') return this.wrote(saved, now, about);
     this.gone = true;
     this.notice = DELETED;

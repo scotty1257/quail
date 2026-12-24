@@ -704,7 +704,8 @@ describe('changes that shorten a conversation on purpose', () => {
       cutConversation(emptied, 0);
       for (const text of after) await say(emptied, text);
 
-      expect(await type(s, 'the old subject')).toEqual([]);
+      const told = await type(s, 'the old subject');
+      expect(told).toEqual([expect.stringMatching(/deleted in another window.*saved again.*“first”/)]);
       const own = s.savedId ?? '';
       expect(saved(own)).toEqual(['first', 'the old subject']);
       expect(store.loadSessionById(own)?.title).toBe('first');
