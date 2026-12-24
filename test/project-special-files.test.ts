@@ -10,7 +10,7 @@ import { loadCommands } from '../src/custom/commands';
 import { scanSkills } from '../src/custom/skills';
 import { findServer, projectServerBinaries, SERVERS } from '../src/lsp/find';
 import { agentsDir } from '../src/paths';
-import { listProjectFiles } from '../src/repo/project';
+import { projectFiles } from '../src/repo/project';
 import { buildRepoIndex } from '../src/repo/repomap';
 import {
   isProjectTrusted,
@@ -143,7 +143,7 @@ describe('a named pipe where a project keeps a file quail looks at by itself', (
     pipe(join(project, 'piped.ts'), 'export function piped() {}\n');
     writeFileSync(join(project, 'plain.ts'), 'export function plain() {}\n');
     expect(apiIndex(config(), project)).toBeUndefined();
-    const index = await buildRepoIndex(project, listProjectFiles(project)!);
+    const index = await buildRepoIndex(project, projectFiles(project));
     expect([...index!.defs.keys()]).toEqual(['plain']);
   });
 });

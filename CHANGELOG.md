@@ -458,6 +458,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - What you said just before Quail stops is remembered: a redeploy of quail web or quitting the app no longer skips the last automatic memory save, and waits 10 seconds for it at most.
 - A tool call the model writes as text now runs when it uses another harness's name (`bash`, `Read`), different capitals or a prefix (`functions.read_file`), or has real line breaks or tabs inside its text. Before, the JSON showed as the reply and the turn ended. A normal call to `functions.read_file` now runs too.
 - JSON that an answer only shows, such as a tool's definition or a quoted example, is no longer run as a tool and cut out of the answer.
+- Editing a file that has one stray Windows line ending no longer adds more of them or rewrites every line, and an edit that changes nothing now says so instead of leaving an empty step for `/undo`.
+- Editing a file with mixed line endings no longer changes the ending of lines you didn't touch, and a very long edit no longer crashes.
+- quail no longer hangs when asked to read, edit or search a named pipe or a device such as `/dev/zero`; it says what the path is and leaves it alone. Opening a project whose `package.json`, `pyproject.toml` or TypeScript package file is one no longer hangs either.
+- Writing a file with the content it already has now says nothing changed, and leaves no empty step for `/undo`.
+- Searching a project that isn't a git repository now follows `.gitignore` and skips `node_modules`, `dist`, `build` and similar folders; grep still searches an ignored folder when you name it.
+- Edited files keep their Finder tags, and quail says when a file had another hard link.
+- A new code conversation starts with a map of the project as it is now, not as it was when quail first read it.
+- `read_file` reads files over 5 MB in parts, and UTF-16 text files are read as text, also when attached with @.
 
 ## [0.4.0] - 2026-12-11
 
