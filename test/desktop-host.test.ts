@@ -467,6 +467,18 @@ describe('session host', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it('says how many images each waiting message has, and nothing when none has any', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'one two three four five six seven eight', delayMs: 60 }];
+    await submit(sessionId, 'hi');
+    await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
+    expect(controllers('queue.updated').at(-1)).not.toHaveProperty('images');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await host.handle(request('turn.submit', { sessionId, text: 'look', images: [png, png], queue: true }));
+    expect(controllers('queue.updated').at(-1)).toMatchObject({ items: ['next', 'look'], images: [0, 2] });
+    await host.handle(request('turn.interrupt', { sessionId }));
+  });
+
   it('ends a turn the model failed as an error, interrupt or no interrupt asked', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     fake.script = [{ error: { status: 500, message: 'the model gave up' } }];

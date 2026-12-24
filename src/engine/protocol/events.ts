@@ -658,13 +658,14 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   /**
    * The messages that wait, oldest first. `ids` (1.25) names each of `items`, in their order, for `queue.send` and
    * `queue.recall`. `forOwner` (1.25) is the places in `items` of those that go only when a client sends one, whatever
-   * turn ends. Each is left out when it would be empty.
+   * turn ends. `images` (1.25) is how many images each of `items` has. Each is left out when it would say nothing.
    */
   z.strictObject({
     kind: z.literal('queue.updated'),
     items: z.array(z.string()),
     ids: z.array(z.string()).optional(),
     forOwner: z.array(z.number().int().nonnegative()).optional(),
+    images: z.array(z.number().int().nonnegative()).optional(),
   }),
   /**
    * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the

@@ -77,6 +77,8 @@ export interface ConversationState {
   queueIds: readonly string[];
   /** The places in `queue` of those that wait for the owner to send one, whatever turn ends. */
   queueForOwner: readonly number[];
+  /** How many images each message in `queue` has, in its order; none when no message has any. */
+  queueImages: readonly number[];
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
   /**
@@ -139,6 +141,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     queue: [],
     queueIds: [],
     queueForOwner: [],
+    queueImages: [],
     cardOutputs: {},
     awaiting: false,
     phase: { kind: 'idle' },
@@ -347,7 +350,13 @@ function applyController(s: ConversationState, c: Controller): ConversationState
     case 'prompt.closed':
       return { ...s, prompts: s.prompts.filter((p) => p.promptId !== c.promptId) };
     case 'queue.updated':
-      return { ...s, queue: c.items, queueIds: c.ids ?? [], queueForOwner: c.forOwner ?? [] };
+      return {
+        ...s,
+        queue: c.items,
+        queueIds: c.ids ?? [],
+        queueForOwner: c.forOwner ?? [],
+        queueImages: c.images ?? [],
+      };
     case 'status.changed': {
       // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
       const mode = isMode(c.mode) ? c.mode : s.status.mode;

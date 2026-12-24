@@ -139,9 +139,11 @@ export interface Moved {
   any: boolean;
   /** How many images were let go before they could be. */
   dropped: number;
+  /** How many images the messages queued there had: the page knows only their words, so these stay behind. */
+  waiting: number;
 }
 
-const NONE_MOVED: Moved = { any: false, dropped: 0 };
+const NONE_MOVED: Moved = { any: false, dropped: 0, waiting: 0 };
 /** The conversations that are gone and whose drafts moved to New: what still comes back to one goes there too. */
 const moved = new Map<string, Moved>();
 const listeners = new Set<() => void>();
@@ -188,8 +190,9 @@ function trim(): void {
 
 /** Gives New's box something of a conversation that is gone, and notes it for that conversation's page. */
 function takeHome(sessionId: string, late: Late): void {
-  const { any, dropped } = moved.get(sessionId) ?? NONE_MOVED;
+  const { any, dropped, ...before } = moved.get(sessionId) ?? NONE_MOVED;
   moved.set(sessionId, {
+    ...before,
     any: any || late.text !== '' || late.attached.length > 0,
     dropped: dropped + (late.dropped ?? 0),
   });
@@ -275,21 +278,28 @@ export const movedFrom = (sessionId: string): Moved | undefined => moved.get(ses
 
 /** What the page of a conversation that is gone says of what `left` it for New, or undefined when nothing did. */
 export function leftLine(left: Moved | undefined): string | undefined {
-  const { any, dropped: n } = left ?? NONE_MOVED;
-  if (!any && n === 0) return undefined;
-  if (!any)
-    return `${n === 1 ? 'An image you had not sent was' : `${n} images you had not sent were`} let go, because unsent images were taking up too much room.`;
-  const without = n === 0 ? '' : `, without ${n === 1 ? 'an image' : `${n} images`} that took up too much room`;
-  return `What you had not sent is in the message box on New${without}.`;
+  if (!left) return undefined;
+  const { any, dropped, waiting } = left;
+  const lines = [
+    any && 'What you had not sent is in the message box on New.',
+    dropped > 0 &&
+      `${dropped === 1 ? 'An image you had not sent was' : `${dropped} images you had not sent were`} let go, because unsent images were taking up too much room.`,
+    waiting > 0 &&
+      (waiting === 1
+        ? 'An image of a message that was waiting did not go along. Attach it again.'
+        : `${waiting} images of messages that were waiting did not go along. Attach them again.`),
+  ];
+  return lines.filter(Boolean).join(' ') || undefined;
 }
 
 /**
  * Takes what is `left` in a conversation that is gone to New's box, once. The page does so as soon as it hears, so it
- * does not matter how the owner leaves. A message still on its way there follows once it fails (arrive).
+ * does not matter how the owner leaves. A message still on its way there follows once it fails (arrive). The images of
+ * the messages queued there, `waitingImages`, can't come along.
  */
-export function moveHome(sessionId: string, left: Unsent | undefined): void {
+export function moveHome(sessionId: string, left: Unsent | undefined, waitingImages = 0): void {
   if (moved.has(sessionId)) return;
-  moved.set(sessionId, NONE_MOVED);
+  moved.set(sessionId, { ...NONE_MOVED, waiting: waitingImages });
   // Out first: counted twice, its images would push out another draft's.
   kept.delete(sessionId);
   if (left && !closed) takeHome(sessionId, left);

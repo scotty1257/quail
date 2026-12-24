@@ -383,9 +383,10 @@ function ConversationView({
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is left is read once, as the conversation goes.
   useEffect(() => {
     if (!gone) return;
-    const queue = conversations.get(sessionId)?.queue ?? [];
+    const { queue = [], queueImages = [] } = conversations.get(sessionId) ?? {};
+    const waitingImages = queueImages.reduce((sum, n) => sum + n, 0);
     const edit = editing ? unsentIn(composer) : undefined;
-    moveHome(sessionId, leftIn({ draft: unsentStore.get(sessionId), edit, queue }));
+    moveHome(sessionId, leftIn({ draft: unsentStore.get(sessionId), edit, queue }), waitingImages);
   }, [gone, sessionId]);
   const movedHere = () => movedFrom(sessionId);
   const left = useSyncExternalStore(subscribeUnsent, movedHere, movedHere);

@@ -312,7 +312,11 @@ describe('what is left in a conversation that is gone', () => {
     unsentStore.arrive('a', { text: 'one', attached: [] });
     expect(leftLine(movedFrom('a'))).toBe(`${text}.`);
     unsentStore.arrive('a', { text: 'two', attached: [], dropped: 1 });
-    expect(leftLine(movedFrom('a'))).toBe(`${text}, without an image that took up too much room.`);
+    expect(leftLine(movedFrom('a'))).toBe(
+      `${text}. An image you had not sent was let go, because unsent images were taking up too much room.`,
+    );
+    moveHome('b', undefined, 1);
+    expect(leftLine(movedFrom('b'))).toBe('An image of a message that was waiting did not go along. Attach it again.');
   });
 
   it('is no longer said to be on New once it has left the box there', () => {

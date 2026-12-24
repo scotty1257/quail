@@ -325,6 +325,16 @@ describe('a conversation deleted on another device while it is on screen', () =>
     expect(p.unsentStore.get()?.text).toBe('count the owls\n\nand the quail\n\nhalf a thought');
     await p.leave();
   });
+
+  it('says that the images of the messages still queued did not go along', async () => {
+    const queue = ['count the owls', 'and the quail'];
+    const p = await shown({ ...emptyConversation({ title: 'Coveys' }), queue, queueImages: [1, 2] });
+    await p.goes();
+    expect(p.container.textContent).toContain(
+      `${GOES_ALONG} 3 images of messages that were waiting did not go along. Attach them again.`,
+    );
+    await p.leave();
+  });
 });
 
 describe('a conversation that can not be opened, its project removed say', () => {

@@ -1393,11 +1393,13 @@ function heldBack(queue: Input[]): Input[] {
 const queueFrame = ({ queue }: Live) => {
   const forOwner = queue.flatMap((input, i) => (input.heldWith ? [i] : []));
   const ids = queue.map((input) => input.id ?? '');
+  const images = queue.map((input) => input.images?.length ?? 0);
   return {
     kind: 'queue.updated' as const,
     items: queue.map(queueLabel),
     ...(ids.length ? { ids } : {}),
     ...(forOwner.length ? { forOwner } : {}),
+    ...(images.some((n) => n > 0) ? { images } : {}),
   };
 };
 

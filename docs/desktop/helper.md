@@ -431,7 +431,7 @@ open in the engine that gave it.
 
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
-left out when there are none.
+left out when there are none. In `images` it says how many images each of them has, and leaves it out when none has any.
 
 1.25 also adds one method, `copy.done`, and an optional `copyId` on the `client.effect` that copies. A browser can refuse
 its clipboard, so the engine no longer says "Copied answer" as it sends the text: the client copies it and answers
