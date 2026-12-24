@@ -14,6 +14,7 @@ import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
+import { watchWrites } from './helpers';
 
 const fake = new FakeOllama();
 const saved = { QUAIL_DATA_DIR: process.env.QUAIL_DATA_DIR, QUAIL_DB: process.env.QUAIL_DB };
@@ -42,11 +43,9 @@ function terminal() {
   stdout.frames = [];
   stdout.columns = 120;
   stdout.rows = 40;
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    stdout.frames.push(String(chunk));
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    stdout.frames.push(chunk);
+  });
   return { stdin, stdout, last: () => stdout.frames.at(-1) ?? '' };
 }
 

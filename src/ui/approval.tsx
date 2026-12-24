@@ -1,11 +1,11 @@
 import { Box, Text } from 'ink';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
 import { TextInput } from './input';
-import { useKeyInput } from './keyinput';
+import { useKeyInput, useShownFor } from './keyinput';
 import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
 import { canAnswerApproval } from './typeahead';
@@ -38,9 +38,8 @@ export function Approval({
   maxPreviewLines?: number;
 }) {
   const [sel, setSel] = useState(0);
-  // When this request appeared: keys typed ahead of it must not answer it.
-  const shown = useRef<{ req: ApprovalRequest; at: number }>({ req, at: Date.now() });
-  if (shown.current.req !== req) shown.current = { req, at: Date.now() };
+  // Keys typed ahead of this request must not answer it.
+  const shownFor = useShownFor(req);
   const [offset, setOffset] = useState(0);
   const [feedback, setFeedback] = useState(false);
   // run_command: change the command before running it.
@@ -81,7 +80,7 @@ export function Approval({
       if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
       if (key.upArrow) return setSel((s) => (s - 1 + options.length) % options.length);
       if (key.downArrow) return setSel((s) => (s + 1) % options.length);
-      if (!canAnswerApproval(key, Date.now() - shown.current.at)) return;
+      if (!canAnswerApproval(key, shownFor())) return;
       if (key.return) choose(sel);
       else if (key.escape) onAnswer('no');
       else if (/^[1-9]$/.test(input) && Number(input) <= options.length) choose(Number(input) - 1);

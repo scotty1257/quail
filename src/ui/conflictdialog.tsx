@@ -1,8 +1,8 @@
 import { Box, Text } from 'ink';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
-import { useKeyInput } from './keyinput';
+import { useKeyInput, useShownFor } from './keyinput';
 import { detab } from './markdown';
 import { theme } from './theme';
 
@@ -24,9 +24,8 @@ export function ConflictDialog({
   maxPreviewLines?: number;
 }) {
   const [state, setState] = useState<ConflictState>({ sel: 0, offset: 0 });
-  // When this prompt appeared: keys typed ahead of it must not answer it.
-  const shown = useRef({ prompt, at: Date.now() });
-  if (shown.current.prompt !== prompt) shown.current = { prompt, at: Date.now() };
+  // Keys typed ahead of this prompt must not answer it.
+  const shownFor = useShownFor(prompt);
   const rows = wrapAnsi(detab(prompt.preview), Math.max(20, width - 6), { hard: true, trim: false }).split('\n');
   const fit = Math.max(4, maxPreviewLines);
   const scrolls = rows.length > fit;
@@ -37,7 +36,7 @@ export function ConflictDialog({
       options: prompt.options.length,
       rows: rows.length,
       fit,
-      ms: Date.now() - shown.current.at,
+      ms: shownFor(),
     });
     if ('choose' in r) onChoose(prompt.options[r.choose].value);
     else setState(r.state);

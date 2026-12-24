@@ -11,6 +11,7 @@ import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
+import { watchWrites } from './helpers';
 
 /*
  * /context in the running terminal app: the panel takes the keys where the /model picker does, in place of the prompt
@@ -79,15 +80,13 @@ function app(
   let frame = '';
   const plain = () => frame.replace(/\x1b\][^\x07]*\x07/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   let press = o.press;
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    frame = String(chunk);
+  watchWrites(stdout, (chunk) => {
+    frame = chunk;
     if (press && plain().includes(press.on)) {
       stdin.push(press.keys);
       press = undefined;
     }
-    return write(chunk);
-  }) as typeof stdout.write;
+  });
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,

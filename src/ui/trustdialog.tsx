@@ -1,8 +1,8 @@
 import { Box, render, Text } from 'ink';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import type { TrustNeeds } from '../settings';
 import type { ConflictState } from './conflict';
-import { useKeyInput } from './keyinput';
+import { useKeyInput, useShownFor } from './keyinput';
 import { theme } from './theme';
 import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from './trustpicker';
 
@@ -12,12 +12,12 @@ import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from
  */
 export function TrustPicker({ needs, onChoose }: { needs: TrustNeeds; onChoose: (c: TrustChoice) => void }) {
   const [state, setState] = useState<ConflictState>({ sel: 0, offset: 0 });
-  // When the picker appeared: keys typed while quail was starting must not answer it.
-  const shownAt = useRef(Date.now());
+  // Keys typed while quail was starting must not answer it.
+  const shownFor = useShownFor(needs);
   const text = trustPickerText(needs);
 
   useKeyInput((input, key) => {
-    const r = trustPickerKey(state, input, key, Date.now() - shownAt.current);
+    const r = trustPickerKey(state, input, key, shownFor());
     if ('choose' in r) onChoose(r.choose);
     else setState(r.state);
   });

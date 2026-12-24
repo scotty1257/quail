@@ -11,6 +11,7 @@ import { NO_ANSWER } from '../src/interaction/question';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { FakeOllama, type FakeRequest, type Reply } from './fake-ollama';
+import { watchWrites } from './helpers';
 
 /*
  * A question in the running terminal app: the model calls ask_user, the box takes the place of the approval box, and
@@ -78,11 +79,9 @@ function terminal(columns: number, rows: number) {
   stdout.columns = columns;
   stdout.rows = rows;
   const frames: string[] = [];
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    frames.push(String(chunk));
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    frames.push(chunk);
+  });
   const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
   return { stdin, stdout, last: () => plain(frames.at(-1) ?? '') };
 }

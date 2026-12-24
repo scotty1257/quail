@@ -30,3 +30,17 @@ export function stubHome(home: string) {
   vi.stubEnv('HOME', home);
   vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
 }
+
+/**
+ * Calls `see` with everything Ink draws on `stdout`. Each write goes on with its callback, which tells Ink that the
+ * frame is out: a box that asks something takes no answer before that (useShownFor). Ink's empty write, made only to
+ * get that callback, is not a frame.
+ */
+export function watchWrites(stdout: NodeJS.WriteStream, see: (text: string) => void): void {
+  const write = stdout.write.bind(stdout) as (...args: unknown[]) => boolean;
+  stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
+    const text = String(chunk);
+    if (text) see(text);
+    return write(chunk, ...rest);
+  }) as typeof stdout.write;
+}
