@@ -38,9 +38,28 @@ export async function inPage({ entry, body, css = '', script }: PageRun): Promis
     join(dir, 'index.html'),
     `<!doctype html><meta charset="utf-8"><style>${css}</style>${body}<script src="page.js"></script>`,
   );
-  writeFileSync(
-    join(dir, 'main.cjs'),
-    `const { app, BrowserWindow } = require('electron');
+  writeFileSync(join(dir, 'main.cjs'), pageMain(dir, script));
+  const { stdout } = await promisify(execFile)(electronBinary(), [join(dir, 'main.cjs')], {
+    env: { HOME: dir, PATH: '/usr/bin:/bin' },
+    timeout: 40_000,
+  });
+  const out = JSON.parse(stdout.split('@@')[1]);
+  if (out.error) throw new Error(out.error);
+  return out.value;
+}
+
+/** The path of the Electron binary in node_modules. */
+export function electronBinary(): string {
+  return createRequire(resolve('package.json'))('electron') as unknown as string;
+}
+
+/**
+ * The main process of `inPage`'s Electron: loads `dir`'s index.html, runs `script` in it and prints its answer. When the
+ * test run is killed first, printing fails with EPIPE; unhandled, Electron would show that in an error dialog.
+ */
+export function pageMain(dir: string, script: string): string {
+  return `const { app, BrowserWindow } = require('electron');
+process.stdout.on('error', () => app.exit(1));
 app.setPath('userData', ${JSON.stringify(join(dir, 'ud'))});
 app.dock?.hide();
 app.whenReady().then(async () => {
@@ -52,16 +71,7 @@ app.whenReady().then(async () => {
   })()`)}, true).then((value) => ({ value }), (e) => ({ error: String(e?.stack ?? e) }));
   process.stdout.write('@@' + JSON.stringify(out) + '@@');
   app.exit(0);
-});`,
-  );
-  const electron = createRequire(resolve('package.json'))('electron') as unknown as string;
-  const { stdout } = await promisify(execFile)(electron, [join(dir, 'main.cjs')], {
-    env: { HOME: dir, PATH: '/usr/bin:/bin' },
-    timeout: 40_000,
-  });
-  const out = JSON.parse(stdout.split('@@')[1]);
-  if (out.error) throw new Error(out.error);
-  return out.value;
+});`;
 }
 
 /**
