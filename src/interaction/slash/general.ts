@@ -324,7 +324,7 @@ export function cmdRename(ctx: CommandContext) {
 export async function cmdDoctor(ctx: CommandContext) {
   const { host } = ctx;
   const s = host.session();
-  host.say(doctorMarkdown(await runDoctor(s.config, { tty: host.tty, cwd: s.cwd })));
+  host.say(doctorMarkdown(await runDoctor(s.config, { tty: host.tty ?? null, cwd: s.cwd })));
 }
 
 export function cmdContext(ctx: CommandContext) {

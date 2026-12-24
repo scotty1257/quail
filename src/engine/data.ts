@@ -197,7 +197,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'config.set':
       return configSet(ctx.config, frame.params.key, frame.params.value, ctx.operator === true);
     case 'doctor.run': {
-      const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: { isTTY: false } })))();
+      const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: null })))();
       return ok<'doctor.run'>({ checks, markdown: doctorMarkdown(checks) });
     }
     case 'stats.get': {

@@ -12,7 +12,7 @@ import { unsentStore } from '../web/src/unsent';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { ExtensionsPage, ExtensionsView } from '../web/src/views/Extensions';
-import { HealthPage, HealthStats } from '../web/src/views/Health';
+import { HealthPage, HealthStats, lastCheckedText } from '../web/src/views/Health';
 import {
   CHOOSE_FOLDER,
   folderChoices,
@@ -1327,6 +1327,12 @@ describe('the health page', () => {
     const out = html(createElement(HealthPage, { request: (async () => ({})) as never, version: '0.42.0' }));
     expect(out).toContain('Quail 0.42.0');
     expect(badNesting(out)).toEqual([]);
+  });
+
+  it("says when the checks last ran to the second, so two presses in a minute read apart, on the reader's clock", () => {
+    const at = new Date(2026, 11, 24, 14, 32, 5).getTime();
+    expect(lastCheckedText(at, 'en-GB')).toBe('Last checked at 14:32:05.');
+    expect(lastCheckedText(at, 'en-US')).toMatch(/^Last checked at 2:32:05\sPM\.$/);
   });
 
   it('shows the usage numbers as a stats list and a table', () => {

@@ -25,6 +25,8 @@ export type Request = Connection['request'];
 export interface Loaded<T> {
   data?: T;
   error?: string;
+  /** An answer is on its way: the first one, or a newer one than `data`. */
+  loading?: boolean;
   reload: () => void;
 }
 
@@ -36,26 +38,30 @@ export interface Loaded<T> {
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
+  const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the caller names what the load depends on.
   useEffect(() => {
     let live = true;
+    setLoading(true);
     load()
       .then((d) => {
         if (!live) return;
         setData(d);
         setError(undefined);
+        setLoading(false);
       })
       .catch((e: Error) => {
         if (!live) return;
         setError(e.message);
+        setLoading(false);
         if (connectionDropped(e)) setTick((t) => t + 1);
       });
     return () => {
       live = false;
     };
   }, [...deps, tick]);
-  return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
+  return { data, error, loading, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 /**

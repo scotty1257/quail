@@ -9,6 +9,7 @@ import { effectiveMcpServers } from '../src/extensions/mcpservers';
 import { setItemEnabled, setPluginEnabled, skillItemId } from '../src/extensions/state';
 import type { McpServerConfig } from '../src/mcp/transport';
 import { extensionsStatePath, skillsDir } from '../src/paths';
+import { tildify } from '../src/util/format';
 import { installPlugins, put } from './fake-plugins';
 
 const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -200,6 +201,12 @@ describe('buildCatalog', () => {
     put(extensionsStatePath(), '{not json');
     const catalog = buildCatalog(undefined, undefined, configWith({}));
     expect(catalog.skippedPlugins).toEqual([{ id: 'gone@market', reason: expect.any(String) }]);
-    expect(catalog.broken).toMatch(/JSON/);
+    expect(catalog.broken).toBe(
+      [
+        `Quail can't use ${tildify(extensionsStatePath())}: it isn't valid JSON.`,
+        'Fix or delete it, then open this page again.',
+        'Until then every plugin is off, and the skills you turned off are on.',
+      ].join(' '),
+    );
   });
 });

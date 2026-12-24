@@ -4,6 +4,7 @@ import { type Config, loadConfig } from '../config';
 import { type Skill, type SkillOrigin, scanSkills } from '../custom/skills';
 import type { McpStatus } from '../mcp';
 import type { McpServerConfig } from '../mcp/transport';
+import { extensionsStatePath } from '../paths';
 import { skillFolders } from '../settings';
 import { tildify } from '../util/format';
 import { mergeMcpServers } from './mcpservers';
@@ -78,7 +79,7 @@ export interface Catalog {
   plugins: CatalogPlugin[];
   /** Plugins Claude Code lists that quail can't read, with why. */
   skippedPlugins: { id: string; reason: string }[];
-  /** Why extensions.json couldn't be read, when it couldn't: every switch then shows its default and can't change. */
+  /** What to do about an extensions.json that can't be read: every switch then shows its default and can't change. */
   broken?: string;
 }
 
@@ -97,8 +98,17 @@ export function buildCatalog(cwd: string | undefined, status?: McpStatus[], conf
     servers: serverRows(config, state, enabled, status),
     plugins: scan.plugins.map((p) => pluginRow(p, on.has(p.id))),
     skippedPlugins: scan.skipped,
-    ...(state.broken ? { broken: state.broken } : {}),
+    ...(state.broken ? { broken: brokenStateText(state.broken) } : {}),
   };
+}
+
+/** The page's words for an extensions.json that can't be read: which file, why, what to do, and what holds meanwhile. */
+function brokenStateText(why: string): string {
+  return [
+    `Quail can't use ${tildify(extensionsStatePath())}: ${why}.`,
+    'Fix or delete it, then open this page again.',
+    'Until then every plugin is off, and the skills you turned off are on.',
+  ].join(' ');
 }
 
 /** Every skill a scan saw: loaded, turned off, shadowed, broken or waiting for /trust, sorted by name. */

@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { RequestError } from '../web/src/connection';
 import { getCollapsed, setCollapsed } from '../web/src/sidebar';
 import { type Request, shortDate } from '../web/src/views/page';
-import { type FakeNode, installFakeWindow } from './fake-dom';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * The settings and home pages in a running page: React's client renderer on a fake document, so their effects load
@@ -16,6 +16,13 @@ const seen = vi.hoisted(() => ({
   number: undefined as
     | { onChange: (value: number | null) => void; onBlur: () => void; onEnter: () => void; value: number | null }
     | undefined,
+  /** What the device answers when the enrol page asks it for a passkey. */
+  enrol: (): Promise<void> => Promise.resolve(),
+}));
+
+vi.mock('../web/src/webauthn', async (original) => ({
+  ...(await original<typeof import('../web/src/webauthn')>()),
+  enrolPasskey: () => seen.enrol(),
 }));
 
 vi.mock('@astryxdesign/core/NumberInput', () => ({
@@ -36,12 +43,16 @@ let win = installFakeWindow();
 let createRoot: typeof import('react-dom/client').createRoot;
 let Settings: typeof import('../web/src/views/Settings');
 let Home: typeof import('../web/src/views/Home');
+let Health: typeof import('../web/src/views/Health');
+let SignIn: typeof import('../web/src/views/SignIn');
 const mounted: { root: Root; node: FakeNode }[] = [];
 
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   Settings = await import('../web/src/views/Settings');
   Home = await import('../web/src/views/Home');
+  Health = await import('../web/src/views/Health');
+  SignIn = await import('../web/src/views/SignIn');
 });
 
 beforeEach(() => {
@@ -161,6 +172,62 @@ describe('a number field saves on commit', () => {
       ['maxSteps', 13],
       ['maxSteps', 14],
     ]);
+  });
+});
+
+describe('the enrol page', () => {
+  it("says a passkey wasn't created when that is cancelled, and what to press, not the browser's own error", async () => {
+    // Chrome's words for a cancel, a time-out and a device that has no way to make one.
+    const raw =
+      'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy';
+    seen.enrol = () => Promise.reject(Object.assign(new Error(raw), { name: 'NotAllowedError' }));
+    const signedIn = vi.fn();
+    const node = await mount(createElement(SignIn.Enroll, { onSignedIn: signedIn, token: 'abc' }));
+    const submit = () => act(async () => void node.querySelector('form')?.dispatchEvent(new FakeEvent('submit')));
+    await submit();
+    expect(node.querySelector('[role="alert"]')?.textContent).toBe(
+      'No passkey was created: it was cancelled, or it took too long. Press Create a passkey to try again.',
+    );
+    // The next try starts without the last one's message, and any other failure keeps its own words.
+    seen.enrol = () => new Promise(() => {});
+    await submit();
+    expect(node.querySelector('[role="alert"]')).toBeNull();
+    expect(signedIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('Check again on the health page', () => {
+  it('says it is checking until the checks are back, then when they last ran', async () => {
+    const runs: ((markdown: string) => void)[] = [];
+    const request = ((method: string) =>
+      new Promise((resolve) => {
+        if (method === 'doctor.run') runs.push((markdown) => resolve({ checks: [], markdown } as never));
+      })) as Request;
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 24, 9, 5, 1) });
+    try {
+      const node = await mount(createElement(Health.HealthPage, { request }));
+      const button = () => node.querySelector('.page-actions')?.querySelector('button') as FakeNode;
+      expect(button().textContent).toBe('Checking…');
+      /** What the page's status lines say; Astryx keeps an empty one of its own. */
+      const says = () => node.querySelectorAll('[role="status"]').flatMap((s) => s.textContent || []);
+      expect(says()).toEqual([]);
+      await act(async () => runs[0]('Node is fine'));
+      const first = Health.lastCheckedText(Date.now());
+      expect(says()).toEqual([first]);
+      expect(button().textContent).toBe('Check again');
+
+      await act(async () => void button().dispatchEvent(new FakeEvent('click')));
+      expect(button().textContent).toBe('Checking…');
+      // The last results stay on the page while it checks.
+      expect(node.textContent).toContain('Node is fine');
+      vi.setSystemTime(new Date(2026, 11, 24, 9, 5, 9));
+      await act(async () => runs[1]('Node is fine'));
+      expect(button().textContent).toBe('Check again');
+      expect(says()).toEqual([Health.lastCheckedText(Date.now())]);
+      expect(Health.lastCheckedText(Date.now())).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

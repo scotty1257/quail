@@ -19,12 +19,14 @@ import { voiceCheck, voiceOutputCheck } from './voice';
 
 /**
  * Everything quail depends on, checked in order; `cwd` is the project whose skills count, and `progress` hears about a
- * slow step before it starts. In the desktop app (`inApp`) the advice names what can be done there. Never throws.
+ * slow step before it starts. In the desktop app (`inApp`) the advice names what can be done there. `tty` is the
+ * terminal to check, stdout when left out; null is a page, which has none and needs none, so the check is left out.
+ * Never throws.
  */
 export async function runDoctor(
   config: Config,
   o: {
-    tty?: { isTTY?: boolean; columns?: number };
+    tty?: { isTTY?: boolean; columns?: number } | null;
     cwd?: string;
     progress?: (line: string) => void;
     inApp?: boolean;
@@ -49,8 +51,8 @@ export async function runDoctor(
     voiceOutputCheck(config, inApp),
     ...[desktopEnvCheck()].filter((c) => c !== undefined),
     await screenCheck(process.platform, o.progress, inApp),
-    // The app's engine has no terminal to draw in, and needs none.
-    ...(inApp ? [] : [terminalCheck(config, o.tty ?? process.stdout)]),
+    // A page has no terminal to draw in, and neither has the app's engine.
+    ...(o.tty === null || inApp ? [] : [terminalCheck(config, o.tty ?? process.stdout)]),
     // The container sets QUAIL_CLOUD: only there do the volume, origin and passkeys decide whether quail works.
     ...(process.env.QUAIL_CLOUD === '1' ? cloudChecks(config) : []),
   ];

@@ -50,6 +50,15 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
 }
 
 /**
+ * Why no passkey was created. The browser's own error for a cancel or a time-out is a sentence about its rules with a
+ * w3.org address; the link still works after either, so this says to press the button again.
+ */
+const enrolFailure = (e: Error): string =>
+  e.name === 'NotAllowedError'
+    ? 'No passkey was created: it was cancelled, or it took too long. Press Create a passkey to try again.'
+    : e.message;
+
+/**
  * Registers this device with the one-time link `quail web enroll` printed. The token is in the address's fragment,
  * which never reaches the server's logs; without one the page says how to get a link.
  */
@@ -76,6 +85,7 @@ export function Enroll({
         className="sign-in-form"
         onSubmit={(e) => {
           e.preventDefault();
+          setError(undefined);
           run(async () => {
             await enrolPasskey(token, device.trim() || 'browser');
             return true;
@@ -85,7 +95,7 @@ export function Enroll({
               history.replaceState(null, '', '/');
               onSignedIn();
             })
-            .catch((err: Error) => setError(err.message));
+            .catch((err: Error) => setError(enrolFailure(err)));
         }}
       >
         <TextInput label="Device name" value={device} onChange={setDevice} placeholder="iPhone" />

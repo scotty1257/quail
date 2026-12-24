@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { doctorReport, runDoctor } from '../src/doctor';
+import { serveData } from '../src/engine/data';
+import { cmdDoctor } from '../src/interaction/slash/general';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -81,6 +83,31 @@ import { join } from 'node:path';
 import { thinkingCheck } from '../src/doctor/models';
 import { diskUsage } from '../src/doctor/setup';
 import { resetCalibrationCache, updateCalibration } from '../src/llm/calibration';
+
+describe('the terminal check', () => {
+  /** The checks a page's Health shows, from the engine it talks to. */
+  const onHealth = async (config: ReturnType<typeof offline>) => {
+    const ctx = { config, cwdOf: () => undefined, isLive: () => false };
+    const served = await serveData(ctx, { kind: 'request', requestId: 'r', method: 'doctor.run', params: {} });
+    if (!served.ok) throw new Error(served.error.message);
+    return (served.result as { markdown: string }).markdown;
+  };
+
+  it('is left out of a page, which needs none, and stays in quail doctor', async () => {
+    noHostedKeys();
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const piped = await runDoctor(offline(), { tty: { isTTY: false } });
+    expect(piped.find((c) => c.name === 'Terminal')?.detail).toContain('stdout is not a terminal');
+
+    expect(await onHealth(offline())).not.toContain('Terminal');
+    // /doctor typed in a page's conversation: its host has no terminal either.
+    const say = vi.fn();
+    const host = { session: () => ({ config: offline(), cwd: tmpdir() }), say };
+    await cmdDoctor({ host } as unknown as Parameters<typeof cmdDoctor>[0]);
+    expect(say.mock.calls[0][0]).toContain('**Node.js**');
+    expect(say.mock.calls[0][0]).not.toContain('Terminal');
+  });
+});
 
 describe('diskUsage', () => {
   it('adds up files under a directory', () => {
