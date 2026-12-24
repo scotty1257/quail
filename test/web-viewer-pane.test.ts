@@ -20,7 +20,14 @@ import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
  */
 const drawing = vi.hoisted(() => ({
   /** What the pane's renderers were given, newest last. */
-  made: [] as { meshId?: string; colors?: object; drawnIn?: object; disposed?: boolean }[],
+  made: [] as {
+    meshId?: string;
+    colors?: object;
+    drawnIn?: object;
+    disposed?: boolean;
+    /** The browser takes its WebGL back from the renderer (true) or gives it again. */
+    onContext?: (lost: boolean) => void;
+  }[],
   /** How often a renderer was asked for, given or not. */
   tried: 0,
   /** The browser gives no WebGL. */
@@ -35,7 +42,11 @@ vi.mock('../web/src/viewer/renderer', () => ({
     /** The colours of the last drawing. */
     drawnIn?: object;
     disposed?: boolean;
-    constructor() {
+    constructor(
+      _canvas: unknown,
+      _labels?: unknown,
+      readonly onContext?: (lost: boolean) => void,
+    ) {
       drawing.tried++;
       if (drawing.broken) throw new Error('no WebGL');
       drawing.made.push(this);
@@ -265,6 +276,15 @@ async function page(start: Partial<ConversationState> = {}) {
       button.dispatchEvent(new FakeEvent('click'));
     });
   };
+  /** What the 3D viewer says in place of the part. */
+  const note = () => node.querySelector('.view3d-note')?.textContent;
+  /** Whether the viewer's canvases are out of sight (app.css): a browser paints one whose WebGL it took white. */
+  const canvasesHidden = () => node.querySelector('.view3d-stage.undrawn') !== null;
+  /** Whether the viewer's own controls can be used. */
+  const usable = () =>
+    [...node.querySelectorAll('button')].some(
+      (b) => b.textContent === 'Fit' && !b.hasAttribute('disabled') && b.getAttribute('aria-disabled') !== 'true',
+    );
   /** Whether a pane is on the page. */
   const shows = (pane: '.view3d' | '.mockups-pane') => node.querySelector(pane) !== null;
   /** The page gone and loaded again, with what the engine and the browser remember. */
@@ -287,6 +307,9 @@ async function page(start: Partial<ConversationState> = {}) {
     focused,
     buttons,
     press,
+    note,
+    canvasesHidden,
+    usable,
     shows,
     reload,
     fetches: () => parts.length,
@@ -410,6 +433,85 @@ describe('the colours the part is drawn in', () => {
     expect(drawing.made).toEqual([pane]);
     expect(pane.meshId).toBe('mesh-1');
     context.mockRestore();
+  });
+});
+
+describe('what the viewer says when nothing can be drawn', () => {
+  /** Runs the page as the Quail app's, which has a View menu and no browser settings. */
+  const inTheApp = () => vi.stubGlobal('quailDesktop', { onCommand: () => () => {} });
+  afterEach(() => vi.stubGlobal('quailDesktop', undefined));
+
+  it.each([
+    [
+      'a browser',
+      () => {},
+      "This browser could not start WebGL, so the part can't be drawn. Reload the page. If that doesn't help, check that hardware acceleration is on in the browser's settings, then restart the browser.",
+    ],
+    [
+      'the app',
+      inTheApp,
+      "Quail could not start WebGL, so the part can't be drawn. Choose Reload in the View menu. If that doesn't help, quit Quail and open it again.",
+    ],
+  ])('keeps saying what to do about WebGL in %s until it starts, whatever comes of the part', async (_, run, says) => {
+    run();
+    drawing.broken = true;
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    expect(p.note()).toBe(says);
+    await p.partsArrive();
+    expect(p.note()).toBe(says);
+    expect(p.usable()).toBe(false);
+    await act(async () => p.open('mesh-2', 2));
+    await p.partsFail(new RequestError('tooLarge', 'This part is too large.'));
+    expect(p.note()).toBe(says);
+
+    // The pane tries again whenever it is opened.
+    drawing.broken = false;
+    await p.press('Close the 3D viewer');
+    await p.press('Show the 3D viewer');
+    await p.partsArrive();
+    expect(p.note()).toBeUndefined();
+    expect(p.usable()).toBe(true);
+  });
+
+  it.each([
+    [
+      'a browser',
+      () => {},
+      "The browser stopped drawing 3D. The part should come back by itself. If it doesn't, reload the page.",
+    ],
+    [
+      'the app',
+      inTheApp,
+      "Quail stopped drawing 3D. The part should come back by itself. If it doesn't, choose Reload in the View menu.",
+    ],
+  ])('says so in %s while WebGL is lost midway, also when another part comes', async (_, run, says) => {
+    run();
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.partsArrive();
+    expect(p.note()).toBeUndefined();
+    await act(async () => drawing.made.at(-1)?.onContext?.(true));
+    expect(p.note()).toBe(says);
+    expect(p.canvasesHidden()).toBe(true);
+    await act(async () => p.open('mesh-2', 2));
+    await p.partsArrive();
+    expect(p.note()).toBe(says);
+    expect(p.usable()).toBe(false);
+    await act(async () => drawing.made.at(-1)?.onContext?.(false));
+    expect(p.note()).toBeUndefined();
+    expect(p.canvasesHidden()).toBe(false);
+    expect(p.usable()).toBe(true);
+  });
+
+  it("stops saying that a part could not be loaded once the scene's part is here", async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.partsFail(new RequestError('tooLarge', 'This part is too large.'));
+    expect(p.note()).toBe('The part could not be loaded: This part is too large.');
+    await act(async () => p.open('mesh-2', 2));
+    await p.partsArrive();
+    expect(p.note()).toBeUndefined();
   });
 });
 

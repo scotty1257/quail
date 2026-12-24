@@ -8786,7 +8786,15 @@ button.row-title:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--spacing-3);
+  text-align: center;
+  text-wrap: balance;
   pointer-events: none;
+}
+
+/* A browser paints a canvas whose WebGL it took back white, in the dark theme too, which the note can't be read on. */
+.view3d-stage.undrawn > canvas {
+  visibility: hidden;
 }
 
 /* Read by the pane for the selection's outline: never shown. */

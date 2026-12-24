@@ -13,6 +13,7 @@ import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
 import { type Connection, connectionDropped } from '../connection';
+import { desktopBridge } from '../desktop';
 import { Xmark } from '../icons';
 import type { Conversations } from '../store';
 import { getTheme, type Theme, useTheme } from '../theme';
@@ -143,6 +144,26 @@ function drawnOnce<T>(part: WirePart, scene: Scene, draw: (r: PartRenderer) => T
   }
 }
 
+/** The pane's WebGL: there, never started, or taken back by the browser for now. */
+type Graphics = 'on' | 'none' | 'lost';
+
+/**
+ * What the pane says while it has no WebGL to draw the part with, and what the owner can do about it. Measured in
+ * Chromium by crashing its graphics process: it gives WebGL back by itself after the first crash, after the second only
+ * to a reloaded page, and after the fourth not even then. The Quail app has no setting for hardware acceleration.
+ */
+function graphicsNote(graphics: Graphics): string | undefined {
+  if (graphics === 'on') return undefined;
+  const inApp = desktopBridge() !== undefined;
+  if (graphics === 'lost')
+    return inApp
+      ? "Quail stopped drawing 3D. The part should come back by itself. If it doesn't, choose Reload in the View menu."
+      : "The browser stopped drawing 3D. The part should come back by itself. If it doesn't, reload the page.";
+  return inApp
+    ? "Quail could not start WebGL, so the part can't be drawn. Choose Reload in the View menu. If that doesn't help, quit Quail and open it again."
+    : "This browser could not start WebGL, so the part can't be drawn. Reload the page. If that doesn't help, check that hardware acceleration is on in the browser's settings, then restart the browser.";
+}
+
 /**
  * The 3D viewer pane: the part drawn with WebGL, preset views, a selection filter, a clip and flags. Drag orbits,
  * right-drag or shift-drag pans, the wheel zooms, a click selects (shift-click adds), and a click on a flag's box opens
@@ -172,9 +193,10 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
   /** The mesh the engine's scene is drawn over: a snapshot waits until the part drawn is that one. */
   const sceneMesh = useRef<string | undefined>(undefined);
   const frameRequest = useRef(0);
-  const [error, setError] = useState<string>();
+  /** Why the scene's part could not be loaded. Kept apart from `graphics`: a part that comes says nothing of WebGL. */
+  const [partError, setPartError] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const [contextLost, setContextLost] = useState(false);
+  const [graphics, setGraphics] = useState<Graphics>('on');
   const [kind, setKind] = useState<PieceKind>('face');
   /** The clip the controls show: the owner's while sends are on the way, else the engine's. */
   const [clip, setClip] = useState<Clip | null>(null);
@@ -279,15 +301,14 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
     let made: PartRenderer;
     try {
       made = new PartRenderer(el, labels.current ?? undefined, (lost) => {
-        setContextLost(lost);
+        setGraphics(lost ? 'lost' : 'on');
         if (!lost) made.render();
       });
     } catch {
-      setError(
-        'This browser could not start WebGL, so the part cannot be drawn. Check that hardware acceleration is on.',
-      );
+      setGraphics('none');
       return;
     }
+    setGraphics('on');
     renderer.current = made;
     const observer = new ResizeObserver(() => {
       made.resize(el.clientWidth, el.clientHeight, devicePixelRatio);
@@ -339,14 +360,14 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
           bounds.current = part.bounds;
           renderer.current?.setPart(part, part.meshId);
           setLoading(false);
-          setError(undefined);
+          setPartError(undefined);
           redraw();
         },
         (e: Error) => {
           if (!alive) return;
           // The next scene asks again.
           meshId = undefined;
-          setError(`The part could not be loaded: ${e.message}`);
+          setPartError(`The part could not be loaded: ${e.message}`);
         },
       );
     });
@@ -460,10 +481,8 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
   const changeClip = (next: Partial<Clip> | null) =>
     clipTo(next === null ? null : { axis: 'z', position: 0.5, flip: false, ...shownClip, ...next });
 
-  const disabled = loading || error !== undefined || contextLost;
-  const note = contextLost
-    ? 'The graphics context was lost. The part comes back when the browser restores it.'
-    : (error ?? (loading ? 'Loading the part…' : undefined));
+  const disabled = loading || partError !== undefined || graphics !== 'on';
+  const note = graphicsNote(graphics) ?? partError ?? (loading ? 'Loading the part…' : undefined);
   return (
     <section className="view3d" aria-label="3D viewer" ref={frame}>
       <div className="view3d-bar">
@@ -497,7 +516,7 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
           />
         )}
       </div>
-      <div className="view3d-stage">
+      <div className={graphics === 'on' ? 'view3d-stage' : 'view3d-stage undrawn'}>
         <canvas ref={canvas} className="view3d-canvas" />
         <canvas ref={labels} className="view3d-labels" />
         {note && (
