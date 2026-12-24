@@ -32,7 +32,7 @@ import { liveActivity } from './live';
 import { morphPage, pageTurn, settled } from './morph';
 import { tabHistory } from './pagehistory';
 import { portSocket } from './portsocket';
-import { RECENT_LIMIT, recentItems, withActivity } from './recent';
+import { openTitle, RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { stopOf } from './stop';
@@ -168,9 +168,10 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  const title = openId ? liveTitle?.trim() || 'Untitled conversation' : undefined;
+  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
   // Until the engine has said what an opened address holds, the tab must not call it untitled.
-  const conversation = liveTitle === undefined ? undefined : title;
+  const conversation = openId ? openTitle(savedRows, { id: openId, title: liveTitle }) : undefined;
+  const title = openId ? (conversation ?? 'Untitled conversation') : undefined;
   const name = pageName(route, { conversation, signedOut: state === 'signedOut' });
   useEffect(() => tabTitle.shows(name), [name]);
   // Its live mode too: `/code` recolours its dot at once, and a new conversation has one before its first save.
@@ -189,7 +190,6 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.stopped(openId)?.gone : undefined),
   );
-  const savedRows = useSaved(saved, RECENT_LIMIT).rows ?? [];
   // Each Recent row's ⋯ menu, the Conversations page's own, with its Delete question and Preview beside the page.
   const recentMenu = useRecentMenu({ saved, request, onError: setError });
   // The engine says when a page renames, pins or deletes a conversation, and nothing when one is saved or titled, so

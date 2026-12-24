@@ -58,7 +58,9 @@ describe('a message the page cannot say arrived', () => {
   it('is shown by the message box with what happens to it, so it is not typed again', () => {
     const out = draw([{ text: 'buy milk', sent: true }]);
     expect(out).toContain('buy milk');
-    expect(out).toContain('Checking whether your last message arrived. If it didn’t, it comes back here.');
+    expect(out).toContain(
+      'Checking whether your last message arrived. If it didn’t, or Quail can’t tell, it comes back here.',
+    );
   });
 
   it('waits for the connection when it was written while offline', () => {
@@ -91,7 +93,9 @@ describe('a message the page cannot say arrived', () => {
       { text: 'buy milk', sent: true },
       { text: 'and eggs', sent: true },
     ]);
-    expect(out).toContain('Checking whether your last messages arrived. Any that didn’t arrive will come back here.');
+    expect(out).toContain(
+      'Checking whether your last messages arrived. Any that didn’t arrive, or that Quail can’t tell about, will come back here.',
+    );
   });
 
   it('shows a Stop that waits for the connection, once however often it was pressed', () => {

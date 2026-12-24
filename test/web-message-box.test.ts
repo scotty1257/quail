@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { composerAsks } from '../web/src/composerask';
 import { createComposer } from '../web/src/composing';
+import { RequestError } from '../web/src/connection';
 import { type CommandHandlers, runCommand } from '../web/src/desktop';
 import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
@@ -306,7 +307,7 @@ describe('what is left in a conversation that is gone', () => {
 
 describe('a composer the owner has left', () => {
   /** Conversation a with a send that is out, and the way to make it fail. */
-  function sendingFromA(errors: string[] = []) {
+  function sendingFromA(errors: string[] = [], why = new Error('offline')) {
     let refuse: (e: Error) => void = () => {};
     const a = composer('a', {
       request: () => new Promise((_, reject) => (refuse = reject)),
@@ -316,7 +317,7 @@ describe('a composer the owner has left', () => {
     const sending = a.c.submit();
     a.leave();
     return async () => {
-      refuse(new Error('offline'));
+      refuse(why);
       await sending;
     };
   }
@@ -345,6 +346,25 @@ describe('a composer the owner has left', () => {
     ]);
     b.leave();
     expect(composer('a').text()).toBe('first try');
+  });
+
+  it('never says that a message was not sent when the page cannot tell', async () => {
+    const untold = () => new RequestError('offline', 'Quail can’t tell.', true);
+    const errors: string[] = [];
+    const fail = sendingFromA(errors, untold());
+    const b = composer('b', { onError: (m) => errors.push(m) });
+    await fail();
+    expect(errors.splice(0)).toEqual([
+      'Quail can’t tell whether a message in another conversation arrived. It is back in that conversation’s message box.',
+    ]);
+    b.leave();
+    const again = sendingFromA(errors, untold());
+    moveHome('a', undefined);
+    composer(undefined, { onError: (m) => errors.push(m) });
+    await again();
+    expect(errors).toEqual([
+      'Quail can’t tell whether your last message arrived, and its conversation is gone. It is in the message box on New.',
+    ]);
   });
 
   it('follows the owner to a new conversation when its own is gone, and says where it is', async () => {

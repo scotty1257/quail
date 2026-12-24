@@ -9,7 +9,7 @@ import {
   sendLine,
   takesNoImages,
 } from './composer';
-import { type Connection, untilAnswered } from './connection';
+import { type Connection, mayHaveArrived, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from './fitpictures';
 import { shrinkPicture } from './picturecanvas';
@@ -251,6 +251,16 @@ const HOME_UNSENT = 'Your message from New was not sent. It is back in the messa
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
 
+const MOVED_UNTOLD =
+  'Quail can’t tell whether your last message arrived, and its conversation is gone. It is in the message box on New.';
+/** The same, by the sentence above, when the page can't tell what became of it (mayHaveArrived). */
+const UNTOLD: Readonly<Record<string, string>> = {
+  [MESSAGE_UNSENT]:
+    'Quail can’t tell whether a message in another conversation arrived. It is back in that conversation’s message box.',
+  [EDIT_UNSENT]: 'Quail can’t tell whether an edit in another conversation went through.',
+  [QUEUED_UNSENT]: 'Quail can’t tell whether a queued message in another conversation was sent.',
+};
+
 /** What is said of an Enter that was still waiting for pictures when the owner left (UnsentStore.fail). */
 const LEFT_WAITING = {
   here: 'This message was not sent, because you left while its pictures were being read. Press Enter to send it.',
@@ -455,10 +465,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   }
 
   /** Says what went wrong where the owner is; `what` names what failed, for a page that shows something else. */
-  function complain(message: string, what: string) {
+  function complain(e: unknown, what: string) {
+    const { message } = e as Error;
     if (!disposed || !deps.unsent) return onError(message);
     const followed = what === MESSAGE_UNSENT && deps.unsent.moved(ctx.sessionId);
-    deps.unsent.fail(ctx.sessionId, message, followed ? MOVED_UNSENT : `${what} ${message}`);
+    const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${message}`, UNTOLD[what]];
+    deps.unsent.fail(ctx.sessionId, message, mayHaveArrived(e) && untold ? untold : said);
   }
 
   /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */
@@ -502,7 +514,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // An edit whose page has gone is not a draft: sent from the box, it would be a new message.
       if (!editing) join({ ...back, place });
       else if (!disposed) joinBox(back);
-      complain((e as Error).message, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
+      complain(e, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
     }
     remembered?.answered(reply);
@@ -623,11 +635,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (fitsMessage()) return true;
     const room = messageRoom(snap.text);
     if (room <= 0) {
-      complain(TEXT_TOO_LONG, MESSAGE_UNSENT);
+      complain(new Error(TEXT_TOO_LONG), MESSAGE_UNSENT);
       return false;
     }
     const { fits } = await makeRoom([], room);
-    if (!fits && !stopped()) complain(PICTURES_TOO_LARGE, MESSAGE_UNSENT);
+    if (!fits && !stopped()) complain(new Error(PICTURES_TOO_LARGE), MESSAGE_UNSENT);
     return fits;
   }
 
@@ -730,7 +742,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         await connection.request('queue.send', params);
         taken?.();
       } catch (e) {
-        complain((e as Error).message, QUEUED_UNSENT);
+        complain(e, QUEUED_UNSENT);
       } finally {
         sendingQueued = false;
       }

@@ -56,6 +56,19 @@ const modeOf = (value: string | undefined): { mode?: Mode } => {
 const nameOf = (title: string | null | undefined): string => title?.trim() || UNTITLED;
 
 /**
+ * What the open conversation is called: its live title, or the saved one while it can't be opened. Undefined while
+ * nothing is known of it, so a page does not call one it is still opening untitled.
+ */
+export function openTitle(
+  saved: readonly SavedConversation[],
+  open: { id: string; title?: string | null },
+): string | undefined {
+  const row = saved.find((s) => s.id === open.id);
+  if (open.title === undefined && !row) return undefined;
+  return nameOf(open.title?.trim() || row?.title);
+}
+
+/**
  * The rail's list, cut from all the rows the page was sent: the pinned conversations and then the newest saved ones, in
  * the order sessions.list sends them, with the open one always present. The page asks for the open one's row by its id
  * (SavedStore.onScreen), so one that is not among them has not been saved yet (just started), and is put first after

@@ -302,8 +302,8 @@ export function UnsureLine({ unsure }: { unsure: readonly Unsure[] }) {
       {unsure.some((u) => 'stop' in u) && <Waiting title="Your Stop reaches Quail when it is connected again." />}
       <WaitingMessages
         messages={messages.filter((m) => m.sent)}
-        one="Checking whether your last message arrived. If it didn’t, it comes back here."
-        several="Checking whether your last messages arrived. Any that didn’t arrive will come back here."
+        one="Checking whether your last message arrived. If it didn’t, or Quail can’t tell, it comes back here."
+        several="Checking whether your last messages arrived. Any that didn’t arrive, or that Quail can’t tell about, will come back here."
       />
       <WaitingMessages
         messages={messages.filter((m) => !m.sent)}

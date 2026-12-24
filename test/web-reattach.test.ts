@@ -60,7 +60,7 @@ function project() {
 
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import { type ComposerController, createComposer } from '../web/src/composing';
-import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
+import { Connection, type ConnectionState, MAX_ATTACH_DROPS, type WebSocketLike } from '../web/src/connection';
 import { sentImages } from '../web/src/sent';
 import { sendStop, stopOf } from '../web/src/stop';
 import { Conversations } from '../web/src/store';
@@ -94,7 +94,7 @@ class FakeSocket implements WebSocketLike {
       this.deliver({
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
-        engine: { version: 'test' },
+        engine: { version: 'test', instance: hub.instance },
         capabilities: [...CAPABILITIES],
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
@@ -278,6 +278,9 @@ describe('a connection that drops while a conversation is rebuilt', () => {
 });
 
 describe('a connection that drops around a message', () => {
+  const CANNOT_TELL =
+    'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
+
   /** A page with a composer on one conversation, as Conversation.tsx wires it, and what its error line said. */
   async function writing(p = page(), unsent?: UnsentStore) {
     const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
@@ -739,7 +742,7 @@ describe('a connection that drops around a message', () => {
     expect(w.composer.getSnapshot().text).toBe('');
   });
 
-  it('gives the message back when the engine restarted and cannot know', async () => {
+  it('gives the message back when the engine restarted, and says that it cannot tell whether it arrived', async () => {
     const late: (() => void)[] = [];
     fake.script = [{ content: 'Hello.' }];
     const w = await writing(page((_ms, fn) => late.push(fn)));
@@ -751,8 +754,58 @@ describe('a connection that drops around a message', () => {
     for (const open of late.splice(0)) open();
     await sending;
     expect(w.composer.getSnapshot().text).toBe('hi');
-    expect(w.errors).toEqual(['The connection dropped.']);
+    // It did: the page shows it, answered, once it is back.
+    expect(w.errors).toEqual([CANNOT_TELL]);
+    await waitFor(() => (w.words().length ? 1 : undefined), 'the conversation');
+    expect(w.words()).toEqual(['hi']);
     expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
+  });
+
+  it('says that it cannot tell, too, when the connection never lasts long enough to ask', async () => {
+    const late: (() => void)[] = [];
+    fake.script = [{ content: 'Hello.' }];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('hi');
+    await w.idle();
+    for (let i = 0; i < MAX_ATTACH_DROPS; i++) {
+      (await waitFor(() => late.shift(), 'the drop'))();
+      const socket = w.sockets.at(-1);
+      if (socket) socket.cutAt = { method: 'session.attach', heard: false };
+    }
+    (await waitFor(() => late.shift(), 'the last drop'))();
+    await sending;
+    expect(w.composer.getSnapshot().text).toBe('hi');
+    expect(w.errors).toEqual([CANNOT_TELL]);
+  });
+
+  it('gives an answer kept while offline to the question it was for, never to a later one', async () => {
+    const late: (() => void)[] = [];
+    const phone = page((_ms, fn) => late.push(fn));
+    const id = await phone.conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'Hello.' }];
+    await phone.conversations.submit(id, 'hi');
+    await waitFor(() => phone.conversations.get(id)?.ended, 'the turn to end');
+    const ask = (p: ReturnType<typeof page>) => {
+      void p.connection.request('command.invoke', { sessionId: id, line: '/model' }).catch(() => {});
+      return waitFor(() => p.conversations.get(id)?.prompts[0], 'the question');
+    };
+    const old = await ask(phone);
+    phone.sockets[0].drop();
+    await waitFor(() => (late.length ? 1 : undefined), 'the drop');
+    const answering = phone.connection.request('prompt.answer', {
+      sessionId: id,
+      promptId: old.promptId,
+      value: old.items[0].value,
+    });
+    await newHub({});
+    const laptop = page();
+    await laptop.conversations.attach(id);
+    const asked = await ask(laptop);
+    for (const open of late.splice(0)) open();
+    await expect(answering).rejects.toMatchObject({ code: 'stale' });
+    expect(laptop.conversations.get(id)?.prompts).toEqual([asked]);
+    await laptop.connection.request('prompt.answer', { sessionId: id, promptId: asked.promptId, value: null });
   });
 });
 

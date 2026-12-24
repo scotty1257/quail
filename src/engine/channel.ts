@@ -37,7 +37,7 @@ export interface FramePort {
  */
 export function serveChannel(
   port: FramePort,
-  hub: Pick<SessionHub, 'attach'> & Partial<Pick<SessionHub, 'capabilities'>>,
+  hub: Pick<SessionHub, 'attach'> & Partial<Pick<SessionHub, 'capabilities' | 'instance'>>,
   o: { operator: boolean; signedIn?: () => boolean },
 ): void {
   let helloSeen = false;
@@ -84,7 +84,7 @@ export function serveChannel(
       return send({
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
-        engine: { version: pkg.version },
+        engine: { version: pkg.version, ...(hub.instance === undefined ? {} : { instance: hub.instance }) },
         // The session hub says what it offers (`voice` only where speech works); anything else offers no voice.
         capabilities: hub.capabilities?.() ?? CAPABILITIES.filter((c) => c !== 'voice'),
         limits: { maxFrameBytes: MAX_FRAME_BYTES },

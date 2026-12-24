@@ -1,4 +1,4 @@
-import { type Connection, connectionDropped, untilAnswered } from './connection';
+import { type Connection, connectionDropped, mayHaveArrived, untilAnswered } from './connection';
 import type { ConversationState } from './store';
 
 /** What a Stop is for: the turn that runs now, as the page knows it. */
@@ -21,6 +21,7 @@ export function stopOf(
 }
 
 const STOP_LOST = 'Your Stop did not reach Quail. If it is still working, press Stop again.';
+const STOP_UNTOLD = 'Quail can’t tell whether your Stop arrived. If it is still working, press Stop again.';
 
 /**
  * Sends a Stop. One that names its turn can only stop that turn, so it is sent again until the engine answers, however
@@ -32,6 +33,7 @@ export async function sendStop(request: Connection['request'], target: StopTarge
   try {
     await (target.turnId === undefined ? ask() : untilAnswered(ask));
   } catch (e) {
-    throw connectionDropped(e) ? new Error(STOP_LOST) : e;
+    if (!connectionDropped(e)) throw e;
+    throw new Error(mayHaveArrived(e) ? STOP_UNTOLD : STOP_LOST);
   }
 }

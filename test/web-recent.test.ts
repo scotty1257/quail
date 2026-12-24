@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   foldedDayLabel,
+  openTitle,
   RECENT_LIMIT,
   type RecentItem,
   recentGroups,
@@ -30,6 +31,25 @@ describe('withActivity', () => {
     );
     expect(marked.map((r) => r.activity)).toEqual(['running', undefined, 'waiting']);
     expect(marked[1]).toBe(items[1]);
+  });
+});
+
+describe('openTitle', () => {
+  const saved = [
+    { id: 'a', title: 'Coveys', updated: 2 },
+    { id: 'b', title: null, updated: 1 },
+  ];
+
+  it('is the live title, or the saved one while the conversation can’t be opened', () => {
+    expect(openTitle(saved, { id: 'a', title: 'Coveys at dusk' })).toBe('Coveys at dusk');
+    expect(openTitle(saved, { id: 'a' })).toBe('Coveys');
+    expect(openTitle(saved, { id: 'a', title: '' })).toBe('Coveys');
+  });
+
+  it('is undefined for one nothing is known of yet, and says so of one without a title', () => {
+    expect(openTitle(saved, { id: 'new' })).toBeUndefined();
+    expect(openTitle(saved, { id: 'b' })).toBe('Untitled conversation');
+    expect(openTitle(saved, { id: 'new', title: '' })).toBe('Untitled conversation');
   });
 });
 

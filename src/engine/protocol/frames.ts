@@ -107,7 +107,8 @@ const requestFrame = z.discriminatedUnion('method', [
 const readyFrame = z.strictObject({
   kind: z.literal('ready'),
   protocol: z.strictObject({ major: count, minor: count }),
-  engine: z.strictObject({ version: z.string() }),
+  /** `instance` (1.25, hub) is this start of the engine's own id: another one knows nothing of requests made to it. */
+  engine: z.strictObject({ version: z.string(), instance: z.string().min(1).optional() }),
   capabilities: z.array(z.string()),
   limits: z.strictObject({ maxFrameBytes: count }),
   extensions: extensionsSchema.optional(),

@@ -161,8 +161,6 @@ interface Live {
   >;
   /** The approval.requested frames still waiting for an answer, by decision id, so a replay can show them again. */
   approvals: Map<string, { turnId: string; requested: Extract<Controller, { kind: 'approval.requested' }> }>;
-  /** Prompts asked so far; the next is `p${prompts + 1}`. */
-  promptCount: number;
   /** The model and context figures the clients have: from the open reply or the last status.changed frame. */
   told: ToldStatus;
 }
@@ -466,7 +464,6 @@ export class SessionHost {
       closing: false,
       prompts: new Map(),
       approvals: new Map(),
-      promptCount: 0,
       told: toldStatus(session),
     };
     this.live = live;
@@ -747,8 +744,8 @@ export class SessionHost {
     live: Live,
     p: { type: 'pick' | 'confirm'; title: string; body?: string; patch?: string; items: PickItem[] },
   ): Promise<string | undefined> {
-    live.promptCount += 1;
-    const promptId = `p${live.promptCount}`;
+    // Never numbered: an answer given offline can arrive after a restart, and must not settle another question.
+    const promptId = randomUUID();
     return new Promise((resolve) => {
       const requested = {
         kind: 'prompt.requested' as const,

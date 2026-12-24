@@ -49,6 +49,19 @@ export function connectionDropped(e: unknown): boolean {
 }
 
 /**
+ * Whether the engine may have acted on a request that failed: it went out, the connection dropped, and nothing can say
+ * what became of it. A request the engine says it never had is one that did not arrive.
+ */
+export function mayHaveArrived(e: unknown): boolean {
+  return connectionDropped(e) && (e as { sent?: unknown }).sent === true;
+}
+
+/** What the page says when it can't find out what became of a request (Connection.outcomeOf). */
+const CANNOT_TELL = 'Quail can’t tell whether that went through. Look in the conversation before you do it again.';
+const CANNOT_TELL_MESSAGE =
+  'Quail can’t tell whether your last message arrived. Look for it in the conversation before you send it again.';
+
+/**
  * Asks until the engine answers, yes or no: a request a dropped connection failed is made again, and waits for the
  * next socket. Only for requests that may be made twice (a read, an attach), as the engine may have heard the first.
  */
@@ -78,6 +91,8 @@ export interface UnsureStop {
 export type Unsure = UnsureMessage | UnsureStop;
 
 const NONE_UNSURE: readonly Unsure[] = [];
+
+const DROPPED = 'The connection dropped.';
 
 export interface ConnectionOptions {
   url: string;
@@ -162,6 +177,8 @@ export class Connection {
    * out (`voice`: speech in and out).
    */
   capabilities: readonly string[] = [];
+  /** Which start of the engine the socket reached, from its ready frame; an engine before 1.25 names none. */
+  private instance?: string;
   private readonly pending = new Map<
     string,
     /**
@@ -261,7 +278,8 @@ export class Connection {
    * builds that reply against the same type, so the page reads it without casting.
    *
    * A request that must not be made twice (ONCE_METHODS) waits for its reply over a dropped connection: what became of
-   * it is asked on the next socket. It fails as dropped only when the engine never heard of it, or cannot know.
+   * it is asked on the next socket. It fails as dropped when the engine never heard of it, and when nobody can tell
+   * (mayHaveArrived), which its message then says.
    */
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
     const requestId = this.newRequestId();
@@ -278,7 +296,7 @@ export class Connection {
     const { epoch } = this;
     const heard =
       ONCE_METHODS.has(method) && sessionId !== undefined
-        ? reply.catch((e) => this.outcomeOf(e, { sessionId, asked: requestId, epoch }))
+        ? reply.catch((e) => this.outcomeOf(e, { method, sessionId, asked: requestId, epoch }))
         : reply;
     if (SAID_WHILE_UNSURE.has(method) && sessionId !== undefined) {
       const known = () => this.setUnsure(sessionId, requestId, undefined);
@@ -291,22 +309,28 @@ export class Connection {
   /**
    * What the engine replied to a request that failed because the connection dropped after it went out. Asked again after
    * each further drop, as it only reads; given up when the owner signs out (`epoch` is the sign-in it was made in).
-   * Throws `dropped` when the engine knows nothing of the request, so what was asked can be offered again.
+   * Throws when there is no reply to give, so what was asked can be offered again. "Never heard of it" is believed only
+   * from the engine the request went to: one that has started since may have run it before. A refusal to say (the
+   * conversation is gone, or the page stopped following it) leaves it open too.
    */
   private async outcomeOf(
     dropped: unknown,
-    { sessionId, asked, epoch }: { sessionId: string; asked: string; epoch: number },
+    { method, sessionId, asked, epoch }: { method: Method; sessionId: string; asked: string; epoch: number },
   ): Promise<Record<string, unknown>> {
-    if (!(dropped instanceof RequestError && dropped.sent)) throw dropped;
-    let reply: RequestOutcome | null | undefined;
-    while (reply === undefined && !this.stopped && epoch === this.epoch)
-      reply = await this.request('request.outcome', { sessionId, asked }).then(
-        (r) => r.reply,
-        (e) => (connectionDropped(e) ? undefined : null),
+    if (!mayHaveArrived(dropped)) throw dropped;
+    const { instance } = this;
+    let told: RequestOutcome | 'neverCame' | 'cannotTell' | undefined;
+    while (told === undefined && !this.stopped && epoch === this.epoch)
+      told = await this.request('request.outcome', { sessionId, asked }).then(
+        ({ reply }) => reply ?? (instance !== undefined && instance === this.instance ? 'neverCame' : 'cannotTell'),
+        (e) => (connectionDropped(e) ? undefined : 'cannotTell'),
       );
-    if (!reply) throw dropped;
-    if (!reply.ok) throw new RequestError(reply.error.code, reply.error.message);
-    return reply.result;
+    if (told === undefined) throw dropped;
+    if (told === 'neverCame') throw new RequestError('offline', DROPPED);
+    if (told === 'cannotTell')
+      throw new RequestError('offline', method === 'turn.submit' ? CANNOT_TELL_MESSAGE : CANNOT_TELL, true);
+    if (!told.ok) throw new RequestError(told.error.code, told.error.message);
+    return told.result;
   }
 
   private newRequestId(): string {
@@ -484,6 +508,7 @@ export class Connection {
     }
     if (frame.kind === 'ready') {
       this.engineVersion = frame.engine.version;
+      this.instance = frame.engine.instance;
       this.capabilities = Array.isArray(frame.capabilities) ? frame.capabilities : [];
       this.ready();
       return;
@@ -577,7 +602,7 @@ export class Connection {
    * reach them now.
    */
   private failWaiting(): void {
-    const dropped = (sent: boolean) => new RequestError('offline', 'The connection dropped.', sent);
+    const dropped = (sent: boolean) => new RequestError('offline', DROPPED, sent);
     for (const [, waiting] of this.pending) waiting.reject(dropped(waiting.sent === true));
     for (const waiting of this.awaitingBinary.splice(0)) waiting.reject(dropped(true));
     this.pending.clear();

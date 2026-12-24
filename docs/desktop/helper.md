@@ -466,11 +466,11 @@ else by now, because another device or a conversation changed it, the edit is re
 client shows what the fact says now (`memory.history` gives the `memory` as it is, with its `status`, forgotten ones too)
 and sends the edit again with that text to replace it. Without `was` an edit replaces whatever the fact says.
 
-1.25 also adds `request.outcome` to the hub, which tells a client whose connection dropped
-before a reply came what that reply was. Its params are `sessionId` and `asked`, the `requestId` of the earlier request.
-The reply's `reply` is `{ "ok": true, "result": … }` or `{ "ok": false, "error": … }`, as the lost reply frame had them,
-or `null` when the hub knows of no such request in that conversation: it never arrived, or the engine has restarted
-since. It only reads: it never runs the request, and it waits for one that is still at work.
+1.25 also adds `request.outcome` to the hub, which tells a client whose connection dropped before a reply came what that
+reply was. Its params are `sessionId` and `asked`, the `requestId` of the earlier request. The reply's `reply` is
+`{ "ok": true, "result": … }` or `{ "ok": false, "error": … }`, as the lost reply frame had them, or `null` when the hub
+knows of no such request in that conversation: it never arrived, or the engine has restarted since. It only reads: it
+never runs the request, and it waits for one that is still at work.
 
 The hub remembers the last 4096 requests, in every conversation together, of the kinds that would do something again if
 they were made again: `turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`, with
@@ -483,6 +483,10 @@ A command that sent the client a `client.effect` (a copy, a file to save, a pane
 an effect once and keeps it nowhere, so for such a command the reply told is an `unavailable` error that says to run it
 again, not `ran: true`.
 
+The hub's `ready` frame names this start of the engine in `engine.instance`. A `null` from the engine the request went to
+means that it never came. From another start it says nothing: the request may have run before the restart, so a client
+says that it can't tell.
+
 A `null` is a promise: the client may make the request again, so the hub refuses that `requestId` with `cancelled` if it
 arrives afterwards, as it can on a socket the server has not seen the end of.
 
@@ -491,9 +495,9 @@ A client cut off partway through the replay that follows a `reset: true` must se
 what it missed. An answered `session.snapshot`, sent after the reply with `reset: true`, says the replay is all in.
 
 1.25 also adds one frame from the hub. `{ kind: "saved", deleted: [...] }` says that a client pinned, renamed or deleted
-a saved conversation, so what `sessions.list` answers has changed. Like `live`, it goes to
-every client that has said hello, whatever it follows, and is never replayed: a client that connects reads the list.
-`deleted` holds the ids that are gone for good, for a window that shows one.
+a saved conversation, so what `sessions.list` answers has changed. Like `live`, it goes to every client that has said
+hello, whatever it follows, and is never replayed: a client that connects reads the list. `deleted` holds the ids that
+are gone for good, for a window that shows one.
 
 The hub closes an idle conversation, with a `session.closed`, before it deletes it or removes its project. If the change
 is then refused, or was a removed project, `saved` still follows with an empty `deleted`, and a client that shows the

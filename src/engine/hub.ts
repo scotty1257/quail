@@ -180,6 +180,8 @@ export class SessionHub {
    * conversation, so one closed for idleness while a phone slept still has its answers when the phone is back.
    */
   private readonly asked = new RequestMemory();
+  /** This hub's own id, in its ready frame: a page tells by it that `asked` starts empty after a restart. */
+  readonly instance = randomUUID();
   private clientCount = 0;
   /** Every attached client, whatever it follows: each is told which conversations run or wait (tellActivity). */
   private readonly attached = new Set<Client>();
