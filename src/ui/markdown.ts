@@ -128,6 +128,9 @@ function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: r
           return '\n';
         case 'html':
           return base(t.text);
+        case 'checkbox':
+          // list() draws a task's box as its marker; in a list with blank lines the box is in the paragraph as well.
+          return '';
         default:
           return base('raw' in t ? String(t.raw) : '');
       }

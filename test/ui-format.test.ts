@@ -159,6 +159,23 @@ describe('lists in the transcript', () => {
     expect(rows('- Run:\n  ```\n  ls\n  ```\n  then look.').at(-1)).toBe('  then look.');
     expect(rows('- > Quoted.\n\n  Then this.')).toEqual(['• ▎ Quoted.', '', '  Then this.']);
   });
+
+  it('draws a task’s box once, whether or not the list has blank lines', () => {
+    expect(rows('- [x] Done\n- [ ] To do')).toEqual(['✔ Done', '○ To do']);
+    expect(rows('- [x] Done\n\n- [ ] To do')).toEqual(['✔ Done', '○ To do']);
+    expect(rows('- [x] Done\n\n  More on it.\n- [ ] To do\n\n  - [x] **Inner**')).toEqual([
+      '✔ Done',
+      '',
+      '  More on it.',
+      '○ To do',
+      '',
+      '  ✔ Inner',
+    ]);
+  });
+
+  it('keeps a box that is only text', () => {
+    expect(rows('- [x] Mark it [x]\n\n  [ ] is an empty box')).toEqual(['✔ Mark it [x]', '', '  [ ] is an empty box']);
+  });
 });
 
 describe('code blocks in the transcript', () => {

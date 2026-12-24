@@ -32,6 +32,7 @@ const SAMPLES: Record<string, string> = {
   'bold steps with bullets': '1. **One**\n   - a\n   - b\n\n2. **Two**\n   - c\n   - d\n',
   'a fence with a title': 'Text\n\n```python title="a.py"\nprint(1)\n\nprint(2)\n```\n\nAfter\n',
   'inline code in three backticks': 'Use ```code``` inline.\n\nNext para with `x`.\n\nThird.\n',
+  'tasks with blank lines': '- [x] Done\n\n  More on it.\n\n- [ ] To do\n\n  - [x] Inner\n\nAfter\n',
   'bars in the math of a table':
     'Norms:\n\n| f | $|x|$ |\n|---|---|\n| $|x|$ | $P(A|B)$ |\n| $5 | $6 |\n\nAfter\n\n1. One\n\n   more $|x|$\n',
   'a line that starts with it': '```npm install``` installs it.\n\nThen run it.\n\n- a\n- b\n',
