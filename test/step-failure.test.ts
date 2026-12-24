@@ -36,8 +36,9 @@ describe('stepFailure', () => {
   it('doubles the wait before each try, or waits as long as the provider asked', () => {
     expect([0, 1, 2, 3].map((n) => hostedRetryDelay(2000, n))).toEqual([2000, 4000, 8000, 16000]);
     expect([0, 3].map((n) => hostedRetryDelay(2000, n, 60_000))).toEqual([60_000, 60_000]);
-    // A provider that says "now" every time is still not asked back to back.
-    expect(hostedRetryDelay(2000, 3, 0)).toBe(2000);
+    // One that says "now" or "in a second" every time still gets the 30 s it would get without saying so.
+    for (const asked of [0, 1000])
+      expect([0, 1, 2, 3].map((n) => hostedRetryDelay(2000, n, asked))).toEqual([2000, 4000, 8000, 16000]);
   });
 
   it('waits up to two minutes when the provider asks for that, and not for longer', () => {

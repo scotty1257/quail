@@ -31,11 +31,11 @@ export const HOSTED_RETRIES = 4;
 const LONGEST_WAIT_MS = 120_000;
 
 /**
- * The wait before retry number `retry` (0 for the first): what the provider asked for (`askedMs`), but at least
- * `firstMs`; without that, `firstMs` doubled for each try before it.
+ * The wait before retry number `retry` (0 for the first): `firstMs`, doubled for each try before it, or what the
+ * provider asked for (`askedMs`) when that is longer. One that keeps asking for a second is busy for longer than that.
  */
 export function hostedRetryDelay(firstMs: number, retry: number, askedMs?: number): number {
-  return askedMs === undefined ? firstMs * 2 ** retry : Math.max(firstMs, askedMs);
+  return Math.max(askedMs ?? 0, firstMs * 2 ** retry);
 }
 
 /**
