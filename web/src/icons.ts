@@ -1,5 +1,6 @@
 import {
   Activity as ActivityGlyph,
+  ArrowUp as ArrowUpGlyph,
   Attachment as AttachmentGlyph,
   Brain as BrainGlyph,
   Bug as BugGlyph,
@@ -55,7 +56,9 @@ import {
   Undo as UndoGlyph,
   User as UserGlyph,
   Voice as VoiceGlyph,
+  WarningTriangle as WarningTriangleGlyph,
   Wind as WindGlyph,
+  XmarkCircle as XmarkCircleGlyph,
   Xmark as XmarkGlyph,
   ZoomIn as ZoomInGlyph,
   ZoomOut as ZoomOutGlyph,
@@ -88,6 +91,7 @@ function iconoir(Glyph: AppIcon, name: string): AppIcon {
 // The app's icons, from Iconoir (https://iconoir.com), named as Iconoir names them. A new icon is added here, not
 // imported from iconoir-react in a view, so every icon carries its class.
 export const Activity = iconoir(ActivityGlyph, 'activity');
+export const ArrowUp = iconoir(ArrowUpGlyph, 'arrow-up');
 export const Attachment = iconoir(AttachmentGlyph, 'attachment');
 export const Brain = iconoir(BrainGlyph, 'brain');
 export const Bug = iconoir(BugGlyph, 'bug');
@@ -142,8 +146,10 @@ export const Trash = iconoir(TrashGlyph, 'trash');
 export const Undo = iconoir(UndoGlyph, 'undo');
 export const User = iconoir(UserGlyph, 'user');
 export const Voice = iconoir(VoiceGlyph, 'voice');
+export const WarningTriangle = iconoir(WarningTriangleGlyph, 'warning-triangle');
 export const Wind = iconoir(WindGlyph, 'wind');
 export const Xmark = iconoir(XmarkGlyph, 'xmark');
+export const XmarkCircle = iconoir(XmarkCircleGlyph, 'xmark-circle');
 export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');
 export const ZoomOut = iconoir(ZoomOutGlyph, 'zoom-out');
 
