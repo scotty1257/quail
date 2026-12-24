@@ -63,31 +63,31 @@ describe('a message taller than the window', { timeout: 30_000 }, () => {
 });
 
 describe("a long answer in the user's own words", { timeout: 30_000 }, () => {
-  it.each([[80, 24]])(
-    'scrolls in the question box, with the question and the keys on screen at %i×%i',
-    async (columns, rows) => {
-      const ask = { question: 'Which backend?', options: ['SQLite', 'Postgres'] };
-      fake.responder = (req) =>
-        !req.tools?.some((t) => t.function.name === 'ask_user') || req.messages.some((m) => m.role === 'tool')
-          ? { content: 'ok' }
-          : { tool_calls: [{ function: { name: 'ask_user', arguments: ask } }] };
-      const a = await fullscreenApp(fake, { columns, rows, mode: 'code' });
-      try {
-        await a.run('go');
-        await until(() => a.has('Which backend?'), 'the question');
-        await wait(APPROVAL_GRACE_MS + 50);
-        await a.press('3');
-        await until(() => a.has('Type your answer'), 'the text box');
-        await a.press(`${'a long answer '.repeat(150)}the end`);
-        await until(() => a.has('the end'), 'the end of the answer');
-        for (const text of ['Which backend?', 'Type your answer']) expect(a.has(text), text).toBe(true);
-        expect(a.screen().some((l) => /↑ \d+ more/.test(l))).toBe(true);
-        expect(hasStatusBar(a.screen())).toBe(true);
-      } finally {
-        a.stop();
-      }
-    },
-  );
+  it.each([
+    [80, 24],
+    [80, 16],
+  ])('scrolls in the question box, with the question and the keys on screen at %i×%i', async (columns, rows) => {
+    const ask = { question: 'Which backend?', options: ['SQLite', 'Postgres'] };
+    fake.responder = (req) =>
+      !req.tools?.some((t) => t.function.name === 'ask_user') || req.messages.some((m) => m.role === 'tool')
+        ? { content: 'ok' }
+        : { tool_calls: [{ function: { name: 'ask_user', arguments: ask } }] };
+    const a = await fullscreenApp(fake, { columns, rows, mode: 'code' });
+    try {
+      await a.run('go');
+      await until(() => a.has('Which backend?'), 'the question');
+      await wait(APPROVAL_GRACE_MS + 50);
+      await a.press('3');
+      await until(() => a.has('Type your answer'), 'the text box');
+      await a.press(`${'a long answer '.repeat(150)}the end`);
+      await until(() => a.has('the end'), 'the end of the answer');
+      for (const text of ['Which backend?', 'Type your answer']) expect(a.has(text), text).toBe(true);
+      expect(a.screen().some((l) => /↑ \d+ more/.test(l))).toBe(true);
+      expect(hasStatusBar(a.screen())).toBe(true);
+    } finally {
+      a.stop();
+    }
+  });
 });
 
 describe('a narrow or short window', { timeout: 30_000 }, () => {

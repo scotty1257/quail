@@ -1,0 +1,153 @@
+import { Box, renderToString } from 'ink';
+import { createElement } from 'react';
+import { describe, expect, it } from 'vitest';
+import type { ApprovalRequest } from '../src/agent/session';
+import type { ToolDef } from '../src/tools/registry';
+import { runCommandTool } from '../src/tools/shell';
+import { Approval } from '../src/ui/approval';
+import { type ApprovalWords, approvalFit, scrollLine } from '../src/ui/approvalbox';
+import { conflictOptions } from '../src/ui/conflict';
+import { ConflictDialog } from '../src/ui/conflictdialog';
+
+const command = (text: string, over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
+  tool: runCommandTool,
+  label: text,
+  args: { command: text },
+  risk: 'exec',
+  ...over,
+});
+/** A tool with no preview of its own, as an MCP server's is. */
+const other = (args: Record<string, unknown>): ApprovalRequest => ({
+  tool: { name: 'mcp_thing' } as ToolDef,
+  label: 'thing',
+  args,
+  risk: 'exec',
+});
+const long = Array.from({ length: 60 }, (_, i) => `echo "line ${i + 1}."`).join('\n');
+
+/** The box as lines without colours or its bar, drawn in the margins the app gives it. */
+function drawn(req: ApprovalRequest, o: { width?: number; maxRows?: number; auto?: boolean } = {}): string[] {
+  const { width = 77, maxRows, auto = false } = o;
+  const box = createElement(Approval, { req, onAnswer() {}, autoAvailable: true, auto, width, maxRows });
+  return plain(renderToString(createElement(Box, { width, flexDirection: 'column' }, box), { columns: width }));
+}
+const plain = (out: string) =>
+  out
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split('\n')
+    .map((l) => l.replace(/^┃ ?/, '').trimEnd());
+
+describe('text to approve', () => {
+  it('says when it cuts the arguments of a call', () => {
+    const box = drawn(other({ a: 'x'.repeat(500) })).join(' ');
+    expect(box.replace(/\s+/g, ' ')).toContain('… 208 more characters not shown');
+    expect(drawn(other({ a: 'x'.repeat(200) })).join(' ')).not.toContain('not shown');
+  });
+
+  it('names the rows on screen, in short where the line would not fit', () => {
+    const at = { first: 4, shown: 3, total: 61 };
+    expect(scrollLine({ ...at, width: 72 })).toBe('── lines 5–7 of 61 · PgUp/PgDn to scroll ──');
+    expect(scrollLine({ ...at, width: 32 })).toBe('lines 5–7 of 61 · PgUp/PgDn');
+  });
+});
+
+describe('the approval box in the rows it is given', () => {
+  const words = (over: Partial<ApprovalWords> = {}): ApprovalWords => ({
+    title: 'Run command',
+    preview: long.split('\n'),
+    reasons: ['▲ Needs your OK: it deletes files'],
+    question: 'Do you want to proceed?',
+    options: ['❯ 1. Yes', '❯ 2. Edit the command first', '❯ 3. No, tell quail what to do instead'],
+    ...over,
+  });
+  const at = (maxRows: number, w = words()) => approvalFit(w, { width: 77, maxRows, sel: 0 });
+
+  it('scrolls the preview first, then gives up the blank lines', () => {
+    expect(at(80)).toMatchObject({ spaced: true, shown: 60, scrolls: false });
+    // Eleven rows round the preview, blank ones included, and one for the scroll line.
+    expect(at(20)).toMatchObject({ spaced: true, shown: 8, scrolls: true, folded: false });
+    expect(at(14)).toMatchObject({ spaced: false, shown: 7, scrolls: true, folded: false });
+  });
+
+  it('cuts the answers to a line each before the reason, and the selected one last', () => {
+    const wordy = words({
+      reasons: [`▲ Needs your OK: ${'a long reason '.repeat(12).trim()}`],
+      options: ['❯ 1. Yes', `❯ 2. Yes, and always allow ${'npm run build '.repeat(8)}`, '❯ 3. No'],
+    });
+    expect(approvalFit(wordy, { width: 77, maxRows: 12, sel: 0 })).toMatchObject({ folded: true, scrolls: true });
+    const tight = approvalFit(wordy, { width: 77, maxRows: 8, sel: 0 });
+    expect(tight.reasons).toHaveLength(1);
+    expect(tight.reasons[0].endsWith('…')).toBe(true);
+    expect(tight).toMatchObject({ shown: 1, scrolls: true });
+  });
+
+  it('leaves the text box room, and drops the preview of a command that is being edited', () => {
+    const typing = { hint: 'Edit the command, then enter to run it (esc to go back)', lines: 60, edits: true };
+    expect(at(11, words({ typing }))).toMatchObject({ shown: 0, scrolls: false, lines: 6 });
+    expect(at(30, words({ preview: ['$ ls'], typing: { ...typing, lines: 1 } }))).toMatchObject({
+      spaced: true,
+      shown: 1,
+      lines: 19,
+    });
+    const note = { hint: 'What should quail do instead? (esc to go back)', lines: 1, edits: false };
+    expect(at(16, words({ typing: note }))).toMatchObject({ scrolls: true, lines: 3, shown: 7 });
+    expect(at(9, words({ typing: note }))).toMatchObject({ scrolls: true, lines: 1 });
+  });
+
+  const requests: Record<string, ApprovalRequest> = {
+    'a long command': command(long, { rule: 'run_command(npm run build*)' }),
+    'one endless line': command('x'.repeat(5000), { reason: 'it deletes files' }),
+    'a short command': command('ls -la'),
+    'a blocked command': command(long, {
+      reason: 'it would run outside the sandbox',
+      sandboxBlocked: { path: '/opt/homebrew/lib/node_modules/node-gyp', prefix: 'npm install -g', network: 'x' },
+    }),
+    'an edit': { ...other({}), preview: long },
+    'bare arguments': other({ text: 'word '.repeat(200) }),
+    'a plan': { ...other({ plan: '- step one\n'.repeat(40) }), tool: { name: 'exit_plan' } as ToolDef },
+  };
+  it.each(Object.entries(requests))(
+    'never takes more rows than it has for %s, and keeps every answer',
+    (_name, req) => {
+      const answers = plain(drawn(req, { maxRows: 200 }).join('\n')).filter((l) => /^(❯| ) \d\. /.test(l));
+      for (const width of [77, 37])
+        for (let maxRows = 17; maxRows >= 11; maxRows--) {
+          // The narrow box wraps the answers and the reason, so it needs a few rows more.
+          const room = width === 37 ? maxRows + 4 : maxRows;
+          const box = drawn(req, { width, maxRows: room });
+          // One blank row under the box is not the box's.
+          while (box.at(-1) === '') box.pop();
+          expect(box.length, `${width}×${room}`).toBeLessThanOrEqual(room);
+          expect(box.filter((l) => /^(❯| ) \d\. /.test(l))).toHaveLength(answers.length);
+          const said = box.join(' ').replace(/\s+/g, ' ');
+          if (req.sandboxBlocked) expect(said).toContain('Run it again without the sandbox?');
+          else expect(said).toContain(req.tool.name === 'exit_plan' ? 'Approve this plan?' : 'Do you want to proceed?');
+          if (req.reason && !req.sandboxBlocked) expect(said).toContain('Needs your OK: it deletes files');
+        }
+    },
+  );
+});
+
+describe('the box that asks before /undo overwrites', () => {
+  it('scrolls a long diff in the rows it has, its choices and keys on screen', () => {
+    const prompt = {
+      title: 'a.txt changed outside quail',
+      preview: long,
+      options: conflictOptions({ skip: 'Skip it', overwrite: 'Overwrite it' }),
+      onChoose() {},
+    };
+    for (const [width, maxRows] of [
+      [77, 16],
+      [77, 11],
+      [37, 17],
+    ]) {
+      const box = createElement(ConflictDialog, { prompt, onChoose() {}, width, maxRows });
+      const lines = plain(renderToString(createElement(Box, { width }, box), { columns: width }));
+      while (lines.at(-1) === '') lines.pop();
+      expect(lines.length).toBeLessThanOrEqual(maxRows);
+      const said = lines.join(' ').replace(/\s+/g, ' ');
+      for (const text of ['lines 1–', 'of 60 · PgUp/PgDn', '❯ 1. Cancel', '3. Overwrite it', 'esc cancel'])
+        expect(said).toContain(text);
+    }
+  });
+});

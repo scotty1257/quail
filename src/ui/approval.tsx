@@ -1,15 +1,14 @@
-import { Box, Text } from 'ink';
-import { useRef, useState } from 'react';
-import wrapAnsi from 'wrap-ansi';
+import { Box, type Key, Text } from 'ink';
+import { useMemo, useRef, useState } from 'react';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
-import { argsJson } from '../interaction/approvalargs';
 import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
+import { type ApprovalWords, approvalFit, PREVIEW_PADDING, previewKind, previewRows, scrollLine } from './approvalbox';
 import { TextInput } from './input';
 import { useKeyInput, useShownFor } from './keyinput';
-import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
 import { canAnswerApproval } from './typeahead';
+import { PANEL_EDGE, textRows } from './viewport';
 
 const titles: Record<string, string> = {
   edit_file: 'Edit file',
@@ -36,22 +35,28 @@ interface BoxState {
 
 const opened = (req: ApprovalRequest): BoxState => ({ req, list: {}, sel: 0, offset: 0 });
 
+/**
+ * The box that asks before a tool call runs: what would run, why quail asks, and the answers. What fits on the screen
+ * is worked out in approvalbox.ts: a long command or change scrolls (PgUp/PgDn, or shift with the arrows) and the
+ * question, the reason and the answers stay.
+ */
 export function Approval({
   req,
   onAnswer,
   autoAvailable,
   auto,
   width = 80,
-  maxPreviewLines = 30,
+  maxRows = Number.POSITIVE_INFINITY,
 }: {
   req: ApprovalRequest;
   onAnswer: (a: ApprovalAnswer) => void;
   autoAvailable: boolean;
   /** Whether auto mode is on: only then does the reason say that quail asks in spite of it. */
   auto: boolean;
+  /** The columns the box has, its bar and padding included. */
   width?: number;
-  /** Preview rows that fit on screen with the question and options; longer previews scroll (PgUp/PgDn). */
-  maxPreviewLines?: number;
+  /** The rows it may take. */
+  maxRows?: number;
 }) {
   // In a ref, as in the question box: keys that arrive in one read (↓ ↓ enter) are handled before the box is drawn
   // again, and Enter must answer with the row the arrows moved to, not with the "yes" the last frame had selected. Kept
@@ -80,29 +85,52 @@ export function Approval({
     else onAnswer(a);
   };
 
-  // The preview as screen rows (wrapped to the box), and the window of it that is shown.
-  const isCmd = req.tool.name === 'run_command';
-  const previewText = isPlan
-    ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), Math.max(30, width - 6))
-    : !isCmd && req.preview
-      ? detab(String(req.preview))
-      : '';
-  const rows = previewText
-    ? wrapAnsi(previewText, Math.max(20, width - 6), { hard: true, trim: false }).split('\n')
-    : [];
-  const fit = Math.max(4, maxPreviewLines);
-  const scrolls = rows.length > fit;
-  const shownRows = scrolls ? rows.slice(offset, offset + fit - 1) : rows;
-  const scrollBy = (d: number) =>
-    show({ offset: Math.max(0, Math.min(box.current.offset + d, rows.length - (fit - 1))) });
+  const command = String(req.args.command);
+  // Wrapped once per request: the box is drawn again with every frame of the busy animation.
+  const preview = useMemo(() => previewRows(req, width), [req, width]);
+  const kind = previewKind(req);
+  const words: ApprovalWords = {
+    title: [req.agent ? `[${req.agent} agent]` : '', titles[req.tool.name] ?? verb, subject(req)]
+      .filter(Boolean)
+      .join(' '),
+    preview,
+    reasons: reasons(req, auto),
+    question: blocked ? undefined : isPlan ? 'Approve this plan?' : 'Do you want to proceed?',
+    options: options.map((o, k) => `❯ ${k + 1}. ${o.label}`),
+    hint: autoAvailable && !req.reason && !isPlan ? 'shift+tab to turn on auto mode' : undefined,
+    typing: typing && {
+      hint: typingHint(typing, isPlan),
+      // Two boxes' edges, the prompt sign and its space, and a last column for the cursor.
+      lines: typing === 'edit' ? textRows([`${command} `], width - PANEL_EDGE * 2 - 2) : 1,
+      edits: typing === 'edit',
+    },
+  };
+  const fit = approvalFit(words, { width, maxRows, sel });
+  const gap = fit.spaced ? 1 : 0;
+  const last = preview.length - fit.shown;
+  // The window can grow as the cursor moves to a shorter answer, so the offset is held to it here too.
+  const first = Math.min(offset, last);
+  const scrollBy = (d: number) => {
+    const from = Math.min(box.current.offset, last);
+    show({ offset: Math.max(0, Math.min(from + d, last)) });
+  };
+  /** Scrolls the preview for the keys that do; false for any other key. */
+  const scrolled = (key: Key): boolean => {
+    if (!fit.scrolls) return false;
+    // A page keeps one row of the last one, so the eye finds its place.
+    const page = Math.max(1, fit.shown - 1);
+    if (key.pageUp || key.pageDown) scrollBy(key.pageUp ? -page : page);
+    else if (key.shift && (key.upArrow || key.downArrow)) scrollBy(key.upArrow ? -1 : 1);
+    else return false;
+    return true;
+  };
 
   useKeyInput(
     (input, key) => {
       const now = box.current;
       // A text box may have opened on a key from this same read; what follows it is not for the list.
       if (now.typing) return;
-      if (scrolls && (key.pageUp || key.pageDown)) return scrollBy(key.pageUp ? -(fit - 2) : fit - 2);
-      if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
+      if (scrolled(key)) return;
       if (key.upArrow) return show({ sel: (now.sel - 1 + options.length) % options.length });
       if (key.downArrow) return show({ sel: (now.sel + 1) % options.length });
       if (!canAnswerApproval(key, shownFor())) return;
@@ -118,20 +146,26 @@ export function Approval({
 
   useKeyInput(
     (_input, key) => {
+      if (key.pageUp || key.pageDown) scrolled(key);
       if (key.escape) show({ typing: undefined, list: {} });
     },
     { isActive: !!typing },
   );
 
   const color = riskColor[req.risk];
-  const isCommand = req.tool.name === 'run_command';
+  const rows = preview.slice(first, first + fit.shown).join('\n');
+  const more = fit.scrolls ? (
+    <Text color={theme.faint}>
+      {scrollLine({ first, shown: fit.shown, total: preview.length, width: width - PANEL_EDGE - PREVIEW_PADDING })}
+    </Text>
+  ) : null;
 
   return (
     <Box
       flexDirection="column"
       backgroundColor={theme.panel}
       paddingX={1}
-      paddingY={1}
+      paddingY={gap}
       marginBottom={1}
       borderStyle="bold"
       borderTop={false}
@@ -139,84 +173,94 @@ export function Approval({
       borderBottom={false}
       borderLeftColor={color}
     >
-      <Text>
+      <Text wrap={fit.folded ? 'truncate-middle' : 'wrap'}>
         {req.agent ? <Text color={theme.think}>[{req.agent} agent] </Text> : null}
         <Text bold color={isPlan ? theme.accent : color}>
           {titles[req.tool.name] ?? verb}
         </Text>
-        {!isCommand && !isPlan && req.label ? <Text color={theme.muted}> {req.label}</Text> : null}
+        {subject(req) ? <Text color={theme.muted}> {subject(req)}</Text> : null}
       </Text>
-      {isPlan || (!isCommand && req.preview) ? (
-        <Box marginY={1} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
-          <Text>{shownRows.join('\n')}</Text>
-          {scrolls ? (
-            <Text color={theme.faint}>
-              {`── lines ${offset + 1}–${Math.min(rows.length, offset + fit - 1)} of ${rows.length} · PgUp/PgDn to scroll ──`}
-            </Text>
-          ) : null}
-        </Box>
-      ) : isCommand ? (
-        <Box marginY={1} paddingX={1} backgroundColor={theme.panel2}>
-          <Text color={theme.cream}>$ {detab(String(req.args.command))}</Text>
+      {!fit.shown ? null : kind === 'args' ? (
+        <Box marginY={gap} flexDirection="column">
+          <Text color={theme.faint}>{rows}</Text>
+          {more}
         </Box>
       ) : (
-        <Box marginY={1}>
-          <Text color={theme.faint}>{argsJson(req.args, 300)}</Text>
+        <Box marginY={gap} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
+          <Text color={kind === 'command' ? theme.cream : undefined}>{rows}</Text>
+          {more}
         </Box>
       )}
-      {blocked ? (
-        <Box marginBottom={1} flexDirection="column">
-          <Text color={theme.warn}>▲ {rerunQuestion(blocked)}</Text>
-          {blocked.network ? <Text color={theme.warn}>▲ It will have the network: {blocked.network}.</Text> : null}
-        </Box>
-      ) : req.reason ? (
-        <Box marginBottom={1}>
-          <Text color={theme.warn}>
-            ▲ Needs your OK{auto ? ' even in auto mode' : ''}: {req.reason}
-          </Text>
+      {fit.reasons.length ? (
+        <Box marginBottom={gap} flexDirection="column">
+          {fit.reasons.map((reason) => (
+            <Text key={reason} color={theme.warn}>
+              {reason}
+            </Text>
+          ))}
         </Box>
       ) : null}
-      {typing === 'edit' ? (
+      {typing ? (
         <Box flexDirection="column">
-          <Text color={theme.muted}>Edit the command, then enter to run it (esc to go back)</Text>
-          <TextInput
-            active
-            initialValue={String(req.args.command)}
-            prompt="$"
-            onSubmit={(t) =>
-              t.trim() === String(req.args.command).trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } })
-            }
-          />
-        </Box>
-      ) : typing === 'feedback' ? (
-        <Box flexDirection="column">
-          <Text color={theme.muted}>
-            {isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)
-          </Text>
-          <TextInput
-            active
-            onSubmit={(t) => onAnswer({ feedback: t })}
-            placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'}
-          />
+          <Text color={theme.muted}>{typingHint(typing, isPlan)}</Text>
+          {typing === 'edit' ? (
+            <TextInput
+              active
+              initialValue={command}
+              prompt="$"
+              width={width - PANEL_EDGE}
+              maxLines={fit.lines}
+              onSubmit={(t) =>
+                t.trim() === command.trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } })
+              }
+            />
+          ) : (
+            <TextInput
+              active
+              width={width - PANEL_EDGE}
+              maxLines={fit.lines}
+              onSubmit={(t) => onAnswer({ feedback: t })}
+              placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'}
+            />
+          )}
         </Box>
       ) : (
         <Box flexDirection="column">
-          {blocked ? null : <Text color={theme.text}>{isPlan ? 'Approve this plan?' : 'Do you want to proceed?'}</Text>}
+          {words.question ? <Text color={theme.text}>{words.question}</Text> : null}
           {options.map((o, k) => (
-            <Text key={k}>
+            <Text key={k} wrap={fit.folded && k !== sel ? 'truncate-end' : 'wrap'}>
               <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
               <Text color={k === sel ? theme.cream : theme.muted}>
                 {k + 1}. <ChoiceLabel choice={o} />
               </Text>
             </Text>
           ))}
-          {autoAvailable && !req.reason && !isPlan ? (
-            <Text color={theme.faint}>shift+tab to turn on auto mode</Text>
-          ) : null}
+          {words.hint && fit.spaced ? <Text color={theme.faint}>{words.hint}</Text> : null}
         </Box>
       )}
     </Box>
   );
+}
+
+/** What the title names after the tool: the file, the page or the search. A command and a plan are shown under it. */
+const subject = (req: ApprovalRequest): string =>
+  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : req.label;
+
+/** Why the box asks, a line each. */
+function reasons(req: ApprovalRequest, auto: boolean): string[] {
+  const { sandboxBlocked: blocked, reason } = req;
+  const lines = blocked
+    ? [rerunQuestion(blocked), ...(blocked.network ? [`It will have the network: ${blocked.network}.`] : [])]
+    : reason
+      ? [`Needs your OK${auto ? ' even in auto mode' : ''}: ${reason}`]
+      : [];
+  return lines.map((line) => `▲ ${line}`);
+}
+
+/** The line over the text box that takes the place of the answers. */
+function typingHint(typing: 'feedback' | 'edit', isPlan: boolean): string {
+  if (typing === 'edit') return 'Edit the command, then enter to run it (esc to go back)';
+  return `${isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)`;
 }
 
 /** An answer's words, with the command it names in italic, as the web card sets it. */

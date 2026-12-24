@@ -162,10 +162,19 @@ const ANSWER_MARK = { first: '◆ ', later: '  ' } as const;
 export const answerWidth = (columns: number) =>
   Math.max(20, columns - INSET.left - INSET.right - ANSWER_MARK.first.length);
 
-/** Lays its children out inside INSET, so transcript items and the typing box share the header's edges. */
-export function Inset({ children }: { children: ReactNode }) {
+/**
+ * Lays its children out inside INSET, so transcript items and the typing box share the header's edges. `hidden` ones
+ * take no rows and keep their state.
+ */
+export function Inset({ children, hidden = false }: { children: ReactNode; hidden?: boolean }) {
   return (
-    <Box flexDirection="column" marginLeft={INSET.left} marginRight={INSET.right} flexShrink={0}>
+    <Box
+      flexDirection="column"
+      marginLeft={INSET.left}
+      marginRight={INSET.right}
+      flexShrink={0}
+      display={hidden ? 'none' : 'flex'}
+    >
       {children}
     </Box>
   );

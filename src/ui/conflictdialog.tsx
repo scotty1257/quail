@@ -1,9 +1,15 @@
 import { Box, Text } from 'ink';
+import { useMemo } from 'react';
 import wrapAnsi from 'wrap-ansi';
+import { PREVIEW_LEAST, PREVIEW_PADDING, scrollLine } from './approvalbox';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
 import { useKeyInput, useKeyState, useShownFor } from './keyinput';
 import { detab } from './markdown';
 import { theme } from './theme';
+import { listFit, PANEL_EDGE, textRows } from './viewport';
+
+const LEGEND = 'Red lines are on disk now and would be lost; green lines are what would be written.';
+const KEYS = '↑↓ select · enter confirm · esc cancel';
 
 /**
  * Asks before /undo or /rewind overwrites changes made outside quail: the diff of what would be lost (red is on disk
@@ -13,22 +19,39 @@ export function ConflictDialog({
   prompt,
   onChoose,
   width = 80,
-  maxPreviewLines = 30,
+  maxRows = Number.POSITIVE_INFINITY,
 }: {
   prompt: ConflictPrompt;
   /** Called once with the choice; the host closes the dialog, then runs `prompt.onChoose`. */
   onChoose: (c: ConflictChoice) => void;
+  /** The columns the box has, its bar and padding included. */
   width?: number;
-  /** Preview rows that fit on screen with the title and options; a longer preview scrolls (PgUp/PgDn). */
-  maxPreviewLines?: number;
+  /** The rows it may take: the preview scrolls in what the title, the options and the keys leave. */
+  maxRows?: number;
 }) {
   const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
   // Keys typed ahead of this prompt must not answer it.
   const shownFor = useShownFor(prompt);
-  const rows = wrapAnsi(detab(prompt.preview), Math.max(20, width - 6), { hard: true, trim: false }).split('\n');
-  const fit = Math.max(4, maxPreviewLines);
+  const inner = Math.max(1, width - PANEL_EDGE - PREVIEW_PADDING);
+  const rows = useMemo(
+    () => wrapAnsi(detab(prompt.preview), inner, { hard: true, trim: false }).split('\n'),
+    [prompt, inner],
+  );
+  const labels = prompt.options.map((o, k) => `❯ ${k + 1}. ${o.label}`);
+  const { rows: room, spaced } = listFit({
+    rows: maxRows,
+    around: textRows([prompt.title, LEGEND, ...labels, KEYS], width - PANEL_EDGE),
+    blanks: 4,
+    want: rows.length,
+    least: PREVIEW_LEAST,
+  });
+  // One row of the diff and the line that says there is more, however short the screen.
+  const fit = Math.max(2, room);
+  const gap = spaced ? 1 : 0;
   const scrolls = rows.length > fit;
-  const shownRows = scrolls ? rows.slice(state.offset, state.offset + fit - 1) : rows;
+  // Held to the diff's end here too: a resize can make room for more of it.
+  const first = scrolls ? Math.min(state.offset, rows.length - (fit - 1)) : 0;
+  const shownRows = scrolls ? rows.slice(first, first + fit - 1) : rows;
 
   useKeyInput((input, key) => {
     const r = conflictKey(now(), input, key, {
@@ -46,7 +69,7 @@ export function ConflictDialog({
       flexDirection="column"
       backgroundColor={theme.panel}
       paddingX={1}
-      paddingY={1}
+      paddingY={gap}
       marginBottom={1}
       borderStyle="bold"
       borderTop={false}
@@ -57,14 +80,12 @@ export function ConflictDialog({
       <Text bold color={theme.warn}>
         {prompt.title}
       </Text>
-      <Text color={theme.muted}>
-        Red lines are on disk now and would be lost; green lines are what would be written.
-      </Text>
-      <Box marginY={1} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
+      <Text color={theme.muted}>{LEGEND}</Text>
+      <Box marginY={gap} flexDirection="column" backgroundColor={theme.panel2} paddingX={1}>
         <Text>{shownRows.join('\n')}</Text>
         {scrolls ? (
           <Text color={theme.faint}>
-            {`── lines ${state.offset + 1}–${Math.min(rows.length, state.offset + fit - 1)} of ${rows.length} · PgUp/PgDn to scroll ──`}
+            {scrollLine({ first, shown: shownRows.length, total: rows.length, width: inner })}
           </Text>
         ) : null}
       </Box>
@@ -76,7 +97,7 @@ export function ConflictDialog({
           </Text>
         </Text>
       ))}
-      <Text color={theme.faint}>↑↓ select · enter confirm · esc cancel</Text>
+      <Text color={theme.faint}>{KEYS}</Text>
     </Box>
   );
 }

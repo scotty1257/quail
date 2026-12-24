@@ -207,6 +207,13 @@ export const HEADER_MIN_ROWS = 12;
 export const STATUS_TWO_ROW_MIN_COLUMNS = 60;
 export const STATUS_TWO_ROW_MIN_ROWS = 10;
 
+/**
+ * Below this many rows the prompt box goes while quail asks something (before a call or an overwrite, or a question of
+ * the model's): it takes no keys then, and its three rows are worth more to what is being answered. What was typed in
+ * it stays.
+ */
+export const PROMPT_BESIDE_APPROVAL_MIN_ROWS = 20;
+
 /** How the fullscreen frame is split: whether the header shows, how many rows the status bar has, and what is left. */
 export interface ChromeLayout {
   header: boolean;

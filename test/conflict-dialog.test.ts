@@ -41,6 +41,14 @@ describe('conflictKey', () => {
     });
   });
 
+  it('scrolls when only one row of the preview fits, and from its end after the window grew', () => {
+    const tight = { ...opts, fit: 2 };
+    expect(conflictKey({ sel: 0, offset: 5 }, '', { pageDown: true }, tight)).toEqual({ state: { sel: 0, offset: 6 } });
+    expect(conflictKey({ sel: 0, offset: 5 }, '', { pageUp: true }, tight)).toEqual({ state: { sel: 0, offset: 4 } });
+    // Row 49 was the last one when a single row showed; nine rows show now, from row 41 on.
+    expect(conflictKey({ sel: 0, offset: 49 }, '', { pageUp: true }, opts)).toEqual({ state: { sel: 0, offset: 33 } });
+  });
+
   it('ignores keys typed ahead of the dialog and ctrl chords: they must not overwrite anything', () => {
     expect(conflictKey({ sel: 2, offset: 0 }, '', { return: true }, { ...opts, ms: 0 })).toEqual({
       state: { sel: 2, offset: 0 },

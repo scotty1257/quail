@@ -45,7 +45,7 @@ import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
 import { InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
-import { abovePrompt, chromeLayout, promptLines, transcriptKey } from './viewport';
+import { abovePrompt, chromeLayout, PROMPT_BESIDE_APPROVAL_MIN_ROWS, promptLines, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
 const TERMINAL: Sender = { barePaths: true };
@@ -465,8 +465,9 @@ export function App({
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
+  const promptHidden = (rows || 24) < PROMPT_BESIDE_APPROVAL_MIN_ROWS && !!(approval || conflict);
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
-  const layout = chromeLayout(rows || 24, columns || 80, { inputRows: 3, fullscreen });
+  const layout = chromeLayout(rows || 24, columns || 80, { inputRows: promptHidden ? 0 : 3, fullscreen });
   // What a panel over the prompt box may take: the columns between the margins, and the rows the transcript would
   // have, less what stands under it. A panel that takes more pushes its own keys and the status bar off.
   const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
@@ -581,8 +582,8 @@ export function App({
             req={approval.req}
             autoAvailable={isProjectMode(session.mode)}
             auto={session.auto}
-            width={width}
-            maxPreviewLines={Math.max(6, (rows || 24) - 16)}
+            width={boxWidth}
+            maxRows={boxRows - 1}
             onAnswer={answerApproval}
           />
         ) : null}
@@ -590,8 +591,8 @@ export function App({
         {conflict ? (
           <ConflictDialog
             prompt={conflict}
-            width={width}
-            maxPreviewLines={Math.max(6, (rows || 24) - 16)}
+            width={boxWidth}
+            maxRows={boxRows - 1}
             onChoose={(c) => answerConflict(conflict, c)}
           />
         ) : null}
@@ -650,7 +651,7 @@ export function App({
 
       {!oneShot && !review ? (
         <Box flexDirection="column">
-          <Inset>
+          <Inset hidden={promptHidden}>
             {editing ? (
               <Text color={theme.faint}>
                 {editing.title} · enter sends it in place of the old one · esc leaves it as it was

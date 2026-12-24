@@ -1,0 +1,165 @@
+import wrapAnsi from 'wrap-ansi';
+import type { ApprovalRequest } from '../agent/session';
+import { argsJson } from '../interaction/approvalargs';
+import { displayWidth, truncateEnd } from './graphemes';
+import { detab, renderMarkdown } from './markdown';
+import { wrappedLines } from './questionbox';
+import { listFit, PANEL_EDGE, textRows } from './viewport';
+
+/**
+ * The logic of the terminal's approval box (src/ui/approval.tsx), kept apart from Ink so a test can call it: what the
+ * box says would run, and how that and the words round it are fitted to the rows the screen has. The user approves
+ * what they read here, so the question, the reason and the answers always show, and whatever doesn't fit says so.
+ */
+
+/** How the box shows what would run: a plan or a change, a command, or the bare arguments of any other tool. */
+export type PreviewKind = 'preview' | 'command' | 'args';
+
+export const previewKind = (req: ApprovalRequest): PreviewKind =>
+  req.tool.name === 'run_command' ? 'command' : req.tool.name === 'exit_plan' || req.preview ? 'preview' : 'args';
+
+/** The columns the padding of the preview's own background takes; bare arguments have none. */
+export const PREVIEW_PADDING = 2;
+
+/** What would run, as rows of a box `width` columns wide (its bar and padding included). */
+export function previewRows(req: ApprovalRequest, width: number): string[] {
+  const kind = previewKind(req);
+  const inner = Math.max(1, width - PANEL_EDGE - (kind === 'args' ? 0 : PREVIEW_PADDING));
+  const text =
+    kind === 'command'
+      ? `$ ${detab(String(req.args.command))}`
+      : kind === 'args'
+        ? argsJson(req.args, ARGS_SHOWN)
+        : req.tool.name === 'exit_plan'
+          ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), inner)
+          : detab(String(req.preview));
+  return wrapAnsi(text, inner, { hard: true, trim: false }).split('\n');
+}
+
+/** The characters of a call's arguments that the box shows. */
+const ARGS_SHOWN = 300;
+
+/** The line under a preview that scrolls: which of its rows show, and the keys. */
+export function scrollLine(o: { first: number; shown: number; total: number; width: number }): string {
+  const where = `lines ${o.first + 1}–${o.first + o.shown} of ${o.total} · PgUp/PgDn`;
+  const line = `── ${where} to scroll ──`;
+  return displayWidth(line) <= o.width ? line : truncateEnd(where, o.width);
+}
+
+/** The box's words, each as one line of text before wrapping. */
+export interface ApprovalWords {
+  title: string;
+  preview: string[];
+  /** Why it asks. When the sandbox blocked the command, this is the question too. */
+  reasons: string[];
+  question?: string;
+  /** The answers with the columns their cursor and number take. */
+  options: string[];
+  /** A last faint line, which goes first when rows are short. */
+  hint?: string;
+  /** Set while a text box stands in for the answers: the line over it, and the rows its text has as it opens. */
+  typing?: { hint: string; lines: number; edits: boolean };
+}
+
+/** How the words are drawn. */
+export interface ApprovalFit {
+  /** Whether the blank lines, and the faint hint, are drawn. */
+  spaced: boolean;
+  /** Rows of the preview shown at once: none under a command that is being edited, when there is no room for both. */
+  shown: number;
+  /** The preview doesn't fit, so a line under it says what part of it shows. */
+  scrolls: boolean;
+  /** The title, and each answer but the selected one, are cut to one line. */
+  folded: boolean;
+  /** The reasons, cut with an ellipsis if even so there is no room for them. */
+  reasons: string[];
+  /** Rows of text for the text box. */
+  lines: number;
+}
+
+/** Fewer rows of a preview than this, its scroll line included, is hard to read: the blank lines go first. */
+export const PREVIEW_LEAST = 4;
+/** The rows a preview is never without: one of its own and its scroll line. */
+const PREVIEW_MIN = 2;
+/** The text box's rows round its text. */
+const TEXT_BOX_EDGE = 2;
+/** The rows of the note to the model that show while the preview needs the rest. */
+const NOTE_LINES = 3;
+
+/**
+ * Fits the box into `maxRows` rows of `width` columns, with the answer `sel` selected. While all of it fits it is drawn
+ * with its blank lines, as it always was. Otherwise the preview scrolls; then the blank lines go; then the title and
+ * the answers take one line each, but for the selected one (moving the cursor shows each in full), and the reasons
+ * are cut last. Below about a dozen rows nothing more can give, and the box is as short as it gets.
+ */
+export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: number; sel: number }): ApprovalFit {
+  const width = Math.max(1, o.width - PANEL_EDGE);
+  const rows = (texts: string[]) => textRows(texts, width);
+  const { preview, reasons, typing } = words;
+  const blanks = 4 + (reasons.length ? 1 : 0);
+  const want = preview.length;
+  if (typing) return typingFit(words, typing, { width, maxRows: o.maxRows, blanks });
+
+  const question = words.question ? [words.question] : [];
+  const whole = rows([words.title, ...reasons, ...question, ...words.options]);
+  const hint = words.hint ? rows([words.hint]) : 0;
+  const roomy = listFit({ rows: o.maxRows, around: whole + hint, blanks, want, least: PREVIEW_LEAST });
+  const base = { reasons, lines: 0, folded: false };
+  if (roomy.spaced) return { ...base, spaced: true, ...windowed(want, roomy.rows) };
+  if (o.maxRows - whole >= Math.min(want, PREVIEW_LEAST))
+    return { ...base, spaced: false, ...windowed(want, o.maxRows - whole) };
+
+  const selected = rows([words.options[o.sel] ?? '']);
+  const others = 1 + rows(question) + words.options.length - 1 + selected;
+  const cut = cutReasons(reasons, width, o.maxRows - others - Math.min(want, PREVIEW_MIN));
+  return {
+    ...base,
+    spaced: false,
+    folded: true,
+    reasons: cut,
+    ...windowed(want, o.maxRows - others - rows(cut)),
+  };
+}
+
+/** The box while a text box is open in it. The command being edited is in that box, so its preview may go. */
+function typingFit(
+  { title, preview, reasons }: ApprovalWords,
+  typing: NonNullable<ApprovalWords['typing']>,
+  o: { width: number; maxRows: number; blanks: number },
+): ApprovalFit {
+  const whole = textRows([title, ...reasons, typing.hint], o.width) + TEXT_BOX_EDGE;
+  const spare = o.maxRows - whole - o.blanks - preview.length - typing.lines;
+  if (spare >= 0)
+    return {
+      spaced: true,
+      folded: false,
+      reasons,
+      shown: preview.length,
+      scrolls: false,
+      lines: typing.lines + spare,
+    };
+  const others = 1 + textRows([typing.hint], o.width) + TEXT_BOX_EDGE;
+  const least = typing.edits ? 1 : 1 + PREVIEW_MIN;
+  const cut = cutReasons(reasons, o.width, o.maxRows - others - least);
+  const room = o.maxRows - others - textRows(cut, o.width);
+  const base = { spaced: false, folded: true, reasons: cut };
+  if (typing.edits) return { ...base, shown: 0, scrolls: false, lines: Math.max(1, room) };
+  const lines = Math.max(1, Math.min(NOTE_LINES, room - PREVIEW_LEAST));
+  return { ...base, ...windowed(preview.length, room - lines), lines };
+}
+
+/** The preview's rows in `room`: all of them, or as many as leave a row for the line that says there are more. */
+function windowed(want: number, room: number): { shown: number; scrolls: boolean } {
+  if (want <= room) return { shown: want, scrolls: false };
+  return { shown: Math.max(1, room - 1), scrolls: true };
+}
+
+/** The reasons in at most `room` rows together, none below one. */
+function cutReasons(reasons: string[], width: number, room: number): string[] {
+  let left = room;
+  return reasons.map((reason, i) => {
+    const lines = wrappedLines(reason, width, left - (reasons.length - 1 - i));
+    left -= lines.length;
+    return lines.join('\n');
+  });
+}

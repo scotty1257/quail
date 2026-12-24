@@ -68,10 +68,13 @@ export function conflictKey(
   o: { options: number; rows: number; fit: number; ms: number },
 ): { state: ConflictState } | { choose: number } {
   const scrolls = o.rows > o.fit;
+  const last = o.rows - (o.fit - 1);
+  // From the last offset at most: after the window grew the one kept may be past it.
   const scroll = (d: number) => ({
-    state: { ...state, offset: Math.max(0, Math.min(state.offset + d, o.rows - (o.fit - 1))) },
+    state: { ...state, offset: Math.max(0, Math.min(Math.min(state.offset, last) + d, last)) },
   });
-  if (scrolls && (key.pageUp || key.pageDown)) return scroll(key.pageUp ? -(o.fit - 2) : o.fit - 2);
+  const page = Math.max(1, o.fit - 2);
+  if (scrolls && (key.pageUp || key.pageDown)) return scroll(key.pageUp ? -page : page);
   if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scroll(key.upArrow ? -1 : 1);
   if (key.upArrow) return { state: { ...state, sel: (state.sel - 1 + o.options) % o.options } };
   if (key.downArrow) return { state: { ...state, sel: (state.sel + 1) % o.options } };
