@@ -10,7 +10,7 @@ import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
-import { createMcpHost } from '../src/mcp/host';
+import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { decodePart } from '../src/model3d/wire';
 import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
@@ -1215,7 +1215,14 @@ describe('MCP servers', () => {
     const ready = new Promise<void>((resolve) => {
       up = resolve;
     });
-    const mcp = { ready, status: () => [], reload: async () => [], stop: () => {} };
+    const mcp: McpHost = {
+      ready,
+      status: () => [],
+      reload: async () => [],
+      applySwitches: async () => {},
+      stopUnused: () => {},
+      stop: () => {},
+    };
     await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], mcp });
     const a = client();

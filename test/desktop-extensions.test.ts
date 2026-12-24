@@ -103,6 +103,8 @@ function fakeHost(status: McpStatus[]): McpHost & { reloads: number } {
       host.reloads += 1;
       return status;
     },
+    applySwitches: async () => {},
+    stopUnused: () => {},
     stop: () => {},
   };
   return host;
@@ -422,6 +424,26 @@ describe('extensions.enable', () => {
     expect(loadConfig().mcp.servers.local).toMatchObject({ enabled: false, command: '/usr/local/bin/srv' });
     expect(serverRow(await list(), 'local')).toMatchObject({ enabled: false, active: false });
     expect(existsSync(extensionsStatePath())).toBe(false);
+  });
+
+  it("brings the servers in line once a server's or a plugin's switch is saved, and for nothing else", async () => {
+    writeConfig(LOCAL_SERVER);
+    installPlugins({ sp: { mcp: { db: { command: 'node' } } } });
+    const seen: unknown[] = [];
+    ctx.applySwitches = async () => {
+      seen.push([loadConfig().mcp.servers.local.enabled, readExtensionState().plugins]);
+    };
+    await result('extensions.enable', { kind: 'server', id: 'local', enabled: false });
+    await result('extensions.enable', { kind: 'plugin', id: 'sp@market', enabled: true });
+    expect(seen).toEqual([
+      [false, []],
+      [false, ['sp@market']],
+    ]);
+    await result('extensions.enable', { kind: 'skill', id: 'user/mine', enabled: false });
+    await refusal('extensions.enable', { kind: 'server', id: 'ghost', enabled: false });
+    ctx.operator = false;
+    await refusal('extensions.enable', { kind: 'server', id: 'local', enabled: true });
+    expect(seen).toHaveLength(2);
   });
 
   it('refuses an id nothing knows, and saves nothing for it', async () => {

@@ -303,7 +303,14 @@ describe('the engine process', () => {
       closeDb: () => steps.push('closeDb'),
       startMcp: (c) => {
         startedWith = c;
-        return { ready: Promise.resolve(), status: () => [], reload: async () => [], stop: () => steps.push('stop') };
+        return {
+          ready: Promise.resolve(),
+          status: () => [],
+          reload: async () => [],
+          applySwitches: async () => {},
+          stopUnused: () => {},
+          stop: () => steps.push('stop'),
+        };
       },
     });
     expect(startedWith).toBe(config);

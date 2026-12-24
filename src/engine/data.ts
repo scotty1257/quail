@@ -116,6 +116,11 @@ export interface DataContext {
   catalogFetch?: typeof fetch;
   /** The engine's MCP servers, when it runs them (the desktop app); quail web runs none. */
   mcp?: McpHost;
+  /**
+   * Brings those servers in line with the Extensions page's switches after one changed, without taking a server from
+   * under an open conversation (the hub knows which those are).
+   */
+  applySwitches?: () => Promise<void>;
 }
 
 export type DataResult =
@@ -232,7 +237,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'extensions.mcp.remove':
       return extensionsMcpRemove(frame.params.name);
     case 'extensions.enable':
-      return extensionsEnable(frame.params.kind, frame.params.id, frame.params.enabled);
+      return extensionsEnable(ctx, frame.params);
     case 'extensions.restart':
       if (!ctx.mcp) return failure('unavailable', 'MCP servers run in the desktop app.');
       return ok<'extensions.restart'>({ servers: await ctx.mcp.reload() });
@@ -574,15 +579,26 @@ function extensionsMcpRemove(name: string): DataResult {
   });
 }
 
+/** The params of extensions.enable: what is switched, and to which side. */
+type EnableParams = Extract<DataRequest, { method: 'extensions.enable' }>['params'];
+
 /** A skill's origin as its on/off id spells it: one of the skill folders, or an installed plugin's. */
 const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
 
 /**
  * Turns a skill, MCP server or plugin on or off for new conversations. A config.toml server's switch is its
  * `enabled` key there; a plugin server's and a skill's are in extensions.json. Ids are checked against their forms
- * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved.
+ * and, for servers and plugins, against what is installed: an id nothing knows is refused, not saved. The reply to a
+ * server's or a plugin's waits for the servers it starts, so the list the page reads next shows how they run.
  */
-function extensionsEnable(kind: 'skill' | 'server' | 'plugin', id: string, enabled: boolean): DataResult {
+async function extensionsEnable(ctx: DataContext, params: EnableParams): Promise<DataResult> {
+  const saved = saveSwitch(params);
+  if (saved.ok && params.kind !== 'skill') await ctx.applySwitches?.();
+  return saved;
+}
+
+/** Checks and saves one switch where its kind is kept. */
+function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
   /** Runs `write`, then replies with the new state. */
   const save = (write: () => void) =>
     sentenceOnThrow(() => {

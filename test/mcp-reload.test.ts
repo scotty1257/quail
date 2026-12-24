@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runWithProgress } from '../src/agent/toolcall';
-import { mcpClients, mcpStatus, mcpTools, reloadMcp, startMcpServersFrom, stopMcp } from '../src/mcp';
+import { mcpClients, mcpStatus, mcpTools, reloadMcp, startMcpServersFrom, stopMcp, switchMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
 import { mcpToolDefs } from '../src/mcp/tools';
 import type { McpServerConfig } from '../src/mcp/transport';
@@ -88,6 +88,12 @@ describe('reloadMcp', () => {
     const r = await reloadMcp({ a: { env: { Y: '2', X: '1' }, args: [script], command: process.execPath } }, 5000);
     expect(r.kept).toEqual(['a']);
     expect(client('a')).toBe(before);
+  });
+
+  it('keeps a server that was switched off and on, which writes enabled = true in its settings', async () => {
+    await startMcpServersFrom({ a: fake() }, 5000);
+    const r = await reloadMcp({ a: { ...fake(), enabled: true } }, 5000);
+    expect(r).toEqual({ started: [], kept: ['a'], stopped: [], failed: [] });
   });
 
   it('replaces a server whose settings changed, and the old one says why', async () => {
@@ -180,6 +186,47 @@ describe('reloadMcp', () => {
         .map((c) => c.name)
         .sort(),
     ).toEqual(['a', 'bad']);
+  });
+});
+
+describe('switchMcp', () => {
+  afterEach(() => stopMcp());
+
+  it('starts only what was switched on: one that failed or changed waits for Restart servers', async () => {
+    const bad = { command: '/nonexistent/mcp-server' };
+    await startMcpServersFrom({ a: fake(), bad }, 5000);
+    const [a, failed] = [client('a'), client('bad')];
+    await switchMcp({ a: fake({ FAKE_MCP_CAPS: 'tools' }), bad, b: { ...fake(), trust: true } }, [], 5000);
+    expect(client('a') === a && client('bad') === failed).toBe(true);
+    expect(mcpStatus().map((s) => [s.name, s.state])).toEqual([
+      ['a', 'running'],
+      ['bad', 'failed'],
+      ['b', 'running'],
+    ]);
+    const risk = (name: string) => mcpTools().find((t) => t.name === name)?.risk;
+    expect([risk('a_boom'), risk('b_boom')]).toEqual(['exec', 'safe']);
+  });
+
+  it('starts a server again, not the one still in use, when its settings changed while it was off', async () => {
+    await startMcpServersFrom({ a: fake() }, 5000);
+    const [inUse, before] = [mcpTools(), client('a')!];
+    await switchMcp({}, inUse, 5000);
+    expect([mcpTools(), mcpStatus()]).toEqual([[], []]);
+    await switchMcp({ a: fake({ FAKE_MCP_CAPS: 'tools' }) }, inUse, 5000);
+    expect(client('a') === before).toBe(false);
+    expect([client('a')?.alive, before.alive]).toEqual([true, true]);
+    // The next switch stops the old one when nobody has its tools any more, and not the one that took its name.
+    await switchMcp({ a: fake() }, mcpTools(), 5000);
+    expect([client('a')?.alive, before.alive]).toEqual([true, false]);
+  });
+
+  it('stops with the others when quail quits', async () => {
+    await startMcpServersFrom({ a: fake() }, 5000);
+    const [inUse, before] = [mcpTools(), client('a')!];
+    await switchMcp({}, inUse, 5000);
+    expect(before.alive).toBe(true);
+    stopMcp();
+    await until(() => !before.alive);
   });
 });
 

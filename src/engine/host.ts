@@ -41,7 +41,7 @@ import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
-import type { ToolResult } from '../tools/registry';
+import type { ToolDef, ToolResult } from '../tools/registry';
 import { within } from '../util/within';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
@@ -931,6 +931,11 @@ export class SessionHost {
       busy: held(live),
       waiting: live.approvals.size > 0 || live.prompts.size > 0,
     };
+  }
+
+  /** The conversation's tools, for the hub to tell which MCP servers are still needed; none before session.open. */
+  tools(): ToolDef[] {
+    return this.live?.session.tools ?? [];
   }
 
   /** The seq of the newest event frame sent. */
