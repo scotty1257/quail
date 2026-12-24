@@ -576,3 +576,13 @@ describe('building a route with steps and a climb', () => {
     expect(map).toEqual({ kind: 'map', points: [cafe], route });
   });
 });
+
+describe('plainLabel and surrogates', () => {
+  it.each([
+    ['a lone high half', 'a\ud800b', 'a\ufffdb'],
+    ['a lone low half', 'a\udc00b', 'a\ufffdb'],
+    ['an intact emoji', 'a😀b', 'a😀b'],
+  ])('handles %s', (_name, text, label) => {
+    expect(plainLabel(text, 80)).toBe(label);
+  });
+});

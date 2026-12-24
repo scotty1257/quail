@@ -194,8 +194,14 @@ export interface MergedCard {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const onlyKeys = (v: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(v).every((k) => allowed.includes(k));
-const isLine = (v: unknown, max: number): v is string => isPlainLine(v, max);
-const isText = (v: unknown, max: number): v is string => isLine(v, max) && v !== '';
+/** Half of a surrogate pair on its own, which JSON writes as six bytes: enough of them and no card fits a frame. */
+const LONE_SURROGATE = /\p{Surrogate}/u;
+/**
+ * Whether a string can sit on a card: one plain line of at most `max` with no lone surrogate. Stricter than
+ * isPlainLine, which maps and sources already saved are read by.
+ */
+export const isCardLine = (v: unknown, max: number): v is string => isPlainLine(v, max) && !LONE_SURROGATE.test(v);
+const isText = (v: unknown, max: number): v is string => isCardLine(v, max) && v !== '';
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const isPositive = (v: unknown): v is number => isCount(v) && v > 0;
 /** Whether an optional field is absent or passes. */
@@ -222,7 +228,7 @@ function readList<T>(v: unknown, min: number, max: number, read: (item: unknown)
 function readCell(v: unknown): Cell | undefined {
   if (v === null || typeof v === 'boolean') return v;
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
-  return isLine(v, CARD_MAX_CELL) ? v : undefined;
+  return isCardLine(v, CARD_MAX_CELL) ? v : undefined;
 }
 
 function readColumn(v: unknown): TableCard['columns'][number] | undefined {
@@ -309,7 +315,7 @@ function readSpans(v: unknown, length: number): [number, number][] | undefined {
 function readHit(v: unknown): MatchHit | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['line', 'text', 'spans'])) return undefined;
   const { line, text } = v;
-  if (!isPositive(line) || !isLine(text, CARD_MAX_DESCRIPTION)) return undefined;
+  if (!isPositive(line) || !isCardLine(text, CARD_MAX_DESCRIPTION)) return undefined;
   if (v.spans === undefined) return { line, text };
   const spans = readSpans(v.spans, text.length);
   return spans && { line, text, spans };
@@ -361,7 +367,7 @@ function isJson(text: string): boolean {
 
 /** Whether every string and key decodes to a plain line, so the tree drawn from it holds nothing that could mislead. */
 const hasPlainStrings = (json: string) =>
-  (json.match(JSON_STRING) ?? []).every((token) => isPlainLine(JSON.parse(token), Number.POSITIVE_INFINITY));
+  (json.match(JSON_STRING) ?? []).every((token) => isCardLine(JSON.parse(token), Number.POSITIVE_INFINITY));
 
 /** How deep the arrays and objects of valid JSON nest, counted in one pass rather than by walking the value. */
 function jsonDepth(json: string): number {
@@ -764,6 +770,11 @@ export function cardPlacement(card: CardDisplay, toolName: string): 'answer' | '
 /** The runner drops payloads from a failed call; a compile that fails is exactly when its problems are wanted. */
 export function cardSurvivesFailure(card: CardDisplay): boolean {
   return card.kind === 'problems';
+}
+
+/** The card a finished call shows: any card, unless the call failed and the card does not survive that. */
+export function keptCard(card: CardDisplay | undefined, failed: boolean | undefined): CardDisplay | undefined {
+  return card && (!failed || cardSurvivesFailure(card)) ? card : undefined;
 }
 
 function joinedCalc(into: MergedCalcCard, next: CalcCard): MergedCalcCard {

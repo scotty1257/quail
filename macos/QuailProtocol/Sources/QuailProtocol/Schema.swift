@@ -52,8 +52,8 @@ indirect enum Rule: Sendable {
     case tuple([Rule])
     /// One line of plain text: at most `max` UTF-16 code units (a JavaScript string's `length`, which the schema's
     /// own check and `readMapDisplay` measure; zod's `.max()` would count code points), no control characters, and
-    /// none of the marks that turn the reading direction round.
-    case plainText(max: Int)
+    /// none of the marks that turn the reading direction round; at least `min` long.
+    case plainText(max: Int, min: Int = 0)
     /// The map a place or route result carries (isMapDisplay).
     case mapDisplay
     /// A string of `min` to `max` UTF-16 code units, the length zod's `.min()` and `.max()` measure on a string.
@@ -123,8 +123,8 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
     case .tuple(let rules):
         guard let items = value.arrayValue, items.count == rules.count else { return false }
         return zip(items, rules).allSatisfy { satisfies($0, $1) }
-    case .plainText(let max):
-        guard let text = value.stringValue, text.utf16.count <= max else { return false }
+    case .plainText(let max, let min):
+        guard let text = value.stringValue, (min...max).contains(text.utf16.count) else { return false }
         return !text.unicodeScalars.contains(where: isControlScalar)
     case .mapDisplay:
         return value.objectValue.map(isMapDisplay) ?? false

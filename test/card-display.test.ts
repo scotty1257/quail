@@ -25,6 +25,7 @@ import {
   type CardDisplay,
   cardPlacement,
   cardSurvivesFailure,
+  keptCard,
   type ListCard,
   type MatchesCard,
   mergeCards,
@@ -160,6 +161,9 @@ describe('reading a card', () => {
     'an undefined cell': cellRows(undefined),
     'a NaN cell': cellRows(Number.NaN),
     'an infinite cell': cellRows(Number.POSITIVE_INFINITY),
+    'a cell with a lone high surrogate': cellRows('a\ud800b'),
+    'a hit with a lone low surrogate': hitWith({ text: 'foo \udc00 foo here' }),
+    'JSON holding a raw lone surrogate': { kind: 'json', text: '["\ud800"]' },
     'more table text than the cap': {
       kind: 'table',
       columns: [{ label: 'a' }],
@@ -651,6 +655,14 @@ describe('where a card goes and whether a failure keeps it', () => {
     }
     for (const name of ['run_command', 'grep', 'code_nav']) expect(cardPlacement(table, name)).toBe('detail');
     for (const card of [matches, problems, json]) expect(cardPlacement(card, 'mcp__db__query')).toBe('detail');
+  });
+
+  it('gives what a finished call shows: any card, or only a surviving one when it failed', () => {
+    expect(keptCard(table, false)).toBe(table);
+    expect(keptCard(table, undefined)).toBe(table);
+    expect(keptCard(table, true)).toBeUndefined();
+    expect(keptCard(problems, true)).toBe(problems);
+    expect(keptCard(undefined, false)).toBeUndefined();
   });
 
   it('keeps only a problems card from a failed call', () => {

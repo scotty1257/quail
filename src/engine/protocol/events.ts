@@ -18,6 +18,7 @@ import {
   CARD_MAX_ROWS,
   CARD_MAX_TITLE,
   CARD_MAX_ZONES,
+  isCardLine,
   isTimeZone,
   readCardDisplay,
 } from '../../interaction/card';
@@ -342,7 +343,7 @@ const companyDisplaySchema = z.strictObject({
 const financeDisplaySchema = z.discriminatedUnion('kind', [quoteDisplaySchema, companyDisplaySchema]);
 
 /** A line of plain text on a card, which only a table cell or a matched line may leave empty. */
-const cardLine = (max: number) => z.string().refine((text) => isPlainLine(text, max));
+const cardLine = (max: number) => z.string().refine((text) => isCardLine(text, max));
 const cardText = (max: number) => cardLine(max).min(1);
 const cardTitle = cardText(CARD_MAX_TITLE);
 const flag = z.literal(true).optional();
