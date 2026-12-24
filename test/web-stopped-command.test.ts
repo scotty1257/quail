@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposer } from '../web/src/composing';
-import { RequestError } from '../web/src/connection';
+import { Connection, type WebSocketLike } from '../web/src/connection';
 import { runCommand } from '../web/src/desktop';
 import { sendStop } from '../web/src/stop';
 import { forgetUnsent, unsentStore } from '../web/src/unsent';
@@ -11,14 +11,33 @@ import { forgetUnsent, unsentStore } from '../web/src/unsent';
  */
 
 const MESSAGE = 'You stopped /slow before its message was ready, so it was not sent.';
-const stopped = (text = '/slow one', images = ['iVBORw0KGgo=']) => ({
+const stopped = (text = '/slow one', images = ['iVBORw0KGgo='], asked = 'another-page-7') => ({
   interrupted: true,
-  unsent: { text, images, message: MESSAGE },
+  unsent: { text, images, message: MESSAGE, asked },
 });
 /** The engine, which answers a Stop with `reply`. */
 const engine = (reply: unknown) => (async () => reply) as never;
 
 const stopHere = (request: never, sessionId: string) => sendStop(request, { sessionId, turnId: null });
+
+/** The id this page gives a request it sends. */
+async function idOfARequestHere(): Promise<string> {
+  const sent: string[] = [];
+  const socket: WebSocketLike = {
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    close: () => {},
+    send: (text) => void sent.push(text),
+  };
+  const connection = new Connection({ url: 'wss://quail.example/ws', socket: () => socket });
+  connection.connect();
+  await vi.waitFor(() => expect(socket.onmessage).toBeTruthy());
+  socket.onmessage?.({ data: JSON.stringify({ kind: 'ready', engine: { version: '1' } }) });
+  void connection.request('command.invoke', { sessionId: 's1', line: '/slow one' });
+  return JSON.parse(sent.at(-1) as string).requestId;
+}
 
 const leaves: (() => void)[] = [];
 /** A message box on the page, whose sends the test answers. */
@@ -90,19 +109,20 @@ describe('a command that is stopped after its page was loaded again', () => {
     expect(box('s1').held()).toEqual({ text: '/slow one', images: ['iVBORw0KGgo='] });
   });
 
-  it('comes back once to the page that sent it, when only its connection dropped', async () => {
-    const { c, held } = box('s1', async () => {
-      throw new RequestError('offline', 'The connection dropped.');
-    });
+  it('is left out by the page that sent it, which gets it back with that send', async () => {
+    const own = await idOfARequestHere();
+    const { held, errors } = box('s1');
+    await stopHere(engine(stopped('/slow one', [], own)), 's1');
+    expect(held()).toEqual({ text: '', images: [] });
+    expect(errors).toEqual([]);
+  });
+
+  it('comes back also when the same command was sent again here since', async () => {
+    const { c, held } = box('s1', () => new Promise(() => {}));
     c.type('/slow one');
-    await c.submit();
-    expect(held().text).toBe('/slow one');
-    await stopHere(engine(stopped('/slow one', [])), 's1');
-    expect(held().text).toBe('/slow one');
-    // The same command from a page that has gone is another one, once this page's own was answered.
-    c.type('');
-    await stopHere(engine(stopped('/slow one', [])), 's1');
-    expect(held().text).toBe('/slow one');
+    void c.submit();
+    await stopHere(engine(stopped()), 's1');
+    expect(held()).toEqual({ text: '/slow one', images: ['iVBORw0KGgo='] });
   });
 
   it('is not looked for when Stop ended something else', async () => {

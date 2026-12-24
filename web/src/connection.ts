@@ -183,7 +183,7 @@ export class Connection {
    * This page load's own start for its request ids, so none is ever another tab's or an earlier load's: the hub finds
    * a request it answered by its id (request.outcome).
    */
-  private readonly idPrefix = randomHex(8);
+  private readonly idPrefix = `${PAGE_ID}${randomHex(2)}`;
   private stopped = false;
   /**
    * Counts sign-outs. A reconnect timer or a sign-in probe started before one belongs to the session that ended, and
@@ -711,6 +711,12 @@ function saidOf(method: Method, params: unknown): { told?: Said } {
   const { sessionId, text } = params as { sessionId: string; text?: string };
   return { told: { sessionId, said: text === undefined ? { stop: true } : { text } } };
 }
+
+/** What the ids of this page's requests start with: no other tab, and not this one before it was loaded again. */
+const PAGE_ID = randomHex(8);
+
+/** Whether this page made the request with this id, on whichever connection. */
+export const madeHere = (requestId: unknown): boolean => typeof requestId === 'string' && requestId.startsWith(PAGE_ID);
 
 /** `bytes` random bytes in hex. Not crypto.randomUUID, which a page has only over https or on localhost. */
 function randomHex(bytes: number): string {

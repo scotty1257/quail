@@ -314,8 +314,13 @@ export type MethodResults = {
   /**
    * `unsent` (1.25): the command this stopped before its message was written, when the client that sent it has gone and
    * can't get it back with its own reply (a page that was loaded again). It is for the message box here, with why.
+   * `asked` is the id its client gave that request: a page that made it, before its connection dropped, learns what
+   * became of it from request.outcome and leaves this one out.
    */
-  'turn.interrupt': { interrupted: boolean; unsent?: { text: string; images?: string[]; message: string } };
+  'turn.interrupt': {
+    interrupted: boolean;
+    unsent?: { text: string; images?: string[]; message: string; asked: string };
+  };
   'session.setAuto': { auto: boolean; planMode: boolean; warning?: string };
   /** The recalled message, or `text: null` when none is queued under that name any more. */
   'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };

@@ -84,10 +84,10 @@ export interface HostOptions {
    */
   sendEffect?: (frame: Frame, requestId: string) => void;
   /**
-   * Whether the client that made a request, named by that request's id, has gone and so never gets its reply (a page
-   * that was loaded again). Absent (one client): it never has.
+   * The id a client gave its request, by the id the request has here, once that client has gone and so never gets the
+   * reply (a page that was loaded again); undefined while it is there. Absent (one client): it always is.
    */
-  hasLeft?: (requestId: string) => boolean;
+  leftBehind?: (requestId: string) => string | undefined;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
@@ -252,7 +252,7 @@ export class SessionHost {
   private readonly config: Config;
   private readonly send: HostOptions['send'];
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
-  private readonly hasLeft: (requestId: string) => boolean;
+  private readonly leftBehind: (requestId: string) => string | undefined;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
   private readonly briefing: (config: Config) => Promise<string>;
@@ -273,7 +273,7 @@ export class SessionHost {
     this.config = o.config;
     this.send = o.send;
     if (o.sendEffect) this.sendEffect = o.sendEffect;
-    this.hasLeft = o.hasLeft ?? (() => false);
+    this.leftBehind = o.leftBehind ?? (() => undefined);
     if (o.toolsReplaced) this.toolsReplaced = o.toolsReplaced;
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
@@ -779,7 +779,7 @@ export class SessionHost {
       this.saveQueue(live);
       return ok<'command.invoke'>({ ran: true, turn: true });
     }
-    if (written && this.hasLeft(sent.requestId))
+    if (written && this.leftBehind(sent.requestId) !== undefined)
       this.emitEvent(live, undefined, { type: 'notice', text: `${line} was not sent. ${written.error}` });
     if (next) this.freed(live, writing.signal);
     else {
@@ -1186,9 +1186,10 @@ export class SessionHost {
       turn.controller.abort();
       this.broker.cancelAll(live.session.id);
     }
-    if (!stopped || !this.hasLeft(stopped.requestId)) return ok<'turn.interrupt'>({ interrupted: true });
+    const asked = stopped && this.leftBehind(stopped.requestId);
+    if (!stopped || asked === undefined) return ok<'turn.interrupt'>({ interrupted: true });
     const { line, images } = stopped;
-    const unsent = { text: line, ...optional({ images }), message: stoppedNotice(line) };
+    const unsent = { text: line, ...optional({ images }), message: stoppedNotice(line), asked };
     return ok<'turn.interrupt'>({ interrupted: true, unsent });
   }
 

@@ -256,7 +256,7 @@ describe('a command that takes a moment to write its message', () => {
       // A second press in the same moment finds it stopped already.
       const stops = [page.ask('turn.interrupt'), page.ask('turn.interrupt')];
       expect((await Promise.all(stops)).map((reply) => reply.ok && reply.result)).toEqual([
-        { interrupted: true, unsent: { text: '/slow one', images, message } },
+        { interrupted: true, unsent: { text: '/slow one', images, message, asked: expect.any(String) } },
         { interrupted: true },
       ]);
     });
