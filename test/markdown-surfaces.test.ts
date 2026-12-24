@@ -120,12 +120,12 @@ describe.each(SURFACES)('a link definition no link uses, on %s', (_, read) => {
     expect(read('[d]: https://example.com/docs')).toBe('[d]: https://example.com/docs');
   });
 
-  it('is told apart from one that a link or an image uses, wherever that link is', () => {
+  it('is told apart from one that a link uses, wherever that link is', () => {
     const uses = [
       'See [the docs][d].',
       '- a list: [the docs][d]',
       '| a |\n|---|\n| [the docs][d] |',
-      '> ![the docs][d]',
+      '> [the docs][d]',
     ];
     for (const use of uses) {
       const text = read(`${use}\n\n[d]: https://example.com/docs\n[e]: https://example.com/more`);
@@ -136,6 +136,42 @@ describe.each(SURFACES)('a link definition no link uses, on %s', (_, read) => {
 
   it('is not taken for used by an inline link that only names it in code', () => {
     expect(read('Write `[the docs][d]`.\n\n[d]: https://example.com/docs')).toContain('[d]: https://example.com/docs');
+  });
+
+  it('is not taken for used by a link that has the address itself', () => {
+    const source = '[1]: https://example.com/one';
+    expect(read(`See [a](https://example.com/one).\n\nMore.\n\n${source}`)).toContain(source);
+    expect(read(`See https://example.com/one now.\n\n${source}`)).toContain(source);
+  });
+
+  it('is shown when only an image uses it, which is drawn as its words', () => {
+    const text = read('![the bird][pic]\n\n[pic]: https://example.com/quail.png');
+    expect(text).toContain('the bird');
+    expect(text).toContain('[pic]: https://example.com/quail.png');
+  });
+});
+
+describe.each(SURFACES)('a list of sources written as link definitions, on %s', (_, read) => {
+  const SOURCES = '[1]: https://example.com/one\n[2]: https://example.com/two';
+
+  it.each(['Sources:', '**Sources:**', '**Sources**:', '## Sources', 'Sources\n-------'])(
+    'is shown under %j, used or not',
+    (title) => {
+      const text = read(`Quail is small [1].\n\n${title}\n\n${SOURCES}`);
+      for (const line of SOURCES.split('\n')) expect(text).toContain(line);
+    },
+  );
+
+  it('is not begun by a paragraph that ends in anything else', () => {
+    const text = read(`Quail is small [1].\n\nIt nests on the ground.\n\n${SOURCES}`);
+    expect(text).not.toContain('[1]: ');
+    expect(text).toContain('[2]: https://example.com/two');
+  });
+
+  it('keeps its lines as bullets and in a quote, also when they are used', () => {
+    const bullets = read(`Quail is small [1].\n\nThat is it.\n\n${SOURCES.replace(/^/gm, '- ')}`);
+    for (const line of SOURCES.split('\n')) expect(bullets).toContain(line);
+    expect(read('Small [1].\n\n> [1]: https://example.com/one')).toContain('[1]: https://example.com/one');
   });
 });
 
@@ -161,6 +197,14 @@ describe('an answer with its link definitions at the end, as it streams in', () 
     const text = printed(ANSWER, size);
     for (const word of ['the docs', 'the guide', 'https://example.com/docs', 'https://example.com/guide'])
       expect(text, word).toContain(word);
+  });
+
+  it.each([7, 40, 1000])('keeps one that comes after its link is printed, %i characters at a time', (size) => {
+    // Printed for good once the answer has gone on for 100 lines (DEFINITION_WAIT), before its definition came.
+    const long = ANSWER.replace('\n\nThen', `${'\n\nMore about it.'.repeat(80)}\n\nThen`);
+    const text = printed(long, size);
+    expect(text).toContain('See [the docs][d] first.');
+    expect(text).toContain('[d]: https://example.com/docs');
   });
 
   it('ends on the page as links, with no definition left', () => {

@@ -7,7 +7,14 @@ import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
 import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
-import { decodeEntities, isLineBreak, isLinkOrImage, keepUnusedDefinitions } from '../util/mdtext';
+import {
+  decodeEntities,
+  introducesDefinitions,
+  isLineBreak,
+  isReference,
+  keepUnusedDefinitions,
+  listedDefinitions,
+} from '../util/mdtext';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
@@ -496,9 +503,16 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
   }
 }
 
-/** Blocks a blank line does not end: a list (an indented paragraph goes on), indented code, HTML such as `<pre>`. */
+/**
+ * Blocks a blank line does not end: a list (an indented paragraph goes on), indented code, HTML such as `<pre>`, and
+ * the title of a list of sources, which decides whether the definitions under it are shown, or a line of that list.
+ */
 const staysOpen = (t: Token) =>
-  t.type === 'list' || t.type === 'html' || (t.type === 'code' && t.codeBlockStyle === 'indented');
+  t.type === 'list' ||
+  t.type === 'html' ||
+  (t.type === 'code' && t.codeBlockStyle === 'indented') ||
+  t.type === 'def' ||
+  introducesDefinitions(t);
 
 /**
  * Whether text still to come can change how a finished block's words are drawn: `[docs][d]` and `[1]` become links
@@ -529,37 +543,49 @@ function lexed(src: string, links?: Links) {
   }
 }
 
-/** Where an address is defined and first used, as the numbers of the blocks. */
+/** Where an address is defined: the number of the block. */
 interface DefinedAt {
   block: number;
+  /** Whether it is left out once a link uses it. One in a list of sources, a bullet or a quote is not. */
+  untilUsed: boolean;
   /** Whether a link still to come may use it: as long as a link waits for its definition (DEFINITION_WAIT). */
   waits: boolean;
 }
 
 /**
- * For each block, whether a cut after it would part a definition from the first link that uses it. The link needs the
- * address, and a definition is a line of its own only when no link uses it (keepUnusedDefinitions). `above` are the
- * links defined in the parts before, which need nothing more.
+ * For each block, whether a cut after it would part a definition from what it is drawn with (keepUnusedDefinitions):
+ * the first link that uses it, or the title and the lines before it in a list of sources. A link or a picture needs
+ * the address too. `above` are the links defined in the parts before, which need nothing more.
  */
 function tiedToNext(tokens: TokensList, above: Links, lineCount: number): boolean[] {
   const tied = tokens.map(() => false);
+  const listed = listedDefinitions(tokens);
+  let before = 0;
+  for (const [i, t] of tokens.entries()) {
+    if (listed.has(t)) tied[before] = true;
+    if (t.type !== 'space') before = i;
+  }
   if (Object.keys(tokens.links).length === Object.keys(above).length) return tied;
   const given = new Set(Object.values(above).map((link) => link.href));
   const defined = new Map<string, DefinedAt>();
   const firstUse = new Map<string, number>();
+  const firstLink = new Map<string, number>();
   let line = 0;
   for (const [block, top] of tokens.entries()) {
     const waits = lineCount - line <= DEFINITION_WAIT;
     LEXER.walkTokens([top], (t) => {
       const { href } = t as Tokens.Link;
-      if (isLinkOrImage(t) && !firstUse.has(href)) firstUse.set(href, block);
-      else if (t.type === 'def' && !given.has(href) && !defined.has(href)) defined.set(href, { block, waits });
+      if (isReference(t)) {
+        if (!firstUse.has(href)) firstUse.set(href, block);
+        if (t.type === 'link' && !firstLink.has(href)) firstLink.set(href, block);
+      } else if (t.type === 'def' && !given.has(href) && !defined.has(href))
+        defined.set(href, { block, untilUsed: t === top && !listed.has(t), waits });
     });
     line += count(top.raw);
   }
-  for (const [href, { block, waits }] of defined) {
-    const use = firstUse.get(href) ?? (waits ? tokens.length : block);
-    tied.fill(true, Math.min(block, use), Math.max(block, use));
+  for (const [href, { block, untilUsed, waits }] of defined) {
+    const link = firstLink.get(href) ?? (waits ? tokens.length : block);
+    tied.fill(true, Math.min(block, firstUse.get(href) ?? block), untilUsed ? Math.max(block, link) : block);
   }
   return tied;
 }
@@ -573,7 +599,7 @@ const ESCAPES = /[\x1b\x80-\x9f]/;
  * a link defined more than DEFINITION_WAIT lines after its use). So the cut is at a blank line between two top-level
  * blocks as the lexer reads them, after a block that nothing can add to any more.
  *
- * A definition is never cut apart from the first link that uses it (tiedToNext). Those after it can be, so `links` go
+ * A definition is never cut apart from what it is drawn with (tiedToNext). Later links can be cut from it, so `links` go
  * along: draw the stable part with what the last call returned, which this one takes, and the rest with what this one
  * returns.
  */

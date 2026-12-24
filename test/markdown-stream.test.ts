@@ -23,6 +23,10 @@ const SAMPLES: Record<string, string> = {
   'quote with a blank line': '> A quote\n>\n> goes on\n\nThen text.\n',
   'links defined at the end':
     'See [the docs][d] and [another][e].\n\nMore text here.\n\n[d]: https://example.com/docs\n[e]: https://example.com/other\n',
+  'sources under their title, used after them':
+    'Two sources.\n\nSources:\n\n[1]: https://example.com/1\n[2]: https://example.com/2\n\nSee [one][1].\n',
+  'sources under a heading': 'See [1].\n\n## Sources\n\n[1]: https://example.com/1\n[2]: https://example.com/2\n',
+  'sources as bullets, used after them': 'Sources:\n\n- [1]: https://example.com/1\n\nThat is [one][1].\n',
   'html details': '<details>\n<summary>More</summary>\n\nInside **bold**.\n\n</details>\n',
   'display math with a blank line': 'Text\n\n$$\na = b\n\n+ c\n$$\n\nAfter\n',
   'display math': 'Text\n\n$$\na = b + c\n$$\n\nAfter\n',
@@ -49,6 +53,9 @@ const FRAGMENTS = [
   'See [Docs] or ![the bird][pic].\n',
   '[docs]: https://example.com/d "Docs"\n',
   '[1]: https://example.com/1\n',
+  'Sources:\n',
+  '## Sources\n',
+  '- [1]: https://example.com/1\n',
   '- [ ] to do\n- [x] done\n',
   '- a\n\n\n- b\n',
   '    indented\n',
@@ -216,6 +223,9 @@ describe('a long streamed reply', () => {
     for (const text of [held, `${held}\n\nMore`, `${held}\n\nMore\n\n[g]: https://example.com/g\n`])
       expect(draw(text)).toBe(whole(text));
     expect(draw(held, 40)).toBe(whole(held, 40));
+    const sources = 'Sources:\n\n- [1]: https://example.com/1\n\n> [2]: https://example.com/2\n\nThat is ';
+    for (const text of [sources, `${sources}[one][1]`, `${sources}[one][1] and [two][2]`])
+      expect(draw(text)).toBe(whole(text));
   });
 
   it('draws only the item that changed of a list, however long the list is', () => {

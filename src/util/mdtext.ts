@@ -33,30 +33,56 @@ export function isLineBreak(html: string): boolean {
   return /^<br\s*\/?>$/i.test(html.trim());
 }
 
-export const isLinkOrImage = (token: Token): boolean => token.type === 'link' || token.type === 'image';
+/**
+ * A link or a picture that takes its address from a definition: `[words][d]`, `[d][]` or `[d]`, not
+ * `[words](https://…)`.
+ */
+export const isReference = (token: Token): boolean =>
+  (token.type === 'link' || token.type === 'image') && /^!?\[.*\]$/s.test(token.raw);
+
+/** Whether link definitions right under this block are a list for the reader: under a heading, or "Sources:". */
+export const introducesDefinitions = (token: Token): boolean =>
+  token.type === 'heading' || (token.type === 'paragraph' && /:[*_]*$/.test(token.raw.trimEnd()));
+
+/** The definitions among an answer's outermost `tokens` that stand right under a block that introduces them. */
+export function listedDefinitions(tokens: Token[]): Set<Token> {
+  const listed = new Set<Token>();
+  let introduced = false;
+  for (const token of tokens) {
+    if (token.type === 'def') {
+      if (introduced) listed.add(token);
+    } else if (token.type !== 'space') introduced = introducesDefinitions(token);
+  }
+  return listed;
+}
 
 /**
- * `tokens` with each link definition (`[d]: https://…`) that none of their links or images uses as a paragraph of its
- * own words. The renderers leave a used one out, since its address is on the link. An unused one says what is nowhere
- * else: a source the answer lists and never cites or, in the terminal, the address of a link in a block already printed,
- * since an answer is printed there a block at a time as it streams in. An address that an earlier definition has is not
- * said again; `above` are the definitions in the parts of the text before this one.
+ * `tokens` with the link definitions (`[d]: https://…`) a reader needs to see as paragraphs of their own words. The
+ * renderers leave the others out: those a link uses, since the address is on the link, and those whose address an
+ * earlier one has. `above` are the definitions in the parts of the text before this one. What a reader needs:
+ * - One that no link uses, whose address is nowhere else: a source the answer never cites, an image's address or,
+ *   in the terminal, that of a link already printed, since an answer is printed there a block at a time as it streams
+ *   in. A link with the address in itself is no use of it: the line would vanish as that link is typed.
+ * - One in a list of sources, used or not, or "Sources:" would stand there with nothing under it.
+ * - One in a bullet or a quote, which would be empty without it.
  */
 export function keepUnusedDefinitions(tokens: Token[], marked: Pick<Marked, 'walkTokens'>, above: Links = {}): Token[] {
   // Asked for every chunk of an answer, which can be thousands of lines long: most have no definition.
   if (!tokens.some((token) => token.raw.includes(']:'))) return tokens;
   const definitions: Token[] = [];
-  const linked = new Set<string>();
+  const used = new Set<string>();
   marked.walkTokens(tokens, (token) => {
     if (token.type === 'def') definitions.push(token);
-    else if (isLinkOrImage(token)) linked.add((token as Tokens.Link).href);
+    else if (isReference(token) && token.type === 'link') used.add((token as Tokens.Link).href);
   });
+  const outermost = new Set(tokens);
+  const listed = listedDefinitions(tokens);
   const given = new Set(Object.values(above).map((link) => link.href));
   for (const token of definitions) {
     const { href } = token as Tokens.Def;
-    const repeated = given.has(href);
+    const saidElsewhere = given.has(href) || used.has(href);
     given.add(href);
-    if (repeated || linked.has(href)) continue;
+    if (outermost.has(token) && !listed.has(token) && saidElsewhere) continue;
     const words = token.raw.trim();
     Object.assign(token, { type: 'paragraph', text: words, tokens: [{ type: 'text', raw: words, text: words }] });
   }
