@@ -410,6 +410,9 @@ export function view3dReadTaint(args: Record<string, unknown>, cwd: string, view
   return read && `looked at ${read} in view3d`;
 }
 
+/** The actions that only read the open part and its view; every other one changes them. */
+const VIEW3D_READS: ReadonlySet<string> = new Set(['info', 'snapshot']);
+
 /**
  * The `view3d` tool: open a 3D part and work in the viewer the owner also sees. Stateless itself: the part and the
  * scene live in the conversation's Viewer3d (ToolContext.viewer3d), so /code and /chat, which build a new Session,
@@ -463,6 +466,7 @@ export const view3dTool = defineTool({
     return path ? secretPathReason(path, ctx.cwd) : undefined;
   },
   // Checking after a change is how the model sees what it did, so info and snapshot aren't a loop when repeated.
-  rereads: (a) => a.action === 'info' || a.action === 'snapshot',
+  rereads: (a) => VIEW3D_READS.has(String(a.action)),
+  changes: (a) => !VIEW3D_READS.has(String(a.action)),
   run: (args, ctx) => runView3d(args as Args, ctx),
 });

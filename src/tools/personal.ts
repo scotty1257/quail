@@ -72,6 +72,8 @@ export const memoryTool = defineTool({
   risk: 'safe',
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('memory', a.id) : undefined),
+  rereads: (a) => a.action === 'search',
+  changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
@@ -145,6 +147,8 @@ export const notesTool = defineTool({
   risk: 'safe',
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  rereads: (a) => a.action === 'search',
+  changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
   async run({ action, text, id }) {
     if (action === 'add') {
@@ -173,6 +177,8 @@ export const macNotesTool = defineTool({
   risk: (a) => (a.action === 'add' ? 'write' : 'safe'),
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
+  rereads: (a) => a.action === 'search',
+  changes: (a) => a.action !== 'search',
   label: (a) => {
     const named = a.title || a.text;
     return `${a.action}${named ? ` "${named.slice(0, 40)}"` : ''}`;
@@ -210,6 +216,8 @@ export const todosTool = defineTool({
   risk: 'safe',
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
+  rereads: (a) => a.action === 'list',
+  changes: (a) => a.action !== 'list',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, due, id }) {
     if (action === 'add') {

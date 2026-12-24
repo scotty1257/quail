@@ -84,6 +84,18 @@ describe('mockup', () => {
     expect(s.mockups?.html('login form', 'A')?.html).toBe(page('Sign in'));
   });
 
+  it('lets the model look again after each change, and stops it when nothing changed', async () => {
+    const REPEATED = /You already made this exact call/;
+    const refused = (outs: string[]) => outs.flatMap((out, i) => (REPEATED.test(out) ? [i] : []));
+    const show = (label: string) => ({ action: 'show', name: 'login form', version: 'A', html: page(label) });
+    const look = { action: 'look', name: 'login form', version: 'A' };
+    const changes = ['Sign in', 'Log in', 'Enter', 'Go'].flatMap((label) => [show(label), look]);
+    expect(refused(await turn(await session(), ...changes))).toEqual([]);
+    expect(refused(await turn(await session(), show('Sign in'), look, look, look))).toEqual([3]);
+    const same = Array.from({ length: 3 }, () => [show('Sign in'), look]).flat();
+    expect(refused(await turn(await session(), ...same))).toEqual([4]);
+  });
+
   it('three shows make A, B and C; a fourth without version is an error naming A, B and C', async () => {
     const s = await session();
     const outs = await turn(

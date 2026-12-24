@@ -238,5 +238,6 @@ export const mockupTool = defineTool({
   },
   // Looking again after a change is how the model checks it, so look and list aren't a loop when repeated.
   rereads: (a) => a.action === 'look' || a.action === 'list',
+  changes: (a) => a.action === 'show' || a.action === 'remove',
   run: (args, ctx) => runMockup(args as MockupArgs, ctx),
 });

@@ -113,6 +113,17 @@ export class RepeatedCalls {
   }
 
   /**
+   * A call that `ran` just recorded changed what its own tool reads (ToolDef.changes): the tool's other calls start
+   * counting again, as they all do after a change to the project. Its own repeats keep counting, and so do other
+   * tools' calls: a 3D part opened in between doesn't make `npm test` new.
+   */
+  changedOwn(name: string, args: unknown) {
+    const own = (k: string) => k.startsWith(`${name}:`);
+    for (const k of this.runs.keys()) if (own(k) && k !== key(name, args)) this.runs.delete(k);
+    for (const k of this.rereaders) if (own(k)) this.totals.delete(k);
+  }
+
+  /**
    * What a call that `ran` just recorded returned. An output it has not given before this turn starts its per-turn
    * total again: the seventh run of the tests after a seventh edit is work, not a loop, while the failures change
    * (#347). One it gave earlier does not, so two edits that undo each other are still stopped.

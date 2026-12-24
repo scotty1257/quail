@@ -107,6 +107,50 @@ describe('view3d', () => {
     expect(s.viewer3d?.scene?.file).toMatchObject({ path: join(project, 'cube.stl') });
   });
 
+  describe('the guard against repeated calls', () => {
+    const REPEATED = /You already made this exact call/;
+    const open = (part: string) => ({ action: 'open', path: part });
+    const info = { action: 'info' };
+    const snapshot = { action: 'snapshot' };
+    const refused = (outs: string[]) => outs.flatMap((out, i) => (REPEATED.test(out) ? [i] : []));
+    beforeEach(() => {
+      for (const name of ['wedge.stl', 'tip.stl', 'foot.stl']) writeFileSync(join(project, name), tetrahedron());
+    });
+
+    it('lets the model open one part after another and look at each', async () => {
+      const s = await session();
+      const parts = ['cube.stl', 'wedge.stl', 'tip.stl', 'foot.stl'];
+      expect(refused(await turn(s, ...parts.flatMap((p) => [open(p), info, snapshot])))).toEqual([]);
+    });
+
+    it('lets it look again after each change to the view', async () => {
+      const s = await session();
+      const views = ['front', 'right', 'top', 'back'].map((preset) => ({ action: 'view', preset }));
+      expect(refused(await turn(s, open('cube.stl'), ...views.flatMap((v) => [v, snapshot])))).toEqual([]);
+    });
+
+    it('stops it looking a third time with nothing changed', async () => {
+      const s = await session();
+      expect(refused(await turn(s, open('cube.stl'), snapshot, snapshot, snapshot))).toEqual([3]);
+    });
+
+    it('stops it opening the same part over and over, or two parts in turn', async () => {
+      const again = await turn(await session(), ...Array.from({ length: 3 }, () => [open('cube.stl'), info]).flat());
+      expect(refused(again)).toEqual([4]);
+      const rounds = Array.from({ length: 7 }, () => [open('cube.stl'), open('wedge.stl')]).flat();
+      expect(refused(await turn(await session(), ...rounds))).toEqual([12, 13]);
+    });
+
+    it('does not count for other tools: listing the folder between parts is still a repeat', async () => {
+      const s = await session('code');
+      const list = { tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] };
+      fake.script = [list, call(open('cube.stl')), list, call(open('wedge.stl')), list, { content: 'done' }];
+      await collect(s.run('look around', yes));
+      const lists = fake.requests.at(-1)!.messages.filter((m) => m.role === 'tool' && m.tool_name === 'list_dir');
+      expect(refused(lists.map((m) => m.content))).toEqual([2]);
+    });
+  });
+
   it('open on a denied path is refused like read_file', async () => {
     mkdirSync(join(project, 'secret'));
     copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));

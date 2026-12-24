@@ -180,6 +180,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   rereads?: (args: Record<string, unknown>) => boolean;
   /**
+   * The call changes what this tool's own `rereads` calls read, though nothing in the project (view3d opens another
+   * part): the repeated-call guard counts this tool's other calls afresh when it succeeds, and no other tool's.
+   */
+  changes?: (args: Record<string, unknown>) => boolean;
+  /**
    * The file a call reads when its arguments name none (view3d's actions on the open part): the permission rules
    * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
    */
