@@ -787,6 +787,17 @@ describe('a queued message, with two engines on the conversation', () => {
       expect(asked()).toEqual([]);
     });
 
+    it('is not sent by one window after the delete handed it back to the page that asked for it', async () => {
+      const { id, first, second } = await both('and the hotel');
+      expect(await first.result('sessions.delete', { sessionIds: [id] })).toEqual({
+        deleted: 1,
+        waited: [{ sessionId: id, items: ['and the hotel'] }],
+      });
+      expect(await second.result('queue.send', hotel(id))).toEqual({ turnId: null });
+      expect(waiting(second)).toEqual({ kind: 'queue.updated', items: [] });
+      expect(asked()).toEqual([]);
+    });
+
     it('is saved in one of the conversations that the two go on in, and in no empty one', async () => {
       const { id, hub, first, second } = await both('and the hotel');
       await everyMessage(first, id);

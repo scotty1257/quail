@@ -40,7 +40,7 @@ import { readTelemetry } from '../telemetry';
 import { statsByModel } from '../telemetry/perf';
 import { isInside } from '../tools/fs';
 import { tildify } from '../util/format';
-import { queueLabel, savedQueue } from './input';
+import { type Input, queueLabel, savedQueue } from './input';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import { modeSchema } from './protocol/intents';
@@ -443,24 +443,40 @@ async function sessionsDelete(ctx: DataContext, sessionIds: string[]): Promise<D
       );
     }
   }
-  const waited = waitedIn(ids);
+  return store.inTransaction(() => deleteHandingBack(ids));
+}
+
+/**
+ * Deletes the saved conversations and hands back what waited in them. Another window that has one open still lists its
+ * messages, so each is claimed here. Called in one transaction, or that window could send one between the two.
+ */
+function deleteHandingBack(ids: string[]): DataResult {
+  const waiting = ids.flatMap(waitingIn);
+  const waited = waiting.map(handedBack);
   if (Buffer.byteLength(JSON.stringify(waited)) > MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES) {
     return failure(
       'tooLarge',
       'The messages waiting in that conversation are too long to hand back. Open it and send or remove them, then delete it.',
     );
   }
+  for (const { uid, queue } of waiting) for (const { id } of queue) if (uid && id) store.claimMessage(uid, id);
   return ok<'sessions.delete'>({ deleted: store.deleteSessionsById(ids), ...(waited.length ? { waited } : {}) });
 }
 
-/** The messages waiting in these saved conversations, for those that have any. */
-function waitedIn(ids: string[]): WaitedMessages[] {
-  return ids.flatMap((sessionId) => {
-    const queue = savedQueue(store.queuedIn(sessionId));
-    if (queue.length === 0) return [];
-    const images = queue.map((input) => input.images?.length ?? 0);
-    return [{ sessionId, items: queue.map(queueLabel), ...(images.some((n) => n > 0) ? { images } : {}) }];
-  });
+/** A conversation that has messages waiting in it. */
+type Waiting = { sessionId: string; uid: string | null; queue: Input[] };
+
+/** The saved conversation with the messages waiting in it, when any does. */
+function waitingIn(sessionId: string): Waiting[] {
+  const saved = store.queuedIn(sessionId);
+  const queue = savedQueue(saved?.queued ?? null);
+  return saved && queue.length ? [{ sessionId, uid: saved.uid, queue }] : [];
+}
+
+/** What waited, as the reply to the delete says it. */
+function handedBack({ sessionId, queue }: Waiting): WaitedMessages {
+  const images = queue.map((input) => input.images?.length ?? 0);
+  return { sessionId, items: queue.map(queueLabel), ...(images.some((n) => n > 0) ? { images } : {}) };
 }
 
 async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {

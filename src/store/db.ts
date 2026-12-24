@@ -531,16 +531,20 @@ export function changeQueue(uid: string, change: (queued: string | null) => stri
 
 /**
  * Takes a message (Input.id) that waited in the conversation `uid`, which has no row any more to take it out of
- * (changeQueue): each engine that had it open lists the message still. Whether this one is the first to take it.
+ * (changeQueue), or none in a moment: each engine that had it open lists the message still. Whether this one is the
+ * first to take it.
  */
 export function claimMessage(uid: string, id: string): boolean {
   return getDb().prepare('INSERT OR IGNORE INTO claimed_messages (uid, id) VALUES (?, ?)').run(uid, id).changes > 0;
 }
 
-/** What is queued in a saved conversation, as changeQueue left it (JSON text: savedQueue checks it); null when nothing. */
-export function queuedIn(id: string): string | null {
-  const row = getDb().prepare('SELECT queued FROM sessions WHERE id = ? AND queued IS NOT NULL').get(id);
-  return (row as { queued: string } | undefined)?.queued ?? null;
+/**
+ * What is queued in a saved conversation, as changeQueue left it (JSON text: savedQueue checks it), with its `uid`
+ * (SavedAt); undefined when nothing is.
+ */
+export function queuedIn(id: string): { uid: string | null; queued: string } | undefined {
+  const row = getDb().prepare('SELECT uid, queued FROM sessions WHERE id = ? AND queued IS NOT NULL').get(id);
+  return row as { uid: string | null; queued: string } | undefined;
 }
 
 /** queuedCounts' query, for the test that the index alone answers it. */
