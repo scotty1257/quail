@@ -1,4 +1,5 @@
 import { expandEnvRefs, missingEnvRefs } from '../util/childenv';
+import { headText } from '../util/text';
 import {
   type McpServerConfig,
   type McpTransport,
@@ -73,7 +74,8 @@ export class HttpTransport implements McpTransport {
   private async postGuarded(body: OutgoingMessage) {
     const ac = new AbortController();
     this.inflight.add(ac);
-    const id = typeof body.id === 'number' ? body.id : undefined;
+    // Only a request of quail's own: the answer to a server's ping carries the server's id, which may be the same number.
+    const id = typeof body.id === 'number' && body.method !== undefined ? body.id : undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (id === undefined || !this.events.onRequestOpened(id, ac)) {
       timer = setTimeout(() => ac.abort(), FIRE_AND_FORGET_MS);
@@ -112,8 +114,9 @@ export class HttpTransport implements McpTransport {
   }
 
   /**
-   * One POST; the reply is empty (202), JSON, or an SSE stream of messages. A 404 to a request that carried a session
-   * means the server forgot it: renew once and resend (`retry` is false for the resend, so a second 404 just fails).
+   * One POST; the reply is empty (202, for a notification), JSON, or an SSE stream of messages. A 404 to a request that
+   * carried a session means the server forgot it: renew once and resend (`retry` is false for the resend, so a second
+   * 404 just fails). `fail` is called for every reply that has ended, and does nothing once the request was answered.
    */
   private async post(
     body: OutgoingMessage,
@@ -139,7 +142,6 @@ export class HttpTransport implements McpTransport {
     }
     const sid = res.headers.get('mcp-session-id');
     if (sid) this.sessionId = sid;
-    if (res.status === 202 || res.status === 204) return;
     if (!res.ok) {
       // An unset $NAME leaves a header like `Bearer `: some servers call that 401, others (GitHub) a 400.
       const missing = res.status >= 400 && res.status < 500 ? this.missingEnv() : [];
@@ -167,7 +169,20 @@ export class HttpTransport implements McpTransport {
       return fail(`the reply broke: ${(e as Error).message}`);
     }
     this.events.onText(text);
+    // As with a stream: nothing more is coming, so a request this left unanswered would wait out its whole timeout.
+    fail(unansweredWhy(text, type));
   }
+}
+
+/** Why a request whose reply has arrived is still unanswered: a sign-in page, an empty body or other text. */
+function unansweredWhy(text: string, type: string): string {
+  const body = text.trim();
+  const start = headText(body, 200);
+  if (!body) return "the reply was empty, not JSON; check the server's url";
+  if (type.includes('text/html') || body.startsWith('<'))
+    return "the reply was a web page, not JSON; check the server's url and headers (it may want you to sign in)";
+  if (/^[[{]/.test(body)) return `the reply didn't answer the request: ${start}`;
+  return `the reply was not JSON: ${start}`;
 }
 
 /** The data of each server-sent event in a stream, `data:` lines joined; events without data are skipped. */
