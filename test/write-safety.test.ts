@@ -240,6 +240,23 @@ describe('secret files always ask to read', () => {
     expect((await run(listDirTool, one, proj)).output).toBe(`.config/gh/hosts.yml${left}`);
   });
 
+  it('names every secret folder that a yes lets list_dir and grep show', async () => {
+    const proj = join(home, 'proj');
+    mkdirSync(proj);
+    for (const p of ['.ssh', '.aws', '.config/gh']) mkdirSync(join(home, p), { recursive: true });
+    for (const p of ['.ssh/id_rsa', '.config/gh/hosts.yml']) writeFileSync(join(home, p), 'x');
+    for (const pattern of ['.ssh/*,.config/gh/*', '{.ssh,.config/gh}/*']) {
+      const question = ask(listDirTool, { path: '~', pattern }, proj);
+      expect(question, pattern).toContain('~/.ssh holds your SSH keys');
+      expect(question, pattern).toContain('~/.config/gh holds your GitHub CLI token');
+      const { output } = await run(listDirTool, { path: '~', pattern }, proj);
+      expect(output, pattern).toBe('.config/gh/hosts.yml\n.ssh/id_rsa');
+    }
+    const inHome = '~ contains ~/.ssh, which holds your SSH keys, and also ~/.aws, ~/.config/gh';
+    expect(ask(listDirTool, { path: '~', pattern: '.c*/gh/*' }, proj)).toBe(inHome);
+    expect(ask(grepTool, { path: '~', pattern: 'x' }, proj)).toBe(inHome);
+  });
+
   it('lists what it asked about in a secret folder, and the name of a link to one', async () => {
     const proj = join(home, 'proj');
     mkdirSync(proj);

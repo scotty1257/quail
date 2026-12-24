@@ -229,14 +229,20 @@ function secretReason(abs: string, real: string | undefined, cwd: string, search
   if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
 }
 
-/** Like secretPathReason, and also when a secret location is inside the folder being searched. */
+/**
+ * Like secretPathReason, and also when a secret location is inside the folder being searched. It names every one that is
+ * there, since a yes covers them all.
+ */
 export function searchSecretReason(root: string, cwd: string): string | undefined {
   const direct = secretPathReason(root, cwd);
   if (direct) return direct;
   const real = realTarget(root);
   const key = real === undefined ? undefined : foldCase(real);
-  const found = key && secretLocations().find((l) => within(key, l.real) && existsSync(l.path));
-  if (found) return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}`;
+  if (key === undefined) return;
+  const [found, ...others] = secretLocations().filter((l) => within(key, l.real) && existsSync(l.path));
+  if (!found) return;
+  const also = others.length ? `, and also ${others.map((l) => l.shown).join(', ')}` : '';
+  return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}${also}`;
 }
 
 /**

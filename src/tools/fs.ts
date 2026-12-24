@@ -58,13 +58,16 @@ function globsIn(pattern: string): { globs: string[]; choices: string[] } | unde
 }
 
 /**
- * Why a list_dir pattern needs a human: any glob in it does, or any choice in its braces (`{/etc,src}/*`). A secret
- * folder comes first, since what is in one is only listed when the question was about it.
+ * Why a list_dir pattern needs a human: any glob in it does, or any choice in its braces (`{/etc,src}/*`). Secret
+ * folders come first, and all of them are named: after a yes, what is in them is listed (isUnaskedSecret).
  */
 function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
   const all = globsIn(pattern);
   if (!all) return `the pattern ${pattern} stands for too many others to check where they lead`;
-  const looks = [...new Set([...all.globs, ...all.choices])].map((g) => lookOf(root, g, cwd));
+  const [globs, choices] = [all.globs, all.choices].map((list) => list.map((g) => lookOf(root, g, cwd)));
+  const secrets = new Set(choices.flatMap((l) => l.secret ?? []));
+  if (secrets.size) return [...secrets].join('; ');
+  const looks = [...globs, ...choices];
   return looks.find((l) => l.secret)?.secret ?? looks.find((l) => l.outside)?.outside;
 }
 
