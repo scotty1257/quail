@@ -89,8 +89,8 @@ async function show(field: FieldWithValue) {
   const row = () => node.querySelector('.field-row') as FakeNode;
   return {
     sent,
-    /** The settings are read again, after a lost connection, and the engine holds `value`. */
-    readAgain: (value: FieldWithValue['value']) => render({ ...field, value }),
+    /** The settings are read again, after a lost connection, and the engine holds `value`, which `note` is about. */
+    readAgain: (value: FieldWithValue['value'], note?: string) => render({ ...field, value, note }),
     /** The element a screen reader hears the row's line from. */
     status: () => row().querySelector('[role="status"]') as FakeNode,
     input: () => row().querySelector('input') as FakeNode & { checked: boolean },
@@ -298,6 +298,20 @@ describe('a save that changes what another setting does', () => {
     expect(s.status().textContent).toBe('');
     await s.answer();
     expect(s.status().textContent).toBe('Saved. It applies when Quail restarts.');
+  });
+
+  it('says so too when the answer was lost with the connection', async () => {
+    const s = await show(ENGINE);
+    await act(async () => seen.dropdown?.onChange('kokoro'));
+    await s.answer('The connection dropped.');
+    await s.readAgain('kokoro', NOTE);
+    expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
+  });
+
+  it('is not said of a setting that is only read', async () => {
+    const s = await show({ ...ENGINE, value: 'kokoro', note: NOTE });
+    await s.readAgain('kokoro', NOTE);
+    expect(s.status().textContent).toBe('');
   });
 });
 

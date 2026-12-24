@@ -1,6 +1,6 @@
 import { saveConfigValue, type TomlScalar } from './edit';
 import type { Config } from './index';
-import { droppedAtStart, putOutOfUse } from './startcheck';
+import { droppedAtStart, putOutOfUse, type Unused } from './startcheck';
 
 export type FieldKind = 'bool' | 'choice' | 'number' | 'text';
 
@@ -529,11 +529,7 @@ export function saveField(path: string, config: Config, field: ConfigField, valu
   const { table, name } = splitKey(field.key);
   const error = validateValue(field, value) ?? droppedAtStart(path, table, name, value);
   if (error) throw new Error(error);
-  const unused = putOutOfUse(path, table, name, value).map((u) => {
-    const label = CONFIG_FIELDS.find((f) => f.key === u.key)?.label.toLowerCase() ?? u.key;
-    return `The saved ${label}, ${JSON.stringify(u.value)}, can't be used with ${value}: quail will use ${u.instead}.`;
-  });
-  const note = unused.join(' ') || undefined;
+  const note = outOfUseNote(putOutOfUse(path, table, name, value), value);
   saveConfigValue(path, table, name, value);
   // A restart setting stays as it was in memory: some are read mid-session (tools.surface, think), and changing them
   // there would change the cached prompt prefix of the running session.
@@ -543,8 +539,17 @@ export function saveField(path: string, config: Config, field: ConfigField, valu
   return note;
 }
 
+/** A sentence for each saved setting that can't be used with a field's `value`; undefined for none. */
+export function outOfUseNote(unused: Unused[], value: TomlScalar): string | undefined {
+  const sentences = unused.map((u) => {
+    const label = CONFIG_FIELDS.find((f) => f.key === u.key)?.label.toLowerCase() ?? u.key;
+    return `The saved ${label}, ${JSON.stringify(u.value)}, can't be used with ${value}: quail will use ${u.instead}.`;
+  });
+  return sentences.join(' ') || undefined;
+}
+
 /** Splits a dotted key at its first dot: 'ui.mouse' is ['ui', 'mouse'], 'maxSteps' has no table. */
-function splitKey(key: string): { table: string | undefined; name: string } {
+export function splitKey(key: string): { table: string | undefined; name: string } {
   const dot = key.indexOf('.');
   if (dot < 0) return { table: undefined, name: key };
   return { table: key.slice(0, dot), name: key.slice(dot + 1) };

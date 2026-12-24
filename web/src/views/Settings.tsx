@@ -789,12 +789,13 @@ function savedText(field: FieldWithValue, note?: string): string {
 
 /**
  * What a row still says once the settings are read again, after the connection was lost. A save whose answer was lost
- * did reach the engine when the setting now holds its value; a "Saved." goes when it holds another, changed elsewhere.
+ * did reach the engine when the setting now holds its value, and the setting says what else that save changed; a "Saved."
+ * goes when it holds another, changed elsewhere.
  */
 function resultOnceRead(last: SaveResult | undefined, field: FieldWithValue): SaveResult | undefined {
   if (!last) return undefined;
   if (last.value !== field.value) return last.failed ? last : undefined;
-  return last.failed ? { ...last, text: savedText(field), failed: false } : last;
+  return last.failed ? { ...last, text: savedText(field, field.note), failed: false } : last;
 }
 
 /**

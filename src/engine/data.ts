@@ -3,7 +3,7 @@ import { type Config, followServers, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
-import { savedValues } from '../config/saved';
+import { savedNotes, savedValues } from '../config/saved';
 import { NAME as SKILL_NAME, scanSkills } from '../custom/skills';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
@@ -204,8 +204,13 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return todosSet(frame.params.id, frame.params.done);
     case 'config.fields': {
       const saved = savedValues(ctx.config, configPath());
+      const noteOf = savedNotes(configPath());
       return ok<'config.fields'>({
-        fields: CONFIG_FIELDS.map((f) => fieldWithValue(f, saved(f), ctx.operator === true)),
+        fields: CONFIG_FIELDS.map((f) => {
+          const value = saved(f);
+          const note = noteOf(f, value);
+          return { ...fieldWithValue(f, value, ctx.operator === true), ...(note && { note }) };
+        }),
       });
     }
     case 'config.set':

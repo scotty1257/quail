@@ -188,6 +188,11 @@ export type FieldWithValue = {
   value: unknown;
   /** False for a machine-only key, which only config.toml on the machine may change. */
   editable: boolean;
+  /**
+   * 1.25: what its saved value puts out of use, in the words config.set's `note` had, for a client that lost the answer
+   * to its save. Absent when there is nothing of the kind.
+   */
+  note?: string;
 };
 
 /** One doctor check. */

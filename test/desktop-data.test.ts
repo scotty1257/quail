@@ -726,6 +726,22 @@ describe('settings', () => {
     });
   });
 
+  it('config.fields says the same of a saved speech engine, for a client that lost the answer to its save', async () => {
+    const notes = async () => {
+      const { fields } = (await result('config.fields', {})) as { fields: { key: string; note?: string }[] };
+      return fields.flatMap((f) => (f.note ? [[f.key, f.note]] : []));
+    };
+    writeFileSync(configPath(), '[voice]\nengine = "kokoro"\nname = "Samantha"\n');
+    expect(await notes()).toEqual([
+      ['voice.engine', 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".'],
+    ]);
+    writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
+    expect(await notes()).toEqual([]);
+    // Wrong whatever the engine is, so the engine is not what puts it out of use.
+    writeFileSync(configPath(), 'maxSteps = "many"\n[voice]\nengine = "kokoro"\n');
+    expect(await notes()).toEqual([]);
+  });
+
   it('config.set names the line that keeps config.toml from being read, not its value, and saves once it is gone', async () => {
     const text = 'OPENROUTER_API_KEY=sk-or-v1-0123456789abcdef\nmaxSteps = 30\n';
     writeFileSync(configPath(), text);

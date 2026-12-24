@@ -28,7 +28,7 @@ export function droppedAtStart(
 }
 
 /** A setting in the file that the start can't use, by its dotted key, and what it uses `instead`, in words. */
-interface Unused {
+export interface Unused {
   key: string;
   value: unknown;
   instead: string;
@@ -45,6 +45,23 @@ export function putOutOfUse(path: string, table: string | undefined, name: strin
   const before = new Set(unusedAtStart(raw).map((u) => u.key));
   const key = dotted(table, name);
   return unusedAtStart(withValue(raw, table, name, value)).filter((u) => u.key !== key && !before.has(u.key));
+}
+
+/**
+ * The settings in the file at `path` that the value saved for a choice setting keeps out of use: those the start could
+ * use with another of its `choices`. What putOutOfUse says as the value is saved, for reading it back later. The file
+ * is read once, and nothing more is checked while the start can use everything in it.
+ */
+export function keptOutOfUse(
+  path: string,
+): (table: string | undefined, name: string, choices: readonly string[]) => Unused[] {
+  const raw = rawFile(path);
+  const unused = raw ? unusedAtStart(raw) : [];
+  if (!raw || unused.length === 0) return () => [];
+  return (table, name, choices) => {
+    const others = choices.map((c) => new Set(unusedAtStart(withValue(raw, table, name, c)).map((u) => u.key)));
+    return unused.filter((u) => u.key !== dotted(table, name) && others.some((keys) => !keys.has(u.key)));
+  };
 }
 
 function unusedAtStart(raw: Record<string, unknown>): Unused[] {
