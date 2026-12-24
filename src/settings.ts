@@ -27,7 +27,8 @@ import { parseShellLine } from './tools/shellwords';
 import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
-import { tailText } from './util/text';
+import { surface } from './util/surface';
+import { displayText, tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -474,7 +475,7 @@ const SETTINGS_NEED = '.quail/settings.toml has hooks, checks or allow rules';
 const SCRIPTS_CAVEAT =
   "Trusting runs these hooks and checks as written; the scripts they call aren't checked again when they change.";
 
-const listed = (cwd: string, paths: string[]) => paths.map((p) => relative(cwd, p) || p).join(', ');
+const listed = (cwd: string, paths: string[]) => paths.map((p) => displayText(relative(cwd, p) || p)).join(', ');
 
 /** Trusted files as a reader wants them: one entry per skill folder (`skill name (N files)`), other files by path. */
 function trustedNames(files: string[]): string[] {
@@ -491,9 +492,9 @@ function trustedNames(files: string[]): string[] {
     skills.set(skill, (skills.get(skill) ?? 0) + 1);
   }
   return names.map((n) => {
-    if (!n.startsWith('\0')) return n;
+    if (!n.startsWith('\0')) return displayText(n);
     const count = skills.get(n.slice(1)) ?? 1;
-    return `skill ${n.slice(1)}${count > 1 ? ` (${count} files)` : ''}`;
+    return `skill ${displayText(n.slice(1))}${count > 1 ? ` (${count} files)` : ''}`;
   });
 }
 
@@ -674,11 +675,13 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     const needs = changed.length
       ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
       : needsTrust;
+    // The names are the project's own words, so they are shown as plain text.
+    const shown = needs.map(displayText);
     const again = trusted || changed.length > 0;
     const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
     const note = oldTrustNote();
-    out.untrusted = untrustedNotice(needs, again, caveat, note);
-    out.trustNeeds = { needs, again, caveat, note };
+    out.untrusted = untrustedNotice(shown, again, caveat, note);
+    out.trustNeeds = { needs: shown, again, caveat, note };
     return out;
   };
 
@@ -759,7 +762,7 @@ function oldTrustNote(): string | undefined {
 
 /** The startup notice for what waits for /trust. */
 function untrustedNotice(needs: string[], again: boolean, caveat?: string, note?: string): string {
-  const how = '/trust, or `quail trust` in a shell';
+  const how = surface() === 'terminal' ? '/trust, or `quail trust` in a shell' : 'type /trust here';
   let text = `${needs.join('; and ')}. They stay off until you trust this project${again ? ' again' : ''}: ${how}.`;
   if (caveat) text += ` ${caveat}`;
   if (note) text += ` ${note}`;

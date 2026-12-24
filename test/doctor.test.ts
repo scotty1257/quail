@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { doctorReport, runDoctor } from '../src/doctor';
+import { doctorMarkdown, doctorReport, runDoctor } from '../src/doctor';
 import { serveData } from '../src/engine/data';
 import { cmdDoctor } from '../src/interaction/slash/general';
 
@@ -71,6 +71,15 @@ describe('doctor', () => {
     expect(by.Ollama.status).toBe('fail');
     expect(by.Ollama.fix).toContain('ollama serve');
     expect(by.Terminal.status).toBe('ok');
+    const named = {
+      name: 'Skills',
+      status: 'warn' as const,
+      detail: 'a\u001b[2Jb\u202Ec changed\n(d)',
+      fix: 'Read \u202Eab',
+    };
+    expect(doctorReport([named])).toContain('abc changed\n(d)\n');
+    expect(doctorReport([named])).toContain('→ Read ab');
+    expect(doctorMarkdown([named])).toContain('abc changed\n(d)  \n  → Read ab');
     const text = doctorReport(checks);
     expect(text).toMatch(/✗ Ollama/);
     expect(text).toMatch(/\d+ problems?/);

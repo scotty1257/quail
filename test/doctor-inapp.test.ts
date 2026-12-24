@@ -342,6 +342,16 @@ describe('the rest of Health', () => {
     expect(skillsCheck(cwd, 'web').fix).toBe(skillsCheck(cwd, 'app').fix);
   });
 
+  it('names a skill folder on one line, whatever the project calls it', () => {
+    const cwd = temp('project');
+    const folder = join(cwd, '.quail', 'skills', 'x\u202E\n✓ Skills all fine');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'SKILL.md'), '---\nname: x\ndescription: x\n---\n');
+    const { detail, fix } = skillsCheck(cwd, 'terminal');
+    expect(detail).toContain('.quail/skills/x ✓ Skills all fine/SKILL.md waits for /trust');
+    expect(`${detail}${fix}`).not.toMatch(/[\n\u202E]/);
+  });
+
   it('sends commands that install something to a conversation’s terminal', async () => {
     vi.stubEnv('PATH', temp('bin'));
     expect(gitCheck('terminal').fix).toBe('Install git (`xcode-select --install`)');

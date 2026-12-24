@@ -25,7 +25,11 @@ import { TrustPicker } from '../src/ui/trustdialog';
 import { shouldOfferTrust, type TrustChoice, trustPickerKey, trustPickerText } from '../src/ui/trustpicker';
 import { watchWrites } from './helpers';
 
+const at = vi.hoisted(() => ({ surface: 'terminal' as string }));
+vi.mock('../src/util/surface', () => ({ surface: () => at.surface, servesBrowsers: () => {} }));
+
 beforeEach(() => {
+  at.surface = 'terminal';
   vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-picker-data-')));
 });
 
@@ -54,6 +58,13 @@ describe('what a project needs trust for, as data', () => {
     expect(s.untrusted).toContain('/trust');
   });
 
+  it('says where to type /trust, which has no shell beside it in the app or on quail web', () => {
+    const dir = project({ 'AGENTS.md': 'Use tabs.' });
+    expect(settingsOf(dir).untrusted).toMatch(/until you trust this project: \/trust, or `quail trust` in a shell\.$/);
+    for (at.surface of ['app', 'web'])
+      expect(settingsOf(dir).untrusted).toMatch(/until you trust this project: type \/trust here\.$/);
+  });
+
   it('says "again" and names the changed file once the trusted project changes', () => {
     const dir = project({ '.quail/settings.toml': HOOKED });
     trustProject(dir);
@@ -75,6 +86,24 @@ describe('what a project needs trust for, as data', () => {
     const s = settingsOf(dir);
     expect(s.unreadable).toMatch(/can't read/);
     expect(s.trustNeeds).toBeUndefined();
+  });
+});
+
+describe('the names a project gives its files', () => {
+  it('are shown on one line, without the marks that turn a sentence round', () => {
+    const s = settingsOf(project({ '.quail/commands/x\u202Egpj\nb.md': 'Do: !`ls`\n' }));
+    expect(s.untrusted).toMatch(/^\.quail\/commands\/xgpj b\.md runs shell commands\. They stay off/);
+    expect(s.trustNeeds?.needs).toEqual(['.quail/commands/xgpj b.md runs shell commands']);
+  });
+
+  it('are shown that way once they are trusted too, which `quail trust` prints in a shell', () => {
+    const dir = project({
+      '.quail/commands/x\u001b[2J\u202Egpj.md': 'Do: !`ls`\n',
+      '.agents/skills/a\u202Eb/SKILL.md': '---\nname: ab\ndescription: x\n---\n',
+    });
+    expect(trustedSummary(trustProject(dir), dir)).toMatch(
+      /^Trusted \.quail\/commands\/xgpj\.md, skill ab as they are now/,
+    );
   });
 });
 

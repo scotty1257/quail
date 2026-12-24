@@ -1,5 +1,6 @@
 import type { Config } from '../config';
 import { type Surface, surface } from '../util/surface';
+import { displayText } from '../util/text';
 import type { Check, CheckStatus } from './check';
 import { desktopEnvCheck } from './desktop';
 import { localChecks } from './local';
@@ -62,14 +63,20 @@ export async function runDoctor(
   ];
 }
 
+/** `text` without control characters: a check names files and folders of a project nobody has trusted yet. */
+const cleaned = (text: string) => text.split('\n').map(displayText).join('\n');
+const shown = (c: Check): Check => ({ ...c, detail: cleaned(c.detail), fix: c.fix && cleaned(c.fix) });
+
 /** Plain-text report for the CLI; `paint` colours the status marks. */
 export function doctorReport(checks: Check[], paint: (s: CheckStatus, text: string) => string = (_, t) => t): string {
   const mark = { ok: '✓', warn: '!', fail: '✗' } as const;
   const width = Math.max(...checks.map((c) => c.name.length));
-  const lines = checks.map(
-    (c) =>
-      `  ${paint(c.status, mark[c.status])} ${c.name.padEnd(width)}  ${c.detail}${c.fix && c.status !== 'ok' ? `\n    ${' '.repeat(width)}→ ${c.fix}` : ''}`,
-  );
+  const lines = checks
+    .map(shown)
+    .map(
+      (c) =>
+        `  ${paint(c.status, mark[c.status])} ${c.name.padEnd(width)}  ${c.detail}${c.fix && c.status !== 'ok' ? `\n    ${' '.repeat(width)}→ ${c.fix}` : ''}`,
+    );
   const fails = checks.filter((c) => c.status === 'fail').length;
   const warns = checks.filter((c) => c.status === 'warn').length;
   lines.push(
@@ -89,8 +96,10 @@ export function doctorMarkdown(checks: Check[], at = surface()): string {
   return [
     at === 'terminal' ? '**quail doctor**' : '**Health**',
     '',
-    ...checks.map(
-      (c) => `- ${mark[c.status]} **${c.name}** — ${c.detail}${c.fix && c.status !== 'ok' ? `  \n  → ${c.fix}` : ''}`,
-    ),
+    ...checks
+      .map(shown)
+      .map(
+        (c) => `- ${mark[c.status]} **${c.name}** — ${c.detail}${c.fix && c.status !== 'ok' ? `  \n  → ${c.fix}` : ''}`,
+      ),
   ].join('\n');
 }
