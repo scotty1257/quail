@@ -102,24 +102,27 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
 
 /** Saves the facts in `fresh`, the messages up to `total` that no capture has read, and moves the cursor past them. */
 async function readFresh(c: Config, s: CaptureSource, fresh: readonly Message[], total: number): Promise<Captured[]> {
-  const reading: Reading = { upto: total };
-  // Looked up once: after a /clear meanwhile the session's own is another conversation's.
-  const { id } = s;
-  inFlight.set(id, reading);
+  // The id is looked up once: after a /clear meanwhile the session's own is another conversation's.
+  const reading: Reading = { id: s.id, upto: total };
+  inFlight.set(reading.id, reading);
   try {
     const saved = await captureFacts(c, s, fresh);
     // At once, not after the summary: a process that ends in between would leave the messages to be read again, and
     // a fact the owner forgets meanwhile would come back. A cut made meanwhile (trimCapture) lowered `upto`: what
     // comes after the cut is new and still to be read.
-    setCapturedUpto(id, reading.upto);
+    setCapturedUpto(reading.id, reading.upto);
     return saved;
   } finally {
-    inFlight.delete(id);
+    inFlight.delete(reading.id);
   }
 }
 
-/** A capture that is reading: where its cursor will land, which a cut made meanwhile can only lower. */
+/**
+ * A capture that is reading: which conversation its cursor belongs to, which /clear can move (reassignCapture), and
+ * where the cursor will land, which a cut made meanwhile can only lower.
+ */
 interface Reading {
+  id: string;
   upto: number;
 }
 const inFlight = new Map<string, Reading>();
@@ -254,11 +257,17 @@ export function trimCapture(sessionId: string, count: number): void {
  * /clear kept the session's id, and the conversation it had was saved under `archivedId` (archiveSession): the capture
  * waiting for it now belongs to that conversation, so it reads and saves under the new id and leaves the cleared
  * session's id to the conversation that follows. Call it before the conversation is cleared. Not waited for, as the
- * terminal's /clear (a new id) does not wait. A capture already running when /clear comes is not moved; its cursor
- * is reset (trimCapture) so the new conversation is read from its start, and it may still write an episode under
+ * terminal's /clear (a new id) does not wait. Of a capture already running when /clear comes only the cursor is moved,
+ * so that conversation is not read again and the new one is read from its start; it may still write an episode under
  * the live id, which the new conversation's own replaces.
  */
 export function reassignCapture(sessionId: string, archivedId: string): void {
+  const reading = inFlight.get(sessionId);
+  if (reading) {
+    inFlight.delete(sessionId);
+    reading.id = archivedId;
+    inFlight.set(archivedId, reading);
+  }
   trimCapture(sessionId, 0);
   const waiting = pending.get(sessionId);
   if (!waiting) return;

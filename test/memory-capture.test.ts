@@ -329,6 +329,19 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
     expect(journal.capturedUpto('archived')).toBe(2);
   });
 
+  it('moves the cursor of one that is reading at that moment', async () => {
+    let answer = (_reply: string) => {};
+    client.complete.mockImplementation(() => new Promise<string>((resolve) => (answer = resolve)));
+    const reading = capture.captureFromSession(config(), chat('live', 'Remember that I am allergic to penicillin.'));
+    await vi.waitFor(() => expect(client.complete).toHaveBeenCalled());
+    capture.reassignCapture('live', 'archived');
+    replies({ facts: [] });
+    answer(JSON.stringify({ facts: [] }));
+    await reading;
+    expect(journal.capturedUpto('archived')).toBe(2);
+    expect(journal.capturedUpto('live')).toBe(0);
+  });
+
   it('resets the cursor of the id the conversation keeps', async () => {
     journal.setCapturedUpto('live', 8);
     capture.reassignCapture('live', 'archived');
