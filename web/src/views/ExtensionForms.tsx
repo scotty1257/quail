@@ -244,18 +244,23 @@ function SecretWarnings({ text }: { text: string }): ReactNode {
   );
 }
 
-/** The fields of a server that runs as a program on this Mac. */
+/**
+ * The fields of a server that runs as a program on this Mac. Each holds what quail runs as it is written, so it stands
+ * from left to right whatever its first letter is, as an address does below.
+ */
 function ProgramFields({ draft, set }: { draft: ServerDraft; set: (part: Partial<ServerDraft>) => void }): ReactNode {
   return (
     <>
       <TextInput
         label="Command"
+        dir="ltr"
         description="The program that starts the server, such as npx or uvx."
         value={draft.command}
         onChange={(command) => set({ command })}
       />
       <TextArea
         label="Arguments"
+        dir="ltr"
         description="One per line."
         rows={3}
         value={draft.args}
@@ -263,6 +268,7 @@ function ProgramFields({ draft, set }: { draft: ServerDraft; set: (part: Partial
       />
       <TextArea
         label="Environment"
+        dir="ltr"
         description="One NAME=value per line. Write $NAME to pass a value from quail's own environment."
         rows={3}
         value={draft.env}
@@ -277,6 +283,7 @@ function ProgramFields({ draft, set }: { draft: ServerDraft; set: (part: Partial
       />
       <TextInput
         label="Working folder (optional)"
+        dir="ltr"
         value={draft.cwd}
         onChange={(cwd) => set({ cwd })}
         placeholder="~/mcp/server"
@@ -291,12 +298,14 @@ function AddressFields({ draft, set }: { draft: ServerDraft; set: (part: Partial
     <>
       <TextInput
         label="URL"
+        dir="ltr"
         value={draft.url}
         onChange={(url) => set({ url })}
         placeholder="https://mcp.example.com/mcp"
       />
       <TextArea
         label="Headers"
+        dir="ltr"
         description="One Name=value per line. Write $NAME to pass a value from quail's own environment."
         rows={3}
         value={draft.headers}

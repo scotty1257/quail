@@ -36,7 +36,7 @@ textarea,
 .thinking-text,
 .mark-line-text,
 .approval-question,
-.question-option > *,
+.question-option span,
 .answered-ask,
 .answered-card > p,
 .answered-note,
@@ -47,6 +47,15 @@ textarea,
 .session-description,
 .session-snippet {
   unicode-bidi: plaintext;
+}
+
+/*
+ * A box that holds what quail runs or calls as it is written (a command to edit, an MCP server's arguments) keeps the
+ * order that runs: read by its first letter, a command that starts with a Hebrew name would show its options first.
+ */
+input[dir="ltr"],
+textarea[dir="ltr"] {
+  unicode-bidi: isolate;
 }
 
 /*

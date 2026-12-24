@@ -83,7 +83,7 @@ describe('words outside a block that finds its own direction', () => {
     '.thinking-text',
     '.mark-line-text',
     '.approval-question',
-    '.question-option > *',
+    '.question-option span',
     '.answered-ask',
     '.answered-card > p',
     '.answered-note',

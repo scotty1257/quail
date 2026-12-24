@@ -1,7 +1,93 @@
 import { describe, expect, it } from 'vitest';
+import type { Block } from '../src/interaction/blocks';
+import type { ServerDraft } from '../web/src/extensionspage';
 import { inView } from './page-view';
 
-/* What the page's rules do once they are laid out. */
+/*
+ * What the page's rules do once they are laid out: which way a command reads in the box it is edited in, how an option
+ * in another script reads, and whether the image viewer's last row can be reached. Hebrew, since a test's own source
+ * then shows the letters apart; Arabic goes the same way.
+ */
+
+const approval = (over: Partial<Extract<Block, { kind: 'approval' }>>) =>
+  JSON.stringify({
+    id: 't:2',
+    kind: 'approval',
+    turnId: 't',
+    decisionId: 'd1',
+    tool: 'run_command',
+    label: 'ls',
+    risk: 'exec',
+    choices: ['yes', 'edit', 'no'],
+    ...over,
+  });
+const card = (block: string) =>
+  `T.draw('ApprovalCard', { block: ${block}, onAnswer: async () => true, autoFocus: false })`;
+
+describe.runIf(process.platform === 'darwin')('a box that holds a command', { timeout: 60_000 }, () => {
+  it('shows it in the order it runs, also when it starts with a letter of a right-to-left script', async () => {
+    const command = 'דוח --all /tmp';
+    const got = await inView(`
+      ${card(approval({ label: command, command }))};
+      button('Edit first').click();
+      await wait();
+      return drawnIn(document.querySelector('textarea'), ['דוח', '--all', '/tmp']);
+    `);
+    expect(got).toEqual(['דוח', '--all', '/tmp']);
+  });
+
+  it('still takes the direction of the words when it holds a note', async () => {
+    const got = await inView(`
+      ${card(approval({ choices: ['yes', 'feedback', 'no'] }))};
+      button('No, with a note').click();
+      await wait();
+      const note = document.querySelector('textarea');
+      note.value = 'דוח one two';
+      return drawnIn(note, ['דוח', 'one']);
+    `);
+    expect(got).toEqual(['one', 'דוח']);
+  });
+
+  it('does the same in every box of an MCP server that quail runs or calls as it is written', async () => {
+    const program: Partial<ServerDraft> = { command: 'דוח run', args: 'דוח run', env: 'דוח=run', cwd: 'דוח/run' };
+    const address: Partial<ServerDraft> = { transport: 'http', url: 'דוח/run', headers: 'דוח=run' };
+    const start = { name: 's', transport: 'stdio', command: '', args: '', env: '', cwd: '', url: '', headers: '' };
+    const got = await inView(`
+      const noop = () => {};
+      const read = (draft) => {
+        const form = T.draw('ServerForm', { start: draft, create: false, actions: {}, onChanged: noop, onClose: noop });
+        const boxes = [...form.querySelectorAll('input:not([type=checkbox]), textarea')].filter((b) => b.value.startsWith('דוח'));
+        const order = Object.fromEntries(boxes.map((b) => [b.labels[0].textContent, drawnIn(b, ['דוח', 'run']).join(' ')]));
+        form.remove();
+        return order;
+      };
+      return { ...read(${JSON.stringify({ ...start, ...program })}), ...read(${JSON.stringify({ ...start, ...address })}) };
+    `);
+    expect(got).toEqual({
+      Command: 'דוח run',
+      Arguments: 'דוח run',
+      Environment: 'דוח run',
+      'Working folder (optional)': 'דוח run',
+      URL: 'דוח run',
+      Headers: 'דוח run',
+    });
+  });
+});
+
+describe.runIf(process.platform === 'darwin')('an option of a question', { timeout: 60_000 }, () => {
+  it('reads in the direction of its own first letter', async () => {
+    const question = { text: 'Which?', options: ['דוח one two', 'one דוח two'] };
+    const got = await inView(`
+      ${card(approval({ tool: 'ask_user', question, choices: ['pick', 'no'] }))};
+      const [hebrew, english] = document.querySelectorAll('.question-option');
+      return [drawn(hebrew, ['דוח', 'one']), drawn(english, ['one', 'דוח', 'two'])];
+    `);
+    expect(got).toEqual([
+      ['one', 'דוח'],
+      ['one', 'דוח', 'two'],
+    ]);
+  });
+});
 
 describe.runIf(process.platform === 'darwin')('the image viewer', { timeout: 60_000 }, () => {
   const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

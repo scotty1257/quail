@@ -314,6 +314,8 @@ export function ApprovalCard({
                   // card's, which takes none as it arrives. Without it the focus fell to the page when the pressed
                   // button went, and a keyboard had to Tab back from the top.
                   hasAutoFocus
+                  // A command stands in the order it runs, whatever its first letter; a note reads as its words do.
+                  dir={open === 'edit' ? 'ltr' : undefined}
                   value={text}
                   rows={open === 'edit' ? 2 : 1}
                   onChange={setText}
