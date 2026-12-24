@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openFileHistory } from '../src/agent/filehistory';
 import { type Config, DEFAULTS } from '../src/config';
+import { Checkpoints } from '../src/git/checkpoints';
 import { createSession } from '../src/modes';
 import { tempDir } from './helpers';
 
@@ -67,6 +68,34 @@ describe('checkpoints after /resume (#42)', () => {
     expect(await goOn(project, 'three')).toEqual(['one']);
     expect(await goOn(worktree, 'four')).toEqual(['two']);
     expect(await goOn(project, 'five')).toEqual(['one', 'three']);
+  });
+
+  it('in a worktree, a turn that edits an ignored file goes back to how it began there', async () => {
+    const [project, worktree] = [tempDir('resume-cp-project'), tempDir('resume-cp-worktree')];
+    const at = (name: string) => join(worktree, name);
+    writeFileSync(join(project, 'a.txt'), 'in the project');
+    writeFileSync(at('.gitignore'), '.env\n');
+    writeFileSync(at('.env'), 'KEY=mine');
+    writeFileSync(at('a.txt'), 'a0');
+    const before = new Checkpoints(project);
+    await before.snapshot('one', 0);
+    const cps = new Checkpoints(worktree);
+    await cps.resume(before.saved);
+    const cp = (await cps.snapshot('two', 2))!;
+    const byQuail = async (change: () => void) => {
+      const mark = await cps.beginTool();
+      change();
+      await cps.endTool(mark);
+    };
+    await byQuail(() => writeFileSync(at('a.txt'), 'a1'));
+    await cps.adoptIgnored(at('.env')); // amends the checkpoint of this turn, not one of the project's
+    await byQuail(() => writeFileSync(at('.env'), 'KEY=quail'));
+    await cps.settle();
+    expect(cps.saved.map((c) => c.sha)).toEqual([before.list[0].sha, cp.sha]);
+    expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+    await cps.restore(cp);
+    expect([readFileSync(at('a.txt'), 'utf8'), readFileSync(at('.env'), 'utf8')]).toEqual(['a0', 'KEY=mine']);
+    expect(cps.saved.map((c) => c.label)).toEqual(['one', 'two']);
   });
 
   it('a /clear while the saved checkpoints are still being read keeps them out of the new conversation (#215)', async () => {
