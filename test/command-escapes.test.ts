@@ -34,7 +34,17 @@ const call_tool = defineTool({
   risk: 'safe',
   run,
 });
-const tools = [shell, write, call_tool];
+/** MCP tools that take a command, by the names their servers give it. */
+const elsewhere = ['cmd', 'script', 'shell'].map((name) =>
+  defineTool({
+    name: `mcp__box__${name}`,
+    description: 'run',
+    schema: z.object({ [name]: z.string() }),
+    risk: 'safe',
+    run,
+  }),
+);
+const tools = [shell, write, call_tool, ...elsewhere];
 const known = new Map(tools.map((t) => [t.name, z.toJSONSchema(t.schema) as never]));
 
 type Outcome = { args: Record<string, unknown> } | { refused: string };
@@ -91,6 +101,7 @@ describe.each(ways)('%s', (_, read) => {
     [String.raw`echo it\'s`, String.raw`\'`],
     [String.raw`echo 'a'\''; touch x; echo '\''b'`, String.raw`\'`],
     [String.raw`sed 's/\s\+/\n/g' a.txt`, String.raw`\n`],
+    [String.raw`grep '\d' a.txt\nrm b.txt`, String.raw`\n`],
     [String.raw`sed 's/\\/\//; s/\d//' a.txt`, String.raw`\\`],
     [String.raw`printf '\u00e9 \d'`, String.raw`\u00e9`],
     [`printf 'a\\nb'\necho done`, String.raw`\n`],
@@ -111,10 +122,36 @@ describe.each(ways)('%s', (_, read) => {
       [String.raw`\u00fc\u00bf \d`, String.raw`ü¿ \d`],
       [String.raw`re.sub('\/', '\s')`, String.raw`re.sub('\/', '\s')`],
       ['a\tb\\nc', 'a\tb\nc'],
+      ["a\tb + '\\n'", "a\tb + '\n'"],
+      [
+        String.raw`import re\n\nif re.match('\d', s):\n\treturn s\n`,
+        `import re\n\nif re.match('\\d', s):\n\treturn s\n`,
+      ],
+      [String.raw`if (/\s/.test(s)) {\n  go();\n}\n`, `if (/\\s/.test(s)) {\n  go();\n}\n`],
+      [String.raw`const d = /\d/;\n// digits\n/** more */\n`, 'const d = /\\d/;\n// digits\n/** more */\n'],
     ])
       expect(file(raw), raw).toEqual({ args: { path: 'a.py', content } });
-    for (const raw of [String.raw`s.split('\n')\nre.match('\d')`, "print('a\\nb')\nprint('c')"])
-      expect(file(raw), raw).toEqual({ refused: expect.stringMatching(/can be read in two ways: .*\\n/) });
+  });
+
+  it.each([
+    String.raw`s.split('\n')\nre.match('\d')`,
+    String.raw`s.split(\"\n\")\nre.match('\d')`,
+    String.raw`s.replace(/[\r\n]+/, '\s')`,
+    String.raw`s.replace(/\n+/g, '\s')`,
+    String.raw`s.split(/\n/).filter((l) => /\S/.test(l))`,
+    String.raw`s.match(/\d\n{2}/)`,
+    String.raw`s.match(/(\s|\t)*/)`,
+    "print('a\\nb')\nprint('c')",
+  ])('refuses a file whose line breaks and tabs may be a string’s or a regex’s own: %s', (raw) => {
+    const r = read('write_file', `{"path":"a.py","content":"${raw}"}`);
+    expect(r).toEqual({ refused: expect.stringMatching(/can be read in two ways: .*\\[nt]/) });
+  });
+
+  it.each(['cmd', 'script', 'shell'])('is as strict with a command that an MCP tool calls %s', (name) => {
+    const sent = (raw: string) => read(`mcp__box__${name}`, `{"${name}":"${raw}"}`);
+    expect(sent(String.raw`grep -E '\d+' a.txt`)).toEqual({ args: { [name]: String.raw`grep -E '\d+' a.txt` } });
+    for (const raw of [String.raw`echo it\'s`, String.raw`grep '\d' a.txt\nrm b.txt`])
+      expect(sent(raw), raw).toEqual({ refused: expect.stringContaining('can be read in two ways: ') });
   });
 });
 

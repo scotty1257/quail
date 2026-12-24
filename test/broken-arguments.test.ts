@@ -51,7 +51,7 @@ describe('readArguments', () => {
 
   it('gives up where it would have to guess or finish a value', () => {
     for (const raw of [
-      String.raw`{"command":"echo \"\d\" \\ \n"}`,
+      String.raw`{"content":"s.split(\"\n\"); s.match(/\d/)"}`,
       '{"path":"a.txt","content":"half of the fi',
       '{"path":"a.txt","content":',
       '{"path":"a.txt","content":"x\\',

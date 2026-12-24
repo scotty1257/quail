@@ -265,28 +265,40 @@ function stringEnd(text: string, start: number): number {
 const JSON_ESCAPE = /^(?:["\\/bfnrt]|u[0-9a-fA-F]{4})$/;
 
 /**
+ * What stands after a line break or tab that a string or a regex in the text spells out (`'\n'`, `[\r\n]+`, `/\n/`),
+ * and seldom at the start of a line; `//` and `/*` start a comment there. Of 363 edits of quail's own files that are
+ * right but for a `\d` or `\s` not doubled, doubting every `\n` lost all, and doubting these loses 4.
+ */
+const AFTER_SPELLED_OUT = /^(?:\\?["'`]|[\]|)+*?{]|\/(?![/*]))/;
+
+/**
  * The text of a string with what JSON doesn't allow in one written as it does: a raw newline, tab or other control
  * character, a bare double quote, and a backslash that starts no JSON escape. That one is the string's own (a regex's
  * `\d`, a shell's line continuation, a Windows path), and in such a string `\b`, `\f` and `\/` are too: a regex means a
  * word boundary, not a backspace. `\'` is an apostrophe, as other languages have it.
  *
  * Whoever wrote one thing as it is may have written the rest so, and then an escape JSON does have is not one. Those go
- * into `unsure`: `anywhere` for a line break or tab beside a backslash of the string's own or a raw line break, since
- * either reading is likely; `command` for the rest, whose usual reading does for a file or a pattern. `\"` is never
- * unsure: JSON has no other way to write a quote.
+ * into `unsure`: `anywhere` for a line break or tab beside a raw line break, or beside a backslash of the string's own
+ * when what follows says that it may be spelled out (AFTER_SPELLED_OUT); `command` for the rest, whose usual reading
+ * does for a file or a pattern, which the owner sees before it is written. `\"` is never unsure: JSON has no other way
+ * to write a quote.
  */
 function repairString(body: string, unsure: { command: Set<string>; anywhere: Set<string> }): string {
-  const escapes = [...body.matchAll(/\\(u[0-9a-fA-F]{4}|[\s\S])/g)].map((m) => m[1]);
-  const ownBackslashes = escapes.some((e) => e !== "'" && !JSON_ESCAPE.test(e));
+  const escapes = [...body.matchAll(/\\(u[0-9a-fA-F]{4}|[\s\S])/g)].map(({ 0: all, 1: e, index }) => {
+    const after = index + all.length;
+    return { e, spelledOut: AFTER_SPELLED_OUT.test(body.slice(after, after + 2)) };
+  });
+  const ownBackslashes = escapes.some(({ e }) => e !== "'" && !JSON_ESCAPE.test(e));
   const asItIs = ownBackslashes || /[\u0000-\u001f]/.test(body);
-  for (const e of escapes) {
+  for (const { e, spelledOut } of escapes) {
     if (e === "'") unsure.command.add("\\'");
     else if (!asItIs || !JSON_ESCAPE.test(e) || /^["bf]$/.test(e) || (e === '/' && ownBackslashes)) continue;
-    else if (/^[nrt]$/.test(e) && (ownBackslashes || body.includes('\n'))) unsure.anywhere.add(`\\${e}`);
+    else if (/^[nrt]$/.test(e) && (body.includes('\n') || (ownBackslashes && spelledOut)))
+      unsure.anywhere.add(`\\${e}`);
     else unsure.command.add(`\\${e}`);
   }
   // The quote after it may be the string's own, its backslash forgotten: then the text goes on where this one ends.
-  if (escapes.at(-1) === '\\' && body.endsWith('\\\\')) unsure.command.add('\\\\');
+  if (escapes.at(-1)?.e === '\\' && body.endsWith('\\\\')) unsure.command.add('\\\\');
   const own = (e: string) => !JSON_ESCAPE.test(e) || (asItIs && /^[bf]$/.test(e)) || (ownBackslashes && e === '/');
   return body.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])|["\u0000-\u001f]/g, (all, after?: string) => {
     if (after === undefined) return escaped(all);

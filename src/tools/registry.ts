@@ -400,6 +400,11 @@ function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
 
+/** What quail's tools and MCP servers' call an argument that holds a shell command. */
+const COMMAND_ARGUMENTS = ['command', 'cmd', 'script', 'shell'];
+
+const takesCommand = (shape: object): boolean => COMMAND_ARGUMENTS.some((name) => name in shape);
+
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see typeToRead
  * and boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
@@ -422,7 +427,7 @@ export function parseArgs(
   const required = requiredArguments(t);
   const inner = innerArguments(written, shape);
   const unsure = [doubtIn(written), doubtIn(inner)].reduce(strongerDoubt, doubt);
-  if (unsure && (unsure.anywhere || 'command' in shape)) return { ok: false, error: doubtfulArguments(t, unsure) };
+  if (unsure && (unsure.anywhere || takesCommand(shape))) return { ok: false, error: doubtfulArguments(t, unsure) };
   const repairs: string[] = inner ? ['arguments in arguments'] : [];
   const named = renameAliases(inner ?? written, shape, required, repairs);
   const first = t.schema.safeParse(named);
