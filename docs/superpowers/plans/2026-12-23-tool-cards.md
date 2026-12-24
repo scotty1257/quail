@@ -192,7 +192,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     `problems` card and loses a `table` one, live and after replay); the card is absent from every model request.
   - Consumes task 1.
 
-- [ ] **3. Mockup (asks first).** `docs/superpowers/specs/2026-12-23-tool-cards-mockups/index.html`: every kind, the
+- [x] **3. Mockup (asks first).** `docs/superpowers/specs/2026-12-23-tool-cards-mockups/index.html`: every kind, the
   merged calc and pages cards, the route's steps and profile, and an opened tool row holding a detail card; in light
   and dark and at phone width, on Covey's tokens. The author approves the look before task 5 starts. No product code.
 
