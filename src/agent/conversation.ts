@@ -205,6 +205,20 @@ export class Conversation {
   }
 
   /**
+   * This conversation as it is saved now, after another window went on with it (Session.catchUp). Messages that were
+   * only added there are added here, after bytes that stay as they were sent, with the images a save leaves out;
+   * anything else (a cut, a compaction) makes it the saved conversation, loaded whole.
+   */
+  goneOn(saved: SavedConversation, o: { newestCheckpointCount?: number } = {}): Conversation {
+    const theirs = Conversation.load(saved, o);
+    const added = addedSince(this.current, theirs.view);
+    if (!added) return theirs;
+    // What the model was told last (the git status, the reminder) was told by the other side: say it again.
+    this.apply({ kind: 'append', messages: added, told: { git: '', reminder: '', projectChanges: '' } });
+    return this;
+  }
+
+  /**
    * The same conversation for the Session a mode switch makes. This reference is detached: any later `apply` on it
    * throws, which catches a stale Session or UI closure writing to a conversation that has moved on.
    */
@@ -325,6 +339,17 @@ export function danglingResults(messages: readonly Message[]): StoredMessage[] {
     if (m.role === 'user') return [];
   }
   return [];
+}
+
+/** The messages `theirs` has after all of `mine`, or undefined when it is not `mine` with something added. */
+function addedSince(mine: View, theirs: View): StoredMessage[] | undefined {
+  // A summary no message carries goes on the next message added (carrySummary), and theirs has it already.
+  if (mine.summary && !mine.messages.some((m) => LEADING_SUMMARY.test(m.content))) return undefined;
+  const start = (v: View) => JSON.stringify([v.summary, v.numbering]);
+  const asSaved = (m: StoredMessage) => JSON.stringify({ ...m, images: undefined });
+  if (start(mine) !== start(theirs) || mine.messages.length > theirs.messages.length) return undefined;
+  const same = mine.messages.every((m, i) => asSaved(m) === asSaved(theirs.messages[i]));
+  return same ? theirs.messages.slice(mine.messages.length) : undefined;
 }
 
 /** A loaded message with its kind: a user message saved before kinds were stored gets one from its text. */

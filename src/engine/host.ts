@@ -165,6 +165,11 @@ interface Live {
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
    */
   queue: Input[];
+  /**
+   * The queue as this engine last read or saved it, and the saved conversation it is with (its second copy, once it
+   * went on as one). Another engine may have sent what waits there: one that did not change is not written back.
+   */
+  queueSaved: { id: string | undefined; text: string | null };
   /** The conversation is closing (retire): what waits is saved with it, and nothing more in the queue starts. */
   closing: boolean;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -473,7 +478,7 @@ export class SessionHost {
       drawsCards: this.hubServed,
     });
     // Messages that were waiting when it closed wait again, and only the owner sends them.
-    const queue = heldBack(savedQueue(resumed?.queued ?? null).map(joining));
+    const queue = keptQueue(resumed?.queued ?? null);
     const live: Live = {
       session,
       seq: 0,
@@ -482,6 +487,7 @@ export class SessionHost {
       writing: new Map(),
       copies: new Map(),
       queue,
+      queueSaved: { id: session.savedId, text: queueToSave(queue) },
       closing: false,
       prompts: new Map(),
       approvals: new Map(),
@@ -674,6 +680,8 @@ export class SessionHost {
    */
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
+    // Another engine on the same conversation may have sent it already.
+    this.showNews(live);
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
@@ -695,18 +703,36 @@ export class SessionHost {
     this.saveQueue(live);
   }
 
-  /** Never throws, as Session.save doesn't: a throw while a conversation closes would end the engine, others and all. */
+  /**
+   * Saves the queue with the conversation, when it changed here: with its second copy, and no longer with the first,
+   * once it went on as one. Never throws, as Session.save doesn't: a throw while a conversation closes would end the
+   * engine, others and all.
+   */
   private saveQueue(live: Live): void {
+    const { id, text } = live.queueSaved;
+    const now = { id: live.session.savedId, text: queueToSave(live.queue) };
+    if (now.id === id && now.text === text) return;
     try {
       const { session } = live;
-      const queued = queueToSave(live.queue);
       // A conversation that nothing was said in has no row to keep them in yet, and quail may be killed at any moment.
-      if (queued && !session.conversation.view.messages.length) session.save({ wait: true });
-      store.saveQueue(session.id, queued);
-      if (!queued) store.dropIfEmpty(session.id); // the row was made for a message that has gone from the queue
+      if (now.text !== null) session.saveUnsaid();
+      if (id && id !== now.id && text !== null) store.saveQueue(id, null);
+      if (!now.id || store.saveQueue(now.id, now.text)) live.queueSaved = now;
+      if (now.text === null) session.dropUnsaid(); // the row was made for a message that has gone from the queue
     } catch {
       // The database is busy, full or read-only. The queue goes on without it; its next change, or the close, saves it.
     }
+  }
+
+  /** Takes over what waits in the saved conversation now, unless the queue changed here since it was last saved. */
+  private takeQueue(live: Live, queued: string | null): void {
+    const here = queueToSave(live.queue);
+    if (here !== live.queueSaved.text) return;
+    const queue = keptQueue(queued);
+    live.queueSaved = { id: live.session.savedId, text: queueToSave(queue) };
+    if (live.queueSaved.text === here) return;
+    live.queue = queue;
+    this.emitController(live, undefined, queueFrame(live));
   }
 
   /**
@@ -965,8 +991,8 @@ export class SessionHost {
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {
+        if (how === 'replay') return this.redraw(live);
         this.emitController(live, undefined, { kind: 'transcript.reset' });
-        if (how === 'replay') this.replayInto(live);
         this.tellSettingsProblems(live);
       },
       refresh: () => this.statusChanged(live),
@@ -1044,6 +1070,8 @@ export class SessionHost {
     store.archiveSession(session.id, archivedId);
     reassignCapture(session.id, archivedId);
     session.clear({ archiveAs: archivedId });
+    // What waits stays with this conversation. The first one has gone, and its row with it unless nothing was said there.
+    live.queueSaved = { id: undefined, text: null };
     this.saveQueue(live); // what waits stays with the live conversation, whose row may have moved
     this.statusChanged(live, { title: '' });
   }
@@ -1267,14 +1295,15 @@ export class SessionHost {
   }
 
   /**
-   * Gives the open conversation a new title, as the owner's rename from a page. Setting it on the session is what
-   * keeps it: the session's next save writes its own title back over the row, so a rename of the row alone is undone
-   * by the next message. False when this host is not serving that conversation.
+   * Gives the open conversation a new title, as the owner's rename from a page, so its clients show it. False when
+   * this host is not serving that conversation.
    */
   rename(sessionId: string, title: string): boolean {
     const live = this.liveFor(sessionId);
     if (!live) return false;
-    live.session.title = title;
+    // One that went on as a second copy is another conversation in the lists: the name is for the one named there.
+    if (live.session.savedId !== sessionId) return false;
+    live.session.rename(title);
     this.statusChanged(live);
     return true;
   }
@@ -1315,7 +1344,9 @@ export class SessionHost {
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
+    this.showNews(live);
     const typedBefore = lastTyped(session);
+    const { savedId } = session;
     const shown = label ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
@@ -1374,6 +1405,11 @@ export class SessionHost {
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored, ...optional({ queued }) });
     // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
     if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
+    // It went on as a second copy: that has a name of its own, and what still waits is saved with it.
+    if (session.savedId !== savedId) {
+      this.statusChanged(live);
+      this.queueChanged(live);
+    }
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
     // output without another request to follow.
     this.contextChanged(live);
@@ -1393,6 +1429,32 @@ export class SessionHost {
     if (live.queue.every((input) => input.heldWith)) return;
     live.queue = heldBack(live.queue);
     this.queueChanged(live);
+  }
+
+  /**
+   * Takes in what another window added to the conversation (Session.catchUp), and draws it for every client. Not while
+   * a turn or a command works on it: its save settles that. `reopened` when a page opens the conversation afresh.
+   */
+  catchUp(o: { reopened?: boolean } = {}): void {
+    if (this.live && !held(this.live)) this.showNews(this.live, o);
+  }
+
+  private showNews(live: Live, o?: { reopened?: boolean }): void {
+    const news = live.session.catchUp(o);
+    if (!news) return;
+    this.redraw(live);
+    this.takeQueue(live, news.queued);
+    this.viewer?.follow(live.session.viewer3d);
+    this.mockups?.follow(live.session.mockups);
+    this.statusChanged(live);
+    this.emitEvent(live, undefined, { type: 'notice', text: news.notice, tone: 'info' });
+  }
+
+  /** Draws the transcript again from the conversation as it is now. */
+  private redraw(live: Live): void {
+    this.emitController(live, undefined, { kind: 'transcript.reset' });
+    this.replayInto(live);
+    this.tellSettingsProblems(live);
   }
 
   /**
@@ -1567,6 +1629,9 @@ function heldBack(queue: Input[]): Input[] {
   const heldWith = Symbol('held back');
   return queue.map((input) => ({ ...input, heldWith: input.heldWith ?? heldWith }));
 }
+
+/** The messages waiting in a saved conversation (store.saveQueue), as they join a queue here: only the owner sends them. */
+const keptQueue = (saved: string | null): Input[] => heldBack(savedQueue(saved).map(joining));
 
 /** The frame that lists the messages waiting in a conversation. */
 const queueFrame = ({ queue }: Live) => {

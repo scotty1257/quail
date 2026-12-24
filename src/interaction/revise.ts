@@ -32,6 +32,17 @@ export function cutConversation(s: Session, count: number, o: { resending?: bool
   trimCapture(s.id, count);
 }
 
+/**
+ * Takes in what another window added to the conversation (Session.catchUp) and draws it, for a command that is about
+ * to read or change it. Returns the sentence that says so, or undefined when there was nothing.
+ */
+export async function caughtUp(host: CommandHost): Promise<string | undefined> {
+  const news = host.session().catchUp();
+  if (!news) return;
+  await host.resetTranscript();
+  return news.notice;
+}
+
 /** What a revision gets when the conversation is no longer the one it was planned against. */
 const CHANGED = 'The conversation changed while quail was getting ready, so nothing was changed. Try again.';
 
@@ -61,6 +72,9 @@ export async function reviseConversation(
   ask: { action: RevisionAction; turn?: number; text?: string },
 ): Promise<Revised | Refusal> {
   if (host.busy()) return refusal('busy', STILL_WORKING);
+  // The message was named from what was on screen, which another window's turns were not: show them first.
+  const news = await caughtUp(host);
+  if (news) return refusal('changed', `${news} Nothing was changed. Look it over, then try again.`);
   const s = host.session();
   const planned = s.conversation.view;
   const plan = planRevision(planned, ask);

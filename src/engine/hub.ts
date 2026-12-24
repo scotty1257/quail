@@ -729,6 +729,8 @@ export class SessionHub {
       if (conversation.clients.size === 0) this.scheduleIdleClose(sessionId, conversation);
       return;
     }
+    // The terminal may have gone on with it meanwhile. A page that has seen nothing of it yet is opening it afresh.
+    conversation.host.catchUp({ reopened: afterSeq === 0 });
     const snapshot = conversation.host.snapshotResult() ?? {};
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
     const oldest = conversation.keptFrom;

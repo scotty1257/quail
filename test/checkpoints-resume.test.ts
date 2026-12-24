@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { openFileHistory } from '../src/agent/filehistory';
 import { type Config, DEFAULTS } from '../src/config';
 import { Checkpoints } from '../src/git/checkpoints';
+import { savedConversation } from '../src/interaction/lifecycle';
 import { createSession } from '../src/modes';
-import { loadCheckpoints } from '../src/store/db';
+import * as store from '../src/store/db';
 import { tempDir } from './helpers';
 
 const config = (): Config => ({ ...structuredClone(DEFAULTS), checkpoints: true, grounding: 'off' });
@@ -58,7 +59,8 @@ describe('checkpoints after /resume (#42)', () => {
     const first = createSession({ config: config(), mode: 'code', cwd: project, model: 'small' });
     /** Takes the conversation up in `cwd`, returns the turns /rewind offers there, and goes on with one more. */
     async function goOn(cwd: string, label: string): Promise<string[]> {
-      const s = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
+      const saved = savedConversation(store.loadSessionById(first.id));
+      const s = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id, ...saved });
       const offered = (await s.history.checkpoints()).map((c) => c.label);
       await s.history.startTurn(label, 0);
       s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: label }] });
@@ -160,18 +162,18 @@ describe('checkpoints after /resume (#42)', () => {
       await first.history.startTurn('one', 2);
       first.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: 'x' }] });
       first.save();
-      const { messages } = first.conversation.view;
+      const saved = store.loadSessionById(first.id);
+      if (!saved) throw new Error('nothing was saved');
       const resumed = createSession({
         config: config(),
         mode: 'code',
         cwd,
         model: 'small',
-        id: first.id,
-        messages: [...messages],
+        ...savedConversation(saved),
       });
       resumed.history.cut(1); // what an edit of an earlier message does to them counts too
       resumed.save();
-      expect(loadCheckpoints(first.id)).toMatchObject([{ label: 'one', messageCount: 1 }]);
+      expect(store.loadCheckpoints(first.id)).toMatchObject([{ label: 'one', messageCount: 1 }]);
       expect(await resumed.history.checkpoints()).toMatchObject([{ label: 'one', messageCount: 1 }]);
     });
   });

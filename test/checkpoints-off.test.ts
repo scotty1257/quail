@@ -23,7 +23,8 @@ const historyIn = (cwd: string) => openFileHistory({ cwd, conversation: 'c', che
 /** What /rewind tells the owner in a session with this file history. */
 async function rewindSays(history: FileHistory): Promise<string[]> {
   const said: string[] = [];
-  const host = { session: () => ({ history, mode: 'work' }), notice: (text: string) => said.push(text) };
+  const session = { history, mode: 'work', catchUp: () => undefined };
+  const host = { session: () => session, notice: (text: string) => said.push(text) };
   await cmdRewind({ host, rest: [] } as never);
   return said;
 }

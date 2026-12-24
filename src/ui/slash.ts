@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import type { Session } from '../agent/session';
 import { type CustomCommand, expandCommand, hasShellPart, loadCommands, parseSlash } from '../custom/commands';
 import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
@@ -32,6 +33,19 @@ export {
 
 /** How many times an edit box has been opened; each opening gets its own number (EditPrompt.id). */
 let editBoxes = 0;
+
+/** Draws the transcript again from the conversation as it is now. */
+export async function redrawTranscript(h: Pick<SlashHost, 'clearScreen' | 'reset' | 'replay'>, s: Session) {
+  h.clearScreen();
+  h.reset();
+  // Ink needs a frame between the reset and the replay, or the old transcript is drawn again.
+  await new Promise<void>((r) =>
+    setTimeout(() => {
+      h.replay(s);
+      r();
+    }, 0),
+  );
+}
 
 /**
  * The Ink app as a CommandHost, for one command run. A pick or a confirm opens the App's picker or conflict dialog
@@ -125,16 +139,9 @@ export function commandHostFor(
       session.clear();
     },
     resetTranscript: async (how = 'replay') => {
+      if (how === 'replay') return redrawTranscript(h, session);
       h.clearScreen();
-      if (how === 'blank') return h.clear();
-      h.reset();
-      // Ink needs a frame between the reset and the replay, or the old transcript is drawn again.
-      await new Promise<void>((r) =>
-        setTimeout(() => {
-          h.replay(session);
-          r();
-        }, 0),
-      );
+      h.clear();
     },
     refresh: () => h.rerender(),
     submit: async (text, opts) => {

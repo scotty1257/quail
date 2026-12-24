@@ -6,7 +6,6 @@ import { levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../..
 import { mcpReport } from '../../mcp';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
 import { PROJECT_SKILL_DIRS, projectProblem, settingsProblems, trustedSummary, trustProject } from '../../settings';
-import * as store from '../../store/db';
 import { contextReport, perfReport } from '../../telemetry/perf';
 import { renderPlan } from '../../tools/plan';
 import { jobState, killJob, listJobs } from '../../tools/shell';
@@ -318,8 +317,7 @@ export function cmdRename(ctx: CommandContext) {
   if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
   const title = sessionTitle(args);
   if (!title) return notice(BLANK_TITLE, 'error');
-  s.title = title;
-  if (s.conversation.view.messages.length) store.renameSession(s.id, title);
+  s.rename(title);
   notice(`Renamed to “${title}”`, 'ok');
 }
 

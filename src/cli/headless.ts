@@ -279,7 +279,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     is_error: !!error || failed,
     error,
     skipped: skipped.length ? skipped : undefined,
-    session_id: session.id,
+    session_id: session.savedId ?? session.id,
     model: session.model,
     plan: session.plan.length ? session.plan : undefined,
     tool_calls: format === 'json' ? tools : undefined,

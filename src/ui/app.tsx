@@ -49,7 +49,7 @@ import { type Queued, QueuedRows } from './queuedrows';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
-import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from './slash';
+import { type EditPrompt, helpList, type Picker, redrawTranscript, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
@@ -182,6 +182,7 @@ export function App({
     oneShot,
     width,
     transcript: { push, notice },
+    redrawFrom: (s) => redrawTranscript({ clearScreen, reset, replay }, s),
     rerender: () => rerender(),
     finished: (wall, answer) => finished(wall, answer),
     refreshStatus: () => refreshStatus(),

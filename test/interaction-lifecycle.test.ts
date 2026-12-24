@@ -30,6 +30,7 @@ describe('savedConversation', () => {
       pinned: { task: 'three files', constraints: [], decisions: [], files: [], progress: '' },
       summary: 'Task: three files',
       compacted: { away: 4, turns: 1 },
+      rev: 'r1',
     };
     expect(savedConversation(saved)).toEqual({
       id: 's1',
@@ -39,11 +40,12 @@ describe('savedConversation', () => {
       pinned: saved.pinned,
       summary: 'Task: three files',
       compacted: { away: 4, turns: 1 },
+      rev: 'r1',
     });
   });
 
   it('reads an unknown taint as unknown, and gives nothing for no saved conversation', () => {
-    const saved = { id: 's1', mode: 'chat', model: 'small', title: null, messages: [], compacted: null };
+    const saved = { id: 's1', mode: 'chat', model: 'small', title: null, messages: [], compacted: null, rev: 'r1' };
     expect(savedConversation(saved)).toMatchObject({ egress: null, compacted: null });
     expect(savedConversation(undefined)).toEqual({});
   });

@@ -99,6 +99,11 @@ export interface FileHistory {
    * to that id, which now names it, so a conversation reopened from the id finds its own edits and no others.
    */
   newConversation(key: string, archiveAs?: string): void;
+  /**
+   * Another window went on with this conversation (Session.catchUp): take over the checkpoints saved with the row
+   * `id`, as a resume does. Returns the position the newest of them recorded (see newestSaved).
+   */
+  adopt(id: string): number | undefined;
 }
 
 /**
@@ -257,6 +262,20 @@ class ProjectHistory implements FileHistory {
     this.cps?.startConversation();
   }
 
+  adopt(id: string) {
+    if (!this.cps) return undefined;
+    let saved: Checkpoint[];
+    try {
+      saved = loadCheckpoints(id);
+    } catch {
+      return undefined; // the database is busy: this runs as a turn starts, which must go on; the ones here stay
+    }
+    // Emptied first: a cut made there may have left none, and one still being read back is no longer wanted.
+    this.cps.startConversation();
+    void this.cps.resume(saved);
+    return newest(saved)?.messageCount;
+  }
+
   /** The checkpoints a restore works on; a checkpoint to restore to came from them, so they are there. */
   private need(): Checkpoints {
     if (!this.cps) throw new Error('checkpoints are off');
@@ -332,4 +351,9 @@ class ForwardedHistory implements FileHistory {
   }
 
   newConversation() {}
+
+  /** Never asked: a subagent's conversation is not saved. */
+  adopt() {
+    return undefined;
+  }
 }

@@ -3,7 +3,7 @@ import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
-import type { CompactedCount } from '../store/db';
+import type { CompactedCount, Revision } from '../store/db';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -39,6 +39,8 @@ export interface SavedSession {
   compacted?: CompactedCount | null;
   /** Where it holds a call written as text that didn't run (Session.textHeldBack); absent for none. */
   textHeldBack?: number;
+  /** Which state of the conversation was read, for its next save to go on from. */
+  rev: Revision;
 }
 
 /**
@@ -60,6 +62,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     textHeldBack: saved.textHeldBack,
     view3d: saved.view3d,
     savedMockups: saved.mockups,
+    rev: saved.rev,
   };
 }
 
@@ -110,11 +113,13 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     config: current.config,
     mode,
     cwd: current.cwd,
+    savedIn: current.savedIn,
     model,
     id: current.id,
     // The same conversation, handed over: its messages, summary, numbers and memos go on, and the old Session can no
     // longer change it.
     conversation: current.conversation.handOver(),
+    savedCopy: current.savedCopy,
     history: current.history,
     title: current.title,
     rules: current.cliRules,

@@ -25,6 +25,10 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
     conversation: Conversation.load(),
     config: structuredClone(DEFAULTS),
     model: 'small',
+    catchUp: () => undefined,
+    rename(this: Session, title: string) {
+      this.title = title;
+    },
     ...session,
   } as unknown as Session;
   const calls: { said: string[]; notices: [string, string | undefined][] } = { said: [], notices: [] };

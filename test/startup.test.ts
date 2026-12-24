@@ -101,6 +101,7 @@ describe('resumeSession', () => {
       model: 'small',
       title: 'earlier',
       messages: [{ role: 'user', content: 'hi' }],
+      rev: 'r1',
     });
     expect(next.id).toBe('abcd1234');
     expect(next.conversation.view.messages).toHaveLength(1);
@@ -109,7 +110,14 @@ describe('resumeSession', () => {
     expect(next.think).toBe(current.think);
     expect(next.planMode).toBe(true);
 
-    const chat = resumeSession(current, { id: 'efgh5678', mode: 'chat', model: 'small', title: null, messages: [] });
+    const chat = resumeSession(current, {
+      id: 'efgh5678',
+      mode: 'chat',
+      model: 'small',
+      title: null,
+      messages: [],
+      rev: 'r1',
+    });
     expect(chat.planMode).toBe(false); // plan mode is for code mode
   });
 
@@ -122,7 +130,7 @@ describe('resumeSession', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-startup-proj-'));
     const current = createSession({ config, mode: 'code', cwd, model: 'small' });
     current.think = 'high';
-    const saved = (model: string) => ({ id: `on-${model}`, mode: 'code', model, title: null, messages: [] });
+    const saved = (model: string) => ({ id: `on-${model}`, mode: 'code', model, title: null, messages: [], rev: 'r1' });
     expect(resumeSession(current, saved('small')).think).toBe('high');
     // A model with a saved level starts there; one without starts at the mode's [think] switch (off here).
     current.think = false;
@@ -152,6 +160,7 @@ describe('resumeSession', () => {
       messages: [{ role: 'user', content: 'hi' }],
       pinned,
       summary: 'Task: add tabs',
+      rev: 'r1',
     });
     expect(next.conversation.view.pinned).toEqual(pinned);
     expect(next.conversation.view.summary).toBe('Task: add tabs');

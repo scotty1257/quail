@@ -11,6 +11,7 @@ import { ago, tildify } from '../../util/format';
 import { literalMarkdown } from '../../util/literalmarkdown';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
+import { caughtUp } from '../revise';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import { replyShown } from '../strip';
 import type { CommandContext } from './host';
@@ -127,8 +128,10 @@ export function exportTarget(args: string, now = new Date()): { format: ShareFor
   return { format, name: format === 'html' && !/\.html?$/i.test(path) ? `${path}.html` : path };
 }
 
-export function cmdExport(ctx: CommandContext) {
+export async function cmdExport(ctx: CommandContext) {
   const { host, args } = ctx;
+  const news = await caughtUp(host);
+  if (news) host.notice(news, 'info');
   const s = host.session();
   if (!s.conversation.view.messages.length) return host.notice('Nothing to export yet', 'info');
   const { format, name } = exportTarget(args);

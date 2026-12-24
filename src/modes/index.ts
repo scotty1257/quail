@@ -5,6 +5,7 @@ import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
 import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
+import type { SavedCopy } from '../agent/savedcopy';
 import type { AgentEvent, TurnWords } from '../agent/session';
 import { Session } from '../agent/session';
 import { apiIndex, hasApiDocs } from '../apidocs';
@@ -50,7 +51,7 @@ export { projectFiles };
 import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
-import type { CompactedCount, Memory } from '../store/db';
+import type { CompactedCount, Memory, Revision } from '../store/db';
 import { firstLines } from '../util/count';
 import { headText } from '../util/text';
 import { groundTurn } from './grounding';
@@ -801,6 +802,10 @@ export function createSession(o: {
   mockups?: Mockups;
   /** The mockups a resumed session saved (JSON text), put back in new ones (see Mockups.restoreSaved). */
   savedMockups?: string | null;
+  /** The revision of the saved row a resumed session was read from (with `id`); absent for a new conversation. */
+  rev?: Revision;
+  /** Where a conversation handed over with `conversation` is saved. */
+  savedCopy?: SavedCopy;
 }): Session {
   const prompt = PROMPTS[o.mode];
   // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
@@ -974,6 +979,7 @@ export function createSession(o: {
     compacted: o.compacted,
     textHeldBack: o.textHeldBack,
     conversation: o.conversation,
+    savedCopy: o.savedCopy,
     history,
     viewer3d: o.viewer3d ?? newViewer(o.view3d),
     mockups: o.mockups ?? newMockups(o.savedMockups),
@@ -982,6 +988,8 @@ export function createSession(o: {
       return def ? createAgentSession(parent, def, shownProject?.block ?? projectFilesBlock(parent).text) : undefined;
     },
   });
+  if (o.rev !== undefined)
+    session.resumed({ id, rev: o.rev, view3d: o.view3d ?? null, mockups: o.savedMockups ?? null });
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';

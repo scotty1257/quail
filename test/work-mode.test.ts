@@ -383,7 +383,14 @@ describe('switching to and from work mode', () => {
 
   it('/resume opens a saved work conversation in work mode', () => {
     const current = workSession();
-    const next = resumeSession(current, { id: 'abc', mode: 'work', model: 'small', title: 'Letter', messages: [] });
+    const next = resumeSession(current, {
+      id: 'abc',
+      mode: 'work',
+      model: 'small',
+      title: 'Letter',
+      messages: [],
+      rev: 'r1',
+    });
     expect(next.mode).toBe('work');
   });
 });

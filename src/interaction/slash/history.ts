@@ -8,11 +8,13 @@ import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
 import { type Changes, readChanges } from '../changes';
 import { conflictEffects, conflictPatch } from '../conflictpatch';
-import { cutConversation, reviseConversation } from '../revise';
+import { caughtUp, cutConversation, reviseConversation } from '../revise';
 import type { CommandContext } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
+  const news = await caughtUp(host);
+  if (news) host.notice(news, 'info');
   // A summary keeps nothing until it is whole, so one stopped halfway changed nothing.
   const stopped = () => host.notice('Stopped the summary, so the conversation is unchanged.', 'info');
   await host.working('compacting', async (signal) => {
@@ -218,6 +220,8 @@ export async function cmdRewind(ctx: CommandContext) {
       isProjectMode(s.mode) ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code and work mode',
       'info',
     );
+  const news = await caughtUp(host);
+  if (news) notice(news, 'info');
   // A reopened conversation reads its checkpoints back in the background: list them once they are all there.
   const list = await cps.checkpoints();
   if (!list.length)

@@ -68,7 +68,7 @@ import {
   saveRule,
   withAddedRules,
 } from '../settings';
-import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
+import type { CompactedCount } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
@@ -160,6 +160,7 @@ import {
 import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
+import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
 import { withSpokenContext } from './spoken';
 import { heldInContext } from './storedcall';
@@ -185,6 +186,14 @@ export { type Approval, approvalFor } from './approval';
 
 export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 export { type AgentReport, parseReport, renderReport } from './report';
+
+/** What a session took in from another window (Session.catchUp). */
+export interface News {
+  /** The sentence that tells the owner. */
+  notice: string;
+  /** What waits in the saved conversation's queue now (store.saveQueue), for a host that keeps one. */
+  queued: string | null;
+}
 
 export interface SessionInit {
   config: Config;
@@ -232,6 +241,8 @@ export interface SessionInit {
    * hands over, or a subagent's forwarding one. Without it the session keeps /undo and takes no checkpoints.
    */
   history?: FileHistory;
+  /** Where the conversation is saved, handed over with it by a mode switch; else it is not saved yet. */
+  savedCopy?: SavedCopy;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -391,6 +402,8 @@ export class Session {
    * scripts). Estimates are scaled by it until a request is answered, or the room made would still be too little.
    */
   private underestimate = 1;
+  /** Where the conversation is saved, and what of it is. */
+  savedCopy: SavedCopy;
   /**
    * What the user said "don't ask again" to this session: a tool's name for the whole tool, and for run_command the
    * rule its answer named (`run_command(npm test*)`), never the whole tool (see allowForSession).
@@ -414,6 +427,8 @@ export class Session {
   unsandboxed: string[][] = [];
   /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
   egress = new EgressGuard();
+  /** The folder the saved messages' calls ran in, when it isn't `cwd` (SessionInit.savedIn). */
+  readonly savedIn?: string;
   /** The conversation's 3D part and scene (view3d); saved with the session. */
   viewer3d?: Viewer3d;
   /** The conversation's mockups (the mockup tool); saved with the session. */
@@ -527,6 +542,7 @@ export class Session {
         { newestCheckpointCount: this.history.newestSaved },
       );
     this.title = o.title ?? null;
+    this.savedCopy = o.savedCopy ?? new SavedCopy(this.id);
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -539,14 +555,11 @@ export class Session {
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
-    const ranIn = o.savedIn ?? o.cwd;
-    this.egress.resume(messages, { cwd: ranIn, tools: this.tools, saved: o.egress, viewer3d: this.viewer3d });
+    this.savedIn = o.savedIn;
+    this.noteRead(o.egress);
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
-    // A position that this conversation can't vouch for could end the note at the wrong cut, so it holds for any (0).
-    const { view } = this.conversation;
-    const placed = view.numbering.known && (o.textHeldBack ?? 0) < view.position();
-    if (o.textHeldBack !== undefined) this.textHeldBack = placed ? o.textHeldBack : 0;
+    this.textHeldBack = this.placedHeldBack(o.textHeldBack);
     // Code and work call the web tools themselves; automatic grounding is for ask and chat.
     this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
@@ -718,13 +731,42 @@ export class Session {
     if (this.settingsNotice && texts.includes(this.settingsNotice.text)) this.settingsNotice = undefined;
   }
 
-  /** Saves the conversation; one that nothing was said in only when messages `wait` in it to be sent. */
-  save({ wait = false } = {}) {
+  save() {
     const { messages } = this.conversation.view;
-    if ((!messages.length && !wait) || this.ephemeral) return;
+    if (!messages.length || this.ephemeral) return;
     // What you typed, without the context quail added to it.
     if (!this.title) this.title = titleFrom(messages);
     this.store();
+  }
+
+  private get unsaid(): boolean {
+    const { messages, summary } = this.conversation.view;
+    return !messages.length && !summary;
+  }
+
+  /** Saves a conversation that nothing was said in, as messages wait in it that have nowhere else to be kept. */
+  saveUnsaid() {
+    if (this.unsaid && !this.ephemeral) this.store();
+  }
+
+  /** Nothing waits any more in a conversation that nothing was said in: its row goes. */
+  dropUnsaid() {
+    if (this.unsaid) this.removeSaved();
+  }
+
+  private removeSaved() {
+    try {
+      this.savedCopy.remove();
+    } catch {}
+  }
+
+  /**
+   * textHeldBack as it was `saved`. A position that this conversation can't vouch for could end the note at the wrong
+   * cut, so it holds for any (0).
+   */
+  private placedHeldBack(saved: number | undefined): number | undefined {
+    const { view } = this.conversation;
+    return saved === undefined || (view.numbering.known && saved < view.position()) ? saved : 0;
   }
 
   /** Bring textHeldBack up to date with the running turn; the earliest call since the owner's last yes is the one kept. */
@@ -745,47 +787,100 @@ export class Session {
     this.save();
   }
 
-  /**
-   * Write the conversation to the database as it is now. Persistence never breaks the conversation, but a failure is
-   * kept in `saveFailure` so the agent loop can tell the user: a silent failure once lost a 95-step turn whole.
-   */
+  /** Save the conversation as it is now, where that is right (SavedCopy says when it is not). */
   private store() {
     this.noteHeldBack();
-    try {
-      const { messages, pinned, summary, compacted } = this.conversation.view.saved;
-      saveSession(
-        { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
-        messages,
-        this.egress.toSave,
-        {
-          pinned,
-          summary,
-          checkpoints: this.history.saved,
-          compacted,
-          view3d: this.viewer3d?.saved,
-          mockups: this.mockups?.saved,
-          textHeldBack: this.textHeldBack,
-        },
-      );
-      this.saveFailure = undefined;
-      this.saveFailureTold = false;
-    } catch (e) {
-      this.saveFailure = e instanceof Error ? e.message : String(e);
-    }
+    const secondCopy = this.savedCopy.save(this.snapshot());
+    if (secondCopy) this.title = secondCopy;
+  }
+
+  /** Taints the conversation with what its saved messages read, and with the taint saved beside them. */
+  private noteRead(saved: string | null | undefined) {
+    const { tools, viewer3d } = this;
+    const cwd = this.savedIn ?? this.cwd;
+    this.egress.resume(this.conversation.view.messages, { cwd, tools, saved, viewer3d });
+  }
+
+  private snapshot(): Snapshot {
+    const { saved, generation } = this.conversation.view;
+    return {
+      generation,
+      words: saved,
+      about: {
+        mode: this.mode,
+        model: this.model,
+        title: this.title,
+        egress: this.egress.toSave,
+        checkpoints: this.history.saved,
+        view3d: this.viewer3d?.saved,
+        mockups: this.mockups?.saved,
+        textHeldBack: this.textHeldBack,
+      },
+      cwd: this.cwd,
+    };
+  }
+
+  /** The conversation was made from this saved row, so its next save goes on from that one. */
+  resumed(saved: ReadRow) {
+    this.savedCopy.read(saved, this.snapshot());
   }
 
   /**
-   * Saves, and returns a notice when the save failed and the user hasn't been told since the last good save. Called
+   * Take in what another window saved to this conversation since this session read or saved it. For the moment before
+   * the owner's next message or change, and when a page opens the conversation again (`reopened`, which also brings a
+   * second copy back to the conversation it came from). Undefined when there was nothing new, or this side has unsaved
+   * words of its own: then the save decides.
+   *
+   * Turns added at the end are added here, so the bytes already sent stay as they were and the model's cached prefix
+   * holds. A conversation that was cut or compacted elsewhere is read again whole; the frozen prefix still stays.
+   */
+  catchUp(o: { reopened?: boolean } = {}): News | undefined {
+    if (this.ephemeral) return;
+    const secondCopy = this.savedCopy.id === this.id ? undefined : this.title;
+    const newer = this.savedCopy.newer(this.snapshot(), o.reopened ? this.id : undefined);
+    if (!newer) return;
+    this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
+    this.title = newer.title;
+    this.noteRead(newer.egress);
+    this.textHeldBack = this.placedHeldBack(newer.textHeldBack);
+    if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
+    if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
+    this.lastPromptTokens = 0; // measured again with the next reply
+    this.savedCopy.read(newer, this.snapshot());
+    const cameHome = secondCopy !== undefined && newer.id === this.id;
+    const notice = cameHome
+      ? `This is how the conversation went on in the other window. What was said here is saved as “${secondCopy}”.`
+      : 'This conversation went on in another window. It is up to date here now.';
+    return { notice, queued: newer.queued };
+  }
+
+  /**
+   * The id to come back to this conversation with: its own, or that of the second copy it is saved as; undefined once
+   * it was deleted elsewhere.
+   */
+  get savedId(): string | undefined {
+    return this.savedCopy.id;
+  }
+
+  /** The owner names the conversation, here and in its saved row. */
+  rename(title: string) {
+    this.title = title;
+    this.savedCopy.rename(title);
+  }
+
+  /** What the owner should hear about the last saves, once (SavedCopy.takeNotice). */
+  saveNotice(): string | undefined {
+    return this.savedCopy.takeNotice();
+  }
+
+  /**
+   * Saves, and returns a notice when there is something about it the user hasn't been told (saveNotice). Called
    * after every step of a turn, so a turn cut off by a crash, a close or a stop loses at most the step it was on.
    */
   private saveAndReport(): AgentEvent | undefined {
     this.save();
-    if (!this.saveFailure || this.saveFailureTold) return;
-    this.saveFailureTold = true;
-    return {
-      type: 'notice',
-      text: `quail couldn't save this conversation (${this.saveFailure}). Files it changed are on disk; it tries again after the next step.`,
-    };
+    const text = this.saveNotice();
+    return text === undefined ? undefined : { type: 'notice', text };
   }
 
   /**
@@ -810,6 +905,7 @@ export class Session {
    * (FileHistory.newConversation).
    */
   clear(o: { archiveAs?: string } = {}) {
+    const { unsaid } = this;
     this.egress.reset();
     this.textHeldBack = undefined;
     // A new conversation: a new lineage, so the next request is not compared with the last one.
@@ -824,16 +920,14 @@ export class Session {
     this.surface = undefined;
     this.slotCache = undefined;
     if (!o.archiveAs) this.id = randomUUID();
+    // Its row, if it has one, only holds messages that wait: it stays theirs (archiveSession doesn't move it).
+    if (!unsaid || !o.archiveAs) this.savedCopy = new SavedCopy(this.id);
     this.history.newConversation(this.id, o.archiveAs);
     this.title = null;
   }
 
   /** Requests since the last compaction (hysteresis: it never fires again right away). */
   private sinceCompaction = Number.POSITIVE_INFINITY;
-  /** Why the last save failed, until one succeeds (see store). */
-  private saveFailure: string | undefined;
-  /** Whether the user has been told about the current save failure, so a turn says it once. */
-  private saveFailureTold = false;
 
   /**
    * Tokens of context the model can actually use: the measured effective context (`quail bench context`) or
@@ -1535,9 +1629,7 @@ export class Session {
     this.lastPromptTokens = 0;
     if (this.ephemeral) return;
     if (view.messages.length || view.summary || o.resending) return this.store();
-    try {
-      deleteSessions([this.id]);
-    } catch {}
+    this.removeSaved();
   }
 
   private needsApproval(

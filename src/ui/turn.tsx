@@ -144,6 +144,7 @@ export function useTurn({
   oneShot,
   width,
   transcript,
+  redrawFrom,
   rerender,
   finished,
   refreshStatus,
@@ -155,6 +156,8 @@ export function useTurn({
   oneShot?: boolean;
   width: number;
   transcript: Pick<Transcript, 'push' | 'notice'>;
+  /** Draws the transcript again from a conversation that changed elsewhere. */
+  redrawFrom: (s: Session) => Promise<void>;
   rerender: () => void;
   finished: (wallSeconds: number, answer: string) => void;
   refreshStatus: () => void;
@@ -192,15 +195,24 @@ export function useTurn({
     setBusy(on);
   }
 
+  /** Before anything is added to the conversation: takes in and draws what another window added to it. */
+  async function showNews(s: Session) {
+    const news = s.catchUp();
+    if (!news) return;
+    await redrawFrom(s);
+    notice(news.notice, 'info');
+  }
+
   // ── one conversation turn ─────────────────────────────────────────────────
   async function runTurn(text: string, opts: TurnOptions = {}) {
     const s = sessionRef.current;
     cancelCapture(s.id);
-    if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     onStart(opts.typed ?? opts.display ?? text);
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true);
+    await showNews(s);
+    if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     setPhase('waiting');
     setVerbSeed(Math.floor(Math.random() * VERBS.length));
     setVerbNote(undefined);
@@ -426,8 +438,9 @@ export function useTurn({
   async function runBang(cmd: string) {
     const s = sessionRef.current;
     if (!cmd) return;
-    push({ kind: 'user', text: `! ${cmd}` });
     setBusy(true);
+    await showNews(s);
+    push({ kind: 'user', text: `! ${cmd}` });
     setPhase('tool');
     const started = Date.now();
     setTurnStart(started);
@@ -468,9 +481,12 @@ export function useTurn({
       s.conversation.apply({ kind: 'append', messages: shellRunMessages(cmd, out, r.code) });
       // Saved before the output is judged, which can take half a second: quail may be closed meanwhile.
       s.save();
-      if (!judged) return;
-      await judged;
-      s.save();
+      if (judged) {
+        await judged;
+        s.save();
+      }
+      const unsaved = s.saveNotice();
+      if (unsaved) notice(unsaved, 'warn');
     } finally {
       setRunningTool(null);
       setBusy(false);

@@ -9,7 +9,7 @@ import { FakeOllama } from './fake-ollama';
 // Every save fails, as a locked or unwritable database would make it.
 vi.mock('../src/store/db', async (original) => ({
   ...(await original<typeof import('../src/store/db')>()),
-  saveSession: vi.fn(() => {
+  saveConversation: vi.fn(() => {
     throw new Error('database is locked');
   }),
 }));

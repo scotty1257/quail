@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -114,7 +115,7 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
     // The mockups (JSON, checked against mockupStoreSchema when it is read back); NULL when there were never any.
     addColumn(handle, 'sessions', 'mockups', 'TEXT');
-    // Where the conversation holds a call written as text that didn't run (Session.textHeldBack); NULL for none.
+    // Where the conversation holds a call written as text that didn't run (Session.textHeldBack); NULL or '' for none.
     addColumn(handle, 'sessions', 'text_held_back', 'TEXT');
     // Messages queued behind a turn and not sent yet (JSON, checked by savedQueue in src/engine/input.ts when it is read
     // back); NULL when none wait.
@@ -122,6 +123,10 @@ function initSchema(handle: DB): void {
     // As sessions_pinned below: only the rows with something queued. It holds how many, so queuedCounts reads neither
     // the conversations nor the pictures that wait in them.
     handle.exec(`CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id, ${QUEUED_COUNT}) WHERE queued IS NOT NULL`);
+    // Which state of the words the row holds (see Revision); rows from before it get one here. A row is looked up by it.
+    addColumn(handle, 'sessions', 'rev', 'TEXT');
+    handle.exec('CREATE INDEX IF NOT EXISTS sessions_rev ON sessions(rev)');
+    handle.exec('UPDATE sessions SET rev = lower(hex(randomblob(16))) WHERE rev IS NULL');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -265,68 +270,195 @@ export interface SessionRow {
   updated: number;
 }
 
+/** What is saved about a conversation besides its messages, a turn or not: each may change with nothing said. */
+export interface SavedAbout {
+  mode: string;
+  model: string;
+  /** Null leaves the name the row has. */
+  title: string | null;
+  /** The egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts). */
+  egress: string;
+  /** Undefined leaves the saved ones: a session that takes no checkpoints keeps those of one that did. */
+  checkpoints?: SavedCheckpoint[];
+  /**
+   * The 3D viewer's scene: undefined keeps the saved one (no part open yet, or a restore still running), null clears
+   * it (a restore dropped it as unreadable or missing, and said so once).
+   */
+  view3d?: Scene | null;
+  /** The mockups, saved the same way: undefined keeps them, null clears them (a restore dropped them as damaged). */
+  mockups?: MockupStore | null;
+  /** Where it holds a call written as text that didn't run (Session.textHeldBack); undefined clears it, as a yes does. */
+  textHeldBack?: number;
+}
+
+const ABOUT = ['mode', 'model', 'title', 'egress', 'checkpoints', 'view3d', 'mockups', 'text_held_back'] as const;
+
+/** SavedAbout as the row's text; null leaves a column as it is. */
+export type AboutColumns = Record<(typeof ABOUT)[number], string | null>;
+
+export function aboutColumns(a: SavedAbout): AboutColumns {
+  // '' clears a saved scene or store a restore dropped; readers take it for none.
+  const json = (value: object | null | undefined) => (value ? JSON.stringify(value) : value === null ? '' : null);
+  return {
+    mode: a.mode,
+    model: a.model,
+    title: a.title,
+    egress: a.egress,
+    checkpoints: json(a.checkpoints),
+    view3d: json(a.view3d),
+    mockups: json(a.mockups),
+    text_held_back: a.textHeldBack === undefined ? '' : String(a.textHeldBack),
+  };
+}
+
+/** What was said, and what compaction carried forward of it (the pinned facts and the summary rendered from them). */
+export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted'> {
+  messages: Message[];
+}
+
 /**
- * Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes.
- * `egress` is the egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts).
- * `kept` is what compaction carried forward (the pinned facts and the summary rendered from them). Without it the
- * saved row has none, which is how a session saved before this was kept looks too. `kept.view3d` is the 3D viewer's
- * scene: undefined keeps the saved one (no part open yet, or a restore still running), null clears it (a restore
- * dropped it as unreadable or missing, and said so once). `kept.mockups` is the mockup store, saved the same way:
- * undefined keeps the saved one, null clears it (a restore dropped it as damaged). `kept.textHeldBack` is
- * Session.textHeldBack: undefined clears the saved one, as the owner's yes does.
+ * Names one state of a saved conversation's words: every save of them gives the row a new one, so two processes that
+ * have the same conversation open can tell whether it is still as they last saw it. A random name and not a count,
+ * because a row can go and another take its id (/clear on a page).
+ */
+export type Revision = string;
+
+const wordsColumns = (w: SavedWords) => [
+  JSON.stringify(w.messages.map(stripImages)),
+  w.pinned ? JSON.stringify(w.pinned) : null,
+  w.summary || null,
+  w.compacted ? JSON.stringify(w.compacted) : null,
+];
+
+function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): Revision {
+  const rev = randomUUID();
+  const now = Date.now();
+  getDb()
+    .prepare(
+      `INSERT INTO sessions (id, cwd, created, updated, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(at.id, at.cwd, now, now, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
+  return rev;
+}
+
+/** Updates a row's words, its revision and its date. */
+function updateWords(id: string, words: SavedWords): Revision {
+  const rev = randomUUID();
+  getDb()
+    .prepare(
+      `UPDATE sessions SET messages = ?, pinned = ?, summary = ?, compacted = COALESCE(?, compacted), rev = ?, updated = ?
+       WHERE id = ?`,
+    )
+    .run(...wordsColumns(words), rev, Date.now(), id);
+  return rev;
+}
+
+/** Updates what is saved about a conversation, and neither its revision nor its date. */
+function updateAbout(id: string, about: AboutColumns): void {
+  getDb()
+    .prepare(`UPDATE sessions SET ${ABOUT.map((c) => `${c} = COALESCE(?, ${c})`).join(', ')} WHERE id = ?`)
+    .run(...ABOUT.map((c) => about[c]), id);
+}
+
+/**
+ * Write a session over whatever is saved under its id. The mode is written too: /code and /chat move a conversation
+ * between modes. It looks at nothing first, so a conversation someone may have open elsewhere is saved through
+ * saveConversation, as Session does.
  */
 export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept & { view3d?: Scene | null; mockups?: MockupStore | null; textHeldBack?: number } = {},
-) {
-  const now = Date.now();
-  getDb()
-    .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
-         updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
-         pinned = excluded.pinned, summary = excluded.summary,
-         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
-         compacted = COALESCE(excluded.compacted, sessions.compacted),
-         view3d = COALESCE(excluded.view3d, sessions.view3d),
-         mockups = COALESCE(excluded.mockups, sessions.mockups),
-         text_held_back = excluded.text_held_back`,
-    )
-    .run(
-      s.id,
-      s.mode,
-      s.model,
-      s.title,
-      s.cwd,
-      now,
-      now,
-      JSON.stringify(messages.map(stripImages)),
-      egress,
-      kept.pinned ? JSON.stringify(kept.pinned) : null,
-      kept.summary || null,
-      kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
-      kept.compacted ? JSON.stringify(kept.compacted) : null,
-      // '' clears a saved scene a restore dropped (COALESCE keeps it otherwise); NULL leaves the column as it is.
-      kept.view3d ? JSON.stringify(kept.view3d) : kept.view3d === null ? '' : null,
-      kept.mockups ? JSON.stringify(kept.mockups) : kept.mockups === null ? '' : null,
-      kept.textHeldBack === undefined ? null : String(kept.textHeldBack),
-    );
+  kept: SavedKept & Pick<SavedAbout, 'view3d' | 'mockups' | 'textHeldBack'> = {},
+): void {
+  const { checkpoints, view3d, mockups, textHeldBack, ...rest } = kept;
+  const { mode, model, title } = s;
+  const about = aboutColumns({ mode, model, title, egress, checkpoints, view3d, mockups, textHeldBack });
+  const words = { messages, ...rest };
+  if (!hasSession(s.id)) return void insertRow(s, about, words);
+  updateAbout(s.id, about);
+  updateWords(s.id, words);
+}
+
+/** The saved row a process has a conversation open from: its id, and its revision when last read or written. */
+export interface SavedAt {
+  id: string;
+  rev: Revision;
+}
+
+/**
+ * How a saved conversation stands now against how it was last seen: under which id its words are still as they were
+ * (another one after a /clear on a page, which moves the row and its revision), 'changed' when something else is
+ * saved there, 'deleted' when nothing is.
+ */
+export function standing({ id, rev }: SavedAt): { id: string } | 'changed' | 'deleted' {
+  const same = getDb().prepare('SELECT id FROM sessions WHERE rev = ?').get(rev) as { id: string } | undefined;
+  if (same) return { id: same.id };
+  return hasSession(id) ? 'changed' : 'deleted';
+}
+
+/**
+ * Save what was said unless someone else changed or deleted the conversation since `at`, which is then the answer and
+ * nothing is written: what to do about it is the caller's (src/agent/savedcopy.ts). Without a `rev` it is not saved
+ * yet, and a row that is there already is someone else's. The check and the write are one transaction, so of two
+ * processes saving at once the second sees what the first wrote.
+ */
+export function saveConversation(
+  at: { id: string; cwd: string; rev?: Revision },
+  about: AboutColumns,
+  words: SavedWords,
+): SavedAt | 'changed' | 'deleted' {
+  const { id, rev } = at;
+  return inTransaction(() => {
+    if (rev === undefined) return hasSession(id) ? 'changed' : { id, rev: insertRow(at, about, words) };
+    const now = standing({ id, rev });
+    if (typeof now === 'string') return now;
+    updateAbout(now.id, about);
+    return { id: now.id, rev: updateWords(now.id, words) };
+  });
+}
+
+/**
+ * Save a model, a name or anything else that changed with nothing said. The row keeps its revision and its date: a
+ * model picked in an old conversation doesn't make it new. One that changed elsewhere is left as it is.
+ */
+export function saveAbout(at: SavedAt, about: AboutColumns): void {
+  inTransaction(() => {
+    const now = standing(at);
+    if (typeof now !== 'string') updateAbout(now.id, about);
+  });
+}
+
+/** Delete a saved conversation that is still as it was at `at`; one that changed elsewhere is left alone. */
+export function deleteConversation(at: SavedAt): void {
+  inTransaction(() => {
+    const now = standing(at);
+    if (typeof now !== 'string') removeSession(now.id);
+  });
+}
+
+/** Runs `work` in one write transaction: no other process writes between what it reads and what it writes. */
+function inTransaction<T>(work: () => T): T {
+  const handle = getDb();
+  handle.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    handle.exec('COMMIT');
+    return result;
+  } catch (e) {
+    if (handle.isTransaction) handle.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 /**
  * Keep the messages queued in a saved conversation (`queued`: queueToSave in src/engine/input.ts; null when none
  * wait). Apart from saveSession, which leaves them as they are: the terminal saves a conversation without knowing
- * that a page left something queued in it. Nothing saved under `id` keeps nothing.
+ * that a page left something queued in it. Whether something is saved under `id`: nothing there keeps nothing.
  */
-export function saveQueue(id: string, queued: string | null): void {
-  getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
-}
-
-/** Forget the conversation saved under `id` when it holds nothing: no message was said in it, and none waits. */
-export function dropIfEmpty(id: string): void {
-  getDb().prepare("DELETE FROM sessions WHERE id = ? AND messages = '[]' AND queued IS NULL").run(id);
+export function saveQueue(id: string, queued: string | null): boolean {
+  return getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id).changes > 0;
 }
 
 /** What is queued in a saved conversation, as saveQueue took it (JSON text: savedQueue checks it); null when nothing. */
@@ -409,6 +541,7 @@ type StoredSession = SessionRow & {
   mockups?: string | null;
   text_held_back?: unknown;
   queued?: string | null;
+  rev: Revision;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -424,6 +557,8 @@ export type LoadedSession = SessionRow &
     textHeldBack?: number;
     /** The messages still queued, as saveQueue took them (JSON text, unchecked: savedQueue checks it); null for none. */
     queued: string | null;
+    /** Which state of the conversation this is, for the save that goes on from it (saveConversation). */
+    rev: Revision;
   };
 
 /**
@@ -527,6 +662,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
+    rev: row.rev,
   };
 }
 
@@ -597,7 +733,7 @@ function parseCompacted(raw: string | null | undefined): CompactedCount | null {
 
 /** The stored Session.textHeldBack; what isn't a whole number counts as 0, the note that only an empty conversation ends. */
 function readHeldBack(raw: unknown): number | undefined {
-  if (raw == null) return undefined;
+  if (raw == null || raw === '') return undefined;
   return typeof raw === 'string' && /^\d{1,15}$/.test(raw) ? Number(raw) : 0;
 }
 
@@ -668,8 +804,9 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
 /**
  * Move the conversation saved under `id` to `archivedId`, so `id` is free for a new conversation: the cleared one stays
  * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column is
- * copied (the pin included: it is the saved conversation's, not the id's) but `queued`, whose messages still wait in
- * the live one, then the old row goes, in one transaction.
+ * copied (the pin included: it is the saved conversation's, not the id's; and `rev`, by which another window that has
+ * the conversation open finds where it went) but `queued`, whose messages still wait in the live one, then the old row
+ * goes, in one transaction.
  * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
  * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
  * anyway, since they may exist without one. Nor does a row that only holds messages that wait: moved without them it
@@ -680,7 +817,7 @@ export function archiveSession(id: string, archivedId: string): boolean {
   handle.exec('BEGIN IMMEDIATE');
   try {
     const columns =
-      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back, pinned_at';
+      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back, rev, pinned_at';
     const copied = handle
       .prepare(
         `INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ? AND messages != '[]'`,
