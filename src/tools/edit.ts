@@ -397,6 +397,11 @@ export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
   return writeBack(last);
 }
 
+/** Put back a change undoLast took off the stack and nobody undid, so the next /undo asks about it again. */
+export function keepForUndo(c: UndoConflict): void {
+  remember(c.change);
+}
+
 /** Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again. */
 async function writeBack(last: UndoEntry): Promise<UndoResult> {
   try {

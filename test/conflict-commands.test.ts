@@ -128,6 +128,15 @@ describe('/rewind with a conflict', () => {
     return { cwd, cps, host };
   }
 
+  it('holds the prompt while the files go back, then runs what was typed meanwhile', async () => {
+    const { host } = await rewindHost();
+    expect(host.setBusy).not.toHaveBeenCalled();
+    await promptOf(host).onChoose('overwrite');
+    expect(vi.mocked(host.setBusy).mock.calls).toEqual([[true], [false]]);
+    expect(host.setPhase).toHaveBeenCalledWith('rewinding');
+    expect(host.drainQueue).toHaveBeenCalledTimes(1);
+  });
+
   it('cancel leaves the files and the conversation as they are', async () => {
     const { cwd, cps, host } = await rewindHost();
     const p = promptOf(host);

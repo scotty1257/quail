@@ -9,7 +9,7 @@ import { tildify } from '../../util/format';
 import { within } from '../../util/within';
 import { listModelChoices, type OfferedModels, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
-import { type CommandContext, type PickItem, wantedOn } from './host';
+import { type CommandContext, type PickItem, stillIdle, wantedOn } from './host';
 
 export async function cmdHeavy(ctx: CommandContext) {
   const { host, arg } = ctx;
@@ -27,6 +27,7 @@ export async function cmdHeavy(ctx: CommandContext) {
       'info',
     );
   if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
+  if (!stillIdle(ctx)) return;
   s.model = target;
   host.refresh(); // the status line names the model
   notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
@@ -36,9 +37,12 @@ export async function cmdHeavy(ctx: CommandContext) {
  * Moves the session to a model, by name (`/model <id>`, which a page's picker sends) or from the list, and says so
  * the same way for both. The status line is told, so every client's model button follows. A provider with no key
  * is the first thing to say, since nothing works until it is connected; otherwise a hosted model says where the
- * owner's messages now go, which matters most when a click moved a local conversation to a provider.
+ * owner's messages now go, which matters most when a click moved a local conversation to a provider. Refused when a
+ * turn started while the list was open or being read: the turn's next step would go to the other model.
  */
-function switchModel(host: CommandContext['host'], model: string): void {
+function switchModel(ctx: CommandContext, model: string): void {
+  if (!stillIdle(ctx)) return;
+  const { host } = ctx;
   const s = host.session();
   s.model = model;
   s.think = thinkOf(startingLevel(s.config, model, s.mode)); // each model remembers its own level
@@ -137,7 +141,7 @@ export async function cmdModel(ctx: CommandContext) {
     const { refusal, unchecked } = await refusalFor(host, s, arg);
     if (refusal) return notice(refusal, 'warn');
     if (unchecked) notice(`Couldn't check that "${arg}" exists: a model list could not be read`, 'warn');
-    switchModel(host, arg);
+    switchModel(ctx, arg);
   } else {
     try {
       // The same list every surface shows (../modellist.ts), each row's hint saying lab, local or remote, and price.
@@ -161,7 +165,7 @@ export async function cmdModel(ctx: CommandContext) {
       const others: PickItem[] = [...models.filter((m) => !inFolder.has(m.id)).map(row), ...connectItems];
       const select = (v: string) => {
         if (v.startsWith('__connect:')) return host.open('connect', v.slice('__connect:'.length));
-        switchModel(host, v);
+        switchModel(ctx, v);
       };
       if (host.browseModels) return host.browseModels({ local, others, select });
       // A plain list where the front end has no model browser: installed models first, as the browser lists them.

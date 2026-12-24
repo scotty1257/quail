@@ -1,0 +1,281 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import { type HostOptions, SessionHost } from '../src/engine/host';
+import type { Frame } from '../src/engine/protocol/frames';
+import { stripContext } from '../src/interaction/strip';
+import { FakeOllama } from './fake-ollama';
+
+/**
+ * Slash commands typed on a page (command.invoke), where the terminal's guarantees have to be made again: a question
+ * stays open while messages go on being sent, several devices share a conversation, and Stop keeps the queue.
+ */
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+type Controller = NonNullable<EventFrame['controller']>;
+
+const fake = new FakeOllama();
+const TIMEOUT_MS = 15_000;
+
+let frames: Frame[] = [];
+let host: SessionHost;
+let nextRequest = 0;
+
+beforeAll(async () => {
+  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-commands-'));
+  process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+beforeEach(() => {
+  fake.reset();
+  frames = [];
+  host = newHost();
+});
+afterEach(async () => {
+  await host.closeAll();
+});
+
+function newHost(over: Partial<HostOptions> = {}): SessionHost {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: true,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+    models,
+    // /model lists what the owner's llama-server offers: a port nothing answers on, never the real one.
+    local: { ...DEFAULTS.local, start: false, port: 9 },
+    memory: { capture: 'off', remote: '' },
+  };
+  return new SessionHost({
+    config,
+    send: (f) => frames.push(f),
+    offeredModels: async () => ({ ids: ['small', 'big'] }),
+    ...over,
+  });
+}
+
+/** Sends a request and resolves with its reply, once the host has answered it. */
+async function call(method: RequestFrame['method'], params: Record<string, unknown>): Promise<ReplyFrame> {
+  nextRequest += 1;
+  const requestId = `r${nextRequest}`;
+  await host.handle({ kind: 'request', requestId, method, params } as RequestFrame);
+  return frames.find((f): f is ReplyFrame => f.kind === 'reply' && f.requestId === requestId)!;
+}
+
+function controllers<K extends Controller['kind']>(kind: K): Extract<Controller, { kind: K }>[] {
+  return frames.flatMap((f) =>
+    f.kind === 'event' && f.controller?.kind === kind ? [f.controller as Extract<Controller, { kind: K }>] : [],
+  );
+}
+
+const notices = () =>
+  frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event] : [])).map((e) => e.text);
+
+async function waitFor<T>(pick: () => T | undefined | false, what: string): Promise<T> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined && found !== false) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const turnsEnded = (count: number) => waitFor(() => controllers('turn.ended').length >= count, `turn ${count} to end`);
+
+/** A code conversation in a project where a.txt says v1 and b.txt says bee, with auto mode on. */
+async function openProject() {
+  const cwd = mkdtempSync(join(tmpdir(), 'quail-commands-proj-'));
+  writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+  writeFileSync(join(cwd, 'b.txt'), 'bee\n');
+  const opened = await call('session.open', { cwd, mode: 'code' });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const { sessionId } = opened.result as { sessionId: string };
+  await call('session.setAuto', { sessionId, auto: true });
+  const read = (file: string) => readFileSync(join(cwd, file), 'utf8').trim();
+  return { cwd, sessionId, read };
+}
+
+const toolCall = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+
+/** The replies of a turn that changes `file` from `from` to `to`. */
+const editing = (file: string, from: string, to: string) => [
+  toolCall('read_file', { path: file }),
+  toolCall('edit_file', { path: file, old_string: from, new_string: to }),
+  { content: `Edited ${file}.` },
+];
+
+/** Types a command that asks something, and resolves with its question and its reply to come. */
+async function ask(sessionId: string, line: string) {
+  const before = controllers('prompt.requested').length;
+  const done = call('command.invoke', { sessionId, line });
+  const asked = await waitFor(() => controllers('prompt.requested')[before], `${line} to ask`);
+  const answer = (value: string | null) => call('prompt.answer', { sessionId, promptId: asked.promptId, value });
+  return { asked, answer, done };
+}
+
+/** A message sent while a question is open: its turn stays at its first request until `finish`. */
+async function turnUnderWay(sessionId: string, text: string) {
+  const sent = fake.requests.length;
+  fake.responder = () => ({ content: 'Working on it. '.repeat(40), delayMs: 20 });
+  await call('turn.submit', { sessionId, text });
+  await waitFor(() => fake.requests.length > sent, 'the turn to ask the model');
+}
+
+/** What the owner's messages were in the newest request. */
+const userTexts = () =>
+  fake.requests
+    .at(-1)!
+    .messages.filter((m) => m.role === 'user')
+    .map((m) => stripContext(m.content));
+
+describe('a choice made while a turn runs (#409)', () => {
+  it('/rewind leaves the files and the conversation alone, and says so', async () => {
+    const { sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+
+    const rewind = await ask(sessionId, '/rewind');
+    await turnUnderWay(sessionId, 'second change');
+    await rewind.answer(rewind.asked.items[0].value);
+    await rewind.done;
+    expect(read('a.txt')).toBe('v2');
+    expect(controllers('transcript.reset')).toEqual([]);
+    expect(notices().at(-1)).toBe(
+      'quail started working while /rewind was open, so nothing was changed. Run /rewind again when it is done.',
+    );
+
+    await turnsEnded(2);
+    fake.responder = undefined;
+    fake.script = [{ content: 'yes' }];
+    await call('turn.submit', { sessionId, text: 'and now?' });
+    await turnsEnded(3);
+    expect(userTexts()).toEqual(['first change', 'second change', 'and now?']);
+  });
+
+  it('/rewind asks again after a whole turn ran while its list was open', async () => {
+    const { sessionId, read } = await openProject();
+    fake.script = [...editing('a.txt', 'v1', 'v2'), { content: 'Fine.' }];
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    const rewind = await ask(sessionId, '/rewind');
+    await call('turn.submit', { sessionId, text: 'is that right?' });
+    await turnsEnded(2);
+    await rewind.answer(rewind.asked.items[0].value);
+    await rewind.done;
+    expect(read('a.txt')).toBe('v2');
+    expect(notices().at(-1)).toMatch(/^The conversation changed while quail was waiting, so nothing was changed\./);
+  });
+
+  it('/rewind leaves everything alone when the turn started while it asked about files changed outside quail', async () => {
+    const { cwd, sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n');
+
+    const rewind = await ask(sessionId, '/rewind');
+    await rewind.answer(rewind.asked.items[0].value);
+    const conflict = await waitFor(() => controllers('prompt.requested')[1], 'the question about a.txt');
+    await turnUnderWay(sessionId, 'second change');
+    await call('prompt.answer', { sessionId, promptId: conflict.promptId, value: 'overwrite' });
+    await rewind.done;
+    expect(read('a.txt')).toBe('mine');
+    expect(controllers('transcript.reset')).toEqual([]);
+    expect(notices().at(-1)).toMatch(/^quail started working while \/rewind was open/);
+  });
+
+  it('a message sent while /rewind puts the files back waits for it, and then runs on the shorter conversation', async () => {
+    const { sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+
+    const rewind = await ask(sessionId, '/rewind');
+    await rewind.answer(rewind.asked.items[0].value);
+    await waitFor(() => controllers('status.changed').at(-1)?.busy, '/rewind to hold the conversation');
+    fake.script = [{ content: 'Hello.' }];
+    const refused = await call('turn.submit', { sessionId, text: 'too soon' });
+    expect(refused).toMatchObject({ ok: false, error: { code: 'busy' } });
+    expect(await call('turn.submit', { sessionId, text: 'next', queue: true })).toMatchObject({
+      ok: true,
+      result: { queued: true },
+    });
+    await rewind.done;
+    await turnsEnded(2);
+    expect(read('a.txt')).toBe('v1');
+    expect(userTexts()).toEqual(['next']);
+  });
+
+  it('/delete says the same, and deletes nothing', async () => {
+    const { sessionId } = await openProject();
+    fake.script = [{ content: 'one' }];
+    await call('turn.submit', { sessionId, text: 'first' });
+    await turnsEnded(1);
+    const del = await ask(sessionId, '/delete');
+    await turnUnderWay(sessionId, 'second');
+    await del.answer('yes');
+    await del.done;
+    expect(controllers('transcript.reset')).toEqual([]);
+    expect(notices().at(-1)).toMatch(/^quail started working while \/delete was open/);
+  });
+
+  it('/undo leaves the file alone, and asks about the same change the next time', async () => {
+    const { cwd, sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n');
+
+    const undo = await ask(sessionId, '/undo');
+    await turnUnderWay(sessionId, 'second');
+    await undo.answer('overwrite');
+    await undo.done;
+    expect(read('a.txt')).toBe('mine');
+    expect(notices().at(-1)).toMatch(/^quail started working while \/undo was open/);
+
+    await turnsEnded(2);
+    const again = await ask(sessionId, '/undo');
+    expect(again.asked.title).toContain("a.txt changed after quail's edit");
+    await again.answer('overwrite');
+    await again.done;
+    expect(read('a.txt')).toBe('v1');
+  });
+
+  it('/model keeps the model the running turn is on, picked from the list or typed', async () => {
+    let listed = () => {};
+    const list = new Promise<void>((r) => {
+      listed = r;
+    });
+    host = newHost({
+      offeredModels: async () => {
+        await list;
+        return { ids: ['small', 'big'] };
+      },
+    });
+    const { sessionId } = await openProject();
+    const snapshot = () => call('session.snapshot', { sessionId });
+
+    const picked = await ask(sessionId, '/model');
+    const typed = call('command.invoke', { sessionId, line: '/model big' });
+    await turnUnderWay(sessionId, 'hello');
+    await picked.answer(picked.asked.items.find((i) => i.value === 'big')!.value);
+    await picked.done;
+    expect(await snapshot()).toMatchObject({ result: { model: 'small' } });
+    expect(notices().at(-1)).toMatch(/^quail started working while \/model was open/);
+    listed();
+    await typed;
+    expect(await snapshot()).toMatchObject({ result: { model: 'small' } });
+  });
+});

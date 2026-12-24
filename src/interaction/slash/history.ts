@@ -9,7 +9,7 @@ import { ago, tildify } from '../../util/format';
 import { type Changes, readChanges } from '../changes';
 import { conflictPatch } from '../conflictpatch';
 import { cutConversation, reviseConversation } from '../revise';
-import type { CommandContext } from './host';
+import { type CommandContext, stillIdle } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
@@ -53,6 +53,8 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   const notice = host.notice;
   const shown = relative(s.cwd, conflict.path);
   const path = shown.startsWith('..') || isAbsolute(shown) ? tildify(conflict.path) : shown;
+  const stillSame = sameConversation(ctx);
+  const { lineage } = s.conversation.view;
   const choice = await host.confirm({
     title: `${path} changed after quail's edit, so /undo would overwrite those changes`,
     patch: conflictPatch({ ...conflict, path }),
@@ -63,6 +65,11 @@ async function askUndoOverwrite(ctx: CommandContext, conflict: UndoConflict) {
   });
   if (choice !== 'overwrite')
     return notice(`Left ${path} as it is. /undo again goes on to the change before it, if there is one.`, 'info');
+  if (!stillSame()) {
+    // The next /undo asks again, unless a /clear put the change away with the conversation it belongs to.
+    if (s.conversation.view.lineage === lineage) s.history.keepForUndo(conflict);
+    return;
+  }
   try {
     const r = await s.history.undoOverwrite(conflict);
     if (r.ok) undone(ctx, r.path);
@@ -192,13 +199,15 @@ function oneLine(text: string, max: number): string {
 }
 
 /**
- * A check, made before the owner is asked something, that the conversation is still the one they were asked about
- * when they answer. If it isn't, a number could name another message, so the command says so and stops.
+ * A check, made before the owner is asked something, that quail is idle and the conversation is still the one they
+ * were asked about when they answer. If it isn't, a number or a checkpoint could name another message, so the command
+ * says so and stops.
  */
 function sameConversation(ctx: CommandContext): () => boolean {
   const s = ctx.host.session();
   const { generation } = s.conversation.view;
   return () => {
+    if (!stillIdle(ctx)) return false;
     if (ctx.host.session() === s && s.conversation.view.generation === generation) return true;
     ctx.host.notice(
       `The conversation changed while quail was waiting, so nothing was changed. Run ${ctx.cmd} again.`,
@@ -228,16 +237,17 @@ export async function cmdRewind(ctx: CommandContext) {
       "Rewind can't be used here: this conversation was summarized before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
       'warn',
     );
+  const stillSame = sameConversation(ctx);
   const sha = await host.pick({
     title: 'Rewind to before…',
     items: [...list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
   });
   const cp = sha === undefined ? undefined : list.find((c) => c.sha === sha);
-  if (!cp) return;
+  if (!cp || !stillSame()) return;
   let shown: Conflict[];
   try {
     const { conflicts } = await cps.planRestore(cp);
-    if (!conflicts.length) return rewindTo(ctx, cp);
+    if (!conflicts.length) return rewindTo(ctx, cp, stillSame);
     shown = await cps.conflicts(cp, conflicts);
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
@@ -264,7 +274,7 @@ export async function cmdRewind(ctx: CommandContext) {
   } catch (e) {
     return notice(`Rewind failed: couldn't compare files (${(e as Error).message}). Nothing was changed.`, 'error');
   }
-  await rewindTo(ctx, cp, choice === 'skip' ? shown.map((c) => c.path) : []);
+  await rewindTo(ctx, cp, stillSame, choice === 'skip' ? shown.map((c) => c.path) : []);
 }
 
 /** `n thing` or `n things`. */
@@ -272,9 +282,16 @@ const plural = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}
 
 /**
  * Restore the files to `cp`, leaving the paths in `keep` as they are, and trim the conversation to match. The
- * conversation is only touched once the files are back, so a failed restore leaves both as they were.
+ * conversation is only touched once the files are back, so a failed restore leaves both as they were. The conversation
+ * is held meanwhile (host.working): a turn started between the two would lose its own message to the trim.
  */
-async function rewindTo(ctx: CommandContext, cp: Checkpoint, keep: string[] = []) {
+async function rewindTo(ctx: CommandContext, cp: Checkpoint, stillSame: () => boolean, keep: string[] = []) {
+  // Comparing the files took a moment, or the owner was asked again: the check and the hold leave no gap between them.
+  if (!stillSame()) return;
+  await ctx.host.working('rewinding', () => restoreAndTrim(ctx, cp, keep));
+}
+
+async function restoreAndTrim(ctx: CommandContext, cp: Checkpoint, keep: string[]) {
   const { host } = ctx;
   const s = host.session();
   const notice = host.notice;

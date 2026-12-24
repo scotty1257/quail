@@ -136,8 +136,8 @@ interface Live {
   turns: number;
   turn?: RunningTurn;
   /**
-   * Commands that are changing the conversation right now (/compact while its summary is written): the controller
-   * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
+   * Commands that are changing the conversation right now (/compact while its summary is written, /rewind while the
+   * files go back): the controller Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
    * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
   working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
@@ -1402,6 +1402,7 @@ type WorkingPhase = Parameters<CommandHost['working']>[0];
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
+  rewinding: { command: '/rewind', doing: 'putting the files back', done: 'put the files back' },
 };
 
 /**

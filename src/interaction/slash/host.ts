@@ -120,10 +120,10 @@ export interface CommandHost {
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /**
-   * Mark the front end busy while `run` works (/compact), and pick up queued messages after. The signal is aborted
-   * when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
+   * Mark the front end busy while `run` works (/compact, /rewind putting files back), and pick up queued messages
+   * after. The signal is aborted when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
    */
-  working<T>(phase: 'compacting', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  working<T>(phase: 'compacting' | 'rewinding', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
@@ -149,6 +149,20 @@ export interface CommandContext {
 }
 
 export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
+
+/**
+ * Whether a command that waits for idle may still go on after it waited itself (for the owner's choice, a list). It
+ * was idle when it was typed, but a message typed meanwhile, or sent from another device, starts a turn: what was
+ * chosen would then change the files, the conversation or the model under it. Says so when it may not.
+ */
+export function stillIdle(ctx: CommandContext): boolean {
+  if (!ctx.host.busy()) return true;
+  ctx.host.notice(
+    `quail started working while ${ctx.cmd} was open, so nothing was changed. Run ${ctx.cmd} again when it is done.`,
+    'warn',
+  );
+  return false;
+}
 
 /**
  * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so

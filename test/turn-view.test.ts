@@ -11,6 +11,7 @@ describe('spinnerLabel', () => {
     expect(spinnerLabel('tool', 'Pecking')).toBe('Working');
     expect(spinnerLabel('streaming', 'Pecking')).toBe('Writing');
     expect(spinnerLabel('compacting', 'Pecking')).toBe('Summarizing earlier conversation');
+    expect(spinnerLabel('rewinding', 'Pecking')).toBe('Putting the files back');
     expect(spinnerLabel('remembering', 'Pecking')).toBe('Looking for things worth remembering');
   });
   it("shows the turn's verb while the prompt is read, never a token count", () => {
@@ -25,6 +26,7 @@ describe('busyDetail', () => {
       '1m 05s · ↓ 1.2k tokens · 2 tools · esc to interrupt',
     );
     expect(busyDetail(1, { tokens: 40, tools: 1 }, 'remembering')).toBe('1s · ↓ 40 tokens · 1 tool · ctrl+c to skip');
+    expect(busyDetail(1, { tokens: 0, tools: 0 }, 'rewinding')).toBe('1s');
   });
   it('formats the clock', () => {
     expect(clock(59)).toBe('59s');

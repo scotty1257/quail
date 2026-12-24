@@ -1586,7 +1586,10 @@ describe('how full the context is', () => {
     await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
     await done;
     expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([TITLED, step.measured, 0]);
+    // The third frame says /rewind is holding the conversation while the files go back; the last, that it is done.
+    const statuses = controllers('status.changed');
+    expect(statuses.map((c) => c.contextUsed)).toEqual([TITLED, step.measured, step.measured, 0]);
+    expect(statuses.slice(-2).map((c) => c.busy)).toEqual([true, false]);
     expect((await snapshot(sessionId)).contextUsed).toBe(0);
   });
 

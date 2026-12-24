@@ -20,7 +20,7 @@ import { theme, VERBS, verbAt } from './theme';
 import type { Transcript } from './transcript';
 
 /** What the running turn is doing, for the spinner's label. */
-export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering';
+export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'rewinding' | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
 export interface RunningTool {
@@ -80,6 +80,7 @@ export function spinnerLabel(phase: Phase, verb: string): string {
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
+  if (phase === 'rewinding') return 'Putting the files back';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
@@ -93,13 +94,19 @@ export const noticeTone = (ev: { tone?: NoticeTone }): Tone => ev.tone ?? 'warn'
 /** Elapsed seconds as `42s` or `3m 05s`. */
 export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
 
+/** The key that stops what is running. Putting files back can't be left halfway, so it has none. */
+function stopKey(phase: Phase): string {
+  if (phase === 'remembering') return 'ctrl+c to skip';
+  return phase === 'rewinding' ? '' : 'esc to interrupt';
+}
+
 /** The detail after the spinner: time so far, tokens produced, tools run, and how to stop. */
 export function busyDetail(elapsed: number, out: { tokens: number; tools: number }, phase: Phase): string {
   return [
     clock(elapsed),
     out.tokens ? `↓ ${out.tokens >= 1000 ? `${(out.tokens / 1000).toFixed(1)}k` : out.tokens} tokens` : '',
     out.tools ? `${out.tools} tool${out.tools === 1 ? '' : 's'}` : '',
-    phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
+    stopKey(phase),
   ]
     .filter(Boolean)
     .join(' · ');

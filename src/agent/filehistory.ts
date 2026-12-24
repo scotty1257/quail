@@ -1,7 +1,14 @@
 import { type Checkpoint, Checkpoints, type Restored, type Untouched } from '../git/checkpoints';
 import type { Conflict } from '../git/fileside';
 import { loadCheckpoints } from '../store/db';
-import { renameConversation, type UndoConflict, type UndoResult, undoLast, undoOverwrite } from '../tools/edit';
+import {
+  keepForUndo,
+  renameConversation,
+  type UndoConflict,
+  type UndoResult,
+  undoLast,
+  undoOverwrite,
+} from '../tools/edit';
 import type { Risk } from '../tools/registry';
 
 /** A tool call as file history sees it. */
@@ -92,6 +99,8 @@ export interface FileHistory {
   undo(): Promise<UndoResult | undefined>;
   /** Undo over the later edits `undo` found, once the owner chose to overwrite them. */
   undoOverwrite(conflict: UndoConflict): Promise<UndoResult>;
+  /** Leave the file and let the next `undo` find the change again: the owner's answer came too late to act on. */
+  keepForUndo(conflict: UndoConflict): void;
   /**
    * /clear started a new conversation: the checkpoint list starts empty (#215), and /undo starts over under `key`,
    * the session's id, which names the new conversation's edits (ToolContext.conversation). `archiveAs` is given when
@@ -242,6 +251,10 @@ class ProjectHistory implements FileHistory {
     return this.undone(await undoOverwrite(conflict));
   }
 
+  keepForUndo(conflict: UndoConflict) {
+    keepForUndo(conflict);
+  }
+
   /**
    * After a revert: that one file changed on quail's say-so, so a later /rewind needn't ask about it. Only its path is
    * settled, so edits made elsewhere since the turn still get asked about.
@@ -328,6 +341,10 @@ class ForwardedHistory implements FileHistory {
   }
 
   undoOverwrite(): never {
+    return this.planRestore();
+  }
+
+  keepForUndo(): never {
     return this.planRestore();
   }
 
