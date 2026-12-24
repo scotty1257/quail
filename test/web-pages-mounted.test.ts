@@ -77,6 +77,52 @@ const engine = ((method: string) => {
   return new Promise(() => {});
 }) as Request;
 
+describe('the Voice section', () => {
+  const field = (section: string, key: string, label: string) => ({
+    key,
+    section,
+    label,
+    help: '',
+    kind: 'bool' as const,
+    applies: 'now' as const,
+    editable: true,
+    value: false,
+  });
+  const fields = [
+    field('Models', 'local.start', 'Start the local model server'),
+    field('Voice', 'voice.speak', 'Read answers aloud'),
+    field('Voice', 'voice.input', 'Voice input (ctrl+t)'),
+  ];
+  const engineWith = ((method: string) =>
+    method === 'config.fields' ? Promise.resolve({ fields }) : new Promise(() => {})) as Request;
+
+  /** The names of the page's sections, and of the settings each Voice section shows. */
+  async function sections(voice: boolean) {
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    const node = await mount(createElement(Settings.SettingsPage, { request: engineWith, voice }));
+    const all = node.querySelectorAll('.settings-section');
+    const rows = (s: FakeNode) => s.querySelectorAll('.field-row').filter((r) => !r.hasAttribute('hidden'));
+    return {
+      titles: all.map((s) => s.querySelector('.settings-fold')?.textContent),
+      voice: all
+        .filter((s) => s.getAttribute('id') === 'settings-voice')
+        .map((s) => rows(s).map((r) => r.querySelector('label')?.textContent)),
+    };
+  }
+
+  it("is one section when the engine offers speech: this device's switch, then the terminal's settings", async () => {
+    const page = await sections(true);
+    expect(page.titles.filter((t) => t === 'Voice')).toHaveLength(1);
+    expect(page.voice).toEqual([['Read answers aloud on this device', 'Read answers aloud', 'Voice input (ctrl+t)']]);
+  });
+
+  it("is the terminal's settings alone when the engine offers no speech", async () => {
+    const page = await sections(false);
+    expect(page.titles.filter((t) => t === 'Voice')).toHaveLength(1);
+    expect(page.voice).toEqual([['Read answers aloud', 'Voice input (ctrl+t)']]);
+  });
+});
+
 describe('a number field saves on commit', () => {
   const field = {
     key: 'maxSteps',

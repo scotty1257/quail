@@ -30,6 +30,8 @@ import {
   enginePinnedOpen,
   fieldHolds,
   fieldPageSections,
+  joinSections,
+  type PageSection,
   SettingsPage,
   SettingsSections,
   SettingsView,
@@ -176,6 +178,13 @@ describe('searching the settings', () => {
     expect(titles(sectionsToShow(SECTIONS, 'remove DEVICE'))).toEqual(['Passkeys']);
     // The words belong to the section: they do not pull in another section's settings.
     expect(keys(sectionsToShow(SECTIONS, 'enroll'))).toEqual([]);
+  });
+
+  it('shows a section whole when only what it is for matches, and its matching settings when some do', () => {
+    const agent = { ...fieldSections(FIELDS)[1], keywords: 'thinking limits' };
+    expect(keys(sectionsToShow([agent], 'limits'))).toEqual(['maxSteps', 'think.code', 'grounding']);
+    expect(keys(sectionsToShow([agent], 'thinking'))).toEqual(['think.code']);
+    expect(sectionsToShow([agent], 'limits porto')).toEqual([]);
   });
 
   it('finds a setting only the machine may change by what its badge says', () => {
@@ -692,6 +701,29 @@ describe('the settings page', () => {
     const passkeys = page('passkeys');
     expect(isHidden(tag(passkeys, 'settings-passkeys'))).toBe(false);
     expect(isHidden(tag(passkeys, 'settings-appearance'))).toBe(true);
+  });
+
+  it('draws two sections of one name as one, which a search and a fold then treat as one', () => {
+    const speak = FIELDS.filter((f) => f.section === 'Voice');
+    const device = { label: 'On this device', key: '', help: '' };
+    const own: PageSection = {
+      title: 'Voice',
+      items: [device],
+      keywords: 'talk',
+      body: (matches) => createElement('p', { hidden: !matches(device) }, 'On this device'),
+    };
+    const joined = joinSections([own, ...fieldPageSections(speak, async () => undefined)]);
+    expect(joined.map((s) => [s.title, s.keywords, s.items.map((i) => i.label)])).toEqual([
+      ['Voice', 'talk', ['On this device', 'Speak replies']],
+    ]);
+    const page = (startQuery: string) =>
+      renderToStaticMarkup(
+        createElement(SettingsView, { fields: speak, onSet: async () => undefined, before: [own], startQuery }),
+      );
+    expect(page('').match(/id="settings-voice"/g)).toHaveLength(1);
+    const found = page('speak replies');
+    expect(found).toContain('<p hidden="">On this device</p>');
+    expect(found).toMatch(/<div class="field-row field-block"><[^>]*>.*Speak replies/s);
   });
 
   it('says a choice is kept in the app when it is the app, and in the browser when it is not', () => {

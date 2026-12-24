@@ -20,7 +20,7 @@ export interface Searchable {
 
 /**
  * A section of the settings page: its heading and the settings under it. A section that is not settings (the
- * passkeys, the engine) has none, and a search finds it by its name or by `keywords`: the words for what it is for,
+ * passkeys, the engine) has none. A search finds a section by its name or by `keywords`: the words for what it is for,
  * which are on its buttons and in its text ('enroll', 'sign out', 'config.toml').
  */
 export interface SettingsSection<T extends Searchable = Searchable> {
@@ -61,7 +61,7 @@ const NONE: ReadonlySet<string> = new Set();
 /**
  * The sections a search leaves, each with the settings that match: every word of the search must be in the setting's
  * name, key, description or badge, or in its section's name (so a section's name keeps all of it). A section with no
- * match is left out, unless its name or its keywords match. An empty search leaves everything.
+ * match is left out, unless its name or its keywords match: it is then shown whole. An empty search leaves everything.
  *
  * `held` are the keys of settings that stay whatever the search: a row showing an error, or a value not saved yet,
  * must not go out of sight because the owner started typing in the search box.
@@ -73,12 +73,13 @@ export function sectionsToShow<T extends Searchable>(
 ): SettingsSection<T>[] {
   const words = searchWords(query);
   if (words.length === 0) return sections;
-  return sections
-    .map((section) => ({
-      ...section,
-      items: section.items.filter((i) => held.has(i.key) || hasWords(settingText(section.title, i), words)),
-    }))
-    .filter((section) => section.items.length > 0 || hasWords(`${section.title} ${section.keywords ?? ''}`, words));
+  return sections.flatMap((section) => {
+    const matches = (i: T) => hasWords(settingText(section.title, i), words);
+    const isNamed = hasWords(`${section.title} ${section.keywords ?? ''}`, words);
+    if (isNamed && !section.items.some(matches)) return [section];
+    const items = section.items.filter((i) => matches(i) || held.has(i.key));
+    return items.length > 0 ? [{ ...section, items }] : [];
+  });
 }
 
 /**

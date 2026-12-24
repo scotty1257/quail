@@ -130,6 +130,34 @@ export function fieldPageSections(
   }));
 }
 
+/** Two sections of one name as one: the first's settings, then the second's. */
+const joined = (first: PageSection, second: PageSection): PageSection => ({
+  title: first.title,
+  items: [...first.items, ...second.items],
+  keywords: [first.keywords, second.keywords].filter(Boolean).join(' '),
+  isPinnedOpen: first.isPinnedOpen || second.isPinnedOpen,
+  body: (matches) => (
+    <>
+      {first.body(matches)}
+      {second.body(matches)}
+    </>
+  ),
+});
+
+/**
+ * The sections with those of one name joined, where the first of them stands. The page knows a section by its name (its
+ * id, its fold, what a search leaves of it), so two of one name would answer for each other. Voice is both the page's
+ * own (this device's switch) and config's (how the terminal speaks).
+ */
+export function joinSections(sections: PageSection[]): PageSection[] {
+  const byTitle = new Map<string, PageSection>();
+  for (const section of sections) {
+    const first = byTitle.get(section.title);
+    byTitle.set(section.title, first ? joined(first, section) : section);
+  }
+  return [...byTitle.values()];
+}
+
 /**
  * The settings, generated from config.fields with the labels and help /settings shows, grouped by section. A
  * machine-only key (auto-approval, the sandbox, what the server runs) is shown read-only: it is changed in config.toml
@@ -174,7 +202,7 @@ export function SettingsView({
   const measured = useSettingsLayout();
   return (
     <SettingsSections
-      sections={[...before, ...fieldPageSections(fields, onSet, onHeld, models), ...after]}
+      sections={joinSections([...before, ...fieldPageSections(fields, onSet, onHeld, models), ...after])}
       query={query}
       onQuery={setQuery}
       layout={layout ?? measured}
@@ -820,9 +848,12 @@ export function HomeBackgroundSwitch({ on, setting }: { on: boolean; setting: Se
   );
 }
 
-/** What a search reads of the Read answers aloud switch. It has no config key: the choice is kept on this device. */
+/**
+ * What a search reads of the Read answers aloud switch. It has no config key: the choice is kept on this device, which
+ * its name says because the terminal's own switch is under the same heading.
+ */
 export const readAloudSetting = (inApp: boolean): Searchable => ({
-  label: 'Read answers aloud',
+  label: 'Read answers aloud on this device',
   key: '',
   help: `Quail speaks each finished answer on this device, even outside Talk. ${keptIn(inApp)}; the terminal's voice.speak is its own.`,
 });
@@ -1285,8 +1316,8 @@ export function SettingsPage({
     title: 'Voice',
     items: [readAloudItem],
     keywords: 'speech speak read aloud talk microphone',
-    body: () => (
-      <div className="field-row field-block">
+    body: (matches) => (
+      <div className="field-row field-block" hidden={!matches(readAloudItem)}>
         <ReadAloudSwitch on={readAloud} setting={readAloudItem} />
       </div>
     ),
