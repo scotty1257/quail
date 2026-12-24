@@ -11,6 +11,7 @@ import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { Connection } from '../connection';
 import type { Conversations } from '../store';
+import { type Theme, useTheme } from '../theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
@@ -91,6 +92,7 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   /** The engine's selection, for Add flag. */
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [editing, setEditing] = useState<FlagEditing>();
+  const theme = useTheme();
   // The latest filter, for listeners made once.
   const kindRef = useRef(kind);
   kindRef.current = kind;
@@ -198,7 +200,6 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       return;
     }
     renderer.current = made;
-    made.setColors(themeColors(box));
     const observer = new ResizeObserver(() => {
       made.resize(el.clientWidth, el.clientHeight, devicePixelRatio);
       made.render();
@@ -212,6 +213,14 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       made.dispose();
     };
   }, []);
+
+  // The stylesheet does not reach what a canvas draws, so the theme's colours are given to the renderer again whenever
+  // the theme changes. The renderer stays, and with it the camera, the clip and the selection.
+  useEffect(() => {
+    if (!frame.current) return;
+    renderer.current?.setColors(themeColors(frame.current, theme));
+    redraw();
+  }, [theme, redraw]);
 
   // The engine's scene, and the part whenever its mesh changes.
   useEffect(() => {
@@ -464,16 +473,17 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
 /**
  * The theme's background and accent as '#rrggbb', read from the pane's own computed style (its background, and the
  * colour of its accent text class) and normalised through a canvas, which accepts any colour syntax the page uses.
+ * `theme` is the one the page is in: its own surface and accent stand in for a colour that can't be read.
  */
-function themeColors(pane: HTMLElement): ViewerColors {
+function themeColors(pane: HTMLElement, theme: Theme): ViewerColors {
   const probe = document.createElement('span');
   probe.className = 'view3d-accent';
   pane.append(probe);
   const accent = getComputedStyle(probe).color;
   probe.remove();
   return {
-    background: hexOf(getComputedStyle(pane).backgroundColor, FJORD.light.surface),
-    accent: hexOf(accent, FJORD.light.accent),
+    background: hexOf(getComputedStyle(pane).backgroundColor, FJORD[theme].surface),
+    accent: hexOf(accent, FJORD[theme].accent),
   };
 }
 

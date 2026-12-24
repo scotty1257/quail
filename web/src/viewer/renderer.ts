@@ -170,8 +170,10 @@ export class PartRenderer {
     this.view.add(new AmbientLight(0xffffff, AMBIENT * Math.PI), this.light, this.light.target);
   }
 
+  /** Takes the theme's colours, for a part already drawn too: a selected face's tint is in its buffers. */
   setColors(colors: ViewerColors): void {
     this.colors = colors;
+    this.update();
   }
 
   /** The canvas's size in CSS pixels and the display's pixel ratio. The canvas's CSS size is the stylesheet's. */

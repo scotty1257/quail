@@ -6,21 +6,25 @@ import { buildPart, type Part } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
 import { newScene } from '../src/model3d/scene';
 import { encodePart } from '../src/model3d/wire';
-import { installFakeWindow } from './fake-dom';
+import { FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * The 3D viewer pane in a running conversation page, its drawing stood in for by a renderer that keeps what it is
- * given (there is no WebGL here): what the page answers when the model opens a part and asks for a snapshot at once.
+ * given (there is no WebGL here): what the page answers when the model opens a part and asks for a snapshot at once,
+ * and the colours it draws in when the theme changes.
  */
 const drawing = vi.hoisted(() => ({
   /** What the pane's renderers were given, newest last. */
-  made: [] as { meshId?: string }[],
+  made: [] as { meshId?: string; colors?: object; drawnIn?: object }[],
   /** The browser gives no WebGL. */
   broken: false,
 }));
 vi.mock('../web/src/viewer/renderer', () => ({
   PartRenderer: class {
     meshId?: string;
+    colors?: object;
+    /** The colours of the last drawing. */
+    drawnIn?: object;
     constructor() {
       if (drawing.broken) throw new Error('no WebGL');
       drawing.made.push(this);
@@ -38,11 +42,15 @@ vi.mock('../web/src/viewer/renderer', () => ({
     capture() {
       return { png: this.meshId, visible: [], hiddenFlags: [] };
     }
-    setColors() {}
+    setColors(colors: object) {
+      this.colors = colors;
+    }
     setScene() {}
     setHandCamera() {}
     resize() {}
-    render() {}
+    render() {
+      this.drawnIn = this.colors;
+    }
     dispose() {}
   },
 }));
@@ -59,7 +67,12 @@ class Observer {
 }
 vi.stubGlobal('ResizeObserver', Observer);
 vi.stubGlobal('MutationObserver', Observer);
-vi.stubGlobal('getComputedStyle', () => ({ color: '', backgroundColor: '', getPropertyValue: () => '' }));
+/** The stylesheet, as far as the pane reads it: its background and accent in each theme. */
+const SHEET = {
+  light: { backgroundColor: '#eeeeee', color: '#663366' },
+  dark: { backgroundColor: '#111111', color: '#ddaadd' },
+};
+vi.stubGlobal('getComputedStyle', () => ({ ...SHEET[theme?.getTheme() ?? 'light'], getPropertyValue: () => '' }));
 vi.mock('@astryxdesign/core/Chat', async (original) => ({
   ...(await original<object>()),
   ChatLayout: (p: { composer: unknown; children: unknown }) =>
@@ -69,6 +82,17 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
 vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null }));
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
 
+/** A 2D context that gives back the last '#rrggbb' it was filled with, which is all the pane asks of one. */
+const paint = () => {
+  const ctx = {
+    fillStyle: '',
+    fillRect() {},
+    getImageData: () => ({ data: [...Buffer.from(ctx.fillStyle.slice(1), 'hex')] }),
+  };
+  return ctx;
+};
+
+let theme: typeof import('../web/src/theme') | undefined;
 let createRoot: typeof import('react-dom/client').createRoot;
 let Conversation: typeof import('../web/src/views/Conversation').Conversation;
 let emptyConversation: typeof import('../web/src/store').emptyConversation;
@@ -78,6 +102,7 @@ beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ Conversation } = await import('../web/src/views/Conversation'));
   ({ emptyConversation } = await import('../web/src/store'));
+  theme = await import('../web/src/theme');
   part = buildPart(await readModel(join(__dirname, 'fixtures', 'model3d', 'cube.stl')));
 });
 afterEach(async () => {
@@ -191,5 +216,31 @@ describe('a snapshot asked for right after opening a part', () => {
     });
     await p.partsArrive();
     expect(p.snapshots()).toEqual([]);
+  });
+});
+
+describe('the colours the part is drawn in', () => {
+  it('follow a theme change while the part is open, both ways, in the same drawing', async () => {
+    const context = vi.spyOn(FakeNode.prototype, 'getContext').mockImplementation(paint);
+    theme?.setTheme('light');
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.partsArrive();
+    const [pane] = drawing.made;
+    expect(pane.drawnIn).toEqual({ background: '#eeeeee', accent: '#663366' });
+
+    const change = (to: 'light' | 'dark') =>
+      act(async () => {
+        theme?.setTheme(to);
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    await change('dark');
+    expect(pane.drawnIn).toEqual({ background: '#111111', accent: '#ddaadd' });
+    await change('light');
+    expect(pane.drawnIn).toEqual({ background: '#eeeeee', accent: '#663366' });
+    // The camera, the clip and the selection live in the renderer and the scene: neither was made again.
+    expect(drawing.made).toEqual([pane]);
+    expect(pane.meshId).toBe('mesh-1');
+    context.mockRestore();
   });
 });
