@@ -322,7 +322,7 @@ for the local address directly to approve it. Redirects are followed for at most
 
 Once search works, the model uses `web_search` and `fetch_url` itself when a question needs real-world facts, and cites what it read. `/web` cycles through three settings:
 - `auto` (the default): the model decides when to search.
-- `always`: before each answer, quail searches and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching.
+- `always`: before each answer, quail searches and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching. A question about a market price or a company's figures is the exception: `quote` and `company` answer those, with no search first.
 - `off`: no web search.
 
 ### Location: where you are, what's nearby, how to get there
