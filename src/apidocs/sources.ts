@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { configDir, dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { listTree } from '../repo/tree';
+import { displayText } from '../util/text';
 import { type ApiEntry, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from './parse';
 
 const DOC_EXTS = new Set(['.xml', '.json', '.jsonl', '.md']);
@@ -52,12 +53,13 @@ const MAX_DOC_BYTES = 50 * 1024 * 1024;
 
 /** Why parseFile gives nothing for the doc file at `path`, or undefined when it reads it. */
 function unreadDoc(path: string): string | undefined {
+  const named = displayText(path);
   try {
     if (statSync(path).size > MAX_DOC_BYTES)
-      return `${path} is over ${MAX_DOC_BYTES / 1024 / 1024} MB: split it into smaller files`;
+      return `${named} is over ${MAX_DOC_BYTES / 1024 / 1024} MB: split it into smaller files`;
     accessSync(path, constants.R_OK);
   } catch {
-    return `${path} can't be read: check its permissions`;
+    return `${named} can't be read: check its permissions`;
   }
 }
 
@@ -67,7 +69,8 @@ const LEFT_OUT_SHOWN = 3;
 /**
  * What of the API docs quail didn't read, why, and what to do about it; undefined when it read them all. Without it,
  * an API that is in the docs was reported as unknown (#517). It looks at every doc file, so it is for the start of a
- * conversation and a lookup that found nothing, not for every turn.
+ * conversation and a lookup that found nothing, not for every turn. The names go in quail's own words, and a project
+ * nobody trusted yet can choose them, so each is made one plain line (displayText).
  */
 export function docsLeftOut(config: Config, cwd: string): string | undefined {
   const { files, cut } = docSources(config, cwd);
@@ -75,7 +78,7 @@ export function docsLeftOut(config: Config, cwd: string): string | undefined {
   const why = [
     ...cut.map(
       (folder) =>
-        `${folder} holds more files than quail looks at (${limit}): point [apiDocs] paths at the folder the docs are in`,
+        `${displayText(folder)} holds more files than quail looks at (${limit}): point [apiDocs] paths at the folder the docs are in`,
     ),
     ...files.flatMap((file) => unreadDoc(file) ?? []),
   ];

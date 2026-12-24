@@ -52,6 +52,7 @@ import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { CompactedCount, Memory } from '../store/db';
 import { firstLines } from '../util/count';
+import { headText } from '../util/text';
 import { groundTurn } from './grounding';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -575,9 +576,10 @@ const INSTRUCTION_CHARS = 6000;
 function instructionText(f: Instructions): string {
   if ('problem' in f) return `(left out: ${f.problem}, so you don't know the rules in it)`;
   if (f.text.length <= INSTRUCTION_CHARS) return f.text;
-  const shown = f.text.slice(0, INSTRUCTION_CHARS);
+  const shown = headText(f.text, INSTRUCTION_CHARS);
   const line = shown.replace(/\n$/, '').split('\n').length;
-  return `${shown}\n(cut at line ${line}: read the rest of ${f.path} with read_file before you change anything)`;
+  // With the offset named, a small model reads on from there and not the whole file a second time.
+  return `${shown}\n(cut at line ${line}: read the rest of ${f.path} with read_file, offset ${line}, before you change anything)`;
 }
 
 /** The prompt's section with the project's instructions, or '' when it has none. */
