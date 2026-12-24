@@ -162,6 +162,7 @@ describe('a session', () => {
     // The host offers the model, so /model's check that a name exists lets the switch through.
     const host = {
       session: () => s,
+      busy: () => false,
       refresh: () => {},
       notice: () => {},
       offeredModels: async () => ({ ids: ['lvl/other'], incomplete: false }),
