@@ -4,7 +4,7 @@ import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
 import { unseenNote } from '../interaction/calllabel';
-import { writtenOut } from '../util/text';
+import { inOneLine } from '../util/text';
 import {
   type ApprovalWords,
   approvalFit,
@@ -13,6 +13,7 @@ import {
   previewKind,
   previewRows,
   scrollLine,
+  shownChoices,
 } from './approvalbox';
 import { TextInput } from './input';
 import { useAnswerKeys, useKeyInput, useShownFor } from './keyinput';
@@ -90,8 +91,13 @@ export function Approval({
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
   const blocked = req.sandboxBlocked;
+  const asked = blocked ? undefined : question(req);
+  const why = useMemo(() => reasons(req, auto), [req, auto]);
   // The answers offered here are the same ones the Mac helper offers (src/interaction/approvals.ts).
-  const options = approvalChoices(req);
+  const options = useMemo(
+    () => shownChoices(approvalChoices(req), { reasons: why, question: asked }, { width, maxRows }),
+    [req, why, asked, width, maxRows],
+  );
   // The e key opens the editor only when the list offers it, so the rule lives in one place.
   const canEdit = options.some((o) => o.answer === 'edit');
 
@@ -102,7 +108,7 @@ export function Approval({
   };
 
   /**
-   * An answer's number. It answers for what has been read: an answer that is cut to one line shows whole once it is
+   * An answer's number. It answers for what has been read: an answer that is cut to one line opens out once it is
    * selected, and then its number, or Enter, takes it, as a new press after the usual moment to read it.
    */
   const press = (k: number, selected: number) => {
@@ -123,9 +129,9 @@ export function Approval({
       .filter(Boolean)
       .join(' '),
     preview,
-    reasons: reasons(req, auto),
-    question: blocked ? undefined : question(req),
-    options: options.map((o, k) => `❯ ${k + 1}. ${writtenOut(o.label)}`),
+    reasons: why,
+    question: asked,
+    options: options.map((o, k) => `❯ ${k + 1}. ${o.label}`),
     hint: autoAvailable && !req.reason && !isPlan ? 'shift+tab to turn on auto mode' : undefined,
     typing: typing && {
       hint: typingHint(typing, req),
@@ -277,7 +283,7 @@ export function Approval({
 
 /** What the title names after the tool: the file, the page or the search. A command and a plan are shown under it. */
 const subject = (req: ApprovalRequest): string =>
-  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : writtenOut(req.label);
+  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : inOneLine(req.label);
 
 /** Why the box asks, a line each. */
 function reasons(req: ApprovalRequest, auto: boolean): string[] {
@@ -287,7 +293,7 @@ function reasons(req: ApprovalRequest, auto: boolean): string[] {
     : reason
       ? [`Needs your OK${auto ? ' even in auto mode' : ''}: ${reason}`]
       : [];
-  return lines.map((line) => `▲ ${writtenOut(line)}`);
+  return lines.map((line) => `▲ ${inOneLine(line)}`);
 }
 
 /** What the answers answer. It is never cut, so it is where the box says that a command goes on after the turn. */
@@ -305,8 +311,8 @@ function typingHint(typing: 'feedback' | 'edit', req: ApprovalRequest): string {
 
 /** An answer's words, with the command it names in italic, as the web card sets it. */
 function ChoiceLabel({ choice }: { choice: ApprovalChoice }) {
-  if (!choice.parts) return <>{writtenOut(choice.label)}</>;
-  const [before, command, after] = choice.parts.map((part) => writtenOut(part));
+  if (!choice.parts) return <>{choice.label}</>;
+  const [before, command, after] = choice.parts;
   return (
     <>
       {before}

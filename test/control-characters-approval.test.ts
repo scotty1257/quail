@@ -37,11 +37,11 @@ const call = (over: Partial<ApprovalRequest>): ApprovalRequest => ({
 const command = (text: string, over: Partial<ApprovalRequest> = {}) =>
   call({ label: text, args: { command: text }, ...over });
 
-/** The box for `req` in `maxRows` rows, ready to be answered. */
-async function show(req: ApprovalRequest, maxRows: number) {
+/** The box for `req` in `maxRows` rows of `width` columns, ready to be answered. */
+async function show(req: ApprovalRequest, maxRows: number, width = WIDTH) {
   const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
-  const stdout = Object.assign(new PassThrough(), { columns: WIDTH, rows: 60 }) as unknown as NodeJS.WriteStream;
+  const stdout = Object.assign(new PassThrough(), { columns: width, rows: 60 }) as unknown as NodeJS.WriteStream;
   let frame = '';
   watchWrites(stdout, (chunk) => {
     if (chunk.includes('┃')) frame = chunk;
@@ -52,7 +52,7 @@ async function show(req: ApprovalRequest, maxRows: number) {
     onAnswer: (a) => answers.push(a),
     autoAvailable: false,
     auto: false,
-    width: WIDTH,
+    width,
     maxRows,
   });
   const app = render(box, { stdin, stdout, debug: true, patchConsole: false, exitOnCtrlC: false });
@@ -131,6 +131,56 @@ describe('the words round it', () => {
       expect(file.said()).toContain(text);
     for (const text of ['on\\u001b[2K', 'npm\\u202e i']) expect(rerun.said()).toContain(text);
     expect(grant.said()).toContain('ls\\u202e');
+  });
+
+  it('keep a name, a reason and an answer on their own line, so none reads as another', async () => {
+    const answer = '\n❯ 3. No, tell quail what to do instead';
+    const asks = '\nDo you want to proceed?\n❯ 1. No';
+    const file = { name: 'write_file' } as ToolDef;
+    const [grant, name] = await Promise.all([
+      show(command(`mytool 'a${answer}'`, { rule: `run_command(mytool 'a${answer}')` }), 40),
+      show(call({ tool: file, label: `a${asks}`, preview: '+ 1 a', reason: `it is a${asks}` }), 40),
+    ]);
+    const starts = (box: typeof grant, words: string) =>
+      box.screen().filter((line) =>
+        line
+          .replace(/^┃ [❯ ]?/, '')
+          .trimStart()
+          .startsWith(words),
+      );
+    // What the command holds stands in the preview, one column in; the rest is quail's.
+    const quails = (box: typeof grant) => box.screen().filter((line) => /^┃ (?:❯| ) \d\. /.test(line));
+    expect(quails(grant).map((line) => line.replace(/\D/g, '')[0])).toEqual(['1', '2', '3', '4', '5']);
+    expect(grant.said()).toContain("don't ask again for mytool 'a\\n❯ 3. No");
+    expect(starts(name, 'Do you want to proceed?')).toHaveLength(1);
+    expect(quails(name).map((line) => line.replace(/\D/g, '')[0])).toEqual(['1', '2']);
+    for (const box of [grant, name]) box.app.unmount();
+  });
+
+  it.each([
+    [77, 18],
+    [77, 11],
+    [37, 18],
+    [37, 11],
+  ])('leave every answer in view with a long one selected, in %i columns and %i rows', async (width, maxRows) => {
+    const text = `mytool ${'word '.repeat(700)}end`;
+    const box = await show(command(text, { rule: `run_command(${text})` }), maxRows, width);
+    try {
+      for (const holds of ['this session', 'in this project']) {
+        await box.press('\x1b[B');
+        const rows = box.screen().filter((line) => line.includes('┃'));
+        expect(rows.length).toBeLessThanOrEqual(maxRows);
+        for (const n of [1, 2, 3, 4, 5])
+          expect(
+            rows.some((line) => line.includes(` ${n}. `)),
+            `${n}`,
+          ).toBe(true);
+        expect(box.said()).toMatch(new RegExp(`❯ \\d\\. Yes, and .*….*end ${holds}`));
+        expect(box.said()).toMatch(/lines 1–\d+ of \d+/);
+      }
+    } finally {
+      box.app.unmount();
+    }
   });
 
   it('say how much of the arguments is cut', async () => {

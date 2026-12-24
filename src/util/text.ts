@@ -134,6 +134,12 @@ export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {
     .replace(HIDDEN_IN_PROSE, (found, partOfAWord: string | undefined) => partOfAWord ?? escaped(found));
 }
 
+/**
+ * writtenOut on one line, a line break and a tab as `\n` and `\t`: for a name, a reason or an answer that stands among
+ * quail's own words, where a line of its own would read as one of quail's.
+ */
+export const inOneLine = (s: string): string => writtenOut(s).replaceAll('\n', '\\n').replaceAll('\t', '\\t');
+
 /** `s` with each control character but a tab and a line break written as an escape, for a box the text is typed in. */
 export function controlsWrittenOut(s: string): string {
   return s.replace(/(?![\t\n])\p{Cc}/gu, escaped);

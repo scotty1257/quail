@@ -1,9 +1,10 @@
 import wrapAnsi from 'wrap-ansi';
 import type { ApprovalRequest } from '../agent/session';
 import { argsJson } from '../interaction/approvalargs';
+import type { ApprovalChoice } from '../interaction/approvals';
 import { DIFF_TOOLS, shownPreview } from '../interaction/changepreview';
 import { colourDiffLine } from '../tools/edit';
-import { writtenOut } from '../util/text';
+import { headText, inOneLine, tailText, writtenOut } from '../util/text';
 import { displayWidth, expandTabs, truncateEnd } from './graphemes';
 import { renderMarkdown } from './markdown';
 import { wrappedLines } from './questionbox';
@@ -98,8 +99,8 @@ const NOTE_LINES = 3;
 /**
  * Fits the box into `maxRows` rows of `width` columns, with the answer `sel` selected. While all of it fits it is drawn
  * with its blank lines, as it always was. Otherwise the preview scrolls; then the blank lines go; then the title and
- * the answers take one line each, but for the selected one (moving the cursor shows each in full), and the reasons
- * are cut last. Below about a dozen rows nothing more can give, and the box is as short as it gets.
+ * the answers take one line each, but for the selected one (moving the cursor shows each, see shownChoices), and the
+ * reasons are cut last. Below about a dozen rows nothing more can give, and the box is as short as it gets.
  */
 export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: number; sel: number }): ApprovalFit {
   const width = Math.max(1, o.width - PANEL_EDGE);
@@ -128,6 +129,42 @@ export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: n
     reasons: cut,
     ...windowed(want, o.maxRows - others - rows(cut)),
   };
+}
+
+/**
+ * The answers as the box lists them, each on one line of text. The selected one shows in full, but never at the cost of
+ * the others: one too long for the rows that are left when all else is at its shortest is cut in the middle. Its end
+ * says how long it holds, and the command it names is whole in the preview.
+ */
+export function shownChoices(
+  choices: ApprovalChoice[],
+  round: Pick<ApprovalWords, 'reasons' | 'question'>,
+  o: { width: number; maxRows: number },
+): ApprovalChoice[] {
+  const width = Math.max(1, o.width - PANEL_EDGE);
+  const others =
+    1 + round.reasons.length + textRows(round.question ? [round.question] : [], width) + choices.length - 1;
+  const room = Math.max(1, o.maxRows - others - PREVIEW_MIN);
+  return choices.map((choice) => {
+    const [before, named, after] = (choice.parts ?? ['', choice.label, '']).map(inOneLine);
+    const fits = (name: string) => textRows([`❯ 1. ${before}${name}${after}`], width) <= room;
+    const name = cutMiddle(named, room * width, fits);
+    return {
+      ...choice,
+      label: `${before}${name}${after}`,
+      ...(choice.parts && { parts: [before, name, after] as const }),
+    };
+  });
+}
+
+/** `s`, or if it doesn't fit as much of its start and its end as does, `most` characters or fewer. */
+function cutMiddle(s: string, most: number, fits: (s: string) => boolean): string {
+  if (fits(s)) return s;
+  for (let half = Math.ceil(Math.min(s.length, most) / 2); half > 0; half = Math.floor(half * 0.9)) {
+    const cut = `${headText(s, half)}…${tailText(s, half)}`;
+    if (fits(cut)) return cut;
+  }
+  return '…';
 }
 
 /** Whether an answer is cut to one line in a `folded` box while it isn't selected, so its number can't answer yet. */
