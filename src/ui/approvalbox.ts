@@ -157,11 +157,23 @@ function windowed(want: number, room: number): { shown: number; scrolls: boolean
   return { shown: Math.max(1, room - 1), scrolls: true };
 }
 
+/**
+ * A reason in at most `max` rows. The sandbox's ends in what the answers answer ("Run it again without the
+ * sandbox?"), so that stays whole and what comes before it is cut.
+ */
+function cutReason(reason: string, width: number, max: number): string[] {
+  const asked = /\. ([^.]*\?)$/.exec(reason)?.[1];
+  if (!asked || textRows([reason], width) <= max) return wrappedLines(reason, width, max);
+  const end = wrappedLines(asked, width, max);
+  const before = reason.slice(0, -asked.length).trim();
+  return max > end.length ? [...wrappedLines(before, width, max - end.length), ...end] : end;
+}
+
 /** The reasons in at most `room` rows together, none below one. */
 function cutReasons(reasons: string[], width: number, room: number): string[] {
   let left = room;
   return reasons.map((reason, i) => {
-    const lines = wrappedLines(reason, width, left - (reasons.length - 1 - i));
+    const lines = cutReason(reason, width, left - (reasons.length - 1 - i));
     left -= lines.length;
     return lines.join('\n');
   });

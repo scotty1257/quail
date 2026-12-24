@@ -1,6 +1,7 @@
 import { Box, renderToString } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { rerunQuestion } from '../src/agent/rerun';
 import type { ApprovalRequest } from '../src/agent/session';
 import type { ToolDef } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
@@ -88,6 +89,17 @@ describe('the approval box in the rows it is given', () => {
     expect(tight.reasons).toHaveLength(1);
     expect(tight.reasons[0].endsWith('…')).toBe(true);
     expect(tight).toMatchObject({ shown: 1, scrolls: true });
+  });
+
+  it.each([
+    [77, 8],
+    [57, 9],
+    [37, 8],
+  ])('keeps the question whole when it cuts what the sandbox says, %i columns in %i rows', (width, maxRows) => {
+    const path = '/Users/me/Library/Application Support/thing/cache/file.db';
+    const blocked = words({ reasons: [`▲ ${rerunQuestion({ path })}`], question: undefined });
+    const { reasons } = approvalFit(blocked, { width, maxRows, sel: 0 });
+    expect(reasons[0]).toMatch(/(^|…\n)Run it again without the sandbox\?$/);
   });
 
   it('leaves the text box room, and drops the preview of a command that is being edited', () => {
