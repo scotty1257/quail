@@ -644,6 +644,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `calculate` is exact for large numbers and cents, and says when it can't tell a number from zero.
 - `/memory undo #12` undoes the last change to one memory, also one made under another name of this Mac. When a newer change stands in the way, it names that one and undoes nothing. In a shell, type `quail memory undo 12` without the `#`.
 - `quail -p` prints the names and results of tool calls as safely as the other commands.
+- Approving a long command keeps the question, the reason and the answers on screen: the command scrolls with PgUp and PgDn, and the box says how much there is. Arguments that are cut say so.
+- Keys that arrive together act like keys pressed one by one, and a draft comes back after you recall an older message. A paste never answers a box, picks from a list or saves a setting. What you type before a command's box opens stays in the prompt and isn't sent to the model.
+- Esc or Ctrl+C while `/connect` checks a key cancels it: the key is not saved. Ctrl+G no longer writes a key you are entering there to a file.
+- A long message or answer scrolls inside its box, `/settings`, `/resume`, `/model` and `/context` keep the highlighted row and their keys on screen in a small window, and resizing leaves no old rows behind.
+- Approving a command that keeps running in the background says so, in the terminal and on the page.
+- Messages and `!` lines sent one right after another reach quail in that order, also when the first names an image or a turn is just ending. A server that never says whether the model sees images holds a message up for 5 seconds at most.
+- A message that waits for that answer is on screen. Esc takes it back, and `/clear` can't move it into another conversation.
+- A long plan in a short window shows the steps around the current one and how many there are, and the status bar stays in view.
+- In a small window, the number of an answer that is cut, or the arrows and Enter, show the answer whole first and give it when you press again.
 
 ## [0.4.0] - 2026-12-11
 
