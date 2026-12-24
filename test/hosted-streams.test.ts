@@ -199,6 +199,22 @@ describe('a reply the provider stopped', () => {
     for (const name of ['a.txt', 'b.txt']) expect(() => readFileSync(join(s.cwd, name))).toThrow();
   });
 
+  it.each(['error', 'content_filter'])(
+    'never runs a call in its text either, however whole it looks: %s',
+    async (why) => {
+      const s = await session();
+      const call = JSON.stringify({ name: 'write_file', arguments: { path: 'a.txt', content: 'hello\n' } });
+      const content = `I write it.\n<tool_call>${call}</tool_call>\nThen I che`;
+      hosted.script = [{ content, doneReason: why }, { content: 'never asked for' }];
+      const evs = await run(s);
+      expect(() => readFileSync(join(s.cwd, 'a.txt'))).toThrow();
+      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content });
+      expect(evs.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('')).toBe(content);
+      expect(evs.at(-1)).toMatchObject({ type: 'notice', ends: true });
+      expect(hosted.requests).toHaveLength(1);
+    },
+  );
+
   it.each(['length', 'error', 'content_filter'])('is no answer to a background job: %s', async (doneReason) => {
     await session();
     const ask = () => complete('', { model: 'fake/m', messages: [{ role: 'user', content: 'hi' }] });

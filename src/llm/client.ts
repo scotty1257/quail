@@ -6,6 +6,7 @@ import {
   BackendError,
   type DraftedCall,
   isAbort,
+  providerStop,
   type RequestMetrics,
   type Sampling,
   type Think,
@@ -176,7 +177,15 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       const m = ev.metrics;
       // A reply the length limit or the provider cut may lack more of a call than its last bracket.
       const ended = !wasCut(m.doneReason);
-      const { message, recovered, thoughtOf } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
+      // What the provider stopped is no finished step: as for a native call, none in its text runs, even a whole one.
+      const readable = providerStop(m.doneReason) ? new Map() : known;
+      const { message, recovered, thoughtOf } = assistantMessage(
+        ev.content,
+        ev.thinking,
+        ev.toolCalls,
+        readable,
+        ended,
+      );
       const tail = filter?.finish(recovered > 0, ended, !ev.thinking);
       if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
