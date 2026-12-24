@@ -6,28 +6,43 @@ import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
+import { truncateStart } from './graphemes';
 import { useKeyInput } from './keyinput';
-import { type PageKey, type PageRow, type PageState, pageKey, pageRows, savedMessage } from './settingspage';
+import { BOX } from './questionbox';
+import {
+  type PageKey,
+  type PageRow,
+  type PageState,
+  pageKey,
+  pageLayout,
+  pageRows,
+  savedMessage,
+} from './settingspage';
 import { theme } from './theme';
 
 /** The widest label plus a gap, so every value starts in the same column. */
 const LABEL_WIDTH = Math.max(...CONFIG_FIELDS.map((f) => f.label.length)) + 2;
+/** The columns before a label: "❯ ". */
+const CURSOR_WIDTH = 2;
 
 /**
  * The /settings page: every setting in CONFIG_FIELDS, changed with the keys and saved to config.toml with its comments
- * kept. The key logic is in settingspage.ts; this draws it and does the save. `height` is the number of list rows
- * shown, the rest scrolls. `onApplied` runs after a save, so the App can update the running session.
+ * kept. The key logic is in settingspage.ts; this draws it and does the save. It is `width` columns wide and at most
+ * `maxRows` rows tall, less the blank row under it, and the list scrolls. `onApplied` runs after a save, so the App can
+ * update the running session.
  */
 export function SettingsPanel({
   config,
   path,
-  height,
+  width,
+  maxRows,
   onApplied,
   onClose,
 }: {
   config: Config;
   path: string;
-  height: number;
+  width: number;
+  maxRows: number;
   onApplied?: (field: ConfigField, value: TomlScalar) => void;
   onClose: () => void;
 }) {
@@ -43,17 +58,18 @@ export function SettingsPanel({
       const { field, value } = result.save;
       const message = saveSetting(path, config, field, value, onApplied);
       if (message?.tone === 'ok') setCurrent(() => savedValues(config, path));
-      next = { ...next, message };
+      // A refused value stays in the editor, to be corrected there.
+      next = message?.tone === 'ok' ? { ...next, message } : { ...state, message };
     }
     setState(next);
   });
 
-  const { rows, cursor } = pageRows(CONFIG_FIELDS, state.cursor, height);
-  const field = CONFIG_FIELDS[state.cursor];
+  const layout = pageLayout(CONFIG_FIELDS[state.cursor], state.message?.text, width, maxRows);
+  const { rows, cursor } = pageRows(CONFIG_FIELDS, state.cursor, layout.listRows);
   const editing = state.draft !== undefined;
   return (
     <Panel bar={theme.accent} paddingY={1} marginBottom={1}>
-      <Text>
+      <Text wrap="truncate-end">
         <Text bold color={theme.cream}>
           Settings
         </Text>
@@ -67,21 +83,25 @@ export function SettingsPanel({
             selected={i === cursor}
             draft={i === cursor ? state.draft : undefined}
             current={current}
+            width={width - BOX.edgeColumns}
           />
         ))}
       </Box>
-      {field ? (
-        <Box flexDirection="column" marginTop={1}>
-          <Text color={theme.muted}>{field.help}</Text>
-          <Text color={theme.faint}>{field.applies === 'now' ? 'applies now' : 'takes effect next start'}</Text>
-        </Box>
-      ) : null}
-      {state.message ? (
-        <Text color={state.message.tone === 'ok' ? theme.ok : theme.err}>{state.message.text}</Text>
-      ) : null}
-      <Text color={theme.faint}>
-        {editing ? 'enter save · ctrl+u clear · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close'}
-      </Text>
+      <Box flexDirection="column" marginTop={1}>
+        {layout.help.map((line, i) => (
+          <Text key={line} color={i < layout.help.length - 1 ? theme.muted : theme.faint}>
+            {line}
+          </Text>
+        ))}
+        {layout.message.map((line) => (
+          <Text key={line} color={state.message?.tone === 'ok' ? theme.ok : theme.err}>
+            {line}
+          </Text>
+        ))}
+        <Text color={theme.faint} wrap="truncate-end">
+          {editing ? 'enter save · ctrl+u clear · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close'}
+        </Text>
+      </Box>
     </Panel>
   );
 }
@@ -94,13 +114,14 @@ function saveSetting(
   value: TomlScalar,
   onApplied: ((field: ConfigField, value: TomlScalar) => void) | undefined,
 ): PageState['message'] {
+  let note: string | undefined;
   try {
-    saveField(path, config, field, value);
+    note = saveField(path, config, field, value);
   } catch (e) {
     return { text: (e as Error).message, tone: 'error' };
   }
   onApplied?.(field, value);
-  return { text: savedMessage(field, value), tone: 'ok' };
+  return { text: savedMessage(field, value, note), tone: 'ok' };
 }
 
 /** Ink's key flags in the shape pageKey reads. */
@@ -125,12 +146,14 @@ function SettingsRow({
   selected,
   draft,
   current,
+  width,
 }: {
   row: PageRow;
   selected: boolean;
   /** The text being typed, when this row's field is being edited. */
   draft?: string;
   current: (f: ConfigField) => TomlScalar;
+  width: number;
 }) {
   if ('heading' in row) {
     return (
@@ -140,11 +163,17 @@ function SettingsRow({
     );
   }
   const { field } = row;
+  // The row takes one line, whatever it holds: of a long draft the end shows, where the typing goes on.
+  const draftWidth = width - CURSOR_WIDTH - LABEL_WIDTH - 1;
   return (
-    <Text>
+    <Text wrap="truncate-end">
       <Text color={selected ? theme.accent : theme.faint}>{selected ? '❯ ' : '  '}</Text>
       <Text color={selected ? theme.cream : theme.text}>{field.label.padEnd(LABEL_WIDTH)}</Text>
-      <FieldValue field={field} value={current(field)} draft={draft} />
+      <FieldValue
+        field={field}
+        value={current(field)}
+        draft={draft === undefined ? undefined : truncateStart(draft, draftWidth)}
+      />
     </Text>
   );
 }

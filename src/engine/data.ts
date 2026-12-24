@@ -495,12 +495,10 @@ function configSet(config: Config, key: string, value: TomlScalar, operator: boo
   if (!operator && OPERATOR_ONLY.test(key)) {
     return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
   }
-  try {
-    saveField(configPath(), config, field, typeof value === 'string' ? value.trim() : value);
-  } catch (e) {
-    return failure('invalid', e instanceof Error ? e.message : String(e));
-  }
-  return ok<'config.set'>({ saved: true, applies: field.applies });
+  return sentenceOnThrow(() => {
+    const note = saveField(configPath(), config, field, typeof value === 'string' ? value.trim() : value);
+    return ok<'config.set'>({ saved: true, applies: field.applies, ...(note && { note }) });
+  });
 }
 
 /** What a browser sees instead of a server's own error: its stderr or a url in the message can hold a secret. */
@@ -653,8 +651,8 @@ function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
 }
 
 /**
- * Runs a call into the extension modules and replies with what it returns. They throw sentences written for the page
- * (a clash, a link refused, a broken extensions.json), so a throw is that sentence as an `invalid` reply.
+ * Runs a call into the settings or extension modules and replies with what it returns. They throw sentences written for
+ * the page (a clash, a link refused, a broken extensions.json), so a throw is that sentence as an `invalid` reply.
  */
 function sentenceOnThrow(write: () => DataResult): DataResult {
   try {

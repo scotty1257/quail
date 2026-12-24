@@ -42,7 +42,7 @@ function tempConfig(text: string): string {
 
 async function mount(path: string, onClose = vi.fn(), config = structuredClone(DEFAULTS)) {
   const t = terminal();
-  const app = render(createElement(SettingsPanel, { config, path, height: 40, onClose }), {
+  const app = render(createElement(SettingsPanel, { config, path, width: 160, maxRows: 60, onClose }), {
     stdin: t.stdin,
     stdout: t.stdout,
     debug: true,

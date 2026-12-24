@@ -341,7 +341,8 @@ export type MethodResults = {
   'memory.profile': { profile: Profile | null };
   'episodes.list': { episodes: Episode[] };
   'config.fields': { fields: FieldWithValue[] };
-  'config.set': { saved: true; applies: 'now' | 'restart' };
+  /** `note` says what else the save changes: a saved voice the new speech engine can't use, and what it uses instead. */
+  'config.set': { saved: true; applies: 'now' | 'restart'; note?: string };
   'doctor.run': { checks: DoctorCheck[]; markdown: string };
   'stats.get': { days: number; models: ModelStatsRow[] };
   /** `incomplete` when a hosted catalogue could not be read, so the list may be missing models. */

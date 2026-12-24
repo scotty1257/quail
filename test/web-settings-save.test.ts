@@ -73,10 +73,11 @@ const STEPS = setting({ key: 'maxSteps', label: 'Max steps', kind: 'number', min
 /** One setting on the page, with the saves it asked for; each waits until the test answers it. */
 async function show(field: FieldWithValue) {
   const sent: unknown[] = [];
-  const waiting: ((error?: string) => void)[] = [];
+  type Answer = { error?: string; note?: string };
+  const waiting: ((answer: Answer) => void)[] = [];
   const onSet = (_key: string, value: unknown) => {
     sent.push(value);
-    return new Promise<string | undefined>((resolve) => waiting.push(resolve));
+    return new Promise<Answer>((resolve) => waiting.push(resolve));
   };
   const node = win.document.createElement('div');
   win.document.body.appendChild(node);
@@ -96,7 +97,9 @@ async function show(field: FieldWithValue) {
     /** What the row says, under its name and help. */
     says: () => row().textContent,
     /** The engine answers the oldest save it holds: saved, or refused with a sentence. */
-    answer: (error?: string) => act(async () => waiting.shift()?.(error)),
+    answer: (error?: string) => act(async () => waiting.shift()?.({ error })),
+    /** The engine saves the oldest one, and says what else that changes. */
+    answerWithNote: (note: string) => act(async () => waiting.shift()?.({ note })),
   };
 }
 
@@ -272,6 +275,29 @@ describe('a change on its way', () => {
     await model.answer();
     await act(async () => seen.picker?.onPick('local/c'));
     expect(model.says()).not.toContain('Saved.');
+  });
+});
+
+describe('a save that changes what another setting does', () => {
+  const ENGINE = setting({
+    key: 'voice.engine',
+    label: 'Speech engine',
+    kind: 'choice',
+    choices: ['kokoro', 'say'],
+    applies: 'restart',
+    value: 'say',
+  });
+  const NOTE = 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".';
+
+  it('says so under the setting, for as long as it says "Saved."', async () => {
+    const s = await show(ENGINE);
+    await act(async () => seen.dropdown?.onChange('kokoro'));
+    await s.answerWithNote(NOTE);
+    expect(s.status().textContent).toBe(`Saved. It applies when Quail restarts. ${NOTE}`);
+    await act(async () => seen.dropdown?.onChange('say'));
+    expect(s.status().textContent).toBe('');
+    await s.answer();
+    expect(s.status().textContent).toBe('Saved. It applies when Quail restarts.');
   });
 });
 

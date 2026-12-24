@@ -547,7 +547,8 @@ export function App({
           <SettingsPanel
             config={session.config}
             path={configPath()}
-            height={Math.max(6, (rows || 24) - 12)}
+            width={(columns || 80) - INSET.left - INSET.right}
+            maxRows={layout.transcript - 1 - queued.length}
             onApplied={(field, value) => applyLive(session, field, value)}
             onClose={() => setSettings(false)}
           />

@@ -1,6 +1,6 @@
 import { saveConfigValue, type TomlScalar } from './edit';
 import type { Config } from './index';
-import { droppedAtStart } from './startcheck';
+import { droppedAtStart, putOutOfUse } from './startcheck';
 
 export type FieldKind = 'bool' | 'choice' | 'number' | 'text';
 
@@ -384,7 +384,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.rate',
     section: 'Voice',
     label: 'Speaking rate',
-    help: 'With kokoro, a speed from 0.5 to 2, where 1 is normal. With say, words per minute, such as 180; below 50 uses the system rate.',
+    help: 'With kokoro, a speed from 0.5 to 2, where 1 is normal. With say, words per minute from 50, such as 180; 2 or less uses the system rate.',
     kind: 'number',
     min: 0,
     max: 500,
@@ -522,18 +522,25 @@ export function cycleField(field: ConfigField, current: string | boolean, dir: 1
 
 /**
  * Write the value to the config file at `path`, and for a setting that applies now, set it on `config` in place. The
- * value is checked first, and a value that can't be saved throws with nothing written and `config` unchanged.
+ * value is checked first, and a value that can't be saved throws with nothing written and `config` unchanged. Returns
+ * what else the save changes, as a sentence for each saved setting that can't be used with the new value.
  */
-export function saveField(path: string, config: Config, field: ConfigField, value: TomlScalar): void {
+export function saveField(path: string, config: Config, field: ConfigField, value: TomlScalar): string | undefined {
   const { table, name } = splitKey(field.key);
   const error = validateValue(field, value) ?? droppedAtStart(path, table, name, value);
   if (error) throw new Error(error);
+  const unused = putOutOfUse(path, table, name, value).map((u) => {
+    const label = CONFIG_FIELDS.find((f) => f.key === u.key)?.label.toLowerCase() ?? u.key;
+    return `The saved ${label}, ${JSON.stringify(u.value)}, can't be used with ${value}: quail will use ${u.instead}.`;
+  });
+  const note = unused.join(' ') || undefined;
   saveConfigValue(path, table, name, value);
   // A restart setting stays as it was in memory: some are read mid-session (tools.surface, think), and changing them
   // there would change the cached prompt prefix of the running session.
-  if (field.applies !== 'now') return;
+  if (field.applies !== 'now') return note;
   const scope = table === undefined ? config : config[table as keyof Config];
   (scope as unknown as Record<string, TomlScalar>)[name] = value;
+  return note;
 }
 
 /** Splits a dotted key at its first dot: 'ui.mouse' is ['ui', 'mouse'], 'maxSteps' has no table. */

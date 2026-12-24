@@ -96,6 +96,13 @@ export interface PageSection extends SettingsSection {
 /** Told when a setting's row starts or stops holding something to show (`fieldHolds`), by its config key. */
 type OnHeld = (key: string, held: boolean) => void;
 
+/** How a save ended: the sentence that refused it, or, once it is saved, what else that changes, when it does. */
+interface SaveAnswer {
+  error?: string;
+  note?: string;
+}
+type OnSet = (key: string, value: Value) => Promise<SaveAnswer | undefined>;
+
 /**
  * The model list the page's model settings share: what their buttons name and their pickers list. `onOpenChange`
  * hears a picker open and close, so the page reads a fresh list as one opens, as home does.
@@ -120,7 +127,7 @@ const searchBox: Next = () => document.querySelector('.settings-tools')?.querySe
  */
 export function fieldPageSections(
   fields: FieldWithValue[],
-  onSet: (key: string, value: Value) => Promise<string | undefined>,
+  onSet: OnSet,
   onHeld?: OnHeld,
   models: ModelSource = NO_MODELS,
 ): PageSection[] {
@@ -164,9 +171,9 @@ export function joinSections(sections: PageSection[]): PageSection[] {
 /**
  * The settings, generated from config.fields with the labels and help /settings shows, grouped by section. A
  * machine-only key (auto-approval, the sandbox, what the server runs) is shown read-only: it is changed in config.toml
- * on the machine, never from a browser. `onSet` resolves to an error sentence, or undefined when saved. `before` and
- * `after` are the page's sections that are not config fields; `startQuery` is what the search box starts with, and
- * `openAt` the section to go to (see SettingsSections).
+ * on the machine, never from a browser. `onSet` saves one. `before` and `after` are the page's sections that are not
+ * config fields; `startQuery` is what the search box starts with, and `openAt` the section to go to (see
+ * SettingsSections).
  */
 export function SettingsView({
   fields,
@@ -180,7 +187,7 @@ export function SettingsView({
   models,
 }: {
   fields: FieldWithValue[];
-  onSet: (key: string, value: Value) => Promise<string | undefined>;
+  onSet: OnSet;
   layout?: SettingsLayout;
   startQuery?: string;
   openAt?: string;
@@ -772,9 +779,11 @@ interface SaveResult {
   value: Value;
 }
 
-/** The line under a setting once it is saved. */
-const savedText = (field: FieldWithValue) =>
-  field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.';
+/** The line under a setting once it is saved, with what else the save changes. */
+function savedText(field: FieldWithValue, note?: string): string {
+  const saved = field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.';
+  return note ? `${saved} ${note}` : saved;
+}
 
 /**
  * What a row still says once the settings are read again, after the connection was lost. A save whose answer was lost
@@ -799,7 +808,7 @@ function Field({
   isHidden = false,
 }: {
   field: FieldWithValue;
-  onSet: (k: string, v: Value) => Promise<string | undefined>;
+  onSet: OnSet;
   onHeld?: OnHeld;
   models: ModelSource;
   isHidden?: boolean;
@@ -842,13 +851,13 @@ function Field({
     }
     const send = ++lastSend.current;
     setSending(value);
-    const error = await onSet(field.key, value);
+    const { error, note } = (await onSet(field.key, value)) ?? {};
     if (!error) setSaved(value);
     // A later change is on its way, and its answer says how the setting ended up.
     if (send !== lastSend.current) return;
     setSending(undefined);
     setAnswers((n) => n + 1);
-    setResult({ text: error ?? savedText(field), failed: error !== undefined, value });
+    setResult({ text: error ?? savedText(field, note), failed: error !== undefined, value });
   };
   return (
     <div className="field-row field-block" hidden={isHidden}>
@@ -1373,11 +1382,11 @@ export function SettingsPage({
     request('config.set', { key, value }).then(
       // A model, provider or local-server setting changes a mode's model or which models there are, so the list is
       // read again; the one on screen stays until the new one arrives, so the model buttons do not blink.
-      () => {
+      ({ note }) => {
         if (changesModelList(key)) models.refresh();
-        return undefined;
+        return { note };
       },
-      (e: Error) => e.message,
+      (e: Error) => ({ error: e.message }),
     );
   const inApp = desktop !== undefined;
   const themeItem = themeSetting(inApp);

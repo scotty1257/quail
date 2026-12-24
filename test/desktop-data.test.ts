@@ -567,6 +567,32 @@ describe('settings', () => {
     expect(await shown('voice.name')).toBe('Samantha');
   });
 
+  it('config.set says which saved voice a new speech engine cannot use, and nothing when it can', async () => {
+    writeFileSync(configPath(), '[voice]\nengine = "say"\nname = "Samantha"\n');
+    expect(await result('config.set', { key: 'voice.engine', value: 'kokoro' })).toEqual({
+      saved: true,
+      applies: 'restart',
+      note: 'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+    });
+    expect(await result('config.set', { key: 'voice.engine', value: 'say' })).toEqual({
+      saved: true,
+      applies: 'restart',
+    });
+  });
+
+  it('config.set names the line that keeps config.toml from being read, not its value, and saves once it is gone', async () => {
+    const text = 'OPENROUTER_API_KEY=sk-or-v1-0123456789abcdef\nmaxSteps = 30\n';
+    writeFileSync(configPath(), text);
+    const r = await call('config.set', { key: 'maxSteps', value: 40 });
+    const message = r.ok ? '' : r.error.message;
+    expect(message).toMatch(/because of line 1: `OPENROUTER_API_KEY=…` is shell syntax, .* remove the line/);
+    expect(message).not.toContain('sk-or');
+    expect(readFileSync(configPath(), 'utf8')).toBe(text);
+    writeFileSync(configPath(), 'maxSteps = 30\n');
+    await result('config.set', { key: 'maxSteps', value: 40 });
+    expect(readFileSync(configPath(), 'utf8')).toBe('maxSteps = 40\n');
+  });
+
   /** What the settings page shows for `key` when it is opened now. */
   const shown = async (key: string) =>
     ((await result('config.fields', {})).fields as { key: string; value: unknown }[]).find((f) => f.key === key)?.value;

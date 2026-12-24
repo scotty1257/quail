@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS, type ConfigField, fieldValue } from '../src/config/fields';
-import { applyLive, type PageState, pageKey, pageRows, savedMessage } from '../src/ui/settingspage';
+import { applyLive, type PageState, pageKey, pageLayout, pageRows, savedMessage } from '../src/ui/settingspage';
 
 const current = (f: ConfigField) => fieldValue(structuredClone(DEFAULTS), f);
 const indexOf = (key: string) => CONFIG_FIELDS.findIndex((f) => f.key === key);
@@ -117,6 +117,12 @@ describe('the message after a save', () => {
     );
   });
 
+  it('ends with what else the save changes', () => {
+    expect(savedMessage(fieldAt('voice.engine'), 'say', 'The system voice speaks.')).toBe(
+      'Speech engine → say. Takes effect next time quail starts. The system voice speaks.',
+    );
+  });
+
   it('shows empty text as (empty)', () => {
     expect(savedMessage(fieldAt('voice.name'), '')).toBe('Voice name → (empty). Takes effect next time quail starts.');
   });
@@ -145,6 +151,30 @@ describe('the rows of the settings page', () => {
   it('shows every row when they all fit', () => {
     const { rows } = pageRows(CONFIG_FIELDS, 2, 1000);
     expect(rows.filter((r) => 'field' in r)).toHaveLength(CONFIG_FIELDS.length);
+  });
+});
+
+describe('the page fitted to a screen', () => {
+  const FIXED = 6;
+  const long = 'Some words about why this cannot be saved. '.repeat(9);
+
+  it('gives the list the rows that the help and the message leave', () => {
+    const { help, message, listRows } = pageLayout(fieldAt('voice.name'), undefined, 77, 40);
+    expect(help.join(' ')).toBe(`${fieldAt('voice.name').help} takes effect next start`);
+    expect(message).toEqual([]);
+    expect(FIXED + help.length + listRows).toBe(40);
+  });
+
+  it('shows a long message whole, and leaves out the help when the list would get too little', () => {
+    const { help, message, listRows } = pageLayout(fieldAt('voice.name'), long, 77, 16);
+    expect(message.join(' ')).toBe(long.trim());
+    expect(help).toEqual([]);
+    expect(FIXED + message.length + listRows).toBe(16);
+    expect(pageLayout(fieldAt('voice.name'), long, 77, 40).help).not.toEqual([]);
+  });
+
+  it('keeps one row of the list on a screen that is too small for the rest', () => {
+    expect(pageLayout(fieldAt('voice.name'), long, 40, 12).listRows).toBe(1);
   });
 });
 

@@ -547,30 +547,35 @@ export function ExtensionsView({
   startEditing?: Editing;
 }): ReactNode {
   const [query, setQuery] = useState('');
-  const [error, setError] = useState<string>();
+  // Why a switch or a restart failed. It goes once that was done after all.
+  const [error, setError] = useState<{ text: string; of: 'switch' | 'restart' }>();
+  const settled = (what: 'switch' | 'restart') => setError((e) => (e?.of === what ? undefined : e));
   const [statuses, setStatuses] = useState(startStatuses);
   const [restarts, setRestarts] = useState(0);
   const [editing, setEditing] = useState<Editing>(startEditing);
   const [serverChange, setServerChange] = useState<ServerChange>();
   const search = useRef<HTMLInputElement>(null);
   const [foundSkill, setFoundSkill] = useState<string>();
-  // The switches whose change failed since the list was read. With only the answer lost, the change was made.
+  // The changes of switches that failed and are not made yet. One is made after all when only its answer was lost, or
+  // once the switch is pressed again and it works.
   const [notSwitched, setNotSwitched] = useState<SwitchChange[]>([]);
   const [wasSwitched, setWasSwitched] = useState(false);
   const [reading, setReading] = useState(list);
   if (list !== reading) {
     setReading(list);
-    const made = notSwitched.filter((c) => isOnIn(list, c.target) === c.enabled);
-    if (made.length > 0) setWasSwitched(true);
-    if (made.length > 0 && made.length === notSwitched.length) setError(undefined);
-    setNotSwitched([]);
+    const left = notSwitched.filter((c) => isOnIn(list, c.target) !== c.enabled);
+    if (left.length < notSwitched.length) {
+      setWasSwitched(true);
+      if (left.length === 0) settled('switch');
+      setNotSwitched(left);
+    }
   }
   const ctx: RowContext = {
     canEdit: list.canEdit,
     actions,
     onNotSwitched: (change, message) => {
       setNotSwitched((before) => [...before, change]);
-      setError(message);
+      setError({ text: message, of: 'switch' });
     },
     editing,
     setEditing: (next) => {
@@ -587,8 +592,9 @@ export function ExtensionsView({
         setStatuses(s);
         setRestarts((n) => n + 1);
         setServerChange(undefined);
+        settled('restart');
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => setError({ text: e.message, of: 'restart' }),
     );
   return (
     <>
@@ -605,7 +611,14 @@ export function ExtensionsView({
       {!list.canEdit && <Text type="supporting">{EDIT_IN_APP_TEXT}</Text>}
       {(changed || wasSwitched) && <RisingBanner status="info" title={CHANGES_APPLY_TEXT} collapsible={false} />}
       {list.broken && <RisingBanner status="warning" title={list.broken} collapsible={false} />}
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => search.current} />
+      <ErrorLine
+        text={error?.text}
+        onDismiss={() => {
+          setError(undefined);
+          setNotSwitched([]);
+        }}
+        next={() => search.current}
+      />
       <SkillsSection
         skills={shown.skills}
         plugins={list.plugins}

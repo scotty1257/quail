@@ -67,6 +67,15 @@ describe('quail config set', () => {
     expect(readFileSync(file(), 'utf8')).toBe('[models]\ncode = "local/a"\n');
   });
 
+  it('says which saved voice a new speech engine cannot use, and what it uses instead', () => {
+    writeFileSync(file(), '[voice]\nengine = "say"\nname = "Samantha"\n');
+    run('set', 'voice.engine', 'kokoro');
+    expect(logged).toEqual([
+      'Saved voice.engine = "kokoro". Applies to new sessions. ' +
+        'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+    ]);
+  });
+
   it('asks for a key and a value when either is missing', () => {
     run('set', 'maxSteps');
     expect(errors.join('\n')).toContain('Usage: quail config get <key> | quail config set <key> <value>');

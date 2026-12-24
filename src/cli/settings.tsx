@@ -18,7 +18,9 @@ export async function settingsCommand(config: Config) {
     <SettingsPanel
       config={config}
       path={configPath()}
-      height={Math.max(6, (process.stdout.rows || 24) - 10)}
+      width={process.stdout.columns || 80}
+      // Less the blank row under it and the one the terminal's cursor is left on.
+      maxRows={(process.stdout.rows || 24) - 2}
       onClose={() => ink.unmount()}
     />,
   );

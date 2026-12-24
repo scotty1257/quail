@@ -77,13 +77,15 @@ function setSetting(config: Config, [key, ...valueWords]: string[]): void {
     return;
   }
   ensureConfigFile();
+  let note: string | undefined;
   try {
-    saveField(configPath(), config, field, parsed.value);
+    note = saveField(configPath(), config, field, parsed.value);
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
     return;
   }
-  console.log(`Saved ${field.key} = ${tomlValue(parsed.value)}. Applies to new sessions.`);
+  const saved = `Saved ${field.key} = ${tomlValue(parsed.value)}. Applies to new sessions.`;
+  console.log(note ? `${saved} ${note}` : saved);
 }
 
 function findField(key: string): ConfigField | undefined {

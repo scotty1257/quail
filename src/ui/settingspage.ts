@@ -1,6 +1,7 @@
 import { isProjectMode } from '../config';
 import type { TomlScalar } from '../config/edit';
 import { type ConfigField, cycleField, parseFieldInput } from '../config/fields';
+import { BOX, wrappedLines } from './questionbox';
 
 /** Where the settings page is: the field under the cursor, and the text being typed for a text or number field. */
 export interface PageState {
@@ -127,16 +128,55 @@ function isTyping(key: PageKey): boolean {
   return !navigation && !key.ctrl && !key.meta && !key.tab && key.input.length > 0;
 }
 
-/** The message after a save: what changed and when it takes effect. */
-export function savedMessage(field: ConfigField, value: TomlScalar): string {
+/** The message after a save: what changed, when it takes effect, and `note`, what else it changes (saveField). */
+export function savedMessage(field: ConfigField, value: TomlScalar, note?: string): string {
   const timing = field.applies === 'now' ? 'Applies now.' : 'Takes effect next time quail starts.';
-  return `${field.label} → ${displayValue(value)}. ${timing}`;
+  const saved = `${field.label} → ${displayValue(value)}. ${timing}`;
+  return note ? `${saved} ${note}` : saved;
 }
 
 function displayValue(value: TomlScalar): string {
   if (typeof value === 'boolean') return value ? 'on' : 'off';
   if (value === '') return '(empty)';
   return String(value);
+}
+
+/** The page's rows besides the list, the help and the message: its padding, the title, two blank rows and the keys. */
+const FIXED_ROWS = 6;
+/** The fewest rows of the list worth showing beside the help. */
+const MIN_LIST_ROWS = 3;
+
+/** The words under the list as the screen rows they take, and the rows left for the list. */
+export interface PageLayout {
+  help: string[];
+  message: string[];
+  listRows: number;
+}
+
+/**
+ * The page fitted into a box `width` columns wide (bar and padding included) and at most `maxRows` rows tall. A
+ * fullscreen terminal draws nothing past its last row, so what doesn't fit takes the keys with it, and then the end of
+ * the message: at 80×24 the reason a voice is refused takes six rows. So the list gets what the words leave, and the
+ * help gives way to a message when that is too little.
+ */
+export function pageLayout(
+  field: ConfigField | undefined,
+  message: string | undefined,
+  width: number,
+  maxRows: number,
+): PageLayout {
+  const inner = width - BOX.edgeColumns;
+  const said = message ? wrappedLines(message, inner) : [];
+  const help = field
+    ? [...wrappedLines(field.help, inner), field.applies === 'now' ? 'applies now' : 'takes effect next start']
+    : [];
+  const left = maxRows - FIXED_ROWS - said.length;
+  const isRoomForHelp = left - help.length >= MIN_LIST_ROWS || said.length === 0;
+  return {
+    help: isRoomForHelp ? help : [],
+    message: said,
+    listRows: Math.max(1, isRoomForHelp ? left - help.length : left),
+  };
 }
 
 /** One row of the settings page: a section heading, or a field with its index in CONFIG_FIELDS. */

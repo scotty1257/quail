@@ -172,6 +172,41 @@ describe('saveField', () => {
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
   });
+  it('has a help for the speaking rate that says what is taken', () => {
+    expect(field('voice.rate').help).toContain('from 50');
+    for (const rate of [0, 1, 2, 50, 180]) {
+      expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', rate), `${rate}`).toBe('saved');
+    }
+    expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 49)).toMatch(/^49 is too slow/);
+  });
+
+  /** What saving the speech engine says about the other settings of a file holding `text`. */
+  const saveEngine = (text: string, engine: 'kokoro' | 'say') => {
+    const p = tempFile(text);
+    const note = saveField(p, structuredClone(DEFAULTS), field('voice.engine'), engine);
+    expect(readConfig(p).voice.engine).toBe(engine);
+    return note;
+  };
+  it('says which saved voice and rate a new speech engine cannot use, and what quail uses instead', () => {
+    expect(saveEngine('[voice]\nengine = "say"\nname = "Samantha"\nrate = 180\n', 'kokoro')).toBe(
+      "The saved speaking rate, 180, can't be used with kokoro: quail will use 1. " +
+        'The saved voice name, "Samantha", can\'t be used with kokoro: quail will use "af_heart".',
+    );
+    // The start says nothing of these: macOS say has no such voice or speed, and goes by the system's.
+    expect(saveEngine('[voice]\nname = "bf_emma"\nrate = 1.5\n', 'say')).toBe(
+      'The saved voice name, "bf_emma", can\'t be used with say: quail will use the system voice. ' +
+        "The saved speaking rate, 1.5, can't be used with say: quail will use the system rate.",
+    );
+  });
+  it('says nothing about a voice and a rate that suit the engine, or that were wrong before', () => {
+    expect(saveEngine('[voice]\nengine = "say"\n', 'kokoro')).toBeUndefined();
+    expect(saveEngine('[voice]\nengine = "say"\nname = "bf_emma"\nrate = 1\n', 'kokoro')).toBeUndefined();
+    expect(saveEngine('[voice]\nname = ""\nrate = 1\n', 'say')).toBeUndefined();
+    const p = tempFile('[voice]\nname = "Samantha"\n');
+    expect(saveField(p, structuredClone(DEFAULTS), field('maxSteps'), 40)).toBeUndefined();
+    expect(saveField(p, structuredClone(DEFAULTS), field('voice.speak'), true)).toBeUndefined();
+  });
+
   it('saves a setting whatever else is wrong in the file', () => {
     const p = tempFile('[voice]\nname = "Samantha"\n');
     saveField(p, structuredClone(DEFAULTS), field('voice.rate'), 1.5);

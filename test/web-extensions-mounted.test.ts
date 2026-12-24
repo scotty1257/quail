@@ -190,6 +190,7 @@ describe('a switch whose answer was lost with the connection', () => {
   /** The page on an engine whose every change loses its answer, once it is made or, for the kinds in `unmade`, before. */
   async function losing(unmade: Kind[] = []) {
     const on = { skill: true, server: true, plugin: false };
+    let works = false;
     const engine = fakeEngine({
       'extensions.list': () =>
         extensionsList({
@@ -198,8 +199,9 @@ describe('a switch whose answer was lost with the connection', () => {
           plugins: [pluginRow({ enabled: on.plugin })],
         }),
       'extensions.enable': ({ kind, enabled }: { kind: Kind; enabled: boolean }) => {
-        if (!unmade.includes(kind)) on[kind] = enabled;
-        throw new Error(DROPPED);
+        if (works || !unmade.includes(kind)) on[kind] = enabled;
+        if (!works) throw new Error(DROPPED);
+        return { enabled };
       },
     });
     const connection = fakeConnection();
@@ -209,6 +211,10 @@ describe('a switch whose answer was lost with the connection', () => {
       connection,
       press: (kind: Kind) => flip(switchNamed(node, NAMES[kind])),
       isOn: (kind: Kind) => (switchNamed(node, NAMES[kind]) as unknown as { checked: boolean }).checked,
+      /** From now on the engine makes each change and its answer arrives. */
+      works: () => {
+        works = true;
+      },
     };
   }
 
@@ -233,6 +239,33 @@ describe('a switch whose answer was lost with the connection', () => {
     expect(page.isOn('skill')).toBe(true);
     expect(page.node.textContent).toContain(DROPPED);
     expect(page.node.textContent).not.toContain(APPLIES);
+  });
+
+  it.each(['skill', 'server', 'plugin'] as const)(
+    'no longer says so once the %s was pressed again and it worked',
+    async (kind) => {
+      const page = await losing([kind]);
+      const was = page.isOn(kind);
+      await page.press(kind);
+      await page.connection.dropAndReturn();
+      expect(page.node.textContent).toContain(DROPPED);
+      page.works();
+      await page.press(kind);
+      expect(page.isOn(kind)).toBe(!was);
+      expect(page.node.textContent).not.toContain(DROPPED);
+      expect(page.node.textContent).toContain(APPLIES);
+    },
+  );
+
+  it('says so until each switch that failed was pressed again', async () => {
+    const page = await losing(['skill', 'plugin']);
+    await page.press('skill');
+    await page.press('plugin');
+    page.works();
+    await page.press('skill');
+    expect(page.node.textContent).toContain(DROPPED);
+    await page.press('plugin');
+    expect(page.node.textContent).not.toContain(DROPPED);
   });
 
   it('says both when one of two changes was made', async () => {
@@ -482,6 +515,23 @@ describe('Restart servers', () => {
     await press(buttonNamed(node, 'Restart servers'));
     expect(line.textContent).toBe('Servers restarted. None is set to run.');
     expect(line.childNodes[0] === first).toBe(false);
+  });
+
+  it('no longer says why a restart failed once another one worked', async () => {
+    let isUp = false;
+    const engine = fakeEngine({
+      'extensions.restart': () => {
+        if (!isUp) throw new Error('The connection dropped.');
+        return { servers: [] };
+      },
+    });
+    const node = await mountPage(engine.request);
+    await press(buttonNamed(node, 'Restart servers'));
+    expect(node.textContent).toContain('The connection dropped.');
+    isUp = true;
+    await press(buttonNamed(node, 'Restart servers'));
+    expect(node.textContent).toContain('Servers restarted.');
+    expect(node.textContent).not.toContain('The connection dropped.');
   });
 
   it('asks the engine to restart, and shows how each server runs now', async () => {

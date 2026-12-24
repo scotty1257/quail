@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { saveModelChoice, setTomlString, setTomlValue } from '../src/config/edit';
+import { saveConfigValue, saveModelChoice, setTomlString, setTomlValue } from '../src/config/edit';
+import { removeMcpServerFromFile, saveMcpServer } from '../src/config/mcpedit';
 
 describe('setTomlString', () => {
   it('replaces an existing key and keeps comments around it', () => {
@@ -78,6 +79,56 @@ describe('saveModelChoice', () => {
     writeFileSync(p, before);
     expect(() => saveModelChoice(p, 'code', 'new:1b')).toThrow(/by hand/);
     expect(readFileSync(p, 'utf8')).toBe(before);
+  });
+});
+
+describe('a config.toml that cannot be read', () => {
+  const KEY = 'sk-or-v1-0123456789abcdef';
+  /** Saves maxSteps to a file holding `text`, which must stay as it is; returns the sentence that refused it. */
+  const refused = (text: string, save = (p: string) => saveConfigValue(p, undefined, 'maxSteps', 40)) => {
+    const p = join(mkdtempSync(join(tmpdir(), 'quail-configedit-')), 'config.toml');
+    writeFileSync(p, text);
+    let said = '';
+    try {
+      save(p);
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(readFileSync(p, 'utf8')).toBe(text);
+    expect(said).not.toContain(KEY);
+    return said;
+  };
+
+  it('is left alone, and the line that is shell syntax is named with what to do, without its value', () => {
+    expect(refused(`maxSteps = 30\n\nOPENROUTER_API_KEY=${KEY}\n`)).toBe(
+      "config.toml can't be changed because of line 3: `OPENROUTER_API_KEY=…` is shell syntax, not TOML. " +
+        'Put `export OPENROUTER_API_KEY=…` in your shell profile (e.g. ~/.zshrc) and remove the line; ' +
+        'the openrouter provider reads it from there. Then try again.',
+    );
+    expect(refused(`export MY_TOKEN=${KEY}\n`)).toContain('because of line 1: `MY_TOKEN=…` is shell syntax');
+    // A line of that shape which is TOML is not the one in the way.
+    expect(refused(`EDITOR="vim"\nMY_TOKEN=${KEY}\n`)).toContain('because of line 2: `MY_TOKEN=…`');
+  });
+
+  it('is left alone, and a line with another mistake is named, without its value', () => {
+    expect(refused(`maxSteps = 30\nuserName = ${KEY}\n`)).toMatch(
+      /^config\.toml can't be changed because line 2 can't be read \([a-z -]+\)\. Correct that line, then try again\.$/,
+    );
+    // Not even when the new value would put it right: what else is wrong with the file is not known.
+    expect(refused('maxSteps = \n')).toContain("because line 1 can't be read");
+    // A mistake on one line and a shell line on another: the one that stops quail from starting comes first.
+    expect(refused(`MY_TOKEN=${KEY}\nmaxSteps = \n`)).toContain("because line 2 can't be read");
+  });
+
+  it('takes the save once the line is corrected, and a line of that shape that is TOML does not stop one', () => {
+    expect(setTomlValue('maxSteps = 30\n', undefined, 'maxSteps', 40)).toBe('maxSteps = 40\n');
+    expect(setTomlValue('EDITOR="vim"\n', undefined, 'maxSteps', 40)).toBe('EDITOR="vim"\nmaxSteps = 40\n');
+  });
+
+  it('says the same about a server that is added or removed', () => {
+    const text = `OPENROUTER_API_KEY=${KEY}\n[mcp.servers.gh]\ncommand = "npx"\n`;
+    expect(refused(text, (p) => saveMcpServer(p, 'db', { command: 'npx' }))).toContain('because of line 1');
+    expect(refused(text, (p) => removeMcpServerFromFile(p, 'gh'))).toContain('because of line 1');
   });
 });
 

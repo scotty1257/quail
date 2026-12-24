@@ -5,6 +5,7 @@ import { MAX_STARTUP_TIMEOUT_S, type McpServerConfig } from '../mcp/transport';
 import { writePrivateFile } from '../privatefs';
 import { lineEnd } from '../util/lineend';
 import { headerName, isHeader, tomlKey } from './edit';
+import { whyUnreadable } from './unreadable';
 
 /**
  * The names the Extensions page may give a config server: bare TOML keys, so the header is always the plain
@@ -149,11 +150,9 @@ function splitLines(text: string): { lines: string[]; eol: string } {
 const readConfigText = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 
 function parseOrThrow(text: string): Record<string, unknown> {
-  try {
-    return parse(text) as Record<string, unknown>;
-  } catch (err) {
-    throw new Error(`config.toml doesn't parse (${(err as Error).message.split('\n')[0]}); fix it first.`);
-  }
+  const unreadable = whyUnreadable(text);
+  if (unreadable) throw new Error(unreadable);
+  return parse(text) as Record<string, unknown>;
 }
 
 /** Parse an edit's result; a failure here is this module's fault, so it reads as a refusal, not a user error. */

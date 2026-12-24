@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import type { ThinkLevel } from '../llm/thinklevels';
 import { writePrivateFile } from '../privatefs';
+import { whyUnreadable } from './unreadable';
 
 /** A value config.toml can hold: the settings page writes booleans, whole and fractional numbers, and strings. */
 export type TomlScalar = string | number | boolean;
@@ -19,7 +20,8 @@ interface Region {
  *
  * Only plain `[table]` sections and `key = …` lines are edited in place. The result is parsed with the same
  * parser config.ts reads with, and anything else (an inline table, a dotted key, a multi-line string) throws
- * instead of writing a file quail can't load. Callers must write the file only after this returns.
+ * instead of writing a file quail can't load. So does a text that can't be read to begin with, naming the line.
+ * Callers must write the file only after this returns.
  */
 export function setTomlString(text: string, table: string, key: string, value: string): string {
   return writeScalar(text, table, key, value, false);
@@ -54,6 +56,8 @@ function writeScalar(
   if (typeof value === 'number' && !Number.isFinite(value)) {
     throw new Error(`Couldn't write ${value} to ${where}: use a finite number.`);
   }
+  const unreadable = whyUnreadable(text);
+  if (unreadable) throw new Error(unreadable);
   const out = editTomlValue(text, table, key, value, uncommentTemplate);
   if (out === undefined || !readsBack(out, table, key, value)) {
     throw new Error(`Couldn't update config.toml safely; set ${where} by hand.`);
