@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { describe, expect, inject, it } from 'vitest';
 import { configDir, configPath, credentialsPath, dataDir, dbPath, historyPath, profilesDir } from '../src/paths';
+import { ownTempFolder } from './global-setup';
 import { changedPaths, snapshotTrees } from './home-guard';
 
 const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
@@ -19,6 +20,22 @@ describe('test isolation', () => {
     expect(real.length).toBeGreaterThan(0);
     for (const p of [configDir(), dataDir(), dbPath(), credentialsPath()])
       for (const r of real) expect(inside(p, r), `${p} is inside ${r}`).toBe(false);
+  });
+});
+
+describe("the run's temp folder", () => {
+  it('is its own, so that a run leaves nothing in the shared one', () => {
+    expect(basename(tmpdir())).toMatch(/^quail-run-/);
+  });
+
+  it('goes with everything in it, and the environment is as it was', () => {
+    const env: NodeJS.ProcessEnv = { TMPDIR: '/before' };
+    const remove = ownTempFolder(env);
+    const own = env.TMPDIR ?? '';
+    writeFileSync(join(own, 'left.txt'), 'x');
+    remove();
+    expect(existsSync(own)).toBe(false);
+    expect(env.TMPDIR).toBe('/before');
   });
 });
 
