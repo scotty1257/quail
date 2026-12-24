@@ -8,7 +8,7 @@ import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
 import type { Connection, EventFrame, MethodParams } from './connection';
 import { oncePerFrame } from './frames';
-import { keepSame } from './keep';
+import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
 import { forgetSentImages, resetSentImages } from './sent';
@@ -182,13 +182,14 @@ export function steadyState(
   next: ConversationState | undefined,
 ): ConversationState | undefined {
   if (!prev || !next || prev === next) return next;
-  const { transcript: before, phase, lastSeq: _was, ...rest } = prev;
-  const { blocks } = next.transcript;
+  const { transcript: before, phase, lastSeq: _was, ...around } = prev;
+  const { transcript, phase: nextPhase, lastSeq: _is, ...nextAround } = next;
+  const { blocks } = transcript;
   const steady =
     blocks.length === before.blocks.length &&
     blocks.every((b, i) => onlyGrew(before.blocks[i], b)) &&
-    keepSame(phase, next.phase) === phase &&
-    Object.entries(rest).every(([key, value]) => Object.is(value, next[key as keyof typeof rest]));
+    keepSame(phase, nextPhase) === phase &&
+    sameFields(around, nextAround);
   return steady ? prev : next;
 }
 

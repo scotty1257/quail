@@ -22,7 +22,7 @@ import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '
 import { inFolder, showDiffFile } from '../diffpane';
 import { layerOpen } from '../escape';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
-import { keepSame } from '../keep';
+import { keepSame, sameFields } from '../keep';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
 import { useReducedMotion } from '../pixel/frame';
@@ -369,15 +369,6 @@ function drawnIds(row: TranscriptRow): string[] {
   if (row.kind !== 'tools') return [row.id];
   return row.pieces.flatMap((p) =>
     p.kind === 'call' ? [p.call.id] : p.steps.map((s) => (s.kind === 'call' ? s.call.id : s.answer.id)),
-  );
-}
-
-/** Whether two objects hold the same values, one level down. */
-function sameFields(a: object, b: object): boolean {
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((k) => Object.is(a[k as keyof typeof a], b[k as keyof typeof b]))
   );
 }
 

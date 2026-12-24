@@ -1,7 +1,7 @@
 import { act, createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, EventFrame } from '../web/src/connection';
-import { keepSame } from '../web/src/keep';
+import { keepSame, sameFields } from '../web/src/keep';
 import type { Conversations } from '../web/src/store';
 import { installFakeWindow } from './fake-dom';
 
@@ -330,6 +330,16 @@ describe('keepSame', () => {
   });
 });
 
+describe('sameFields', () => {
+  it('takes a field only one of them has as a difference, unless it holds nothing', () => {
+    expect(sameFields({ a: 1 }, { a: 1 })).toBe(true);
+    expect(sameFields({ a: 1 }, { a: 1, b: 2 })).toBe(false);
+    expect(sameFields({ a: 1, b: 2 }, { a: 1 })).toBe(false);
+    expect(sameFields({ a: undefined }, { b: 2 })).toBe(false);
+    expect(sameFields({ a: undefined }, {})).toBe(true);
+  });
+});
+
 describe('the state around the transcript', () => {
   it('stays the same while words stream, and moves on for a new block or the end of the turn', async () => {
     const { steadyState } = await import('../web/src/store');
@@ -348,5 +358,44 @@ describe('the state around the transcript', () => {
     const running = store.get('s');
     send(ended(1));
     expect(steadyState(running, store.get('s'))).toBe(store.get('s'));
+  });
+
+  // A new conversation has none of these fields, and gaining one counted as no change: the question of its first
+  // /model was asked and never drawn (#407).
+  it.each([
+    ['prompt', { kind: 'prompt.requested', promptId: 'p', prompt: 'select', title: 'Model', items: [] }],
+    ['viewer', { scene: null, meshId: 'm' }],
+    ['mockups', { sets: [], open: null }],
+    ['lastOutput', { name: 'read_file', label: 'a.ts', text: 'x' }],
+    ['draft', { name: 'write_file', label: 'a.ts' }],
+    ['ended', { turnId: 't1', outcome: 'done' }],
+  ])('moves on when the conversation gains its first %s, and when it loses it', async (field, value) => {
+    const { emptyConversation, steadyState } = await import('../web/src/store');
+    const without = emptyConversation();
+    const having = { ...without, [field]: value };
+    expect(steadyState(without, having)).toBe(having);
+    expect(steadyState(having, without)).toBe(without);
+  });
+
+  it('draws the first question a command asks in a conversation, without waiting for anything else', async () => {
+    const { store, connection, send } = await follow();
+    const container = win.document.createElement('div');
+    const root = createRoot(container as unknown as Element);
+    await act(async () =>
+      root.render(createElement(Conversation, { connection, conversations: store, sessionId: 's' })),
+    );
+    await act(async () =>
+      send({
+        controller: {
+          kind: 'prompt.requested',
+          promptId: 'p',
+          prompt: 'select',
+          title: 'Pick a model',
+          items: [{ value: 'a', label: 'Ornith' }],
+        },
+      }),
+    );
+    expect(container.textContent).toContain('Pick a model');
+    await act(async () => root.unmount());
   });
 });
