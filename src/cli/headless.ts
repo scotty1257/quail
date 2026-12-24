@@ -10,6 +10,7 @@ import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import type { ToolResult } from '../tools/registry';
+import { displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
 import { fail } from './fail';
@@ -59,6 +60,13 @@ export function toolCallJson(ev: Extract<AgentEvent, { type: 'tool_end' }>): Rec
  * warning triangle for anything else.
  */
 export const noticeLine = (ev: { text: string; tone?: NoticeTone }) => `${ev.tone ? '·' : '▲'} ${ev.text}\n`;
+
+/**
+ * A finished tool call as text mode writes it to a terminal, on one line. The label is the model's words and the summary
+ * can hold a page's title, so neither may carry an escape that writes the clipboard.
+ */
+export const toolLine = (ev: Extract<AgentEvent, { type: 'tool_end' }>): string =>
+  `${displayText(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}`)}\n`;
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
 export function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
@@ -217,7 +225,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
           final = String(ev.result.display ?? final);
           continue;
         }
-        err(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}\n`);
+        err(toolLine(ev));
         // A command the sandbox blocked is skipped too: its summary is the command's own, not 'declined', and there is
         // nobody to ask about running it outside the sandbox.
         const sandboxBlocked = !!ev.result.sandboxBlocked;
@@ -227,7 +235,8 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
           const reason = sandboxBlocked
             ? "the sandbox blocked it, and a headless run can't ask to run it outside the sandbox"
             : (declinedReason ?? 'headless runs only change files or run commands with --auto');
-          if (format === 'text') process.stderr.write(`quail: skipped ${ev.name} ${ev.label} — ${reason}\n`);
+          if (format === 'text')
+            process.stderr.write(`quail: skipped ${displayText(`${ev.name} ${ev.label}`)} — ${reason}\n`);
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') {

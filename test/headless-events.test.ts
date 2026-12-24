@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/events';
-import { eventJson, noticeLine, toolCallJson } from '../src/cli/headless';
+import { eventJson, noticeLine, toolCallJson, toolLine } from '../src/cli/headless';
 
 describe('a notice in --output-format stream-json', () => {
   it('carries the info tone of a routine step, so a script can tell it from a problem', () => {
@@ -22,6 +22,16 @@ describe('a notice in text mode', () => {
     expect(noticeLine({ text: 'Context nearly full' })).toBe('▲ Context nearly full\n');
     expect(noticeLine({ text: 'Reopened from its last save.', tone: 'accent' })).toBe(
       '· Reopened from its last save.\n',
+    );
+  });
+});
+
+describe('a finished tool call in text mode', () => {
+  it('is one line without the escapes and marks that a page can put in its title', () => {
+    const summary = '\x1b]52;c;ZXZpbA==\x07Fish \x1b[31mred \u202etxt.exe\nnext · 826 chars';
+    const result = { output: '', summary };
+    expect(toolLine({ type: 'tool_end', id: 'c1', name: 'fetch_url', label: 'a\x9b31m.example', result, ms: 1 })).toBe(
+      '● fetch_url a.example → Fish red txt.exe next · 826 chars\n',
     );
   });
 });
