@@ -8,13 +8,13 @@ import {
   type AssetKind,
   type CompanyDisplay,
   type CompanyPeriod,
-  currencyDecimals,
   FINANCE_MAX_DECIMALS,
   FINANCE_MAX_EXCHANGE,
   FINANCE_MAX_NAME,
   FINANCE_MAX_PERIODS,
   FINANCE_MAX_SUMMARY,
   type FinanceRange,
+  hasWholePrices,
   isFinanceSeconds,
   isFinanceWebsite,
   isFinanceZone,
@@ -216,20 +216,23 @@ function previousClose(meta: unknown, range: FinanceRange, isPrice: (v: unknown)
   return isPrice(Number((now - change).toPrecision(12)));
 }
 
-/** What is bought and sold in whole yen when it is priced in yen. */
+/** What can be bought and sold in whole yen when it is priced in yen. */
 const IN_WHOLE_UNITS: ReadonlySet<AssetKind> = new Set(['stock', 'etf', 'fund']);
 
+type Meta = Omit<Quote, 'series'>;
+
 /**
- * The digits a price is written with: Yahoo's hint, except that it hints 2 for Tokyo shares, where yen has no smaller
- * unit and the company card writes it whole. That stops at shares and funds: a pair or an index in yen is a rate or a
- * level, not an amount of yen, and dollar-yen at 155.93 would lose the digits that move.
+ * The digits a quote's prices are written with: Yahoo's hint, except that it hints 2 for every Tokyo share, and one that
+ * trades in whole yen is written in them, as the company card does. That stops at shares and funds: a pair or an index
+ * in yen is a rate or a level, not an amount of yen.
  */
-function priceDecimals(asset: AssetKind, currency: string, hint = 2): number {
-  if (IN_WHOLE_UNITS.has(asset) && currencyDecimals(currency) === 0) return 0;
+function priceDecimals(q: Omit<Meta, 'decimals'>, hint = 2): number {
+  const prices = [q.price, q.previousClose, q.dayLow, q.dayHigh, q.yearLow, q.yearHigh];
+  if (IN_WHOLE_UNITS.has(q.asset) && hasWholePrices(q.currency, prices)) return 0;
   return Math.min(hint, FINANCE_MAX_DECIMALS);
 }
 
-function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
+function readMeta(meta: unknown, range: FinanceRange): Meta {
   const asset = ASSETS.get(at(meta, 'instrumentType'));
   // Only a future's price can be zero or below. For anything else a zero is Yahoo's way of having no figure.
   const isPrice = asset === 'future' ? finite : positive;
@@ -239,7 +242,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
   const currency = label(at(meta, 'currency'));
   const zone = at(meta, 'exchangeTimezoneName');
   if (!asset || price === undefined || !isFinanceSeconds(seconds) || !symbol || !currency) throw unreadable();
-  return {
+  const quote = {
     symbol,
     name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
     exchange:
@@ -248,7 +251,6 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
       ASSET_WORDS[asset],
     asset,
     currency,
-    decimals: priceDecimals(asset, currency, count(at(meta, 'priceHint'))),
     price,
     // A listing from today has no close before it, and shows as unchanged.
     previousClose: previousClose(meta, range, isPrice) ?? price,
@@ -261,6 +263,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
     yearHigh: isPrice(at(meta, 'fiftyTwoWeekHigh')),
     volume: count(at(meta, 'regularMarketVolume')),
   };
+  return { ...quote, decimals: priceDecimals(quote, count(at(meta, 'priceHint'))) };
 }
 
 /**

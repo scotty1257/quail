@@ -482,9 +482,8 @@ export function formatPrice(n: number, decimals: number): string {
 }
 
 /**
- * How many digits after the point a currency's prices take: 0 for yen, 2 for dollars. A CompanyDisplay has no
- * `decimals` as a Quote does, so the tools, the terminal and the page all write a company's share price by this. A code
- * that is not a currency's gets 2, Yahoo's own GBp (pence) and USX (US cents) included.
+ * How many digits after the point a currency's amounts take: 0 for yen, 2 for dollars. A code that is not a currency's
+ * gets 2, Yahoo's own GBp (pence) and USX (US cents) included.
  */
 export function currencyDecimals(currency: string): number {
   try {
@@ -494,6 +493,28 @@ export function currencyDecimals(currency: string): number {
     // Intl refuses a code that is not three letters (USDT).
     return 2;
   }
+}
+
+/** Yahoo's floats carry noise: a price this close to a whole number is one. */
+const WHOLE_WITHIN = 1e-6;
+
+/**
+ * Whether a share's prices are written with no digits after the point: its currency has no smaller unit, and every
+ * price its card shows is whole. Toyota trades in whole yen, but other Tokyo shares trade in tenths of one, and
+ * rounding those would show a day's move as nothing.
+ */
+export const hasWholePrices = (currency: string, prices: readonly (number | undefined)[]): boolean =>
+  currencyDecimals(currency) === 0 &&
+  prices.every((n) => n === undefined || Math.abs(n - Math.round(n)) <= WHOLE_WITHIN);
+
+/**
+ * How many digits after the point a company's share price is written with. A CompanyDisplay has no `decimals` as a
+ * Quote does, so the tools, the terminal and the page all ask this. In fractions of a yen it is 2, which is also what
+ * Yahoo hints for a Tokyo share.
+ */
+export function companyDecimals(d: Pick<CompanyDisplay, 'currency' | 'price' | 'previousClose' | 'facts'>): number {
+  if (hasWholePrices(d.currency, [d.price, d.previousClose, d.facts.yearLow, d.facts.yearHigh])) return 0;
+  return currencyDecimals(d.currency) || 2;
 }
 
 /** A large amount in short, to two digits at most: "4.98T", "391.04B", "-2.1M". Under a million it is written out. */

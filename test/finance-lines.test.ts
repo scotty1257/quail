@@ -308,8 +308,22 @@ describe('numbers that are not dollars and cents', () => {
   });
 
   it('writes a company in yen without decimals, and pence with them', () => {
-    expect(lines({ ...company, currency: 'JPY', price: 3565 }, 80)[0]).toMatch(/ 3,565 JPY$/);
+    const yen = {
+      ...company,
+      currency: 'JPY',
+      price: 3565,
+      previousClose: 3600,
+      facts: { yearLow: 2686, yearHigh: 4000 },
+    };
+    expect(lines(yen, 80)[0]).toMatch(/ 3,565 JPY$/);
+    expect(lines(yen, 80)[1]).toMatch(/^▼ 35 \(-0\.97%\).* 2,686 .* 4,000$/);
     expect(lines({ ...company, currency: 'GBp', price: 3565 }, 80)[0]).toMatch(/ 3,565\.00 GBp$/);
+  });
+
+  it('writes a company in fractions of a yen with its digits', () => {
+    const card = lines({ ...company, currency: 'JPY', price: 155.9, previousClose: 155.6, facts: {} }, 80);
+    expect(card[0]).toMatch(/ 155\.90 JPY$/);
+    expect(card[1]).toMatch(/^▲ 0\.30 \(\+0\.19%\)/);
   });
 
   it('writes a market cap in trillions and a loss with its minus sign, in the down tone', () => {

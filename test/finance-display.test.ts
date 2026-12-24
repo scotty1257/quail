@@ -5,6 +5,7 @@ import {
   buildCompanyDisplay,
   buildQuoteDisplay,
   type CompanyDisplay,
+  companyDecimals,
   currencyDecimals,
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
@@ -429,6 +430,29 @@ describe('writing numbers', () => {
     [-0.01, '-0.01'],
   ])('writes %s as %s', (n, text) => {
     expect(formatBig(n)).toBe(text);
+  });
+});
+
+describe("the digits of a company's share price", () => {
+  const yen = { currency: 'JPY', price: 2845, previousClose: 2800, facts: { yearLow: 2000, yearHigh: 3000 } };
+
+  it('are none in yen only when every price on the card is whole', () => {
+    expect(companyDecimals(yen)).toBe(0);
+    expect(companyDecimals({ ...yen, facts: {} })).toBe(0);
+    expect(companyDecimals({ ...yen, price: 2845.0000001 })).toBe(0);
+    for (const change of [
+      { price: 155.9 },
+      { previousClose: 155.6 },
+      { facts: { yearLow: 1.5 } },
+      { facts: { yearHigh: 9.5 } },
+    ])
+      expect(companyDecimals({ ...yen, ...change })).toBe(2);
+    // The other figures are not prices.
+    expect(companyDecimals({ ...yen, facts: { eps: 8.31 } })).toBe(0);
+  });
+
+  it('are two in dollars, whole or not', () => {
+    expect(companyDecimals({ ...yen, currency: 'USD' })).toBe(2);
   });
 });
 

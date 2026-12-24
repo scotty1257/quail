@@ -479,6 +479,8 @@ describe('numbers that are not dollars and cents', () => {
       clock(),
     );
     expect(toyota).toMatchObject({ price: '3,565', currency: 'JPY', reportsIn: 'JPY' });
+    const tenths = { ...INTEL, currency: 'JPY', price: 155.9, previousClose: 155.6, facts: {} };
+    expect(companyCard(tenths, clock())).toMatchObject({ price: '155.90', change: { text: '0.30 (+0.19%)' } });
     expect(toyota.facts[0]).toEqual({ label: 'Market cap', value: '4.98T' });
     expect(companyCard({ ...INTEL, currency: 'USD', financialCurrency: 'TWD' }, clock()).reportsIn).toBe('TWD');
   });

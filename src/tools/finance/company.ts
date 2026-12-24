@@ -3,7 +3,7 @@ import {
   type AssetKind,
   buildCompanyDisplay,
   type CompanyDisplay,
-  currencyDecimals,
+  companyDecimals,
   FINANCE_MAX_NAME,
   formatPrice,
 } from '../../interaction/finance';
@@ -61,7 +61,8 @@ function dateWords(date: string): string {
 
 /** One line for each figure Yahoo gave, and none for one it did not. */
 function factLines(d: Company): string[] {
-  const price = (n: number) => formatPrice(n, currencyDecimals(d.currency));
+  const decimals = companyDecimals(d);
+  const price = (n: number) => formatPrice(n, decimals);
   const currency = currencyWords(d.currency);
   const year = yearRange(d.facts);
   return [

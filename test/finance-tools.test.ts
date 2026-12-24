@@ -6,6 +6,7 @@ import { toolsFor } from '../src/modes';
 import { financeTools } from '../src/tools/finance';
 import { resetYahooSession } from '../src/tools/finance/yahoo';
 import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
+import { financeCard } from '../src/ui/financelines';
 import { chartReply, FakeYahoo, financeFixture, type Json } from './fake-yahoo';
 import { toolCtx } from './helpers';
 
@@ -175,6 +176,55 @@ describe('quote, one symbol', () => {
   it('gives the year when the last price is from another one, as for a delisted share', async () => {
     yahoo.charts.AAPL = chartReply({ regularMarketTime: Date.parse('2023-05-01T20:00:00Z') / 1000 });
     expect((await quote('AAPL')).output).toContain('As of Mon 1 May 2023, 4:00 PM EDT');
+  });
+});
+
+describe('a Tokyo share, in the text as on its card', () => {
+  const drawn = (r: ToolResult) =>
+    financeCard(r.finance!, { width: 100, now: CLOSED, plain: false, light: false })
+      .map((line) => line.map((s) => s.text).join(''))
+      .join('\n');
+  const TENTHS = {
+    regularMarketPrice: 155.9,
+    previousClose: 155.6,
+    regularMarketDayLow: 154.9,
+    regularMarketDayHigh: 156.2,
+    priceHint: 1,
+  };
+
+  it('is written whole when every figure is', async () => {
+    yahoo.charts['7203.T'] = chartReply({ previousClose: 3595 }, undefined, 'chart-7203t-1y');
+    const result = await quote('7203.T');
+    expect(result.output).toContain('3,586 JPY, down 9 (-0.25%) today. Range low 3,557, high 3,627.');
+    expect(drawn(result)).toContain('3,586 JPY');
+    expect(drawn(result)).toContain('▼ 9 (-0.25%) today');
+  });
+
+  it("keeps Yahoo's digits when it trades in tenths of a yen", async () => {
+    yahoo.charts['7203.T'] = chartReply(TENTHS, undefined, 'chart-7203t-1y');
+    const result = await quote('7203.T');
+    expect(result.output).toContain('155.9 JPY, up 0.3 (+0.19%) today. Range low 154.9, high 156.2.');
+    expect(drawn(result)).toContain('155.9 JPY');
+    expect(drawn(result)).toContain('▲ 0.3 (+0.19%) today');
+  });
+
+  it.each([
+    [3586, 3595, 2686, 4000, '3,586 JPY', '2,686 to 4,000 JPY'],
+    [155.9, 155.6, 120, 170, '155.90 JPY', '120.00 to 170.00 JPY'],
+  ])('is written the same for its company at %s', async (price, previous, low, high, words, range) => {
+    const body = financeFixture('summary-aapl');
+    const [r] = body.quoteSummary.result;
+    Object.assign(r.price, {
+      currency: 'JPY',
+      regularMarketPrice: { raw: price },
+      regularMarketPreviousClose: { raw: previous },
+    });
+    Object.assign(r.summaryDetail, { fiftyTwoWeekLow: { raw: low }, fiftyTwoWeekHigh: { raw: high } });
+    yahoo.companies.AAPL = body;
+    const result = await company('AAPL');
+    expect(result.output).toContain(`Share price: ${words}\n`);
+    expect(result.output).toContain(`52-week range: ${range}`);
+    expect(drawn(result)).toContain(words);
   });
 });
 

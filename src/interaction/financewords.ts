@@ -10,7 +10,7 @@ import {
   type CompanyDisplay,
   type CompanyFacts,
   type CompanyPeriod,
-  currencyDecimals,
+  companyDecimals,
   type FinanceRange,
   formatBig,
   formatPrice,
@@ -198,13 +198,13 @@ export const COMPANY_FACTS: readonly {
 ];
 
 /** How far a company's share price is from its last close, and the digits its price is written with. */
-export function companyChange(d: Pick<CompanyDisplay, 'price' | 'previousClose' | 'currency'>): {
+export function companyChange(d: Pick<CompanyDisplay, 'price' | 'previousClose' | 'currency' | 'facts'>): {
   abs: number;
   pct: number;
   decimals: number;
 } {
   const abs = d.price - d.previousClose;
-  return { abs, pct: (abs / d.previousClose) * 100, decimals: currencyDecimals(d.currency) };
+  return { abs, pct: (abs / d.previousClose) * 100, decimals: companyDecimals(d) };
 }
 
 /** The title of a company's years or quarters: "Revenue and earnings by year, USD". */
