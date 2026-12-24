@@ -136,6 +136,24 @@ describe('the settings page asks /auth only in the browser', () => {
     expect(paths).toEqual(['/auth/devices']);
   });
 
+  it('names the passkey or device in the button that revokes it', async () => {
+    const reply = {
+      passkeys: [
+        { id: 'p1', device: 'iPhone', created: 0 },
+        { id: 'p2', device: 'Mac', created: 0 },
+      ],
+      devices: [{ device: 'Safari on iPhone', current: true }],
+    };
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify(reply)));
+    const page = await mount(createElement(Settings.SettingsPage, { request: engine }));
+    const names = [...page.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    expect(names.filter((n) => /^(Remove|Sign out)/.test(n ?? ''))).toEqual([
+      'Remove: iPhone',
+      'Remove: Mac',
+      'Sign out: Safari on iPhone',
+    ]);
+  });
+
   it('in the app, which has no passkeys or devices, it fetches nothing at all', async () => {
     const paths = recordFetch();
     const desktop = {

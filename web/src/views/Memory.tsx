@@ -14,6 +14,7 @@ import { type ReactNode, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
+import { rowAction } from '../rowname';
 import { NothingYet } from './Nest';
 import {
   ErrorLine,
@@ -243,6 +244,7 @@ export function Fact({
               <Button
                 variant="ghost"
                 label="Edit"
+                aria-label={rowAction('Edit', memory.text)}
                 onClick={() => {
                   // The draft is read when the form opens, so it starts from the fact as it is now.
                   setText(memory.text);
@@ -252,12 +254,14 @@ export function Fact({
               <Button
                 variant="ghost"
                 label="History"
+                aria-label={rowAction('History', memory.text)}
                 aria-expanded={!!history}
                 onClick={() => void run(actions.history(memory.uid).then(setHistory))}
               />
               <Button
                 variant="destructive"
                 label={forgetting ? 'Forgetting…' : 'Forget'}
+                aria-label={rowAction(forgetting ? 'Forgetting…' : 'Forget', memory.text)}
                 isDisabled={forgetting}
                 onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
               />

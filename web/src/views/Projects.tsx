@@ -6,6 +6,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, type Ref, useRef, useState } from 'react';
 import type { ProjectRow } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
+import { rowAction } from '../rowname';
 import { FolderPath } from './FolderPath';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
@@ -69,10 +70,16 @@ export function ProjectItem({
         confirming ? (
           <span className="row-actions">
             <Text type="supporting">Remove the clone from the server?</Text>
-            <Button variant="ghost" label="Keep it" onClick={() => setConfirming(false)} />
+            <Button
+              variant="ghost"
+              label="Keep it"
+              aria-label={rowAction('Keep it', project.name)}
+              onClick={() => setConfirming(false)}
+            />
             <Button
               variant="destructive"
               label={removing ? 'Removing…' : 'Remove'}
+              aria-label={rowAction(removing ? 'Removing…' : 'Remove', project.name)}
               isDisabled={removing}
               onClick={() => void runRemove(onRemove)}
             />
@@ -84,11 +91,17 @@ export function ProjectItem({
                 key={action.mode}
                 variant="ghost"
                 label={action.label}
+                aria-label={rowAction(action.label, project.name)}
                 isDisabled={opening}
                 onClick={() => open(action.mode)}
               />
             ))}
-            <Button variant="destructive" label="Remove" onClick={() => setConfirming(true)} />
+            <Button
+              variant="destructive"
+              label="Remove"
+              aria-label={rowAction('Remove', project.name)}
+              onClick={() => setConfirming(true)}
+            />
           </span>
         )
       }
@@ -314,11 +327,12 @@ function LocalFolderItem({
 }) {
   const [opening, run] = usePending();
   const open = (o: { continue?: boolean }) => void run(() => onOpen(o));
+  const name = folderName(folder.path);
   return (
     <ListItem
       label={
         <button type="button" className="row-title" disabled={opening} onClick={() => open({})}>
-          {folderName(folder.path)}
+          {name}
         </button>
       }
       description={
@@ -328,10 +342,32 @@ function LocalFolderItem({
       }
       endContent={
         <span className="row-actions">
-          <Button variant="ghost" label="Open" isDisabled={opening} onClick={() => open({})} />
-          <Button variant="ghost" label="Continue" isDisabled={opening} onClick={() => open({ continue: true })} />
-          <Button variant="ghost" label="Reveal in Finder" onClick={onReveal} />
-          <Button variant="ghost" label="Forget" onClick={() => void onForget()} />
+          <Button
+            variant="ghost"
+            label="Open"
+            aria-label={rowAction('Open', name)}
+            isDisabled={opening}
+            onClick={() => open({})}
+          />
+          <Button
+            variant="ghost"
+            label="Continue"
+            aria-label={rowAction('Continue', name)}
+            isDisabled={opening}
+            onClick={() => open({ continue: true })}
+          />
+          <Button
+            variant="ghost"
+            label="Reveal in Finder"
+            aria-label={rowAction('Reveal in Finder', name)}
+            onClick={onReveal}
+          />
+          <Button
+            variant="ghost"
+            label="Forget"
+            aria-label={rowAction('Forget', name)}
+            onClick={() => void onForget()}
+          />
         </span>
       }
     />

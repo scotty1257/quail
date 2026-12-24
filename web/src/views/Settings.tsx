@@ -18,6 +18,7 @@ import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '
 import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
+import { rowAction } from '../rowname';
 import {
   changesModelList,
   clearsModel,
@@ -800,9 +801,20 @@ async function auth(path: string, body?: object): Promise<Record<string, unknown
   return reply;
 }
 
-/** A passkey or a signed-in device, with the button that revokes it; the button waits for the server. */
-function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: string; onRevoke: () => Promise<void> }) {
+/** A passkey or a signed-in `device`, with the button that revokes it; the button waits for the server. */
+function RevokeRow({
+  device,
+  label,
+  action,
+  onRevoke,
+}: {
+  device: string;
+  label: ReactNode;
+  action: string;
+  onRevoke: () => Promise<void>;
+}) {
   const [revoking, run] = usePending();
+  const shown = revoking ? `${action}…` : action;
   return (
     <ListItem
       label={<span className="row-title">{label}</span>}
@@ -810,7 +822,8 @@ function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: stri
         <span className="row-actions">
           <Button
             variant="destructive"
-            label={revoking ? `${action}…` : action}
+            label={shown}
+            aria-label={rowAction(shown, device)}
             isDisabled={revoking}
             onClick={() => void run(onRevoke)}
           />
@@ -843,6 +856,7 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
               {devices.data.passkeys.map((p) => (
                 <RevokeRow
                   key={p.id}
+                  device={p.device}
                   label={
                     <>
                       {p.device} <Text type="supporting">added {shortDate(p.created)}</Text>
@@ -870,6 +884,7 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
             {devices.data.devices.map((d) => (
               <RevokeRow
                 key={d.device}
+                device={d.device}
                 label={
                   <>
                     {d.device} {d.current && <Badge variant="neutral" label="This device" />}
@@ -1028,6 +1043,7 @@ export function KeyRow({
               <Button
                 variant="ghost"
                 label="Set"
+                aria-label={rowAction('Set', status.name)}
                 onClick={() => {
                   setResult(undefined);
                   setEditing(true);
@@ -1037,6 +1053,7 @@ export function KeyRow({
                 <Button
                   variant="destructive"
                   label={removing ? 'Removing…' : 'Remove'}
+                  aria-label={rowAction(removing ? 'Removing…' : 'Remove', status.name)}
                   isDisabled={removing}
                   onClick={remove}
                 />
