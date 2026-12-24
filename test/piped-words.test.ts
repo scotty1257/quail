@@ -215,6 +215,15 @@ describe('an edit of a message with piped text', () => {
     expect(edited(line, text)).toEqual({ text: `${typed}${block}`, typed });
   });
 
+  // A page's text box has plain line endings whatever was piped in, so nothing but those may differ.
+  it.each(['\r\n', '\r'])('counts what was typed above a text whose lines end in %j', (end) => {
+    const piped = LETTER.replaceAll('\n', end);
+    const typed = 'Is Bob moving?';
+    expect(edited({ typed: '', piped }, `${typed}\n\n${LETTER}`)).toEqual({ text: typed + inputBlock(piped), typed });
+    const retyped = edited({ typed: 'summarise', piped }, `${typed}\n\n${LETTER}`);
+    expect(retyped).toEqual({ text: typed + inputBlock(piped), typed });
+  });
+
   it('has nothing typed when the typed words are deleted', () => {
     expect(edited(both, block.trim())).toEqual({ text: LETTER, typed: '' });
   });

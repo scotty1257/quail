@@ -31,8 +31,13 @@ function pipedIn(turn: UserTurn): string | undefined {
   return turn.own ? pipedAlone(splitInput(turn.text).input) : undefined;
 }
 
-/** What `text` holds before and after the lines of `piped`, or undefined when those aren't all there. */
-function linesAround(text: string, piped: string): string | undefined {
+/** `text` as a page's text box gives it back: every line ends in a line feed, whatever it ended in. */
+const plainLines = (text: string) => text.replace(/\r\n?/g, '\n');
+
+/** What `edited` holds before and after the lines of `input`, or undefined when those aren't all there. */
+function linesAround(edited: string, input: string): string | undefined {
+  const text = plainLines(edited);
+  const piped = plainLines(input);
   const at = `\n${text}\n`.indexOf(`\n${piped}\n`);
   if (at < 0) return undefined;
   const parts = [text.slice(0, at), text.slice(at + piped.length)];
