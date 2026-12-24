@@ -728,6 +728,8 @@ export function createSession(o: {
   skills?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
   screen?: boolean;
+  /** The surface draws tool cards (see SessionInit.drawsCards); a mode switch and a resume carry it over. */
+  drawsCards?: boolean;
   /** The conversation's 3D viewer, when the conversation already has one (/code, /chat); else a new one. */
   viewer3d?: Viewer3d;
   /** The scene a resumed session saved (JSON text), opened again in a new viewer (see Viewer3d.restoreSaved). */
@@ -883,6 +885,7 @@ export function createSession(o: {
     title: o.title,
     beforeTurn,
     rules: o.rules,
+    drawsCards: o.drawsCards,
     egress: o.egress,
     pinned: o.pinned,
     summary: o.summary,

@@ -129,8 +129,8 @@ describe('a todo list in the transcript', () => {
   const checked = (node: FakeNode) => boxes(node).map((box) => box.getAttribute('aria-checked'));
 
   it('has boxes that work, in a finished conversation too, and only drawn ones where nothing can answer', async () => {
-    const onTick = vi.fn<TickTodo>(async () => true);
     for (const mode of ['chat', 'work']) {
+      const onTick = vi.fn<TickTodo>(async () => true);
       const node = await transcript([user, list(), reply], { mode, onTick });
       await press(boxes(node)[0]);
       expect(onTick).toHaveBeenLastCalledWith(7, true);

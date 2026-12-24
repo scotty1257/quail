@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { CARD_MAX_ITEMS, type ListCard } from '../src/interaction/card';
+import { LIST_CARD_LINE } from '../src/interaction/strip';
 import { storeEpisode } from '../src/memory/episodes';
 import * as store from '../src/store/db';
-import { LIST_CARD_LINE, macNotesTool, memoryTool, notesTool, todosTool } from '../src/tools/personal';
+import { macNotesTool, memoryTool, notesTool, todosTool } from '../src/tools/personal';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 
 const NOW = new Date(2026, 11, 24, 12).getTime();
@@ -27,6 +28,7 @@ beforeEach(() => {
     cwd: data,
     config: structuredClone(DEFAULTS),
     signal: new AbortController().signal,
+    drawsCards: true,
   } as unknown as ToolContext;
 });
 
@@ -118,6 +120,19 @@ describe('the todos card', () => {
   });
 });
 
+describe('the line about a card', () => {
+  it('is left out where no card is drawn, so the model gives the list in its answer', async () => {
+    store.addTodo('Order seed');
+    store.addNote('Move the feeder pole');
+    ctx = { ...ctx, drawsCards: undefined };
+    expect((await todos({ action: 'list' })).output).toBe('#1 Order seed');
+    for (const tool of [notesTool, macNotesTool]) {
+      const r = (await tool.run({ action: 'search', text: 'feeder' } as never, ctx)) as ToolResult;
+      expect(r.output).toBe('#1 (Dec 24, 2026): Move the feeder pole');
+    }
+  });
+});
+
 describe('the notes card', () => {
   it('shows what a search found, on the Mac too, and tells the model the user can see it', async () => {
     const id = store.addNote('Move the feeder pole\nbefore spring');
@@ -157,7 +172,7 @@ describe('the memories card', () => {
     expect((await memory({ action: 'delete', id })).card).toBeUndefined();
   });
 
-  it('keeps past conversations to the text', async () => {
+  it('keeps past conversations to the text, and draws no empty card when they are all there is', async () => {
     storeEpisode({
       sessionId: 'abcdef0123',
       title: 'Ferry trip',
@@ -169,7 +184,11 @@ describe('the memories card', () => {
     });
     const r = await memory({ action: 'search', text: 'ferry' });
     expect(r.output).toContain('Past conversations:');
-    expect(listOf(r).items).toEqual([]);
+    expect(r.card).toBeUndefined();
+    const id = store.addMemory('Prefers the early ferry');
+    expect(idsOf(await memory({ action: 'search', text: 'ferry' }))).toEqual([id]);
+    // Nothing at all is still an empty list.
+    expect(listOf(await memory({ action: 'search', text: 'walrus' })).items).toEqual([]);
   });
 });
 

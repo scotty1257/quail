@@ -2,16 +2,17 @@ import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import type { ListCard } from '../../../src/interaction/card';
 import { type ListItemView, listView, TODO_GONE } from '../cards';
 import { Check, WarningTriangle } from '../icons';
-import { type Ticks, type TickTodo, ticksOf } from '../ticks';
+import { type Ticks, type TickTodo, type TodoTick, TodoTicks, ticksOf } from '../ticks';
 import type { CardClock } from '../weather';
 import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
 
-/** The card with the reader's own ticks on it. A todo he ticked is not the one quail just touched any more. */
+/** The card with what became of its todos since. One the reader ticked last is not the one quail just touched any more. */
 function withTicks(card: ListCard, ticks: Ticks): ListCard {
   if (ticks.size === 0) return card;
+  const touched = card.changed === undefined ? undefined : ticks.get(card.changed);
   return {
     ...card,
-    changed: card.changed !== undefined && ticks.has(card.changed) ? undefined : card.changed,
+    changed: touched && !touched.told ? undefined : card.changed,
     items: card.items
       .filter((item) => ticks.get(item.id)?.done !== 'gone')
       .map(({ done, ...item }) => ((ticks.get(item.id)?.done ?? done) ? { ...item, done: true as const } : item)),
@@ -55,17 +56,17 @@ function TodoBox({ item, gone, onTick }: { item: ListItemView; gone: boolean; on
 /**
  * A todo's row. One whose box can be pressed always has its status, empty until a tick went wrong or the todo turned
  * out to be gone: a screen reader announces a change to an element it already knows, and may miss one that arrives
- * with its text.
+ * with its text. "Saving…" is there from the start too, unseen, so its row keeps its shape when it shows.
  */
 function TodoRow({
   item,
   gone,
-  problem,
+  tick,
   onTick,
 }: {
   item: ListItemView;
   gone: boolean;
-  problem?: string;
+  tick?: TodoTick;
   onTick?: () => void;
 }): ReactNode {
   return (
@@ -74,6 +75,8 @@ function TodoRow({
       data-done={item.done && !gone ? '' : undefined}
       data-changed={item.changed ? '' : undefined}
       data-gone={gone ? '' : undefined}
+      data-saving={tick?.slow ? '' : undefined}
+      aria-busy={tick?.was !== undefined || undefined}
     >
       <TodoBox item={item} gone={gone} onTick={onTick} />
       <span className="card-todo-text">{item.text}</span>
@@ -84,13 +87,19 @@ function TodoRow({
         </span>
       )}
       {onTick && (
-        <span className="card-todo-gone" role="status">
-          {gone ? TODO_GONE : problem}
-        </span>
+        <>
+          <span className="card-todo-saving">Saving…</span>
+          <span className="card-todo-gone" role="status">
+            {gone ? TODO_GONE : tick?.problem}
+          </span>
+        </>
       )}
     </li>
   );
 }
+
+/** For a card whose boxes can't be pressed, and for notes and memories, whose ids are not a todo's. */
+const NO_TICKS = new TodoTicks(async (_, done) => done);
 
 /** A note or a memory: its words and the day it was saved. */
 function SavedRow({ item }: { item: ListItemView }): ReactNode {
@@ -104,7 +113,7 @@ function SavedRow({ item }: { item: ListItemView }): ReactNode {
 
 /**
  * The owner's todos, notes or memories. `onTick` makes a todo's box one he can press; without it the boxes are drawn
- * and do nothing. A tick shows at once, then as the engine answers (CardTicks).
+ * and do nothing. A tick shows at once, then as the engine answers (TodoTicks).
  */
 export function ListCardView({
   card,
@@ -117,7 +126,7 @@ export function ListCardView({
   clock: CardClock;
   onTick?: TickTodo;
 }): ReactNode {
-  const kept = ticksOf(card);
+  const kept = card.of === 'todos' && onTick ? ticksOf(onTick) : NO_TICKS;
   const ticks = useSyncExternalStore(kept.subscribe, kept.read, kept.read);
   const view = useMemo(() => listView(card, clock), [card, clock]);
   const now = useMemo(() => listView(withTicks(card, ticks), clock), [card, ticks, clock]);
@@ -137,8 +146,8 @@ export function ListCardView({
               key={given.id}
               item={item}
               gone={gone}
-              problem={ticks.get(given.id)?.problem}
-              onTick={onTick && (() => void kept.toggle(item.id, item.done, onTick))}
+              tick={ticks.get(given.id)}
+              onTick={onTick && (() => void kept.toggle(item.id, item.done))}
             />
           );
         })}

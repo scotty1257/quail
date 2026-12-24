@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
 import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
 import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
+import { LIST_CARD_LINE } from '../interaction/strip';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
@@ -28,14 +29,11 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
 }
 
 /**
- * The text's closing line when a todo list or a notes search has a card: the list is already on screen, so the answer
- * should say what matters about it rather than read it out again.
+ * A list's text for the model, closed by LIST_CARD_LINE when the user sees a card with something on it. Where no card
+ * is drawn (ToolContext.drawsCards) the line would have the model leave out the list the user asked for.
  */
-export const LIST_CARD_LINE = 'The user sees this list on a card: say what matters about it without reading it back.';
-
-/** A list's text for the model, closed by LIST_CARD_LINE when the user has a card with something on it. */
-const listText = (lines: string[], none: string, card: ListCard | undefined): string =>
-  (card?.items.length ? [...lines, LIST_CARD_LINE] : lines).join('\n') || none;
+const listText = (lines: string[], none: string, card: ListCard | undefined, ctx: ToolContext): string =>
+  (ctx.drawsCards && card?.items.length ? [...lines, LIST_CARD_LINE] : lines).join('\n') || none;
 
 /**
  * The open todos as a card, with the one an add or a done just touched marked. A todo just done is on this one card
@@ -151,7 +149,8 @@ export const memoryTool = defineTool({
         output: lines.join('\n') || 'Nothing found.',
         summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
       },
-      buildListCard({ of: 'memories', items: hits }),
+      // Past conversations are in the text alone: with nothing else found, the card would say there is nothing.
+      hits.length || !past.length ? buildListCard({ of: 'memories', items: hits }) : undefined,
     );
   },
 });
@@ -159,11 +158,11 @@ export const memoryTool = defineTool({
 const NOTE_ID = z.number().optional();
 
 /** Finds saved notes, the recent ones when there is no text. */
-function findNotes(text = ''): ToolResult {
-  const hits = store.searchNotes(text);
+function findNotes(text: string | undefined, ctx: ToolContext): ToolResult {
+  const hits = store.searchNotes(text ?? '');
   const card = buildListCard({ of: 'notes', items: hits });
   const lines = hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`);
-  return withCard({ output: listText(lines, 'No notes.', card), summary: countOf(hits.length, 'note') }, card);
+  return withCard({ output: listText(lines, 'No notes.', card, ctx), summary: countOf(hits.length, 'note') }, card);
 }
 
 /** Deletes a saved note and answers with `done`. */
@@ -186,13 +185,13 @@ export const notesTool = defineTool({
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
-  async run({ action, text, id }) {
+  async run({ action, text, id }, ctx) {
     if (action === 'add') {
       if (!text) return { output: 'text is required.', isError: true };
       return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
     }
     if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
-    return findNotes(text);
+    return findNotes(text, ctx);
   },
 });
 
@@ -218,11 +217,11 @@ export const macNotesTool = defineTool({
     return `${a.action}${named ? ` "${named.slice(0, 40)}"` : ''}`;
   },
   preview: async (a) => (a.action === 'add' && a.text ? noteText(a.text, a.title) : undefined),
-  async run({ action, title, text, id }) {
+  async run({ action, title, text, id }, ctx) {
     if (action === 'delete') {
       return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
     }
-    if (action === 'search') return findNotes(text);
+    if (action === 'search') return findNotes(text, ctx);
     if (!text?.trim()) return { output: 'text is required.', isError: true };
     const note = noteText(text, title);
     try {
@@ -251,7 +250,7 @@ export const todosTool = defineTool({
   traits: traitsFor({}),
   alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
-  async run({ action, text, due, id }) {
+  async run({ action, text, due, id }, ctx) {
     if (action === 'add') {
       if (!text) return { output: 'text is required.', isError: true };
       const day = due?.trim();
@@ -272,6 +271,6 @@ export const todosTool = defineTool({
     const items = store.listTodos();
     const card = todosCard(items);
     const lines = items.map((t) => `#${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
-    return withCard({ output: listText(lines, 'No open todos.', card), summary: `${items.length} open` }, card);
+    return withCard({ output: listText(lines, 'No open todos.', card, ctx), summary: `${items.length} open` }, card);
   },
 });

@@ -394,5 +394,6 @@ needs; and `climb` and `descent`, in metres, zero or more.
 `list` card of `todos`. It takes `id`, the card item's, a whole number of one or more, and `done`, true or false; both
 are required and no other key is taken. The reply is `{ todo: { id, text, due?, done } }`, the todo as the list has it
 now: show that `done`, not the one that was asked for. Asking for the state a todo is already in succeeds. An `id` that
-is not on the list is `notFound` and changes nothing; a deleted todo's id is never given to another. No event follows,
-and the model is not told: it sees the change the next time it lists the todos.
+is not on the list is `notFound` and changes nothing. An id is not used again after its todo is deleted by a quail of
+this version or later; an older one, on the same list, may give it to the next todo. No event follows, and the model is
+not told: it sees the change the next time it lists the todos.
