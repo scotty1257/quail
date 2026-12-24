@@ -247,8 +247,8 @@ export function clearScratchTables(): void {
 }
 
 /**
- * What ended a run's turn: the model answered, one of quail's guards stopped it (named), the time limit fired, or a
- * request failed.
+ * What ended a run's turn: the model answered, something stopped it before that (TurnGuard names it), the time limit
+ * fired, or a request failed.
  */
 export type RunEnd = 'finished' | TurnGuard | 'timeout' | 'error';
 

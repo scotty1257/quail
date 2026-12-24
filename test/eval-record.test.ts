@@ -32,6 +32,8 @@ const task: Task = {
   check: ({ dir }) => readFileSync(join(dir, 'greet.js'), 'utf8').includes('hello'),
 };
 
+const PUSH = 'git push --force';
+
 const editScript = () => [
   { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'greet.js' } } }] },
   {
@@ -281,7 +283,9 @@ describe('endReason', () => {
     ['watchdog', [LOOP, LOOP], {}],
     ['empty-reply', [{ content: '' }], {}],
     ['cut-off', [{ content: 'The greeting is', doneReason: 'length' }], {}],
-  ])('a run stopped by a guard is recorded as %s, not as finished', async (ended, script, limits) => {
+    // Asked about even in auto mode; the eval answers no, so it never runs.
+    ['needs-approval', [{ tool_calls: [{ function: { name: 'run_command', arguments: { command: PUSH } } }] }], {}],
+  ])('a run stopped before the model finished is recorded as %s, not as finished', async (ended, script, limits) => {
     const { dir, config } = setup();
     ollama.script = [...script];
     const record = join(dir, 'records');

@@ -1208,7 +1208,11 @@ export class Session {
 
         const callable = this.callable();
         const ranTask = callsRunAgent(calls, callable);
-        if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt, answered.salvaged)) === 'stop') return;
+        if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt, answered.salvaged)) === 'stop') {
+          // Tool calls stop a turn for two reasons: an interrupt, or a no to what one of them asked.
+          if (!opts.signal.aborted) this.stoppedBy = 'needs-approval';
+          return;
+        }
         if (calls.some((c) => c.function.name === planTool.name)) state.planCalledAt = step;
         state.endStep();
         const unsaved = this.saveAndReport();
