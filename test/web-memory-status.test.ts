@@ -189,6 +189,20 @@ describe("Memory's status line", () => {
     }
   });
 
+  it('says a second time that there is nothing to undo, as a new line for a screen reader', async () => {
+    const slow = engine('memory.undo');
+    const { node, press } = await page(slow.request);
+    const line = () => node.querySelectorAll('[role="status"]').find((n) => n.textContent === 'Nothing to undo.');
+    await press('undo');
+    await slow.finish({ notice: '' });
+    const first = line()?.childNodes[0];
+    expect(first).toBeDefined();
+    await press('undo');
+    await slow.finish({ notice: '' });
+    expect(line()?.childNodes[0]).toBeDefined();
+    expect(line()?.childNodes[0]).not.toBe(first);
+  });
+
   it("shows an undone memory's words as they were saved, never as Markdown", async () => {
     const said = 'Undid saving "Likes *green* tea, `strong`, _not_ [sweet](https://x.test) # 1"';
     const slow = engine('memory.undo');

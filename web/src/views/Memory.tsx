@@ -516,7 +516,9 @@ export function MemoryPage({
   const [addPending, runAdd] = usePending();
   const [undoPending, runUndo] = usePending();
   const [rebuildPending, runRebuild] = usePending();
-  const [notice, setNotice] = useState<string>();
+  /** What came of the last undo or rebuild. `nth` counts them, so the same words twice are said twice (ResultLine). */
+  const [notice, setNotice] = useState<{ text?: string; nth: number }>({ nth: 0 });
+  const say = (text?: string) => setNotice((last) => ({ text, nth: last.nth + 1 }));
   const [error, setError] = useState<string>();
   const [added, setAdded] = useState<Added>();
   const addField = useRef<HTMLInputElement>(null);
@@ -583,14 +585,13 @@ export function MemoryPage({
 
   // What each of the menu's items does, as its button did.
   const press: Record<MemoryMenuItem['id'], () => void> = {
-    undo: () =>
-      void runUndo(() => act(request('memory.undo', {}).then((r) => setNotice(r.notice || 'Nothing to undo.')))),
+    undo: () => void runUndo(() => act(request('memory.undo', {}).then((r) => say(r.notice || 'Nothing to undo.')))),
     export: exportAll,
   };
   // act reloads the page's data after the rebuild, so the new profile shows; a failure lands on the error line.
   const rebuild: ProfileRebuild = {
     pending: rebuildPending,
-    onPress: () => void runRebuild(() => act(rebuildProfile(request).then(setNotice))),
+    onPress: () => void runRebuild(() => act(rebuildProfile(request).then(say))),
   };
 
   return (
@@ -629,7 +630,7 @@ export function MemoryPage({
         })}
       </p>
       {/* Plain text, as every other surface shows it: a memory's own `*` or `_` is no markup. */}
-      <ResultLine text={notice} />
+      <ResultLine {...notice} />
       <ErrorLine text={error} onDismiss={clear} next={() => addField.current} />
       <form
         className="inline-form"
