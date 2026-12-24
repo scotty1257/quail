@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   canSandbox,
+  MAX_TIMER_MS,
   type Offline,
   sandboxBlocksWrite,
   sandboxRootProblem,
@@ -13,7 +14,7 @@ import {
 import { countOf } from '../util/count';
 import { tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
-import { defineTool, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { parseShellLine } from './shellwords';
@@ -282,6 +283,17 @@ export const jobsTool = defineTool({
 const LEFTOVER_NOTE =
   'quail stopped a process this command left running in the background. To keep a server running, call run_command again with background=true';
 
+/** How long a foreground command may run when the call gives no timeout; the schema tells the model this number. */
+const DEFAULT_TIMEOUT_SEC = 120;
+
+/** The longest timeout a foreground command can have, in whole seconds. */
+const MAX_TIMEOUT_SEC = Math.floor(MAX_TIMER_MS / 1000);
+
+/** The seconds a foreground command may run, for the timeout_sec its call sent. 0 or less means the default. */
+export function timeoutSeconds(asked: number | undefined): number {
+  return Math.min(givenNumber(asked) ?? DEFAULT_TIMEOUT_SEC, MAX_TIMEOUT_SEC);
+}
+
 /** Ends a summarised test run's output; the session's line naming the saved file comes after the result. */
 const SUMMARISED_NOTE = '[test output summarised: the full output is in the saved file named below]';
 
@@ -299,7 +311,7 @@ export const runCommandTool = defineTool({
   traits: traitsFor({ runsCommand: true }),
   alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd, { deleteRecoverable: ctx.deleteRecoverable }).danger,
   label: (a) => (a.background ? `${a.command} &` : a.command),
-  async run({ command, timeout_sec = 120, background }, ctx) {
+  async run({ command, timeout_sec, background }, ctx) {
     const sandboxed = !!ctx.sandbox && canSandbox;
     // Fails closed: approvalFor already asks in such a folder, so this only catches a caller that skipped it.
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
@@ -327,6 +339,7 @@ export const runCommandTool = defineTool({
         display: first ? first.split('\n').slice(-6).join('\n') : undefined,
       };
     }
+    const limit = timeoutSeconds(timeout_sec);
     return new Promise((resolve) => {
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
@@ -334,10 +347,10 @@ export const runCommandTool = defineTool({
         offline: sandboxed ? ctx.offline : undefined,
         env: COMMAND_ENV,
         signal: ctx.signal,
-        timeoutMs: timeout_sec * 1000,
+        timeoutMs: limit * 1000,
       });
       const { child } = run;
-      const stopLabel = { timeout: `timed out after ${timeout_sec}s`, abort: 'interrupted' };
+      const stopLabel = { timeout: `timed out after ${limit}s`, abort: 'interrupted' };
       let out = '';
       let lastProgress = 0;
       const onData = (d: string) => {
@@ -384,6 +397,8 @@ export const runCommandTool = defineTool({
         const body = summary ? `${summary}\n${SUMMARISED_NOTE}` : full;
         let notes = '';
         if (leftover) notes += `\n[note: ${LEFTOVER_NOTE}]`;
+        if (timeout_sec !== undefined && timeout_sec > limit)
+          notes += `\n[note: timeout_sec ${timeout_sec} is too long; the limit was ${limit} seconds]`;
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
         const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote, command) : undefined;

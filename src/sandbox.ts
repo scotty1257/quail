@@ -245,6 +245,9 @@ export function takePendingKills(): number[] {
 
 // ── spawning ────────────────────────────────────────────────────────────────
 
+/** The longest delay a Node timer takes (about 24 days). Asked for more, setTimeout fires after 1 ms instead. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /** Options for spawnSandboxed. */
 export interface SandboxedOptions {
   cwd: string;
@@ -256,7 +259,7 @@ export interface SandboxedOptions {
   env?: Record<string, string>;
   /** Stops the command's process group when it aborts. */
   signal?: AbortSignal;
-  /** Stops the command's process group after this long. */
+  /** Stops the command's process group after this long, or after MAX_TIMER_MS when that is sooner. */
   timeoutMs?: number;
   /** 'pipe' when the caller writes the command's stdin (hooks get a JSON payload); 'ignore' by default. */
   stdin?: 'pipe' | 'ignore';
@@ -301,7 +304,8 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
     if (why === 'timeout') timedOut = true;
     if (child.pid) stopProcessGroup(child.pid);
   };
-  const timer = o.timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), o.timeoutMs);
+  const timer =
+    o.timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), Math.min(o.timeoutMs, MAX_TIMER_MS));
   const onAbort = () => stop('abort');
   o.signal?.addEventListener('abort', onAbort, { once: true });
   const done = () => {

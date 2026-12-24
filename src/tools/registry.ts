@@ -326,6 +326,15 @@ function blankRepair(v: unknown, type: string | undefined): string | undefined {
   return undefined;
 }
 
+/**
+ * An optional number as the call meant it: 0 or less counts as left out. Models that fill in every parameter of a
+ * tool send 0 or -1 for the ones they don't use, and read as a value that stopped a command at once or lost a plan
+ * (#318, #319). Only for an argument where 0 can't be meant: a limit, a timeout, or an id or step counted from 1.
+ */
+export function givenNumber(n: number | undefined): number | undefined {
+  return n !== undefined && n > 0 ? n : undefined;
+}
+
 function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
