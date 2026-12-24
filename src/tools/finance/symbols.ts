@@ -1,7 +1,7 @@
 /** Finding the market symbol a name means, so the model can pass "apple" or "gold" as the author said it. */
 
 import { FINANCE_SYMBOL_PATTERN } from '../../interaction/finance';
-import { searchSymbols, symbolNotFound } from './yahoo';
+import { SymbolNotFound, searchSymbols } from './yahoo';
 
 /**
  * Names that mean one thing in a question about markets but that Yahoo's search can match to something else (Gold.com
@@ -72,17 +72,24 @@ export function currencyPair(text: string): string | undefined {
   return `${from}${to}=X`;
 }
 
+/** Whether text is written as a symbol, so resolveSymbol takes it as typed. "NVIDIA" is, though its symbol is NVDA. */
+export const looksLikeSymbol = (text: string): boolean => FINANCE_SYMBOL_PATTERN.test(text);
+
+/** The symbol of Yahoo's best search match for a name. Throws SymbolNotFound when there is none. */
+export async function searchSymbol(text: string, signal: AbortSignal): Promise<string> {
+  const [best] = await searchSymbols(text, signal);
+  if (!best) throw new SymbolNotFound(text);
+  return best.symbol;
+}
+
 /**
  * The symbol a name or ticker means: a name quail knows, then a currency pair, then text already written as a symbol
- * (in capitals, and not checked: the price request says if there is none), then Yahoo's best search match.
+ * (in capitals, and not checked: the price request throws SymbolNotFound if there is none), then a search.
  */
 export async function resolveSymbol(text: string, signal: AbortSignal): Promise<string> {
   const typed = text.trim().replace(/\s+/g, ' ');
-  if (!typed) throw symbolNotFound(text);
+  if (!typed) throw new SymbolNotFound(text);
   const known = KNOWN_SYMBOLS.get(typed.toLowerCase().replace(/^the /, '')) ?? currencyPair(typed);
   if (known) return known;
-  if (FINANCE_SYMBOL_PATTERN.test(typed)) return typed;
-  const [best] = await searchSymbols(typed, signal);
-  if (!best) throw symbolNotFound(typed);
-  return best.symbol;
+  return looksLikeSymbol(typed) ? typed : searchSymbol(typed, signal);
 }

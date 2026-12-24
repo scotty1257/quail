@@ -1,0 +1,38 @@
+{
+  "quotes": [
+    {
+      "symbol": "NVDA",
+      "quoteType": "EQUITY",
+      "shortname": "NVIDIA Corporation",
+      "longname": "NVIDIA Corporation"
+    },
+    {
+      "symbol": "SNVDA=F",
+      "quoteType": "FUTURE",
+      "shortname": "NVIDIA Corp Single Stock future",
+      "longname": "NVIDIA Corp Single Stock futures"
+    },
+    {
+      "symbol": "XNVDA=F",
+      "quoteType": "FUTURE",
+      "shortname": "Micro NVIDIA Corp Stock Futures"
+    },
+    {
+      "symbol": "NVDX",
+      "quoteType": "ETF",
+      "shortname": "T-Rex 2X Long NVIDIA Daily Targ"
+    },
+    {
+      "symbol": "NVDA.TO",
+      "quoteType": "EQUITY",
+      "shortname": "NVIDIA CDR (CAD HEDGED)",
+      "longname": "NVIDIA Corporation"
+    },
+    {
+      "symbol": "NVD.DE",
+      "quoteType": "EQUITY",
+      "shortname": "NVIDIA CORP.                  R",
+      "longname": "NVIDIA Corporation"
+    }
+  ]
+}

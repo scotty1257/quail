@@ -68,9 +68,13 @@ class YahooRefused extends Error {
 
 const unreadable = () => new Error('Yahoo Finance sent an answer quail could not read. Try again, or use web_search.');
 
-/** The error for a name or symbol Yahoo does not have. */
-export const symbolNotFound = (text: string) =>
-  new Error(`No market symbol found for "${plainLabel(text, FINANCE_MAX_NAME)}". Try the ticker.`);
+/** Yahoo has nothing by this name or symbol. Its own class, so a tool can search for text it had taken as a symbol. */
+export class SymbolNotFound extends Error {
+  constructor(readonly text: string) {
+    super(`No market symbol found for "${plainLabel(text, FINANCE_MAX_NAME)}". Try the ticker.`);
+    this.name = 'SymbolNotFound';
+  }
+}
 
 /** The value at a path into untrusted JSON, or undefined when any step of it is missing. */
 function at(value: unknown, ...path: (string | number)[]): unknown {
@@ -103,17 +107,42 @@ const ASSETS = new Map<unknown, AssetKind>([
   ['CRYPTOCURRENCY', 'crypto'],
 ]);
 
+/** What stands in for an exchange Yahoo does not name: a card must say something there, and this is true. */
+const ASSET_WORDS: Record<AssetKind, string> = {
+  stock: 'Stock',
+  etf: 'ETF',
+  fund: 'Fund',
+  index: 'Index',
+  future: 'Future',
+  currency: 'Currency',
+  crypto: 'Crypto',
+};
+
+/**
+ * The result of a network step, whose own errors ("fetch failed") say neither who was asked nor what to do. An
+ * interrupt from the caller's `signal` passes unchanged, so it is still seen as one.
+ */
+async function reached<T>(step: Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await step;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error('Could not reach Yahoo Finance. Check the connection and ask again.', { cause: error });
+  }
+}
+
 function request(url: string, signal: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
-  return fetch(url, {
+  const answer = fetch(url, {
     headers: { 'User-Agent': BROWSER_USER_AGENT, Accept: '*/*', ...headers },
     signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
   });
+  return reached(answer, signal);
 }
 
 async function getText(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<string> {
   const r = await request(url, signal, headers);
   if (!r.ok) throw new YahooRefused(r.status);
-  return r.text();
+  return reached(r.text(), signal);
 }
 
 /** GET JSON from Yahoo. Unlike the location tools' getJson, a failure keeps its status, which the crumb's retry reads. */
@@ -134,7 +163,7 @@ async function getJson(
 /** Yahoo answers 404 for a symbol it does not have; waiting a minute would not help, so say that instead. */
 function orNotFound(symbol: string) {
   return (error: unknown): never => {
-    throw error instanceof YahooRefused && error.status === 404 ? symbolNotFound(symbol) : error;
+    throw error instanceof YahooRefused && error.status === 404 ? new SymbolNotFound(symbol) : error;
   };
 }
 
@@ -190,7 +219,10 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
   return {
     symbol,
     name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
-    exchange: label(at(meta, 'fullExchangeName'), FINANCE_MAX_EXCHANGE) ?? '',
+    exchange:
+      label(at(meta, 'fullExchangeName'), FINANCE_MAX_EXCHANGE) ??
+      label(at(meta, 'exchangeName'), FINANCE_MAX_EXCHANGE) ??
+      ASSET_WORDS[asset],
     asset,
     currency,
     decimals: Math.min(count(at(meta, 'priceHint')) ?? 2, FINANCE_MAX_DECIMALS),
@@ -243,6 +275,8 @@ export async function searchSymbols(query: string, signal: AbortSignal): Promise
   });
 }
 
+const SUMMARY_MODULES = 'price,assetProfile,summaryDetail,defaultKeyStatistics,financialData,calendarEvents,earnings';
+
 /** The cookie and the crumb issued for it, which company figures need. In memory only: never written to disk. */
 let session: { cookie: string; crumb: string } | undefined;
 
@@ -253,7 +287,7 @@ export function resetYahooSession(): void {
 
 async function openSession(signal: AbortSignal): Promise<{ cookie: string; crumb: string }> {
   const r = await request(COOKIE_URL, signal);
-  await r.body?.cancel();
+  await reached(Promise.resolve(r.body?.cancel()), signal);
   const cookie = r.headers
     .getSetCookie()
     .map((line) => line.split(';')[0])
@@ -266,13 +300,18 @@ async function openSession(signal: AbortSignal): Promise<{ cookie: string; crumb
   return { cookie, crumb };
 }
 
-/** GET JSON with the cookie and crumb, fetching them on first need and once more after a 401, when they have expired. */
-async function getWithCrumb(path: string, params: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+/**
+ * A symbol's figures, fetching the cookie and crumb on first need and once more after a 401, when they have expired.
+ * Only a 404 for the figures means there is no such symbol: one for the cookie or crumb is Yahoo's own failure.
+ */
+async function getSummary(symbol: string, signal: AbortSignal): Promise<unknown> {
+  const path = `/v10/finance/quoteSummary/${encodeURIComponent(symbol)}`;
   for (let retried = false; ; retried = true) {
     session ??= await openSession(signal);
     const { cookie, crumb } = session;
     try {
-      return await getJson(path, { ...params, crumb }, signal, { Cookie: cookie });
+      const params = { modules: SUMMARY_MODULES, crumb };
+      return await getJson(path, params, signal, { Cookie: cookie }).catch(orNotFound(symbol));
     } catch (error) {
       if (!(error instanceof YahooRefused) || error.status !== 401) throw error;
       resetYahooSession();
@@ -280,8 +319,6 @@ async function getWithCrumb(path: string, params: Record<string, string>, signal
     }
   }
 }
-
-const SUMMARY_MODULES = 'price,assetProfile,summaryDetail,defaultKeyStatistics,financialData,calendarEvents,earnings';
 
 /** A description as one plain line of at most FINANCE_MAX_SUMMARY, cut after a whole word. */
 function shortSummary(v: unknown): string | undefined {
@@ -314,8 +351,7 @@ function nextEarnings(result: unknown): string | undefined {
 
 /** A company's profile and figures. Throws NotACompany for a symbol that is something else. */
 export async function fetchSummary(symbol: string, signal: AbortSignal): Promise<Omit<CompanyDisplay, 'kind' | 'at'>> {
-  const path = `/v10/finance/quoteSummary/${encodeURIComponent(symbol)}`;
-  const body = await getWithCrumb(path, { modules: SUMMARY_MODULES }, signal).catch(orNotFound(symbol));
+  const body = await getSummary(symbol, signal);
   const result = at(body, 'quoteSummary', 'result', 0);
   const quoteType = at(result, 'price', 'quoteType');
   if (typeof quoteType !== 'string') throw unreadable();
@@ -331,7 +367,7 @@ export async function fetchSummary(symbol: string, signal: AbortSignal): Promise
   return {
     symbol: ownSymbol,
     name: label(at(result, 'price', 'longName')) ?? label(at(result, 'price', 'shortName')) ?? ownSymbol,
-    exchange: label(at(result, 'price', 'exchangeName'), FINANCE_MAX_EXCHANGE) ?? '',
+    exchange: label(at(result, 'price', 'exchangeName'), FINANCE_MAX_EXCHANGE) ?? ASSET_WORDS.stock,
     currency,
     price,
     // A listing from today has no close before it, and shows as unchanged.

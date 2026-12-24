@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FINANCE_SYMBOL_PATTERN } from '../src/interaction/finance';
-import { currencyPair, KNOWN_SYMBOLS, resolveSymbol } from '../src/tools/finance/symbols';
+import {
+  currencyPair,
+  KNOWN_SYMBOLS,
+  looksLikeSymbol,
+  resolveSymbol,
+  searchSymbol,
+} from '../src/tools/finance/symbols';
+import { SymbolNotFound } from '../src/tools/finance/yahoo';
 
 /** Finding the symbol a name means, against Yahoo's captured search answers; anything else answers 503. */
 
@@ -91,6 +98,28 @@ describe('resolveSymbol', () => {
   it('does not search for nothing', async () => {
     await expect(resolveSymbol('  ', signal)).rejects.toThrow('No market symbol found');
     expect(searched).toEqual([]);
+  });
+});
+
+describe('a company name in capitals', () => {
+  it('is taken as typed, and looks like a symbol, so a tool can tell where a not-found came from', async () => {
+    expect(await resolveSymbol('NVIDIA', signal)).toBe('NVIDIA');
+    expect(searched).toEqual([]);
+    expect(looksLikeSymbol('NVIDIA')).toBe(true);
+    for (const text of ['nvidia', 'NVIDIA CORP', '']) expect(looksLikeSymbol(text)).toBe(false);
+  });
+
+  it('is found by searchSymbol', async () => {
+    answer = fixture('search-nvidia');
+    expect(await searchSymbol('NVIDIA', signal)).toBe('NVDA');
+    expect(searched).toEqual(['NVIDIA']);
+  });
+
+  it('is a SymbolNotFound when the search has none', async () => {
+    answer = { quotes: [] };
+    const error = await searchSymbol('NOTATHING', signal).catch((e) => e);
+    expect(error).toBeInstanceOf(SymbolNotFound);
+    expect(error.text).toBe('NOTATHING');
   });
 });
 

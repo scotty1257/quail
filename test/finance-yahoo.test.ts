@@ -7,7 +7,14 @@ import {
   FINANCE_RANGES,
   type FinanceRange,
 } from '../src/interaction/finance';
-import { fetchChart, fetchSummary, NotACompany, resetYahooSession, searchSymbols } from '../src/tools/finance/yahoo';
+import {
+  fetchChart,
+  fetchSummary,
+  NotACompany,
+  resetYahooSession,
+  SymbolNotFound,
+  searchSymbols,
+} from '../src/tools/finance/yahoo';
 
 /**
  * The Yahoo Finance client against trimmed live captures (2026-12-23), so nothing leaves the machine. Any host or path
@@ -21,12 +28,13 @@ const fixture = (name: string): Json =>
 
 const TOO_MANY = 'Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.';
 const UNREADABLE = 'Yahoo Finance sent an answer quail could not read. Try again, or use web_search.';
+const UNREACHABLE = 'Could not reach Yahoo Finance. Check the connection and ask again.';
 const { signal } = new AbortController();
 
 let asked: { url: URL; headers: Headers }[] = [];
-let chart: () => Response;
-let search: () => Response;
-let summary: () => Response;
+let chart: () => Response | Promise<Response>;
+let search: () => Response | Promise<Response>;
+let summary: () => Response | Promise<Response>;
 let crumb: () => Response;
 /** How many crumbs have been given out: each is numbered, so a test sees which one a request carried. */
 let crumbs = 0;
@@ -36,7 +44,7 @@ const html = (status = 200) => new Response('<!doctype html><title>Yahoo</title>
 const invalidCrumb = () => json({ finance: { result: null, error: { code: 'Unauthorized' } } }, 401);
 const askedFor = (path: string) => asked.filter((a) => a.url.pathname.startsWith(path));
 
-function reply(url: URL): Response {
+function reply(url: URL): Response | Promise<Response> {
   if (url.host === 'fc.yahoo.com')
     return new Response('', { status: 404, headers: { 'Set-Cookie': 'A3=test-cookie; Domain=.yahoo.com; Secure' } });
   if (url.host !== 'query1.finance.yahoo.com') return new Response('', { status: 503 });
@@ -45,6 +53,15 @@ function reply(url: URL): Response {
   if (url.pathname === '/v1/test/getcrumb') return crumb();
   if (url.pathname.startsWith('/v10/finance/quoteSummary/')) return summary();
   return new Response('', { status: 503 });
+}
+
+/** What fetch does with its signal: the answer, or the reason as soon as the signal aborts. */
+function untilAborted<T>(stop: AbortSignal | null | undefined, answer: T | Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (stop?.aborted) reject(stop.reason);
+    stop?.addEventListener('abort', () => reject(stop.reason));
+    Promise.resolve(answer).then(resolve, reject);
+  });
 }
 
 beforeEach(() => {
@@ -60,12 +77,13 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
     asked.push({ url, headers: new Headers(init.headers) });
-    return reply(url);
+    return untilAborted(init.signal, reply(url));
   });
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -133,6 +151,12 @@ describe('fetchChart', () => {
     expect(body.chart.result[0].meta.chartPreviousClose).toBe(beforeRange);
     chart = () => json(body);
     expect((await fetchChart('ANY', '1y', signal)).meta.previousClose).toBe(yesterday);
+  });
+
+  it("takes Yahoo's own previous close on 5d, which is yesterday's, over the chart's", async () => {
+    // As Yahoo answered for AAPL on 2026-12-23: 326.57 was the close before the five days.
+    chartWith({ previousClose: 341.54, chartPreviousClose: 326.57 });
+    expect((await fetchChart('AAPL', '5d', signal)).meta.previousClose).toBe(341.54);
   });
 
   it("uses the chart's previous close on 1d, where it is yesterday's, as for a mutual fund", async () => {
@@ -237,6 +261,78 @@ describe('fetchChart', () => {
     }
     chartWith({ instrumentType: 'OPTION' });
     await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREADABLE);
+  });
+});
+
+describe('a card without an exchange name', () => {
+  it.each([
+    ['EQUITY', 'Stock'],
+    ['ETF', 'ETF'],
+    ['MUTUALFUND', 'Fund'],
+    ['INDEX', 'Index'],
+    ['FUTURE', 'Future'],
+    ['CURRENCY', 'Currency'],
+    ['CRYPTOCURRENCY', 'Crypto'],
+  ])('is still drawn for %s, saying %s', async (instrumentType, word) => {
+    chartWith({ instrumentType, fullExchangeName: undefined, exchangeName: undefined });
+    const { meta } = await fetchChart('AAPL', '1d', signal);
+    const display = buildQuoteDisplay({ at: Date.now(), range: '1d', quotes: [{ ...meta, series: [] }] });
+    expect(display?.quotes[0].exchange).toBe(word);
+  });
+
+  it("takes the exchange's short name before the kind", async () => {
+    chartWith({ fullExchangeName: '\n', exchangeName: 'NMS' });
+    expect((await fetchChart('AAPL', '1d', signal)).meta.exchange).toBe('NMS');
+  });
+
+  it('is still drawn for a company', async () => {
+    summaryWith((r) => {
+      delete r.price.exchangeName;
+    });
+    const company = await fetchSummary('AAPL', signal);
+    expect(buildCompanyDisplay({ ...company, at: Date.now() })?.exchange).toBe('Stock');
+  });
+});
+
+describe('a request that gets no answer', () => {
+  it('names Yahoo when there is no connection', async () => {
+    chart = () => Promise.reject(new TypeError('fetch failed'));
+    await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREACHABLE);
+  });
+
+  it('names Yahoo when the connection drops partway through the answer', async () => {
+    const body = new ReadableStream({ pull: (c) => c.error(new TypeError('terminated')) });
+    chart = () => new Response(body);
+    await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREACHABLE);
+  });
+
+  it('names Yahoo when it takes longer than 20 seconds', async () => {
+    const timer = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timer.signal);
+    chart = () => new Promise(() => {});
+    const waiting = fetchChart('AAPL', '1d', signal);
+    timer.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    await expect(waiting).rejects.toThrow(UNREACHABLE);
+    expect(timeout).toHaveBeenCalledWith(20_000);
+  });
+
+  it('passes an interrupt on unchanged, whichever request it stops', async () => {
+    const never = () => new Promise<Response>(() => {});
+    chart = never;
+    search = never;
+    summary = never;
+    const reason = new DOMException('Interrupted', 'AbortError');
+    const calls = [
+      (stop: AbortSignal) => fetchChart('AAPL', '1d', stop),
+      (stop: AbortSignal) => searchSymbols('apple', stop),
+      (stop: AbortSignal) => fetchSummary('AAPL', stop),
+    ];
+    for (const call of calls) {
+      const interrupt = new AbortController();
+      const waiting = call(interrupt.signal);
+      interrupt.abort(reason);
+      await expect(waiting).rejects.toBe(reason);
+    }
   });
 });
 
@@ -370,7 +466,12 @@ describe('fetchSummary', () => {
 
   it('says which symbol was not found', async () => {
     summary = () => json({ quoteSummary: { result: null, error: { code: 'Not Found' } } }, 404);
-    await expect(fetchSummary('NOTATHING', signal)).rejects.toThrow('No market symbol found for "NOTATHING".');
+    const error = await fetchSummary('NOTATHING', signal).catch((e) => e);
+    expect(error).toBeInstanceOf(SymbolNotFound);
+    expect(error).toMatchObject({
+      text: 'NOTATHING',
+      message: 'No market symbol found for "NOTATHING". Try the ticker.',
+    });
   });
 });
 
@@ -415,6 +516,11 @@ describe('the cookie and crumb', () => {
     summary = () => html();
     await expect(fetchSummary('AAPL', signal)).rejects.toThrow(UNREADABLE);
     expect(crumbs).toBe(1);
+  });
+
+  it('do not blame the symbol when their own address is gone', async () => {
+    crumb = () => new Response('', { status: 404 });
+    await expect(fetchSummary('AAPL', signal)).rejects.toThrow('Yahoo Finance refused the request (HTTP 404).');
   });
 
   it('are not kept when Yahoo refuses the crumb or sends a page for it', async () => {
