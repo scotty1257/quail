@@ -14,6 +14,7 @@ import { mcpItemId, setItemEnabled, setPluginEnabled, skillItemId } from '../ext
 import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices, PICKER_CATALOGUE_MAX_AGE_MS } from '../interaction/modellist';
+import { BLANK_TITLE, sessionTitle } from '../interaction/text';
 import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
@@ -350,9 +351,8 @@ function sessionsInspect(id: string): DataResult {
  * (nothing said) is renamed in memory only.
  */
 function sessionsRename(ctx: DataContext, id: string, wanted: string): DataResult {
-  // One line: control and invisible characters (a newline, an escape, bidi overrides, zero-width marks) become spaces, and the ends are trimmed.
-  const title = wanted.replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ').trim();
-  if (!title) return failure('invalid', 'Give the conversation a name with at least one visible character.');
+  const title = sessionTitle(wanted);
+  if (!title) return failure('invalid', BLANK_TITLE);
   const live = ctx.renameLive?.(id, title) === true;
   const saved = store.renameSession(id, title);
   return live || saved

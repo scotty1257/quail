@@ -95,6 +95,22 @@ describe('commands without the terminal UI', () => {
     expect(calls.said[0]).toContain('- `/help` — show commands');
   });
 
+  it('/rename keeps joined emoji and Persian spelling, takes out what turns the text round, and refuses a blank name', async () => {
+    const { host, s, calls } = recordingHost({ title: 'Old' });
+    expect(await runCommand(host, '/rename 👩\u200D💻 setup')).toBe('ran');
+    expect(s.title).toBe('👩\u200D💻 setup');
+    await runCommand(host, '/rename می\u200Cخواهم');
+    expect(s.title).toBe('می\u200Cخواهم');
+    await runCommand(host, '/rename Plan\u202Egnp.txt\u200Bx');
+    expect(s.title).toBe('Plan gnp.txt x');
+    await runCommand(host, '/rename \u200B\u202E');
+    expect(s.title).toBe('Plan gnp.txt x');
+    expect(calls.notices.at(-1)).toEqual([
+      'Give the conversation a name with at least one visible character.',
+      'error',
+    ]);
+  });
+
   it('says an unknown word is unknown, and leaves the notice to the caller', async () => {
     const { host, calls } = recordingHost();
     expect(await runCommand(host, '/frobnicate')).toBe('unknown');

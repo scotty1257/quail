@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import { namedPaths, splitInput, stripContext } from '../attachments';
+import { firstMessageTitle } from '../interaction/text';
 import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
 import { type StoredMessage, shownText, unwrapCall } from './request';
@@ -261,9 +262,9 @@ export function touchedPlan(messages: readonly Message[]): boolean {
   return called(messages, (name) => traitsByName(name).touchesPlan);
 }
 
-/** The title a message's text gives a conversation, on one line, cut to 70 characters; null when it says nothing. */
+/** The title a message's text gives a conversation (firstMessageTitle), without what quail added to the message. */
 export function titleFromText(text: string): string | null {
-  return stripContext(text).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
+  return firstMessageTitle(stripContext(text));
 }
 
 /** The title a conversation gets from its first message: what the owner typed, or its label for a prompt quail wrote. */

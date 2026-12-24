@@ -14,6 +14,7 @@ import {
   type ShareFormat,
   type ShareSource,
 } from '../../src/interaction/share';
+import { visibleText } from '../../src/interaction/text';
 
 export type { SharedFile, ShareFormat, ShareSource };
 
@@ -225,8 +226,8 @@ const SAVED_EXTENSION: Record<string, string> = { 'text/markdown': '.md', 'text/
  * otherwise, so an unknown type is never opened as a page.
  *
  * The name is made to agree with the type, because the name is what decides how the saved file opens. The command
- * names a path on the engine's side and a download has only a name, so the folders go; control and format characters
- * go too (U+202E makes `gpj.html` read as an image). A web page ends in `.html`; anything else whose name ends in a
+ * names a path on the engine's side and a download has only a name, so the folders go; what can't be seen goes too
+ * (visibleText: U+202E makes `gpj.html` read as an image). A web page ends in `.html`; anything else whose name ends in a
  * page's extension gets its own extension after it. A name with nothing left, or only dots, becomes `quail`.
  */
 export function savedFile(effect: { name?: string; mime?: string; text: string }): SharedFile {
@@ -238,7 +239,7 @@ export function savedFile(effect: { name?: string; mime?: string; text: string }
         : 'text/plain';
   const isPage = mime === SHARE_MIME.html;
   const last = (effect.name ?? '').split(/[\\/]/).pop() ?? '';
-  const clean = last.replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
+  const clean = visibleText(last, '').trim();
   if (clean === '' || /^\.+$/.test(clean)) return { name: isPage ? 'quail.html' : 'quail.md', mime, text: effect.text };
   const name = isPage
     ? /\.html$/i.test(clean)

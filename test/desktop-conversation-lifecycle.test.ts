@@ -107,6 +107,16 @@ describe('renaming an open conversation', () => {
     expect(invisible.ok).toBe(false);
   });
 
+  it('keeps emoji made of several and Persian spelling in a new title', async () => {
+    store.saveSession({ id: 's-j', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
+    const a = client();
+    const england = '🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
+    for (const title of ['👩\u200D💻 setup', '👨\u200D👩\u200D👧 trip', 'می\u200Cخواهم', `${england} match`]) {
+      await a.result('sessions.rename', { sessionId: 's-j', title });
+      expect(store.loadSession('s-j')?.title).toBe(title);
+    }
+  });
+
   it('still renames a conversation that is not open', async () => {
     store.saveSession({ id: 's-old', mode: 'chat', model: 'm', title: 'Old', cwd: root }, []);
     const a = client();

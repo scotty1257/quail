@@ -4,6 +4,7 @@ import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
+import { firstMessageTitle } from '../interaction/text';
 import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
@@ -509,7 +510,7 @@ export function repairTitles(clean: (content: string) => string): number {
   for (const r of rows) {
     // A session whose messages cannot be read has no first message to be named after.
     const first = readMessages(r.messages)?.find((m) => m.role === 'user')?.content ?? '';
-    update.run(clean(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null, r.id);
+    update.run(firstMessageTitle(clean(first)), r.id);
   }
   return rows.length;
 }

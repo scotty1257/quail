@@ -14,7 +14,7 @@ import { searchProvider } from '../../tools/web';
 import { tildify } from '../../util/format';
 import { prepareSpeech, stopSpeaking } from '../../voice';
 import { resolveSpeech } from '../../voice/tts';
-import { sessionTitle } from '../text';
+import { BLANK_TITLE, sessionTitle } from '../text';
 
 import { type CommandContext, wantedOn } from './host';
 
@@ -295,9 +295,11 @@ export function cmdRename(ctx: CommandContext) {
   const s = host.session();
   const notice = host.notice;
   if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
-  s.title = sessionTitle(args);
-  if (s.conversation.view.messages.length) store.renameSession(s.id, s.title);
-  notice(`Renamed to “${s.title}”`, 'ok');
+  const title = sessionTitle(args);
+  if (!title) return notice(BLANK_TITLE, 'error');
+  s.title = title;
+  if (s.conversation.view.messages.length) store.renameSession(s.id, title);
+  notice(`Renamed to “${title}”`, 'ok');
 }
 
 export async function cmdDoctor(ctx: CommandContext) {
