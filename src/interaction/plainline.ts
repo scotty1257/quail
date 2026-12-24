@@ -7,6 +7,11 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
  * itself written right to left needs none of them.
  */
 const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/**
+ * Half of a surrogate pair on its own: no character at all, and JSON writes each as six bytes, enough of them to push
+ * the largest card past a frame.
+ */
+const LONE_SURROGATE = /\p{Surrogate}/gu;
 
 /**
  * Whether text is one line of plain text of at most `max` UTF-16 units: no control character, line break or mark
@@ -17,13 +22,14 @@ export const isPlainLine = (v: unknown, max: number): v is string =>
 
 /**
  * A name as a label: control characters and line breaks become spaces, the marks that turn the reading direction
- * round are taken out, runs of space collapse, and anything past `max` is cut with an
- * ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
+ * round are taken out, a lone surrogate becomes the replacement mark, runs of space collapse, and anything past
+ * `max` is cut with an ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
  */
 export function plainLabel(text: string, max: number): string {
   const flat = text
     .replace(new RegExp(BIDI.source, 'g'), '')
     .replace(new RegExp(CONTROL.source, 'g'), ' ')
+    .replace(LONE_SURROGATE, '\ufffd')
     .replace(/\s+/g, ' ')
     .trim();
   if (flat.length <= max) return flat;

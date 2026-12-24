@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"grep","label":"foo","result":{"output":"src/a.ts:3: const foo = 1;","card":{"kind":"matches","query":"foo","files":[{"path":"src/a.ts","hits":[{"line":3,"text":"const foo = 1;","spans":[[6,9]]}]}],"total":4,"more":3}},"ms":41,"risk":"safe"}}

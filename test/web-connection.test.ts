@@ -9,7 +9,14 @@ import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from
 import * as store from '../src/store/db';
 import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
 import { liveActivity } from '../web/src/live';
-import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
+import {
+  applyFrame,
+  type ConversationState,
+  Conversations,
+  emptyConversation,
+  MAX_CARD_OUTPUT_CHARS,
+  trimOutputs,
+} from '../web/src/store';
 import { FakeOllama, held } from './fake-ollama';
 import { NO_LOCAL_SERVER } from './helpers';
 
@@ -1034,6 +1041,67 @@ describe('what a page keeps for commands', () => {
       0,
     );
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
+  });
+
+  it('keeps what a call with a card in its row printed, by its block, and no other call’s output', () => {
+    const matches = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    const table = { kind: 'table', columns: [{ label: 'A' }], rows: [['x']] };
+    const events = (id: string, name: string, card?: object) => [
+      { type: 'tool_start', id, name, label: id },
+      { type: 'tool_end', id, name, label: id, ms: 1, result: { output: `out ${id}`, summary: '', card } },
+    ];
+    let s = emptyConversation();
+    const run = [...events('c1', 'grep', matches), ...events('c2', 'mcp_q', table), ...events('c3', 'run_command')];
+    for (const [i, event] of run.entries()) {
+      s = applyFrame(s, { kind: 'event', sessionId: 's1', seq: i + 1, event } as unknown as EventFrame, 0);
+    }
+    const grep = s.transcript.blocks.find((b) => b.kind === 'tool' && b.callId === 'c1');
+    expect(s.cardOutputs).toEqual({ [grep?.id ?? '']: 'out c1' });
+    const reset = { kind: 'event', sessionId: 's1', seq: 99, controller: { kind: 'transcript.reset' } };
+    expect(applyFrame(s, reset as unknown as EventFrame, 0).cardOutputs).toEqual({});
+  });
+
+  it('drops the oldest of those outputs once they are too long together, and never the newest', () => {
+    const half = 'x'.repeat(MAX_CARD_OUTPUT_CHARS / 2);
+    const kept = trimOutputs({ a: half, b: 'y', c: half });
+    expect(Object.keys(kept)).toEqual(['b', 'c']);
+    expect(Object.keys(trimOutputs({ a: half, b: half }))).toEqual(['a', 'b']);
+    expect(Object.keys(trimOutputs({ a: 'y', b: half + half + half }))).toEqual(['b']);
+    const matches = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    let s = emptyConversation();
+    for (const [i, id] of ['c1', 'c2', 'c3'].entries()) {
+      const call = { id, name: 'grep', label: id };
+      const ended = {
+        type: 'tool_end',
+        ...call,
+        ms: 1,
+        result: { output: `${id}${half}`, summary: '', card: matches },
+      };
+      for (const [n, event] of [{ type: 'tool_start', ...call }, ended].entries()) {
+        const seq = i * 2 + n + 1;
+        s = applyFrame(s, { kind: 'event', sessionId: 's1', seq, event } as unknown as EventFrame, 0);
+      }
+    }
+    expect(Object.values(s.cardOutputs).map((output) => output.slice(0, 2))).toEqual(['c3']);
+  });
+
+  it('counts an output kept again for the same call as the newest', () => {
+    const matches = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    const third = 'x'.repeat(MAX_CARD_OUTPUT_CHARS / 2 - 10);
+    let s = emptyConversation();
+    let seq = 0;
+    const send = (event: object) => {
+      seq += 1;
+      s = applyFrame(s, { kind: 'event', sessionId: 's1', seq, event } as unknown as EventFrame, 0);
+    };
+    const end = (id: string, output: string) =>
+      send({ type: 'tool_end', id, name: 'grep', label: id, ms: 1, result: { output, summary: '', card: matches } });
+    for (const id of ['c1', 'c2']) {
+      send({ type: 'tool_start', id, name: 'grep', label: id });
+      end(id, `${id}${third}`);
+    }
+    end('c1', `again${third}`);
+    expect(Object.values(s.cardOutputs).map((output) => output.slice(0, 2))).toEqual(['c2', 'ag']);
   });
 
   it("keeps a work conversation's mode from the open reply, so the page does not draw it as a chat", async () => {

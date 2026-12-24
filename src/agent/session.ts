@@ -183,6 +183,12 @@ export interface SessionInit {
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
   rules?: Partial<Rules>;
+  /**
+   * The user sees this conversation on a surface that draws tool cards: the terminal app, or quail's page over the
+   * hub. The tools' text to the model depends on it (ToolContext.drawsCards), so it holds for the whole session, unlike
+   * TurnOptions.interactive, which says that a person can answer an approval. Off unless the surface says so.
+   */
+  drawsCards?: boolean;
   /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
   viewer3d?: Viewer3d;
   /** The conversation's mockups, shared the same way as viewer3d. */
@@ -338,6 +344,16 @@ export class Session {
   private makeAgent?: SessionInit['makeAgent'];
   /** The --allow and --deny rules this run was started with (kept when /resume switches sessions). */
   readonly cliRules?: Partial<Rules>;
+  /** Whether the user sees this conversation where tool cards are drawn (SessionInit.drawsCards). */
+  readonly drawsCards: boolean;
+
+  /**
+   * Whether the model may leave something to a card this turn. Not in Talk mode: the user hears the reply, and may not
+   * be looking.
+   */
+  get tellsOfCards(): boolean {
+    return this.drawsCards && !this.turn.spoken;
+  }
 
   constructor(o: SessionInit) {
     this.id = o.id ?? randomUUID();
@@ -363,6 +379,7 @@ export class Session {
     this.makeAgent = o.makeAgent;
     this.ephemeral = !!o.ephemeral;
     this.cliRules = o.rules;
+    this.drawsCards = o.drawsCards === true;
     this.viewer3d = o.viewer3d;
     this.mockups = o.mockups;
     this.settings = loadSettings(o.config, o.cwd, o.rules);
@@ -958,6 +975,7 @@ export class Session {
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       mockups: this.mockups,
+      drawsCards: this.tellsOfCards,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
       // Reminders may be appended to a stored tool result, hence startsWith.
@@ -1119,7 +1137,7 @@ export class Session {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
-    this.turn = {};
+    this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     await this.learnContextWindows();

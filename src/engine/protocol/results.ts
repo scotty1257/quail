@@ -340,6 +340,11 @@ export type MethodResults = {
   'memory.people': { people: MemoryEntity[] };
   'memory.profile': { profile: Profile | null };
   'episodes.list': { episodes: Episode[] };
+  /**
+   * The todo as the list has it after the change, which wins over what a card assumed, and when the change was made, by
+   * the clock of the event frames' `at`: a list card in a later frame knows better.
+   */
+  'todos.set': { todo: { id: number; text: string; due?: string; done: boolean }; at: number };
   'config.fields': { fields: FieldWithValue[] };
   /** `note` says what else the save changes: a saved voice the new speech engine can't use, and what it uses instead. */
   'config.set': { saved: true; applies: 'now' | 'restart'; note?: string };

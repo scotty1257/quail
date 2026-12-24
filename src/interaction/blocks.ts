@@ -1,5 +1,6 @@
 import type { AgentEvent, ApprovalAnswer, NoticeTone, NoticeTopic } from '../agent/events';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
+import type { CardDisplay } from './card';
 import type { Source } from './citations';
 import type { FinanceDisplay } from './finance';
 import type { MapDisplay } from './map';
@@ -72,6 +73,8 @@ export type Block =
       weather?: WeatherDisplay;
       /** The prices or company a finished finance call fetched, checked by readFinanceDisplay, for a client's card. */
       finance?: FinanceDisplay;
+      /** A finished call's display card, checked by readCardDisplay; a failed call has one only if it survives that. */
+      card?: CardDisplay;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**

@@ -3,17 +3,18 @@ import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
 import { lookUp } from '../apidocs/lookup';
+import { buildProblemsCard, type MatchHit } from '../interaction/card';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
-import { formatDiagnostics, uriToRel } from '../lsp/diagnostics';
-import type { Location, Position } from '../lsp/protocol';
+import { diagnosticCode, formatDiagnostics, listedDiagnostics, severityName, uriToRel } from '../lsp/diagnostics';
+import type { Diagnostic, Location, Position } from '../lsp/protocol';
 import { resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { withoutBrackets } from '../util/symbol';
-import { blockedFiles, rel, secretPathReason } from './fs';
+import { blockedFiles, type FoundMatch, matchesCard, rel, secretPathReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
 
@@ -88,17 +89,38 @@ export function locate(lines: string[], symbol: string, sentLine?: number): Posi
   return undefined;
 }
 
-async function snippet(cwd: string, loc: Location, context = 0): Promise<string> {
+/**
+ * The symbol's place on a line, when the server's range covers exactly its name. A range into a line that has changed
+ * since the server read it, or that covers an alias, gets no highlight rather than a wrong one.
+ */
+function symbolSpans(line: string, range: Location['range'], name: string): [number, number][] | undefined {
+  const { start, end } = range;
+  if (start.line !== end.line || line.slice(start.character, end.character) !== name) return undefined;
+  return [[start.character, end.character]];
+}
+
+/** A location as the model reads it (`context` lines from it, or the one) and as the card shows it. */
+async function snippet(
+  cwd: string,
+  loc: Location,
+  name: string,
+  context = 0,
+): Promise<{ text: string; found: FoundMatch }> {
   const path = uriToRel(loc.uri, cwd);
   const lines = await readLines(resolvePath(cwd, path));
   const at = loc.range.start.line;
-  if (!lines) return `${path}:${at + 1}`;
-  if (!context) return `${path}:${at + 1}: ${lines[at]?.trim().slice(0, 200) ?? ''}`;
+  const line = lines?.[at] ?? '';
+  const hit: MatchHit = { line: at + 1, text: line, spans: symbolSpans(line, loc.range, name) };
+  const shown = (text: string) => ({ text, found: { path, hit } });
+  if (!lines) return shown(`${path}:${at + 1}`);
+  if (!context) return shown(`${path}:${at + 1}: ${line.trim().slice(0, 200)}`);
   const end = Math.min(lines.length, at + context);
-  return `${path}:${at + 1}\n${lines
-    .slice(at, end)
-    .map((l, i) => `${String(at + i + 1).padStart(5)}  ${l}`)
-    .join('\n')}`;
+  return shown(
+    `${path}:${at + 1}\n${lines
+      .slice(at, end)
+      .map((l, i) => `${String(at + i + 1).padStart(5)}  ${l}`)
+      .join('\n')}`,
+  );
 }
 
 type Blocked = ReturnType<typeof blockedFiles>;
@@ -235,35 +257,73 @@ async function definitionsOf(ctx: ToolContext, symbol: string, blocked: Blocked)
 const DEFINITIONS_SHOWN = 10;
 const MATCHES_SHOWN = 60;
 
-async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
+async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked) {
   const hits = await definitionsOf(ctx, symbol, blocked);
   if (!hits.length) return undefined;
   const shown = hits.slice(0, DEFINITIONS_SHOWN);
   const list = shown.map((h) => `${h.file}:${h.line}: ${h.signature}`).join('\n');
   const more = hits.length > shown.length ? `\n(Showing the first ${shown.length} of ${hits.length} definitions.)` : '';
-  return elsewhereNote(symbol, shown) + list + more;
+  return {
+    text: elsewhereNote(symbol, shown) + list + more,
+    card: matchesCard(
+      symbol,
+      shown.map((h) => ({ path: h.file, hit: { line: h.line, text: h.signature } })),
+      { total: hits.length },
+    ),
+  };
 }
 
-async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string> {
+async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked) {
   const { name } = splitSymbol(symbol);
-  if (!name) return '';
+  if (!name) return { text: '' };
   const re = wholeWord(name);
+  const every = new RegExp(re.source, 'gu');
   const out: string[] = [];
-  let found = 0;
+  // Every line is counted; the first are shown.
+  let count = 0;
+  const found: FoundMatch[] = [];
+  let skipped = false;
   for (const f of projectFiles(ctx.cwd)) {
     const lines = await readLines(resolvePath(ctx.cwd, f));
-    if (!lines || lines.length > 20000) continue;
+    if (!lines) continue;
+    if (lines.length > 20000) {
+      skipped ||= !blocked.covers(resolvePath(ctx.cwd, f));
+      continue;
+    }
     // Checked only for files that match, so the note counts files that had something to show.
     if (lines.some((l) => re.test(l)) && blocked.test(resolvePath(ctx.cwd, f))) continue;
     lines.forEach((l, i) => {
-      if (re.test(l) && ++found <= MATCHES_SHOWN) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
+      if (!re.test(l) || ++count > MATCHES_SHOWN) return;
+      out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
+      const spans = [...l.matchAll(every)].map((m): [number, number] => [m.index, m.index + m[0].length]);
+      found.push({ path: f, hit: { line: i + 1, text: l, spans } });
     });
   }
-  if (found > out.length)
+  if (count > out.length)
     out.push(
-      `(Showing the first ${out.length} of ${found} lines with ${name}. Use grep with a path or glob for the rest.)`,
+      `(Showing the first ${out.length} of ${count} lines with ${name}. Use grep with a path or glob for the rest.)`,
     );
-  return out.join('\n');
+  return { text: out.join('\n'), card: matchesCard(symbol, found, { total: count, partial: skipped }) };
+}
+
+/** The most errors and warnings diagnostics lists. */
+const LISTED_PROBLEMS = 40;
+
+/** The card for the errors and warnings the text lists, or none for a clean file. */
+function problemsCard(file: string, diags: Diagnostic[]) {
+  const listed = listedDiagnostics(diags, 2);
+  if (!listed.length) return undefined;
+  return buildProblemsCard({
+    items: listed.slice(0, LISTED_PROBLEMS).map((d) => ({
+      file,
+      line: d.range.start.line + 1,
+      column: d.range.start.character + 1,
+      severity: severityName(d) === 'warning' ? ('warning' as const) : ('error' as const),
+      message: d.message,
+      code: diagnosticCode(d),
+    })),
+    more: Math.max(0, listed.length - LISTED_PROBLEMS),
+  });
 }
 
 /** What code_nav answers for a path it can't use, at once and with what to do instead; undefined for a file. */
@@ -330,11 +390,12 @@ export const codeNavTool = defineTool({
             summary: 'not checked',
           };
         }
-        const text = formatDiagnostics(rel(a.path), d, 2, 40);
+        const text = formatDiagnostics(rel(a.path), d, 2, LISTED_PROBLEMS);
         const errors = d.filter((x) => (x.severity ?? 1) === 1).length;
         return {
           output: text || `No errors or warnings in ${a.path}.`,
           summary: errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'clean',
+          card: problemsCard(rel(a.path), d),
         };
       } catch (e) {
         return {
@@ -384,13 +445,15 @@ export const codeNavTool = defineTool({
       const approximate = `[no language server: ${(e as Error).message}; showing approximate results]`;
       if (a.action === 'references') {
         const r = await grepReferences(ctx, a.symbol, blocked);
-        return { output: `${approximate}\n${note}${r || 'No matches.'}${blocked.note()}`, summary: 'text matches' };
+        const output = `${approximate}\n${note}${r.text || 'No matches.'}${blocked.note()}`;
+        return { output, summary: 'text matches', card: r.card };
       }
       const d = await fallbackDefinition(ctx, a.symbol, blocked);
       return {
-        output: `${approximate}\n${d ?? 'Not found in the repo map.'}${blocked.note()}`,
+        output: `${approximate}\n${d?.text ?? 'Not found in the repo map.'}${blocked.note()}`,
         summary: d ? 'repo map' : 'not found',
         isError: !d,
+        card: d?.card,
       };
     }
 
@@ -434,13 +497,19 @@ export const codeNavTool = defineTool({
       if (!locs.length)
         return { output: `${note}No ${a.action} found for ${a.symbol}.${blocked.note()}`, summary: 'none' };
       if (a.path && a.action === 'definition') note = await inheritedNote(ctx, a.symbol, locs);
+      const { name = '' } = splitSymbol(a.symbol);
       const shown = await Promise.all(
-        locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)),
+        locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, name, a.action === 'definition' ? 8 : 0)),
       );
       const more = locs.length > 60 ? `\n… ${locs.length - 60} more` : '';
       return {
-        output: note + shown.join(a.action === 'definition' ? '\n\n' : '\n') + more + blocked.note(),
+        output: note + shown.map((s) => s.text).join(a.action === 'definition' ? '\n\n' : '\n') + more + blocked.note(),
         summary: `${locs.length} location${locs.length === 1 ? '' : 's'}`,
+        card: matchesCard(
+          a.symbol,
+          shown.map((s) => s.found),
+          { total: locs.length },
+        ),
       };
     } catch (e) {
       return { output: `Language server error: ${(e as Error).message}`, isError: true };

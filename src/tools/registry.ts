@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { CardDisplay } from '../interaction/card';
 import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
@@ -51,6 +52,11 @@ export interface ToolContext {
    * build output. Unset when checkpoints are off, and then `rm -r`/`rm -f` always asks.
    */
   deleteRecoverable?: (paths: string[]) => boolean;
+  /**
+   * The user sees this conversation where quail draws its cards (Session.tellsOfCards), so a tool may tell the model
+   * that what it found is on one. Unset, it may not: nothing says there is a card, or the user listens to the reply.
+   */
+  drawsCards?: boolean;
   /** The session's plan (the plan tool reads and updates it). */
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;
@@ -151,6 +157,12 @@ export interface ToolResult {
    * or buildCompanyDisplay. Like `map`, the model never sees it.
    */
   finance?: FinanceDisplay;
+  /**
+   * A table, calculation, page, list, set of matches or problems, JSON tree or clock for the clients to draw, built
+   * with the builders in src/interaction/card.ts. Like `map`, the model never sees it. A failed call keeps it only
+   * when cardSurvivesFailure says so.
+   */
+  card?: CardDisplay;
 }
 
 /** A picture a tool saved for the user to see: its absolute path, and its type from its bytes. */

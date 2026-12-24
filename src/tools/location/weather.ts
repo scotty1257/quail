@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isTimeZone } from '../../interaction/card';
 import { buildWeatherDisplay } from '../../interaction/weather';
 import { defineTool, traitsFor } from '../registry';
 import { type Place, resolvePlace, sourceNote } from './geocode';
@@ -79,6 +80,22 @@ export async function meteo(p: Place, days: number, signal: AbortSignal): Promis
     ...(imp ? { temperature_unit: 'fahrenheit', wind_speed_unit: 'mph', precipitation_unit: 'inch' } : {}),
   });
   return getJson<Meteo>(`https://api.open-meteo.com/v1/forecast?${params}`, signal);
+}
+
+/**
+ * The IANA time zone a place is in, from a forecast request that asks for no weather. Throws when the reply names no
+ * zone a clock can be read in.
+ */
+export async function placeTimeZone(place: Place, signal: AbortSignal): Promise<string> {
+  const params = new URLSearchParams({
+    latitude: String(place.lat),
+    longitude: String(place.lon),
+    timezone: 'auto',
+  });
+  const url = `https://api.open-meteo.com/v1/forecast?${params}`;
+  const timeZone = (await getJson<Pick<Meteo, 'timezone'> | null>(url, signal))?.timezone;
+  if (!isTimeZone(timeZone)) throw new Error(`Couldn't get the time zone for ${place.label}. Try a city nearby.`);
+  return timeZone;
 }
 
 /** "Thursday 2:41 PM" at a UTC offset, independent of this machine's timezone. */

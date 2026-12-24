@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildCalcCard } from '../interaction/card';
 import {
   add,
   divide,
@@ -97,6 +98,12 @@ const ARITY: Record<string, [number, number]> = {
 };
 const arityOf = (name: string): [number, number] => ARITY[name] ?? [1, 1];
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 2 };
+/**
+ * Every name evaluate() knows. calcTex (src/interaction/calctex.ts) restates the grammar for the page, and its test
+ * walks these so that a name added here cannot be missed there.
+ */
+export const CALC_FUNCTIONS: readonly string[] = Object.keys(FUNCS);
+export const CALC_CONSTANTS: readonly string[] = Object.keys(CONSTS);
 
 /**
  * Evaluate an arithmetic expression without eval(). Throws, saying where and why, for one that can't be read or has no
@@ -283,8 +290,16 @@ export const calculateTool = defineTool({
       .map((p) => p.trim())
       .filter(Boolean);
     try {
-      const results = parts.map((p) => `${p} ${showResult(evaluate(p))}`);
-      return { output: results.join('\n'), summary: results.length === 1 ? results[0] : `${results.length} results` };
+      const answers = parts.map((p) => ({ expression: p, shown: showResult(evaluate(p)) }));
+      const results = answers.map((a) => `${a.expression} ${a.shown}`);
+      return {
+        output: results.join('\n'),
+        summary: results.length === 1 ? results[0] : `${results.length} results`,
+        // A rounded result keeps its ≈ on the card; an exact one is only the number.
+        card: buildCalcCard({
+          lines: answers.map((a) => ({ expression: a.expression, result: a.shown.replace(/^= /, '') })),
+        }),
+      };
     } catch (e) {
       const { message } = e as Error;
       return { output: message, isError: true, summary: message.replace(/ at position \d+ in "[\s\S]*$/, '') };

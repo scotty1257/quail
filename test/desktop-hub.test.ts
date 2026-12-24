@@ -5,9 +5,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Session as SessionStub } from '../src/agent/session';
 import { SPOKEN_CONTEXT } from '../src/agent/spoken';
 import { type Config, DEFAULTS } from '../src/config';
+import { type FramePort, serveChannel } from '../src/engine/channel';
 import { type ObservedEvent, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
-import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
+import { MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
@@ -1335,5 +1336,122 @@ describe('MCP servers', () => {
     } finally {
       mcp.stop();
     }
+  });
+});
+
+describe('todos.set (protocol 1.24)', () => {
+  /** A client on a real channel, so its frames are decoded and checked as a page's are. */
+  function channel(o: { signedIn?: () => boolean } = {}) {
+    const replies: ReplyFrame[] = [];
+    const state = { closed: false };
+    let receive: (text: string) => void = () => {};
+    const port: FramePort = {
+      post: (text) => {
+        const frame = JSON.parse(text) as Frame;
+        if (frame.kind === 'reply') replies.push(frame);
+      },
+      onMessage: (fn) => {
+        receive = fn;
+      },
+      onClose: () => {},
+      close: () => {
+        state.closed = true;
+      },
+    };
+    serveChannel(port, hub, { operator: false, ...o });
+    const hello = () =>
+      receive(
+        JSON.stringify({
+          kind: 'hello',
+          protocol: PROTOCOL,
+          client: { name: 't', version: '0' },
+          requires: [],
+        }),
+      );
+    const set = (params: string) =>
+      receive(`{"kind":"request","requestId":"t${++nextRequest}","method":"todos.set","params":${params}}`);
+    return { replies, state, hello, set };
+  }
+  const doneOf = (id: number) => store.listTodos(true).find((t) => t.id === id)?.done;
+
+  it('ticks and unticks a todo for any client, and answers with the todo as it is now', async () => {
+    const id = store.addTodo('Order seed', '2026-12-26');
+    const plain = store.addTodo('Clean the gutters');
+    const [a, b] = [client(), client()];
+    const before = Date.now();
+    const answer = await a.result('todos.set', { id, done: true });
+    expect(answer).toEqual({
+      todo: { id, text: 'Order seed', due: '2026-12-26', done: true },
+      at: expect.any(Number),
+    });
+    // The engine's own time of the change, for a page to set beside the times of the frames.
+    expect(answer.at).toBeGreaterThanOrEqual(before);
+    expect(answer.at).toBeLessThanOrEqual(Date.now());
+    // A second window whose card still shows it open.
+    expect(await b.result('todos.set', { id, done: true })).toMatchObject({ todo: { done: true } });
+    expect(doneOf(id)).toBe(1);
+    expect(await b.result('todos.set', { id, done: false })).toMatchObject({ todo: { done: false } });
+    expect(doneOf(id)).toBe(0);
+    expect(await a.result('todos.set', { id: plain, done: false })).toEqual({
+      todo: { id: plain, text: 'Clean the gutters', done: false },
+      at: expect.any(Number),
+    });
+    // Nothing is said in any conversation: the model sees the change the next time it lists.
+    expect([...a.events(), ...b.events()]).toEqual([]);
+  });
+
+  it('answers notFound for a todo deleted since, without its words, and changes no other', async () => {
+    const [id, other] = [store.addTodo('Secret errand'), store.addTodo('Clean')];
+    store.deleteTodo(id);
+    const reply = await client().call('todos.set', { id, done: true });
+    expect(reply).toMatchObject({
+      ok: false,
+      error: { code: 'notFound', message: 'This todo is no longer on your list.' },
+    });
+    expect(doneOf(other)).toBe(0);
+  });
+
+  it('refuses anything but a whole positive id and a yes or no before the store is touched', () => {
+    const id = store.addTodo('Feed');
+    const wrong = [
+      `{"id":"${id}","done":true}`,
+      `{"id":-${id},"done":true}`,
+      '{"id":0,"done":true}',
+      `{"id":${id}.5,"done":true}`,
+      '{"id":9007199254740992,"done":true}',
+      '{"id":1e999,"done":true}',
+      '{"id":null,"done":true}',
+      `{"id":[${id}],"done":true}`,
+      '{"done":true}',
+      `{"id":${id}}`,
+      `{"id":${id},"done":1}`,
+      `{"id":${id},"done":"true"}`,
+      `{"id":${id},"done":true,"text":"x"}`,
+      '[]',
+    ];
+    const write = vi.spyOn(store.getDb(), 'prepare');
+    for (const params of wrong) {
+      const c = channel();
+      c.hello();
+      c.set(params);
+      expect(c.replies, params).toMatchObject([{ ok: false, error: { code: 'invalid' } }]);
+    }
+    expect(write).not.toHaveBeenCalled();
+    write.mockRestore();
+    expect(doneOf(id)).toBe(0);
+  });
+
+  it('is refused to a client that may not change data: one signed out, and one that has not said hello', async () => {
+    const id = store.addTodo('Feed');
+    let signedIn = true;
+    const out = channel({ signedIn: () => signedIn });
+    out.hello();
+    signedIn = false;
+    out.set(`{"id":${id},"done":true}`);
+    expect(out.state.closed).toBe(true);
+    const early = channel();
+    early.set(`{"id":${id},"done":true}`);
+    await vi.waitFor(() => expect(early.replies).toMatchObject([{ ok: false, error: { code: 'invalid' } }]));
+    expect(doneOf(id)).toBe(0);
   });
 });

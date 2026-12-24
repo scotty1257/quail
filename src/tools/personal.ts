@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
-import { nowString } from '../clock';
+import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
+import { buildClockCard, buildListCard, CARD_MAX_ITEMS, type ListCard } from '../interaction/card';
+import { LIST_CARD_LINE } from '../interaction/strip';
 import { matching, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
@@ -8,7 +10,9 @@ import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { countOf, firstLines } from '../util/count';
 import { isBlank } from '../util/text';
-import { defineTool, type ToolResult, traitsFor } from './registry';
+import { resolvePlace, sourceNote } from './location/geocode';
+import { placeTimeZone } from './location/weather';
+import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -49,14 +53,79 @@ const blank = (kind: string): ToolResult => ({
   isError: true,
 });
 
+/**
+ * A list's text for the model, closed by LIST_CARD_LINE when the user sees a card with something on it. Where no card
+ * is drawn (ToolContext.drawsCards) the line would have the model leave out the list the user asked for.
+ */
+const listText = (lines: string[], none: string, card: ListCard | undefined, ctx: ToolContext): string =>
+  (ctx.drawsCards && card?.items.length ? [...lines, LIST_CARD_LINE] : lines).join('\n') || none;
+
+/**
+ * The open todos as a card, with the one an add or a done just touched marked. A todo just done is on this one card
+ * too, after the open ones, so the user sees it ticked off.
+ */
+function todosCard(open: store.Todo[], changed?: number): ListCard | undefined {
+  const touched = changed === undefined ? undefined : store.todoById(changed);
+  const items = touched?.done ? [...open, touched] : [...open];
+  const at = items.findIndex((t) => t.id === changed);
+  // On a list longer than a card, the todo this call is about takes the last place, not one among those left out.
+  if (at >= CARD_MAX_ITEMS) items.splice(CARD_MAX_ITEMS - 1, 0, ...items.splice(at, 1));
+  return buildListCard({ of: 'todos', items, changed });
+}
+
+/** The result with its card, or as it is when there is none to show. */
+const withCard = (result: ToolResult, card: ListCard | undefined): ToolResult => (card ? { ...result, card } : result);
+
+/**
+ * The place a `now` call names, or undefined for the user's own time. A small model fills in an argument it does not
+ * use with "", so a blank one is no place; the risk, the label and the run all ask here, so they cannot disagree.
+ */
+const placeAsked = (place?: string): string | undefined => place?.trim() || undefined;
+
+/** "14 hours ahead of the user", "5.5 hours behind the user" or "the same time as the user". */
+function fromUser(hours: number): string {
+  if (hours === 0) return 'the same time as the user';
+  const size = Math.abs(hours);
+  return `${size} ${size === 1 ? 'hour' : 'hours'} ${hours > 0 ? 'ahead of' : 'behind'} the user`;
+}
+
+/** The city a time zone is named after, "New York" for America/New_York: a name for the user's own clock. */
+const zoneCity = (timeZone: string): string => (timeZone.split('/').at(-1) ?? timeZone).replaceAll('_', ' ');
+
+/** The time in a named place, with a clock card that sets it beside the user's own. */
+async function nowIn(query: string, ctx: ToolContext): Promise<ToolResult> {
+  const place = await resolvePlace(ctx.config, query, ctx.signal);
+  const timeZone = await placeTimeZone(place, ctx.signal);
+  // Read once, after the lookups: they can take seconds, and the text and the card must agree.
+  const now = new Date();
+  const home = userTimeZone();
+  const card = buildClockCard({
+    at: now.getTime(),
+    zones: [
+      { label: zoneCity(home), timeZone: home },
+      { label: place.town ?? place.label, timeZone },
+    ],
+  });
+  return {
+    output: `${place.label}${sourceNote(place)}: ${timeIn(timeZone, now)}, ${fromUser(hoursAhead(timeZone, now))}.`,
+    summary: timeOfDayIn(timeZone, now),
+    ...(card ? { card } : {}),
+  };
+}
+
+/** `now`: the user's own date and time, or with `place` the time there. Only a place needs the network. */
 export const nowTool = defineTool({
   name: 'now',
-  description: 'Get the current local date and time.',
-  schema: z.object({}),
-  risk: 'safe',
+  description: "Get the current date and time: the user's own, or in another place.",
+  schema: z.object({
+    place: z.string().optional().describe("City or place to get the time for; leave out for the user's own time"),
+  }),
+  risk: (a) => (placeAsked(a.place) ? 'network' : 'safe'),
   traits: traitsFor({}),
-  async run() {
-    return nowString();
+  label: (a) => placeAsked(a.place) ?? '',
+  async run({ place }, ctx) {
+    const query = placeAsked(place);
+    return query ? nowIn(query, ctx) : nowString();
   },
 });
 
@@ -106,27 +175,33 @@ export const memoryTool = defineTool({
       lines.push(found.length > past.length ? 'Past conversations, the 3 closest:' : 'Past conversations:');
       for (const e of past) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
     }
-    return {
-      output: lines.join('\n') || 'Nothing found.',
-      summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
-    };
+    return withCard(
+      {
+        output: lines.join('\n') || 'Nothing found.',
+        summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
+      },
+      // Past conversations are in the text alone: with nothing else found, the card would say there is nothing.
+      hits.length || !past.length ? buildListCard({ of: 'memories', items: hits }) : undefined,
+    );
   },
 });
 
 const NOTE_ID = z.number().optional();
 
 /** Finds saved notes, the newest ones when there is no text. */
-function findNotes(text = ''): ToolResult {
-  const query = text.trim();
+function findNotes(text: string | undefined, ctx: ToolContext): ToolResult {
+  const query = (text ?? '').trim();
   if (query && !store.ftsQuery(query)) return unsearchable(query);
   const hits = store.searchNotes(query);
-  if (hits.length) return { output: firstOf(hits, 10, 'note').join('\n'), summary: countOf(hits.length, 'note') };
-  const all = store.searchNotes('').length;
-  if (!all) return { output: 'No notes.', summary: '0 notes' };
-  return {
-    output: `No note matches "${query}". There ${all === 1 ? 'is' : 'are'} ${countOf(all, 'note')}; leave out text to list the newest.`,
-    summary: 'no match',
-  };
+  const all = hits.length || store.searchNotes('').length;
+  if (all && !hits.length)
+    return {
+      output: `No note matches "${query}". There ${all === 1 ? 'is' : 'are'} ${countOf(all, 'note')}; leave out text to list the newest.`,
+      summary: 'no match',
+    };
+  const card = buildListCard({ of: 'notes', items: hits });
+  const lines = firstOf(hits, 10, 'note');
+  return withCard({ output: listText(lines, 'No notes.', card, ctx), summary: countOf(hits.length, 'note') }, card);
 }
 
 /** Deletes a saved note and answers with `done`. */
@@ -151,13 +226,13 @@ export const notesTool = defineTool({
   rereads: (a) => a.action === 'search',
   changes: (a) => a.action !== 'search',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
-  async run({ action, text, id }) {
+  async run({ action, text, id }, ctx) {
     if (action === 'add') {
       if (text === undefined || isBlank(text)) return blank('note');
       return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
     }
     if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
-    return findNotes(text);
+    return findNotes(text, ctx);
   },
 });
 
@@ -185,11 +260,11 @@ export const macNotesTool = defineTool({
     return `${a.action}${named ? ` "${named.slice(0, 40)}"` : ''}`;
   },
   preview: async (a) => (a.action === 'add' && a.text ? noteText(a.text, a.title) : undefined),
-  async run({ action, title, text, id }) {
+  async run({ action, title, text, id }, ctx) {
     if (action === 'delete') {
       return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
     }
-    if (action === 'search') return findNotes(text);
+    if (action === 'search') return findNotes(text, ctx);
     if (text === undefined || isBlank(text)) return blank('note');
     const note = noteText(text, title);
     try {
@@ -220,7 +295,7 @@ export const todosTool = defineTool({
   rereads: (a) => a.action === 'list',
   changes: (a) => a.action !== 'list',
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
-  async run({ action, text, due, id }) {
+  async run({ action, text, due, id }, ctx) {
     if (action === 'add') {
       if (text === undefined || isBlank(text)) return blank('todo');
       const day = due?.trim();
@@ -228,19 +303,19 @@ export const todosTool = defineTool({
       // could never be compared ("tomorrow" stays "tomorrow" forever).
       if (day && !(/^\d{4}-\d{2}-\d{2}$/.test(day) && parseWhen(day)))
         return { output: `"${due}" isn't a date. Give due as YYYY-MM-DD, or leave it out.`, isError: true };
-      return { output: `Added todo #${store.addTodo(text, day || undefined)}.`, summary: 'added' };
+      const added = store.addTodo(text, day || undefined);
+      return withCard({ output: `Added todo #${added}.`, summary: 'added' }, todosCard(store.listTodos(), added));
     }
     if (action === 'done' || action === 'delete') {
       if (id === undefined) return { output: 'id is required.', isError: true };
-      const ok = action === 'done' ? store.completeTodo(id) : store.deleteTodo(id);
-      return ok
-        ? { output: `Todo #${id} ${action === 'done' ? 'completed' : 'deleted'}.`, summary: action }
-        : { output: `No todo #${id}.`, isError: true };
+      const ok = action === 'done' ? store.setTodoDone(id, true) : store.deleteTodo(id);
+      if (!ok) return { output: `No todo #${id}.`, isError: true };
+      if (action === 'delete') return { output: `Todo #${id} deleted.`, summary: action };
+      return withCard({ output: `Todo #${id} completed.`, summary: action }, todosCard(store.listTodos(), id));
     }
     const items = store.listTodos();
-    return {
-      output: items.map((t) => `#${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n') || 'No open todos.',
-      summary: `${items.length} open`,
-    };
+    const card = todosCard(items);
+    const lines = items.map((t) => `#${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
+    return withCard({ output: listText(lines, 'No open todos.', card, ctx), summary: `${items.length} open` }, card);
   },
 });

@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"mcp__db__query","label":"commits","result":{"output":"2 of 5 rows","card":{"kind":"table","title":"Commits","columns":[{"label":"hash"},{"label":"lines","numeric":true}],"rows":[["7ce15a1c",12],["cafe36e2",null]],"more":3}},"ms":41,"risk":"safe"}}

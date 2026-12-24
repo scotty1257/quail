@@ -209,3 +209,9 @@ describe('latexToUnicode', () => {
     for (let at = 0; at <= whole.length; at++) expect(() => latexToUnicode(whole.slice(0, at))).not.toThrow();
   });
 });
+
+describe('text inside math', () => {
+  it('drops the braces of a nested group and draws an escaped backslash', () => {
+    expect(latexToUnicode('\\text{a{b}c \\^{} \\textbackslash{}d \\{e\\}}')).toBe('abc ^ \\d {e}');
+  });
+});

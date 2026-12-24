@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -41,6 +42,7 @@ import { effectFloor, surfaceAction } from '../surface';
 import { toggleTerminal } from '../terminal/live';
 import { type SidePane, sidePanes, subscribeTerminal, terminalOpen } from '../terminal/pane';
 import { thinkLine } from '../thinkmenu';
+import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
 import { floatingDock, trackDockHeight } from '../viewport';
@@ -309,6 +311,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     [connection, conversations, sessionId, setError],
   );
   const readImage = useCallback((path: string) => readToolImage(connection, sessionId, path), [connection, sessionId]);
+  const onTick = useMemo(() => tickTodo(connection), [connection]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const title = state?.status.title;
   const model = state?.status.model || undefined;
@@ -583,6 +586,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 onAnswer={answer}
                 folder={state.status.cwd}
                 lastOutput={state.lastOutput}
+                cardOutputs={state.cardOutputs}
                 mode={state.status.mode}
                 live={state.status.busy}
                 draft={state.draft}
@@ -591,6 +595,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 actionsFor={actionsFor}
                 onError={setError}
                 readImage={readImage}
+                onTick={onTick}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}

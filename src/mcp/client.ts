@@ -1,4 +1,6 @@
 import { relative } from 'node:path';
+import { CARD_MAX_TITLE, type TableCard, tableFromJson } from '../interaction/card';
+import { plainLabel } from '../interaction/plainline';
 import type { ShownImage, ToolResult } from '../tools/registry';
 import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from '../tools/toolimages';
 import { uprightPhoto } from '../util/convertpicture';
@@ -334,7 +336,7 @@ export class McpClient {
   ): Promise<ToolResult> {
     if (!this.alive) return this.downResult();
     const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply | null;
-    return callResult(r, images);
+    return callResult(name, r, images);
   }
 
   /** The error result for a call to a server that isn't running. */
@@ -495,10 +497,42 @@ function keepImagePart(data: string | undefined, cwd: string): { line: string; s
 }
 
 /**
+ * The longest reply text parsed in the hope that it is rows: a card shows 200 of them, and a larger blob is not worth
+ * a second parse of what the model already reads as text.
+ */
+const MAX_TABLE_JSON = 2_000_000;
+
+/** The reply's text parts as JSON, or undefined when they are not, as a whole, an object or array within the limit. */
+function jsonText(r: CallReply): unknown {
+  const text = (r.content ?? []).flatMap((c) => (c.type === 'text' ? [c.text ?? ''] : [])).join('\n');
+  if (text.length > MAX_TABLE_JSON || !/^\s*[[{]/.test(text)) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The table card for a reply that is rows, titled by the tool. Structured content is read first; when it makes no
+ * table (it is not rows, or null) the text is tried. A failed call has no card.
+ */
+function replyTable(tool: string, r: CallReply): TableCard | undefined {
+  if (r.isError) return undefined;
+  const card = tableFromJson(r.structuredContent) ?? tableFromJson(jsonText(r));
+  const title = plainLabel(tool, CARD_MAX_TITLE);
+  return card && title ? { ...card, title } : card;
+}
+
+/**
  * A tools/call reply as a tool result: text parts joined, other content named, structured content as a fallback. A
  * server may answer a call that has nothing to say with a null result.
  */
-async function callResult(reply: CallReply | null | undefined, o?: CallImageOptions): Promise<ToolResult> {
+async function callResult(
+  tool: string,
+  reply: CallReply | null | undefined,
+  o?: CallImageOptions,
+): Promise<ToolResult> {
   const r = reply ?? {};
   const shownImages: ShownImage[] = [];
   const toModel: string[] = [];
@@ -523,12 +557,14 @@ async function callResult(reply: CallReply | null | undefined, o?: CallImageOpti
   let output = parts.join('\n').trim();
   if (!output && r.structuredContent !== undefined) output = JSON.stringify(r.structuredContent, null, 2);
   const first = output.split('\n')[0] ?? '';
+  const card = replyTable(tool, r);
   return {
     output: output || '(no output)',
     isError: !!r.isError,
     summary: r.isError ? first.slice(0, 80) || 'error' : countOf(output.split('\n').length, 'line'),
     ...(shownImages.length ? { shownImages } : {}),
     ...(toModel.length ? { images: toModel } : {}),
+    ...(card ? { card } : {}),
   };
 }
 

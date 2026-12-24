@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { diffOpen, setDiffOpen } from '../web/src/diffpane';
 import { effectFloor } from '../web/src/surface';
 import { COPY_REFUSED } from '../web/src/views/MessageActions';
-import { installFakeWindow } from './fake-dom';
+import { FakeEvent, installFakeWindow } from './fake-dom';
 
 /*
  * Switching from one open conversation to another (a row under Recent) renders the same <Conversation> with a new
@@ -46,6 +46,73 @@ beforeAll(async () => {
   ({ emptyConversation } = await import('../web/src/store'));
 });
 afterAll(() => vi.unstubAllGlobals());
+
+describe('a tool row with a card', () => {
+  it('has the output the conversation kept for it', async () => {
+    const card = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    const grep = { id: 'g1', callId: 'g1', kind: 'tool', turnId: 't1', name: 'grep', label: 'needle', state: 'done' };
+    const blocks = [
+      { id: 'u', kind: 'user', turnId: 't1', text: 'Look' },
+      { ...grep, card },
+    ];
+    const empty = emptyConversation();
+    const state = {
+      ...empty,
+      caughtUp: true,
+      status: { ...empty.status, mode: 'work' },
+      transcript: { ...empty.transcript, blocks },
+      cardOutputs: { g1: 'what grep printed' },
+    };
+    const connection = {
+      onEvent: () => () => {},
+      onState: () => () => {},
+      offers: () => false,
+      capabilities: [],
+      request: async () => ({}),
+    } as never;
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId: 's' })));
+    const press = (words: string) =>
+      act(async () => {
+        const [button] = container.findAll((n) => n.localName === 'button' && n.textContent.includes(words));
+        button.dispatchEvent(new FakeEvent('click'));
+      });
+    await press('needle');
+    await press('Show output');
+    expect(container.querySelector('.tool-card-output')?.textContent).toBe('what grep printed');
+    await act(async () => root.unmount());
+  });
+});
+
+describe('a todo on its card', () => {
+  it('is ticked through the page’s own connection', async () => {
+    const card = { kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] };
+    const blocks = [
+      { id: 'u', kind: 'user', turnId: 't1', text: 'What is left?' },
+      { id: 'l1', callId: 'l1', kind: 'tool', turnId: 't1', name: 'todos', label: 'list', state: 'done', card },
+    ];
+    const empty = emptyConversation();
+    const state = { ...empty, caughtUp: true, transcript: { ...empty.transcript, blocks } };
+    const request = vi.fn(async (method: string) =>
+      method === 'todos.set' ? { todo: { id: 7, text: 'Feed', done: true }, at: 1 } : {},
+    );
+    const listen = () => () => {};
+    const connection = { onEvent: listen, onState: listen, offers: () => false, capabilities: [], request } as never;
+    const conversations = { subscribe: listen, get: () => state, resets: () => 0 } as never;
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId: 's' })));
+    const box = () => container.querySelector('[role="checkbox"]');
+    await act(async () => void box()?.dispatchEvent(new FakeEvent('click')));
+    expect(request).toHaveBeenCalledWith('todos.set', { id: 7, done: true });
+    expect(box()?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => root.unmount());
+  });
+});
 
 describe('after switching conversations', () => {
   it('a command in the second one still has its effect on the page (/settings, /copy, /export)', async () => {

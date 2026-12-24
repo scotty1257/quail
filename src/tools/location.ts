@@ -9,9 +9,9 @@ import { defineTool, traitsFor } from './registry';
 
 /**
  * Location tools: where the user is, what's nearby, how to get somewhere, and the weather there. All keyless:
- * OpenStreetMap (Nominatim geocoding, Overpass places, OSRM routing), Open-Meteo (weather, timezones) and, when no
- * location is configured, an approximate IP lookup (ipwho.is). Each lives in src/tools/location/; this module defines
- * `location` itself and gathers the set.
+ * OpenStreetMap (Nominatim geocoding, Overpass places, OSRM routing), Open-Meteo (weather, timezones, the climb of a
+ * bike or foot route) and, when no location is configured, an approximate IP lookup (ipwho.is). Each lives in
+ * src/tools/location/; this module defines `location` itself and gathers the set.
  */
 
 /** `location`: where the user is, or where a named place is, with its timezone and local time. */

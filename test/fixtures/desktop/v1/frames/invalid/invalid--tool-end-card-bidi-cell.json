@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"mcp__db__query","label":"commits","result":{"output":"x","card":{"kind":"table","columns":[{"label":"file"}],"rows":[["gnp\u202e.exe"]]}},"ms":41,"risk":"safe"}}

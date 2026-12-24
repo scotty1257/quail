@@ -1,6 +1,7 @@
 import {
   Activity as ActivityGlyph,
   AppWindow as AppWindowGlyph,
+  ArrowUp as ArrowUpGlyph,
   Attachment as AttachmentGlyph,
   Brain as BrainGlyph,
   Bug as BugGlyph,
@@ -23,6 +24,7 @@ import {
   Journal as JournalGlyph,
   Laptop as LaptopGlyph,
   LogOut as LogOutGlyph,
+  MapPin as MapPinGlyph,
   Microphone as MicrophoneGlyph,
   Minus as MinusGlyph,
   MoreHoriz as MoreHorizGlyph,
@@ -56,12 +58,15 @@ import {
   Undo as UndoGlyph,
   User as UserGlyph,
   Voice as VoiceGlyph,
+  WarningTriangle as WarningTriangleGlyph,
   Wind as WindGlyph,
+  XmarkCircle as XmarkCircleGlyph,
   Xmark as XmarkGlyph,
   ZoomIn as ZoomInGlyph,
   ZoomOut as ZoomOutGlyph,
 } from 'iconoir-react';
 import { type ComponentType, createElement, type SVGProps } from 'react';
+import type { MapTurn } from '../../src/interaction/map';
 
 /** An icon as Astryx's Icon, its menus and its SideNav take one: a component drawing an SVG. */
 export type AppIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -89,6 +94,7 @@ function iconoir(Glyph: AppIcon, name: string): AppIcon {
 // imported from iconoir-react in a view, so every icon carries its class.
 export const Activity = iconoir(ActivityGlyph, 'activity');
 export const AppWindow = iconoir(AppWindowGlyph, 'app-window');
+export const ArrowUp = iconoir(ArrowUpGlyph, 'arrow-up');
 export const Attachment = iconoir(AttachmentGlyph, 'attachment');
 export const Brain = iconoir(BrainGlyph, 'brain');
 export const Bug = iconoir(BugGlyph, 'bug');
@@ -144,8 +150,10 @@ export const Trash = iconoir(TrashGlyph, 'trash');
 export const Undo = iconoir(UndoGlyph, 'undo');
 export const User = iconoir(UserGlyph, 'user');
 export const Voice = iconoir(VoiceGlyph, 'voice');
+export const WarningTriangle = iconoir(WarningTriangleGlyph, 'warning-triangle');
 export const Wind = iconoir(WindGlyph, 'wind');
 export const Xmark = iconoir(XmarkGlyph, 'xmark');
+export const XmarkCircle = iconoir(XmarkCircleGlyph, 'xmark-circle');
 export const ZoomIn = iconoir(ZoomInGlyph, 'zoom-in');
 export const ZoomOut = iconoir(ZoomOutGlyph, 'zoom-out');
 
@@ -190,6 +198,40 @@ const sunGlyph = (arrowhead: string) => (props: SVGProps<SVGSVGElement>) =>
 
 export const Sunrise = iconoir(sunGlyph('M9 6l3-3 3 3'), 'sunrise');
 export const Sunset = iconoir(sunGlyph('M9 7l3 3 3-3'), 'sunset');
+
+/** One path in Iconoir's 24px grid and 1.5 stroke. */
+const pathGlyph = (d: string) => (props: SVGProps<SVGSVGElement>) =>
+  createElement(
+    'svg',
+    {
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.5,
+      strokeLinecap: 'round' as const,
+      strokeLinejoin: 'round' as const,
+      ...props,
+    },
+    createElement('path', { d }),
+  );
+
+/**
+ * The arrow beside each step of a route. Iconoir's own turn icons are too busy at the size of a line of text, so these
+ * are drawn here; arriving is its map pin.
+ */
+export const TURN_ICONS: Record<MapTurn, AppIcon> = {
+  depart: iconoir(pathGlyph('M12 21v-8M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'), 'turn-depart'),
+  left: iconoir(pathGlyph('M18 20v-7a4 4 0 0 0-4-4H5M9 13L5 9l4-4'), 'turn-left'),
+  right: iconoir(pathGlyph('M6 20v-7a4 4 0 0 1 4-4h9M15 13l4-4-4-4'), 'turn-right'),
+  straight: iconoir(pathGlyph('M12 20V4M7 9l5-5 5 5'), 'turn-straight'),
+  uturn: iconoir(pathGlyph('M18 20V9a5 5 0 0 0-10 0v8M4 13l4 4 4-4'), 'turn-uturn'),
+  roundabout: iconoir(
+    pathGlyph('M9.5 21v-5M9.5 16a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM14 11.5h7M18 8.5l3 3-3 3'),
+    'turn-roundabout',
+  ),
+  merge: iconoir(pathGlyph('M12 4v7c0 4-5 4-5 9M12 11c0 4 5 4 5 9M8 8l4-4 4 4'), 'turn-merge'),
+  arrive: iconoir(MapPinGlyph, 'turn-arrive'),
+};
 
 /** An icon with nothing in it: the room a tick takes, for a menu's rows without one, so every label starts on one edge. */
 function BlankGlyph(props: SVGProps<SVGSVGElement>) {

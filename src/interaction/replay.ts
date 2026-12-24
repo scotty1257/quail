@@ -1,11 +1,21 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
-import { saidAt, shownFinance, shownImages, shownMap, shownSources, shownText, shownWeather } from '../agent/request';
+import {
+  saidAt,
+  shownCard,
+  shownFinance,
+  shownImages,
+  shownMap,
+  shownSources,
+  shownText,
+  shownWeather,
+} from '../agent/request';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
+import { keptCard } from './card';
 import { answerSummary } from './question';
 import { INTERRUPTED, replyShown } from './strip';
 
@@ -73,14 +83,18 @@ function storedResults(messages: readonly Message[], index: number): (Message | 
  * a reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as
  * it did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
  * kept, and with the map a place result found, the sources a search found, the pictures a tool made, the forecast a
- * weather result fetched and the card a finance result carries. A call whose result is missing ends as "earlier" too.
+ * weather result fetched, the card a finance result carries and its display card. A call whose result is missing ends
+ * as "earlier" too. A call that ends failed keeps only a card that survives a failure, as it did live.
  */
 export function replayedResults(messages: readonly Message[], index: number): ToolResult[] {
   const calls = messages[index]?.tool_calls ?? [];
   return storedResults(messages, index).map((result, k): ToolResult => {
+    const card = result && shownCard(result);
+    const failedCard = keptCard(card, true);
+    const whenFailed = failedCard ? { card: failedCard } : {};
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
-      return { output: asAnswered(result.content), isError: true, summary: 'interrupted' };
+      return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
     if (answered) return answered;
@@ -97,6 +111,7 @@ export function replayedResults(messages: readonly Message[], index: number): To
       ...(images ? { shownImages: images } : {}),
       ...(weather ? { weather } : {}),
       ...(finance ? { finance } : {}),
+      ...(card ? { card } : {}),
     };
   });
 }

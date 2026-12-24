@@ -32,6 +32,12 @@ private let placeDetails: [Field] = [
 /// A route's length in metres or its time in seconds: from nothing to past any road.
 private let measure: Rule = .numberIn(0...100_000_000)
 
+/// One direction of a route (src/interaction/map.ts MapStep).
+private let mapStep: [Field] = [
+    req("text", .plainText(max: 120, min: 1)), req("distance", measure),
+    req("turn", .oneOf(["depart", "left", "right", "straight", "uturn", "roundabout", "merge", "arrive"])),
+]
+
 /// The map a place or route result carries (src/interaction/map.ts MapDisplay). Strict all the way down, unlike the
 /// rest of a tool result: at most 50 points and 500 route vertices, every coordinate in range.
 private let mapFields: [Field] = [
@@ -40,11 +46,15 @@ private let mapFields: [Field] = [
     opt("route", .arrayOf(.tuple([latitude, longitude]), min: 2, max: 500)),
     opt("travel", .oneOf(["car", "bike", "foot"])),
     opt("distance", measure), opt("duration", measure),
+    opt("steps", .arrayOf(.strict(mapStep), min: 0, max: 25)),
+    opt("profile", .arrayOf(.numberIn(-20_000...20_000), min: 2, max: 100)),
+    opt("climb", measure), opt("descent", measure),
 ]
 
-/// Whether an object is a map: its fields, and at least one place to show.
+/// Whether an object is a map: its fields, at least one place to show, and a route under any profile.
 func isMapDisplay(_ object: [String: JSONValue]) -> Bool {
     guard matchesObject(object, mapFields, strict: true) else { return false }
+    guard object["profile"] == nil || object["route"] != nil else { return false }
     return !(object["points"]?.arrayValue ?? []).isEmpty || object["origin"] != nil
 }
 

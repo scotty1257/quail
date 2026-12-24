@@ -358,7 +358,9 @@ sees it, and a line replayed from a saved conversation carries the card its resu
 
 ## Protocol 1.24
 
-1.24 adds one optional parameter and two optional fields, and changes no earlier shape. A `memory.list` reply gives as
+1.24 adds one method, one optional parameter and optional fields, and changes no earlier shape.
+
+A `memory.list` reply gives as
 many memories as fit in one frame, newest first, and says in `more` how many older ones it left out; a reply that holds
 them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
 `kind`, `query` and `entity`. A uid no memory has is `notFound`.
@@ -366,6 +368,52 @@ them all has no `more`. `after`, the uid of the last memory a reply gave, asks f
 The `file` of a `viewer.scene`'s scene (1.4) carries an optional `openedAt`: when the part was opened, in whole
 milliseconds since 1970. Opening the same file again leaves `meshId` as it was and moves `openedAt` on, so a client
 whose owner had put its viewer away can show it again. A scene saved before 1.24 has none.
+
+A `tool_end` event's `result` may carry a `card`, for a client to draw. It has one of eight shapes, named by `kind`:
+
+- `table`: `{ title?, columns, rows, more? }`. `columns` is 1 to 12 of `{ label, numeric? }`; `rows` is 0 to 200 lists,
+  each as long as `columns`, of strings, numbers, booleans and nulls. `title` is at most 80, a `label` at most 40, a
+  string cell at most 200, and all the string cells together at most 100,000.
+- `calc`: `{ lines, more? }`, 1 to 8 of `{ expression, result }`, each at most 200. `result` starts with `≈ `
+  when it is rounded, which stands in place of the equals sign. `more` counts the lines left out.
+- `page`: `{ url, site, title, description?, words, minutes, published?, cut? }`. `url` is an `http` or `https`
+  address with no user name or password, written as a URL parser writes it, at most 2048. `site` and `title` are at
+  most 200, `description` at most 300, and `published` is a real day written `YYYY-MM-DD`.
+- `list`: `{ of, items, changed?, more? }`. `of` is `todos`, `notes` or `memories`; `items` is 0 to 50 of
+  `{ id, text, due?, done?, created? }`, `text` at most 500, `due` at most 80, `created` in milliseconds since 1970.
+  `changed` is the id that was just added or ticked.
+- `matches`: `{ query?, files, total, more?, partial? }`. `files` is 1 to 30 of `{ path, hits }`, a `path` at most 1024,
+  and `hits` of `{ line, text, spans? }`, at most 200 in all. `query` is at most 200 and `text` at most 300. `spans` are
+  `[start, end]` offsets into `text` in UTF-16 units, in order and apart. `total` is every match found, and equals the
+  hits shown plus `more`. With `partial` the search did not count everything (it stopped at a cap or left a file
+  unsearched), so `total` is only a floor.
+- `problems`: `{ items, more? }`, 1 to 50 of `{ file, line?, column?, severity, message, code? }`. `severity` is
+  `error` or `warning`; `file` is at most 1024, `message` at most 300 and `code` at most 80.
+- `json`: `{ text }`, valid JSON of at most 65,536, nested at most 100 deep, whose strings and keys are all one line of
+  plain text.
+- `clock`: `{ at, zones }`. `at` is a moment in milliseconds since 1970; `zones` is 1 to 3 of `{ label, timeZone }`,
+  `label` at most 80 and `timeZone` an IANA name.
+
+`cut`, `done` and `partial` are only ever `true`, `numeric` likewise, and `more` is one or more. Lengths are in UTF-16
+units. Every string is one line with no control character and no mark that turns the reading direction round; only a
+table cell and a matched line may be empty. Like the map it is strict: a frame whose card has an unknown kind or key or
+a value out of range is refused. A failed call's result carries a card only when it is a `problems` card. The model
+never sees it, and a line replayed from a saved conversation carries the card its result was saved with.
+
+A route's `map` (1.14) also gains `steps`, 0 to 25 of `{ text, distance, turn }` (`text` one plain line of at most 120,
+`distance` in metres, `turn` one of `depart`, `left`, `right`, `straight`, `uturn`, `roundabout`, `merge` and
+`arrive`); `profile`, 2 to 100 elevations in metres, between -20000 and 20000, evenly spaced along `route`, which it
+needs; and `climb` and `descent`, in metres, zero or more.
+
+`todos.set` (hub only, as the other data methods) ticks a todo of the user's list or unticks it, for the boxes of a
+`list` card of `todos`. It takes `id`, the card item's, a whole number of one or more, and `done`, true or false; both
+are required and no other key is taken. The reply is `{ todo: { id, text, due?, done }, at }`, the todo as the list has
+it now: show that `done`, not the one that was asked for. `at` is when the change was made, in whole milliseconds since
+1970, by the clock of the event frames' `at`: a `list` card in a frame with a later one knows better. Asking for the
+state a todo is already in succeeds. An `id` that is not on the list is `notFound` and changes nothing. An id is not
+used again after its todo is deleted by a quail of this version or later; an older one, on the same list, may give it to
+the next todo. No event follows, and the model is not told: it sees the change with the next chat message, which carries
+the open todos, or the next time it lists them.
 
 ## Protocol 1.25
 

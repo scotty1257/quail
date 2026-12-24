@@ -150,6 +150,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     model,
     ...savedConversation(resumed),
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
+    drawsCards: !headlessRun,
   });
   if (values.think) session.think = thinkOf(onLevel(config, session.model, mode));
   if (values['no-think']) session.think = false;

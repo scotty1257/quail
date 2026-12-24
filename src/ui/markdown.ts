@@ -310,20 +310,37 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
   return [row(label + more), ...rows].join('\n');
 }
 
-function table(t: Tokens.Table, width: number, sources?: readonly Source[]): string {
-  const head = t.header.map((h) => chalk.bold(inline(h.tokens, (s) => hex(theme.cream)(s), sources)));
-  const rows = t.rows.map((r) => r.map((cell) => inline(cell.tokens, undefined, sources)));
-  const all = [head, ...rows];
-  const widths = head.map((_, i) => Math.max(...all.map((r) => stringWidth(r[i] ?? ''))));
-  const total = widths.reduce((a, b) => a + b, 0) + widths.length * 3 + 1;
-  // Shrink the widest column first so short columns keep their natural width.
-  let excess = total - width;
+/** The narrowest a column is squeezed to; one that is narrower to begin with keeps its own width. */
+export const COLUMN_MIN = 6;
+
+/**
+ * The width of each column of a box no wider than `width`: its widest cell, the widest column shrunk first so that
+ * short columns keep their natural width. Columns are not shrunk under COLUMN_MIN, so many of them can still be wider.
+ */
+export function columnWidths(rows: string[][], width: number): number[] {
+  const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => stringWidth(r[i] ?? ''))));
+  let excess = widths.reduce((a, b) => a + b, 0) + widths.length * 3 + 1 - width;
   while (excess > 0) {
     const widest = widths.indexOf(Math.max(...widths));
-    if (widths[widest] <= 6) break;
+    if (widths[widest] <= COLUMN_MIN) break;
     widths[widest]--;
     excess--;
   }
+  return widths;
+}
+
+/**
+ * A ruled table as lines: a header, a rule and the rows, a cell too long for its column wrapped onto more lines.
+ * `numeric` sets a column against its right edge ('center' is markdown's other alignment). Only the rules are
+ * coloured; cells are drawn as given.
+ */
+export function boxTable(
+  header: string[],
+  rows: string[][],
+  numeric: readonly (boolean | 'center')[],
+  width: number,
+): string[] {
+  const widths = columnWidths([header, ...rows], width);
   const b = (s: string) => hex(theme.border)(s);
   const line = (l: string, m: string, r: string) => b(l + widths.map((w) => '─'.repeat(w + 2)).join(m) + r);
   const renderRow = (cells: string[]) => {
@@ -337,19 +354,29 @@ function table(t: Tokens.Table, width: number, sources?: readonly Source[]): str
             .map((w, i) => {
               const s = w[k] ?? '';
               const pad = widths[i] - stringWidth(s);
-              const align = t.align[i];
-              const left = align === 'right' ? pad : align === 'center' ? Math.floor(pad / 2) : 0;
+              const left = numeric[i] === 'center' ? Math.floor(pad / 2) : numeric[i] ? pad : 0;
               return ' ' + ' '.repeat(left) + s + ' '.repeat(pad - left) + ' ';
             })
             .join(b('│')) +
           b('│'),
       );
     }
-    return out.join('\n');
+    return out;
   };
-  return [line('╭', '┬', '╮'), renderRow(head), line('├', '┼', '┤'), ...rows.map(renderRow), line('╰', '┴', '╯')].join(
-    '\n',
-  );
+  return [
+    line('╭', '┬', '╮'),
+    ...renderRow(header),
+    line('├', '┼', '┤'),
+    ...rows.flatMap(renderRow),
+    line('╰', '┴', '╯'),
+  ];
+}
+
+function table(t: Tokens.Table, width: number, sources?: readonly Source[]): string {
+  const head = t.header.map((h) => chalk.bold(inline(h.tokens, (s) => hex(theme.cream)(s), sources)));
+  const rows = t.rows.map((r) => r.map((cell) => inline(cell.tokens, undefined, sources)));
+  const align = t.align.map((a) => (a === 'center' ? 'center' : a === 'right'));
+  return boxTable(head, rows, align, width).join('\n');
 }
 
 function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {}): string {

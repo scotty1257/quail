@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"todos","label":"list","result":{"output":"2 todos","card":{"kind":"list","of":"todos","items":[{"id":3,"text":"Renew passport","due":"2026-12-31","done":true,"created":1797000000000}],"changed":3,"more":1}},"ms":41,"risk":"safe"}}

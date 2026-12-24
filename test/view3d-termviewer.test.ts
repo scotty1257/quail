@@ -443,7 +443,7 @@ describe('the terminal viewer server', () => {
     expect(p.frames.some((f) => f.kind === 'log' && /not binary/.test(f.text))).toBe(true);
   });
 
-  it('serves no method but the viewer: turns, sessions and settings are refused', async () => {
+  it('serves no method but the viewer: turns, sessions, settings and todos are refused', async () => {
     const { port, token } = await served();
     const { page: p } = await page(port, token);
     const asks: [string, Record<string, unknown>][] = [
@@ -451,6 +451,7 @@ describe('the terminal viewer server', () => {
       ['session.open', { mode: 'chat', cwd: project }],
       ['config.set', { key: 'model', value: 'x' }],
       ['sessions.list', {}],
+      ['todos.set', { id: 1, done: true }],
     ];
     for (const [method, params] of asks) {
       const reply = await p.request(method, params);

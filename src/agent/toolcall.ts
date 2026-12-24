@@ -9,7 +9,7 @@ import { RepeatedCalls } from './repeats';
 import { unwrapCall } from './request';
 
 /** What a stored tool result keeps for the transcript only (see StoredMessage): never sent to the model. */
-export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance'>;
+export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance' | 'card'>;
 
 /**
  * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a
@@ -216,8 +216,8 @@ export class CallAnswer {
 
   /**
    * Write the tool result the model reads, with any images it should see alongside (a screenshot). `shown` (a map,
-   * sources, pictures, a forecast) is kept beside the stored result for a reopened transcript to draw; the model never
-   * sees it.
+   * sources, pictures, a forecast, a card) is kept beside the stored result for a reopened transcript to draw; the
+   * model never sees it.
    */
   answer(content: string, images?: string[], shown?: ShownBeside) {
     this.write(content, images, shown);

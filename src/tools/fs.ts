@@ -3,6 +3,13 @@ import { constants, existsSync } from 'node:fs';
 import { access, lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  buildMatchesCard,
+  CARD_MAX_DESCRIPTION,
+  CARD_MAX_HITS,
+  type MatchFile,
+  type MatchHit,
+} from '../interaction/card';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
 import { decodeText, linesIn, linesInFile } from '../util/filetext';
@@ -11,7 +18,7 @@ import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
 import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
-import { defineTool, givenNumber, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -398,7 +405,12 @@ export const grepTool = defineTool({
     const args = ['--json', '-m', String(PER_FILE_CAP + 1), ...which];
     const searchFor = async (regex: string): Promise<GrepResult> => {
       const search = (flags: string[]) =>
-        searchWithRg([...args, ...flags, '--regexp', regex, '--', target], target, root, ctx, blocked, nothingNote);
+        searchWithRg(
+          [...args, ...flags, '--regexp', regex, '--', target],
+          { query: regex, target, root, nothingNote },
+          ctx,
+          blocked,
+        );
       // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
       // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
       const withCaseRetry = async (flags: string[]) => {
@@ -450,7 +462,7 @@ const invalidGlob = (glob: string, advice?: string): GrepResult => ({
 /** Whether a search failed on a glob that globProblem let through. */
 const isGlobError = (r: GrepResult) => !!r.isError && /error parsing glob/.test(r.output);
 
-type GrepResult = { output: string; summary?: string; isError?: boolean };
+type GrepResult = Pick<ToolResult, 'output' | 'summary' | 'isError' | 'card'>;
 
 /**
  * Runs `search` (which takes rg's extra flags) with the pattern read as a regex, then in the ways it may have been
@@ -542,11 +554,9 @@ const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e),
  */
 async function searchWithRg(
   args: string[],
-  target: string,
-  root: string,
+  { query, target, root, nothingNote }: { query: string; target: string; root: string; nothingNote: string },
   ctx: { cwd: string; signal: AbortSignal },
   blocked: ReturnType<typeof blockedFiles>,
-  nothingNote: string,
 ) {
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
@@ -561,6 +571,8 @@ async function searchWithRg(
     },
   );
   const lines: string[] = [];
+  // The card is made from the same matches as the lines, after the same filters.
+  const found: FoundMatch[] = [];
   // rg was asked for one match more than the cap per file, so a file at the cap plus one had more than it shows.
   const perFile = new Map<string, number>();
   const overCap: string[] = [];
@@ -576,6 +588,12 @@ async function searchWithRg(
     }
     const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
     lines.push(`${prefix}${m.line}:${m.text}`);
+    // Positions are converted only for the hits the card can take: the walk along a long line is not free.
+    if (found.length < CARD_MAX_HITS)
+      found.push({
+        path: shown,
+        hit: { line: Number(m.line), text: m.raw, spans: m.byteSpans && utf16Spans(m.raw, m.byteSpans) },
+      });
   }
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
   const names = (paths: string[]) =>
@@ -591,7 +609,42 @@ async function searchWithRg(
   return {
     output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
     summary: countOf(lines.length, 'match', 'matches', overCap.length > 0 || !!stopped || !!dropped),
+    card: matchesCard(query, found, {
+      total: lines.length,
+      partial: overCap.length > 0 || stopped || dropped > 0 || skipped !== '',
+    }),
   };
+}
+
+/** One match as a card takes it: the file as the text names it, and the line as it was read. */
+export interface FoundMatch {
+  path: string;
+  hit: MatchHit;
+}
+
+/** The hits under their files, each file where its first hit came. */
+function groupedByFile(found: FoundMatch[]): MatchFile[] {
+  const files = new Map<string, MatchHit[]>();
+  for (const { path, hit } of found) {
+    const hits = files.get(path);
+    if (hits) hits.push(hit);
+    else files.set(path, [hit]);
+  }
+  return [...files].map(([path, hits]) => ({ path, hits }));
+}
+
+/**
+ * The card for a search's matches. `found` holds only what may be shown: a file the rules cover must be gone before
+ * this, so that it is in no count either. `total` is for matches there are beyond `found`, and `partial` says the
+ * search stopped counting.
+ */
+export function matchesCard(query: string, found: FoundMatch[], counts: { total?: number; partial?: boolean } = {}) {
+  return buildMatchesCard({
+    query,
+    files: groupedByFile(found.slice(0, CARD_MAX_HITS)),
+    total: counts.total ?? found.length,
+    partial: counts.partial,
+  });
 }
 
 /** The most matches grep shows from one file, and in all. A result over either says so (#250). */
@@ -793,17 +846,48 @@ function aroundMatch(line: string, at: number, length: number): string {
   return `…${part}${from + room < line.length ? '…' : ''}`;
 }
 
+/**
+ * rg's match positions, which count bytes of the UTF-8 line, as offsets into the string. A span that does not start
+ * and end between two characters of `text` (the text was shortened, say) or covers nothing is dropped.
+ */
+export function utf16Spans(text: string, byteSpans: [number, number][]): [number, number][] {
+  const wanted = new Set(byteSpans.flat());
+  const last = Math.max(0, ...wanted);
+  const units = new Map<number, number>();
+  let byte = 0;
+  let unit = 0;
+  for (const char of text) {
+    if (byte >= last) break;
+    if (wanted.has(byte)) units.set(byte, unit);
+    byte += Buffer.byteLength(char);
+    unit += char.length;
+  }
+  if (wanted.has(byte)) units.set(byte, unit);
+  return byteSpans.flatMap(([from, to]): [number, number][] => {
+    const start = units.get(from);
+    const end = units.get(to);
+    return start !== undefined && end !== undefined && end > start ? [[start, end]] : [];
+  });
+}
+
+/** A match of `rg --json`: `text` is the part of the line the model sees, `raw` the whole of it for the card. */
 interface RgMatch {
   file: string;
   line: number | string;
   text: string;
+  raw: string;
+  byteSpans?: [number, number][];
 }
 
-/** One line of `rg --json` output as a match: file, line number and the part of the line to show (aroundMatch). */
-function rgMatch(raw: string): RgMatch | undefined {
-  if (!raw.startsWith('{"type":"match"')) return;
+/**
+ * One line of `rg --json` output as a match: file, line number and the part of the line to show (aroundMatch). A line
+ * that isn't UTF-8 comes as bytes, whose positions don't fit the decoded string, so it has no spans; nor does one that
+ * shownRgLine shortened.
+ */
+function rgMatch(json: string): RgMatch | undefined {
+  if (!json.startsWith('{"type":"match"')) return;
   try {
-    const { data } = JSON.parse(raw) as {
+    const { data } = JSON.parse(json) as {
       data: {
         path?: { text?: string; bytes?: string };
         lines?: { text?: string; bytes?: string };
@@ -812,14 +896,19 @@ function rgMatch(raw: string): RgMatch | undefined {
       };
     };
     const text = rgText(data.lines);
+    const raw = text.replace(/\r?\n$/, '');
     // rg counts in bytes.
     const { start, end } = data.submatches?.[0] ?? { start: 0, end: 0 };
     const bytes = data.lines?.bytes ? Buffer.from(data.lines.bytes, 'base64') : Buffer.from(text);
     const at = bytes.subarray(0, start).toString().length;
+    const byteSpans = data.lines?.text === undefined ? undefined : data.submatches;
     return {
       file: rgText(data.path),
       line: data.line_number ?? 0,
-      text: aroundMatch(text.replace(/\r?\n$/, ''), at, end - start),
+      text: aroundMatch(raw, at, end - start),
+      raw,
+      // No line holds more highlights than the card has characters for.
+      byteSpans: byteSpans?.slice(0, CARD_MAX_DESCRIPTION).map((m) => [m.start, m.end]),
     };
   } catch {
     return;
@@ -851,6 +940,17 @@ export function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) =>
         seen.set(abs, hit);
       }
       return hit;
+    },
+    /**
+     * Whether a file is covered, without counting it in the note: for a file that is skipped either way. A rule that
+     * cannot be checked counts as covering it.
+     */
+    covers(abs: string): boolean {
+      try {
+        return seen.get(abs) ?? ctx.readBlocked?.(tool, abs) ?? false;
+      } catch {
+        return true;
+      }
     },
     note(): string {
       const n = [...seen.values()].filter(Boolean).length;
@@ -889,8 +989,11 @@ async function grepFallback(pattern: string, search: WalkedSearch): Promise<Grep
   const { re, literal } = literalPattern(pattern);
   let searched = 0;
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
+  // Set when a file was not searched: the card stands in for the text, so it must not give its count as complete.
+  let skipped = false;
   async function findHits(regex: RegExp) {
     const hits: string[] = [];
+    const found: FoundMatch[] = [];
     async function walk(p: string, top = false) {
       if (hits.length > TOTAL_CAP) return;
       const s = await (top ? stat(p) : lstat(p)).catch(() => undefined);
@@ -899,23 +1002,32 @@ async function grepFallback(pattern: string, search: WalkedSearch): Promise<Grep
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
       } else if (s.isFile() && (top || matchesGlobs(globs, relative(root, p)))) {
         searched++;
-        if (s.size >= 2_000_000 || blocked.test(p)) return;
-        const text = await readPlainFile(p).then(decodeText, () => '');
+        if (s.size >= 2_000_000) {
+          skipped ||= !blocked.covers(p);
+          return;
+        }
+        if (blocked.test(p)) return;
+        const text = await readPlainFile(p).then(decodeText, () => {
+          skipped = true;
+          return '';
+        });
         for (const [i, l] of text.split('\n').entries()) {
           const m = hits.length <= TOTAL_CAP ? regex.exec(l) : null;
-          if (m) hits.push(`${relative(cwd, p)}:${i + 1}:${aroundMatch(l, m.index, m[0].length)}`);
+          if (!m) continue;
+          hits.push(`${relative(cwd, p)}:${i + 1}:${aroundMatch(l, m.index, m[0].length)}`);
+          found.push({ path: relative(cwd, p), hit: { line: i + 1, text: l } });
         }
       }
     }
     await walk(target, true);
-    return hits;
+    return { hits, found };
   }
   const exact = await findHits(re);
   if (globs.length && !searched) return undefined;
   // Same retry as the rg path: only when nothing matched, and only if the pattern has letters whose case can change.
-  const loose = exact.length || !hasCasedLetters(pattern) ? [] : await findHits(new RegExp(re.source, 'i'));
-  const hits = exact.length ? exact : loose;
-  const notes = (literal ? `${PLAIN_TEXT_NOTE}\n` : '') + (loose.length ? `${CASE_NOTE}\n` : '');
+  const loose = exact.hits.length || !hasCasedLetters(pattern) ? undefined : await findHits(new RegExp(re.source, 'i'));
+  const { hits, found } = loose?.hits.length ? loose : exact;
+  const notes = (literal ? `${PLAIN_TEXT_NOTE}\n` : '') + (loose?.hits.length ? `${CASE_NOTE}\n` : '');
   const cut = hits.length > TOTAL_CAP;
   const shown = cut ? hits.slice(0, TOTAL_CAP) : hits;
   const note = cut
@@ -924,5 +1036,6 @@ async function grepFallback(pattern: string, search: WalkedSearch): Promise<Grep
   return {
     output: notes + (shown.join('\n') || 'No matches.') + note + blocked.note(),
     summary: shown.length ? countOf(shown.length, 'match', 'matches', !!cut) : 'no matches',
+    card: matchesCard(pattern, found.slice(0, shown.length), { partial: cut || skipped }),
   };
 }

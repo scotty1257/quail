@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
@@ -248,11 +249,10 @@ export function currentStep(steps: Step[], draft?: Draft): string {
   return draft ? draftWords(draft) : 'Thinking…';
 }
 
-/** A running tool's verb and what it acts on, on one line. With nothing named, the verb drops the word that led to it. */
+/** A running tool's verb and what it acts on, on one line. */
 function stepWords(name: string, label = ''): string {
-  const verb = toolRowVerb(name, 'running');
   const given = label.trim().replace(/\s+/g, ' ');
-  return `${given ? `${verb} ${given}` : verb.replace(/ (?:for|of)$/, '')}…`;
+  return `${`${toolRowVerb(name, 'running', given)} ${given}`.trim()}…`;
 }
 
 /**
@@ -309,7 +309,7 @@ const TOOL_VERBS: Record<string, Readonly<Record<CallPhase, string>>> = {
   quote: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   company: { running: 'Looking up', done: 'Looked up', unrun: 'Look up' },
   location: { running: 'Finding', done: 'Found', unrun: 'Find' },
-  now: { running: 'Checking the time', done: 'Checked the time', unrun: 'Check the time' },
+  now: { running: 'Checking the time in', done: 'Checked the time in', unrun: 'Check the time in' },
   plan: { running: 'Planning', done: 'Planned', unrun: 'Plan' },
 };
 
@@ -318,10 +318,13 @@ const USE: Readonly<Record<CallPhase, string>> = { running: 'Using', done: 'Used
 
 /**
  * The verb a tool row leads with, in the call's phase: a tool of quail's own by what it does, any other (an MCP
- * server's, a memory or notes action whose label is its own verb) as using it by name.
+ * server's, a memory or notes action whose label is its own verb) as using it by name. With no `label` to act on, the
+ * verb drops the word that leads into one: "Checked the time in" Tokyo, but "Checked the time".
  */
-export function toolRowVerb(name: string, phase: CallPhase): string {
-  return TOOL_VERBS[name]?.[phase] ?? `${USE[phase]} ${name}`;
+export function toolRowVerb(name: string, phase: CallPhase, label: string): string {
+  const verb = TOOL_VERBS[name]?.[phase];
+  if (verb === undefined) return `${USE[phase]} ${name}`;
+  return label.trim() ? verb : verb.replace(/ (?:for|of|in)$/, '');
 }
 
 /** Whether a tool row's verb says nothing of the tool, so its name is said beside it (see toolRowVerb). */
@@ -540,6 +543,40 @@ export function turnFinances(steps: Step[]): TurnFinance[] {
   return steps.flatMap((step) =>
     step.kind === 'tool' && step.state === 'done' && step.finance ? [{ id: step.id, finance: step.finance }] : [],
   );
+}
+
+/**
+ * The display cards a turn shows, from every one of its finished calls: those that are part of the answer
+ * (cardPlacement), with its pages in one card and calculations that follow one another in one (mergeCards). A card
+ * that belongs to the work (a search's matches, a command's output) stays in its tool row. Given the whole turn, since
+ * an aside or an approval can part it into groups; the caller draws each card after the call whose id it has. Calls
+ * run side by side, so a card that merges takes the id of the first call that is part of it or, still running, may
+ * yet be: were it to change when that call ends, the card would jump and be drawn anew.
+ */
+export function turnCards(steps: Step[]): MergedCard[] {
+  const cards = steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.card && cardPlacement(step.card, step.name) === 'answer'
+      ? [{ id: step.id, card: step.card }]
+      : [],
+  );
+  const taken = new Set(cards.map((card) => card.id));
+  return mergeCards(cards).map(({ id, card }) => ({ id: firstCallOf(id, card.kind, steps, taken), card }));
+}
+
+/**
+ * The first call of a merged card that has `id` so far: a call of the same tool still running before it. Pages merge
+ * across the whole turn; sums only with their neighbours, so no further back than another card (`taken`).
+ */
+function firstCallOf(id: string, kind: MergedCard['card']['kind'], steps: Step[], taken: ReadonlySet<string>): string {
+  if (kind !== 'page' && kind !== 'pages' && kind !== 'calc') return id;
+  const at = steps.findIndex((step) => step.id === id);
+  const before = steps.slice(0, at);
+  const reach = kind === 'calc' ? before.slice(before.findLastIndex((step) => taken.has(step.id)) + 1) : before;
+  const own = steps[at];
+  const first = reach.find(
+    (step) => step.kind === 'tool' && step.state === 'running' && own.kind === 'tool' && step.name === own.name,
+  );
+  return first?.id ?? id;
 }
 
 /** A picture a tool showed: where it was saved and its type. Taken from the block, as the page imports no tool code. */

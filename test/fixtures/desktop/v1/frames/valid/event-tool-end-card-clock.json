@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"now","label":"Tokyo","result":{"output":"It is 10:05 in Tokyo.","card":{"kind":"clock","at":1797170700000,"zones":[{"label":"Tokyo","timeZone":"Asia/Tokyo"}]}},"ms":41,"risk":"safe"}}

@@ -244,6 +244,8 @@ export function clearScratchTables(): void {
   const open = db.location() ?? ':memory:';
   if (!isScratchDb(open)) throw refuse(open);
   db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
+  // After the todos: deleting one leaves its id here, and the ids must start at 1 again.
+  db.exec('DELETE FROM deleted_todos;');
 }
 
 /**

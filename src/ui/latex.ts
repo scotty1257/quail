@@ -655,8 +655,12 @@ function verbatim(r: Reader): string {
     const c = r.peek();
     r.at++;
     if (c === '{') depth++;
-    else if (c === '}' && --depth === 0) break;
-    else if (c === '\\' && !r.done) {
+    else if (c === '}') {
+      if (--depth === 0) break;
+    } else if (c === '\\' && r.src.startsWith('textbackslash', r.at)) {
+      out += '\\';
+      r.at += 'textbackslash'.length;
+    } else if (c === '\\' && !r.done) {
       out += r.peek();
       r.at++;
     } else out += c;

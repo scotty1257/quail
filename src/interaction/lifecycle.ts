@@ -74,6 +74,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     model: saved.model,
     ...savedConversation(saved),
     rules: current.cliRules,
+    drawsCards: current.drawsCards,
   });
   next.auto = current.auto;
   keepThink(current, next);
@@ -114,6 +115,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     history: current.history,
     title: current.title,
     rules: current.cliRules,
+    drawsCards: current.drawsCards,
     // The same conversation, so the same open part and scene, and the same mockups.
     viewer3d: current.viewer3d,
     mockups: current.mockups,

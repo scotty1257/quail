@@ -2,9 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildMapDisplay,
+  climbIsLeast,
+  MAP_MAX_ELEVATION,
   MAP_MAX_LABEL,
   MAP_MAX_POINTS,
+  MAP_MAX_PROFILE,
   MAP_MAX_ROUTE,
+  MAP_MAX_STEP_TEXT,
+  MAP_MAX_STEPS,
   type MapDisplay,
   mapsLinkText,
   mapsTarget,
@@ -35,6 +40,23 @@ const toolEnd = (map: unknown) => ({
   ms: 12,
   result: { output: 'text', summary: '1 found', map },
 });
+
+const step = { text: 'Turn left onto Burnside Street', distance: 120, turn: 'left' } as const;
+/** A route with the three things bike and foot routes add. */
+const climbed = {
+  kind: 'map',
+  points: [cafe],
+  route: [
+    [45, -122],
+    [45.01, -122.01],
+  ],
+  steps: [step, { text: 'Arrive', distance: 0, turn: 'arrive' }],
+  profile: [12, 30.5, -2],
+  climb: 18,
+  descent: 0,
+};
+const withRoute = (over: object) => ({ ...climbed, ...over });
+const many = <T>(length: number, value: T) => Array.from({ length }, () => value);
 
 describe('reading a map value', () => {
   const VALID: Record<string, unknown> = {
@@ -68,6 +90,13 @@ describe('reading a map value', () => {
     'a place with every detail': { kind: 'map', points: [{ ...cafe, details: DETAILS }] },
     'a place with only its hours': { kind: 'map', points: [{ ...cafe, details: { hours: '24/7' } }] },
     'the poles and the date line': { kind: 'map', points: [{ lat: -90, lon: 180, label: '' }] },
+    'a route with steps and a climb': climbed,
+    'a route with no steps to list': withRoute({ steps: [] }),
+    'the most steps and samples': withRoute({
+      steps: many(MAP_MAX_STEPS, { ...step, text: 'x'.repeat(MAP_MAX_STEP_TEXT) }),
+      profile: many(MAP_MAX_PROFILE, MAP_MAX_ELEVATION),
+    }),
+    'a climb without a profile': { kind: 'map', points: [cafe], climb: 1, descent: 2 },
   };
 
   const INVALID: Record<string, unknown> = {
@@ -139,6 +168,23 @@ describe('reading a map value', () => {
     'a distance that is not a number': { kind: 'map', points: [cafe], distance: '16 km' },
     'a duration that is not finite': { kind: 'map', points: [cafe], duration: Number.POSITIVE_INFINITY },
     'a negative duration': { kind: 'map', points: [cafe], duration: -5 },
+    'too many steps': withRoute({ steps: many(MAP_MAX_STEPS + 1, step) }),
+    'an empty step': withRoute({ steps: [{ ...step, text: '' }] }),
+    'a long step': withRoute({ steps: [{ ...step, text: 'x'.repeat(MAP_MAX_STEP_TEXT + 1) }] }),
+    'a step with an escape': withRoute({ steps: [{ ...step, text: 'a\u001bb' }] }),
+    'a step with a bidi override': withRoute({ steps: [{ ...step, text: 'a\u202eb' }] }),
+    'an unknown turn': withRoute({ steps: [{ ...step, turn: 'jump' }] }),
+    'a negative step distance': withRoute({ steps: [{ ...step, distance: -1 }] }),
+    'a step without its distance': withRoute({ steps: [{ text: 'Go', turn: 'left' }] }),
+    'an extra key on a step': withRoute({ steps: [{ ...step, href: 'x' }] }),
+    'a profile of one': withRoute({ profile: [1] }),
+    'a profile over the cap': withRoute({ profile: many(MAP_MAX_PROFILE + 1, 1) }),
+    'an elevation that is not finite': withRoute({ profile: [1, Number.NaN] }),
+    'a profile without a route': withRoute({ route: undefined }),
+    'an elevation past anywhere': withRoute({ profile: [0, MAP_MAX_ELEVATION + 1] }),
+    'a depth past anywhere': withRoute({ profile: [-MAP_MAX_ELEVATION - 1, 0] }),
+    'a negative climb': withRoute({ climb: -1 }),
+    'a negative descent': withRoute({ descent: -1 }),
   };
 
   it.each(Object.entries(VALID))('accepts %s, and so does the hub frame', (_name, value) => {
@@ -486,5 +532,76 @@ describe('the link that opens a map in Apple Maps', () => {
         ],
       }),
     ).toBe("Open in Maps: the route to Powell's City of Books");
+  });
+});
+
+describe('a climb sampled too far apart to be the whole of it', () => {
+  /** A route of `distance` metres with `samples` elevations along it. */
+  const sampled = (distance: number | undefined, samples: number) =>
+    ({ ...climbed, distance, profile: many(samples, 1) }) as MapDisplay;
+
+  it('is one with more than 200 m between its samples', () => {
+    expect(climbIsLeast(sampled(19_800, 100))).toBe(false);
+    expect(climbIsLeast(sampled(19_801, 100))).toBe(true);
+    expect(climbIsLeast(sampled(4444, 51))).toBe(false);
+    expect(climbIsLeast(sampled(201, 2))).toBe(true);
+  });
+
+  it('is not said of a map that does not give its length or its profile', () => {
+    expect(climbIsLeast(sampled(undefined, 100))).toBe(false);
+    expect(climbIsLeast({ kind: 'map', points: [], distance: 100_000, climb: 1, descent: 1 })).toBe(false);
+  });
+});
+
+describe('building a route with steps and a climb', () => {
+  const route = climbed.route as [number, number][];
+
+  it('reads the additions as a fresh copy', () => {
+    const read = readMapDisplay(climbed);
+    expect(read?.steps?.[0]).not.toBe(step);
+    expect(read?.profile).not.toBe(climbed.profile);
+  });
+
+  it('builds them tidy, trimmed to the caps and only beside a route', () => {
+    const profile = Array.from({ length: 500 }, (_, i) => i);
+    const map = buildMapDisplay({
+      points: [cafe],
+      route,
+      steps: Array.from({ length: 40 }, () => ({ ...step, text: 'Turn\nleft', distance: 120.4 })),
+      profile,
+      climb: 499.4,
+      descent: 0,
+    });
+    expect(map?.steps).toHaveLength(MAP_MAX_STEPS);
+    expect(map?.steps?.[0]).toEqual({ ...step, text: 'Turn left' });
+    expect(map?.profile).toHaveLength(MAP_MAX_PROFILE);
+    expect(map?.profile?.[0]).toBe(0);
+    expect(map?.profile?.at(-1)).toBe(499);
+    expect(map).toMatchObject({ climb: 499, descent: 0 });
+    expect(buildMapDisplay({ points: [cafe], steps: [step], profile, climb: 1 })).toEqual({
+      kind: 'map',
+      points: [cafe],
+    });
+  });
+
+  it('leaves out an addition it cannot show and keeps the map', () => {
+    const map = buildMapDisplay({
+      points: [cafe],
+      route,
+      steps: [step, { ...step, text: ' ' }],
+      profile: [1, Number.NaN],
+      climb: -3,
+    });
+    expect(map).toEqual({ kind: 'map', points: [cafe], route });
+  });
+});
+
+describe('plainLabel and surrogates', () => {
+  it.each([
+    ['a lone high half', 'a\ud800b', 'a\ufffdb'],
+    ['a lone low half', 'a\udc00b', 'a\ufffdb'],
+    ['an intact emoji', 'a😀b', 'a😀b'],
+  ])('handles %s', (_name, text, label) => {
+    expect(plainLabel(text, 80)).toBe(label);
   });
 });

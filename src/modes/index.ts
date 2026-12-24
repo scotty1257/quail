@@ -358,10 +358,24 @@ export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
   return `- ${text} (#${m.id})`;
 }
 
+/**
+ * Follows the open todos where cards are drawn: with the list in front of it the model answers from it and calls
+ * nothing, so no card comes. Measured on Ornith-1.5-35B (2026-12-24) with three ways to ask for the list, four tries
+ * each: none called the tool without this line and all did with it, and unrelated questions called nothing either way.
+ */
+const TODOS_CARD_LINE =
+  'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them the list on a card.';
+
+/** The open todos as chat's per-message context has them, or nothing when there are none. */
+function openTodos(tellsOfCards: boolean): string {
+  const todos = listTodos().map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
+  if (!todos.length) return '';
+  return ['Open todos:', ...firstLines(todos, 10, 'todo'), ...(tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
+}
+
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
 function chatContext(s: Session, panes: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
-  const todos = listTodos().map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
   // list is all there is.
   const about = profileForPrompt('chat');
@@ -371,7 +385,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    todos.length ? `Open todos:\n${firstLines(todos, 10, 'todo').join('\n')}` : '',
+    openTodos(s.tellsOfCards),
     ...panes,
     '</context>',
   ]
@@ -734,6 +748,8 @@ export function createSession(o: {
   skills?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
   screen?: boolean;
+  /** The surface draws tool cards (see SessionInit.drawsCards); a mode switch and a resume carry it over. */
+  drawsCards?: boolean;
   /** The conversation's 3D viewer, when the conversation already has one (/code, /chat); else a new one. */
   viewer3d?: Viewer3d;
   /** The scene a resumed session saved (JSON text), opened again in a new viewer (see Viewer3d.restoreSaved). */
@@ -895,6 +911,7 @@ export function createSession(o: {
     title: o.title,
     beforeTurn,
     rules: o.rules,
+    drawsCards: o.drawsCards,
     egress: o.egress,
     pinned: o.pinned,
     summary: o.summary,

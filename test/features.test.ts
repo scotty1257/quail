@@ -169,6 +169,14 @@ describe('searchableToolText', () => {
     ).toBe('wrote a.ts\n\nerror: no member useStat');
     expect(searchableToolText('const a = "<reminder>";')).toBe('const a = "<reminder>";');
   });
+
+  it('skips the line that tells the model a list is on a card, with a reminder after it too', () => {
+    const list = `#1 Order seed\n${LIST_CARD_LINE}`;
+    expect(searchableToolText(list)).toBe('#1 Order seed');
+    expect(searchableToolText(`${list}\n\n<reminder>\nr\n</reminder>`)).toBe('#1 Order seed');
+    // Only as the line quail closes a list with: a file that quotes it is matched as it is.
+    expect(searchableToolText(`${LIST_CARD_LINE}\nmore`)).toBe(`${LIST_CARD_LINE}\nmore`);
+  });
 });
 
 describe('stripping a stored message', () => {
@@ -234,7 +242,7 @@ describe('stripping a stored message', () => {
 
 import { withSummary } from '../src/agent/compaction';
 import { kindOf } from '../src/agent/kind';
-import { LEADING_SUMMARY, searchableText, searchableToolText } from '../src/interaction/strip';
+import { LEADING_SUMMARY, LIST_CARD_LINE, searchableText, searchableToolText } from '../src/interaction/strip';
 
 /** A user message as an older save holds it: no kind. */
 const unkinded = (content: string) => kindOf({ role: 'user', content });

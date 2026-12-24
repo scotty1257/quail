@@ -14,6 +14,7 @@ import {
 import { countOf } from '../util/count';
 import { tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
+import { outputCard } from './outputshape';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
@@ -422,6 +423,8 @@ export const runCommandTool = defineTool({
           summary: `${stopped || `exit ${code}`} · ${countOf(lines, 'line')}${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
           sandboxBlocked: blocked,
+          // Display only. A test summary wins, and a stopped command printed only part of what it would have.
+          card: summary || run.stoppedFor ? undefined : outputCard(command, out, code !== 0 || !!blocked),
         });
       });
     });

@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":6,"turnId":"t1","at":1797170700000,"event":{"type":"tool_end","id":"e2","name":"run_command","label":"cat a.json","result":{"output":"{\"a\":[1,2]}","card":{"kind":"json","text":"{\"a\":[1,2]}"}},"ms":41,"risk":"safe"}}

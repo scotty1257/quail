@@ -952,7 +952,7 @@ const TAKES_SCRIPT = new Set(['su', 'flock', 'script', 'emulate']);
  * `su -c CODE`, `flock FILE -c CODE`, zsh's `emulate sh -c CODE`, `npx -c CODE`, `git -c core.pager=CODE`, the code an
  * `alias NAME=CODE` stands for, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
  */
-function embeddedScripts([program, ...args]: string[]): string[] {
+export function embeddedScripts([program, ...args]: string[]): string[] {
   if (SHELLS.has(program)) {
     const script = shellScript(args);
     return script === undefined ? [] : [script];

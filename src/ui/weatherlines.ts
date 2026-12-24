@@ -100,7 +100,7 @@ export function dayName(date: string, today: boolean): string {
 }
 
 /** A forecast older than this says when it was fetched, as the page's card does. */
-const STALE_MS = 60 * 60_000;
+export const STALE_MS = 60 * 60_000;
 
 /**
  * A time in the viewer's own zone, as the cards say when they were fetched: "Sun 20 Dec, 9:14 AM". Given `now`, a time

@@ -211,7 +211,7 @@ const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--na
  * The subcommand of a git command and the words after it, skipping git's global options. The DANGEROUS patterns need
  * the subcommand right after `git`, so `git --no-pager push` slipped past them; this reads the words instead.
  */
-function gitSubcommand(argv: string[]): { globals: string[]; subcommand: string; args: string[] } | undefined {
+export function gitSubcommand(argv: string[]): { globals: string[]; subcommand: string; args: string[] } | undefined {
   if (argv[0] !== 'git') return;
   let i = 1;
   while (i < argv.length && argv[i].startsWith('-')) i += GIT_VALUE_OPTIONS.has(argv[i]) ? 2 : 1;

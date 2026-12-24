@@ -408,6 +408,82 @@ describe('the map of a route with its own length and time', () => {
   });
 });
 
+describe('the steps and climb of a route', () => {
+  const ride: MapDisplay = {
+    ...ROUTE,
+    travel: 'bike',
+    distance: 2140,
+    steps: [
+      { text: 'Head north on Broadway <b>', distance: 300, turn: 'depart' },
+      { text: 'Turn left onto Burnside Street', distance: 1840, turn: 'left' },
+      { text: 'Arrive', distance: 0, turn: 'arrive' },
+    ],
+    profile: [10, 20, 40, 60, 50, 45, 40, 35, 32, 31, 30, 30],
+    climb: 50,
+    descent: 30,
+  };
+  const out = draw(ride);
+
+  it('puts the climb under the drawing and the steps under the legend, above the links', () => {
+    const at = [
+      'class="map-frame"',
+      'class="route-climb"',
+      'class="map-legend"',
+      'class="route-steps"',
+      'class="map-foot"',
+    ];
+    const places = at.map((name) => out.indexOf(name));
+    expect(places.every((place) => place > 0)).toBe(true);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  it('draws the climb as a picture whose words a screen reader gets instead', () => {
+    const climb = out.slice(out.indexOf('<div class="route-climb"'), out.indexOf('class="map-caption"'));
+    expect(climb).toContain('<span aria-hidden="true">↑ 50 m\u2002↓ 30 m</span>');
+    expect(climb).toMatch(
+      /<span class="sr-only">Climbs 50 metres and drops 30 metres\. [^<]*10 metres[^<]*60 metres\.</,
+    );
+    expect(climb).toMatch(/<div class="route-climb-plot" aria-hidden="true">/);
+  });
+
+  it('says "at least" before a long ride\'s climb, and labels a flat one with one height', () => {
+    const far = draw({ ...ride, distance: 80_000 });
+    expect(far).toContain('<span aria-hidden="true">At least ↑ 50 m\u2002↓ 30 m</span>');
+    expect(far).toContain('Climbs at least 50 metres and drops at least 30 metres.');
+    expect(out).toMatch(/class="route-climb-high"[^>]*>60 m</);
+    const flat = draw({ ...ride, profile: [12, 12], distance: 150 });
+    expect(flat).not.toContain('route-climb-high');
+    expect(flat).toContain('<span class="route-climb-low">12 m</span>');
+  });
+
+  it('folds the steps into a real ordered list, each with its turn drawn and hidden from a screen reader', () => {
+    const steps = out.slice(out.indexOf('<details class="route-steps"'), out.indexOf('</details>'));
+    expect(steps).toMatch(/^<details class="route-steps"><summary/);
+    expect(steps).toContain('Show 3 steps');
+    expect(steps).toContain('Hide steps');
+    expect(steps).toMatch(/<ol [^>]*role="list">/);
+    expect(count(steps, '<li')).toBe(3);
+    expect(steps).toContain('Head north on Broadway &lt;b&gt;');
+    expect(steps).toMatch(/Turn left onto Burnside Street<\/span><span class="route-step-distance">1\.8 km</);
+    expect(count(steps, 'class="route-step-distance"')).toBe(2);
+    const drawings = steps.match(/<svg[^>]*>/g) ?? [];
+    expect(drawings).toHaveLength(4);
+    for (const svg of drawings) expect(svg).toContain('aria-hidden="true"');
+    for (const turn of ['depart', 'left', 'arrive']) expect(steps).toContain(`iconoir-turn-${turn}`);
+  });
+
+  it('says so when the steps stop before the end', () => {
+    const cut = draw({ ...ride, steps: ride.steps?.slice(0, 2), distance: 9140 });
+    expect(cut).toContain('Show the first 2 steps');
+    expect(cut).toContain('The last 7.0 km are not listed here.');
+  });
+
+  it('adds nothing to a route that has neither', () => {
+    expect(draw(ROUTE)).not.toContain('route-climb');
+    expect(draw(ROUTE)).not.toContain('route-steps');
+  });
+});
+
 describe('the map of one place', () => {
   const out = draw(PLACE);
 

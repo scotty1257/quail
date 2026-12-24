@@ -589,6 +589,14 @@ describe('session host', () => {
     expect(sessionId).toBeTruthy();
   });
 
+  it('ticks no todo: only the session hub serves the data methods', async () => {
+    const id = store.addTodo('Feed');
+    const tick = request('todos.set', { id, done: true });
+    await host.handle(tick);
+    expect(replyFor(tick.requestId)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(store.listTodos().map((t) => t.id)).toContain(id);
+  });
+
   it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
