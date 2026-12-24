@@ -619,6 +619,16 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A formula with bars, such as `$|x|$`, stays in one table cell, two prices in a table row are never read as one formula, and a row without spaces keeps a price and a formula in their own cells.
 - Formulas in the terminal no longer read as different ones, such as `A^*B` as `A*B`.
 - Typing stays quick while a very long answer streams.
+- Stopping a background job without its number no longer stops the newest one: quail says the number is missing and lists the jobs.
+- A forecast or a search for places no longer fails when the model fills in 0 for a number it isn't using.
+- A project inside a folder that git ignores is no longer shown to the model as empty, however deep it lies.
+- quail says when it couldn't read a project's AGENTS.md, QUAIL.md or CLAUDE.md, and the model is told where a long one was cut. When `[apiDocs]` points at a folder with too many files, or a doc file is too big or unreadable, quail says so instead of calling the API unknown.
+- Stop works at once while quail reads a project for the first time.
+- On quail web, "near me" and "weather here" no longer use the server's town: quail asks which town you mean, or uses the location you set. That setting applies as soon as you save it.
+- In the terminal, a key held down no longer allows a second call when quail stalls, and answering one approval soon after another with the same key works again. How soon follows your Mac's key repeat settings.
+- Holding the key that opens a text box, such as `e` for "Edit the command first", no longer types into it. On the page, Enter held on "Edit first" no longer adds empty lines.
+- "Edit first" on an approval card opens with the cursor at the end of the command, scrolled into view when the command is long.
+- In the Mac app, holding Command+Return while the page is slow to respond no longer allows a second call.
 
 ## [0.4.0] - 2026-12-11
 
