@@ -430,6 +430,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web, the desktop app and the terminal: reopening a conversation shows a call you declined or interrupted as one that never ran ("Run … · declined"), instead of as a call that ran.
 - Searching conversations finds what you and quail said, not what quail adds to your messages and tool results: words from a remembered fact, git status, web results, an attached file, a reminder or API hints no longer match every conversation they were added to. A compaction summary and a `!` command's output still match. This applies in quail web, the desktop app, `/sessions` and `quail sessions search`.
 - An approval you declined with a note, or allowed after editing the command, now says so in quail web and the desktop app once it is answered ("Declined with a note", "Allowed after an edit"), instead of just "Answered".
+- A command the model runs with a timeout of 0, a negative one or a very long one is no longer stopped at once: 0 or less means the usual 120 seconds, and a timeout that is too long is cut to the longest quail can wait.
+- A plan the model sends with step 0 filled in is saved instead of lost, and a step number like 1.5 gets a clear answer instead of an error.
+- Searches, API lookups, reading a background job's output, the 3D viewer and screen clicks no longer go wrong when the model fills in 0 for a number it isn't using.
+- A hook with `timeout = 0` is no longer stopped at once, which with `failClosed` blocked every call it matched. Anything but a number above 0 now means the default 60 seconds, and quail tells you when your config has such a timeout.
+- When the model removes a flag in the 3D viewer without giving its number, quail takes off the only flag on that piece or asks which one, instead of adding another.
 
 ## [0.4.0] - 2026-12-11
 
