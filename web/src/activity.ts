@@ -1,8 +1,8 @@
-import { UNRUN_SUMMARIES } from '../../src/agent/refusals';
 import { ALLOWS, type Block } from '../../src/interaction/blocks';
 import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
+import { UNRUN_SUMMARIES } from '../../src/interaction/refusals';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 import type { WeatherDisplay } from '../../src/interaction/weather';
 import { countOf } from '../../src/util/count';

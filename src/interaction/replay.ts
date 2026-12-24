@@ -1,7 +1,6 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
-import { refusedAs } from '../agent/refusals';
 import {
   type StoredMessage,
   saidAt,
@@ -20,6 +19,7 @@ import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/re
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
+import { refusedAs } from './refusals';
 import { INTERRUPTED, replyShown } from './strip';
 
 /**
