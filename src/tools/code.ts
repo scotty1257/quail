@@ -58,9 +58,12 @@ export function splitSymbol(symbol: string): { name?: string; container?: string
   return { name: names.at(-1), container: names.at(-2) };
 }
 
+/** The arguments of a call whose result a member is read from: `new Session().run`, `open(a, (b))?.close`. */
+const CALLED_FOR_MEMBER = /\((?:[^()]|\([^()]*\))*\)(?=(?:\??\.|::)[\p{L}_$])/gu;
+
 /** `symbol` up to its name: `Server.Handle` for `func (s *Server) Handle(n int) int`. */
 function bareSymbol(symbol: string): string {
-  const called = symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, '');
+  const called = symbol.trim().replace(RECEIVER, '$1.').replace(CALLED_FOR_MEMBER, '').replace(/\(.*$/s, '');
   return withoutBrackets(called).replace(AFTER_NAME, '').replace(TYPE_NAME, '$1');
 }
 
@@ -196,11 +199,14 @@ export async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, emp
 
 /**
  * The definitions that sit in `container` when there are any, otherwise all of them. `Parser.parse` means the method
- * in `Parser`; a name no class of that name defines keeps the answer it always had.
+ * in `Parser`; for `parser.parse`, where it is most often a variable's name, the ones in `Parser` come first.
  */
 export function inContainer<T extends { container?: string }>(defs: T[], container?: string): T[] {
-  const own = container ? defs.filter((d) => d.container === container) : [];
-  return own.length ? own : defs;
+  if (!container) return defs;
+  const own = defs.filter((d) => d.container === container);
+  if (own.length) return own;
+  const isAlike = (d: T) => d.container?.toLowerCase() === container.toLowerCase();
+  return [...defs.filter(isAlike), ...defs.filter((d) => !isAlike(d))];
 }
 
 /** What says which type a definition sits in. */
@@ -208,11 +214,13 @@ type InType = { container?: string };
 
 /**
  * The first line of an answer that is about another type's member than the one asked for, naming that type: `Lid.open`
- * where Lid inherits it from Box, or where nothing but the name fits (#489). Empty when a definition has no type quail
- * knows of (a function, a Rust or C++ method written outside its type), and for `class Box`, whose word before the name
- * is not a type. `others` are the definitions the answer leaves out: the one Lid inherits may be among them.
+ * where Lid inherits it from Box, or where nothing but the name fits (#489). For a word that names nothing in the
+ * project, such as the variable in `session.run`, it says that quail can't tell (#508). Empty when a definition has no
+ * type quail knows of (a function, a Rust or C++ method written outside its type), and for `class Box`, whose word
+ * before the name is not a type. `others` are the definitions the answer leaves out: the one Lid inherits may be among
+ * them.
  */
-function elsewhereNote(symbol: string, defs: InType[], others: InType[] = []): string {
+async function elsewhereNote(ctx: ToolContext, symbol: string, defs: InType[], others: InType[] = []): Promise<string> {
   const { name, container } = splitSymbol(symbol);
   const types = [...new Set(defs.map((d) => d.container))];
   if (!container || !/[.#]|::|->/.test(bareSymbol(symbol))) return '';
@@ -220,7 +228,9 @@ function elsewhereNote(symbol: string, defs: InType[], others: InType[] = []): s
   const list = (of: (string | undefined)[]) => of.map((t) => `${t}.${name}`).join(', ');
   const rest = [...new Set(others.map((d) => d.container))].filter((t) => t && !types.includes(t)).slice(0, 5);
   const also = rest.length ? ` Also in the project: ${list(rest)}.` : '';
-  return `[No ${name} was found in ${container} itself. ${types.length > 1 ? 'These are' : 'This is'} ${list(types)}.${also}]\n`;
+  const isKnown = (await prepareRepoIndex(ctx.cwd))?.defs.has(container);
+  const why = isKnown ? `No ${name} was found in ${container} itself.` : `code_nav can't tell what ${container} is.`;
+  return `[${why} ${types.length > 1 ? 'These are' : 'This is'} ${list(types)}.${also}]\n`;
 }
 
 /**
@@ -234,9 +244,9 @@ async function inheritedNote(ctx: ToolContext, symbol: string, locs: Location[])
   const files = locs.map((l) => uriToRel(l.uri, ctx.cwd));
   const near = (defs.get(name) ?? []).filter((d) => files.includes(d.file));
   const exact = near.filter((d) => locs.some((l, i) => files[i] === d.file && l.range.start.line + 1 === d.line));
-  if (exact.length) return elsewhereNote(symbol, exact);
+  if (exact.length) return elsewhereNote(ctx, symbol, exact);
   // An overload's signature is not in the repo map, so its file decides when only one type there has the name.
-  return new Set(near.map((d) => d.container)).size === 1 ? elsewhereNote(symbol, near) : '';
+  return new Set(near.map((d) => d.container)).size === 1 ? elsewhereNote(ctx, symbol, near) : '';
 }
 
 /**
@@ -267,7 +277,7 @@ async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blo
   const list = shown.map((h) => `${h.file}:${h.line}: ${h.signature}`).join('\n');
   const more = hits.length > shown.length ? `\n(Showing the first ${shown.length} of ${hits.length} definitions.)` : '';
   return {
-    text: elsewhereNote(symbol, shown) + list + more,
+    text: (await elsewhereNote(ctx, symbol, shown)) + list + more,
     card: matchesCard(
       symbol,
       shown.map((h) => ({ path: h.file, hit: { line: h.line, text: h.signature } })),
@@ -443,7 +453,7 @@ const codeNav = defineTool({
         };
       path = hit.file;
       line = hit.line;
-      note = elsewhereNote(a.symbol, [hit], hits);
+      note = await elsewhereNote(ctx, a.symbol, [hit], hits);
     }
     const abs = resolvePath(ctx.cwd, path);
     const lines = await readLines(abs);

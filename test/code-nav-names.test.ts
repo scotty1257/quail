@@ -39,6 +39,12 @@ describe('code_nav symbols, as a model writes them', () => {
     ['Parser::parse', 'parse', 'Parser'],
     ['Parser#parse()', 'parse', 'Parser'],
     ['a.b.run(x.y, z)', 'run', 'b'],
+    ['new Session().run()', 'run', 'Session'],
+    ['open(a, (b)).run(c)', 'run', 'open'],
+    ['connect(opts)?.close()', 'close', 'connect'],
+    ['Session.create(x)::run', 'run', 'create'],
+    ['def run(self, n=(1)) -> None:', 'run', 'def'],
+    ['run(...args): Promise.All', 'run', undefined],
     ['(*Server).Handle', 'Handle', 'Server'],
     ['(s *Server) Handle', 'Handle', 'Server'],
     ['func (s *Server) Handle(n int) int', 'Handle', 'Server'],
@@ -166,6 +172,19 @@ describe('code_nav on a member of a type that has none of that name', () => {
   it.each(['Box.open', 'open', 'open(): void', 'Money::add'])('says nothing of the kind about %s', async (symbol) => {
     const nav = inProject();
     expect(await nav({ action: 'definition', symbol })).not.toContain('was found in');
+  });
+
+  it.each([
+    ['definition', 'box.open', 'This is Box.open. Also in the project: Alpha.open.'],
+    ['definition', 'lid.open', 'This is Alpha.open. Also in the project: Box.open.'],
+    ['references', 'box.open()', 'This is Box.open. Also in the project: Alpha.open.'],
+  ] as const)("says that it can't tell what a variable is: %s of %s", async (action, symbol, found) => {
+    const start = `[code_nav can't tell what ${symbol.split('.')[0]} is. `;
+    expect(await inProject({ server: true })({ action, symbol })).toContain(`${start}${found}]\n`);
+    const both = found.replace('This is', 'These are').replace(/\. Also in the project: /, ', ');
+    const listed = await inProject()({ action, symbol });
+    expect(listed).toContain(`${start}${action === 'definition' ? both : found}]\n`);
+    expect(listed).toMatch(/a\.ts:2: [\s\S]*b\.ts:1: |b\.ts:1: [\s\S]*a\.ts:2: /);
   });
 
   it('does so with a language server too', async () => {
