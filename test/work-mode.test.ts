@@ -181,7 +181,9 @@ describe('a work session', () => {
     expect(s.model).toBe('writer');
     expect(s.auto).toBe(false);
     expect(s.planMode).toBe(false);
-    expect(s.grounding).toBe('off');
+    // The setting is for ask and chat: work keeps it for a later /chat, and can search whatever it says.
+    expect(s.grounding).toBe(DEFAULTS.grounding);
+    expect(workSession(projectDir(), { grounding: 'off' }).searchOff).toBe(false);
   });
 
   it('starts in auto mode when autoApprove is set, like code and unlike chat', () => {

@@ -380,7 +380,7 @@ async function runTask(
 
   const mode = suiteMode[task.suite];
   const { maxSteps, timeoutMs } = taskLimits(task);
-  const cfg: Config = { ...config, maxSteps, escalateAfter: 0, grounding: 'off', checkpoints: false };
+  const cfg: Config = { ...config, maxSteps, escalateAfter: 0, grounding: 'auto', checkpoints: false };
   const s = createSession({ config: cfg, mode, cwd: dir, model, skills: false });
   s.auto = true;
   s.seed = run;

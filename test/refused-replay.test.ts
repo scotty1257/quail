@@ -45,7 +45,7 @@ beforeEach(() => {
   stubHome(home);
 });
 
-async function session(over: Partial<Config> = {}): Promise<Session> {
+async function session(over: Partial<Config> = {}, mode: Session['mode'] = 'code'): Promise<Session> {
   const { createSession } = await import('../src/modes');
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -57,7 +57,7 @@ async function session(over: Partial<Config> = {}): Promise<Session> {
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
     ...over,
   };
-  return createSession({ config, mode: 'code', cwd: project, model: 'small' });
+  return createSession({ config, mode, cwd: project, model: 'small' });
 }
 
 const call = (name: string, args: Record<string, unknown>): Reply => ({
@@ -173,6 +173,16 @@ describe('a reopened call that quail refused', () => {
     const saved = s.conversation.view.messages.find((m) => m.role === 'tool');
     expect(again.output).toBe(saved?.content);
     expect(reopenedInTerminal(s)[0]).toEqual(again);
+  });
+
+  it('ends failed when web search was turned off after the model was given it', async () => {
+    const s = await session({ grounding: 'auto', web: { ...DEFAULTS.web, provider: 'duckduckgo' } }, 'chat');
+    await turn(s, []);
+    s.grounding = 'off';
+    const [live] = await turn(s, [call('web_search', { query: 'quail' })]);
+    expect(live).toMatchObject({ isError: true, summary: 'web search is off' });
+    expect(reopened(s.conversation.view.messages, s.tools)).toEqual([live]);
+    expect(reopenedInTerminal(s)).toEqual([live]);
   });
 
   it('ends failed when quail stopped it as a repeat, which live was a notice and no row', async () => {

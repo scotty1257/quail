@@ -47,6 +47,9 @@ export const RANGES: Record<string, [number, number]> = {
   'voice.threads': [1, 16],
   'voice.rate': [0, 500],
   maxSteps: [1, 10_000],
+  escalateAfter: [0, 20],
+  telemetryDays: [0, 3650],
+  checkpointDays: [0, 3650],
   'local.port': [1, 65_535],
 };
 
@@ -59,7 +62,30 @@ const DROP_BAD_ENUM: Record<string, string> = {
 };
 
 /** The numbers of RANGES that count something, so 2.5 steps is as wrong as -2. */
-const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port', 'voice.threads']);
+const WHOLE_NUMBERS = new Set([
+  'compaction.cooldownSteps',
+  'local.port',
+  'voice.threads',
+  'escalateAfter',
+  'telemetryDays',
+  'checkpointDays',
+]);
+
+/**
+ * How long something is kept, in days. A bad number becomes the nearest one allowed and not the default: housekeeping
+ * would delete, at the next start, everything between the default and what was asked for.
+ */
+const DAYS_KEPT = new Set(['telemetryDays', 'checkpointDays']);
+
+/**
+ * The nearest number of days `path` allows: rounded up, so nothing goes sooner than was asked for. TOML's nan is no
+ * number of days, and becomes 0, which keeps everything.
+ */
+function nearestDays(path: string, days: number): number {
+  if (Number.isNaN(days)) return 0;
+  const [min, max] = RANGES[path];
+  return Math.min(max, Math.max(min, Math.ceil(days)));
+}
 
 /** Lists that become command-line arguments, so every item must be a string. */
 const STRING_LISTS = new Set(['local.args']);
@@ -247,6 +273,12 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     const whole = WHOLE_NUMBERS.has(path);
     if ((v as number) >= range[0] && (v as number) <= range[1] && (!whole || Number.isInteger(v))) return;
     const wanted = `a ${whole ? 'whole ' : ''}number from ${range[0]} to ${range[1]}`;
+    if (DAYS_KEPT.has(path)) {
+      const days = nearestDays(path, v as number);
+      issues.push({ path, message: `should be ${wanted}; using ${days || '0, which keeps everything'}` });
+      obj[key] = days;
+      return;
+    }
     issues.push({ path, message: `should be ${wanted}; using the default (${d})` });
     delete obj[key];
   };

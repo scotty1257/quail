@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
+import { keyAdvice } from '../llm/keyadvice';
 import { projectsDir } from '../paths';
 import { stopOnSignals } from '../shutdown';
 import { servesBrowsers } from '../util/surface';
@@ -89,7 +90,7 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
   getDb();
   mkdirSync(projectsDir(), { recursive: true });
   servesBrowsers();
-  const hub = new SessionHub({ config, roots: [projectsDir()] });
+  const hub = new SessionHub({ config, roots: [projectsDir()], keyAdvice });
   const staticDir = fileURLToPath(new URL('./web', import.meta.url));
   const server = await startWebServer(config, {
     ...options,

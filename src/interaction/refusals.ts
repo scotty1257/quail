@@ -42,6 +42,11 @@ const REFUSALS: readonly RefusalText[] = [
     'blocked by hook',
   ],
   [/^Not run: the command stops inside [^\n]*: they end the call early\.$/, 'command cut short', 'run_command'],
+  [
+    /^Web search is off, so nothing was searched\. Answer without it, and say what you could not check\.$/,
+    'web search is off',
+    'web_search',
+  ],
   [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
   [
     /^The user changed this (\S+) call before allowing it, but it can't run as changed \([\s\S]*\nThis is not a no: [^\n]*, or ask them\.$/,

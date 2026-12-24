@@ -76,6 +76,8 @@ export interface HubOptions {
   offeredModels?: HostOptions['offeredModels'];
   /** Replaces what gathers today's briefing, which reads the owner's Calendar (see HostOptions.briefing; the tests). */
   briefing?: HostOptions['briefing'];
+  /** What /connect answers on a server whose pages take no key (see HostOptions.keyAdvice). */
+  keyAdvice?: HostOptions['keyAdvice'];
   /**
    * The MCP servers this engine runs (the desktop app's). Every session waits for their first start, and for a switch
    * or a restart under way, since their tools are part of the cached prompt prefix. Absent: the engine runs none
@@ -217,6 +219,7 @@ export class SessionHub {
   /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
   private readonly offeredModels?: HostOptions['offeredModels'];
   private readonly briefing?: HostOptions['briefing'];
+  private readonly keyAdvice?: HostOptions['keyAdvice'];
   private readonly mcp?: McpHost;
 
   constructor(o: HubOptions) {
@@ -226,6 +229,7 @@ export class SessionHub {
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
     this.briefing = o.briefing;
+    this.keyAdvice = o.keyAdvice;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -645,6 +649,7 @@ export class SessionHub {
       config: this.config,
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       ...(this.briefing ? { briefing: this.briefing } : {}),
+      ...(this.keyAdvice ? { keyAdvice: this.keyAdvice } : {}),
       viewers: () => [...(conversation?.clients ?? [])].map((c) => c.id),
       clientsId: (requestId) => this.inFlight.get(requestId)?.requestId,
       toolsReplaced: () => this.stopUnusedServers(),

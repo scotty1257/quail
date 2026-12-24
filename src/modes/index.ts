@@ -278,10 +278,17 @@ export const ASK_USER_GUIDE =
 /** In every mode's prompt. Fixed text, so it stays part of the cached prefix. */
 const NO_EMOJIS = 'Never use emojis.';
 
-const webLine = (c: Config) =>
-  searchProvider(c)
+const webLine = (s: Session) =>
+  searchProvider(s.config) && !s.searchOff
     ? "Search the web (web_search) whenever a question involves current events, prices of things you buy, versions, people, places or anything you are not sure of — don't answer from memory when a search would be more reliable. Read the most relevant results with fetch_url before answering, and cite the URLs you used."
-    : 'You can read web pages with fetch_url when the user gives a URL or you know a specific one. Web search is not configured.';
+    : `You can read web pages with fetch_url when the user gives a URL or you know a specific one. Web search is ${s.searchOff ? 'off' : 'not configured'}.`;
+
+/**
+ * For a message's <context>, when search went off after the model was given the tool: its tool list and prompt, which
+ * still say to search, are part of the cached prefix.
+ */
+const searchOffLine = (s: Session) =>
+  s.searchOff && s.offersSearch ? 'Web search is off for this message: do not call web_search.' : '';
 
 /** Ask and chat mode's line for the finance tools. Market prices are theirs and shop prices the web's (webLine). */
 const FINANCE_LINE =
@@ -294,7 +301,7 @@ function askPrompt(s: Session): string {
     'Lead with the answer. Be concise; expand only when the question needs depth. Use Markdown (headings sparingly, lists, fenced code with a language).',
     'If you are unsure, say so rather than guessing.',
     NO_EMOJIS,
-    webLine(c),
+    webLine(s),
     'Use calculate for any arithmetic. You can call several tools in a row before answering.',
     "For anything about where the user is or is going (nearby places, directions, travel time, weather, local time) use location, places, route and weather — don't guess.",
     FINANCE_LINE,
@@ -318,7 +325,7 @@ function chatPrompt(s: Session): string {
     process.platform === 'darwin'
       ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.'
       : '',
-    `- ${webLine(c)}`,
+    `- ${webLine(s)}`,
     "- location, places, route, weather: anything about where the user is or is going — where they are, what's nearby (food, coffee, pharmacies, parks, chargers…), how far and how long to get somewhere, directions, the weather and local time. Call location first when the answer depends on where they are; say when the location is only approximate (from the IP address).",
     `- ${FINANCE_LINE}`,
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
@@ -392,6 +399,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
     openTodos(s.tellsOfCards),
+    searchOffLine(s),
     ...panes,
     '</context>',
   ]
@@ -927,7 +935,13 @@ export function createSession(o: {
       context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);
-      context = ['<context>', `Current time: ${nowString()}`, about ? `About the user:\n${about}` : '', '</context>']
+      context = [
+        '<context>',
+        `Current time: ${nowString()}`,
+        about ? `About the user:\n${about}` : '',
+        searchOffLine(s),
+        '</context>',
+      ]
         .filter(Boolean)
         .join('\n');
     }

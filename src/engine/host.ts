@@ -132,6 +132,11 @@ export interface HostOptions {
    */
   toolsReplaced?: () => void;
   /**
+   * How to set a provider's key where this engine runs (src/llm/keyadvice.ts). Only quail web passes it, whose pages
+   * take no key: /connect answers with it. Absent, /connect asks the client to open its own place for keys.
+   */
+  keyAdvice?: (provider: string) => string;
+  /**
    * The ids of the models this engine offers, for checking the model a session.open names (`wanted`: that model and
    * the name a profile routes it to). Defaults to the shared list (src/interaction/modellist.ts); the tests pass
    * their own.
@@ -308,6 +313,7 @@ export class SessionHost {
   private readonly modelCheckMs: number;
   /** Whether the session hub runs this host, so its clients are quail's own pages. */
   private readonly hubServed: boolean;
+  private readonly keyAdvice?: HostOptions['keyAdvice'];
   /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
   private opening = false;
   private live?: Live;
@@ -324,6 +330,7 @@ export class SessionHost {
     this.briefing = o.briefing ?? briefingPrompt;
     const viewers = o.viewers;
     this.hubServed = viewers !== undefined;
+    if (o.keyAdvice) this.keyAdvice = o.keyAdvice;
     if (viewers)
       this.viewer = new ViewerBridge({
         emit: (controller) => {
@@ -543,8 +550,8 @@ export class SessionHost {
     this.live = live;
     // Other engines on the conversation know of this one from now on (store.noteOpen).
     this.syncQueue(live);
-    // The briefing answers from the data it gathers, so it does not search the web to ground its answer.
-    if (params.today) session.grounding = 'off';
+    // The briefing answers from the data it gathers: no search before it, though the model may still make one.
+    if (params.today && session.grounding === 'always') session.grounding = 'auto';
     // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
     // set, code mode edits files without an approval. Later changes arrive as `mode` events.
     const reply = {
@@ -1357,7 +1364,12 @@ export class SessionHost {
       pick: (p) => this.ask(live, { type: 'pick', ...p }),
       confirm: (p) =>
         this.ask(live, { type: 'confirm', title: p.title, body: p.body, patch: p.patch, items: p.choices }),
-      open: (surface, arg) => effect({ effect: 'open', surface, ...optional({ arg }) }),
+      open: (surface, arg) => {
+        const { keyAdvice } = this;
+        if (surface === 'connect' && arg && keyAdvice)
+          this.emitEvent(live, live.turn?.turnId, { type: 'notice', text: keyAdvice(arg) });
+        else effect({ effect: 'open', surface, ...optional({ arg }) });
+      },
       // Only the hub's pages have the popover (they ask for session.context as it opens); the stdio helper's app
       // doesn't know the surface, so there the command prints its report.
       ...(this.hubServed ? { showContext: () => effect({ effect: 'open', surface: 'context' }) } : {}),

@@ -56,7 +56,7 @@ describe('a cited answer in the terminal', () => {
     const config: Config = {
       ...structuredClone(DEFAULTS),
       host: fake.host,
-      grounding: 'off',
+      grounding: 'auto',
       checkpoints: false,
       web: { ...DEFAULTS.web, provider: 'searxng', searxngUrl: 'http://search.test' },
       memory: { ...DEFAULTS.memory, capture: 'off' },

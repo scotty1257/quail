@@ -47,7 +47,7 @@ async function ask(mode: 'ask' | 'chat', name: string, args: Record<string, unkn
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,
-    grounding: 'off',
+    grounding: 'auto',
     checkpoints: false,
     memory: { ...DEFAULTS.memory, capture: 'off' },
     models: { ...DEFAULTS.models, chat: 'small', ask: 'small', fast: 'small', heavy: 'small' },

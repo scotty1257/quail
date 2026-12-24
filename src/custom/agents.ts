@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile } from '../extensions/plugins';
+import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile, withoutBanned } from '../extensions/plugins';
 import type { Think } from '../llm/backend';
 import { readAskedThink } from '../llm/thinklevels';
 import { agentsDir } from '../paths';
@@ -9,7 +9,7 @@ import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 import { smallFileText } from '../util/smallfile';
 import { nameSlug } from '../util/text';
-import { frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './skills';
+import { frontmatterList, onOneLine, parseFrontmatter, readList, withoutComment } from './skills';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -26,6 +26,8 @@ import { frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './
  *   ---
  *   You are a careful code reviewer. …
  *
+ * `disallowedTools` takes tools away, from the ones listed or from the read-only ones an agent without a list gets.
+ *
  * A Claude Code plugin turned on in quail adds the agents in its agents/ folder as `<plugin>:<file>`. Those are
  * written for Claude Code: their `tools` are Claude's names (mapped to quail's), and their `model` names a Claude
  * model, so it is ignored.
@@ -35,7 +37,7 @@ export interface AgentDef {
   description: string;
   /**
    * Tool names it may use (task, exit_plan, skill and ask_user are never available to subagents). Empty when its file
-   * lists none, or has a `tools` that can't be read as a list.
+   * lists none, or has a `tools` or `disallowedTools` that can't be read as a list.
    */
   tools: string[];
   model?: string;
@@ -108,12 +110,23 @@ function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
   const a = parseAgent(file, found.text, 'plugin');
   if (!a) return;
   const { model: _ignored, ...rest } = a;
-  const tools = mapClaudeTools(a.tools);
-  return {
-    ...rest,
-    name: `${nameSlug(plugin.name)}:${a.name}`,
-    tools: tools.length || !a.tools.length ? tools : READ_ONLY_TOOLS,
-  };
+  return { ...rest, name: `${nameSlug(plugin.name)}:${a.name}` };
+}
+
+/** The tools an agent file asks for: a plugin's are Claude Code's names (see readPluginAgent). */
+function toolsAskedFor(text: string, source: AgentDef['source']): string[] {
+  const listed = frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS;
+  if (source !== 'plugin' || !listed.length) return listed;
+  const tools = mapClaudeTools(listed);
+  return tools.length ? tools : READ_ONLY_TOOLS;
+}
+
+/** The tools an agent gets: the ones its file asks for, less its `disallowedTools`; none when that can't be read. */
+function agentTools(text: string, source: AgentDef['source']): string[] {
+  const banned = readList(text, 'disallowedtools');
+  if (banned === 'unreadable') return [];
+  const asked = toolsAskedFor(text, source);
+  return banned?.length ? withoutBanned(asked, banned) : asked;
 }
 
 function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
@@ -122,7 +135,7 @@ function parseAgent(file: string, text: string, source: AgentDef['source']): Age
   return {
     name: nameSlug(basename(file, '.md')),
     description: onOneLine(meta.description ?? '') || prompt.split('\n')[0].slice(0, 80),
-    tools: frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS,
+    tools: agentTools(text, source),
     model: withoutComment(meta.model ?? '') || undefined,
     ...readAskedThink(withoutComment(meta.think ?? '')),
     prompt,

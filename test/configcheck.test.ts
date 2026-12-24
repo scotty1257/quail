@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { validateConfig } from '../src/config/check';
+import { RANGES, validateConfig } from '../src/config/check';
+import { CONFIG_FIELDS } from '../src/config/fields';
 
 const check = (raw: Record<string, unknown>) => {
   const copy = structuredClone(raw);
@@ -139,6 +140,36 @@ describe('validateConfig', () => {
     expect(issues.map((i) => i.path)).toEqual(['maxSteps', 'compaction.trigger']);
     expect(issues[0].message).toBe('should be a number from 1 to 10000; using the default (30)');
     expect(cleaned).toEqual({ compaction: { target: 0.4 } });
+  });
+  it('holds the agent and housekeeping numbers to the limits the settings panel has', () => {
+    expect(check({ escalateAfter: 20, telemetryDays: 3650, checkpointDays: 0 }).issues).toEqual([]);
+    for (const bad of [-1, 21, 2.5]) {
+      const { issues, cleaned } = check({ escalateAfter: bad });
+      expect(issues.map((i) => i.path)).toEqual(['escalateAfter']);
+      expect(cleaned, String(bad)).toEqual({});
+    }
+    for (const key of ['escalateAfter', 'telemetryDays', 'checkpointDays']) {
+      const field = CONFIG_FIELDS.find((f) => f.key === key);
+      expect([field?.min, field?.max], key).toEqual(RANGES[key]);
+    }
+  });
+  it('never shortens how long something is kept: a bad number of days becomes the nearest one allowed', () => {
+    // The default (90 or 30 days) would have housekeeping delete, at the next start, what the setting was keeping.
+    const { issues, cleaned } = check({ telemetryDays: 5000, checkpointDays: 45.5 });
+    expect(issues.map((i) => i.message)).toEqual([
+      'should be a whole number from 0 to 3650; using 3650',
+      'should be a whole number from 0 to 3650; using 46',
+    ]);
+    expect(cleaned).toEqual({ telemetryDays: 3650, checkpointDays: 46 });
+    // Below 0 has always kept everything, as 0 does.
+    expect(check({ telemetryDays: -1 }).cleaned).toEqual({ telemetryDays: 0 });
+    expect(check({ checkpointDays: Number.POSITIVE_INFINITY }).cleaned).toEqual({ checkpointDays: 3650 });
+    // So has a value that is no number: housekeeping deletes only what is older than it.
+    const nan = check({ telemetryDays: Number.NaN, checkpointDays: Number.NaN });
+    expect(nan.cleaned).toEqual({ telemetryDays: 0, checkpointDays: 0 });
+    expect(nan.issues.map((i) => i.message)).toEqual(
+      Array(2).fill('should be a whole number from 0 to 3650; using 0, which keeps everything'),
+    );
   });
   it('checks enums, ranges and hooks', () => {
     const { issues, cleaned } = check({

@@ -1,5 +1,5 @@
 import { CONFIG_FIELDS } from './config/fields';
-import { DEFAULT_PROVIDERS, type Provider, providerNamed, type RemoteModel } from './llm/providers';
+import { DEFAULT_PROVIDERS, keyVariable, type Provider, providerNamed, type RemoteModel } from './llm/providers';
 import { type Surface, surface } from './util/surface';
 
 /*
@@ -101,7 +101,7 @@ const LISTED_KEYS = new Set(Object.values(DEFAULT_PROVIDERS).map((p) => p.apiKey
 
 /** How to give the provider `name` the key it lacks, in the app or on quail web. */
 export function setKeyAdvice(name: string, provider: Provider | undefined, at: 'app' | 'web'): string {
-  const key = provider?.apiKeyEnv;
+  const key = provider && keyVariable(provider);
   if (!key) return `Set apiKey under [providers.${name}] in ${at === 'app' ? CONFIG_FILE : SERVER_CONFIG_FILE}`;
   if (at === 'web') return `Set ${asServerSecret(key)}`;
   if (LISTED_KEYS.has(key)) return `Set ${key} in Settings ▸ Keys`;

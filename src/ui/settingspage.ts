@@ -1,4 +1,3 @@
-import { isProjectMode } from '../config';
 import type { TomlScalar } from '../config/edit';
 import { type ConfigField, cycleField, parseFieldInput } from '../config/fields';
 import { BOX, wrappedLines } from './questionbox';
@@ -246,14 +245,13 @@ function sectionHeadingBefore(rows: PageRow[], at: number): number {
 
 /**
  * Apply a saved value to the running session, for the settings that the session reads each time it uses them. Other
- * fields need nothing: saveField has already updated the shared config object. Code mode keeps grounding off, as
- * Session does when it starts.
+ * fields need nothing: saveField has already updated the shared config object.
  */
 export function applyLive(
-  session: { mode: string; grounding: unknown; escalateAfter: number },
+  session: { grounding: unknown; escalateAfter: number },
   field: ConfigField,
   value: TomlScalar,
 ): void {
-  if (field.key === 'grounding' && !isProjectMode(session.mode)) session.grounding = value;
+  if (field.key === 'grounding') session.grounding = value;
   if (field.key === 'escalateAfter') session.escalateAfter = value as number;
 }

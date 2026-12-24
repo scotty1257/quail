@@ -23,6 +23,7 @@ import {
 } from '../tools/registry';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
+import { WEB_SEARCH } from '../tools/web';
 import { normalizeText } from '../util/text';
 import { type Approval, RECOVERED_REASON } from './approval';
 import { callTaint, type EgressGuard, egressReason, lookBefore, outputTaint, printedTaint } from './egress';
@@ -87,6 +88,8 @@ export interface ToolRunnerHost {
   readonly plan: PlanStep[];
   /** A subagent's allowed tools; calls of any other tool are refused (see admitCall). */
   readonly allowedTools?: Set<string>;
+  /** The owner turned web search off, though the model may still have the tool (Session.offersSearch). */
+  readonly searchOff: boolean;
   /** What the session's "don't ask again" answers cover: tools by name, and command rules. */
   readonly allowed: Set<string>;
   /** Command prefixes the user said to run outside the sandbox this session. */
@@ -248,6 +251,14 @@ export class ToolRunner {
       return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
     }
     if (name === ASK_USER) return yield* this.askUserCall(tool, args, answer, state, opts);
+
+    if (name === WEB_SEARCH && this.host.searchOff) {
+      yield block(
+        'Web search is off, so nothing was searched. Answer without it, and say what you could not check.',
+        'web search is off',
+      );
+      return;
+    }
 
     const judged = this.judge(tool, args, isText || state.sentBack !== undefined, opts.signal);
     let { risk, taint } = judged;

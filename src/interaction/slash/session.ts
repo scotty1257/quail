@@ -2,7 +2,7 @@
 import { advice } from '../../advice';
 import { titleFrom } from '../../agent/revise';
 import { namedAsRan } from '../../agent/storedcall';
-import { ensureConfigFile } from '../../config';
+import { ensureConfigFile, isProjectMode } from '../../config';
 import { runMemoryCommand } from '../../memory/commands';
 import { commandsDir, configPath, personaPath } from '../../paths';
 import * as store from '../../store/db';
@@ -178,7 +178,7 @@ export function cmdConfig(ctx: CommandContext) {
       `- Change settings: \`/settings\``,
       `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
       `- Web search: ${searchProvider(s.config) ?? `not configured — ${advice('searchSetup')}`}`,
-      `- Grounding: ${s.grounding} · ${escalationLine(s)}`,
+      `- Grounding: ${isProjectMode(s.mode) ? 'only in ask and chat' : s.grounding} · ${escalationLine(s)}`,
     ].join('\n'),
   );
 }

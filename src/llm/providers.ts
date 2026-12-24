@@ -74,8 +74,19 @@ export function setProviders(p: Record<string, Provider>) {
   providers = p;
 }
 
-/** The [providers] entry of this name, if there is one. */
-export const providerNamed = (name: string): Provider | undefined => providers[name];
+/** The provider of this name as the config has it; undefined when there is none. */
+export const providerNamed = (name: string): Provider | undefined =>
+  Object.hasOwn(providers, name) ? providers[name] : undefined;
+
+/** How a key's variable is named (OPENROUTER_API_KEY). Keys have small letters or a dash, or have no underscore. */
+const KEY_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+
+/**
+ * The provider's `apiKeyEnv`, to show the owner; undefined when there is none, or when it doesn't look like a
+ * variable's name. A key pasted there by mistake would be shown on a page and saved with the conversation.
+ */
+export const keyVariable = (p: Provider): string | undefined =>
+  p.apiKeyEnv && KEY_VARIABLE.test(p.apiKeyEnv) ? p.apiKeyEnv : undefined;
 
 export interface RemoteModel {
   provider: string;
@@ -96,6 +107,7 @@ export function remoteModel(model: string): RemoteModel | undefined {
   const name = model.slice(0, slash);
   const p = providers[name];
   if (!p?.baseUrl) return undefined;
+  const variable = keyVariable(p);
   return {
     provider: name,
     kind: p.kind === 'llama-server' ? 'llama-server' : 'openai',
@@ -103,7 +115,7 @@ export function remoteModel(model: string): RemoteModel | undefined {
     baseUrl: p.baseUrl.replace(/\/+$/, ''),
     // Config, then the environment, then a key saved with `quail setup <provider>` / `/connect`.
     apiKey: p.apiKey || (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined) || storedKey(name) || undefined,
-    keyHint: p.apiKeyEnv ? `quail setup ${name} (or export ${p.apiKeyEnv}=…)` : `quail setup ${name}`,
+    keyHint: variable ? `quail setup ${name} (or export ${variable}=…)` : `quail setup ${name}`,
     headers: p.headers ?? {},
     body: p.body ?? {},
   };

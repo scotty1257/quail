@@ -79,8 +79,8 @@ export function waitingNotice({ savedId }: Pick<Session, 'savedId'>): string | u
 
 /**
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
- * rules, auto mode and plan mode (code mode only) were picked for this run, not for the session on disk, so resuming
- * another conversation mustn't reset them. The thinking level belongs to the model (keepThink).
+ * rules, auto mode, /web and plan mode (code mode only) were picked for this run, not for the session on disk, so
+ * resuming another conversation mustn't reset them. The thinking level belongs to the model (keepThink).
  */
 export function resumeSession(current: Session, saved: SavedSession): Session {
   const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
@@ -94,6 +94,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     drawsCards: current.drawsCards,
   });
   next.auto = current.auto;
+  next.grounding = current.grounding;
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
@@ -140,6 +141,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
     mockups: current.mockups,
   });
   next.auto = current.auto;
+  next.grounding = current.grounding;
   keepThink(current, next);
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;

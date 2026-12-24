@@ -208,14 +208,14 @@ describe('the page fitted to a screen', () => {
 });
 
 describe('applying a saved value to a running session', () => {
-  it('sets grounding outside code mode and leaves it alone in code mode', () => {
+  it('sets grounding, in code mode too: the conversation may go back to chat', () => {
     const chat = { mode: 'chat', grounding: 'off', escalateAfter: 3 };
     applyLive(chat, fieldAt('grounding'), 'always');
     expect(chat.grounding).toBe('always');
 
     const code = { mode: 'code', grounding: 'off', escalateAfter: 3 };
     applyLive(code, fieldAt('grounding'), 'always');
-    expect(code.grounding).toBe('off');
+    expect(code.grounding).toBe('always');
   });
 
   it('sets escalateAfter', () => {

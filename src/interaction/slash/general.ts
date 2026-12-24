@@ -217,7 +217,7 @@ export function cmdAgents(ctx: CommandContext) {
       '',
       ...agents.map(
         (a) =>
-          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${codeSpan(a.model)}` : ''})_ — ${a.description}  \n  tools: ${a.tools.map(codeSpan).join(', ') || 'none (check `tools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
+          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${codeSpan(a.model)}` : ''})_ — ${a.description}  \n  tools: ${a.tools.map(codeSpan).join(', ') || 'none (check `tools:` and `disallowedTools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
       ),
       '',
       `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,
@@ -305,12 +305,17 @@ export function cmdWeb(ctx: CommandContext) {
     return notice(`/web is only for ask and chat, so nothing changed. In ${s.mode} mode ${now}.`, 'warn');
   }
   s.grounding = arg ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
+  host.refresh();
+  if (provider && s.grounding === 'auto' && s.offersSearch === false)
+    return notice(
+      'Web grounding: auto. This conversation started with web search off, so the model still can’t search in it: /web always searches before each answer, or /clear starts a conversation where the model can.',
+      'warn',
+    );
   notice(
     `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
       (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),
     provider || s.grounding === 'off' ? 'ok' : 'warn',
   );
-  host.refresh();
 }
 
 export function cmdPerf(ctx: CommandContext) {

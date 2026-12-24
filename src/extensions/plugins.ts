@@ -308,6 +308,26 @@ export function mapClaudeTools(names: string[]): string[] {
   return [...new Set(out)];
 }
 
+/**
+ * `tools` (quail's names) without the ones an agent file's `disallowedTools` names, by Claude Code's name or quail's, in
+ * any case; `*` is all of them. The opposite of mapClaudeTools where a file is unclear, since here a name that is missed
+ * gives the agent a tool it must not have: a ban on part of a tool, like `Bash(rm:*)`, takes all of it, and names count
+ * however they are separated, also after a bracket that is never closed.
+ */
+export function withoutBanned(tools: string[], banned: string[]): string[] {
+  if (banned.includes('*')) return [];
+  // A scope that ends is no list of names: `Bash(git grep *)` says nothing about Grep.
+  const names = banned
+    .join(',')
+    .replace(/\([^(),]*\)/g, '')
+    .toLowerCase()
+    .split(/[\s,()]+/);
+  const mapped = Object.entries(CLAUDE_TOOLS).flatMap(([claude, tool]) =>
+    names.includes(claude.toLowerCase()) ? tool : [],
+  );
+  return tools.filter((t) => !names.includes(t) && !mapped.includes(t));
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const inside = (path: string, root: string) => path.startsWith(root + sep);

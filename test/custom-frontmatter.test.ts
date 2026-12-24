@@ -129,7 +129,9 @@ describe('an agent’s tools', () => {
     const said: string[] = [];
     const host = { session: () => ({ cwd: '/nowhere' }), say: (text: string) => said.push(text) };
     cmdAgents({ host } as unknown as Parameters<typeof cmdAgents>[0]);
-    expect(said.join('')).toMatch(/`mine`.*Reviews.*\n\s+tools: none \(check `tools:` in its file\)/);
+    expect(said.join('')).toMatch(
+      /`mine`.*Reviews.*\n\s+tools: none \(check `tools:` and `disallowedTools:` in its file\)/,
+    );
   });
 });
 
@@ -151,5 +153,59 @@ describe('a plugin agent’s tools', () => {
   it('are none, never the read-only ones, when the list is empty or can’t be read', () => {
     expect(pluginTools('tools: []')).toEqual([]);
     expect(pluginTools('tools:', '  Read: true')).toEqual([]);
+  });
+
+  it('leave out the ones disallowedTools names, however the list is written', () => {
+    const listed = 'tools: Read, Write, Edit, Bash, WebSearch';
+    expect(pluginTools(listed, 'disallowedTools: Write, Bash')).toEqual(['read_file', 'edit_file', 'web_search']);
+    expect(pluginTools(listed, 'disallowedTools:', '  - Write', '  - Bash')).toEqual(
+      pluginTools('tools: Read, Edit, WebSearch'),
+    );
+    expect(pluginTools(listed, 'disallowedTools: ["Write", "Bash", "Edit"]')).toEqual(['read_file', 'web_search']);
+    expect(pluginTools(listed, 'disallowedTools: write bash EDIT')).toEqual(['read_file', 'web_search']);
+    expect(pluginTools(listed, 'disallowedTools: MultiEdit, NotebookEdit, mcp__x__y')).toEqual([
+      'read_file',
+      'write_file',
+      'run_command',
+      'web_search',
+    ]);
+    expect(pluginTools(listed, 'disallowedTools: "*"')).toEqual([]);
+  });
+
+  it('leave them out of the read-only ones an agent without a list gets', () => {
+    const without = (...names: string[]) => readOnly()?.filter((t) => !names.includes(t));
+    expect(pluginTools('disallowedTools: WebFetch, WebSearch, Write')).toEqual(without('fetch_url', 'web_search'));
+    // Tools quail has no name for fall back to the read-only ones, which the file's own ban still covers.
+    expect(pluginTools('tools: NotebookEdit', 'disallowedTools: Grep')).toEqual(without('grep'));
+  });
+
+  it('leave out the whole tool when only part of it is banned: quail can’t allow the rest', () => {
+    const listed = 'tools: Read, Write, Grep, Bash';
+    expect(pluginTools(listed, 'disallowedTools: Bash(git grep *)')).toEqual(['read_file', 'write_file', 'grep']);
+    // A bracket that is never closed must not hide the names after it.
+    expect(pluginTools(listed, 'disallowedTools: Bash(rm *, Write')).toEqual(['read_file', 'grep']);
+  });
+
+  it('are none when disallowedTools can’t be read, and all of them when it is empty', () => {
+    expect(pluginTools('tools: Read', 'disallowedTools:', '  Write: true')).toEqual([]);
+    expect(pluginTools('disallowedTools: [[Write], [Bash]]')).toEqual([]);
+    for (const empty of ['disallowedTools:', 'disallowedTools: []', 'disallowedTools: ""', 'disallowedTools: # none'])
+      expect(pluginTools('tools: Read', empty), empty).toEqual(['read_file']);
+  });
+});
+
+describe('disallowedTools in an agent file of your own', () => {
+  it('takes the tools it names, by quail’s names or Claude Code’s', () => {
+    expect(toolsOf('tools: read_file, write_file, run_command', 'disallowedTools: run_command, Write')).toEqual([
+      'read_file',
+    ]);
+  });
+
+  it('is named by /agents when it leaves the agent without tools', () => {
+    agent('---\ndescription: Reviews\ntools: read_file\ndisallowedTools: read_file\n---\nReview.');
+    const said: string[] = [];
+    const host = { session: () => ({ cwd: '/nowhere' }), say: (text: string) => said.push(text) };
+    cmdAgents({ host } as unknown as Parameters<typeof cmdAgents>[0]);
+    expect(said.join('')).toMatch(/`mine`.*\n\s+tools: none \(check `tools:` and `disallowedTools:` in its file\)/);
   });
 });

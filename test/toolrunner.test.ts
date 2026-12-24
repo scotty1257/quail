@@ -50,6 +50,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     mode: 'code',
     model: 'm',
     settings,
+    searchOff: false,
     auto: o.auto ?? false,
     planMode: o.planMode ?? false,
     plan: [],

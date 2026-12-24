@@ -86,6 +86,7 @@ import {
 import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
+import { WEB_SEARCH } from '../tools/web';
 import { inOneLine, nameInOneLine, normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { untilStopped, within } from '../util/within';
@@ -471,7 +472,10 @@ export class Session {
   private policy = new EgressPolicy(this);
   /** Runs each tool call of a step (src/agent/toolrunner.ts). */
   private runner = new ToolRunner(this.runnerHost());
-  /** Web grounding for ask/chat. */
+  /**
+   * How ask and chat search the web (/web). Code and work have no use for it, and keep it for when the conversation
+   * goes back to chat.
+   */
   grounding: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
   escalateAfter: number;
@@ -603,8 +607,7 @@ export class Session {
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     this.textHeldBack = this.placedHeldBack(o.textHeldBack);
-    // Code and work call the web tools themselves; automatic grounding is for ask and chat.
-    this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
+    this.grounding = o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
   }
@@ -651,9 +654,23 @@ export class Session {
     return this.prefix;
   }
 
+  /** Whether `/web off`, or the config, keeps this conversation from searching the web: only ask and chat have it. */
+  get searchOff(): boolean {
+    return this.grounding === 'off' && !isProjectMode(this.mode);
+  }
+
+  /**
+   * Whether the tools the model was given hold web_search; undefined before the first request, when they still follow
+   * searchOff. Afterwards they stay as they are (the cache prefix): a search that is off is refused as it is called.
+   */
+  get offersSearch(): boolean | undefined {
+    return this.prefix?.tools.some((t) => t.function.name === WEB_SEARCH);
+  }
+
   /** The system prompt and tool schemas as they would be frozen now. Building has no side effects here. */
   private buildPrefix(): { prefix: FrozenPrefix; surface: { core: ToolDef[]; extras: ToolDef[] } } {
-    const surface = toolSurface(this.tools, this.config.tools.surface);
+    const tools = this.searchOff ? this.tools.filter((t) => t.name !== WEB_SEARCH) : this.tools;
+    const surface = toolSurface(tools, this.config.tools.surface);
     let system = this.buildSystem(this);
     if (surface.extras.length)
       system += `\n\n## More tools\nThese run through call_tool (tool_search shows their parameters):\n${surface.extras.map((t) => `- ${t.name}: ${t.description.split(/(?<=\.)\s/)[0]}`).join('\n')}`;
@@ -3187,6 +3204,9 @@ export class Session {
       },
       get allowedTools() {
         return s.allowedTools;
+      },
+      get searchOff() {
+        return s.searchOff;
       },
       get allowed() {
         return s.allowed;

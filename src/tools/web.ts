@@ -241,8 +241,11 @@ async function duckduckgo(query: string, n: number, signal: AbortSignal): Promis
   return hits;
 }
 
+/** The search tool's name: ask and chat can turn it off (Session.searchOff). */
+export const WEB_SEARCH = 'web_search';
+
 export const webSearchTool = defineTool({
-  name: 'web_search',
+  name: WEB_SEARCH,
   description: 'Search the web. Returns titles, URLs and snippets. Use fetch_url to read a result.',
   schema: z.object({
     query: z.string().describe('Search query'),

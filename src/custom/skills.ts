@@ -153,8 +153,18 @@ export const withoutComment = (text: string) => text.replace(/(^|\s)#.*$/, '').t
  * frontmatter that is never closed) gives no names at all, so the caller never falls back to more than was asked for.
  */
 export function frontmatterList(text: string, key: string): string[] | undefined {
+  const names = readList(text, key);
+  return names === 'unreadable' ? [] : names;
+}
+
+/**
+ * frontmatterList for a list of what is not allowed, such as `disallowedtools`, where one that can't be read must not
+ * look like one that bans nothing.
+ */
+export function readList(text: string, key: string): string[] | 'unreadable' | undefined {
   const { entries, body } = splitFrontmatter(text);
-  if (!entries) return /^---[ \t]*\n/.test(body) && new RegExp(`^${key}[ \\t]*:`, 'im').test(body) ? [] : undefined;
+  if (!entries)
+    return /^---[ \t]*\n/.test(body) && new RegExp(`^${key}[ \\t]*:`, 'im').test(body) ? 'unreadable' : undefined;
   const entry = entries.findLast((e) => e.key.toLowerCase() === key);
   if (!entry) return undefined;
   const first = withoutComment(entry.first);
@@ -166,7 +176,7 @@ export function frontmatterList(text: string, key: string): string[] | undefined
   const dashed = lines.every((l) => /^-\s/.test(l));
   const value = dashed ? lines.map((l) => l.slice(1)).join(',') : lines.join(' ').replace(/^\[|\]$/g, '');
   const names = value.match(/(?:\([^)]*\)?|[^,(])+/g) ?? [];
-  if (names.some((n) => /[[\]{}]|:(\s|$)/.test(n.replace(/\(.*$/, '')))) return [];
+  if (names.some((n) => /[[\]{}]|:(\s|$)/.test(n.replace(/\(.*$/, '')))) return 'unreadable';
   return names.map((n) => n.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
 }
 
