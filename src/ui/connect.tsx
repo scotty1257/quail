@@ -1,12 +1,15 @@
 import { Box, Text } from 'ink';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { credentialsPath, saveKey } from '../config/credentials';
 import { KEY_PAGES } from '../llm/providers';
 import { tildify } from '../util/format';
 import { TextInput } from './input';
 import { theme } from './theme';
 
-/** What came of a pasted key: nothing typed (close the box), a problem to show, or saved with a message to post. */
+/**
+ * What came of a pasted key: nothing typed or the box closed meanwhile (nothing to do), a problem to show, or saved
+ * with a message to post.
+ */
 export type KeyOutcome = { kind: 'cancel' } | { kind: 'error'; error: string } | { kind: 'saved'; message: string };
 
 /** How a key is checked and stored; tests pass fakes. */
@@ -20,10 +23,19 @@ const realStore: KeyStore = {
   save: (provider, key) => saveKey(provider, key),
 };
 
-/** Check a pasted API key with the provider and save it only if the provider accepts it. */
-export async function submitApiKey(provider: string, key: string, store: KeyStore = realStore): Promise<KeyOutcome> {
+/**
+ * Check a pasted API key with the provider and save it only if the provider accepts it. `closed` aborts when the box
+ * closes: a check that ends after that saves nothing, since closing the box is how the user takes the key back.
+ */
+export async function submitApiKey(
+  provider: string,
+  key: string,
+  store: KeyStore = realStore,
+  closed?: AbortSignal,
+): Promise<KeyOutcome> {
   if (!key.trim()) return { kind: 'cancel' };
   const v = await store.verify(provider, key.trim());
+  if (closed?.aborted) return { kind: 'cancel' };
   if (!v.ok) return { kind: 'error', error: `${v.detail} — try again, or esc to cancel` };
   try {
     store.save(provider, key.trim());
@@ -38,14 +50,18 @@ export async function submitApiKey(provider: string, key: string, store: KeyStor
 
 /**
  * /connect <provider>: a masked input for an API key, with where to get one. Enter checks the key and saves it;
- * esc (handled by the App's keys) cancels. `onClose` gets the notice to post when a key was saved.
+ * esc (handled by the App's keys) cancels, also while the key is being checked. `onClose` gets the notice to post when
+ * a key was saved; it isn't called once the box is gone, when it would close whichever box came next.
  */
 export function ConnectBox({ provider, onClose }: { provider: string; onClose: (saved?: string) => void }) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string>();
+  const [closed] = useState(() => new AbortController());
+  useEffect(() => () => closed.abort(), [closed]);
   const submit = async (key: string) => {
     if (key.trim()) setChecking(true);
-    const r = await submitApiKey(provider, key);
+    const r = await submitApiKey(provider, key, realStore, closed.signal);
+    if (closed.signal.aborted) return;
     setChecking(false);
     if (r.kind === 'error') return setError(r.error);
     onClose(r.kind === 'saved' ? r.message : undefined);
