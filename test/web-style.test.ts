@@ -2542,6 +2542,14 @@ describe('a narrow window: a phone, or the chat beside a side pane', () => {
     expect(declared('.image-viewer', 'overflow-y')).toBe('auto');
   });
 
+  it('keeps the words of a table whole and scrolls the table in its box, while an address in prose still wraps', () => {
+    // `anywhere` lets a column shrink to one letter, so a wide table never grew past its box and never scrolled.
+    expect(declared('.md', 'overflow-wrap')).toBe('anywhere');
+    for (const cell of ['.md th', '.md td']) expect(declared(cell, 'overflow-wrap'), cell).toBe('normal');
+    expect(declared('.table-scroll', 'overflow-x')).toBe('auto');
+    expect(declared('.table-scroll', 'max-width')).toBe('100%');
+  });
+
   it('shows a key cap whole or not at all, the first as well as the rest', () => {
     // A cap that doesn't fit wraps onto the next line, out of sight. The first item of a flex line can't wrap, so an
     // empty one as tall as the box holds the first line, and takes no room: its margin undoes the gap after it.

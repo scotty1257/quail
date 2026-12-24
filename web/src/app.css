@@ -5684,8 +5684,10 @@ button.row-title:disabled {
   border-collapse: collapse;
 }
 
+/* A word in a cell stays whole: broken anywhere, as prose may be, a column shrinks to a letter before the box scrolls. */
 .md th,
 .md td {
+  overflow-wrap: normal;
   padding: var(--spacing-1) var(--spacing-3);
   border-block-end: var(--spacing-0-5) solid var(--color-border);
   text-align: start;
