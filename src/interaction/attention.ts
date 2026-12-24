@@ -62,6 +62,17 @@ export interface AttentionDeps {
   wants?: (sessionId: string) => boolean;
 }
 
+/** When a frame came: when it was heard, by this client's clock, and when it happened, by the engine's, if it says. */
+interface Moment {
+  heard: number;
+  at?: number;
+}
+
+/** Milliseconds between two frames, by one clock: the engine's when both say, as the client's may be set otherwise. */
+function between(from: Moment, to: Moment): number {
+  return from.at !== undefined && to.at !== undefined ? to.at - from.at : to.heard - from.heard;
+}
+
 /**
  * Watches every conversation's frames for what needs the owner: an approval, a slow reply finishing, an error. While
  * a conversation is hidden it raises a notification; the counts say how many approvals wait and how many turns run.
@@ -69,11 +80,13 @@ export interface AttentionDeps {
  */
 export class Attention {
   private readonly waiting = new Set<string>();
-  private readonly started = new Map<string, number>();
+  private readonly started = new Map<string, Moment>();
 
   constructor(private readonly deps: AttentionDeps) {}
 
-  onFrame(f: { sessionId: string; controller?: unknown }, cwd: string): void {
+  /** `at` is when the frame's body happened by the engine's clock, which a replayed turn.started still tells. */
+  onFrame(f: { sessionId: string; at?: number; controller?: unknown }, cwd: string): void {
+    const now: Moment = { heard: this.deps.now(), ...(f.at === undefined ? {} : { at: f.at }) };
     const line = f.controller as { kind?: string; decisionId?: string; turnId?: string; outcome?: string } | undefined;
     switch (line?.kind) {
       case 'approval.requested':
@@ -87,7 +100,7 @@ export class Attention {
         this.report();
         return;
       case 'turn.started':
-        this.started.set(f.sessionId, this.deps.now());
+        this.started.set(f.sessionId, now);
         this.report();
         return;
       case 'turn.ended': {
@@ -100,7 +113,7 @@ export class Attention {
         }
         const after = this.deps.notifyAfterMs;
         const limit = typeof after === 'number' ? after : after(f.sessionId);
-        const slow = began !== undefined && this.deps.now() - began >= limit;
+        const slow = began !== undefined && between(began, now) >= limit;
         if (line.outcome === 'done' && slow) this.raise(f.sessionId, { kind: 'done' }, cwd);
         return;
       }

@@ -70,10 +70,11 @@ function page(o: { hidden?: boolean; running?: Session[]; notify?: Notify; older
     await settle();
   };
   let seq = 0;
-  /** A frame of the conversation this page has open. */
-  const hear = async (sessionId: string, controller: object) => {
+  /** A frame of the conversation this page has open, which happened `at` by the engine's clock. */
+  const hear = async (sessionId: string, controller: object, at?: number) => {
     seq += 1;
-    for (const fn of listeners.event) fn({ kind: 'event', sessionId, seq, controller } as EventFrame);
+    const time = at === undefined ? {} : { at };
+    for (const fn of listeners.event) fn({ kind: 'event', sessionId, seq, ...time, controller } as EventFrame);
     await settle();
   };
   return { engine, tab, shown, counts, live, to, wait, hear };
@@ -271,5 +272,32 @@ describe('what happened before the page connected', () => {
     p.tab.now += 60_000;
     await p.hear('open', { kind: 'turn.ended', turnId: 't', outcome: 'done' });
     expect(p.shown.map((n) => n.title)).toEqual(['Quail has finished']);
+  });
+
+  it('counts towards how long a turn took that was running when the page came, by the engine’s clock', async () => {
+    const p = page();
+    // The two clocks differ: only the times on the frames say how long it was.
+    const began = 5_000_000;
+    await p.to('ready');
+    p.tab.caughtUp = false;
+    await p.hear('open', { kind: 'turn.started', turnId: 't' }, began);
+    p.tab.caughtUp = true;
+    p.tab.now += 2_000;
+    await p.hear('open', { kind: 'turn.ended', turnId: 't', outcome: 'done' }, began + 60_000);
+    expect(p.shown.map((n) => n.title)).toEqual(['Quail has finished']);
+    await p.hear('open', { kind: 'turn.started', turnId: 'u' }, began + 70_000);
+    await p.hear('open', { kind: 'turn.ended', turnId: 'u', outcome: 'done' }, began + 75_000);
+    expect(p.shown).toHaveLength(1);
+  });
+
+  it('is timed from when the page heard of it, when an old save doesn’t say when it was', async () => {
+    const p = page();
+    await p.to('ready');
+    p.tab.caughtUp = false;
+    await p.hear('open', { kind: 'turn.started', turnId: 't' });
+    p.tab.caughtUp = true;
+    p.tab.now += 5_000;
+    await p.hear('open', { kind: 'turn.ended', turnId: 't', outcome: 'done' }, 5_000_000);
+    expect(p.shown).toEqual([]);
   });
 });
