@@ -4,7 +4,7 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { drawSoon, LIVE_DRAW_MS, LIVE_ROWS, lastRows } from '../src/ui/drawsoon';
+import { drawSoon, LIVE_DRAW_MS } from '../src/ui/drawsoon';
 import { FakeOllama } from './fake-ollama';
 import { tempDir } from './helpers';
 
@@ -14,26 +14,15 @@ vi.mock('../src/ui/markdown', async (original) => {
   const real = await original<typeof import('../src/ui/markdown')>();
   return {
     ...real,
-    splitStable: (text: string) => {
-      reread.chars += text.length;
-      return real.splitStable(text);
+    splitStable: (...args: Parameters<typeof real.splitStable>) => {
+      reread.chars += args[0].length;
+      return real.splitStable(...args);
     },
   };
 });
 
 const { createSession } = await import('../src/modes');
 const { App } = await import('../src/ui/app');
-
-describe('lastRows', () => {
-  it('keeps the end of a long text, and a shorter one as it is', () => {
-    expect(lastRows('a\nb\nc', 2)).toBe('b\nc');
-    expect(lastRows('a\nb\nc', 3)).toBe('a\nb\nc');
-    expect(lastRows('a\nb\nc', 9)).toBe('a\nb\nc');
-    expect(lastRows('\n\nc', 2)).toBe('\nc');
-    expect(lastRows('\nb', 2)).toBe('\nb');
-    expect(lastRows('', 2)).toBe('');
-  });
-});
 
 describe('drawSoon', () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -59,6 +48,20 @@ describe('drawSoon', () => {
     expect(draw).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(LIVE_DRAW_MS);
     expect(draw).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks how long to wait each time', () => {
+    const draw = vi.fn();
+    let pause = 10;
+    const live = drawSoon(draw, () => pause);
+    live.soon();
+    vi.advanceTimersByTime(10);
+    pause = 100;
+    live.soon();
+    vi.advanceTimersByTime(99);
+    expect(draw).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(draw).toHaveBeenCalledTimes(2);
   });
 
   it('draws nothing after a stop, and holds no timer', () => {
@@ -136,7 +139,7 @@ describe('a long answer in the terminal', () => {
       const live = frames.findLast((f) => f.includes('so-far')) ?? '';
       expect(live).toContain('line-1499.');
       expect(live).not.toContain('line-0.');
-      expect(live.split('\n').length).toBeLessThan(LIVE_ROWS + 60);
+      expect(live.split('\n').length).toBeLessThan(100);
       finish();
       await shows('the-end');
       await vi.waitFor(() => expect(frames.at(-1)).toContain('line-0.'));

@@ -528,6 +528,7 @@ export function App({
         width={width}
         expanded={expanded}
         first={!items.length || items[items.length - 1].kind !== 'md'}
+        view={{ rows: rows || 24, scroll: fullscreen ? scroll : 0 }}
       />
     </Inset>
   );

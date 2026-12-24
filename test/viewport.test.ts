@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
-import { itemsToRender, selectRows, type ViewItem } from '../src/ui/viewport';
+import { itemsToRender, rowsNear, selectRows, type ViewItem } from '../src/ui/viewport';
 
 const rows = (n: number, tag: string) => Array.from({ length: n }, (_, i) => `${tag}${i}`);
+
+describe('rowsNear', () => {
+  it('is what is in view and a window of rows around it, however long the reply is', () => {
+    expect(rowsNear(5_000, { rows: 40, scroll: 0 })).toEqual({ from: 4_960, to: 5_000 });
+    expect(rowsNear(5_000, { rows: 40, scroll: 1_000 })).toEqual({ from: 3_960, to: 4_040 });
+  });
+  it('never asks for rows that are not there', () => {
+    expect(rowsNear(3, { rows: 40, scroll: 0 })).toEqual({ from: 0, to: 3 });
+    expect(rowsNear(3, { rows: 40, scroll: 500 })).toEqual({ from: 0, to: 0 });
+  });
+});
 
 describe('selectRows', () => {
   it('mounts only the newest rows needed, counting the rest', () => {

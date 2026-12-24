@@ -41,12 +41,15 @@ function blockMath(src: string): MathToken | undefined {
 /**
  * Where a display block could start, for marked to end the paragraph before it. marked hands this its source after
  * the first character, and cuts a paragraph wherever it says, so only a line start whose block actually closes
- * counts: anything else would split a paragraph that has no math in it.
+ * counts: anything else would split a paragraph that has no math in it. A blank line ends the paragraph, and the
+ * search: marked asks at every paragraph, so reading on to the end made 5,000 of them take a second to lex.
  */
 function blockStart(src: string): number | undefined {
-  for (const match of src.matchAll(/\n {0,3}(?=\$\$|\\\[)/g)) {
+  const end = src.search(/\n[ \t]*\n/);
+  const paragraph = end < 0 ? src : src.slice(0, end);
+  for (const match of paragraph.matchAll(/\n {0,3}(?=\$\$|\\\[)/g)) {
     const at = match.index + 1;
-    if (blockMath(src.slice(at))) return at;
+    if (blockMath(paragraph.slice(at))) return at;
   }
   return undefined;
 }

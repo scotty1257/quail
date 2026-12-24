@@ -1,4 +1,5 @@
 import { Box, type DOMElement, Text, useBoxMetrics, useStdout } from 'ink';
+import type { Links } from 'marked';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
@@ -13,11 +14,12 @@ import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/regist
 import { countOf } from '../util/count';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
-import { drawSoon, LIVE_ROWS, lastRows } from './drawsoon';
+import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
 import { truncateEnd } from './graphemes';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { theme, VERBS, verbAt } from './theme';
 import type { Transcript } from './transcript';
+import { rowsNear } from './viewport';
 
 /** What the running turn is doing, for the spinner's label. */
 export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering';
@@ -117,6 +119,13 @@ export function thinkingTail(thinking: string, width: number): string {
 }
 
 /**
+ * How many ms new text waits before the streaming reply is drawn again: about a frame of the 30 a second that Ink
+ * writes, and longer for a long reply, which takes longer to read as Markdown (some 50 ms for 5,000 list items). Drawn
+ * for every token, a reply that long left no time for the keys typed meanwhile.
+ */
+export const redrawPause = (chars: number): number => LIVE_DRAW_MS + chars / 2_000;
+
+/**
  * A conversation turn and a `!cmd` run, with the live state the UI shows while they go: the streaming reply and
  * thinking, the running tool, the spinner's phase and counts, and the approval the agent is waiting on. Finished
  * pieces go into the transcript as they complete. `onIdle` runs when quail is free again (to start a queued
@@ -146,6 +155,8 @@ export function useTurn({
   const { push, notice } = transcript;
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState('');
+  // The links defined so far in the answer that is streaming, some of them in a part that is already printed.
+  const [liveLinks, setLiveLinks] = useState<Links | undefined>();
   // What the turn's answer cites: the latest search's sources so far (sourcesForItems' rule, a turn at a time).
   const [liveSources, setLiveSources] = useState<readonly Source[] | undefined>();
   const [liveThinking, setLiveThinking] = useState('');
@@ -183,6 +194,7 @@ export function useTurn({
     if (opts.think !== undefined) s.think = opts.think;
 
     let text$ = '';
+    let links: Links | undefined;
     let spoken = ''; // this turn's last answer, for /say
     // Load the voice while the model thinks, so reading the answer doesn't wait for it (once per session).
     if (s.config.voice.speak) prepareSpeech(s.config.voice);
@@ -210,8 +222,8 @@ export function useTurn({
     let lineEnded = false;
     const commitText = (all: boolean) => {
       // The rest is not trimmed: what is left of an answer can start with the indent that makes it code.
-      const [stable, rest] = all ? [text$, ''] : splitStable(text$);
-      const rendered = stable ? renderMarkdown(stable, width, { collapse: true, sources }) : '';
+      const [stable, rest, defined] = all ? [text$, '', links] : splitStable(text$, links);
+      const rendered = stable ? renderMarkdown(stable, width, { collapse: true, sources, links: defined }) : '';
       if (rendered) {
         push({
           kind: 'md',
@@ -221,21 +233,27 @@ export function useTurn({
           source: stable,
           width,
           ...(sources ? { sources } : {}),
+          links: defined,
         });
         firstBlock = false;
         afterTool = false;
       }
       text$ = rest;
+      links = all ? undefined : defined;
       lineEnded = false;
       setLiveText(text$);
+      setLiveLinks(links);
     };
-    const live = drawSoon(() => {
-      if (lineEnded) commitText(false);
-      else setLiveText(text$);
-      setLiveThinking(thoughtCommitted ? '' : thinking$);
-      const tokens = Math.round(outChars / 4);
-      setTurnOut((o) => (o.tokens === tokens ? o : { ...o, tokens }));
-    });
+    const live = drawSoon(
+      () => {
+        if (lineEnded) commitText(false);
+        else setLiveText(text$);
+        setLiveThinking(thoughtCommitted ? '' : thinking$);
+        const tokens = Math.round(outChars / 4);
+        setTurnOut((o) => (o.tokens === tokens ? o : { ...o, tokens }));
+      },
+      () => redrawPause(text$.length),
+    );
     /** Close off what was streamed: the next text or thinking starts a block of its own. */
     const endBlock = () => {
       commitThought();
@@ -365,6 +383,7 @@ export function useTurn({
       if (opts.think !== undefined) s.think = restore.think;
       live.stop();
       setLiveText('');
+      setLiveLinks(undefined);
       setLiveThinking('');
       setLiveSources(undefined);
       setRunningTool(null);
@@ -443,7 +462,7 @@ export function useTurn({
     lastStats,
     runTurn,
     runBang,
-    live: { liveText, liveThinking, runningTool, liveSources },
+    live: { liveText, liveLinks, liveThinking, runningTool, liveSources },
     status: { phase, verbSeed, verbNote, turnStart, turnOut },
   };
 }
@@ -454,6 +473,7 @@ export function useTurn({
  */
 export function TurnView({
   liveText,
+  liveLinks,
   liveThinking,
   runningTool,
   liveSources,
@@ -462,8 +482,11 @@ export function TurnView({
   width,
   expanded,
   first,
+  view,
 }: {
   liveText: string;
+  /** Links defined in a part of the reply that is printed already (see splitStable). */
+  liveLinks?: Links;
   liveThinking: string;
   runningTool: RunningTool | null;
   /** The sources the streaming reply's citations link to. */
@@ -474,6 +497,8 @@ export function TurnView({
   expanded: boolean;
   /** The reply starts a new answer block (the transcript doesn't end with one). */
   first: boolean;
+  /** The window's height, and how many rows the view is scrolled up. */
+  view: { rows: number; scroll: number };
 }) {
   const tail = useMemo(() => thinkingTail(liveThinking, width), [liveThinking, width]);
   // The live reply re-renders on every chunk; this keeps the code already highlighted so only new lines are.
@@ -481,22 +506,28 @@ export function TurnView({
   const rendered = useMemo(
     () =>
       liveText
-        ? lastRows(
-            renderMarkdown(liveText, width, {
-              collapse: !expanded,
-              tail: true,
-              live: liveHighlight.current,
-              sources: liveSources,
-            }),
-            LIVE_ROWS,
-          )
+        ? renderMarkdown(liveText, width, {
+            collapse: !expanded,
+            tail: true,
+            live: liveHighlight.current,
+            sources: liveSources,
+            links: liveLinks,
+          })
         : '',
-    [liveText, width, expanded, liveSources],
+    [liveText, liveLinks, width, expanded, liveSources],
   );
+  const rows = useMemo(() => rendered.split('\n'), [rendered]);
+  const { from, to } = rowsNear(rows.length, view);
   return (
     <>
       {liveThinking && phase === 'thinking' ? <ThinkingLive frame={frame} tail={tail} /> : null}
-      {rendered ? <AssistantBlock rendered={rendered} first={first} /> : null}
+      {rendered ? (
+        <>
+          <Box height={from} />
+          <AssistantBlock rendered={rows.slice(from, to).join('\n')} first={first && from === 0} />
+          <Box height={rows.length - to} />
+        </>
+      ) : null}
       {runningTool ? (
         <ToolLine
           name={runningTool.name}

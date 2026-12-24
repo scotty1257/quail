@@ -87,6 +87,18 @@ export function itemsToRender<T>(items: ViewItem<T>[], reach: number): T[] {
     .map((p) => p.item);
 }
 
+/**
+ * Which of a live reply's `count` rows to hand to Ink: those within a window's height of what is in view. Ink measures
+ * and styles every row it is given on every frame, so with a reply of 5,000 rows a key took a quarter of a second to
+ * show. `scroll` counts from the bottom of the transcript, where the reply is, with a few rows of its own below it.
+ */
+export function rowsNear(count: number, view: { rows: number; scroll: number }): { from: number; to: number } {
+  return {
+    from: Math.max(0, count - view.scroll - view.rows),
+    to: count - Math.min(count, Math.max(0, view.scroll - view.rows)),
+  };
+}
+
 /** How a key moves the fullscreen view: to the top or bottom, or by a number of rows (up is positive). */
 export type ScrollMove = { to: 'top' | 'bottom' } | { by: number };
 

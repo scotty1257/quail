@@ -1,4 +1,4 @@
-import { Marked, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type TokenizerExtension, type Tokens } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../src/util/mathsyntax';
 
@@ -60,6 +60,15 @@ describe('math syntax', () => {
     const tokens = lexer.lexer('The sum is\n$$\nx + y\n$$\nfor all x.');
     expect(tokens.map((t) => t.type)).toEqual(['paragraph', 'mathBlock', 'paragraph']);
     expect(tokens[1]).toMatchObject({ text: 'x + y' });
+  });
+
+  it('looks for a block only in the paragraph it would end', () => {
+    // marked asks this at every paragraph, so a search to the end of the text grows with the square of a long one.
+    const block = MATH_SYNTAX.extensions?.find((e) => e.name === 'mathBlock') as TokenizerExtension;
+    const ask = (src: string) => block.start?.call({} as never, src);
+    expect(ask('one\n$$\nx\n$$\n\ntwo')).toBe(4);
+    expect(ask('one\n\ntwo\n$$\nx\n$$')).toBeUndefined();
+    expect(ask('one\n \t\ntwo\n\\[\nx\n\\]')).toBeUndefined();
   });
 
   it('a $$ block on one line is a display block', () => {

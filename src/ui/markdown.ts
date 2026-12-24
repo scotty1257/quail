@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
-import { Marked, type Token, type Tokens } from 'marked';
+import { Lexer, type Links, Marked, type Token, type Tokens, type TokensList } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
@@ -15,6 +15,13 @@ import { theme } from './theme';
 
 /** The terminal's own marked, with LaTeX math (src/util/mathsyntax.ts), so nothing else that lexes is changed. */
 const LEXER = new Marked({ gfm: true }, MATH_SYNTAX);
+
+/** `src` as tokens. `links` are definitions from an earlier part of the same text, which its words can use too. */
+function lex(src: string, links: Links = {}): TokensList {
+  const lexer = new Lexer(LEXER.defaults);
+  Object.assign(lexer.tokens.links, links);
+  return lexer.lex(src);
+}
 
 // cli-highlight registers every highlight.js language when it loads: only pay for that once a code block appears.
 type Highlighter = typeof import('cli-highlight');
@@ -167,6 +174,8 @@ export interface RenderOptions {
   live?: LiveHighlight;
   /** The sources an answer's `[n]` link to (sourcesForItems); none for anything but an answer. */
   sources?: readonly Source[];
+  /** The links defined in the rest of a text that this is a part of (see splitStable). */
+  links?: Links;
 }
 
 /** Lines of already-highlighted code re-highlighted in front of the new ones, for constructs that look back. */
@@ -200,7 +209,10 @@ interface LiveBlock {
 export class LiveHighlight {
   /** Characters handed to the highlighter so far: tests check it grows with the block, not with its square. */
   work = 0;
+  /** Blocks and list items drawn so far: tests check the same of them. */
+  draws = 0;
   private blocks: LiveBlock[] = [];
+  private last = new Map<string, string>();
   private drawn = new Map<string, string>();
   private context: unknown[] = [];
 
@@ -210,15 +222,28 @@ export class LiveHighlight {
    * everything is drawn again.
    */
   unchanged(tokens: Token[], context: unknown[], draw: (t: Token) => string): string[] {
-    const last = context.every((v, i) => v === this.context[i]) ? this.drawn : undefined;
+    this.last = context.every((v, i) => v === this.context[i]) ? this.drawn : new Map();
     this.context = context;
     this.drawn = new Map();
-    return tokens.map((t) => {
-      const key = `${t.type}\0${t.raw}`;
-      const text = last?.get(key) ?? draw(t);
-      this.drawn.set(key, text);
-      return text;
-    });
+    const before = this.draws;
+    const all = tokens.map((t) => this.reuse(`${t.type}\0${t.raw}`, () => draw(t)));
+    // What is inside a reused block was not asked for. The block can still change, and then its items are needed.
+    if (this.draws === before) this.drawn = this.last;
+    return all;
+  }
+
+  /**
+   * One piece of a reply drawn, or its last drawing when `key` was drawn last time. A list is one block however long
+   * it is, so its items are kept too: drawing 5,000 of them again for each word took 0.2 s.
+   */
+  reuse(key: string, draw: () => string): string {
+    let text = this.last.get(key);
+    if (text === undefined) {
+      this.draws++;
+      text = draw();
+    }
+    this.drawn.set(key, text);
+    return text;
   }
 
   /** The rows of `src`, given `render` for the rows of a piece of it that starts at the beginning of a line. */
@@ -391,20 +416,25 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
       if (item.task) marker = item.checked ? hex(theme.ok)('✔') : hex(theme.muted)('○');
       else if (t.ordered) marker = hex(theme.accent)(`${String(start + i).padStart(numWidth)}.`);
       else marker = hex(theme.accent)(['•', '◦', '▪'][depth % 3]);
-      const pad = ' '.repeat(stringWidth(marker) + 1);
-      const parts: string[] = [];
-      for (const child of item.tokens) {
-        if (child.type === 'list')
-          parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
-        else if (child.type === 'text' || child.type === 'paragraph') {
-          const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
-          parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad));
-        } else if (child.type === 'checkbox') continue;
-        else parts.push(blocks([child], width - pad.length, depth + 1, o).replace(/^/gm, pad));
-      }
-      return `${marker} ${parts.join('\n').replace(/^\s+/, '')}`;
+      const draw = () => listItem(item, marker, width, depth, o);
+      return o.live ? o.live.reuse(`item\0${depth}\0${width}\0${marker}\0${item.raw}`, draw) : draw();
     })
     .join('\n');
+}
+
+function listItem(item: Tokens.ListItem, marker: string, width: number, depth: number, o: RenderOptions): string {
+  const pad = ' '.repeat(stringWidth(marker) + 1);
+  const parts: string[] = [];
+  for (const child of item.tokens) {
+    if (child.type === 'list')
+      parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
+    else if (child.type === 'text' || child.type === 'paragraph') {
+      const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
+      parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad));
+    } else if (child.type === 'checkbox') continue;
+    else parts.push(blocks([child], width - pad.length, depth + 1, o).replace(/^/gm, pad));
+  }
+  return `${marker} ${parts.join('\n').replace(/^\s+/, '')}`;
 }
 
 /** One block as styled text; empty when it draws nothing. */
@@ -460,7 +490,7 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
   src = detab(src);
   const w = Math.max(30, width);
   try {
-    const tokens = LEXER.lexer(src);
+    const tokens = lex(src, o.links);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
     const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];
@@ -495,9 +525,9 @@ function waitsForMore(block: Token): boolean {
 const DEFINITION_WAIT = 100;
 
 /** The blocks of `src`; undefined when the lexer gives up on it, which must not end the turn. */
-function lexed(src: string) {
+function lexed(src: string, links?: Links) {
   try {
-    return LEXER.lexer(src);
+    return lex(src, links);
   } catch {
     return undefined;
   }
@@ -510,15 +540,17 @@ const ESCAPES = /[\x1b\x80-\x9f]/;
  * Split streaming Markdown into a stable prefix (safe to render permanently) and the live tail. The rule: whatever
  * comes next, the prefix and the rest drawn one after the other are what the whole reply draws (the one exception is
  * a link defined more than DEFINITION_WAIT lines after its use). So the cut is at a blank line between two top-level
- * blocks as the lexer reads them, after a block that nothing can add to any more. A reply that defines a link stays
- * whole from there on, because what uses the link needs its definition beside it.
+ * blocks as the lexer reads them, after a block that nothing can add to any more.
+ *
+ * What uses a link can be cut apart from its definition, so `links` go along: pass in what the last call returned, and
+ * draw both parts with what this one returns.
  */
-export function splitStable(text: string): [stable: string, rest: string] {
+export function splitStable(text: string, links: Links = {}): [stable: string, rest: string, links: Links] {
   // The last line may still grow into something else ("2" into "2. next item"), so only whole lines are read.
   const complete = text.slice(0, text.lastIndexOf('\n') + 1).replace(/\r\n?/g, '\n');
-  if (!/\n[ \t]*\n/.test(complete) || ESCAPES.test(text)) return ['', text];
-  const tokens = lexed(detab(complete));
-  if (!tokens || Object.keys(tokens.links).length) return ['', text];
+  if (!/\n[ \t]*\n/.test(complete) || ESCAPES.test(text)) return ['', text, links];
+  const tokens = lexed(detab(complete), links);
+  if (!tokens) return ['', text, links];
   const lines = complete.split('\n');
   const lastBlock = tokens.findLastIndex((t) => t.type !== 'space');
   // Counted in lines: detab changes how long a line is, never how many there are.
@@ -533,7 +565,7 @@ export function splitStable(text: string): [stable: string, rest: string] {
       cut = { end, next: end + count(next.raw) };
     line = end;
   }
-  if (!cut) return ['', text];
+  if (!cut) return ['', text, links];
   const partial = text.slice(text.lastIndexOf('\n') + 1);
-  return [lines.slice(0, cut.end + 1).join('\n'), lines.slice(cut.next).join('\n') + partial];
+  return [lines.slice(0, cut.end + 1).join('\n'), lines.slice(cut.next).join('\n') + partial, tokens.links];
 }

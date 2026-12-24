@@ -51,7 +51,8 @@ export function useItemRenderer({
     let r = wraps.current.get(key);
     if (r === undefined) {
       if (wraps.current.size > 2000) wraps.current.clear();
-      wraps.current.set(key, (r = renderMarkdown(it.source, width, { collapse: !expanded, sources: it.sources })));
+      const { sources, links } = it;
+      wraps.current.set(key, (r = renderMarkdown(it.source, width, { collapse: !expanded, sources, links })));
     }
     return r;
   };

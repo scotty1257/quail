@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import type { Links } from 'marked';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Colours on, so the comparison covers the escape codes too.
@@ -88,32 +89,38 @@ function random(seed: number) {
   };
 }
 
-/** Pieces drawn one under the other with a blank row between them, as the transcript does. */
-const drawn = (pieces: string[]) =>
-  pieces
-    .map((p) => md.renderMarkdown(p, WIDTH))
+/** A part of a reply, with the links that were defined when it was cut off. */
+interface Part {
+  text: string;
+  links?: Links;
+}
+
+/** Parts drawn one under the other with a blank row between them, as the transcript does. */
+const drawn = (parts: Part[], live?: InstanceType<typeof md.LiveHighlight>) =>
+  parts
+    .map(({ text, links }, i) => md.renderMarkdown(text, WIDTH, { links, ...(i === parts.length - 1 ? { live } : {}) }))
     .filter(Boolean)
     .join('\n\n');
 
 /** Streams chunks as a turn does: what was committed after each one, and what was still live. */
 function* stream(chunks: string[]) {
-  const committed: string[] = [];
-  let live = '';
+  const committed: Part[] = [];
+  let live: Part = { text: '' };
   let soFar = '';
   for (const chunk of chunks) {
-    live += chunk;
     soFar += chunk;
-    const [stable, rest] = md.splitStable(live);
-    if (stable) committed.push(stable);
-    live = rest;
+    const [stable, rest, links] = md.splitStable(live.text + chunk, live.links);
+    if (stable) committed.push({ text: stable, links });
+    live = { text: rest, links };
     yield { committed, live, soFar };
   }
 }
 
 /** Streams the chunks and checks after every one that what is on screen is what the whole text so far draws. */
 function expectSameAsWhole(chunks: string[], name: string) {
+  const kept = new md.LiveHighlight();
   for (const { committed, live, soFar } of stream(chunks))
-    expect(drawn([...committed, live]), `${name}, after ${JSON.stringify(soFar)}`).toBe(drawn([soFar]));
+    expect(drawn([...committed, live], kept), `${name}, after ${JSON.stringify(soFar)}`).toBe(drawn([{ text: soFar }]));
 }
 
 /** `text` in pieces of one to `longest` characters. */
@@ -171,13 +178,13 @@ describe('a long streamed reply', () => {
     ].join('\n');
 
   /** The most lines that were ever live, and how many pieces were committed, over a 2,000-line reply. */
-  const streamed = (words = '') => {
-    const text = Array.from({ length: 125 }, (_, i) => section(i, words)).join('\n');
+  const streamed = (words = '', top = '') => {
+    const text = top + Array.from({ length: 125 }, (_, i) => section(i, words)).join('\n');
     let longest = 0;
     let pieces = 0;
     for (const { committed, live } of stream(text.match(/[\s\S]{1,16}/g) ?? [])) {
       pieces = committed.length;
-      longest = Math.max(longest, live.split('\n').length);
+      longest = Math.max(longest, live.text.split('\n').length);
     }
     return { longest, pieces };
   };
@@ -185,6 +192,12 @@ describe('a long streamed reply', () => {
 
   it('is still committed in pieces', () => {
     const { longest, pieces } = streamed();
+    expect(longest).toBeLessThanOrEqual(sectionLines);
+    expect(pieces).toBeGreaterThan(125);
+  });
+
+  it('is committed in pieces after a link that is defined near its top', () => {
+    const { longest, pieces } = streamed(' (see [docs])', 'See [docs].\n\n[docs]: https://example.com/docs\n\n');
     expect(longest).toBeLessThanOrEqual(sectionLines);
     expect(pieces).toBeGreaterThan(125);
   });
@@ -205,9 +218,21 @@ describe('a long streamed reply', () => {
     expect(draw(held, 40)).toBe(whole(held, 40));
   });
 
+  it('draws only the item that changed of a list, however long the list is', () => {
+    const items = Array.from({ length: 400 }, (_, i) => `- item ${i}\n  - with **more** in it\n`);
+    const live = new md.LiveHighlight();
+    const draw = (text: string) => md.renderMarkdown(text, WIDTH, { live });
+    for (let n = 1; n <= items.length; n++) draw(items.slice(0, n).join(''));
+    // The list itself, the new item and the one in it; drawing every item each time would be 160,000.
+    expect(live.draws).toBeLessThanOrEqual(3 * items.length);
+    draw(items.join(''));
+    expect(draw(`${items.join('')}- last`)).toBe(md.renderMarkdown(`${items.join('')}- last`, WIDTH));
+    expect(live.draws).toBeLessThanOrEqual(3 * items.length + 3);
+  });
+
   it('keeps a list whole until something else follows it', () => {
     const items = Array.from({ length: 12 }, (_, i) => `${i + 1}. Item ${i + 1}`).join('\n\n');
-    expect(md.splitStable(`Steps:\n\n${items}\n\n`)).toEqual(['Steps:', `${items}\n\n`]);
+    expect(md.splitStable(`Steps:\n\n${items}\n\n`).slice(0, 2)).toEqual(['Steps:', `${items}\n\n`]);
     const [stable, rest] = md.splitStable(`${items}\n\nThen rest.\n`);
     expect(stripVTControlCharacters(md.renderMarkdown(stable, WIDTH))).toMatch(/^ 1\. Item 1\n[\s\S]*\n12\. Item 12$/);
     expect(rest).toBe('Then rest.\n');

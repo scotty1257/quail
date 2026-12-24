@@ -104,7 +104,7 @@ describe('tool schemas', () => {
 
 describe('splitStable', () => {
   it('commits completed paragraphs', () => {
-    expect(splitStable('one\n\ntwo\n\nthr')).toEqual(['one\n\ntwo', 'thr']);
+    expect(splitStable('one\n\ntwo\n\nthr').slice(0, 2)).toEqual(['one\n\ntwo', 'thr']);
   });
   it('never splits inside a code fence', () => {
     const [stable, rest] = splitStable('intro\n\n```py\na = 1\n\nb = 2\n');

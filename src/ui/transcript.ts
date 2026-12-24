@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import type { Links } from 'marked';
 import { useCallback, useState } from 'react';
 import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
@@ -32,6 +33,8 @@ export type Item =
       source?: string;
       width?: number;
       sources?: readonly Source[];
+      /** Links that another part of the same answer defines (see splitStable). */
+      links?: Links;
     }
   | { id: number; kind: 'thought'; seconds: number; text?: string }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
