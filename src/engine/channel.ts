@@ -77,6 +77,7 @@ export function serveChannel(
       }
       return refuse(decoded.message, requestIdOf(text), decoded.code === 'tooLarge' ? 'tooLarge' : 'invalid');
     }
+    if (signedOut()) return;
     const frame = decoded.frame;
     if (frame.kind === 'hello') {
       if (helloSeen) return send({ kind: 'log', level: 'warn', text: 'A second hello is ignored.' });
@@ -90,7 +91,6 @@ export function serveChannel(
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
     }
-    if (signedOut()) return;
     if (frame.kind !== 'request') return refuse(`The server does not take a ${frame.kind} frame from a client.`);
     if (!helloSeen) {
       return send({

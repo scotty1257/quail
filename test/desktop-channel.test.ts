@@ -84,6 +84,13 @@ describe('serveChannel', () => {
     expect(m.posted.some((f) => f.kind === 'ready')).toBe(true);
   });
 
+  it('tells a browser that has signed out since it connected nothing, not even at hello', () => {
+    const m = memoryPort();
+    serveChannel(m.port, hub, { operator: false, signedIn: () => false });
+    m.send(hello);
+    expect(m.posted).toEqual([]);
+  });
+
   it('says nothing of which conversations run or are saved until the client has said hello', () => {
     const m = memoryPort();
     let tell: (f: Frame) => void = () => {};
