@@ -177,6 +177,20 @@ describe('a reopened call that quail refused', () => {
     expect(last).toMatchObject({ isError: true, summary: 'same output again' });
   });
 
+  it('ends failed when the reply was cut off in it, also once compaction took the words', async () => {
+    const s = await session();
+    const cut: Reply = { ...call('write_file', { path: 'big.txt', content: 'x' }), doneReason: 'length' };
+    const [live] = await turn(s, [cut]);
+    expect(live).toMatchObject({ isError: true, summary: 'cut off at the token limit' });
+    const { messages } = s.conversation.view;
+    expect(reopened(messages, s.tools)[0]).toEqual(live);
+    const at = messages.findIndex((m) => m.role === 'tool');
+    const compacted = withDigests(messages, [at], new Map([[at, 'Cut off.']]), 'to save space', (t) =>
+      t.startsWith('[earlier') ? 0 : 1,
+    ).messages;
+    expect(reopened(compacted, s.tools)[0]).toEqual({ output: '', isError: true, summary: 'earlier' });
+  });
+
   it('ends an edit compaction took the words of as it ended live (#480)', async () => {
     const s = await session();
     const live = await turn(s, [

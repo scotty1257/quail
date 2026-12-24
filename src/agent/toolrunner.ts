@@ -138,7 +138,7 @@ export class ToolRunner {
       randomUUID(),
       name,
       (content) => {
-        this.host.add({ role: 'tool', content: normalizeText(content), tool_name: name });
+        this.host.add({ role: 'tool', content: normalizeText(content), tool_name: name, failed: true });
       },
       state.outcomes,
     );
