@@ -147,21 +147,16 @@ describe('a session with such a call', () => {
     return { ends, result: messages.find((m) => m.role === 'tool')?.content ?? '', messages };
   }
 
-  it('runs it with the arguments the model wrote', async () => {
-    for (const [name, raw] of [
-      ['run_command', String.raw`{"command":"grep -E '\d' a.txt || grep 1 a.txt"}`],
-      ['read_file', '{"path":"a.txt"}{"path":"a.txt"}'],
-      ['read_file', '{}{"path":"a.txt"}'],
-      ['read_file', '{"arguments":{"path":"a.txt"}}'],
-      ['read_file', "{'path':'a.txt'}"],
-    ]) {
-      const { ends, result } = await turn(name, raw);
-      expect(
-        ends.map((e) => [e.name, e.result.isError ?? false]),
-        raw,
-      ).toEqual([[name, false]]);
-      expect(result, raw).toContain('one 1');
-    }
+  it.each([
+    ['run_command', String.raw`{"command":"grep -E '\d' a.txt || grep 1 a.txt"}`],
+    ['read_file', '{"path":"a.txt"}{"path":"a.txt"}'],
+    ['read_file', '{}{"path":"a.txt"}'],
+    ['read_file', '{"arguments":{"path":"a.txt"}}'],
+    ['read_file', "{'path':'a.txt'}"],
+  ])('runs it with the arguments the model wrote: %s %s', async (name, raw) => {
+    const { ends, result } = await turn(name, raw);
+    expect(ends.map((e) => [e.name, e.result.isError ?? false])).toEqual([[name, false]]);
+    expect(result).toContain('one 1');
   });
 
   it('or tells the model its JSON was invalid, and shows it, without running anything', async () => {
