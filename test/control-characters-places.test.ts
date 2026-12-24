@@ -67,6 +67,13 @@ describe('in the app', () => {
     expect(words(shown).split('\n')).toContain(`+${line} 👩\u200D💻`);
   });
 
+  it('a file’s name in a diff, on its own line', () => {
+    const named = 'diff --git "a/n\\n▍ other.ts" "b/n\\n▍ other.ts"\n@@ -1 +1 @@\n-a\n+b\n';
+    const lines = words(renderDiff(named)).split('\n');
+    expect(lines).toContain('  n\\n▍ other.ts +1 −1');
+    expect(lines).toContain('▍ n\\n▍ other.ts');
+  });
+
   it('a diff keeps quail’s own links to the files in it', () => {
     setLinks('on');
     expect(renderDiff(patch, 400, '/tmp')).toContain('\x1b]8;;file:///tmp/n%1B%5D0;x%07.txt\x07');

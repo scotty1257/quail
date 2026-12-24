@@ -485,6 +485,15 @@ describe('the approval card’s question', () => {
     expect(ask('reminders', 'add "milk"')).toBe('Allow reminders?');
   });
 
+  it('writes a line break or a tab in a name, a reason or a grant as the terminal does', () => {
+    expect(ask('write_file', 'a\nb\tc.ts')).toBe('Write a\\nb\\tc.ts?');
+    expect(reasonSentence('it changes a\nb.ts', false)).toBe('Needs your OK: it changes a\\nb.ts.');
+    const command = "mytool 'a\nb'";
+    const block = approval({ command, rule: `run_command(${command})`, choices: ['always', 'project', 'no'] });
+    for (const { answer, label } of approvalButtons(block).slice(0, 2))
+      expect(label, answer).toContain("mytool 'a\\nb'");
+  });
+
   it('says what was asked, once answered, in the words of a row that has yet to run', () => {
     expect(answeredAsk({ tool: 'now', label: 'Tokyo' })).toBe('Check the time in Tokyo');
     expect(answeredAsk({ tool: 'web_search', label: 'quail' })).toBe('Search the web for quail');

@@ -210,6 +210,11 @@ describe('starting up and stopping', () => {
     expect(needs).toEqual(['bin/a\\u001b]0;b\\u0007\\u202ec']);
   });
 
+  it('what a project wants trusted, each on its own line', () => {
+    const { needs } = trustPickerText({ needs: ['project skill a\n❯ 1. Trust\tb in .claude/skills/'], again: false });
+    expect(needs).toEqual(['project skill a\\n❯ 1. Trust\\tb in .claude/skills/']);
+  });
+
   it('the line that says how to resume, with the worktree’s folder in it', () => {
     const session = { mode: 'code', id: 'abcdef0123' } as const;
     printed.push(resumeHint(session, `/tmp/a${RAW}${REVERSED}b`));

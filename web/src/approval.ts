@@ -4,6 +4,7 @@ import type { Block } from '../../src/interaction/blocks';
 import { DIFF_TOOLS } from '../../src/interaction/changepreview';
 import { KeyPresses, LET_GO_MS } from '../../src/interaction/heldkey';
 import { pickedOption } from '../../src/interaction/question';
+import { inOneLine } from '../../src/util/text';
 import { toolRowVerb } from './activity';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -55,7 +56,7 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
     // A rerun outside the sandbox is worded from the prefix its 'always' remembers, as the terminal words it.
     ...(block.rerunPrefix ? { sandboxBlocked: { prefix: block.rerunPrefix } } : {}),
   });
-  const labels = new Map<string, string>(choices.map((c) => [c.answer, c.label]));
+  const labels = new Map<string, string>(choices.map((c) => [c.answer, inOneLine(c.label)]));
   labels.set('no', TERMINAL_WORDING.no);
   labels.set('edit', TERMINAL_WORDING.edit);
   labels.set('feedback', webName(labels.get('feedback') ?? TERMINAL_WORDING.feedback));
@@ -307,7 +308,8 @@ export function approvalQuestion(
     return `Run this ${folder ? `in ${folder}` : 'command'}${block.background ? ' and keep it running in the background' : ''}?`;
   if (block.tool === 'exit_plan') return 'Ready to implement this plan?';
   const verb = QUESTION_VERB[block.tool];
-  return verb ? `${verb} ${block.label}?` : `Allow ${block.tool}?`;
+  // The page would draw a line break in a name as a space, which is another name.
+  return verb ? `${verb} ${inOneLine(block.label)}?` : `Allow ${block.tool}?`;
 }
 
 /**
@@ -375,7 +377,7 @@ const NAMED_IN_REASON =
  * already end a sentence.
  */
 export function reasonSentence(reason: string, auto: boolean): string {
-  const said = reason.trim().replace(NAMED_IN_REASON, 'Quail');
+  const said = inOneLine(reason.trim()).replace(NAMED_IN_REASON, 'Quail');
   return `Needs your OK${auto ? ' even in auto mode' : ''}: ${said}${/[.!?]$/.test(said) ? '' : '.'}`;
 }
 
