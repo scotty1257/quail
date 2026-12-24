@@ -2,6 +2,7 @@ import { createReadStream, realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { type Duplex, pipeline } from 'node:stream';
 import { WebSocketServer } from 'ws';
+import { note } from '../cli/print';
 import type { Config } from '../config';
 import type { SessionHub } from '../engine/hub';
 import { MAX_FRAME_BYTES } from '../engine/protocol';
@@ -72,7 +73,7 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
     server.listen(o.port ?? 0, o.host ?? '127.0.0.1', () => {
       // A later error (no file descriptors left to accept with) is logged: unheard, it would end the process.
       server.off('error', fail);
-      server.on('error', (e) => console.error(`quail web: the server reported an error: ${e.message}`));
+      server.on('error', (e) => note(`quail web: the server reported an error: ${e.message}`));
       ok(server);
     });
   });
@@ -102,7 +103,7 @@ async function route(req: IncomingMessage, res: ServerResponse, { host, auth, st
 
 /** The answer to a request whose handling threw: a 500, or the connection closed if an answer had already begun. */
 function abandon(res: ServerResponse, error: unknown) {
-  console.error(`quail web: a request failed: ${error instanceof Error ? error.message : String(error)}`);
+  note(`quail web: a request failed: ${error instanceof Error ? error.message : String(error)}`);
   if (res.headersSent) res.destroy();
   else json(res, 500, { error: 'The server could not finish that. Try again, and check the server log.' });
 }

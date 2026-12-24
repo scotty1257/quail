@@ -24,6 +24,7 @@ import { theme } from '../style';
 import { wholeNumber } from '../util/number';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { say } from './print';
 
 /** Every name `--suite` takes: eval's own suites, the live coding tasks, and the diff-scored suites. */
 const EVAL_SUITES = ['code', 'assistant', 'ask', 'live', ...SUITE_NAMES];
@@ -40,10 +41,8 @@ function compareCommand(files: string[], metric = 'pass') {
   }
   const names = { a: basename(files[0]), b: basename(files[1]) };
   const what = metric === 'clean' ? ' · clean pass@1' : '';
-  console.log(
-    `\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}${what}`)}\n`,
-  );
-  console.log(`${comparisonReport(compareRuns(a, b, metric as Metric), names)}\n`);
+  say(`\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}${what}`)}\n`);
+  say(`${comparisonReport(compareRuns(a, b, metric as Metric), names)}\n`);
 }
 
 /**
@@ -57,13 +56,12 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   if (rest[0] === 'compare') return compareCommand(rest.slice(1), values.metric);
   const suggest = () => {
     const history = loadEvalHistory();
-    if (!history.length)
-      return console.log(chalk.hex(theme.faint)('\n  No eval results yet — run quail eval first.\n'));
+    if (!history.length) return say(chalk.hex(theme.faint)('\n  No eval results yet — run quail eval first.\n'));
     const runs = new Set(history.map((r) => r.at)).size;
-    console.log(
+    say(
       `\n${chalk.hex(theme.accent).bold('  Suggested models')} ${chalk.hex(theme.faint)(`(from ${runs} eval run${runs === 1 ? '' : 's'})`)}\n`,
     );
-    console.log(
+    say(
       suggestionReport(
         suggestModels(history, { code: config.models.code, chat: config.models.chat, ask: config.models.ask }),
       ) + '\n',
@@ -104,15 +102,14 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   const { join } = await import('node:path');
   process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-evaldb-')), 'eval.db');
   const repeats = runs > 1 ? ` · ${runs} runs each (seeds 0–${runs - 1})` : '';
-  console.log(
+  say(
     chalk.hex(theme.faint)(
       `\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'}${repeats} · tasks run one at a time`,
     ),
   );
-  if (values.record)
-    console.log(chalk.hex(theme.faint)(`  recording each run's transcript and diff to ${values.record}`));
-  const results = await runEval(config, models, tasks, (s) => console.log(s), runs, values.record);
-  console.log('\n' + summarize(results));
-  console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
+  if (values.record) say(chalk.hex(theme.faint)(`  recording each run's transcript and diff to ${values.record}`));
+  const results = await runEval(config, models, tasks, say, runs, values.record);
+  say('\n' + summarize(results));
+  say(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
   suggest();
 }

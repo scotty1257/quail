@@ -84,7 +84,8 @@ export function stopOnSignals(
       stop().then(
         () => proc.exit(0),
         (e: unknown) => {
-          proc.stderr.write(`quail could not save everything: ${e instanceof Error ? e.message : String(e)}\n`);
+          const why = e instanceof Error ? e.message : String(e);
+          proc.stderr.write(displayAlone(`quail could not save everything: ${why}\n`));
           proc.exit(1);
         },
       );

@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.stubEnv('QUAIL_DB', join(tmp, 't.db'));
   errors = [];
   vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.join(' ')));
+  vi.spyOn(process.stderr, 'write').mockImplementation((s) => errors.push(String(s).trimEnd()) > 0);
 });
 afterEach(() => {
   vi.unstubAllEnvs();

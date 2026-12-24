@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
+import { note, say as sayLine } from '../cli/print';
 import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
 import { namedTasks } from '../eval';
 import { BackendError } from '../llm/backend';
@@ -48,16 +49,16 @@ export interface BenchArgs {
 }
 
 const dim = (s: string) => chalk.hex(theme.faint)(s);
-const say = (s: string) => console.log(`  ${s}`);
+const say = (s: string) => sayLine(`  ${s}`);
 
 function fail(msg: string): never {
-  console.error(chalk.hex(theme.err)(`quail bench: ${msg}`));
+  note(chalk.hex(theme.err)(`quail bench: ${msg}`));
   process.exit(1);
 }
 
 /** Say why the run failed and set exit code 1, without exiting, so the caller's cleanup still runs. */
 function failed(msg: string) {
-  console.error(chalk.hex(theme.err)(`quail bench: ${msg}`));
+  note(chalk.hex(theme.err)(`quail bench: ${msg}`));
   process.exitCode = 1;
 }
 
@@ -132,7 +133,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
   switch (sub) {
     case 'help':
     case '--help':
-      return console.log(BENCH_HELP);
+      return sayLine(BENCH_HELP);
 
     case 'forced': {
       const fx = fixtures(a.fixtures);
@@ -226,13 +227,13 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       const [x, y] = positionals.slice(1);
       if (!x || !y) fail('usage: quail bench compare <a.json> <b.json>');
       const load = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as BenchResult;
-      console.log('\n' + formatCompare(load(x), load(y)) + '\n');
+      sayLine('\n' + formatCompare(load(x), load(y)) + '\n');
       return;
     }
 
     case 'show': {
       if (!positionals[1]) fail('usage: quail bench show <file.json>');
-      console.log('\n' + formatResult(JSON.parse(readFileSync(positionals[1], 'utf8')) as BenchResult) + '\n');
+      sayLine('\n' + formatResult(JSON.parse(readFileSync(positionals[1], 'utf8')) as BenchResult) + '\n');
       return;
     }
 
@@ -245,8 +246,8 @@ function finish(result: BenchResult, out?: string) {
   const file = out ? resolve(out) : resultsPath(result.label);
   mkdirSync(join(file, '..'), { recursive: true });
   writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
-  console.log('\n' + formatResult(result));
-  console.log(dim(`\n  saved ${file}\n`));
+  sayLine('\n' + formatResult(result));
+  sayLine(dim(`\n  saved ${file}\n`));
   const stopped = stoppedTasks(result.live?.tasks ?? []);
   if (stopped.length)
     failed(
@@ -295,7 +296,7 @@ async function verifyPrefixes({ config, model, a, settings, replay, replayThinki
           ),
         );
     }
-    console.log(
+    sayLine(
       bad
         ? chalk.hex(theme.err)(`\n  ${bad} seam(s) where history re-rendered differently\n`)
         : chalk.hex(theme.ok)('\n  every request extends the previous one\n'),
@@ -313,7 +314,7 @@ async function verifyPrefixes({ config, model, a, settings, replay, replayThinki
       `${r.prefixMisses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${r.fixture.padEnd(26)} ${r.turns.length} requests${r.prefixMisses.length ? ` · re-processed old prefix at messages ${r.prefixMisses.join(', ')}` : ''}`,
     );
   }
-  console.log(
+  sayLine(
     bad
       ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`)
       : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'),
@@ -353,7 +354,7 @@ async function probeContext({ config, model, a, settings }: BenchRun) {
     );
   }
   const budget = saveBudget(model, results, config.profile || undefined);
-  console.log(
+  sayLine(
     budget
       ? `\n  effective context: ${chalk.bold(budget.toLocaleString())} tokens ${dim('(saved; compaction now budgets against it)')}\n`
       : `\n  ${chalk.hex(theme.warn)('no depth held')} — the model loses facts even at ${Math.round((usable[0] ?? 0) / 1024)}k; keep num_ctx small\n`,

@@ -10,6 +10,7 @@ import { issueDeviceToken } from '../web/passkeys';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 import { readPort } from './flags';
+import { say } from './print';
 
 /**
  * The passkey options for the configured address, or a sentence naming the setting to fix. The origin must be an
@@ -58,15 +59,13 @@ export async function webCommand(config: Config, { rest, values }: CliArgs) {
   if (action === 'enroll' || action === 'enrol') {
     const auth = authOptionsFor(config.web.origin);
     if (typeof auth === 'string') fail(auth);
-    console.log(
-      `Open this within 10 minutes on the device to add, then follow the page:\n\n  ${enrolmentLink(auth)}\n`,
-    );
+    say(`Open this within 10 minutes on the device to add, then follow the page:\n\n  ${enrolmentLink(auth)}\n`);
     return;
   }
   if (action === 'token') {
     const device = args.join(' ').trim();
     if (!device) fail('Usage: quail web token <device name>, such as quail web token mac');
-    console.log(issueDeviceToken(device));
+    say(issueDeviceToken(device));
     return;
   }
   fail('Usage: quail web [--port n] [--host h] [--origin url] | quail web enroll | quail web token <device>');
@@ -100,10 +99,10 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
     trustProxy: process.env.FLY_APP_NAME !== undefined,
   }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
   const { port } = server.address() as AddressInfo; // the one the system picked, for --port 0
-  console.log(`quail web on ${options.host}:${port}, answering at ${options.origin}`);
+  say(`quail web on ${options.host}:${port}, answering at ${options.origin}`);
   // Said once at startup: a container without whisper.cpp or the Kokoro model serves no voice, and the log says why.
   const voiceOff = hub.voiceOff();
-  console.log(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');
+  say(voiceOff ? `Voice is off: ${voiceOff}` : 'Voice is on: whisper.cpp hears and Kokoro speaks.');
   stopOnSignals(async () => {
     server.close();
     await hub.closeAll();

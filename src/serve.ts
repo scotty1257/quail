@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import type { Session } from './agent/session';
+import { note } from './cli/print';
 import { type Config, MODES, type Mode } from './config';
 import { createSession } from './modes';
 import { settingsProblems } from './settings';
@@ -249,7 +250,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
 
   /** The answer to a request whose handling threw: a 500, or the connection closed if an answer had already begun. */
   const abandon = (res: ServerResponse, error: unknown) => {
-    console.error(`quail serve: a request failed: ${error instanceof Error ? error.message : String(error)}`);
+    note(`quail serve: a request failed: ${error instanceof Error ? error.message : String(error)}`);
     if (res.headersSent) res.destroy();
     else json(res, 500, { error: 'The server could not finish that. Try again, and check what quail serve printed.' });
   };
@@ -374,7 +375,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
     server.listen(opts.port ?? 4317, '127.0.0.1', () => {
       // A later error (no file descriptors left to accept with) is logged: unheard, it would end the process.
       server.off('error', reject);
-      server.on('error', (e) => console.error(`quail serve: the server reported an error: ${e.message}`));
+      server.on('error', (e) => note(`quail serve: the server reported an error: ${e.message}`));
       resolve(server);
     });
   });

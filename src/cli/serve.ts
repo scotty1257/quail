@@ -6,6 +6,7 @@ import type { CliArgs } from './args';
 import { fail } from './fail';
 import { readPort } from './flags';
 import { startMcpServers } from './mcp';
+import { say } from './print';
 
 const DEFAULT_PORT = 4317;
 
@@ -37,7 +38,7 @@ export async function serveCommand(config: Config, args: CliArgs) {
   const dim = chalk.hex(theme.faint);
   // A token the user chose isn't echoed: it may be reused elsewhere, and stdout often ends up in a log.
   const shown = source === 'generated' ? token : `the one from ${source === 'flag' ? '--token' : 'QUAIL_SERVE_TOKEN'}`;
-  console.log(
+  say(
     [
       `quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`,
       `token: ${shown}`,
