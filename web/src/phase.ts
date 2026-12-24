@@ -9,6 +9,10 @@ import type { EventFrame } from './connection';
  */
 export const BUSY_HOLD_MS = 600;
 
+/** Whether to offer Stop: something runs, and stopping it does something (StatusLine.canStop). */
+export const stopWorks = (status: { busy: boolean; canStop?: boolean }): boolean =>
+  status.busy && status.canStop !== false;
+
 /** A turn must run longer than this for the egg to hatch: a quick answer ends as it always did. */
 export const HATCH_AFTER_MS = 20_000;
 

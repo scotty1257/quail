@@ -343,3 +343,98 @@ describe('a choice made while quail works, in the terminal (#409)', { timeout: 3
     }
   });
 });
+
+describe('/undo and /rewind while something else happens, in the terminal (#492)', { timeout: 30_000 }, () => {
+  /** quail's edit of a.txt and then of b.txt, which the owner has saved since. */
+  async function editedBoth(a: RunningApp) {
+    writeFileSync(join(a.session.cwd, 'b.txt'), 'bee\n');
+    await edited(a);
+    const calls = [
+      { name: 'read_file', arguments: { path: 'b.txt' } },
+      { name: 'edit_file', arguments: { path: 'b.txt', old_string: 'bee', new_string: 'cee' } },
+    ];
+    fake.script = [...calls.map((call) => ({ tool_calls: [{ function: call }] })), { content: 'That one too.' }];
+    await a.type('second change');
+    await until(() => a.plain().includes('That one too.'), 'the second edit');
+    await wait(400);
+    writeFileSync(join(a.session.cwd, 'b.txt'), 'mine\n');
+  }
+
+  it('refuses a second /undo typed ahead of the first one’s question', async () => {
+    const a = await app();
+    try {
+      await editedBoth(a);
+      /** The screen with its line breaks taken out: the notices name a long path. */
+      const said = () => a.plain().replace(/\s+/g, ' ');
+      const reading = held();
+      const real = a.session.history.undo.bind(a.session.history);
+      a.session.history.undo = async () => {
+        await reading.until;
+        return real();
+      };
+      await a.type('/undo');
+      await a.type('/undo');
+      reading.go();
+      await until(() => said().includes('changed after quail'), 'the question');
+      await until(() => said().includes('/undo is still asking about'), 'the refusal');
+      expect([a.read('a.txt'), a.read('b.txt')]).toEqual(['v2', 'mine']);
+      await a.send(ESC);
+      await until(() => said().includes('/undo again goes on to the change'), 'the first one to end');
+      await a.type('/undo');
+      await until(() => said().includes('Reverted last change'), 'the next /undo');
+      expect([a.read('a.txt'), a.read('b.txt')]).toEqual(['v1', 'mine']);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('leaves a file alone that is saved as /rewind puts the files back', async () => {
+    const a = await app();
+    try {
+      await edited(a);
+      const real = a.session.history.restore.bind(a.session.history);
+      a.session.history.restore = async (...args) => {
+        writeFileSync(join(a.session.cwd, 'a.txt'), 'saved just now\n');
+        return real(...args);
+      };
+      await a.type('/rewind');
+      await until(() => a.plain().includes('Rewind to before'), 'the list');
+      await wait(LET_GO_MS); // or it would be the Enter that ran /rewind, still held down
+      await a.send('\r');
+      await until(() => a.plain().includes('so nothing was rewound'), 'the refusal');
+      expect(a.read('a.txt')).toBe('saved just now');
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('counts the time and the tokens of what runs now, not those of the turn before', async () => {
+    const a = await app();
+    try {
+      await edited(a);
+      fake.script = [{ content: 'A long story. '.repeat(40) }];
+      await a.type('tell me');
+      await until(() => a.plain().includes('A long story.') && a.plain().includes('Ask quail to build'), 'the answer');
+      const files = held();
+      const real = a.session.history.restore.bind(a.session.history);
+      a.session.history.restore = async (...args) => {
+        await files.until;
+        return real(...args);
+      };
+      await a.type('/rewind');
+      await until(() => a.plain().includes('Rewind to before'), 'the list');
+      await wait(2500);
+      await a.send('\r');
+      await until(() => a.plain().includes('Putting the files back'), 'the files to go back');
+      const line = a
+        .plain()
+        .split('\n')
+        .find((l) => l.includes('Putting the files back'));
+      expect(line).toMatch(/Putting the files back… \([01]s\)/);
+      files.go();
+      await until(() => a.plain().includes('Rewound to before'), 'the end');
+    } finally {
+      a.stop();
+    }
+  });
+});

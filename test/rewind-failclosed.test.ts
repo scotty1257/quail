@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkpoints, RestoreError } from '../src/git/checkpoints';
+import { Checkpoints, FilesChanged, RestoreError } from '../src/git/checkpoints';
 import { MAX_DIFF_BYTES } from '../src/git/fileside';
 import { conflictPatch } from '../src/ui/conflict';
 import { tempDir } from './helpers';
@@ -148,5 +148,84 @@ describe('/rewind that fails partway (P1.9)', () => {
     expect(err.restored).toEqual([]);
     expect(err.message).toMatch(/new\.txt/);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n');
+  });
+});
+
+describe('a file saved in the instant before a restore replaces it (#492)', () => {
+  const read = (cwd: string, name: string) => readFileSync(join(cwd, name), 'utf8');
+
+  /** The turn of afterOneTurn, with its edits bracketed as a tool call's: they are quail's, and no conflict. */
+  async function turnByQuail() {
+    const cwd = tempDir('rewind');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('first turn', 0))!;
+    const mark = await cps.beginTool();
+    writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b1\n');
+    writeFileSync(join(cwd, 'new.txt'), 'n1\n');
+    await cps.endTool(mark);
+    await cps.settle();
+    return { cwd, cps, cp };
+  }
+
+  /** Saves files as the restore makes its safety commit: after it compared them, before it writes. */
+  function saveMeanwhile(cps: Checkpoints, save: () => void) {
+    const runner = cps as unknown as GitRunner;
+    const git = runner.git.bind(cps);
+    vi.spyOn(runner, 'git').mockImplementation(async (args, timeout) => {
+      const done = await git(args, timeout);
+      if (args[0] === 'commit') save();
+      return done;
+    });
+  }
+
+  it.each([
+    ['everything goes back', [], 'a.txt'],
+    ['another file is kept', ['b.txt'], 'a.txt'],
+    ['quail created it', [], 'new.txt'],
+  ])('stops the restore before anything is touched: %s', async (_, keep, name) => {
+    const { cwd, cps, cp } = await turnByQuail();
+    saveMeanwhile(cps, () => writeFileSync(join(cwd, name), 'saved just now\n'));
+    const err = await cps.restore(cp, { keep }).catch((e) => e);
+    const now = { 'a.txt': 'a1\n', 'b.txt': 'b1\n', 'new.txt': 'n1\n', [name]: 'saved just now\n' };
+    for (const [file, text] of Object.entries(now)) expect(read(cwd, file), file).toBe(text);
+    expect(err).toBeInstanceOf(FilesChanged);
+    // Nothing is lost for the next try, which finds the file changed outside quail.
+    expect((await cps.planRestore(cp)).conflicts).toEqual([name]);
+  });
+
+  it('stops for a file made again where the restore puts one back', async () => {
+    const { cwd, cps, cp } = await turnByQuail();
+    rmSync(join(cwd, 'a.txt'));
+    saveMeanwhile(cps, () => writeFileSync(join(cwd, 'a.txt'), 'saved just now\n'));
+    const err = await cps.restore(cp).catch((e) => e);
+    expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['saved just now\n', 'b1\n']);
+    expect(err).toBeInstanceOf(FilesChanged);
+  });
+
+  it('stops when what changed outside quail is not what the owner has seen', async () => {
+    const { cwd, cps, cp } = await turnByQuail();
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n');
+    const seen = await cps.conflicts(cp, ['a.txt']);
+    writeFileSync(join(cwd, 'a.txt'), 'mine, later\n');
+    for (const stale of [seen, []]) {
+      const err = await cps.restore(cp, { seen: stale }).catch((e) => e);
+      expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['mine, later\n', 'b1\n']);
+      expect(err).toBeInstanceOf(FilesChanged);
+    }
+    await cps.restore(cp, { seen: await cps.conflicts(cp, ['a.txt']) });
+    expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['a0\n', 'b0\n']);
+  });
+
+  it('goes on past a file that was only touched, or is kept', async () => {
+    const { cwd, cps, cp } = await turnByQuail();
+    saveMeanwhile(cps, () => {
+      writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+      writeFileSync(join(cwd, 'b.txt'), 'kept and saved\n');
+    });
+    await cps.restore(cp, { keep: ['b.txt'] });
+    expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['a0\n', 'kept and saved\n']);
   });
 });

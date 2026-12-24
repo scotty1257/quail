@@ -8,7 +8,7 @@ import {
   STILL_WORKING,
 } from '../agent/revise';
 import type { Session } from '../agent/session';
-import { untouchedLines } from '../git/checkpoints';
+import { FilesChanged, untouchedLines } from '../git/checkpoints';
 import { trimCapture } from '../memory/capture';
 import { displayText } from '../util/text';
 import type { CommandHost } from './slash/host';
@@ -178,9 +178,14 @@ async function restoreTurnFiles(
       );
     }
     if (signal.aborted) return refusal('changed', 'Stopped, so nothing was changed.', 'info');
-    const done = await cps.restore(cp);
+    const done = await cps.restore(cp, { seen: [] });
     return { restored: done.changed.length, left: untouchedLines(done.untouched, '/retry') };
   } catch (e) {
+    if (e instanceof FilesChanged)
+      return refusal(
+        'files',
+        "Didn't retry: files changed just now, and retrying would overwrite them. /rewind shows what would be lost and can keep them.",
+      );
     return refusal('files', `Didn't retry: the files could not be put back (${(e as Error).message}).`, 'error');
   }
 }

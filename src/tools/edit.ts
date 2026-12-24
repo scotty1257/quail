@@ -112,6 +112,12 @@ function checkStillReal(dir: string): void {
 /** What writeAtomic did. `otherNames`: how many more hard links the file had, which still have its old content. */
 type Written = { exists: true } | { exists: false; otherNames: number };
 
+/** How writeAtomic replaces a file: `exclusive`, or after a `lastLook` at the file there, which throws to stop it. */
+interface WriteRules {
+  exclusive?: boolean;
+  lastLook?: () => Promise<void>;
+}
+
 /**
  * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
  * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions, and on a Mac its extended
@@ -121,12 +127,13 @@ type Written = { exists: true } | { exists: false; otherNames: number };
  * `abs` must be a real path. Its folder is checked to still be that real folder after it is made and again just
  * before the file goes in, so a symlink swapped in after the caller's check can't send the write elsewhere. With
  * `exclusive` the file must not exist: the temp file is hard-linked into place, which fails rather than replace a
- * file that appeared meanwhile, and `exists` comes back with nothing written.
+ * file that appeared meanwhile, and `exists` comes back with nothing written. `lastLook` runs once the new content is
+ * ready, just before it goes in.
  *
  * A file with more hard links leaves them behind with the old content, and says so in the result. Writing to all of
  * them in place would reach files nobody checked: a package manager's store, a backup, a name outside the project.
  */
-async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<Written> {
+async function writeAtomic(abs: string, data: Buffer, { exclusive, lastLook }: WriteRules = {}): Promise<Written> {
   const dir = dirname(abs);
   await mkdir(dir, { recursive: true });
   checkStillReal(dir);
@@ -142,6 +149,7 @@ async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promis
   } catch (e) {
     if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
     checkStillReal(dir);
+    await lastLook?.();
     await writeInPlace(abs, data);
     return { exists: false, otherNames: 0 };
   }
@@ -154,6 +162,7 @@ async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promis
     }
     if (mode !== undefined) await chmod(tmp, mode & 0o777); // open's mode is filtered by the umask
     if (!exclusive) {
+      await lastLook?.();
       checkStillReal(dir);
       await rename(tmp, abs);
       return { exists: false, otherNames: (now?.nlink ?? 1) - 1 };
@@ -370,7 +379,8 @@ export async function undoLast(conversation: string): Promise<UndoResult | undef
   }
   const restored = sideOf(last.before);
   if (sameSide(now, restored)) return { ok: true, path: last.path }; // already undone
-  if (sameSide(now, { kind: 'file', bytes: last.after })) return writeBack(last);
+  // Saved since quail compared it: look again, and ask.
+  if (sameSide(now, { kind: 'file', bytes: last.after })) return (await writeBack(last, now)) ?? undoLast(conversation);
   const did = last.before === null ? 'created' : 'edited';
   const more = stack.length ? ' /undo again reverts the change before it.' : '';
   if (now.kind === 'directory' || now.kind === 'other')
@@ -398,15 +408,15 @@ export async function undoLast(conversation: string): Promise<UndoResult | undef
 export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
   const last = c.change;
   const now = await readSide(last.path, Number.POSITIVE_INFINITY).catch(() => undefined);
-  if (!now || !sameSide(now, c.now) || now.kind === 'directory' || now.kind === 'other') {
-    remember(last);
-    return {
-      ok: false,
-      path: last.path,
-      reason: 'it changed again while you were deciding, so quail left it alone. /undo shows what is there now.',
-    };
-  }
-  return writeBack(last);
+  if (now && sameSide(now, c.now) && now.kind !== 'directory' && now.kind !== 'other') {
+    const done = await writeBack(last, now);
+    if (done) return done;
+  } else remember(last);
+  return {
+    ok: false,
+    path: last.path,
+    reason: 'it changed again while you were deciding, so quail left it alone. /undo shows what is there now.',
+  };
 }
 
 /** Put back a change undoLast took off the stack and nobody undid, so /undo asks about it again. */
@@ -414,17 +424,29 @@ export function keepForUndo(c: UndoConflict): void {
   remember(c.change);
 }
 
-/** Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again. */
-async function writeBack(last: UndoEntry): Promise<UndoResult> {
+/** The file is no longer the one that was compared: someone saved it in the instant before it was replaced. */
+class SavedMeanwhile extends Error {}
+
+/**
+ * Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again.
+ * `now` is what was compared a moment ago. The file is read once more right before it goes: when it has been saved
+ * since, nothing is written, the change is kept and undefined comes back, for the caller to look at it again.
+ */
+async function writeBack(last: UndoEntry, now: FileSide): Promise<UndoResult | undefined> {
+  const lastLook = async () => {
+    if (!sameSide(await readSide(last.path, Number.POSITIVE_INFINITY), now)) throw new SavedMeanwhile();
+  };
   try {
-    // Already gone is fine; a folder that won't let the file go is a failure, not "reverted".
-    if (last.before === null)
+    if (last.before === null) {
+      await lastLook();
+      // Already gone is fine; a folder that won't let the file go is a failure, not "reverted".
       await unlink(last.path).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOENT') throw e;
       });
-    else await writeAtomic(last.path, last.before);
+    } else await writeAtomic(last.path, last.before, { lastLook });
   } catch (e) {
     remember(last); // nothing changed (or the user should look first), so /undo can try again
+    if (e instanceof SavedMeanwhile) return undefined;
     const damaged = e instanceof DamagedFile ? ' The file may be damaged: check it before editing it again.' : '';
     const what = last.before === null ? 'delete the file it created' : 'write it back';
     return {
@@ -475,7 +497,7 @@ export async function writeOwnerFile(
   const before = await readRegularFile(abs);
   if (before !== null && !o.overwrite) return { exists: true };
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
-  if ((await writeAtomic(abs, data, before === null && !o.overwrite)).exists) return { exists: true };
+  if ((await writeAtomic(abs, data, { exclusive: before === null && !o.overwrite })).exists) return { exists: true };
   remember({ conversation, path: abs, before, after: data, order: ++changesMade });
   return { created: before === null };
 }

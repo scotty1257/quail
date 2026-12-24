@@ -6,6 +6,7 @@
  */
 
 import type { ComposerAsk } from './composerask';
+import { stopWorks } from './phase';
 import type { Mode } from './pickers';
 import type { Route } from './router';
 import type { ThemeChoice } from './themecolor';
@@ -412,7 +413,7 @@ export function offlineText(info: { failure?: string } | undefined): string {
 
 /** The part of a conversation the window's state is made from, so a streamed frame that changes none of it is no news. */
 interface ConversationLike {
-  status: { cwd?: string; busy: boolean };
+  status: { cwd?: string; busy: boolean; canStop?: boolean };
   pending: PendingView[];
 }
 
@@ -431,7 +432,7 @@ export function windowView(
     state: {
       ...(sessionId ? { sessionId } : {}),
       ...(conversation?.status.cwd ? { cwd: conversation.status.cwd } : {}),
-      canStop: conversation?.status.busy === true,
+      canStop: conversation !== undefined && stopWorks(conversation.status),
       approvalWaiting: pending !== undefined,
       ...(conversation?.pending.some((p) => p.question !== undefined) ? { questionWaiting: true } : {}),
     },

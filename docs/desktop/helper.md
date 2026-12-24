@@ -465,3 +465,7 @@ a frame with such a day.
 
 A `notice` event's optional `tone` (1.5) may also be `ok`, for what a slash command did ("Renamed to…"), and `error`,
 for what one could not do. A command's plain information has `info`. A notice without a `tone` is still a warning.
+
+A `status.changed` event, and the `session.snapshot` and `session.attach` replies, may say `canStop: false` beside a true
+`busy`: files are going back (`/rewind`, `/retry`), which `turn.interrupt` does not end. A client then offers no Stop.
+Where `busy` comes without it, Stop works.

@@ -1,4 +1,4 @@
-import { type Checkpoint, Checkpoints, type Restored, type Untouched } from '../git/checkpoints';
+import { type Checkpoint, Checkpoints, type Restored, type RestoreRules, type Untouched } from '../git/checkpoints';
 import type { Conflict } from '../git/fileside';
 import { loadCheckpoints } from '../store/db';
 import {
@@ -89,8 +89,8 @@ export interface FileHistory {
   planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }>;
   /** Each path as it is now and as the rewind would make it, for the owner to look at. */
   conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]>;
-  /** Put the files back as they were at `cp`, leaving `keep` as they are. */
-  restore(cp: Checkpoint, opts?: { keep?: string[] }): Promise<Restored>;
+  /** Put the files back as they were at `cp`; see RestoreRules for what is kept and when it refuses. */
+  restore(cp: Checkpoint, rules?: RestoreRules): Promise<Restored>;
   /** Call after /export wrote the file at `path`: a restore leaves it alone while it is as written (see Checkpoints). */
   noteExport(path: string): void;
   /** Whether quail's own tool calls changed any file since `cp`; what changed outside quail does not count. */
@@ -98,11 +98,20 @@ export interface FileHistory {
   /** The patch from `cp` to the files as they are now (/diff). */
   diffSince(cp: Checkpoint): Promise<string>;
 
-  /** Revert the last file change of this conversation (its subagents' included), as /undo does. */
-  undo(): Promise<UndoResult | undefined>;
+  /**
+   * Revert the last file change of this conversation (its subagents' included), as /undo does. When that comes back
+   * with a conflict, the owner is asked, and the question stays open until one of the next three settles it: another
+   * `undo` meanwhile reverts nothing and names the file in `asking`, or it would go on to the change before it (#492).
+   */
+  undo(): Promise<UndoResult | { asking: string } | undefined>;
   /** Undo over the later edits `undo` found, once the owner chose to overwrite them. */
   undoOverwrite(conflict: UndoConflict): Promise<UndoResult>;
-  /** Leave the file and let the next `undo` find the change again: the owner's answer came too late to act on. */
+  /** The owner chose to leave the file as it is: the next `undo` goes on to the change before it. */
+  leaveUndo(conflict: UndoConflict): void;
+  /**
+   * Leave the file and let the next `undo` find the change again: the owner gave no answer, or one too late to act on.
+   * Does nothing once the question is settled.
+   */
   keepForUndo(conflict: UndoConflict): void;
   /**
    * /clear started a new conversation: the checkpoint list starts empty (#215), and /undo starts over under `key`,
@@ -155,6 +164,11 @@ export function forwardFileHistory(parent: FileHistory): FileHistory {
 }
 
 class ProjectHistory implements FileHistory {
+  /** The conflict the owner is being asked about (FileHistory.undo). */
+  private asked?: UndoConflict;
+  /** The undo under way: the next waits for it, since it may end in a question. */
+  private undoing: Promise<unknown> = Promise.resolve();
+
   constructor(
     public conversation: string,
     private cps: Checkpoints | undefined,
@@ -228,8 +242,8 @@ class ProjectHistory implements FileHistory {
     return this.need().conflicts(cp, paths);
   }
 
-  restore(cp: Checkpoint, opts: { keep?: string[] } = {}) {
-    return this.need().restore(cp, opts);
+  restore(cp: Checkpoint, rules?: RestoreRules) {
+    return this.need().restore(cp, rules);
   }
 
   noteExport(path: string) {
@@ -246,16 +260,44 @@ class ProjectHistory implements FileHistory {
     return this.need().diffSince(cp);
   }
 
-  async undo() {
-    return this.undone(await undoLast(this.conversation));
+  undo() {
+    return this.inTurn(async () => {
+      if (this.asked) return { asking: this.asked.path };
+      const { conversation } = this;
+      const r = await undoLast(conversation);
+      // A /clear while the file was read: the question is the conversation's it set aside, not this one's.
+      if (r && !r.ok && this.conversation === conversation) this.asked = r.conflict;
+      return this.undone(r);
+    });
   }
 
-  async undoOverwrite(conflict: UndoConflict) {
-    return this.undone(await undoOverwrite(conflict));
+  undoOverwrite(conflict: UndoConflict) {
+    return this.inTurn(async () => {
+      this.answered(conflict);
+      return this.undone(await undoOverwrite(conflict));
+    });
+  }
+
+  leaveUndo(conflict: UndoConflict) {
+    this.answered(conflict);
   }
 
   keepForUndo(conflict: UndoConflict) {
-    keepForUndo(conflict);
+    if (this.answered(conflict)) keepForUndo(conflict);
+  }
+
+  /** Closes the question about `conflict`; false when it was no longer open, so there is nothing left to keep. */
+  private answered(conflict: UndoConflict): boolean {
+    if (this.asked !== conflict) return false;
+    this.asked = undefined;
+    return true;
+  }
+
+  /** Runs one undo after the other. */
+  private inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const done = this.undoing.then(run);
+    this.undoing = done.catch(() => {});
+    return done;
   }
 
   /**
@@ -268,6 +310,8 @@ class ProjectHistory implements FileHistory {
   }
 
   newConversation(key: string, archiveAs?: string) {
+    // A question still open belongs to the conversation set aside, which asks again when it is opened.
+    if (this.asked) this.keepForUndo(this.asked);
     if (archiveAs) renameConversation(this.conversation, archiveAs);
     this.conversation = key;
     this.cps?.startConversation();
@@ -344,6 +388,10 @@ class ForwardedHistory implements FileHistory {
   }
 
   undoOverwrite(): never {
+    return this.planRestore();
+  }
+
+  leaveUndo(): never {
     return this.planRestore();
   }
 

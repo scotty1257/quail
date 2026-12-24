@@ -535,6 +535,7 @@ export function Composer({
   controller,
   sessionId,
   busy = false,
+  canStop = busy,
   queue = [],
   queueIds,
   queueForOwner,
@@ -556,6 +557,8 @@ export function Composer({
   /** The conversation it writes to; none on the home page. */
   sessionId?: string;
   busy?: boolean;
+  /** Whether Stop ends what runs (stopWorks); without it, whatever runs can be stopped. */
+  canStop?: boolean;
   queue?: string[];
   /** The id of each message in `queue` (ConversationState.queueIds). */
   queueIds?: readonly string[];
@@ -644,14 +647,14 @@ export function Composer({
     stop: () => (composer.getSnapshot().waiting ? composer.stopSending() : stopTurn()),
   };
   useEffect(() => {
-    if (!busy) return;
+    if (!canStop) return;
     return watchEscape({
       target: window,
       doc: document,
       claimed: () => onEscape.current.claimed(),
       stop: () => onEscape.current.stop(),
     });
-  }, [busy]);
+  }, [canStop]);
 
   /** Dictated words go in at the caret, for editing before they are sent. */
   function insertWords(words: string) {
@@ -960,10 +963,10 @@ export function Composer({
         onChange={() => {}}
         onSubmit={() => void composer.submit()}
         onStop={stopTurn}
-        isStopShown={busy}
+        isStopShown={canStop}
         isDisabled={held}
         // The button hands what it does not know to Astryx's Button, whose tooltip names Stop's key.
-        sendButton={<ChatSendButton data-dip={sendDip(sends)} {...(busy && { tooltip: 'Stop (Esc)' })} />}
+        sendButton={<ChatSendButton data-dip={sendDip(sends)} {...(canStop && { tooltip: 'Stop (Esc)' })} />}
         elevation="none"
         placeholder={placeholder}
         drawer={

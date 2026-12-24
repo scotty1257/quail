@@ -158,7 +158,7 @@ export function useTurn({
   exit: () => void;
 }) {
   const { push, notice } = transcript;
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
   const [liveText, setLiveText] = useState('');
   // What the turn's answer cites: the latest search's sources so far (sourcesForItems' rule, a turn at a time).
   const [liveSources, setLiveSources] = useState<readonly Source[] | undefined>();
@@ -175,6 +175,15 @@ export function useTurn({
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
+  /** Busy with something new starts the busy line's clock and counts over, or it shows those of what ran before. */
+  function setBusy(on: boolean) {
+    if (on) {
+      setTurnStart(Date.now());
+      setTurnOut({ tokens: 0, tools: 0 });
+    }
+    setBusyState(on);
+  }
+
   // ── one conversation turn ─────────────────────────────────────────────────
   async function runTurn(text: string, opts: TurnOptions = {}) {
     const s = sessionRef.current;
@@ -187,8 +196,6 @@ export function useTurn({
     setVerbSeed(Math.floor(Math.random() * VERBS.length));
     setVerbNote(undefined);
     const turnStarted = Date.now();
-    setTurnStart(turnStarted);
-    setTurnOut({ tokens: 0, tools: 0 });
     let outChars = 0;
 
     // Per-command overrides (custom commands can pin a model or thinking).
@@ -401,8 +408,6 @@ export function useTurn({
     setBusy(true);
     setPhase('tool');
     const started = Date.now();
-    setTurnStart(started);
-    setTurnOut({ tokens: 0, tools: 0 });
     setRunningTool({ name: 'run_command', label: cmd, risk: 'exec', since: started });
     const ac = new AbortController();
     abortRef.current = ac;

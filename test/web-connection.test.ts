@@ -9,6 +9,7 @@ import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from
 import * as store from '../src/store/db';
 import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
 import { liveActivity } from '../web/src/live';
+import { stopWorks } from '../web/src/phase';
 import {
   applyFrame,
   type ConversationState,
@@ -987,6 +988,20 @@ describe('waiting for the first token', () => {
     ]) {
       expect(applyFrame(s, frame(6, { event }), 0).awaiting, event.type).toBe(false);
     }
+  });
+
+  it('knows when Stop ends nothing (#492), until something else holds the conversation', () => {
+    const status = { kind: 'status.changed', mode: 'code', auto: false, planMode: false, model: 'm', think: false };
+    const told = (s: ReturnType<typeof emptyConversation>, seq: number, more: object) =>
+      applyFrame(s, frame(seq, { controller: { ...status, ...more } }), 0);
+    const filesGoingBack = told(emptyConversation(), 1, { busy: true, canStop: false });
+    expect(stopWorks(filesGoingBack.status)).toBe(false);
+    // A frame about something else leaves it, and the next one that says what runs settles it.
+    expect(stopWorks(told(filesGoingBack, 2, {}).status)).toBe(false);
+    expect(stopWorks(told(filesGoingBack, 2, { busy: true }).status)).toBe(true);
+    expect(stopWorks(told(filesGoingBack, 2, { busy: false }).status)).toBe(false);
+    const turn = frame(2, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } });
+    expect(stopWorks(applyFrame(filesGoingBack, turn, 0).status)).toBe(true);
   });
 
   it('keeps the thinking levels a status frame lists, and drops a malformed list', () => {

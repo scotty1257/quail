@@ -265,7 +265,9 @@ describe('/undo and later rewinds', () => {
     await endCall();
     await cps.endTurn();
     writeFileSync(join(cwd, 'foo.txt'), 'mine\n'); // the user's editor, after the turn
-    await runSlash('/undo', fakeHost(cwd, { history: cps })); // foo.txt: asks, nothing written
+    const asked = fakeHost(cwd, { history: cps });
+    await runSlash('/undo', asked); // foo.txt: asks, nothing written
+    await promptOf(asked).onChoose('cancel');
     await runSlash('/undo', fakeHost(cwd, { history: cps })); // bar.txt: reverted
     expect(readFileSync(join(cwd, 'bar.txt'), 'utf8')).toBe('bar0\n');
     const { conflicts } = await cps.planRestore(cp);

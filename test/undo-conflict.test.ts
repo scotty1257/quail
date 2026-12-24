@@ -1,10 +1,27 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openFileHistory } from '../src/agent/filehistory';
-import { cmdUndo } from '../src/interaction/slash/history';
-import { editFileTool, undoLast, undoOverwrite, writeFileTool } from '../src/tools/edit';
 import { stubHome, tempDir, toolCtx } from './helpers';
+
+/** Runs once, just after a file was read: the instant between a comparison and the write that follows it. */
+const race = vi.hoisted(() => ({ afterRead: undefined as undefined | (() => void) }));
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return {
+    ...real,
+    readFile: async (...args: Parameters<typeof real.readFile>) => {
+      const read = await real.readFile(...args);
+      const then = race.afterRead;
+      race.afterRead = undefined;
+      then?.();
+      return read;
+    },
+  };
+});
+
+const { openFileHistory } = await import('../src/agent/filehistory');
+const { cmdUndo } = await import('../src/interaction/slash/history');
+const { editFileTool, undoLast, undoOverwrite, writeFileTool } = await import('../src/tools/edit');
 
 type Tool = { run: (a: never, c: never) => Promise<unknown> };
 const run = (tool: Tool, args: object, cwd: string) => tool.run(args as never, toolCtx(cwd) as never);
@@ -100,6 +117,37 @@ describe('/undo over later changes', () => {
     expect(r).toMatchObject({ ok: false });
     expect(r && !r.ok && r.conflict).toBeFalsy();
     expect(r && !r.ok && r.reason).toMatch(/directory/);
+  });
+});
+
+describe('/undo of a file saved in the instant before it is put back (#492)', () => {
+  it.each([
+    ['edited', editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }],
+    ['created', writeFileTool, { path: 'b.txt', content: 'new\n' }],
+  ])('asks about one quail %s, and leaves it', async (_, tool, args) => {
+    const proj = tempDir('proj');
+    const file = join(proj, args.path);
+    writeFileSync(join(proj, 'a.txt'), 'one\n');
+    await run(tool, args, proj);
+    race.afterRead = () => writeFileSync(file, 'saved just now\n');
+    const r = await undoLast('');
+    expect(readFileSync(file, 'utf8')).toBe('saved just now\n');
+    expect(r && !r.ok && r.conflict?.now).toEqual({ kind: 'file', bytes: Buffer.from('saved just now\n') });
+  });
+
+  it('writes nothing over it after the owner chose to overwrite what was there before', async () => {
+    const proj = tempDir('proj');
+    const file = join(proj, 'a.txt');
+    writeFileSync(file, 'one\n');
+    await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
+    writeFileSync(file, 'three\n');
+    const r = await undoLast('');
+    race.afterRead = () => writeFileSync(file, 'saved just now\n');
+    const again = await undoOverwrite(r && !r.ok ? r.conflict! : (undefined as never));
+    expect(readFileSync(file, 'utf8')).toBe('saved just now\n');
+    expect(again.ok ? '' : again.reason).toMatch(/changed again/);
+    const next = await undoLast('');
+    expect(next && !next.ok && next.conflict?.now).toEqual({ kind: 'file', bytes: Buffer.from('saved just now\n') });
   });
 });
 

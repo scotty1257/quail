@@ -577,7 +577,7 @@ export class SessionHost {
       think: session.think,
       thinkLevels: levelsOf(session),
       ...contextFigures(session),
-      busy: held(live),
+      ...busyFields(live, held(live)),
       pendingDecisions: this.broker.pending(session.id),
       // 1.4: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
       ...(this.viewer ? { viewer: this.viewer.state() } : {}),
@@ -800,6 +800,7 @@ export class SessionHost {
       session: () => live.session,
       // A command that was waiting (for git, a list) when the conversation closed must not go on and change anything.
       busy: () => live.closing || held(live),
+      closing: () => live.closing,
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
         ...COMMAND_DESCRIPTORS.filter((d) => !OPENED_BY_CLIENT.has(d.name)).map(
@@ -929,7 +930,7 @@ export class SessionHost {
    */
   private statusChanged(live: Live, o: { busy?: boolean; title?: string } = {}): void {
     live.told = toldStatus(live.session);
-    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy, o.title));
+    this.emitController(live, live.turn?.turnId, statusFrame(live, o));
   }
 
   /**
@@ -1039,7 +1040,7 @@ export class SessionHost {
     // Retry on a turn that is still going. Messages waiting in the queue are shown again for the same reason.
     const busy = live.turn !== undefined || live.working.size > 0;
     const holding = [
-      ...(busy ? [{ body: { controller: statusFrame(session, true) } }] : []),
+      ...(busy ? [{ body: { controller: statusFrame(live, { busy }) } }] : []),
       ...(live.queue.length ? [{ body: { controller: queueFrame(live) } }] : []),
     ];
     // The call that is running and the decisions still waiting come last: a page that starts over from this replay has
@@ -1454,6 +1455,10 @@ const PHASES: Record<WorkingPhase, { command: string; doing: string; done: strin
 const filesGoingBack = (live: Live): boolean =>
   live.turn === undefined && [...live.working.values()].some((w) => w.phase === 'rewinding');
 
+/** `busy` as clients are told it, with `canStop: false` beside it while Stop would end nothing (1.25). */
+const busyFields = (live: Live, busy: boolean): { busy: boolean; canStop?: boolean } =>
+  busy && filesGoingBack(live) ? { busy, canStop: false } : { busy };
+
 /**
  * Why `cmd` was refused for running into a turn or a command that holds the conversation. With no turn running,
  * "Stop the turn first" would point at nothing: name what is running instead.
@@ -1514,10 +1519,10 @@ function held(live: Live): boolean {
  * client treats an empty title as none.
  */
 function statusFrame(
-  session: Session,
-  busy?: boolean,
-  title?: string,
+  live: Live,
+  o: { busy?: boolean; title?: string } = {},
 ): Extract<Controller, { kind: 'status.changed' }> {
+  const { session } = live;
   return {
     kind: 'status.changed',
     mode: session.mode,
@@ -1526,9 +1531,9 @@ function statusFrame(
     model: session.model,
     think: session.think,
     thinkLevels: levelsOf(session),
-    ...optional({ title: session.title ?? title }),
+    ...optional({ title: session.title ?? o.title }),
     ...contextFigures(session),
-    ...optional({ busy }),
+    ...(o.busy === undefined ? {} : busyFields(live, o.busy)),
   };
 }
 

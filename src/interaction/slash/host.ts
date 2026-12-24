@@ -39,6 +39,8 @@ export interface CommandHost {
   session(): Session;
   /** Whether a turn, or a command that holds the conversation, is running now, however long ago this one was typed. */
   busy(): boolean;
+  /** Whether the conversation is closing or closed, where a client can close it under a command (busy is true then). */
+  closing?(): boolean;
   /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
   commands(): [string, string][];
   /** The front end's keys for /help, as Markdown list items; without them /help lists the terminal's. */
@@ -164,14 +166,18 @@ export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
 /**
  * Whether a command that waits for idle may still go on after it waited itself (for the owner's choice, a list). It
  * was idle when it was typed, but a message typed meanwhile, or sent from another device, starts a turn: what was
- * chosen would then change the files, the conversation or the model under it. Says so when it may not.
+ * chosen would then change the files, the conversation or the model under it. Closing the conversation ends the wait
+ * too. Says so when it may not.
  */
 export function stillIdle(ctx: CommandContext): boolean {
   if (!ctx.host.busy()) return true;
-  ctx.host.notice(
-    `quail started working before ${ctx.cmd} could finish, so nothing was changed. Run ${ctx.cmd} again when quail is done.`,
-    'warn',
-  );
+  if (ctx.host.closing?.())
+    ctx.host.notice(`The conversation was closed before ${ctx.cmd} could finish, so nothing was changed.`, 'warn');
+  else
+    ctx.host.notice(
+      `quail started working before ${ctx.cmd} could finish, so nothing was changed. Run ${ctx.cmd} again when quail is done.`,
+      'warn',
+    );
   return false;
 }
 

@@ -602,6 +602,160 @@ describe('files that go back while something else happens (#456)', { timeout: TI
   );
 });
 
+describe('/undo, /rewind and /retry while something else happens to the files (#492)', { timeout: TIMEOUT_MS }, () => {
+  type History = Session['history'];
+  const history = () => (host as unknown as { live: { session: Session } }).live.session.history;
+
+  /** A turn that changed a.txt and then b.txt, which the owner has saved since. */
+  async function changedTwice() {
+    const project = await openProject();
+    fake.script = [...editing('a.txt', 'v1', 'v2').slice(0, 2), ...editing('b.txt', 'bee', 'cee')];
+    await call('turn.submit', { sessionId: project.sessionId, text: 'change both' });
+    await turnsEnded(1);
+    writeFileSync(join(project.cwd, 'b.txt'), 'mine\n');
+    return project;
+  }
+
+  it('a second /undo is refused while the first one asks, and works once that is answered', async () => {
+    const { sessionId, read } = await changedTwice();
+    const first = await ask(sessionId, '/undo');
+    await call('command.invoke', { sessionId, line: '/undo' });
+    expect([read('a.txt'), read('b.txt')]).toEqual(['v2', 'mine']);
+    expect(controllers('prompt.requested')).toHaveLength(1);
+    expect(notices().at(-1)).toMatch(/^\/undo is still asking about .*b\.txt\. Answer that first\.$/);
+
+    await first.answer('cancel');
+    await first.done;
+    await call('command.invoke', { sessionId, line: '/undo' });
+    expect([read('a.txt'), read('b.txt')]).toEqual(['v1', 'mine']);
+  });
+
+  it('two typed at once, before the first one asks, change nothing without a question either', async () => {
+    const { sessionId, read } = await changedTwice();
+    const first = ask(sessionId, '/undo');
+    await call('command.invoke', { sessionId, line: '/undo' });
+    await (await first).answer('cancel');
+    await (await first).done;
+    expect([read('a.txt'), read('b.txt')]).toEqual(['v2', 'mine']);
+  });
+
+  it('/undo in a conversation /clear has started is not held up by a question from before it', async () => {
+    const { sessionId } = await changedTwice();
+    const first = await ask(sessionId, '/undo');
+    await call('command.invoke', { sessionId, line: '/clear' });
+    await call('command.invoke', { sessionId, line: '/undo' });
+    expect(notices().at(-1)).toBe('Nothing to undo');
+    await first.answer('cancel');
+    await first.done;
+  });
+
+  it('/undo asks about the same file again after the conversation was closed on the question', async () => {
+    const { cwd, sessionId, read } = await changedTwice();
+    const first = await ask(sessionId, '/undo');
+    await call('session.close', { sessionId });
+    await first.done;
+    expect(notices().at(-1)).toBe('The conversation was closed before /undo could finish, so nothing was changed.');
+
+    expect(await call('session.open', { cwd, mode: 'code', resume: sessionId })).toMatchObject({ ok: true });
+    const again = await ask(sessionId, '/undo');
+    expect(again.asked.title).toBe(first.asked.title);
+    expect([read('a.txt'), read('b.txt')]).toEqual(['v2', 'mine']);
+    await again.answer('overwrite');
+    await again.done;
+    expect([read('a.txt'), read('b.txt')]).toEqual(['v2', 'bee']);
+  });
+
+  it.each([
+    ['/rewind', 'so nothing was rewound. Run /rewind again to see them.'],
+    ['/retry', "Didn't retry: files changed just now, and retrying would overwrite them."],
+  ])('%s leaves a file alone that was saved just before the files go back', async (line, said) => {
+    const { cwd, sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    const real = history().restore.bind(history());
+    history().restore = async (...args) => {
+      writeFileSync(join(cwd, 'a.txt'), 'saved just now\n');
+      return real(...args);
+    };
+    if (line === '/rewind') {
+      const rewind = await ask(sessionId, line);
+      await rewind.answer(rewind.asked.items[0].value);
+      await rewind.done;
+    } else await call('command.invoke', { sessionId, line });
+    expect(read('a.txt')).toBe('saved just now');
+    expect(notices().at(-1)).toContain(said);
+    expect(controllers('transcript.reset')).toEqual([]);
+    expect(controllers('turn.started')).toHaveLength(1);
+  });
+
+  it('/rewind of a conversation that was closed meanwhile says so, not that quail works', async () => {
+    const { sessionId, read } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    let go = () => {};
+    const released = new Promise<void>((r) => {
+      go = r;
+    });
+    const real = history().planRestore.bind(history());
+    const compared = new Promise<void>((reached) => {
+      history().planRestore = (async (cp: Parameters<History['planRestore']>[0]) => {
+        reached();
+        await released;
+        return real(cp);
+      }) as History['planRestore'];
+    });
+    const rewind = await ask(sessionId, '/rewind');
+    await rewind.answer(rewind.asked.items[0].value);
+    await compared;
+    await call('session.close', { sessionId });
+    go();
+    await rewind.done;
+    expect(read('a.txt')).toBe('v2');
+    expect(notices().at(-1)).toBe('The conversation was closed before /rewind could finish, so nothing was changed.');
+  });
+
+  it('tells the clients that Stop does not end it while files go back, and that it does end a summary', async () => {
+    const { sessionId } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    frames = [];
+    const rewind = await ask(sessionId, '/rewind');
+    const real = history().restore.bind(history());
+    const seen: unknown[] = [];
+    history().restore = async (...args) => {
+      // A switch flipped meanwhile sends a frame of its own, and a page that attaches meanwhile asks for a snapshot.
+      await call('session.setAuto', { sessionId, auto: false });
+      seen.push(await call('session.snapshot', { sessionId }));
+      seen.push(
+        ...host.replayForReset().flatMap((f) => (f.controller?.kind === 'status.changed' ? [f.controller] : [])),
+      );
+      return real(...args);
+    };
+    await rewind.answer(rewind.asked.items[0].value);
+    await rewind.done;
+    const [snapshot, replayed] = seen;
+    expect(snapshot).toMatchObject({ result: { busy: true, canStop: false } });
+    expect(replayed).toMatchObject({ busy: true, canStop: false });
+    const told = () =>
+      controllers('status.changed').flatMap((c) => (c.busy === undefined ? [] : [[c.busy, c.canStop]]));
+    expect(told()).toEqual([
+      [true, false],
+      [false, undefined],
+    ]);
+    expect((await call('session.snapshot', { sessionId })) as object).not.toHaveProperty('result.canStop');
+
+    frames = [];
+    await call('command.invoke', { sessionId, line: '/compact' });
+    expect(told()).toEqual([
+      [true, undefined],
+      [false, undefined],
+    ]);
+  });
+});
+
 describe('/auto and /plan typed while a decision waits (#414)', () => {
   const modes = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'mode' ? [f.event] : []));
 
