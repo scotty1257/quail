@@ -257,6 +257,7 @@ export function displayAlone(s: string): string {
 
 /**
  * Text typed or pasted into a prompt, with LF line endings and tabs kept and every other control character and escape
- * sequence gone: a log copied from a terminal holds them, and the model would read them as part of the message.
+ * sequence gone: a log copied from a terminal holds them, and the model would read them as part of the message. A
+ * terminal pastes a line break as a carriage return, so those are read first: displaySafe drops them.
  */
-export const promptText = (s: string): string => normalizeText(displaySafe(s));
+export const promptText = (s: string): string => normalizeText(displaySafe(plainBreaks(s)));

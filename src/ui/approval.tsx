@@ -117,7 +117,7 @@ export function Approval({
   // Wrapped once per request: the box is drawn again with every frame of the busy animation.
   const preview = useMemo(() => previewRows(req, width), [req, width]);
   const kind = previewKind(req);
-  const unseen = typing === 'edit' ? unseenNote(edited ?? command) : undefined;
+  const unseen = typing === 'edit' ? unseenNote(edited ?? command, command) : undefined;
   const words: ApprovalWords = {
     title: [req.agent ? `[${req.agent} agent]` : '', titles[req.tool.name] ?? verb, subject(req)]
       .filter(Boolean)

@@ -18,9 +18,15 @@ export function callLabel(tool: string, label: string): string {
 
 /**
  * What the box a command is edited in says when the command holds characters that don't show there: the card above
- * writes them out, but the box has to hold the command itself. Undefined when there are none.
+ * writes them out, but the box has to hold the command itself. Given the command quail asked about too, it also names
+ * the ones that are gone from it, since an editor gives a text back without them. Undefined when there are none.
  */
-export function unseenNote(command: string): string | undefined {
+export function unseenNote(command: string, asked = command): string | undefined {
   const unseen = unseenIn(command);
-  return unseen.length ? `This command holds characters that don’t show: ${unseen.join(', ')}` : undefined;
+  const gone = unseenIn(asked).filter((code) => !unseen.includes(code));
+  const notes = [
+    unseen.length ? `This command holds characters that don’t show: ${unseen.join(', ')}` : '',
+    gone.length ? `Characters that don’t show were taken out: ${gone.join(', ')}` : '',
+  ];
+  return notes.filter(Boolean).join('. ') || undefined;
 }
