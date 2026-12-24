@@ -36,7 +36,8 @@ function isForTools(hook: unknown, i: number): hook is { match: string } {
 
 /** What is wrong with a hook's `match`, a valid regular expression, or undefined when it can fit a tool. */
 function matchProblem(match: string, tools: KnownTools, trusted: boolean): string | undefined {
-  const names = /^[\w\- |]+$/.test(match) ? match.split('|').filter((name) => name) : [];
+  // Only the | means something here: "edit_file,write_file" is one long name, which no tool has.
+  const names = /^[\w\- |,;/]+$/.test(match) ? match.split('|').filter((name) => name) : [];
   if (names.length) return namesProblem(names, tools);
   if (!trusted || (tools.hasServers() && canFitServerTool(match))) return undefined;
   const whole = new RegExp(`^(?:${match})$`);

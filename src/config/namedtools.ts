@@ -28,7 +28,8 @@ export function knownTools(config: { mcp?: unknown } = {}): KnownTools {
     return prefixes;
   };
   return {
-    has: (name) => OWN.has(name) || ofServers().some((prefix) => name.startsWith(prefix)),
+    // Any other character of a server's tool is a _ in its name (mcpToolName): `fs_read ` and `fs_read,fs_write` are none.
+    has: (name) => OWN.has(name) || (/^[\w-]+$/.test(name) && ofServers().some((prefix) => name.startsWith(prefix))),
     hasServers: () => ofServers().length > 0,
   };
 }

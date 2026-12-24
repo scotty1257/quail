@@ -386,6 +386,17 @@ describe('the hooks of config.toml', () => {
       expect(said(match, ...SERVER)).toEqual([]);
   });
 
+  it.each([
+    ['edit_file,write_file', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
+    ['fs_read, fs_write', `names a tool quail doesn't have, so the hook never runs. ${EXACT}`],
+    [
+      'fs_read | fs_write',
+      "names tools quail doesn't have, so the hook never runs. Take out the spaces: they count as part of a name.",
+    ],
+  ])('say so of names that are not divided by a | alone, with MCP servers too: %s', (match, sentence) => {
+    expect(said(match, ...SERVER)).toEqual([`hooks[0].match (line 4) ${sentence}`]);
+  });
+
   it.each(['edit_file|write_file', '', '.*', '(edit|write)_file', 'edit_file|mcp_.*'])('say nothing of %j', (match) => {
     expect(said(match)).toEqual([]);
   });
