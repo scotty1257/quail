@@ -149,7 +149,7 @@ interface Live {
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
    */
   queue: Input[];
-  /** The conversation is closing (retire): what waits is saved with it, and nothing more in the queue starts. */
+  /** The conversation is closing or closed (retire): what waits is saved with it, and nothing may start in it. */
   closing: boolean;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<
@@ -789,7 +789,8 @@ export class SessionHost {
     const notice = (text: string) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text });
     return {
       session: () => live.session,
-      busy: () => held(live),
+      // A command that was waiting (for git, a list) when the conversation closed must not go on and change anything.
+      busy: () => live.closing || held(live),
       offeredModels: (wanted) => this.offeredModels(this.config, wanted),
       commands: () => [
         ...COMMAND_DESCRIPTORS.filter((d) => !OPENED_BY_CLIENT.has(d.name)).map(
@@ -863,7 +864,7 @@ export class SessionHost {
         effect({ effect: 'save', name, text, ...optional({ mime }) });
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
-      working: async (phase, run) => {
+      working: async (phase, run, next) => {
         const stop = new AbortController();
         let ended = () => {};
         live.working.set(stop, {
@@ -874,12 +875,16 @@ export class SessionHost {
         });
         // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
         this.statusChanged(live, { busy: true });
+        let after = () => {};
         try {
-          return await run(stop.signal);
+          const result = await run(stop.signal);
+          after = () => next?.(result);
+          return result;
         } finally {
           live.working.delete(stop);
           ended();
           this.statusChanged(live, { busy: held(live) });
+          after();
           // As after a turn: what was queued runs next, unless the owner stopped the command.
           if (stop.signal.aborted) this.holdQueue(live);
           else this.runQueued(live);

@@ -154,17 +154,22 @@ export function commandHostFor(
       }
     },
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
-    working: async (phase, run) => {
+    working: async (phase, run, next) => {
       const stop = new AbortController();
       h.abortRef.current = stop;
       h.setBusy(true);
       h.setPhase(phase);
+      let after = () => {};
       try {
-        return await run(stop.signal);
+        const result = await run(stop.signal);
+        after = () => next?.(result);
+        return result;
       } finally {
         if (h.abortRef.current === stop) h.abortRef.current = null;
         h.setBusy(false);
-        h.drainQueue();
+        after();
+        // A turn started just now takes the next one off the queue itself, when it ends.
+        if (h.abortRef.current === null) h.drainQueue();
       }
     },
     leave: () => h.requestExit(),

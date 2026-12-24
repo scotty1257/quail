@@ -78,7 +78,11 @@ function commandHost(s: Session, over: Partial<CommandHost> = {}) {
     copy: vi.fn(() => true),
     save: vi.fn(),
     diff: vi.fn(),
-    working: <T>(_phase: 'compacting', run: (signal: AbortSignal) => Promise<T>) => run(new AbortController().signal),
+    working: async (_phase, run, next) => {
+      const result = await run(new AbortController().signal);
+      next?.(result);
+      return result;
+    },
     leave: vi.fn(async () => {}),
     ...over,
   } satisfies CommandHost;

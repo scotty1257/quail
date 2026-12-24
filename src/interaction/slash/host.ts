@@ -120,11 +120,17 @@ export interface CommandHost {
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /**
-   * Mark the front end busy while `run` works (/compact, /rewind putting files back), and pick up the messages queued
-   * meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. The signal is aborted when
-   * the owner stops it (Esc in the terminal, Stop on a page), as a turn's is; putting files back does not listen to it.
+   * Mark the front end busy while `run` works (/compact, /rewind and /retry putting files back), and pick up the
+   * messages queued meanwhile after it; one a stopped turn left waiting on a page still waits for the owner. `next` gets
+   * what `run` resolved with once the conversation is free again: a turn it starts goes ahead of what was queued. The
+   * signal is aborted when the owner stops it (Esc in the terminal, Stop on a page) or the conversation closes, as a
+   * turn's is; files that have begun to go back all go back.
    */
-  working<T>(phase: 'compacting' | 'rewinding', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  working<T>(
+    phase: 'compacting' | 'rewinding',
+    run: (signal: AbortSignal) => Promise<T>,
+    next?: (result: T) => void,
+  ): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { type Config, DEFAULTS } from '../src/config';
 import { LET_GO_MS } from '../src/interaction/heldkey';
 import type * as ModelList from '../src/interaction/modellist';
+import { stripContext } from '../src/interaction/strip';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
@@ -134,6 +135,10 @@ async function edited(a: RunningApp) {
   await wait(400);
 }
 
+/** What the owner's messages were in request `n`. */
+const userTexts = (n: number) =>
+  fake.requests[n].messages.filter((m) => m.role === 'user').map((m) => stripContext(m.content));
+
 describe('the terminal, for what the page has to match', { timeout: 30_000 }, () => {
   it('takes no command while an approval waits: the card has the keys, so /auto and /plan change nothing', async () => {
     const a = await app();
@@ -202,6 +207,35 @@ describe('a choice made while quail works, in the terminal (#409)', { timeout: 3
       expect(a.read('a.txt')).toBe('v2');
     } finally {
       await a.send(ESC);
+      a.stop();
+    }
+  });
+
+  it('/retry holds a message typed while the files go back, and sends it after the retried one', async () => {
+    const a = await app();
+    try {
+      await edited(a);
+      const files = held();
+      const real = a.session.history.restore.bind(a.session.history);
+      a.session.history.restore = async (...args) => {
+        await files.until;
+        return real(...args);
+      };
+      const sent = fake.requests.length;
+      fake.script = [{ content: 'Did it again.' }, { content: 'And the next.' }, { content: 'Should not be asked.' }];
+      await a.type('/retry');
+      await until(() => a.plain().includes('Putting the files back'), 'the files to go back');
+      await a.type('next');
+      await wait(100);
+      expect(fake.requests).toHaveLength(sent);
+      files.go();
+      await until(() => a.plain().includes('And the next.'), 'the message that waited');
+      await wait(100);
+      expect(fake.requests).toHaveLength(sent + 2);
+      expect(userTexts(sent)).toEqual(['first change']);
+      expect(userTexts(sent + 1)).toEqual(['first change', 'next']);
+      expect(a.read('a.txt')).toBe('v1');
+    } finally {
       a.stop();
     }
   });

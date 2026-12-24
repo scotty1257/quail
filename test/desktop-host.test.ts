@@ -1560,12 +1560,15 @@ describe('how full the context is', () => {
     expect(await invoke(sessionId, '/retry')).toMatchObject({ ok: true });
     await turnsEnded(2);
     const [, secondTry] = steps();
-    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured.
-    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([
-      TITLED,
-      firstTry.measured,
-      0,
-      secondTry.measured,
+    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured. The frames that
+    // say /retry holds the conversation, and lets it go, carry the count as it is then.
+    expect(controllers('status.changed').map((c) => [c.contextUsed, c.busy])).toEqual([
+      [TITLED, undefined],
+      [firstTry.measured, undefined],
+      [firstTry.measured, true],
+      [0, false],
+      [0, undefined],
+      [secondTry.measured, undefined],
     ]);
     expect((await snapshot(sessionId)).contextUsed).toBe(secondTry.measured);
   });

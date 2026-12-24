@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
@@ -375,6 +376,126 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     await typed;
     expect(await snapshot()).toMatchObject({ result: { model: 'small' } });
   });
+});
+
+describe('files that go back while something else happens (#456)', { timeout: TIMEOUT_MS }, () => {
+  type History = Session['history'];
+
+  /** Makes one step of the file history wait, as a big project does; `reached` resolves when it is asked for. */
+  function hold(step: 'planRestore' | 'restore') {
+    const { history } = (host as unknown as { live: { session: Session } }).live.session;
+    let go = () => {};
+    const released = new Promise<void>((r) => {
+      go = r;
+    });
+    const reached = new Promise<void>((arrived) => {
+      const real = history[step].bind(history) as (...args: unknown[]) => Promise<unknown>;
+      history[step] = (async (...args: unknown[]) => {
+        arrived();
+        await released;
+        return real(...args);
+      }) as unknown as History['planRestore'] & History['restore'];
+    });
+    return { reached, go };
+  }
+
+  /** A turn that changed a.txt from v1 to v2. */
+  async function changedOnce() {
+    const project = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId: project.sessionId, text: 'first change' });
+    await turnsEnded(1);
+    return project;
+  }
+
+  it.each([
+    ['the button', 'session.revise', { action: 'retry' }],
+    ['/retry', 'command.invoke', { line: '/retry' }],
+  ] as const)('a message sent while %s restores files waits, and goes once, after the retried one', async (...row) => {
+    const [, method, params] = row;
+    const { sessionId, read } = await changedOnce();
+    const files = hold('restore');
+    fake.script = [{ content: 'Again.' }, { content: 'Next.' }, { content: 'Should not be asked.' }];
+    const retry = call(method, { sessionId, ...params });
+    await files.reached;
+    expect(await call('turn.submit', { sessionId, text: 'too soon' })).toMatchObject({
+      ok: false,
+      error: { code: 'busy' },
+    });
+    expect(await call('turn.submit', { sessionId, text: 'next', queue: true })).toMatchObject({
+      result: { queued: true },
+    });
+    files.go();
+    expect((await retry).ok).toBe(true);
+    await turnsEnded(3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(controllers('turn.started').map((t) => t.input)).toEqual(['first change', 'first change', 'next']);
+    expect(userTexts()).toEqual(['first change', 'next']);
+    expect(read('a.txt')).toBe('v1');
+  });
+
+  it.each([
+    ['planRestore', 'v2', 'Stopped, so nothing was changed.'],
+    [
+      'restore',
+      'v1',
+      'Stopped before the message was sent again. The files are back as they were before it, and the conversation is unchanged.',
+    ],
+  ] as const)(
+    'Stop during a retry (%s) keeps the message and its answer, and sends nothing',
+    async (step, a, message) => {
+      const { sessionId, read } = await changedOnce();
+      const files = hold(step);
+      const retry = call('session.revise', { sessionId, action: 'retry' });
+      await files.reached;
+      await call('turn.interrupt', { sessionId });
+      files.go();
+      expect(await retry).toMatchObject({ ok: false, error: { message } });
+      expect(read('a.txt')).toBe(a);
+      expect(controllers('transcript.reset')).toEqual([]);
+      expect(controllers('turn.started')).toHaveLength(1);
+    },
+  );
+
+  it('a conversation closed while /rewind compares the files changes none of them', async () => {
+    const { sessionId, read } = await changedOnce();
+    const rewind = await ask(sessionId, '/rewind');
+    const files = hold('planRestore');
+    await rewind.answer(rewind.asked.items[0].value);
+    await files.reached;
+    expect(await call('session.close', { sessionId })).toMatchObject({ ok: true, result: { closed: true } });
+    files.go();
+    await rewind.done;
+    expect(read('a.txt')).toBe('v2');
+  });
+
+  it.each(['planRestore', 'restore'] as const)(
+    'a conversation closed during a retry (%s) says so once the files are done with, and keeps its message',
+    async (step) => {
+      const { sessionId, read, cwd } = await changedOnce();
+      const files = hold(step);
+      const retry = call('session.revise', { sessionId, action: 'retry' });
+      await files.reached;
+      const closing = call('session.close', { sessionId });
+      expect(await Promise.race([closing, new Promise((r) => setTimeout(r, 50, 'still closing'))])).toBe(
+        'still closing',
+      );
+      files.go();
+      expect(await closing).toMatchObject({ ok: true });
+      const at = read('a.txt');
+      await retry;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(read('a.txt')).toBe(at);
+      expect(controllers('turn.started')).toHaveLength(1);
+
+      fake.script = [{ content: 'yes' }];
+      const asked = fake.requests.length;
+      await call('session.open', { cwd, mode: 'code', resume: sessionId });
+      await call('turn.submit', { sessionId, text: 'still there?' });
+      await waitFor(() => fake.requests.length > asked, 'the reopened conversation to ask');
+      expect(userTexts()).toEqual(['first change', 'still there?']);
+    },
+  );
 });
 
 describe('/auto and /plan typed while a decision waits (#414)', () => {

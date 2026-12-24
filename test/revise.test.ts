@@ -17,8 +17,12 @@ import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
 import { FakeOllama, held } from './fake-ollama';
 
-/** A front end's `working` with nothing else to hold back: it only runs the work. */
-const working: CommandHost['working'] = (_phase, run) => run(new AbortController().signal);
+/** A front end's `working` with nothing else to hold back: runs the work, then what is to follow it. */
+const working: CommandHost['working'] = async (_phase, run, next) => {
+  const done = await run(new AbortController().signal);
+  next?.(done);
+  return done;
+};
 
 const user = (content: string): StoredMessage => ({ role: 'user', kind: 'owner', content });
 const harness = (content: string): StoredMessage => ({ role: 'user', kind: 'harness', content });
