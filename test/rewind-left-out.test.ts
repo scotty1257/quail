@@ -438,6 +438,125 @@ describe('a rewind asks about a file that was there before the tool call that br
   });
 });
 
+// On the Mac `Readme.md` and `README.md` are one file. git knows that for ASCII letters only, and held `Ärger.md` and
+// `ärger.md` as two files: a rewind deleted the second as made since, and with it the first (#363).
+describe('a rewind after a rename that changes only upper and lower case', () => {
+  /** Whether this disk treats names that differ only in case as one file; the Mac's does, Linux doesn't. */
+  const probe = tempDir('lo-case-probe');
+  writeFileSync(join(probe, 'a'), '');
+  const oneFile = existsSync(join(probe, 'A'));
+
+  const pairs = [
+    ['Ärger.md', 'ärger.md'],
+    ['ΟΔΟΣ.md', 'οδος.md'],
+    ['Übung/x.md', 'übung/x.md'],
+  ];
+  for (const [before, after] of pairs)
+    it(`brings ${before} back when quail renamed it to ${after}`, async () => {
+      const { cwd, cps, first } = await project('lo-case-quail', (cwd) => {
+        mkdirSync(dirname(join(cwd, before)), { recursive: true });
+        writeFileSync(join(cwd, before), 'v1');
+      });
+      await toolCall(cps, () => renameSync(join(cwd, before.split('/')[0]), join(cwd, after.split('/')[0])));
+      await toolCall(cps, () => writeFileSync(join(cwd, after), 'v2'));
+      await cps.settle();
+      expect((await cps.planRestore(first)).conflicts).toEqual([]);
+      const done = await cps.restore(first);
+      expect(done.untouched).toEqual(NONE);
+      expect(done.changed.sort()).toEqual([`A\t${after}`, `D\t${before}`].sort());
+      expect(read(cwd, before)).toBe('v1');
+    });
+
+  it('asks about one the owner renamed, and keeps it under its new name', async () => {
+    const { cwd, cps, first } = await project('lo-case-owner', (cwd) => writeFileSync(join(cwd, 'Ärger.md'), 'v1'));
+    renameSync(join(cwd, 'Ärger.md'), join(cwd, 'ärger.md'));
+    writeFileSync(join(cwd, 'ärger.md'), 'mine');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toContain('ärger.md');
+    await cps.restore(first, { keep: conflicts });
+    expect(read(cwd, 'ärger.md')).toBe('mine');
+    expect(readdirSync(cwd).map((name) => name.normalize('NFC'))).toContain('ärger.md');
+    expect(read(cwd, 'a.txt')).toBe('one');
+  });
+
+  it.skipIf(!oneFile)('keeps an edit the owner made after quail renamed the file', async () => {
+    const { cwd, cps, first } = await project('lo-case-edit', (cwd) => writeFileSync(join(cwd, 'Ärger.md'), 'v1'));
+    await toolCall(cps, () => renameSync(join(cwd, 'Ärger.md'), join(cwd, 'ärger.md')));
+    await cps.settle();
+    writeFileSync(join(cwd, 'ärger.md'), 'mine');
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toEqual(['ärger.md']);
+    await cps.restore(first, { keep: conflicts });
+    expect(read(cwd, 'ärger.md')).toBe('mine');
+  });
+
+  it.skipIf(!oneFile)('holds one name for the file in the next checkpoint', async () => {
+    const { cwd, cps } = await project('lo-case-next', (cwd) => writeFileSync(join(cwd, 'Ärger.md'), 'v1'));
+    renameSync(join(cwd, 'Ärger.md'), join(cwd, 'ärger.md'));
+    await cps.settle();
+    const second = (await cps.snapshot('t2', 1))!;
+    expect(cps.canRestore([join(cwd, 'ärger.md')])).toBe(true);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'ärger.md'), 'v2'));
+    expect(cps.canRestore([join(cwd, 'ärger.md')])).toBe(false);
+    await cps.settle();
+    const done = await cps.restore(second);
+    expect(done).toEqual({ changed: ['M\tärger.md'], untouched: NONE });
+    expect(read(cwd, 'ärger.md')).toBe('v1');
+  });
+
+  // From before quail dropped the old name, or a rename in the middle of a staging.
+  it.skipIf(!oneFile)('does not lose the file when git still holds both names', async () => {
+    const { cwd, cps, first } = await project('lo-case-both', (cwd) => writeFileSync(join(cwd, 'Ärger.md'), 'v1'));
+    renameSync(join(cwd, 'Ärger.md'), join(cwd, 'ärger.md'));
+    await (cps as unknown as { git: (args: string[]) => Promise<unknown> }).git(['add', '-A', '.']);
+    await cps.restore(first);
+    expect(read(cwd, 'Ärger.md')).toBe('v1');
+  });
+
+  it("keeps an ignored file whose name differs in case from the checkpoint's", async () => {
+    const { cwd, cps, first } = await project('lo-case-ignored', (cwd) => writeFileSync(join(cwd, 'cfg.json'), 'v1'));
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'cfg.json'));
+      writeFileSync(join(cwd, '.gitignore'), 'cfg.json\nCfg.json\n');
+    });
+    writeFileSync(join(cwd, 'Cfg.json'), 'mine');
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toEqual(oneFile ? ['Cfg.json'] : []);
+    await cps.restore(first, { keep: conflicts });
+    expect(read(cwd, 'Cfg.json')).toBe('mine');
+  });
+
+  it('leaves the case of a name as it is on disk, whether or not it restores the file', async () => {
+    const { cwd, cps } = await project('lo-case-ascii', (cwd) => {
+      for (const name of ['README.md', 'NOTES.md']) writeFileSync(join(cwd, name), 'v1');
+      mkdirSync(join(cwd, 'docs'));
+      writeFileSync(join(cwd, 'docs', 'Old.md'), 'v1');
+    });
+    await cps.settle();
+    renameSync(join(cwd, 'README.md'), join(cwd, 'Readme.md'));
+    renameSync(join(cwd, 'NOTES.md'), join(cwd, 'Notes.md'));
+    renameSync(join(cwd, 'docs'), join(cwd, 'Docs'));
+    renameSync(join(cwd, 'Docs', 'Old.md'), join(cwd, 'Docs', 'old.md'));
+    const second = (await cps.snapshot('t2', 1))!;
+    for (const kept of [[], ['a.txt']]) {
+      await toolCall(cps, () => {
+        writeFileSync(join(cwd, 'Readme.md'), 'v2');
+        writeFileSync(join(cwd, 'Docs', 'old.md'), 'v2');
+      });
+      await cps.settle();
+      if (kept.length) writeFileSync(join(cwd, 'a.txt'), 'mine');
+      await cps.restore(second, { keep: kept });
+      expect(read(cwd, 'Readme.md')).toBe('v1');
+      expect(read(cwd, 'Docs', 'old.md')).toBe('v1');
+      expect(readdirSync(cwd).sort()).toEqual(['Docs', 'Notes.md', 'Readme.md', 'a.txt']);
+      expect(readdirSync(join(cwd, 'Docs'))).toEqual(['old.md']);
+    }
+  });
+});
+
 describe('a rewind still removes what was made since the checkpoint', () => {
   it('a file quail created', async () => {
     const { cwd, cps, first } = await project('lo-made');

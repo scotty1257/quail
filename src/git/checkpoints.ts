@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
 } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
@@ -287,8 +288,9 @@ export class Checkpoints {
 
   /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
   private async stage() {
-    await this.excludeBigFiles();
+    const untracked = await this.excludeBigFiles();
     const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
+    await this.dropOldSpellings(untracked);
     const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
     // Adopted files are ignored ones, so they are listed by name, without the ignore rules.
     for (const chunk of chunks(adopted)) {
@@ -305,8 +307,10 @@ export class Checkpoints {
    *
    * The exclude file is first written without them: it also rules the listing, and a file it already hides would
    * be missing from the list that rebuilds it, so the second staging took the file after all (#206).
+   *
+   * Returns the untracked paths of that listing, big files included.
    */
-  private async excludeBigFiles() {
+  private async excludeBigFiles(): Promise<string[]> {
     this.writeExcludes([]);
     const { stdout } = await this.git(['ls-files', '--others', '--modified', '--exclude-standard', '-t', '-z']);
     // `-t` tags each path: `?` untracked, `C` tracked and changed.
@@ -326,6 +330,52 @@ export class Checkpoints {
     this.tooBig = [...new Set(big.map((f) => f.path))].sort();
     this.writeExcludes(this.tooBig.map(literalPattern));
     this.announce('too big', this.tooBig, tooBigNotice);
+    return listed.filter((f) => !f.tracked).map((f) => f.path);
+  }
+
+  /**
+   * Take out of the index the old name of each of these `added` paths that is a file renamed by case only. The Mac's
+   * file system finds the file under both names, and git knows that for ASCII letters alone: after `Ärger.md` became
+   * `ärger.md` it holds both, and a rewind that deletes the new name deletes the only file there is (#363). Returns
+   * whether it took any out. The index is only listed when one of the paths has a letter beyond ASCII.
+   */
+  private async dropOldSpellings(added: string[]): Promise<boolean> {
+    const keys = new Set(added.filter((path) => /[^\x00-\x7f]/.test(path)).map(foldedKey));
+    if (!keys.size) return false;
+    const held = (await this.git(['ls-files', '-z'])).stdout.split('\0');
+    const old = held.filter((path) => {
+      const spelled = keys.has(foldedKey(path)) ? this.diskSpelling(path) : undefined;
+      return spelled !== undefined && spelled !== path;
+    });
+    for (const chunk of chunks(old)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    return old.length > 0;
+  }
+
+  /**
+   * A project path with the upper and lower case the disk has: `README.md` also opens Readme.md on the Mac. A name
+   * that differs only in Unicode form is left as given. Undefined when nothing is there. `listings` keeps the
+   * folders read, for a caller with many paths.
+   */
+  private diskSpelling(path: string, listings = new Map<string, Set<string>>()): string | undefined {
+    const spelled: string[] = [];
+    for (const part of path.split('/')) {
+      const folder = spelled.join('/');
+      try {
+        const names = listings.get(folder) ?? new Set(readdirSync(join(this.cwd, folder)));
+        listings.set(folder, names);
+        if (names.has(part)) {
+          spelled.push(part);
+          continue;
+        }
+        const nfc = part.normalize('NFC');
+        const alike = [...names].filter((name) => foldedKey(name) === foldedKey(part));
+        if (!alike.length) return undefined;
+        spelled.push(alike.some((name) => name.normalize('NFC') === nfc) ? part : alike[0]);
+      } catch {
+        return undefined;
+      }
+    }
+    return spelled.join('/');
   }
 
   /**
@@ -1153,8 +1203,12 @@ export class Checkpoints {
     await this.stage();
     await this.noteNestedRepos();
     // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
-    const { stdout } = await this.git(['diff', '--cached', '--raw', '--no-renames', '-z', cp.sha]);
-    return rawChanges(stdout);
+    const diff = async () =>
+      rawChanges((await this.git(['diff', '--cached', '--raw', '--no-renames', '-z', cp.sha])).stdout);
+    const changes = await diff();
+    // An index can still hold both names of one file: from an older quail, or a rename in the middle of a staging.
+    const added = changes.filter((c) => c.status === 'A').map((c) => c.path);
+    return (await this.dropOldSpellings(added)) ? diff() : changes;
   }
 
   /**
@@ -1418,7 +1472,8 @@ export class Checkpoints {
       const at = parts.slice(0, i).join('/');
       try {
         const isFolder = lstatSync(join(this.cwd, at)).isDirectory();
-        if (i === parts.length || !isFolder) return at;
+        // As the disk spells it: that is the name git lists it under.
+        if (i === parts.length || !isFolder) return this.diskSpelling(at) ?? at;
       } catch {
         return undefined; // nothing there
       }
@@ -1483,9 +1538,19 @@ export class Checkpoints {
   private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
-    const left = changes.filter((c) => inUntouched(c.path, untouched) || this.isExport(c));
-    const guarded = new Set(left.map((c) => c.path));
-    const changed = changes.filter((c) => !guarded.has(c.path)).map(statusLine);
+    const isLeft = (c: Change) => inUntouched(c.path, untouched) || this.isExport(c);
+    const guarded = changes.filter(isLeft).map((c) => c.path);
+    // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
+    const keep = new Set([...keepPaths, ...guarded]);
+    // So does the checkpoint's own name for a kept file that was renamed by case only: writing it would replace that
+    // file. It is not reported as restored either.
+    const keptKeys = new Set([...keep].map(foldedKey));
+    const aliases = changes
+      .filter((c) => c.status === 'D' && !keep.has(c.path) && keptKeys.has(foldedKey(c.path)))
+      .filter((c) => existsSync(join(this.cwd, c.path)));
+    for (const c of aliases) keep.add(c.path);
+    const left = new Set([...guarded, ...aliases.map((c) => c.path)]);
+    const changed = changes.filter((c) => !left.has(c.path)).map(statusLine);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
     await this.git([
       'commit',
@@ -1496,19 +1561,20 @@ export class Checkpoints {
       `before rewind to ${cp.sha.slice(0, 8)}`,
     ]);
     const before = (await this.git(['rev-parse', 'HEAD'])).stdout.trim();
-    // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
-    const keep = new Set([...keepPaths, ...guarded]);
     const targets = changed.map((c) => c.split('\t').at(-1) ?? '').filter((p) => !keep.has(p));
     const modes = this.fileModes(targets);
+    const spellings = this.otherSpellings(changes.filter((c) => c.status === 'M' && !keep.has(c.path)));
     try {
       if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
       else await this.restoreExcept(cp, keep, before);
     } catch (e) {
       if (e instanceof RestoreError) throw e;
-      this.restoreModes(modes); // the files git did write back keep their permissions too
+      this.restoreModes(modes); // the files git did write back keep their permissions and names too
+      this.restoreSpellings(spellings);
       throw await this.partialFailure(cp, targets, before, e);
     }
     this.restoreModes(modes);
+    this.restoreSpellings(spellings);
     // Kept files differ from the checkpoint, so measuring later changes from it keeps them flagged for a later rewind.
     this.settled = cp.sha;
     this.turnTree = undefined;
@@ -1549,6 +1615,31 @@ export class Checkpoints {
         chmodSync(file, mode);
       } catch {
         // gone, or not ours to change
+      }
+    }
+  }
+
+  /** The changed files whose name on disk differs in case from the one git holds: git's name, and the disk's. */
+  private otherSpellings(modified: Change[]): Map<string, string> {
+    const listings = new Map<string, Set<string>>();
+    const other = new Map<string, string>();
+    for (const { path } of modified) {
+      const spelled = this.diskSpelling(path, listings);
+      if (spelled !== undefined && spelled !== path) other.set(path, spelled);
+    }
+    return other;
+  }
+
+  /**
+   * Give files a restore wrote the names they had on disk. After a rename by case only git goes on using the old
+   * name, so it wrote README.md where Readme.md stood. Best effort, like restoreModes.
+   */
+  private restoreSpellings(spellings: Map<string, string>) {
+    for (const [path, spelled] of spellings) {
+      try {
+        renameSync(join(this.cwd, path), join(this.cwd, spelled));
+      } catch {
+        // gone, or not ours to rename
       }
     }
   }
@@ -1664,6 +1755,9 @@ const isSpan = (s: Span) => [s?.from, s?.until, s?.inode].every(Number.isFinite)
  * calls one file.
  */
 const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();
+
+/** The key two spellings of a name share when they may be one file: upper case last, since `ς` and `σ` share `Σ`. */
+const foldedKey = (path: string) => replacedKey(path).toUpperCase();
 
 /** Whether a project-relative path is one of `names` or inside one. The names are replacedKeys, no slash at the end. */
 function isUnderAny(path: string, names: Set<string>): boolean {
