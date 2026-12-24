@@ -204,6 +204,8 @@ export class Checkpoints {
   /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
+  /** By checkpoint: the paths the last plan of a rewind to it would change. The rewind touches no other (restoreNow). */
+  private planned = new Map<string, Set<string>>();
   list: Checkpoint[] = [];
   /**
    * The conversation's saved checkpoints that this folder's repository doesn't hold. One that goes on in a worktree has
@@ -342,14 +344,18 @@ export class Checkpoints {
    * file system finds the file under both names, and git knows that for ASCII letters alone: after `Ärger.md` became
    * `ärger.md` it holds both, and a rewind that deletes the new name deletes the only file there is (#363). Returns
    * whether it took any out. The index is only listed when one of the paths has a letter beyond ASCII.
+   *
+   * A name that differs from the disk's in ASCII letters alone stays: git never adds the new one beside it, so it is
+   * the only entry the file has.
    */
   private async dropOldSpellings(added: string[]): Promise<boolean> {
     const keys = new Set(added.filter((path) => /[^\x00-\x7f]/.test(path)).map(foldedKey));
     if (!keys.size) return false;
     const held = (await this.git(['ls-files', '-z'])).stdout.split('\0');
+    const listings: Listings = new Map();
     const old = held.filter((path) => {
-      const spelled = keys.has(foldedKey(path)) ? this.diskSpelling(path) : undefined;
-      return spelled !== undefined && spelled !== path;
+      const spelled = keys.has(foldedKey(path)) ? this.diskSpelling(path, listings) : undefined;
+      return spelled !== undefined && asciiLower(spelled) !== asciiLower(path);
     });
     for (const chunk of chunks(old)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
     return old.length > 0;
@@ -358,28 +364,49 @@ export class Checkpoints {
   /**
    * A project path with the upper and lower case the disk has: `README.md` also opens Readme.md on the Mac. A name
    * that differs only in Unicode form is left as given. Undefined when nothing is there. `listings` keeps the
-   * folders read, for a caller with many paths.
+   * folders read, so that many paths of one folder list it once.
    */
-  private diskSpelling(path: string, listings = new Map<string, Set<string>>()): string | undefined {
+  private diskSpelling(path: string, listings: Listings): string | undefined {
     const spelled: string[] = [];
     for (const part of path.split('/')) {
       const folder = spelled.join('/');
-      try {
-        const names = listings.get(folder) ?? new Set(readdirSync(join(this.cwd, folder)));
-        listings.set(folder, names);
-        if (names.has(part)) {
-          spelled.push(part);
-          continue;
-        }
-        const nfc = part.normalize('NFC');
-        const alike = [...names].filter((name) => foldedKey(name) === foldedKey(part));
-        if (!alike.length) return undefined;
-        spelled.push(alike.some((name) => name.normalize('NFC') === nfc) ? part : alike[0]);
-      } catch {
-        return undefined;
+      const alike = this.listing(folder, listings).get(foldedKey(part)) ?? [];
+      const nfc = part.normalize('NFC');
+      if (alike.some((name) => name.normalize('NFC') === nfc)) {
+        spelled.push(part);
+        continue;
       }
+      // Names the disk tells apart can share a key (`ı` and `i` both become `I`): it is the one this path opens.
+      const inFolder = (name: string) => [...spelled, name].join('/');
+      const name = alike.find((name) => this.isOneFile(inFolder(name), inFolder(part)));
+      if (name === undefined) return undefined;
+      spelled.push(name);
     }
     return spelled.join('/');
+  }
+
+  /** The names in a project folder by their foldedKey, read once into `listings`; none when it can't be read. */
+  private listing(folder: string, listings: Listings): Map<string, string[]> {
+    const read = listings.get(folder);
+    if (read) return read;
+    let names: string[] = [];
+    try {
+      names = readdirSync(join(this.cwd, folder));
+    } catch {
+      // not a folder, or closed: nothing in it can be spelled
+    }
+    const byKey = byFoldedKey(names);
+    listings.set(folder, byKey);
+    return byKey;
+  }
+
+  /** Whether two project paths are two spellings of one file or folder on disk. */
+  private isOneFile(a: string, b: string): boolean {
+    try {
+      return this.identify(a).id === this.identify(b).id;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -925,6 +952,7 @@ export class Checkpoints {
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
       this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
       this.userTouched.clear();
+      this.planned.clear();
       this.list.push(cp);
       this.recover();
       return cp;
@@ -1468,6 +1496,7 @@ export class Checkpoints {
     const baseline = this.settled ?? this.list.at(-1)?.sha;
     if (baseline) outside.push(await this.names(['diff', '--cached', baseline]));
     const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
+    this.planned.set(cp.sha, new Set(rewinding));
     return { changed, conflicts: [...conflicts], untouched };
   }
 
@@ -1478,7 +1507,8 @@ export class Checkpoints {
    * folder. No snapshot holds a copy, not even the one a rewind takes first, and quail can't tell who wrote it.
    */
   private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
-    const gone = changes.filter((c) => c.status === 'D').map((c) => this.standingAt(c.path));
+    const listings: Listings = new Map();
+    const gone = changes.filter((c) => c.status === 'D').map((c) => this.standingAt(c.path, listings));
     const standing = [...new Set(gone.filter((path) => path !== undefined))];
     const unsaved: string[] = [];
     for (const chunk of chunks(standing)) {
@@ -1486,18 +1516,18 @@ export class Checkpoints {
       const list = ['ls-files', '--others', '--directory', '--no-empty-directory', '-z', '--', ...chunk];
       unsaved.push(...(await this.git(['--literal-pathspecs', ...list])).stdout.split('\0').filter(Boolean));
     }
-    return standing.filter((path) => unsaved.some((name) => isUnder(name, path)));
+    // A path is in the way when it is one of those names or a folder above one.
+    const taken = new Set(unsaved.flatMap((name) => withParents(nameKey(name))));
+    return standing.filter((path) => taken.has(nameKey(path)));
   }
 
   /** What is on disk in the way of a file at `path`: that path itself, or a file where it needs a folder. */
-  private standingAt(path: string): string | undefined {
-    const parts = path.split('/');
-    for (let i = 1; i <= parts.length; i++) {
-      const at = parts.slice(0, i).join('/');
+  private standingAt(path: string, listings: Listings): string | undefined {
+    for (const at of withParents(path)) {
       try {
         const isFolder = lstatSync(join(this.cwd, at)).isDirectory();
         // As the disk spells it: that is the name git lists it under.
-        if (i === parts.length || !isFolder) return this.diskSpelling(at) ?? at;
+        if (at === path || !isFolder) return this.diskSpelling(at, listings) ?? at;
       } catch {
         return undefined; // nothing there
       }
@@ -1566,15 +1596,15 @@ export class Checkpoints {
     const guarded = changes.filter((c) => isKept(c.path) || this.isExport(c)).map((c) => c.path);
     // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
     const keep = new Set([...keepPaths, ...guarded]);
-    // So does the checkpoint's own name for a kept file that was renamed by case only: writing it would replace that
-    // file. It is not reported as restored either.
-    const keptKeys = new Set([...keep].map(foldedKey));
-    const aliases = changes
-      .filter((c) => c.status === 'D' && !keep.has(c.path) && keptKeys.has(foldedKey(c.path)))
-      .filter((c) => existsSync(join(this.cwd, c.path)));
+    // So does the other name of a kept file that was renamed by case only, whichever of the two was kept: deleting or
+    // writing the other would delete or replace that file. It is not reported as restored either.
+    const keptByKey = byFoldedKey(keep);
+    const isKeptFile = (path: string) => keptByKey.get(foldedKey(path))?.some((kept) => this.isOneFile(path, kept));
+    const aliases = changes.filter((c) => !keep.has(c.path) && isKeptFile(c.path));
     for (const c of aliases) keep.add(c.path);
     const left = new Set([...guarded, ...aliases.map((c) => c.path)]);
     const changed = changes.filter((c) => !left.has(c.path)).map(statusLine);
+    this.refuseUnplanned(cp, changes, keep);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
     await this.git([
       'commit',
@@ -1605,8 +1635,22 @@ export class Checkpoints {
     const dropped = this.list.filter((c) => c.time > cp.time);
     this.list = this.list.filter((c) => c.time <= cp.time);
     this.elsewhere = this.elsewhere.filter((c) => c.time <= cp.time);
+    this.planned.clear();
     await Promise.all(dropped.map((c) => rm(this.heldRecord(c), { force: true }).catch(() => {})));
     return { changed, untouched };
+  }
+
+  /**
+   * Stop a rewind that would change a path its plan did not list, before it touches anything: nobody was asked about
+   * that one. A file made since the plan is one; the other is a git command that failed for the plan, which then kept
+   * a file without a question, and works for the rewind (#363). A rewind nobody planned has nothing to compare with.
+   */
+  private refuseUnplanned(cp: Checkpoint, changes: Change[], keep: Set<string>) {
+    const planned = this.planned.get(cp.sha);
+    const unseen = planned && changes.find((c) => !keep.has(c.path) && !planned.has(c.path));
+    if (!unseen) return;
+    const why = `${unseen.path} changed since the files were compared`;
+    throw new RestoreError(why, [], [], '', this.gitDir, true);
   }
 
   /** The permission bits of the regular files at these project-relative paths, read before a restore replaces them. */
@@ -1645,7 +1689,7 @@ export class Checkpoints {
 
   /** The changed files whose name on disk differs in case from the one git holds: git's name, and the disk's. */
   private otherSpellings(modified: Change[]): Map<string, string> {
-    const listings = new Map<string, Set<string>>();
+    const listings: Listings = new Map();
     const other = new Map<string, string>();
     for (const { path } of modified) {
       const spelled = this.diskSpelling(path, listings);
@@ -1783,13 +1827,36 @@ const replacedKey = (path: string) => path.normalize('NFC').toLowerCase();
 /** The key two spellings of a name share when they may be one file: upper case last, since `ς` and `σ` share `Σ`. */
 const foldedKey = (path: string) => replacedKey(path).toUpperCase();
 
+/** Names by their foldedKey: each key with the names that share it. */
+function byFoldedKey(names: Iterable<string>): Map<string, string[]> {
+  const byKey = new Map<string, string[]>();
+  for (const name of names) {
+    const key = foldedKey(name);
+    const alike = byKey.get(key);
+    if (alike) alike.push(name);
+    else byKey.set(key, [name]);
+  }
+  return byKey;
+}
+
+/** A path as git compares it on the Mac (`core.ignorecase`): only the letters A to Z lose their case. */
+const asciiLower = (path: string) => path.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+/** The names in the project folders read so far: by folder, then by foldedKey (see Checkpoints.diskSpelling). */
+type Listings = Map<string, Map<string, string[]>>;
+
 /** A file or folder name as isUnderAny looks it up: its replacedKey, without the slash git puts after a folder. */
 const nameKey = (name: string) => replacedKey(name).replace(/\/+$/, '');
 
+/** A path with the folders above it, the outermost first: `a`, `a/b`, `a/b/c`. */
+function withParents(path: string): string[] {
+  const parts = path.split('/');
+  return parts.map((_, i) => parts.slice(0, i + 1).join('/'));
+}
+
 /** Whether a project-relative path is one of `names` (as nameKey has them) or inside one. */
 function isUnderAny(path: string, names: Set<string>): boolean {
-  const parts = replacedKey(path).split('/');
-  return parts.some((_, i) => names.has(parts.slice(0, i + 1).join('/')));
+  return withParents(replacedKey(path)).some((name) => names.has(name));
 }
 
 /** A change as the `status<TAB>path` line changedSince and restore report. */
@@ -1849,11 +1916,22 @@ function isUnder(path: string, folder: string): boolean {
 
 /**
  * The first path to restore that a kept path stands inside (the path must become a file again) or over (the path
- * needs a folder where the kept file is), with that kept path.
+ * needs a folder where the kept file is), with that kept path. Compared without case: on the Mac's file system a
+ * file `Data` is in the way of `data/x.txt` too, and a wrong yes only stops the rewind.
  */
 function inTheWay(restoring: string[], kept: string[]): { path: string; kept: string } | undefined {
+  const keptAt = new Map(kept.map((path) => [foldedKey(path), path]));
+  const keptUnder = new Map(
+    kept.flatMap((path) =>
+      withParents(foldedKey(path))
+        .slice(0, -1)
+        .map((at) => [at, path]),
+    ),
+  );
   for (const path of restoring) {
-    const blocker = kept.find((k) => k.startsWith(`${path}/`) || path.startsWith(`${k}/`));
+    const above = withParents(foldedKey(path));
+    const key = above.pop() ?? '';
+    const blocker = keptUnder.get(key) ?? keptAt.get(above.find((at) => keptAt.has(at)) ?? '');
     if (blocker) return { path, kept: blocker };
   }
   return undefined;

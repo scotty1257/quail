@@ -1,10 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Checkpoints, RestoreError } from '../src/git/checkpoints';
 import { MAX_DIFF_BYTES } from '../src/git/fileside';
 import { conflictPatch } from '../src/ui/conflict';
 import { tempDir } from './helpers';
+
+// The longest test here makes some forty rewinds: 3 s on a quiet Mac, and past vitest's 5 s limit on a busy one.
+vi.setConfig({ testTimeout: 60_000 });
 
 /** The private git runner, to watch or break it. */
 type GitRunner = { git: (args: string[], timeout?: number) => Promise<{ stdout: string }> };
@@ -148,5 +152,99 @@ describe('/rewind that fails partway (P1.9)', () => {
     expect(err.restored).toEqual([]);
     expect(err.message).toMatch(/new\.txt/);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n');
+  });
+});
+
+describe('/rewind when one of its git commands fails', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /**
+   * A `git` in front of the real one that counts its runs in `count`, once that file is there, and fails the run
+   * whose number is in `fail`: as a full disk or a lock makes one command fail and not the next.
+   */
+  function countingGit() {
+    const dir = tempDir('rewind-git');
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const [count, fail] = [join(dir, 'count'), join(dir, 'fail')];
+    const script = [
+      '#!/bin/sh',
+      `if [ -f '${count}' ]; then`,
+      `  n=$(($(cat '${count}') + 1)); echo $n > '${count}'`,
+      `  if [ "$n" = "$(cat '${fail}')" ]; then echo 'fatal: No space left on device' >&2; exit 128; fi`,
+      'fi',
+      `exec '${real}' "$@"`,
+    ];
+    writeFileSync(join(dir, 'git'), `${script.join('\n')}\n`);
+    chmodSync(join(dir, 'git'), 0o755);
+    vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH}`);
+    return {
+      /** Run `f` with git run number `n` failing (0 for none); answers how many git runs it made. */
+      async failing(n: number, f: () => Promise<void>) {
+        writeFileSync(fail, `${n}`);
+        writeFileSync(count, '0');
+        await f();
+        const runs = Number(readFileSync(count, 'utf8'));
+        rmSync(count);
+        return runs;
+      },
+    };
+  }
+
+  /**
+   * A turn in which the owner made three files: in view, in an ignored folder, and under an ignored name. quail then
+   * lifted the ignore rules, renamed one file and made another.
+   */
+  async function mixedTurn() {
+    const cwd = tempDir('rewind-each');
+    const put = (path: string, text: string) => writeFileSync(join(cwd, path), text);
+    mkdirSync(join(cwd, 'notes'));
+    put('a.txt', 'a0');
+    put('b.txt', 'b0');
+    put('.gitignore', 'notes/\n*.local\n');
+    put('notes/old.md', 'mine');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    put('notes/new.md', 'mine');
+    put('cfg.local', 'mine');
+    put('mine.md', 'mine');
+    const mark = await cps.beginTool();
+    put('.gitignore', '');
+    put('made.md', 'made by quail');
+    put('a.txt', 'a1');
+    renameSync(join(cwd, 'b.txt'), join(cwd, 'c.txt'));
+    await cps.endTool(mark);
+    await cps.settle();
+    return { cwd, cps, cp };
+  }
+
+  it("deletes none of the owner's files, whichever one it is", async () => {
+    const git = countingGit();
+    let turn = await mixedTurn();
+    /** What the rewind asked about, and how it ended. */
+    const rewind = async () => {
+      const { conflicts } = await turn.cps.planRestore(turn.cp);
+      await turn.cps.restore(turn.cp, { keep: conflicts });
+      return conflicts;
+    };
+    let asked: string[] = [];
+    const runs = await git.failing(0, async () => {
+      asked = await rewind();
+    });
+    expect(asked).toEqual(['mine.md']);
+    let refused = 0;
+    for (let n = 1; n <= runs; n++) {
+      if (!existsSync(join(turn.cwd, 'made.md')) || readFileSync(join(turn.cwd, 'a.txt'), 'utf8') !== 'a1')
+        turn = await mixedTurn(); // the last round did rewind something
+      await git.failing(n, async () => {
+        const err: Error | undefined = await rewind().then(
+          () => undefined,
+          (e) => e,
+        );
+        if (/^Nothing was rewound/.test(err?.message ?? '')) refused++;
+      });
+      for (const path of ['notes/old.md', 'notes/new.md', 'cfg.local', 'mine.md'])
+        expect(existsSync(join(turn.cwd, path)), `${path} after git run ${n} of ${runs} failed`).toBe(true);
+    }
+    expect(refused).toBeGreaterThan(0);
   });
 });

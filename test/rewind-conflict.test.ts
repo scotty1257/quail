@@ -241,6 +241,11 @@ describe('/rewind and files git ignores (#49)', () => {
 
 // Ignored files are staged nowhere, so a rewind that puts something else in their place leaves no copy of them.
 describe('/rewind asks before it puts a file back where an ignored one stands now', () => {
+  /** Whether this disk treats names that differ only in case as one file; the Mac's does, Linux doesn't. */
+  const probe = tempDir('rewind-case-probe');
+  writeFileSync(join(probe, 'a'), '');
+  const oneFile = existsSync(join(probe, 'A'));
+
   /** A project holding `held`, which quail's one tool call then changes with `quail`. */
   async function turnThat(held: string, quail: (cwd: string) => void) {
     const cwd = tempDir('rewind-stands');
@@ -310,6 +315,21 @@ describe('/rewind asks before it puts a file back where an ignored one stands no
     expect((err as Error).message).toMatch(/^Nothing was rewound: data\/deep\/x\.txt can't be restored while data/);
     expect(readFileSync(join(cwd, 'data'), 'utf8')).toBe('mine\n');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n');
+  });
+
+  it.skipIf(!oneFile)('and does not replace a kept one whose name differs in case', async () => {
+    const { cwd, cps, cp } = await turnThat('data/x.txt', (cwd) => {
+      rmSync(join(cwd, 'data'), { recursive: true });
+      writeFileSync(join(cwd, '.gitignore'), 'Data\ndata\n');
+    });
+    writeFileSync(join(cwd, 'Data'), 'mine\n');
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['Data']);
+    const err = await cps.restore(cp, { keep: conflicts }).catch((e) => e);
+    expect(err).toBeInstanceOf(RestoreError);
+    expect((err as Error).message).toMatch(/^Nothing was rewound: data\/x\.txt can't be restored while Data/);
+    expect(readFileSync(join(cwd, 'Data'), 'utf8')).toBe('mine\n');
   });
 
   for (const holds of ['a staged file', 'nothing'])

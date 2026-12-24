@@ -15,6 +15,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
 
+// Each snapshot, tool call and restore here runs git several times: past vitest's 5 s limit on a busy Mac.
+vi.setConfig({ testTimeout: 30_000 });
+
 /**
  * A rewind deletes what was "made since the checkpoint": every path staged now that the checkpoint lacks. A file can
  * be on disk when a checkpoint is taken and still not be in it (git could not add it, or an ignore rule covered it).
@@ -514,6 +517,69 @@ describe('a rewind after a rename that changes only upper and lower case', () =>
     await (cps as unknown as { git: (args: string[]) => Promise<unknown> }).git(['add', '-A', '.']);
     await cps.restore(first);
     expect(read(cwd, 'Ärger.md')).toBe('v1');
+  });
+
+  // git finds a name that differs in A to Z alone by itself, and keeps the old one: its one entry for the file.
+  const shot = 'Screenshot 2026-12-24 at 1.05.32\u202fPM.png';
+  for (const [before, after] of [
+    ['Ärger Notes.md', 'Ärger notes.md'],
+    [shot, shot.replace('S', 's')],
+  ])
+    it.skipIf(!oneFile)(`asks about ${after}, which the owner made as ${before}`, async () => {
+      const { cwd, cps, first } = await project('lo-case-letters');
+      writeFileSync(join(cwd, before), 'mine');
+      await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+      renameSync(join(cwd, before), join(cwd, after));
+      await cps.settle();
+      const { conflicts } = await cps.planRestore(first);
+      expect(conflicts).toEqual([before]);
+      await cps.restore(first, { keep: conflicts });
+      expect(read(cwd, after)).toBe('mine');
+      expect(read(cwd, 'a.txt')).toBe('one');
+    });
+
+  it.skipIf(!oneFile)('holds a new name in a folder the owner renamed', async () => {
+    const { cwd, cps } = await project('lo-case-folder', (cwd) => {
+      mkdirSync(join(cwd, 'Images'));
+      writeFileSync(join(cwd, 'Images', 'a.png'), 'a');
+    });
+    await cps.settle();
+    renameSync(join(cwd, 'Images'), join(cwd, 'images'));
+    writeFileSync(join(cwd, 'images', shot), 'mine');
+    const second = (await cps.snapshot('t2', 1))!;
+    await toolCall(cps, () => rmSync(join(cwd, 'images', shot)));
+    await cps.settle();
+    await cps.restore(second);
+    expect(read(cwd, 'images', shot)).toBe('mine');
+  });
+
+  it.skipIf(!oneFile)('keeps an edit the owner made before quail renamed the file', async () => {
+    const { cwd, cps, first } = await project('lo-case-edited', (cwd) => writeFileSync(join(cwd, 'Ärger.md'), 'v1'));
+    await cps.settle();
+    writeFileSync(join(cwd, 'Ärger.md'), 'mine');
+    await cps.snapshot('t2', 1);
+    await toolCall(cps, () => renameSync(join(cwd, 'Ärger.md'), join(cwd, 'ärger.md')));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toContain('Ärger.md');
+    await cps.restore(first, { keep: conflicts });
+    expect(read(cwd, 'ärger.md')).toBe('mine');
+  });
+
+  // Upper case makes the two alike, and the disk does not: both `ı` and `i` become `I`.
+  it.skipIf(!oneFile)('does not take Kisa.md for the Kısa.md the owner renamed', async () => {
+    const { cwd, cps } = await project('lo-case-dotless', (cwd) => {
+      writeFileSync(join(cwd, 'Kısa.md'), 'v1');
+      writeFileSync(join(cwd, 'Kisa.md'), 'mine');
+    });
+    renameSync(join(cwd, 'Kısa.md'), join(cwd, 'kısa.md'));
+    await cps.settle();
+    const second = (await cps.snapshot('t2', 1))!;
+    await toolCall(cps, () => writeFileSync(join(cwd, 'kısa.md'), 'v2'));
+    await cps.settle();
+    await cps.restore(second);
+    expect(read(cwd, 'kısa.md')).toBe('v1');
+    expect(read(cwd, 'Kisa.md')).toBe('mine');
   });
 
   it("keeps an ignored file whose name differs in case from the checkpoint's", async () => {
