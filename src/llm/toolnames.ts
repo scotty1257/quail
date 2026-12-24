@@ -133,6 +133,13 @@ export function renameAliases(
   return out;
 }
 
+/** Whether `args` have every argument a tool with these parameters needs, under its own name or a synonym. */
+export function hasRequired(takes: ToolParameters | undefined, args: Record<string, unknown>): boolean {
+  const required = takes?.required ?? [];
+  const named = renameAliases(args, takes?.properties ?? {}, new Set(required));
+  return required.every((key) => key in named);
+}
+
 /** Whether a tool with these parameters takes an argument under `key`, its own name or a synonym; yes when unknown. */
 export function takesArgument(takes: ToolParameters | undefined, key: string): boolean {
   if (!takes?.properties || Object.hasOwn(takes.properties, key)) return true;

@@ -10,6 +10,11 @@ const text = { type: 'string' };
 const tools = new Map<string, ToolParameters>([
   ['read_file', { properties: { path: text, offset: { type: 'number' } }, required: ['path'] }],
   ['write_file', { properties: { path: text, content: text }, required: ['path', 'content'] }],
+  ['run_command', { properties: { command: text, timeout: { type: 'number' } }, required: ['command'] }],
+  [
+    'edit_file',
+    { properties: { path: text, old_string: text, new_string: text }, required: ['path', 'old_string', 'new_string'] },
+  ],
   ['now', { properties: {} }],
 ]);
 
@@ -138,6 +143,54 @@ describe('the text of an XML parameter is kept whole (#353)', () => {
     const reply =
       '<function=write_file>\n<parameter=content>\nSee\n<parameter=mode>\nfor more.\n</function>\n</tool_call>';
     expect(calls(reply)).toEqual({ calls: [], rest: reply });
+  });
+});
+
+describe('a block in the XML shape that reads two ways is not run (#353)', () => {
+  const run = (body: string, key = 'command') => `<function=run_command>\n<parameter=${key}>\n${body}\n</function>`;
+  const edit = (body: string) =>
+    `<function=edit_file>\n<parameter=path>\na.txt\n</parameter>\n<parameter=old_string>\n${body}\n</function>`;
+
+  it.each([
+    ['a line like another parameter', run("echo 'Tags:\n<parameter=timeout>\n5\n</parameter>")],
+    ['the same under a synonym of the name', run("echo 'Tags:\n<parameter=timeout>\n5\n</parameter>", 'cmd')],
+    ['the same with no </parameter>', run("echo 'Tags:\n<parameter=timeout>\n5")],
+    ['another parameter in the middle of a line', run('echo a<parameter=timeout>5</parameter>')],
+    [
+      'a line like the next parameter of an edit',
+      edit('one\n<parameter=new_string>\n</parameter>\n<parameter=new_string>\ntwo\n</parameter>'),
+    ],
+    ['</function> in a string, and no </parameter>', run('echo "</function>"; true')],
+    ['</tool_call> in a string, and no </parameter>', run('echo "\n</tool_call>\n"; true')],
+    ['</function> in the middle of a line, and nothing after it', run('echo "</function>"; true').slice(0, -12)],
+    ['both end tags in a string', run('echo "</parameter></function>"; true\n</parameter>')],
+    ['a parameter given twice', run('echo "\n</parameter>\n<parameter=command>\n"; true\n</parameter>')],
+    ['a tag that only looks like the next call', run('echo "</function><function=x>"; true')],
+    ['</parameter> and </tool_call> in a string', run('echo "</parameter></tool_call>"; true\n</parameter>')],
+    ['another call in a value without its end', run('echo a\n<function=run_command>{"command": "echo b"}')],
+    [
+      'another whole call in a value without its end',
+      run('echo a\n<function=run_command>\n<parameter=command>\necho b\n</parameter>'),
+    ],
+  ])('with %s', (_what, reply) => {
+    expect(calls(reply)).toEqual({ calls: [], rest: reply });
+    expect(stream(reply).all).toBe(reply);
+  });
+
+  it('but one that reads one way is, with or without its end tags', () => {
+    const asked = (command: string) => [['run_command', { command }]];
+    expect(calls(run('echo a\n</parameter>')).calls).toEqual(asked('echo a'));
+    expect(calls(run('echo a')).calls).toEqual(asked('echo a'));
+    expect(calls(run('echo "</function>"; true\n</parameter>')).calls).toEqual(asked('echo "</function>"; true'));
+    // Read whole, the timeout would leave the call without its command.
+    const reply =
+      '<function=run_command>\n<parameter=timeout>\n5\n<parameter=command>\necho a\n</parameter>\n</function>';
+    expect(calls(reply).calls).toEqual([['run_command', { timeout: '5', command: 'echo a' }]]);
+  });
+
+  it('and neither is one before it kept from running', () => {
+    const reply = run('echo "</function>"; true');
+    expect(calls(`${SHAPES.XML}\n${reply}`)).toEqual({ calls: [readA], rest: reply });
   });
 });
 

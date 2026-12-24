@@ -1,11 +1,12 @@
 import { jsonEnd, nextNonSpace, parseNearJson } from './nearjson';
-import { type ToolParameters, takesArgument } from './toolnames';
+import { hasRequired, type ToolParameters, takesArgument } from './toolnames';
 
 /**
  * Tool calls in the XML shape Qwen models write, `<function=name><parameter=key>value</parameter>…</function>`, and
  * Llama's, `<function=name>{"key": "value"}</function>`. The markup escapes nothing, so a value can hold the very tags
  * that end it; and small models forget end tags. So a block is read twice: first as if every tag were there, which
- * finds the end of a value that shows such markup, and only when that fails with end tags missing.
+ * finds the end of a value that shows such markup, and only when that fails with end tags missing. A block that can be
+ * read two ways is not read at all: the wrong one would run a piece of a command.
  */
 
 /** How a block opens. The name runs to the bracket: one with a space in it is prose. */
@@ -41,7 +42,8 @@ export function closedXmlCall(s: string, start: number): XmlCall | undefined {
 /**
  * The block at `s[start]`, end tags missing or not. `takes` tells a parameter that starts from a line of the value
  * before it. A block without `</function>` ends at the next marker, or, when the model `ended` the reply itself, with
- * it: a reply cut short may lack more than the tag. Undefined when it can't be read without guessing at a value.
+ * it: a reply cut short may lack more than the tag. Undefined when it can't be read without guessing at a value, or
+ * reads two ways.
  */
 export function xmlCall(
   s: string,
@@ -49,8 +51,32 @@ export function xmlCall(
   o: { takes?: ToolParameters; ended?: boolean } = {},
 ): XmlCall | undefined {
   const closed = closedXmlCall(s, start);
-  return closed ?? readBlock(s, start, (from, given) => openValue(s, from, given, o.takes), true, o.ended);
+  if (closed) return ENDS_AGAIN.test(s.slice(closed.end, nextCall(s, closed.end))) ? undefined : closed;
+  const call = readBlock(s, start, (from, given) => openValue(s, from, given, o.takes), true, o.ended);
+  // A tag a value was cut at may be the value's own text, unless the tool can't do without the parameter it starts.
+  const whole = call && readBlock(s, start, (from) => wholeValue(s, from), true, o.ended);
+  const readsTwoWays = whole && hasRequired(o.takes, whole.args) && !sameArguments(whole, call);
+  return readsTwoWays || (call && endTagsAfter(s, call.end)) ? undefined : call;
 }
+
+/** The end tags of a value and its block. After a block that has its own, a value may have held the first. */
+const ENDS_AGAIN = /<\/parameter>\s*<\/function>/;
+
+/**
+ * Whether an end tag is left over between a repaired block, which ends at `end`, and the next call. The one the block
+ * was ended at may then be a value's own text: `echo "</function>"; true`, with a `</function>` after it.
+ */
+function endTagsAfter(s: string, end: number): boolean {
+  const after = s.slice(end, nextCall(s, end)).replace(/^\s*<\/tool_call>/, '');
+  let inCall = false; // a call in JSON has tags of its own
+  for (const [tag] of after.matchAll(/<tool_call>|<\/(?:parameter|function|tool_call)>/g)) {
+    if (tag !== '<tool_call>' && !(inCall && tag === '</tool_call>')) return true;
+    inCall = !inCall;
+  }
+  return false;
+}
+
+const sameArguments = (a: XmlCall, b: XmlCall) => JSON.stringify(a.args) === JSON.stringify(b.args);
 
 function readBlock(s: string, start: number, read: ReadValue, repair: boolean, ended = false): XmlCall | undefined {
   const tag = functionTag(s, start);
@@ -59,6 +85,7 @@ function readBlock(s: string, start: number, read: ReadValue, repair: boolean, e
   if (s[at] === '{') return repair ? undefined : jsonBlock(s, tag.name, at);
   const args: Record<string, unknown> = {};
   for (let key = parameterAt(s, at); key !== undefined; key = parameterAt(s, at)) {
+    if (Object.hasOwn(args, key)) return;
     const from = at + `<parameter=${key}>`.length;
     const value = read(from, { ...args, [key]: '' });
     if (!value) return;
@@ -98,7 +125,8 @@ function closedValue(s: string, from: number): ReturnType<ReadValue> {
 /**
  * A value whose end tag may be missing. It ends at the first `</parameter>`, at a line that starts another parameter
  * the tool takes, or at the end of the block when no `</parameter>` follows in it. A parameter the tool doesn't take,
- * or one it already has, is the value's own text; when nothing closes the value after that, its end is a guess.
+ * or one it already has, is the value's own text; when nothing closes the value after that, its end is a guess. So it
+ * is when such a parameter starts in the middle of a line, or another call starts in the value.
  */
 function openValue(
   s: string,
@@ -106,26 +134,50 @@ function openValue(
   given: Record<string, unknown>,
   takes: ToolParameters | undefined,
 ): ReturnType<ReadValue> {
-  const tags = /\n[ \t]*<parameter=([^>\s]+)>|<\/parameter>|<\/function>|<\/tool_call>/g;
+  const tags = /(\n[ \t]*)?<parameter=([^>\s]+)>|<\/parameter>|<\/function>|<\/tool_call>|<function=/g;
   let showsParameter = false;
   for (const tag of s.slice(from).matchAll(tags)) {
     const end = from + tag.index;
     if (tag[0] === PARAMETER_END) return { end, next: end + PARAMETER_END.length };
-    const key = tag[1];
+    if (tag[0] === FUNCTION_TAG) return;
+    const [, newLine, key] = tag;
     if (key === undefined) {
       if (closesLater(s, end)) continue;
-      return showsParameter ? undefined : { end, next: end };
+      return showsParameter || !endsLine(s, end) ? undefined : { end, next: end };
     }
-    if (!Object.hasOwn(given, key) && takesArgument(takes, key)) return { end: end + 1, next: end + 1 };
+    const starts = !Object.hasOwn(given, key) && takesArgument(takes, key);
+    if (starts) return newLine ? { end: end + 1, next: end + 1 } : undefined;
     showsParameter = true;
   }
 }
 
+/** A value read with every parameter in it as its text: to the first `</parameter>`, or else to the end of the block. */
+function wholeValue(s: string, from: number): ReturnType<ReadValue> {
+  const block = s.slice(from, nextCall(s, from));
+  const end = block.indexOf(PARAMETER_END);
+  if (end >= 0) return { end: from + end, next: from + end + PARAMETER_END.length };
+  const last = block.search(/<\/function>|<\/tool_call>/);
+  return last < 0 ? undefined : { end: from + last, next: from + last };
+}
+
+/** A tag that opens a call, not one a text only mentions. */
+const CALL = /<function=[^>\s]+>\s*(?:<parameter=|\{|<\/function>)/g;
+
+/** Where the next call starts at or after `at`, or the end of the text. */
+function nextCall(s: string, at: number): number {
+  CALL.lastIndex = at;
+  return CALL.exec(s)?.index ?? s.length;
+}
+
 /** Whether a `</parameter>` follows before the next call, so that an end tag at `at` is text in a value. */
 function closesLater(s: string, at: number): boolean {
-  const end = s.indexOf(PARAMETER_END, at);
-  const nextCall = s.indexOf(FUNCTION_TAG, at);
-  return end >= 0 && (nextCall < 0 || end < nextCall);
+  return s.slice(at, nextCall(s, at)).includes(PARAMETER_END);
+}
+
+/** Whether nothing but another call follows the end tag at `at` on its line. In the middle of one it is a value's text. */
+function endsLine(s: string, at: number): boolean {
+  const after = s.slice(at, nextCall(s, at)).replace(/^<\/\w+>/, '');
+  return /^[ \t]*(?:\r?\n|$|<\/?tool_call|`{3})/.test(after);
 }
 
 function objectIn(json: string): Record<string, unknown> | undefined {
