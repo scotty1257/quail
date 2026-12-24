@@ -601,15 +601,15 @@ Covey design system, and more page polish such as #178 (motion).
 ## 6. Testing
 
 - Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
-- A fake Ollama server fixture that replays scripted responses, so the agent loop can be tested deterministically.
-- A small live smoke test (opt-in, via the pty driver) that runs against the real server with the default model.
+- Fake model servers (`test/fake-ollama.ts`, `test/fake-openai.ts`) that replay scripted responses, so the agent loop can be tested deterministically.
+- Live checks on the default model are run by hand: `quail bench` for speed and the cache prefix, `quail eval` for coding tasks.
 - Evals (Phase 6) for model and prompt quality. These are separate from the tests.
 
 ---
 
 ## 7. Decisions
 
-1. **Interface:** terminal only for now, with a polished look.
+1. **Interface:** the terminal first, then `quail web` and the desktop app on the same engine.
 2. **Network:** allowed. Fetching pages needs no setup, and search is pluggable.
 3. **Autonomy:** quail asks first by default. Auto mode is optional (`shift+tab` / `--auto`), and dangerous commands still ask.
 4. **Language:** TypeScript.
