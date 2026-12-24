@@ -9,7 +9,7 @@ import { useTicker } from './components';
 import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
 import { expandTabs, graphemes } from './graphemes';
-import { useHeldSinceBefore, useKeyInput } from './keyinput';
+import { notePaste, useHeldSinceBefore, useKeyInput } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -200,6 +200,7 @@ export function TextInput({
   const pasteId = useRef(0);
   usePaste(
     (raw) => {
+      notePaste();
       const text = raw.replace(/\r\n?/g, '\n');
       const id = pasteId.current + 1;
       const chip = pasteChip(text, id);

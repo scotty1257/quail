@@ -1,25 +1,65 @@
 /**
  * How long a key must have been quiet for its next press to be a new one, where a key held down comes as the same press
- * again and again with nothing to say so: in a terminal, and from the desktop app's menu. The first repeat comes about
- * half a second after the press, unless the Mac's keyboard settings say later, and the others many times a second.
+ * again and again with nothing to say so and nobody knows how fast: from the desktop app's menu, and in a terminal
+ * until the Mac's keyboard settings are read (src/ui/keypace.ts). The first repeat comes about half a second after the
+ * press, unless those settings say later, and the others many times a second.
  */
 export const LET_GO_MS = 700;
+
+/** How a keyboard repeats a key held down: the wait before the first repeat and the time between them, in ms. */
+export interface KeyPace {
+  first: number;
+  every: number;
+}
+
+/** How much later than it was sent a lone repeat may be read. Read later still, it mostly has the next one with it. */
+const LATE_MS = 100;
+
+/** Where the pace isn't known, whatever comes within LET_GO_MS may be a repeat. */
+export const UNKNOWN_PACE: KeyPace = { first: LET_GO_MS - LATE_MS, every: LET_GO_MS - LATE_MS };
+
+/** What a caller knows of a key besides the time: it is held down (`repeat`), or was pressed just now (`new`). */
+export type Told = 'repeat' | 'new';
 
 /**
  * Tells a new press from the repeats of a key held down, by the time between them. The times are the caller's, from
  * performance.now(): the Mac's own clock can be set back, and a held key would then look like a new press.
  */
 export class KeyPresses {
-  private last = { name: '', down: Number.NEGATIVE_INFINITY, heard: Number.NEGATIVE_INFINITY };
+  pace = UNKNOWN_PACE;
+  /** The last key: when it went down, when it was last heard, and whether it was surely a repeat then. */
+  private last = {
+    name: '',
+    down: Number.NEGATIVE_INFINITY,
+    heard: Number.NEGATIVE_INFINITY,
+    repeating: false,
+  };
 
-  /** Notes that the key `name` was heard at `now`, and says whether that was a new press. */
-  note(name: string, now: number): boolean {
-    const held = name === this.last.name && now - this.last.heard < LET_GO_MS;
-    this.last = { name, down: held ? this.last.down : now, heard: now };
+  /**
+   * Notes that the key `name` was heard at `now`, and says whether that was a new press: by the time since it was last
+   * heard, unless the caller knows better.
+   */
+  note(name: string, now: number, told?: Told): boolean {
+    const { last, pace } = this;
+    const quiet = now - last.heard;
+    const held =
+      name === last.name && told !== 'new' && (told === 'repeat' || quiet < Math.max(pace.first, pace.every) + LATE_MS);
+    const repeating = held && (told === 'repeat' || quiet < pace.every + LATE_MS);
+    this.last = { name, down: this.wentDown(now, { held, repeating, told }), heard: now, repeating };
     return !held;
   }
 
-  /** When the last key went down, however often it has repeated since. */
+  private wentDown(now: number, key: { held: boolean; repeating: boolean; told?: Told }): number {
+    const { last, pace } = this;
+    // First heard with its repeats, it went down at least the wait before them earlier.
+    if (!key.held) return key.told === 'repeat' ? Math.max(last.heard, now - pace.first) : now;
+    if (key.repeating || last.repeating) return last.down;
+    // Too late for a repeat of a repeat, so the one before was a press, though it came too soon to be told from the
+    // first repeat. This one may be its first repeat, or another press: the key went down then, or since.
+    return last.heard;
+  }
+
+  /** When the last key went down, however often it has repeated since: the earliest it can have been. */
   get down(): number {
     return this.last.down;
   }

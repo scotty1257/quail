@@ -1,16 +1,43 @@
 import { type Key, useApp, useInput } from 'ink';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { KeyPresses } from '../interaction/heldkey';
+import { type KeyPace, KeyPresses, type Told, UNKNOWN_PACE } from '../interaction/heldkey';
 
 /** The keys over every box, as one held down outlives the box it closed. */
 const presses = new KeyPresses();
 
-/** Notes a key. Each box that listens notes the same one, which changes nothing. */
-function noteKey(input: string, key: Key): void {
-  // A busy moment joins repeats into one read ("yyy"), so a key is told by its last character.
-  const name = input.at(-1) ?? Object.keys(key).find((flag) => key[flag as keyof Key]) ?? '';
-  presses.note(name, performance.now());
+/** Sets how the keyboard repeats a held key, once it is known (readKeyPace). Undefined: it isn't. */
+export function setKeyPace(pace: KeyPace | undefined): void {
+  presses.pace = pace ?? UNKNOWN_PACE;
 }
+
+/**
+ * The key a read of the terminal ends in. A busy moment joins the keys of a while into one read, and then the time says
+ * nothing: only one key, again and again ("yyy"), is that key held down, and a key after others ("gam\r") was pressed.
+ */
+function lastKey(input: string, key: Key): { name: string; told?: Told } {
+  // Two Escapes in one read come from Ink as an Escape with Option, which sends the same.
+  if (key.escape) return { name: 'escape', told: key.meta ? 'repeat' : undefined };
+  const keys = [...input];
+  const name = keys.at(-1) ?? Object.keys(key).find((flag) => key[flag as keyof Key]) ?? '';
+  if (keys.length < 2) return { name };
+  return { name, told: keys.every((k) => k === name) ? 'repeat' : 'new' };
+}
+
+/** The key noted in this turn of the event loop. */
+let noted: string | undefined;
+
+/** Notes a key once, though each box that listens hears of it: Ink tells them all before anything else runs. */
+function noteKey(name: string, told?: Told): void {
+  if (name === noted) return;
+  noted = name;
+  queueMicrotask(() => {
+    noted = undefined;
+  });
+  presses.note(name, performance.now(), told);
+}
+
+/** Notes a paste, for a box that takes one: whatever key comes after it was pressed after it. */
+export const notePaste = (): void => noteKey('paste', 'new');
 
 /**
  * Ink's useInput for everything in quail that takes keys: a box has them from the moment its frame is on screen.
@@ -31,7 +58,8 @@ export function useKeyInput(handler: (input: string, key: Key) => void, o: { isA
   const active = o.isActive ?? true;
   useInput(
     (input, key) => {
-      noteKey(input, key);
+      const { name, told } = lastKey(input, key);
+      noteKey(name, told);
       handler(input, key);
     },
     { isActive: active },
@@ -50,7 +78,7 @@ export function useKeyInput(handler: (input: string, key: Key) => void, o: { isA
  *
  * It counts to when the key went down, not to its latest repeat: the Enter that approved one command, held, went on to
  * approve the next ones as they appeared, unseen, and so did one pressed just too soon to answer. A key that came too
- * soon has to be let go and pressed again (LET_GO_MS).
+ * soon has to be let go and pressed again.
  */
 export function useShownFor(what: unknown): () => number {
   const { waitUntilRenderFlush } = useApp();

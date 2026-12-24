@@ -11,6 +11,7 @@ import { Approval } from '../src/ui/approval';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
 import { TextInput } from '../src/ui/input';
+import { setKeyPace } from '../src/ui/keyinput';
 import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -38,7 +39,10 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockImplementation(() => date() + extra - setBack);
   vi.spyOn(performance, 'now').mockImplementation(() => sinceStart() + extra);
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  setKeyPace(undefined);
+});
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -279,6 +283,77 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     await answersLater(t, answers);
   });
 
+  it.each(['\r', 'y', '1', '\x1b'])(
+    'held down while quail stands still, with the repeats read at once after it, answers one: %j',
+    async (bytes) => {
+      const box = BOXES['a command'];
+      const t = terminal();
+      const answers: unknown[] = [];
+      const answer = (a: unknown) => answers.push(a);
+      const { rerender } = mount(t, box.draw(1, answer));
+      await until(() => t.shows(box.on(1)), 'the first box');
+      await wait(20);
+      await hold(t, bytes, async () => {
+        rerender(box.draw(2, answer));
+        await until(() => t.shows(box.on(2)), 'the second box');
+        await wait(20);
+      });
+      expect(answers).toHaveLength(1);
+      await hold(
+        t,
+        bytes,
+        async () => {
+          extra += 1000;
+          t.stdin.push(bytes.repeat(11));
+          await until(t.read, 'the repeats to be read');
+          await wait(60);
+        },
+        90,
+      );
+      expect(answers).toHaveLength(1);
+    },
+  );
+
+  /** Two commands in a row, the first answered with `y` and the second on screen. */
+  async function answeredOne(t: ReturnType<typeof terminal>, answers: unknown[]) {
+    const box = BOXES['a command'];
+    const answer = (a: unknown) => answers.push(a);
+    const { rerender } = mount(t, box.draw(1, answer));
+    await until(() => t.shows(box.on(1)), 'the first box');
+    await wait(20);
+    extra += 1500;
+    t.stdin.push('y');
+    await until(() => answers.length === 1, 'the first answer');
+    rerender(box.draw(2, answer));
+    await until(() => t.shows(box.on(2)), 'the second box');
+    await wait(20);
+  }
+
+  it('takes y half a second after another y where the Mac repeats a held key sooner than that', async () => {
+    setKeyPace({ first: 225, every: 30 });
+    const t = terminal();
+    const answers: unknown[] = [];
+    await answeredOne(t, answers);
+    extra += 450;
+    t.stdin.push('y');
+    await until(() => answers.length === 2, 'the second answer');
+  });
+
+  it('takes the second y of two that each come as soon as a repeat could, and never loses them all', async () => {
+    setKeyPace({ first: 500, every: 84 });
+    const t = terminal();
+    const answers: unknown[] = [];
+    await answeredOne(t, answers);
+    extra += 400;
+    t.stdin.push('y');
+    await until(t.read, 'the key to be read');
+    await wait(20);
+    expect(answers).toHaveLength(1);
+    extra += 450;
+    t.stdin.push('y');
+    await until(() => answers.length === 2, 'the second answer');
+  });
+
   it('still knows a held key when the clock is set back', async () => {
     const box = BOXES['a command'];
     const t = terminal();
@@ -315,6 +390,33 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     t.stdin.push('\r');
     await until(() => answers.length === 1, 'the answer');
     expect(answers).toEqual([{ edit: { command: 'rm -rf build10' } }]);
+  });
+
+  /** An approval answered with `bytes` over a message box that holds a draft, and what that box then sends. */
+  async function overMessage(bytes: string) {
+    const t = terminal();
+    const answers: unknown[] = [];
+    const sent: string[] = [];
+    mount(t, createElement(OverMessage, { answer: (a) => answers.push(a), send: (text) => sent.push(text) }));
+    await until(() => t.shows('rm -rf build1'), 'the box');
+    await wait(20);
+    extra += 1500;
+    t.stdin.push(bytes);
+    await until(() => answers.length === 1, 'the answer');
+    await wait(20);
+    return { t, sent };
+  }
+
+  it.each([
+    ['typed in the same read', 'age\r'],
+    ['pasted', '\x1b[200~age\x1b[201~'],
+  ])('takes an Enter soon after the one that answered for a new one, with text %s between', async (_how, text) => {
+    const { t, sent } = await overMessage('\r');
+    t.stdin.push(text);
+    await until(() => t.shows('half a message'), 'the text');
+    t.stdin.push('\r');
+    await until(() => sent.length > 0, 'the message');
+    expect(sent.map((s) => s.trim())).toEqual(['half a message']);
   });
 
   it('held down to answer one does not send what was already in the message box', async () => {

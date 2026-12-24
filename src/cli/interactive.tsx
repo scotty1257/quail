@@ -13,6 +13,8 @@ import { shutdown } from '../shutdown';
 import type { FrontEnd } from '../startup';
 import { App } from '../ui/app';
 import { inkOptions } from '../ui/inkoptions';
+import { setKeyPace } from '../ui/keyinput';
+import { readKeyPace } from '../ui/keypace';
 import { captureMouse, setMouseReporting } from '../ui/mouse';
 import { applyLightPalette, theme } from '../ui/theme';
 import { shouldOfferTrust } from '../ui/trustpicker';
@@ -61,6 +63,8 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   viewerWindow?.follow(session);
   if (viewerWindow) shutdown.onShutdown(() => viewerWindow.close());
   void backfillEmbeddings(config).catch(() => {});
+  // Tells a held key from a new press sooner than the wait that is safe for every keyboard (src/interaction/heldkey.ts).
+  void readKeyPace().then(setKeyPace);
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
   const memorySync = config.memory.remote ? import('../memory/sync').then((m) => m.backgroundSync(config)) : undefined;
   void import('../tools/output').then((m) => m.sweepScratch()).catch(() => {});
