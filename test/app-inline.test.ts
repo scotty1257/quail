@@ -6,13 +6,13 @@ import { PassThrough } from 'node:stream';
 import { Ghostty, type GhosttyCell } from 'ghostty-web';
 import { createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { type Config, DEFAULTS } from '../src/config';
+import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { createSession } from '../src/modes';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, type FakeRequest, held, type Reply } from './fake-ollama';
 
 /*
- * A streamed answer with --inline, where quail prints into the terminal's own scrollback. What Ink writes goes to a
- * real terminal emulator, because only a terminal knows what a redraw leaves behind above the window.
+ * The app with --inline, where quail prints into the terminal's own scrollback. What Ink writes goes to a real
+ * terminal emulator, because only a terminal knows what a redraw leaves on the screen, and behind above the window.
  */
 
 // Ink draws only the last frame when the CI variable is set (GitHub Actions sets it), and reads it on import.
@@ -66,13 +66,20 @@ function terminal(columns: number, rows: number) {
     const above = Array.from({ length: vt.getScrollbackLength() }, (_, i) => text(vt.getScrollbackLine(i)));
     return [...above, ...Array.from({ length: rows }, (_, y) => text(vt.getLine(y)))];
   };
-  return { stdin, stdout, lines };
+  /** The lines a person sees without scrolling. */
+  const screen = () => lines().slice(-rows);
+  return { stdin, stdout, lines, screen };
 }
 
-/** Everything in the terminal once an inline chat has been asked something and `answer` has streamed in full. */
-async function answered(answer: string, columns: number, rows: number): Promise<string[]> {
+/** An inline quail in a terminal of its own that has just been asked something; `reply` answers its requests. */
+function open(
+  mode: Mode,
+  columns: number,
+  rows: number,
+  reply: (req: FakeRequest) => Reply,
+): ReturnType<typeof terminal> & { close: () => void } {
   // The conversation's title is asked for too, in a request without tools.
-  fake.responder = (req) => (req.tools?.length ? { content: answer, delayMs: 3 } : { content: 'A title' });
+  fake.responder = (req) => (req.tools?.length ? reply(req) : { content: 'A title' });
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,
@@ -80,20 +87,43 @@ async function answered(answer: string, columns: number, rows: number): Promise<
     checkpoints: false,
     local: { ...DEFAULTS.local, start: false },
     memory: { ...DEFAULTS.memory, capture: 'off' },
-    models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
+    models: { ...DEFAULTS.models, [mode]: 'small', fast: 'small', heavy: 'small' },
     ui: { ...DEFAULTS.ui, notify: false },
   };
   const cwd = mkdtempSync(join(tmpdir(), 'quail-app-inline-cwd-'));
-  const session = createSession({ config, mode: 'chat', cwd, model: 'small' });
-  const { stdin, stdout, lines } = terminal(columns, rows);
+  const session = createSession({ config, mode, cwd, model: 'small' });
+  const vt = terminal(columns, rows);
   const props = { session, version: 'test', showBanner: false, initialPrompt: { text: 'go on' } };
-  const app = render(createElement(App, props), { ...inkOptions(false), stdin, stdout, patchConsole: false });
+  const app = render(createElement(App, props), {
+    ...inkOptions(false),
+    stdin: vt.stdin,
+    stdout: vt.stdout,
+    patchConsole: false,
+  });
+  return { ...vt, close: () => app.unmount() };
+}
+
+const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
+const finished = (lines: string[]) => lines.some((l) => l.includes('tok/s ·'));
+
+/** Everything in the terminal once `answer` has streamed in full. */
+async function answered(answer: string, columns: number, rows: number): Promise<string[]> {
+  const quail = open('chat', columns, rows, () => ({ content: answer, delayMs: 3 }));
   try {
     // The turn's numbers are the last thing it prints.
-    await vi.waitFor(() => expect(lines().some((l) => l.includes('tok/s ·'))).toBe(true), { timeout: 20_000 });
-    return lines();
+    await soon(() => expect(finished(quail.lines())).toBe(true));
+    return quail.lines();
   } finally {
-    app.unmount();
+    quail.close();
+  }
+}
+
+/** Types rows of a message, with alt+enter between them. */
+function typeRows(stdin: NodeJS.ReadStream, rows: string[]) {
+  const keys = stdin as unknown as PassThrough;
+  for (const [i, row] of rows.entries()) {
+    if (i) keys.write('\x1b\r');
+    keys.write(row);
   }
 }
 
@@ -118,5 +148,70 @@ describe('a streamed answer with --inline', { timeout: 30_000 }, () => {
       ).toHaveLength(1);
     // Nothing of the frames that were live while it streamed is left in the scrollback either.
     expect(printed.filter((line) => line.includes('esc to interrupt'))).toEqual([]);
+  });
+
+  it('keeps each line once while a message is typed and the list of commands opens and closes', async () => {
+    const items = Array.from({ length: 40 }, (_, i) => `item ${i + 1} with some words`);
+    const list = (part: string[]) => part.map((item) => `- ${item}\n`).join('');
+    const { until, release } = held();
+    const quail = open('chat', 100, 24, () => ({
+      first: list(items.slice(0, 30)),
+      until,
+      content: list(items.slice(30)),
+    }));
+    const shows = (text: string) => soon(() => expect(quail.screen().join('\n')).toContain(text));
+    try {
+      await shows('item 30');
+      for (let time = 0; time < 4; time++) {
+        typeRows(quail.stdin, ['/']);
+        await shows('/help');
+        typeRows(quail.stdin, ['\x7f']);
+        await shows('to interrupt)');
+      }
+      typeRows(quail.stdin, ['typed 1', 'typed 2', 'typed 3']);
+      await shows('typed 3');
+      release();
+      await soon(() => expect(finished(quail.lines())).toBe(true));
+      const printed = quail.lines().map((line) => line.replace('◆', ' ').trim());
+      expect(items.filter((item) => printed.filter((l) => l === `• ${item}`).length !== 1)).toEqual([]);
+    } finally {
+      quail.close();
+    }
+  });
+});
+
+describe('what has to be read before a key is pressed, with --inline', { timeout: 30_000 }, () => {
+  it.each([
+    [100, 24],
+    [100, 40],
+  ])('the answers to a command of 32 lines are on the screen, at %ix%i', async (columns, rows) => {
+    const command = ["cat > notes.txt <<'END'", ...Array.from({ length: 30 }, (_, i) => `note ${i + 1}`), 'END'];
+    const quail = open('code', columns, rows, () => ({
+      content: 'Writing them down.',
+      tool_calls: [{ function: { name: 'run_command', arguments: { command: command.join('\n') } } }],
+    }));
+    try {
+      await soon(() => {
+        const screen = quail.screen().join('\n');
+        for (const line of ['Do you want to proceed?', '1. Yes', '2. Edit the command first', '3. No, tell quail'])
+          expect(screen).toContain(line);
+      });
+    } finally {
+      quail.close();
+    }
+  });
+
+  it('the end of a message of 30 rows stays on the screen while it is typed', async () => {
+    const quail = open('chat', 100, 24, () => ({ content: 'Ready.' }));
+    try {
+      await soon(() => expect(finished(quail.lines())).toBe(true));
+      typeRows(
+        quail.stdin,
+        Array.from({ length: 30 }, (_, i) => `typed row ${i + 1}`),
+      );
+      await soon(() => expect(quail.screen().join('\n')).toContain('typed row 30'));
+    } finally {
+      quail.close();
+    }
   });
 });

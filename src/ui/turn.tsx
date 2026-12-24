@@ -1,4 +1,4 @@
-import { Box, Text } from 'ink';
+import { Box, type DOMElement, Text, useBoxMetrics } from 'ink';
 import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
@@ -512,22 +512,45 @@ export function TurnView({
   );
 }
 
+/** The rows of the spinner line, a prompt box with one line in it and the status bar, with the blank ones between. */
+const PLAIN_ROWS = 9;
+
 /**
- * What inline mode redraws, under the transcript it has printed: the live end of the turn, over the spinner, the
- * prompt box and the status bar. A terminal can't redraw a row that has scrolled off its top, so a frame taller than
- * the window left a copy of those rows in the scrollback every time it changed. Here the live end gives way: it shows
- * the last rows there is room for, and the answer is printed in full when it is finished. The row left free is the
- * one the cursor is on: Ink ends a frame with a line break.
+ * What inline mode redraws, under the transcript it has printed: the live end of the turn, over the open box, the
+ * spinner, the prompt box and the status bar (`children`). A terminal can't redraw a row that has scrolled off its
+ * top, so a frame taller than the window left a copy of those rows in the scrollback every time it changed. Here the
+ * live end gives way: it shows the last rows there is room for, and the answer is printed in full when it is finished.
+ * The row left free is the one the cursor is on: Ink ends a frame with a line break.
+ *
+ * Nothing else is cut. An approval whose answers were left out would still take Enter for its Yes, so a box or a
+ * message taller than the window makes the frame taller too: its end is on the screen and its start in the scrollback.
+ * Only in a window too short for even the spinner, the prompt box and the status bar do those lose their last rows,
+ * since the spinner would leave a copy of them many times a second.
  */
-export function InlineFrame({ rows, live, children }: { rows: number; live: ReactNode; children: ReactNode }) {
+export function InlineFrame({
+  rows,
+  live,
+  boxOpen,
+  children,
+}: {
+  rows: number;
+  live: ReactNode;
+  /** Whether an approval, a list or another box is open among the children. */
+  boxOpen: boolean;
+  children: ReactNode;
+}) {
+  const below = useRef<DOMElement>(null!);
+  const { height } = useBoxMetrics(below);
+  const room = Math.max(1, rows - 1);
+  const plain = !boxOpen && height <= PLAIN_ROWS;
   return (
-    <Box flexDirection="column" maxHeight={Math.max(1, rows - 1)}>
+    <Box flexDirection="column" maxHeight={plain ? room : Math.max(room, height)}>
       <Box flexDirection="column" flexShrink={1} overflow="hidden" justifyContent="flex-end">
         <Box flexDirection="column" flexShrink={0}>
           {live}
         </Box>
       </Box>
-      <Box flexDirection="column" flexShrink={0}>
+      <Box ref={below} flexDirection="column" flexShrink={0}>
         {children}
       </Box>
     </Box>

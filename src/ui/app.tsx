@@ -466,6 +466,7 @@ export function App({
   const ctxPct = Math.round(session.contextUsage * 100);
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
   const layout = chromeLayout(rows || 24, columns || 80, { inputRows: 3, fullscreen });
+  const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
 
   // Fullscreen keeps the banner mounted while it is in view, so its egg spins; inline prints it once into <Static>.
   const renderItem = useItemRenderer({ session, version, columns, width, expanded, animate: fullscreen });
@@ -641,16 +642,7 @@ export function App({
               // A new box per edit, so it opens holding the message; the usual prompt comes back empty after it.
               key={editing ? `edit:${editing.id}:${editRedraws}` : 'prompt'}
               initialValue={editing?.text}
-              active={
-                !approval &&
-                !picker &&
-                !browser &&
-                !context &&
-                !conflict &&
-                !connect &&
-                !settings &&
-                phase !== 'remembering'
-              }
+              active={!boxOpen && phase !== 'remembering'}
               onSubmit={editing ? (text) => sendEdit(editing, text) : submit}
               // ↑ in the edit box offers messages only: a command from history is not something to send as one.
               history={editing ? messageHistory : history.current}
@@ -718,7 +710,7 @@ export function App({
       <Static key={transcriptKey(staticKey, items)} items={items}>
         {renderItem}
       </Static>
-      <InlineFrame rows={rows || 24} live={turnView}>
+      <InlineFrame rows={rows || 24} live={turnView} boxOpen={boxOpen || !!review}>
         {bottom}
       </InlineFrame>
     </Box>
