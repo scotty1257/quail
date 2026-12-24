@@ -201,7 +201,10 @@ describe('an error that names a server', () => {
     const host = 'http://hidden-user:hidden-word@127.0.0.1:9';
     const models = { ...DEFAULTS.models, fast: 'small' };
     const checks = await modelChecks({ ...structuredClone(DEFAULTS), models, host });
-    expect(checks.find((c) => c.name === 'Ollama')?.detail).toMatch(/^http:\/\/127\.0\.0\.1:9: /);
+    const ollama = checks.find((c) => c.name === 'Ollama');
+    expect(ollama?.detail).toMatch(/^http:\/\/127\.0\.0\.1:9: Quail can't use an address .* Take that out of `host`/);
+    // Starting Ollama wouldn't help.
+    expect(ollama?.fix).toBeUndefined();
     expect(JSON.stringify(checks)).not.toMatch(/hidden/);
   });
 

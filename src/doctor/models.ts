@@ -74,11 +74,14 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
       name: 'Ollama',
       status: 'fail',
       detail: `${shownAddress(config.host)}: ${withShownAddresses((e as Error).message.split('\n')[0])}`,
-      fix: {
-        terminal: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
-        app: `Open the Ollama app, or set host in ${CONFIG_FILE}`,
-        web: `Set host in ${SERVER_CONFIG_FILE} and restart Quail, or choose another model in Settings ▸ Models`,
-      }[at],
+      // Such an address is never asked, and the detail says what to do about it.
+      fix: holdsSignIn(config.host)
+        ? undefined
+        : {
+            terminal: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
+            app: `Open the Ollama app, or set host in ${CONFIG_FILE}`,
+            web: `Set host in ${SERVER_CONFIG_FILE} and restart Quail, or choose another model in Settings ▸ Models`,
+          }[at],
     });
   }
   if (installed) {
