@@ -653,6 +653,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A message that waits for that answer is on screen. Esc takes it back, and `/clear` can't move it into another conversation.
 - A long plan in a short window shows the steps around the current one and how many there are, and the status bar stays in view.
 - In a small window, the number of an answer that is cut, or the arrows and Enter, show the answer whole first and give it when you press again.
+- `quail code --worktree -c` continues the project's last code conversation in the new worktree instead of starting an empty one, and `-c` says so when there is nothing to continue. `/rewind` still reaches the turns made in the project afterwards.
+- A flag that takes one value, such as `-m` or `-r`, is refused by name when it is given twice, and quail says that `--deny` wins when the same rule is in `--allow` too.
+- Words after `--` are sent as you typed them, also when they look like `--worktree=name`.
+- `quail memory` answers with commands you can run in a shell, such as `quail memory list`.
 
 ## [0.4.0] - 2026-12-11
 
