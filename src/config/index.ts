@@ -659,7 +659,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # speak = false
 # engine = "kokoro"    # kokoro (a neural voice made on this machine) | say (macOS say; also the fallback)
 # name = "af_heart"    # kokoro: af_heart, am_adam, bf_emma, bm_george… (a wrong name lists them) | say: say -v '?'
-# rate = 1             # kokoro: speed, 0.5–2 (1 = normal) | say: words per minute from 50 (2 or less = the system rate)
+# rate = 1             # kokoro: speed, 0.5–2 (1 = normal) | say: words per minute (below 50 = the system rate)
 # ttsModel = ""        # Kokoro model folder (empty = ~/.local/share/quail/voice/kokoro-int8-multi-lang-v1_0)
 # threads = 4          # CPU threads Kokoro uses (try 2 on a small shared CPU)
 #                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)

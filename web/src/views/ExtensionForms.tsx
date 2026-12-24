@@ -98,7 +98,12 @@ function useSave<Draft extends { name: string }, Item>(
       if (create && connectionDropped(e)) findLost(e).then(close, stayOpen);
     });
   };
-  return { error, setError, saving, save };
+  /** The form itself says what is wrong: a newer reason than an older save's. */
+  const refuse = (problem: string) => {
+    saves.current += 1;
+    setError(problem);
+  };
+  return { error, setError, saving, save, refuse };
 }
 
 /**
@@ -121,7 +126,7 @@ export function SkillForm({
   onFound?: (name: string) => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const { error, setError, saving, save } = useSave(draft, create, onClose, {
+  const { error, setError, saving, save, refuse } = useSave(draft, create, onClose, {
     find: (name) => actions.getSkill({ origin: 'user', name }),
     holds: holdsSkill,
     takenText: skillTakenText,
@@ -135,7 +140,7 @@ export function SkillForm({
   const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
     const problem = skillDraftProblem(draft);
-    if (problem) return setError(problem);
+    if (problem) return refuse(problem);
     save(() => actions.saveSkill(skillSaveParams(draft, create)));
   };
   return (
@@ -323,7 +328,7 @@ export function ServerForm({
   onClose: () => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const { error, setError, saving, save } = useSave(draft, create, onClose, {
+  const { error, setError, saving, save, refuse } = useSave(draft, create, onClose, {
     find: actions.getServer,
     holds: holdsServer,
     takenText: serverTakenText,
@@ -344,7 +349,7 @@ export function ServerForm({
   const set = (part: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...part }));
   const submit = () => {
     const params = serverSaveParams(draft, create);
-    if ('problem' in params) return setError(params.problem);
+    if ('problem' in params) return refuse(params.problem);
     save(() => actions.saveServer(params).then(() => onChanged('saved')));
   };
   return (

@@ -384,7 +384,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'voice.rate',
     section: 'Voice',
     label: 'Speaking rate',
-    help: 'With kokoro, a speed from 0.5 to 2, where 1 is normal. With say, words per minute from 50, such as 180; 2 or less uses the system rate.',
+    help: 'With kokoro, a speed from 0.5 to 2, where 1 is normal. With say, words per minute, such as 180; below 50 uses the system rate.',
     kind: 'number',
     min: 0,
     max: 500,

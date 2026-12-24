@@ -172,8 +172,7 @@ describe('saveField', () => {
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
     expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
   });
-  it('has a help for the speaking rate that says what is taken', () => {
-    expect(field('voice.rate').help).toContain('from 50');
+  it('takes a speaking rate that say can use', () => {
     for (const rate of [0, 1, 2, 50, 180]) {
       expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', rate), `${rate}`).toBe('saved');
     }
