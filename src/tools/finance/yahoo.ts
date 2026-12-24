@@ -278,25 +278,30 @@ function readMeta(meta: unknown, range: FinanceRange): Meta {
   return { ...quote, decimals: priceDecimals(quote, count(at(meta, 'priceHint'))) };
 }
 
+/** The furthest any time zone is from UTC, in ms. */
+const WIDEST_OFFSET = 14 * 3_600_000;
+
 /**
  * How a chart is asked for. This year is asked for by its bounds: Yahoo's own `ytd` starts at the year's first close,
  * which leaves out that session's move, and the `chartPreviousClose` it gives beside it is wrong for a future. From 22
- * December, last year's final close is there whatever days a market was shut.
+ * December, last year's final close is there whatever days a market was shut. The market's zone is not known until it
+ * answers, so around New Year this asks for the earlier of the two years it can be, and sinceLastYear cuts.
  */
 function chartParams(range: FinanceRange): Record<string, string> {
   const interval = INTERVALS[range];
   if (range !== 'ytd') return { range, interval };
   const now = Date.now();
-  const from = Date.UTC(new Date(now).getUTCFullYear() - 1, 11, 22);
+  const from = Date.UTC(new Date(now - WIDEST_OFFSET).getUTCFullYear() - 1, 11, 22);
   return { period1: String(from / 1000), period2: String(Math.floor(now / 1000)), interval };
 }
 
 /**
- * This year's points and last year's final one before them, or this year's alone for a listing from this year. The year
- * is read in the market's zone: Sydney's first session is stamped on 31 December in UTC.
+ * This year's points and last year's final one before them, or this year's alone for a listing from this year. Both the
+ * current year and a point's are read in the market's zone, as the card's words are: at 7 PM on 31 December in New York
+ * it is already January in UTC, and Sydney's first session is stamped on 31 December in UTC.
  */
 function sinceLastYear<T extends { time: number }>(points: T[], zone: string): T[] {
-  const lastYear = String(new Date(Date.now()).getUTCFullYear() - 1);
+  const lastYear = String(Number(yearIn(Date.now(), zone)) - 1);
   const final = points.findLastIndex((p) => yearIn(p.time * 1000, zone) === lastYear);
   return points.slice(Math.max(0, final));
 }

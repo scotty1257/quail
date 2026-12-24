@@ -355,6 +355,43 @@ describe("this year's chart", () => {
     expect(await ytd()).toEqual({ first: '2025-12-31T23:00:00.000Z', c: [2, 3] });
   });
 
+  it.each([
+    ['2026-12-31T23:59:00Z', '2025-12-22'],
+    // Still 31 December in New York and as far west as there is a market.
+    ['2027-01-01T00:01:00Z', '2025-12-22'],
+    ['2027-01-01T13:59:00Z', '2025-12-22'],
+    ['2027-01-01T14:00:00Z', '2026-12-22'],
+  ])('is asked for at %s from %s, the earlier of the years it can be', async (now, from) => {
+    vi.setSystemTime(new Date(now));
+    await fetchChart('AAPL', 'ytd', signal);
+    expect(asked[0].url.searchParams.get('period1')).toBe(String(Date.parse(`${from}T00:00:00Z`) / 1000));
+  });
+
+  it.each([
+    ['before midnight UTC', '2026-12-31T23:59:00Z', '2025-12-31', [2, 3, 4]],
+    ['after it, still 31 December in New York', '2027-01-01T00:01:00Z', '2025-12-31', [2, 3, 4]],
+    ['before midnight in New York', '2027-01-01T04:59:00Z', '2025-12-31', [2, 3, 4]],
+    // The new year has no session yet, so there is only the close it will be measured from.
+    ['after it', '2027-01-01T05:01:00Z', '2026-12-31', [4]],
+  ])("is a New York share's own year %s", async (_when, now, first, c) => {
+    vi.setSystemTime(new Date(now));
+    const stamps = ['2025-12-30', '2025-12-31', '2026-01-02', '2026-12-31'].map((day) => `${day}T14:30:00Z`);
+    daily({}, stamps);
+    expect(await ytd()).toEqual({ first: `${first}T14:30:00.000Z`, c });
+  });
+
+  it.each([
+    ['late on 31 December', '2026-12-31T14:59:00Z', '2025-12-30', [1, 2, 3]],
+    ['early on 1 January', '2026-12-31T15:01:00Z', '2026-12-30', [3]],
+  ])("is a Tokyo share's own year %s, Tokyo time", async (_when, now, first, c) => {
+    vi.setSystemTime(new Date(now));
+    daily(
+      { exchangeTimezoneName: 'Asia/Tokyo' },
+      ['2025-12-30', '2026-01-05', '2026-12-30'].map((d) => `${d}T00:00:00Z`),
+    );
+    expect(await ytd()).toEqual({ first: `${first}T00:00:00.000Z`, c });
+  });
+
   it('starts at the last day that has a close, and is thinned after the cut', async () => {
     const start = Date.parse('2025-12-22T14:30:00Z');
     daily(
