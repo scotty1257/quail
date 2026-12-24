@@ -18,6 +18,28 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['code', '-w']).worktreeName).toBeUndefined();
   });
 
+  it('refuses a second value for a flag that takes one, by its name', () => {
+    for (const [line, flag] of [
+      ['-m small -m large', 'model'],
+      ['chat -r 1a2b hello --resume 3c4d', 'resume'],
+      ['-p hi --output-format json --output-format text', 'output-format'],
+      ['code --worktree=a -w=b', 'worktree'],
+      ['eval --runs 3 --runs 3', 'runs'],
+    ]) {
+      expect(() => parseCliArgs(line.split(' ')), line).toThrow(UsageError);
+      expect(() => parseCliArgs(line.split(' ')), line).toThrow(
+        `The option --${flag} is given more than once, and only one value can apply. Give it once.`,
+      );
+    }
+  });
+
+  it('takes a rule flag, a switch and -p as often as they are typed', () => {
+    const a = parseCliArgs('--deny a --deny b --auto --auto -w --worktree=x -p one -p two'.split(' '));
+    expect(a.values).toMatchObject({ deny: ['a', 'b'], auto: true, worktree: true });
+    expect(a.worktreeName).toBe('x');
+    expect(a.words.map((w) => w.text)).toEqual(['one', 'two']);
+  });
+
   it('keeps every word of a bare prompt as a positional', () => {
     const a = parseCliArgs(['what', 'is', 'the', 'time']);
     expect(a.positionals).toEqual(['what', 'is', 'the', 'time']);

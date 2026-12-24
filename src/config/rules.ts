@@ -89,6 +89,19 @@ export function flagProblem(
   return problems.join(' ') || undefined;
 }
 
+/**
+ * Says that --deny wins when a rule is in --allow too; undefined when none is. Only the same rule counts: `git push*`
+ * denied within an allowed `git *` is how the two flags go together. Like flagProblem, it doesn't show the rule.
+ */
+export function deniedAnyway(allow: string[] = [], deny: string[] = []): string | undefined {
+  const same = (rule: string) => JSON.stringify(parseRule(rule));
+  const denied = new Set(deny.map(same));
+  const both = allow.flatMap((rule, i) => (parseRule(rule) && denied.has(same(rule)) ? [i + 1] : []));
+  if (!both.length) return undefined;
+  const which = allow.length > 1 ? ` (${whichRules(both)})` : '';
+  return `The same ${both.length > 1 ? 'rules are' : 'rule is'} in --allow${which} and --deny, so quail goes by --deny.`;
+}
+
 /** The tool a rule names, or undefined for what is no rule. */
 const toolOf = (rule: unknown) => (typeof rule === 'string' ? parseRule(rule)?.tool : undefined);
 

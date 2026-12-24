@@ -109,6 +109,17 @@ function emptyFlag(values: CliValues): string | undefined {
   return given.find(([, value]) => [value].flat().some((v) => typeof v === 'string' && !v.trim()))?.[0];
 }
 
+/** The first flag typed again that has room for one value: parseArgs keeps the last and drops the others silently. */
+function repeatedFlag(typed: string[], worktreeNames: string[]): string | undefined {
+  if (worktreeNames.length > 1) return 'worktree';
+  // The values of -p are one prompt with the words round them (gatherPrompt), and a switch typed twice is still on.
+  const single = (flag: string) => {
+    const option = OPTIONS[flag as keyof typeof OPTIONS];
+    return option.type === 'string' && !('multiple' in option) && flag !== 'print';
+  };
+  return typed.find((flag, i) => single(flag) && typed.indexOf(flag) !== i);
+}
+
 /** The sentence for a parseArgs failure, naming the flag it was about. */
 function usageMessage(e: { code: string; message: string }): string {
   const flag = e.message.match(/'(-[^']*)'/)?.[1];
@@ -124,16 +135,17 @@ function usageMessage(e: { code: string; message: string }): string {
 }
 
 /**
- * Parse quail's arguments (without node and the script path). Throws UsageError on an unknown flag or a flag
- * whose value is missing or empty; anything else parseArgs throws is a bug and is left as it is.
+ * Parse quail's arguments (without node and the script path). Throws UsageError on an unknown flag, one whose value is
+ * missing or empty, and one given two values where it takes one. Anything else parseArgs throws is a bug and is left as
+ * it is.
  */
 export function parseCliArgs(argv: string[]): CliArgs {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
-  let worktreeName: string | undefined;
+  const worktreeNames: string[] = [];
   const args = writtenOut(argv).map((a) => {
     const m = a.match(/^--worktree=(.+)$/);
     if (!m) return a;
-    worktreeName = m[1];
+    worktreeNames.push(m[1]);
     return '--worktree';
   });
   let parsed: ReturnType<typeof parseFlags>;
@@ -147,9 +159,24 @@ export function parseCliArgs(argv: string[]): CliArgs {
   const { values, positionals, tokens } = parsed;
   const empty = emptyFlag(values);
   if (empty) throw new UsageError(missingValue(`--${empty}`));
+  const twice = repeatedFlag(
+    tokens.flatMap((t) => (t.kind === 'option' ? [t.name] : [])),
+    worktreeNames,
+  );
+  if (twice)
+    throw new UsageError(
+      `The option --${twice} is given more than once, and only one value can apply. Give it once. ${HINT}`,
+    );
   const words = tokens.flatMap((t) => {
     if (t.kind === 'positional') return [{ text: t.value, print: false }];
     return t.kind === 'option' && t.name === 'print' ? [{ text: t.value ?? '', print: true }] : [];
   });
-  return { sub: positionals[0], positionals, rest: positionals.slice(1), words, values, worktreeName };
+  return {
+    sub: positionals[0],
+    positionals,
+    rest: positionals.slice(1),
+    words,
+    values,
+    worktreeName: worktreeNames[0],
+  };
 }

@@ -76,6 +76,23 @@ describe('startupNotices', () => {
       }
   });
 
+  it('says that quail goes by --deny when the same rule is in --allow too, in ask mode too', () => {
+    const rules = (allow: string[], deny: string[]) => session({ cliRules: { allow, deny } });
+    for (const oneShot of [false, true])
+      expect(startupNotices(rules(['web_search'], ['web_search']), { oneShot, mcp: [] })).toEqual([
+        ['The same rule is in --allow and --deny, so quail goes by --deny.', 'warn'],
+      ]);
+    const many = rules(
+      ['read_file', 'run_command(npm test*)', 'web_search'],
+      ['web_search', 'run_command( npm test* )', 'edit_file'],
+    );
+    expect(startupNotices(many, { mcp: [] })).toEqual([
+      ['The same rules are in --allow (rules 2 and 3) and --deny, so quail goes by --deny.', 'warn'],
+    ]);
+    // A rule within a wider one is how the two are meant to be used together.
+    expect(startupNotices(rules(['run_command(git *)'], ['run_command(git push*)']), { mcp: [] })).toEqual([]);
+  });
+
   it('says that a rule of --allow doesn’t apply, in ask mode too', () => {
     for (const oneShot of [false, true]) {
       const s = session({ cliRules: { allow: ['fake rule'], deny: [] } });

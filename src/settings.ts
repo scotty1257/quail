@@ -9,7 +9,7 @@ import { type Checks, type Config, explainTomlError, type Hook, type HookEvent }
 import { type ConfigIssue, hookTimeout } from './config/check';
 import { checkCommands, isAboutCommands } from './config/commands';
 import { knownTools } from './config/namedtools';
-import { checkRules, flagProblem, lineFinder, MAX_REPORTED, parseRule } from './config/rules';
+import { checkRules, deniedAnyway, flagProblem, lineFinder, MAX_REPORTED, parseRule } from './config/rules';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -592,9 +592,11 @@ export const projectProblem = (s: Settings): string | undefined => s.unreadable 
 
 /** What of this run's permissions doesn't apply: the project's settings file, then the rules given with --allow. */
 export const runProblems = (s: { config: Config; settings: Settings; cliRules?: Partial<Rules> }): string[] =>
-  [projectProblem(s.settings), flagProblem('--allow', s.cliRules?.allow, s.config)].filter(
-    (text) => text !== undefined,
-  );
+  [
+    projectProblem(s.settings),
+    flagProblem('--allow', s.cliRules?.allow, s.config),
+    deniedAnyway(s.cliRules?.allow, s.cliRules?.deny),
+  ].filter((text) => text !== undefined);
 
 /**
  * runProblems, after the rules, hooks and checks of your own config.toml that don't apply. For /permissions, for a

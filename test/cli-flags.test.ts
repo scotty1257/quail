@@ -33,6 +33,9 @@ describe('refuseUnreadFlags', () => {
     expect(() => check('explain', 'this', '--tasks', 'x')).toThrow("quail doesn't take --tasks.");
     expect(() => check('explain', 'this', '-m', 'small', '--no-think', '-p', 'x')).not.toThrow();
     expect(() => check('code', '-c', '--plan', '--worktree=fix-it', '--auto')).not.toThrow();
+    // They do nothing there, but a script that passes them everywhere keeps working.
+    expect(() => check('chat', '--auto', '--inline', '-p', 'x')).not.toThrow();
+    expect(() => check('ask', '--auto', 'why')).not.toThrow();
   });
 
   it('names the action that does take the flag', () => {
