@@ -272,6 +272,19 @@ describe('AGENT-6: a long tool call streaming in', () => {
   });
 });
 
+describe('ToolCallFilter over a long reply', () => {
+  // Each piece it returned was a slice of the reply so far, which kept that whole copy in memory (92 MB here).
+  it('returns pieces that do not hold on to the reply they came from', () => {
+    const f = new ToolCallFilter(new Map());
+    const line = `${'a line of the answer '.repeat(5)}\n`;
+    const before = process.memoryUsage().heapUsed;
+    const pieces = Array.from({ length: 1500 }, () => f.push(line));
+    const grown = process.memoryUsage().heapUsed - before;
+    expect(pieces.join('')).toBe(line.repeat(1500));
+    expect(grown / 1e6).toBeLessThan(40);
+  });
+});
+
 describe('AGENT-11: a tool call written as text', () => {
   const known = new Set(['read_file']);
   const json = '{"name":"read_file","arguments":{"path":"a.ts"}}';

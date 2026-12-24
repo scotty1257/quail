@@ -13,6 +13,7 @@ import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/regist
 import { countOf } from '../util/count';
 import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
+import { drawSoon, LIVE_ROWS, lastRows } from './drawsoon';
 import { truncateEnd } from './graphemes';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { theme, VERBS, verbAt } from './theme';
@@ -175,11 +176,6 @@ export function useTurn({
     setTurnStart(turnStarted);
     setTurnOut({ tokens: 0, tools: 0 });
     let outChars = 0;
-    const grew = (n: number) => {
-      outChars += n;
-      const t = Math.round(outChars / 4);
-      setTurnOut((o) => (o.tokens === t ? o : { ...o, tokens: t }));
-    };
 
     // Per-command overrides (custom commands can pin a model or thinking).
     const restore = { model: s.model, think: s.think };
@@ -210,6 +206,8 @@ export function useTurn({
         setLiveThinking('');
       }
     };
+    // Only a completed line can end a paragraph, so an answer in one long line isn't searched again on every drawing.
+    let lineEnded = false;
     const commitText = (all: boolean) => {
       // The rest is not trimmed: what is left of an answer can start with the indent that makes it code.
       const [stable, rest] = all ? [text$, ''] : splitStable(text$);
@@ -228,7 +226,24 @@ export function useTurn({
         afterTool = false;
       }
       text$ = rest;
+      lineEnded = false;
       setLiveText(text$);
+    };
+    const live = drawSoon(() => {
+      if (lineEnded) commitText(false);
+      else setLiveText(text$);
+      setLiveThinking(thoughtCommitted ? '' : thinking$);
+      const tokens = Math.round(outChars / 4);
+      setTurnOut((o) => (o.tokens === tokens ? o : { ...o, tokens }));
+    });
+    /** Close off what was streamed: the next text or thinking starts a block of its own. */
+    const endBlock = () => {
+      commitThought();
+      commitText(true);
+      live.now();
+      thinking$ = '';
+      thoughtCommitted = false;
+      firstBlock = true;
     };
 
     try {
@@ -248,30 +263,25 @@ export function useTurn({
           case 'thinking':
             if (!thinking$) thinkStart = Date.now();
             thinking$ += ev.text;
-            grew(ev.text.length);
+            outChars += ev.text.length;
             setPhase('thinking');
-            setLiveThinking(thinking$);
+            live.soon();
             break;
           case 'text':
             commitThought();
             text$ += ev.text;
-            grew(ev.text.length);
+            lineEnded ||= ev.text.includes('\n');
+            outChars += ev.text.length;
             setPhase('streaming');
-            // Only a finished line can finish a block.
-            if (ev.text.includes('\n')) commitText(false);
-            else setLiveText(text$);
+            live.soon();
             break;
           case 'assistant':
             if (ev.message.content.trim()) spoken = ev.message.content;
-            commitThought();
-            commitText(true);
+            endBlock();
             turnStats = addRequest(turnStats, ev.stats);
             tps = ev.stats.tokensPerSec;
             model = s.model;
             setLastStats((p) => ({ ...p, tps }));
-            thinking$ = '';
-            thoughtCommitted = false;
-            firstBlock = true;
             setPhase('waiting');
             break;
           case 'tool_progress':
@@ -331,14 +341,8 @@ export function useTurn({
               calledIn = undefined;
               setVerbNote(undefined);
             }
-            if (ev.discard) {
-              // The step is redone: close off what was streamed so the retry starts its own block.
-              commitThought();
-              commitText(true);
-              thinking$ = '';
-              thoughtCommitted = false;
-              firstBlock = true;
-            }
+            // The step is redone, and the retry starts its own block.
+            if (ev.discard) endBlock();
             // A chip is news quail handled on its own: its short label is enough here.
             notice(ev.chip ?? ev.text, noticeTone(ev));
             break;
@@ -359,6 +363,7 @@ export function useTurn({
     } finally {
       if (opts.model) s.model = restore.model;
       if (opts.think !== undefined) s.think = restore.think;
+      live.stop();
       setLiveText('');
       setLiveThinking('');
       setLiveSources(undefined);
@@ -444,8 +449,8 @@ export function useTurn({
 }
 
 /**
- * The live end of the transcript while a turn runs: the last lines of thinking, the reply as it streams (Markdown
- * re-rendered per chunk, with code already highlighted kept), and the tool that is running.
+ * The live end of the transcript while a turn runs: the last lines of thinking, the last rows of the reply as it
+ * streams (Markdown rendered again for each drawing, with code already highlighted kept), and the tool that is running.
  */
 export function TurnView({
   liveText,
@@ -476,12 +481,15 @@ export function TurnView({
   const rendered = useMemo(
     () =>
       liveText
-        ? renderMarkdown(liveText, width, {
-            collapse: !expanded,
-            tail: true,
-            live: liveHighlight.current,
-            sources: liveSources,
-          })
+        ? lastRows(
+            renderMarkdown(liveText, width, {
+              collapse: !expanded,
+              tail: true,
+              live: liveHighlight.current,
+              sources: liveSources,
+            }),
+            LIVE_ROWS,
+          )
         : '',
     [liveText, width, expanded, liveSources],
   );

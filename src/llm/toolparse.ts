@@ -326,8 +326,8 @@ function objectVerdict(s: string, i: number): Verdict {
   return head.length < 40 ? 'wait' : 'text';
 }
 
-/** Could a tool call start at `s[i]`? Never copies the tail. */
-function verdictAt(s: string, i: number): Verdict {
+/** Could a tool call start at `s[i]`? Never copies the tail. `lineStart` says whether `s` itself starts a line. */
+function verdictAt(s: string, i: number, lineStart = true): Verdict {
   const c = s[i];
   if (!'<[{`~'.includes(c)) return 'text';
   for (const m of CALL_MARKERS) {
@@ -340,7 +340,7 @@ function verdictAt(s: string, i: number): Verdict {
     if (j === s.length) return 'wait';
     return s[j] === '{' ? objectVerdict(s, j) : 'text';
   }
-  if ((c === '`' || c === '~') && (i === 0 || s[i - 1] === '\n')) {
+  if ((c === '`' || c === '~') && (i === 0 ? lineStart : s[i - 1] === '\n')) {
     const head = s.slice(i, i + 40);
     const opener = /^(?:`{3,}|~{3,})([^\n]*)\n/.exec(head);
     if (!opener) return head.length < 40 && /^(?:`{1,2}|~{1,2}|(?:`{3}|~{3})[^\n]*)$/.test(head) ? 'wait' : 'text';
@@ -376,40 +376,46 @@ function jsonStart(s: string, h: number): number | 'wait' | { release: number } 
  * the screen when the call is recovered from the reply. Once the held JSON is complete it is either a call to a
  * known tool (held to the end of the reply, whose text after the call is then shown cleaned) or not, and then it
  * is shown at once and streaming carries on. JSON that only might be a call shows when its last brace arrives.
+ *
+ * What was shown is kept apart from what wasn't. As one string, each piece returned was a slice of the reply so far, and
+ * a slice keeps the string it was cut from in memory: halfway through 480 KB of answer, that was 600 MB of copies.
  */
 export class ToolCallFilter {
-  private content = '';
-  private shown = 0;
-  /** Where the held candidate starts, while one is held. */
-  private hold = -1;
+  /** The reply as shown so far, and the rest of it, which is all that is searched. */
+  private shown = '';
+  private tail = '';
+  /** Whether `tail` starts a line of the reply. */
+  private lineStart = true;
+  /** A call may start where `tail` does. */
+  private held = false;
   /** The held candidate's JSON, scanned incrementally: where it starts and ends, how far the scan got, and its state. */
   private json = { start: -1, end: -1, at: 0, depth: 0, inStr: false };
-  /** A call to a known tool was found: everything from `hold` on waits for the end of the reply. */
+  /** A call to a known tool was found: all of `tail` waits for the end of the reply. */
   private call = false;
 
   constructor(private readonly known: KnownTools) {}
 
   /** Add a streamed chunk; returns the text that can be shown now. */
   push(chunk: string): string {
-    this.content += chunk;
+    this.tail += chunk;
     let out = '';
     while (!this.call) {
-      if (this.hold >= 0) {
+      if (this.held) {
         const r = this.resolve();
         if (r === 'wait') break;
         out += this.release(r);
         continue;
       }
-      const s = this.content;
-      let i = this.shown;
+      const s = this.tail;
+      let i = 0;
       let v: Verdict = 'text';
       for (; i < s.length; i++) {
-        v = verdictAt(s, i);
+        v = verdictAt(s, i, this.lineStart);
         if (v !== 'text') break;
       }
       out += this.release(i);
       if (v !== 'maybe') break;
-      this.hold = i;
+      this.held = true;
     }
     return out;
   }
@@ -419,27 +425,30 @@ export class ToolCallFilter {
    * the held text as it was, or, after a recovered call, the held part's text without the call and its wrapper.
    */
   finish(recovered: boolean): string {
-    const shown = this.content.slice(0, this.shown);
-    const unshown = this.content.slice(this.shown);
-    this.shown = this.content.length;
-    if (!recovered) return unshown;
-    const r = extractToolCalls(unshown, this.known, shown);
-    return r.calls.length ? r.rest : unshown;
+    const { shown, tail } = this;
+    this.shown += tail;
+    this.tail = '';
+    if (!recovered) return tail;
+    const r = extractToolCalls(tail, this.known, shown);
+    return r.calls.length ? r.rest : tail;
   }
 
+  /** Take the first `until` characters off `tail`, to show them. */
   private release(until: number): string {
-    const out = this.content.slice(this.shown, until);
-    this.shown = until;
-    this.hold = -1;
+    const out = this.tail.slice(0, until);
+    this.tail = this.tail.slice(until);
+    this.shown += out;
+    if (out) this.lineStart = out.endsWith('\n');
+    this.held = false;
     this.json.start = -1;
     return out;
   }
 
   /** The held candidate: still open ('wait'), a call (held from now on), or not a call (show up to the index). */
   private resolve(): number | 'wait' {
-    const s = this.content;
+    const s = this.tail;
     if (this.json.start < 0) {
-      const j = jsonStart(s, this.hold);
+      const j = jsonStart(s, 0);
       if (j === 'wait') return 'wait';
       if (typeof j === 'object') return j.release;
       this.json = { start: j, end: -1, at: j, depth: 0, inStr: false };
@@ -447,7 +456,8 @@ export class ToolCallFilter {
     if (this.json.end < 0) this.json.end = this.scan();
     const { start, end } = this.json;
     if (end < 0) return 'wait';
-    const place = placeOf(s, start, end);
+    const before = this.shown.length;
+    const place = placeOf(this.shown + s, before + start, before + end);
     const isCall = (wordsFollow: boolean) =>
       callsAt(s, start, end, this.known, () => ({ ...place, wordsFollow })).length > 0;
     if (!isCall(place.wordsFollow)) return end;
@@ -458,7 +468,7 @@ export class ToolCallFilter {
 
   /** Continue the bracket scan of the held JSON; the index after its closing bracket, or -1 while it is open. */
   private scan(): number {
-    const s = this.content;
+    const s = this.tail;
     const st = this.json;
     for (; st.at < s.length; st.at++) {
       const c = s[st.at];
