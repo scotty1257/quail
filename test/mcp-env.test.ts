@@ -52,6 +52,12 @@ describe('a stdio MCP server', () => {
     expect(env).toMatchObject({ HF_TOKEN: 'hf_secret', MODE: 'fast' });
   });
 
+  it('gets a number or a flag of its env table as text', async () => {
+    const env = { DEBUG: 1, VERBOSE: true } as unknown as Record<string, string>;
+    expect((await envSeenBy({ env })).env).toMatchObject({ DEBUG: '1', VERBOSE: 'true' });
+    expect((await envSeenBy({ env, inheritEnv: true })).env).toMatchObject({ DEBUG: '1', VERBOSE: 'true' });
+  });
+
   it('names an env variable it asked for that is not set, without any value', async () => {
     vi.stubEnv('GITHUB_TOKEN', '');
     const { closed } = await envSeenBy({ env: { GITHUB_TOKEN: '$GITHUB_TOKEN' } });

@@ -122,6 +122,31 @@ describe('parseConfigText', () => {
     expect(skipped[0].message).toContain('the openrouter provider reads it from there');
     expect(skipped[1].message).not.toContain('provider reads');
   });
+  it('keeps a line that is TOML, with or without spaces around the =', () => {
+    const { raw, skipped } = parseConfigText(
+      '[mcp.servers.gh]\ncommand = "gh-mcp"\n[mcp.servers.gh.env]\nGITHUB_TOKEN="abc"\nDEBUG=1\nOTHER = "x"\n',
+    );
+    expect(raw).toEqual({
+      mcp: { servers: { gh: { command: 'gh-mcp', env: { GITHUB_TOKEN: 'abc', DEBUG: 1, OTHER: 'x' } } } },
+    });
+    expect(skipped).toEqual([]);
+  });
+  it('keeps the lines of a long string and of a list, also when another line is skipped', () => {
+    const { raw, skipped } = parseConfigText('userName = """\nA=1\nB=two\n"""\nC=[\n"x",\n]\nexport D=4\n');
+    expect(raw).toEqual({ userName: 'A=1\nB=two\n', C: ['x'] });
+    expect(skipped.map((s) => s.path)).toEqual(['line 8']);
+  });
+  it("says to quote a variable of a server's env table, which an export would not reach", () => {
+    const { raw, skipped } = parseConfigText(
+      '[mcp.servers.gh]\ncommand = "gh-mcp"\n[mcp.servers.gh.env] # its token\nGITHUB_TOKEN=abc\nexport MODE="fast"\n',
+    );
+    expect(raw).toEqual({ mcp: { servers: { gh: { command: 'gh-mcp', env: {} } } } });
+    expect(skipped).toEqual([
+      { path: 'line 4', message: expect.stringContaining('Write GITHUB_TOKEN = "…"') },
+      { path: 'line 5', message: expect.stringContaining('Write MODE = "…"') },
+    ]);
+    expect(JSON.stringify(skipped)).not.toContain('shell profile');
+  });
   it('still rejects other syntax errors', () => {
     expect(() => parseConfigText('[models]\ncode = qwen3.5:4b\n')).toThrow();
   });
