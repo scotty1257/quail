@@ -41,15 +41,21 @@ const _call = (name: string, args: Record<string, unknown>) => ({
 });
 
 describe('literal think tags in an answer', () => {
+  // llama-server sends reasoning apart, as reasoning_content. A model that wasn't asked to think sends none.
   for (const [what, answer] of [
     ['a closing tag', 'To strip reasoning, cut everything up to </think> in the reply.'],
     ['an opening tag', 'Qwen wraps its reasoning in <think> tags before the answer.'],
+    ['both in inline code', 'Qwen wraps it in `<think>` and `</think>` tags. Strip them first.'],
+    [
+      'both in a code block',
+      'Output:\n\n```text\n<think>\nLet me add.\n</think>\n4\n```\n\nThe last line is the answer.',
+    ],
   ])
-    it(`keeps the whole answer that mentions ${what}`, async () => {
-      const s = await session();
-      // llama-server sends reasoning apart, as reasoning_content: tags in content are the answer's own words.
-      llama.script = [{ thinking: 'The user asks about tags.', content: answer }, { content: 'again' }];
-      await run(s, 'how are think tags used?');
-      expect(s.conversation.view.messages.at(-1)?.content).toBe(answer);
-    });
+    for (const thinking of ['The user asks about tags.', undefined])
+      it(`keeps the whole answer that mentions ${what}, ${thinking ? 'after' : 'without'} reasoning (#234)`, async () => {
+        const s = await session();
+        llama.script = [{ thinking, content: answer }, { content: 'again' }];
+        await run(s, 'how are think tags used?');
+        expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: answer });
+      });
 });

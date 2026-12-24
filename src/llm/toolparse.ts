@@ -1,4 +1,5 @@
 import type { ToolCall } from 'ollama';
+import { endsInInlineCode, openBlock } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, xmlCall } from './xmlcall';
@@ -163,27 +164,6 @@ function placeOf(text: string, start: number, end: number): Place {
   if (endsInInlineCode(line)) return { marked, within: 'inline code', wordsFollow };
   if (block.fence && !labelled) return { marked, within: 'code block', wordsFollow };
   return { marked, within: marked || !line.trim() ? 'own line' : 'sentence', wordsFollow };
-}
-
-/**
- * The code block still open at the end of `text`: its fence, of three or more backticks or tildes, and its label. Both
- * are empty when none is open. A block ends at a fence of its own kind and at least its own length, so one that shows
- * Markdown can hold others.
- */
-function openBlock(text: string): { fence: string; label: string } {
-  let open = { fence: '', label: '' };
-  for (const [, fence, after] of text.matchAll(/^[ \t]*(`{3,}|~{3,})([^\n]*)$/gm)) {
-    const label = after.trim();
-    if (!open.fence) open = label.includes('`') ? open : { fence, label };
-    else if (!label && fence.startsWith(open.fence)) open = { fence: '', label: '' };
-  }
-  return open;
-}
-
-/** Whether inline code is still open at the end of `line`: a run of one or two backticks, or `<code>`, with no other. */
-function endsInInlineCode(line: string): boolean {
-  const ticks = line.replace(/`{3,}/g, '').match(/`+/g) ?? [];
-  return ticks.length % 2 === 1 || /<code\b[^>]*>\s*$/i.test(line);
 }
 
 /**

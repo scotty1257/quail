@@ -150,6 +150,52 @@ describe('ThinkSplitter', () => {
   it('leaves a reply with no tags as text', () => {
     expect(splitStream(['hello world'])).toEqual({ text: 'hello world', thinking: '' });
   });
+  /** What each way to cut `reply` in two gives, and one character at a time; every one should be the same. */
+  function everySplit(reply: string) {
+    const cuts = [...reply].map((_, i) => [reply.slice(0, i), reply.slice(i)]);
+    const results = [...cuts, [...reply]].map((chunks) => JSON.stringify(splitStream(chunks)));
+    expect([...new Set(results)], reply).toHaveLength(1);
+    return JSON.parse(results[0]) as { text: string; thinking: string };
+  }
+
+  it('keeps an answer that only mentions the tags whole, in any split (#234)', () => {
+    for (const answer of [
+      'Look for `</think>` in the stream; everything before it is reasoning.',
+      'The template opens a `<think>` tag for the model. The parser waits for the close.',
+      'Cut everything up to </think> in the reply, or up to "</think>".',
+      'Qwen wraps it in <think> and </think>.',
+      'It splits `reply</think>answer` at the tag.',
+      'It ends with </think>',
+      'Output:\n\n~~~\nI add.\n</think>\n4\n~~~\n\nThe last line is the answer.',
+      'Output:\n<think>\nI add.\n</think>\n4',
+      'It answers <think>nothing</think> to that.',
+    ])
+      expect(everySplit(answer)).toEqual({ text: answer, thinking: '' });
+  });
+
+  it('still ends reasoning that mentions the tags at its real close, in any split (#234)', () => {
+    for (const reasoning of [
+      'They ask about `</think>`, and "</think>" too.\n',
+      'They ask what <think> does.\n',
+      'Run `ls`.',
+      'Done. ',
+      '',
+    ])
+      expect(everySplit(`${reasoning}</think>\n\nIt ends in </think> tags.`)).toEqual({
+        text: 'It ends in </think> tags.',
+        thinking: reasoning,
+      });
+    // A reply that goes on in a native tool call has nothing after its reasoning.
+    expect(everySplit('I read it first.\n</think>')).toEqual({ text: '', thinking: 'I read it first.\n' });
+  });
+
+  it('takes a second block of reasoning before the answer, and none after it began (#234)', () => {
+    expect(everySplit('\n<think>a</think>\n<think>b</think>\nIt is <think>4</think>.')).toEqual({
+      text: '\n\n\nIt is <think>4</think>.',
+      thinking: 'ab',
+    });
+  });
+
   it('keeps a literal </think> in the answer as text after a normal <think> block', () => {
     expect(splitStream(['<think>x</think>see ', '</think> here'])).toEqual({
       text: 'see </think> here',
