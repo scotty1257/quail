@@ -18,7 +18,7 @@ import { createInterface } from 'node:readline';
 if (process.env.FAKE_MCP_STUBBORN) {
   process.on('SIGTERM', () => {});
   setTimeout(() => process.exit(), 30_000);
-  writeFileSync(process.env.FAKE_MCP_STUBBORN, String(process.pid));
+  writeFileSync(process.env.FAKE_MCP_STUBBORN, `${process.pid}\n`);
 }
 
 /** A description as FAKE_MCP_ABOUT has the server write it. */

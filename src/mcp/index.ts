@@ -1,6 +1,5 @@
 import type { Config } from '../config';
 import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
-import { reapPendingKills } from '../sandbox';
 import type { ToolDef } from '../tools/registry';
 import { aboutLine } from './about';
 import { McpClient } from './client';
@@ -172,12 +171,11 @@ function collectWarnings(): string[] {
   return warnings;
 }
 
-/** Stops the servers when quail exits, and then has the ones that ignore it killed: no timer fires after an exit. */
+/** Stops the servers when quail exits; the guard of one that ignores it sees to the SIGKILL (spawnGuarded). */
 function stopOnExit() {
   if (exitHookSet) return;
   exitHookSet = true;
   process.once('exit', stopMcp);
-  process.once('exit', reapPendingKills);
 }
 
 /**

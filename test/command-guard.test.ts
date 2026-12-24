@@ -67,10 +67,11 @@ describe('when quail ends', () => {
     for (const pgid of groups.splice(0)) if (there(-pgid)) process.kill(-pgid, 'SIGKILL');
   });
   /** Starts a quail with one command, which writes its process group's number to the file `pgid`. */
-  const quailWith = async (command: string, o: { background: boolean; sandbox?: boolean; ready?: string }) => {
-    const cwd = realTempDir('command-guard');
+  const quailWith = async (command: string, o: { background: boolean; sandbox?: boolean; ready?: string }) =>
+    quailIn(realTempDir('command-guard'), { ...o, command });
+  const quailIn = async (cwd: string, o: { ready?: string; [option: string]: unknown }) => {
     const ready = o.ready && join(cwd, o.ready);
-    const child = spawn(process.execPath, [quail, JSON.stringify({ sandbox: false, ...o, cwd, command, ready })], {
+    const child = spawn(process.execPath, [quail, JSON.stringify({ sandbox: false, ...o, cwd, ready })], {
       stdio: 'ignore',
     });
     started.push(child);
@@ -101,6 +102,40 @@ describe('when quail ends', () => {
       expect(there(-pgid)).toBe(true);
       child.kill('SIGKILL');
       expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    },
+    25_000,
+  );
+
+  it('stuck and then killed, an MCP server that ignores SIGTERM and its input closing ends too', async () => {
+    const cwd = realTempDir('command-guard');
+    const args = [join(__dirname, 'fixtures', 'fake-mcp.mjs')];
+    const server = { command: process.execPath, args, env: { FAKE_MCP_STUBBORN: join(cwd, 'pgid') } };
+    const { child, pgid } = await quailIn(cwd, { server });
+    expect(there(-pgid)).toBe(true);
+    child.kill('SIGKILL');
+    expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+  }, 25_000);
+
+  /** A server that saves for a moment on its first SIGTERM, and ends at once on a second as Node does by itself. */
+  const SAVES = `
+const { writeFileSync } = require('node:fs');
+process.once('SIGTERM', () => setTimeout(() => { writeFileSync('saved', ''); process.exit(); }, 300));
+setInterval(() => {}, 1000);
+writeFileSync('pgid', process.pid + '\\n');
+`;
+
+  it.each([
+    ['by itself', 'pgid'],
+    ['stuck and then killed', undefined],
+  ])(
+    '%s, an MCP server gets one SIGTERM and the time to save, also when its PATH has no sleep',
+    async (_, ready) => {
+      const cwd = realTempDir('command-guard');
+      const server = { command: process.execPath, args: ['-e', SAVES], cwd, env: { PATH: '/nowhere' } };
+      const { child, pgid } = await quailIn(cwd, { server, ready });
+      if (!ready) child.kill('SIGKILL');
+      expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+      expect(existsSync(join(cwd, 'saved'))).toBe(true);
     },
     25_000,
   );

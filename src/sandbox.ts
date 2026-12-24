@@ -9,7 +9,8 @@ import { childEnv } from './util/childenv';
 /**
  * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,
  * background jobs, hooks and checks all go through spawnSandboxed, so they share the process-group stop and the
- * Seatbelt profile. It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
+ * Seatbelt profile. MCP servers share the stop alone (spawnGuarded). It lives outside src/tools so settings.ts (hooks
+ * and checks) doesn't depend on a tool.
  */
 
 // ── the sandbox profile ─────────────────────────────────────────────────────
@@ -185,9 +186,8 @@ export const canSandbox = process.platform === 'darwin';
 
 /** How long a stopped command gets to exit after SIGTERM before its whole process group gets SIGKILL. */
 export const KILL_GRACE_MS = 2000;
-
-/** Process groups sent SIGTERM whose SIGKILL is still to come, so quail's exit can hand them to a reaper. */
-const pendingKills = new Map<number, NodeJS.Timeout>();
+/** The grace period as a shell command, by its path: the PATH of a command or server may not have it. */
+const GRACE = `/bin/sleep ${KILL_GRACE_MS / 1000}`;
 
 /** Send a signal to a whole process group; false when the group is already gone. */
 function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
@@ -200,63 +200,39 @@ function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
 }
 
 /**
- * Stop a command's whole process group: SIGTERM now, then SIGKILL after the grace period, so a child that traps or
- * ignores SIGTERM can't outlive the stop. The timer is unref'd, so it never keeps quail running; if quail exits first,
- * reapPendingKills hands the group to a reaper. False when the group is already gone.
+ * Stop a process group that has lost its guard: SIGTERM now, and SIGKILL after the grace period from a shell that
+ * outlives quail, as the guard would have.
  */
-export function stopProcessGroup(pgid: number, graceMs = KILL_GRACE_MS): boolean {
-  if (!signalGroup(pgid, 'SIGTERM')) return false;
-  if (pendingKills.has(pgid)) return true;
-  const timer = setTimeout(() => {
-    pendingKills.delete(pgid);
-    signalGroup(pgid, 'SIGKILL');
-  }, graceMs);
-  timer.unref();
-  pendingKills.set(pgid, timer);
-  return true;
-}
-
-/**
- * A detached `sh` that outlives quail and SIGKILLs these process groups after the grace period. Spawning is
- * synchronous, so this works from an `exit` handler, where timers and promises no longer run.
- */
-function spawnReaper(pgids: number[], graceMs = KILL_GRACE_MS) {
-  const targets = pgids.map((pgid) => `-${pgid}`).join(' ');
+function stopUnguarded(pgid: number) {
+  if (!signalGroup(pgid, 'SIGTERM')) return;
+  const kill = () => signalGroup(pgid, 'SIGKILL');
   try {
-    spawn('/bin/sh', ['-c', `sleep ${graceMs / 1000}; kill -s KILL -- ${targets} 2>/dev/null`], {
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
+    const reaper = spawn('/bin/sh', ['-c', `${GRACE}; kill -s KILL -- -${pgid}`], { detached: true, stdio: 'ignore' });
+    // Without a shell to wait, kill now rather than leave the group running.
+    reaper.on('error', kill);
+    reaper.unref();
   } catch {
-    // No shell to reap with: kill now rather than leave the groups running.
-    for (const pgid of pgids) signalGroup(pgid, 'SIGKILL');
+    kill();
   }
-}
-
-/**
- * Hands every process group still waiting for its SIGKILL to a reaper: for quail's exit, after the last stop, when
- * the timers would never fire.
- */
-export function reapPendingKills() {
-  const groups = [...pendingKills.keys()];
-  for (const timer of pendingKills.values()) clearTimeout(timer);
-  pendingKills.clear();
-  if (groups.length) spawnReaper(groups);
 }
 
 // ── guarding commands ───────────────────────────────────────────────────────
 
-/** The shell that starts commands and guards them. Its `set -m` works without a terminal, which not every sh's does. */
+/**
+ * The shell that starts commands and MCP servers and guards them. Its `set -m` works without a terminal, which not
+ * every sh's does.
+ */
 const GUARD_SHELL = '/bin/bash';
 
 /** The descriptor of a guard's pipe to quail, after the command's stdin, stdout and stderr. */
 const GUARD_FD = 3;
 
 /**
- * What a command's guard runs, so that the command ends with quail however quail ends: an engine that is stuck,
- * crashes or is killed stops nothing itself. The guard waits for quail's word on the process group $1: `leave` to let
- * it be, or `kill` when quail has sent SIGTERM and only the SIGKILL is left to do. When its pipe closes without a
- * word, quail is gone, and the guard does both.
+ * What the guard of a command or MCP server runs, so that it ends with quail however quail ends: an engine that is
+ * stuck, crashes or is killed stops nothing itself. The guard waits for quail's word on the process group $1: `leave`
+ * to let it be, or `kill` when quail has sent SIGTERM and only the SIGKILL is left to do. Many programs save on the
+ * first SIGTERM and end at once on a second, so they get one. When the guard's pipe closes without a word, quail is
+ * gone, and the guard does both.
  */
 const GUARD = [
   // A command that stops others by name (`killall bash`) should not take away its own guard.
@@ -264,24 +240,27 @@ const GUARD = [
   `read -r word <&${GUARD_FD}`,
   '[ "$word" = leave ] && exit',
   '[ "$word" = kill ] || kill -s TERM -- "-$1"',
-  `sleep ${KILL_GRACE_MS / 1000}`,
+  GRACE,
   'kill -s KILL -- "-$1"',
 ].join('\n');
 
 /**
- * Leaves the guard ($1), then becomes the command (the rest), so the command keeps the process id and exit code quail
- * waits for. `set -m` puts the guard in a process group of its own: the command's group is empty once the command and
- * all it started have ended. The guard is still in the command's session, and a system gives no new process a number
- * that a session has, so while the guard is there the group's number can't become another program's.
+ * Leaves the guard ($1), then becomes the command (after the --), so the command keeps the process id and exit code
+ * quail waits for. `set -m` puts the guard in a process group of its own: the command's group is empty once the command
+ * and all it started have ended. The guard is still in the command's session, and a system gives no new process a
+ * number that a session has, so while the guard is there the group's number can't become another program's.
  */
 const START = [
   'set -m',
-  // Started from a subshell that ends, so it is no child of the command: a program may wait for all the children it has.
+  // From a subshell that ends, so it is no child of the command: a program may wait for all the children it has.
   `(${GUARD_SHELL} -p -c "$1" quail-guard "$$" </dev/null >/dev/null 2>&1 &)`,
   'set +m',
   `exec ${GUARD_FD}<&-`,
   'shift',
-  'exec "$@"',
+  // Variables to set, up to a --: see spawnGuarded.
+  'while [ "$1" != -- ]; do export "$1"; shift; done; shift',
+  // Its own --: the name of a program may begin with a dash.
+  'exec -- "$@"',
 ].join('\n');
 
 /** Whether a process group has a live process. EPERM means one that quail may not signal; ESRCH, that it is empty. */
@@ -295,8 +274,8 @@ function groupAlive(pgid: number): boolean {
 }
 
 /**
- * The processes of one command: itself and all it started, also what it left behind. Their group's number is only safe
- * to signal while the guard is there, so every stop of a command goes through here.
+ * The processes of one command or MCP server: itself and all it started, also what it left behind. Their group's
+ * number is only safe to signal while the guard is there, so every stop goes through here.
  */
 export class CommandGroup {
   /** `over`: its processes have ended or were let go, so its number may be another program's: never use it again. */
@@ -344,9 +323,51 @@ export class CommandGroup {
     if (this.state === 'guarded') {
       // Safe to signal: a system hands out its numbers in turn, so one that has just come free is the last in line.
       this.state = 'stopping';
-      stopProcessGroup(this.pgid);
+      stopUnguarded(this.pgid);
     } else this.state = 'over';
   }
+}
+
+/** A program started by spawnGuarded. */
+export interface GuardedProcess {
+  /** Its `close` event also waits for the guard, so use onEnded. */
+  child: ChildProcessByStdio<Writable | null, Readable, Readable>;
+  /** Its processes; undefined when it failed to start. The caller stops or leaves them once it has ended. */
+  group: CommandGroup | undefined;
+  /** Calls `then` with the exit code or signal once it has ended and its output is closed. */
+  onEnded: (then: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
+}
+
+/**
+ * Start a program as the leader of its own process group, so a stop reaches every process it starts, and with a guard
+ * that stops the group when quail is gone (GUARD). One that can't be run ends with 126 or 127, the shell's own codes.
+ */
+export function spawnGuarded(
+  command: string,
+  args: string[],
+  o: { cwd?: string; env: NodeJS.ProcessEnv; stdin?: 'pipe' | 'ignore' },
+): GuardedProcess {
+  // macOS takes these from a program of its own such as the shell, which sets them again.
+  const kept = Object.entries(o.env).flatMap(([name, value]) => (/^DYLD_\w+$/.test(name) ? [`${name}=${value}`] : []));
+  // -p: bash leaves BASH_ENV and the functions in the environment to the program.
+  const child = spawn(GUARD_SHELL, ['-p', '-c', START, 'quail', GUARD, ...kept, '--', command, ...args], {
+    cwd: o.cwd,
+    detached: true,
+    env: o.env,
+    stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe', 'pipe'],
+    // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
+  }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+  const group = child.pid ? new CommandGroup(child.pid, child.stdio[GUARD_FD] as unknown as Socket) : undefined;
+  const onEnded: GuardedProcess['onEnded'] = (then) => {
+    let open = 3;
+    const ended = () => {
+      if (--open === 0) then(child.exitCode, child.signalCode);
+    };
+    child.on('exit', ended);
+    child.stdout.on('close', ended);
+    child.stderr.on('close', ended);
+  };
+  return { child, group, onEnded };
 }
 
 // ── spawning ────────────────────────────────────────────────────────────────
@@ -372,13 +393,7 @@ export interface SandboxedOptions {
 }
 
 /** A started command and why quail stopped it, if it did. */
-export interface SandboxedRun {
-  /** Its `close` event also waits for the guard, so use onEnded. */
-  child: ChildProcessByStdio<Writable | null, Readable, Readable>;
-  /** Its processes; undefined when it failed to start. The caller stops or leaves them once the command has ended. */
-  group: CommandGroup | undefined;
-  /** Calls `then` with the exit code or signal once the command has ended and its output is closed. */
-  onEnded: (then: (code: number | null, signal: NodeJS.Signals | null) => void) => void;
+export interface SandboxedRun extends GuardedProcess {
   /** The timeout fired (it stays true even if an abort follows). */
   readonly timedOut: boolean;
   /** The latest reason quail stopped the command. */
@@ -386,36 +401,20 @@ export interface SandboxedRun {
 }
 
 /**
- * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) as the leader of its own process group, so a stop
- * reaches every process it starts, and with a guard that stops the group when quail is gone (GUARD). A timeout or
- * abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and abort listener are removed
- * once the command ends or fails to start. Its stdout and stderr deliver UTF-8 text, not buffers.
+ * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) with a process group and a guard of its own
+ * (spawnGuarded). A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace period; the timer and
+ * abort listener are removed once the command ends or fails to start. Its stdout and stderr deliver UTF-8 text, not
+ * buffers.
  */
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
   const sandboxed = o.sandbox && canSandbox ? ['/usr/bin/sandbox-exec', '-p', sandboxProfile(o.cwd, o.offline)] : [];
-  // -p: bash leaves BASH_ENV and the functions in the environment to the command's own shell.
-  const child = spawn(GUARD_SHELL, ['-p', '-c', START, 'quail', GUARD, ...sandboxed, shell, '-c', command], {
-    cwd: o.cwd,
-    detached: true,
-    env: childEnv(o.env),
-    stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe', 'pipe'],
-    // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
-  }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+  const [program, ...args] = [...sandboxed, shell, '-c', command];
+  const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env: childEnv(o.env), stdin: o.stdin });
   // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
   // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
-  const group = child.pid ? new CommandGroup(child.pid, child.stdio[GUARD_FD] as unknown as Socket) : undefined;
-  const onEnded: SandboxedRun['onEnded'] = (then) => {
-    let open = 3;
-    const ended = () => {
-      if (--open === 0) then(child.exitCode, child.signalCode);
-    };
-    child.on('exit', ended);
-    child.stdout.on('close', ended);
-    child.stderr.on('close', ended);
-  };
   let timedOut = false;
   let stoppedFor: SandboxedRun['stoppedFor'];
   const stop = (why: 'timeout' | 'abort') => {

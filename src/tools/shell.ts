@@ -4,7 +4,6 @@ import {
   canSandbox,
   MAX_TIMER_MS,
   type Offline,
-  reapPendingKills,
   sandboxBlocksWrite,
   sandboxRootProblem,
   spawnSandboxed,
@@ -174,7 +173,6 @@ export function killJobsIn(cwd: string) {
 export function killAllJobs() {
   for (const j of jobs.values()) j.group?.stop();
   for (const group of foregroundGroups) group.stop();
-  reapPendingKills();
 }
 process.once('exit', killAllJobs);
 

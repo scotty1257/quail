@@ -1,11 +1,13 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { stopProcessGroup } from '../sandbox';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
+import { type CommandGroup, type GuardedProcess, spawnGuarded } from '../sandbox';
 import { childEnv, expandEnvRefs, missingEnvRefs, serverEnv } from '../util/childenv';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
 
 /** MCP over a child process's stdin and stdout: one JSON message per line. */
 export class StdioTransport implements McpTransport {
-  private child?: ChildProcessWithoutNullStreams;
+  private child?: GuardedProcess['child'];
+  private group?: CommandGroup;
   private buf = '';
   /** The last of the server's stderr, for the reason it exited. */
   private stderr = '';
@@ -20,28 +22,35 @@ export class StdioTransport implements McpTransport {
   }
 
   /**
-   * Start the server in its own process group (`detached`), so stop() can signal the whole group. Wrappers such as
-   * npx, uvx or a shell script start the real server as their child; signalling only the wrapper leaves that server
-   * running. The child is not unref'd: quail still waits on it like any other child.
+   * Start the server in its own process group, so stop() can signal the whole group. Wrappers such as npx, uvx or a
+   * shell script start the real server as their child; signalling only the wrapper leaves that server running. The
+   * child is not unref'd: quail still waits on it like any other child. When quail is gone without having stopped it,
+   * its guard does (spawnGuarded).
    */
   connect() {
-    const child = spawn(this.cfg.command!, this.cfg.args ?? [], {
-      cwd: this.cfg.cwd,
-      env: this.environment(),
-      stdio: ['pipe', 'pipe', 'pipe'],
-      detached: true,
-    });
+    const { command = '', args = [], cwd } = this.cfg;
+    const env = this.environment();
+    const problem = startProblem(command, env.PATH, cwd);
+    if (problem) return this.couldNotStart(problem);
+    const { child, group, onEnded } = spawnGuarded(command, args, { cwd, env, stdin: 'pipe' });
     this.child = child;
+    this.group = group;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d: string) => this.onData(d));
     child.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));
-    child.stdin.on('error', () => {});
-    child.on('error', (e) => this.events.onClosed(`could not start \`${this.cfg.command}\`: ${e.message}`));
+    child.stdin?.on('error', () => {});
+    child.on('error', (e) => this.couldNotStart(e.message));
     child.on('exit', (code) =>
       this.events.onClosed(
         `exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}${this.unsetNote()}`,
       ),
     );
+    // Its guard goes with it, unless it left a process behind, which stop() ends.
+    onEnded(() => group?.alive());
+  }
+
+  private couldNotStart(why: string) {
+    this.events.onClosed(`could not start \`${this.cfg.command}\`: ${why}`);
   }
 
   /**
@@ -64,27 +73,19 @@ export class StdioTransport implements McpTransport {
   initialized() {}
 
   send(body: OutgoingMessage) {
-    this.child?.stdin.write(JSON.stringify(body) + '\n');
+    this.child?.stdin?.write(JSON.stringify(body) + '\n');
   }
 
   /**
    * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS. The group is
-   * killed even if the wrapper has already exited: the real server may still be running and ignore SIGTERM. The
-   * timer never keeps quail open; when quail exits first, its exit hooks see to the SIGKILL (stopOnExit).
+   * killed even if the wrapper has already exited: the real server may still be running and ignore SIGTERM. Only the
+   * first stop signals, and only while the group is the server's own (CommandGroup).
    */
   stop() {
-    const child = this.child;
-    if (!child) return;
     try {
-      child.stdin.end();
+      this.child?.stdin?.end();
     } catch {}
-    if (child.pid === undefined) {
-      try {
-        child.kill();
-      } catch {}
-      return;
-    }
-    stopProcessGroup(child.pid);
+    this.group?.stop();
   }
 
   private onData(d: string) {
@@ -95,5 +96,35 @@ export class StdioTransport implements McpTransport {
       this.buf = this.buf.slice(nl + 1);
       if (line) this.events.onText(line);
     }
+  }
+}
+
+/**
+ * Why a server can't be started, looked up as the shell that starts it will: that shell is quail's own doing, so its
+ * words for a missing program would only puzzle. Undefined when the command names a program that may be run.
+ */
+function startProblem(command: string, path = '/usr/bin:/bin', cwd = '.'): string | undefined {
+  if (!isKind(cwd, 'isDirectory')) return `its folder ${cwd} does not exist`;
+  const names = command.includes('/') ? [command] : path.split(delimiter).map((dir) => join(dir || '.', command));
+  const files = names.map((name) => resolve(cwd, name)).filter((name) => isKind(name, 'isFile'));
+  if (!files.length) return 'command not found';
+  if (files.some(mayRun)) return undefined;
+  return `${files[0]} is not executable. Run chmod +x on it, or correct the server's command.`;
+}
+
+function isKind(path: string, kind: 'isFile' | 'isDirectory'): boolean {
+  try {
+    return statSync(path)[kind]();
+  } catch {
+    return false;
+  }
+}
+
+function mayRun(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
