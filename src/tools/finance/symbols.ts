@@ -65,11 +65,65 @@ const CURRENCIES = new Set(
   ).split(' '),
 );
 
-/** Yahoo's symbol for a currency pair written as `EUR/USD`, `EURUSD`, `EUR-USD` or `eur usd`, or undefined. */
+/** What people call a currency, in lower case and one of it; a plural in "s" is understood, and others are listed. */
+const CURRENCY_NAMES: ReadonlyMap<string, string> = new Map([
+  ['euro', 'EUR'],
+  ['dollar', 'USD'],
+  ['us dollar', 'USD'],
+  ['pound', 'GBP'],
+  ['sterling', 'GBP'],
+  ['british pound', 'GBP'],
+  ['yen', 'JPY'],
+  ['japanese yen', 'JPY'],
+  ['swiss franc', 'CHF'],
+  ['franc', 'CHF'],
+  ['canadian dollar', 'CAD'],
+  ['australian dollar', 'AUD'],
+  ['aussie dollar', 'AUD'],
+  ['new zealand dollar', 'NZD'],
+  ['kiwi', 'NZD'],
+  ['yuan', 'CNY'],
+  ['renminbi', 'CNY'],
+  ['rupee', 'INR'],
+  ['indian rupee', 'INR'],
+  ['mexican peso', 'MXN'],
+  ['peso', 'MXN'],
+  ['won', 'KRW'],
+  ['real', 'BRL'],
+  ['reais', 'BRL'],
+  ['brazilian real', 'BRL'],
+  ['brazilian reais', 'BRL'],
+  ['krona', 'SEK'],
+  ['kronor', 'SEK'],
+  ['krone', 'NOK'],
+  ['kroner', 'NOK'],
+  ['rand', 'ZAR'],
+  ['singapore dollar', 'SGD'],
+  ['hong kong dollar', 'HKD'],
+]);
+
+/** A currency's code or name, as one side of a pair. */
+const SIDE = `(${[...CURRENCY_NAMES.keys()].map((name) => `${name}s?`).join('|')}|${[...CURRENCIES].join('|')})`;
+/** Two sides with nothing, a space, a mark or a word between them. */
+const PAIR = new RegExp(`^${SIDE}(?:\\s*[/-]?\\s*|\\s+(to|in|vs|versus|against|per)\\s+)${SIDE}$`, 'i');
+
+/** The code of a side that PAIR matched. */
+function currencyCode(side: string): string {
+  const name = side.toLowerCase();
+  return CURRENCY_NAMES.get(name) ?? CURRENCY_NAMES.get(name.replace(/s$/, '')) ?? side.toUpperCase();
+}
+
+/**
+ * Yahoo's symbol for a currency pair, which is the price of its first currency in its second: `EUR/USD`, `EURUSD`,
+ * `eur usd` or "euro to dollar". Undefined for anything else, a single currency included. "Dollars per euro" is the
+ * price of a euro, so `per` puts its second currency first.
+ */
 export function currencyPair(text: string): string | undefined {
-  const [, from, to] = /^([A-Z]{3})\s*[/ -]?\s*([A-Z]{3})$/.exec(text.trim().toUpperCase()) ?? [];
-  if (from === to || !CURRENCIES.has(from) || !CURRENCIES.has(to)) return undefined;
-  return `${from}${to}=X`;
+  const [, first, word, second] = PAIR.exec(text.trim().replace(/\s+/g, ' ')) ?? [];
+  if (!first || !second) return undefined;
+  const [a, b] = [currencyCode(first), currencyCode(second)];
+  if (a === b) return undefined;
+  return word?.toLowerCase() === 'per' ? `${b}${a}=X` : `${a}${b}=X`;
 }
 
 /**

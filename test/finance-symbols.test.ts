@@ -86,6 +86,25 @@ describe('resolveSymbol', () => {
     expect(searched).toEqual([]);
   });
 
+  it.each([
+    ['euro to dollar', 'EURUSD=X'],
+    ['EUR to USD', 'EURUSD=X'],
+    ['dollar yen', 'USDJPY=X'],
+    ['pounds in euros', 'GBPEUR=X'],
+    ['Euro vs US dollar', 'EURUSD=X'],
+    ['usd/jpy', 'USDJPY=X'],
+  ])('takes "%s", as the user said it, for a pair', async (text, symbol) => {
+    expect(await resolveSymbol(text, signal)).toBe(symbol);
+    expect(searched).toEqual([]);
+  });
+
+  it('searches for one currency, and for a pair that is not one', async () => {
+    const names = ['euro', 'dollar to dollar', 'gold to dollar', 'apple to dollar'];
+    for (const text of names) expect(await resolveSymbol(text, signal)).toBe('AAPL');
+    expect(searched).toEqual(names);
+    expect(await resolveSymbol('gold', signal)).toBe('GC=F');
+  });
+
   it('says so when nothing is found', async () => {
     answer = { quotes: [] };
     await expect(resolveSymbol('notathing', signal)).rejects.toThrow(
@@ -124,9 +143,76 @@ describe('a company name in capitals', () => {
 });
 
 describe('currencyPair', () => {
+  it.each([
+    'EURUSD',
+    'eur usd',
+    'EUR/USD',
+    'EUR - USD',
+    'euro/dollar',
+    'euro to us dollar',
+    'euros in dollars',
+    'euro versus dollar',
+    'euro  against  dollar',
+    'EUR dollar',
+  ])('reads "%s" with any word or mark between its sides', (text) => {
+    expect(currencyPair(text)).toBe('EURUSD=X');
+  });
+
+  it('reads "dollars per euro" as what one euro costs', () => {
+    expect(currencyPair('dollars per euro')).toBe('EURUSD=X');
+    expect(currencyPair('JPY per USD')).toBe('USDJPY=X');
+  });
+
+  it.each([
+    ['sterling', 'GBP'],
+    ['British pounds', 'GBP'],
+    ['japanese yen', 'JPY'],
+    ['swiss francs', 'CHF'],
+    ['franc', 'CHF'],
+    ['canadian dollars', 'CAD'],
+    ['australian dollar', 'AUD'],
+    ['Aussie dollar', 'AUD'],
+    ['new zealand dollar', 'NZD'],
+    ['kiwi', 'NZD'],
+    ['yuan', 'CNY'],
+    ['renminbi', 'CNY'],
+    ['indian rupees', 'INR'],
+    ['rupee', 'INR'],
+    ['mexican pesos', 'MXN'],
+    ['peso', 'MXN'],
+    ['won', 'KRW'],
+    ['brazilian real', 'BRL'],
+    ['reais', 'BRL'],
+    ['krona', 'SEK'],
+    ['kronor', 'SEK'],
+    ['krone', 'NOK'],
+    ['kroner', 'NOK'],
+    ['rand', 'ZAR'],
+    ['singapore dollar', 'SGD'],
+    ['Hong Kong dollars', 'HKD'],
+  ])('knows the %s on either side', (name, code) => {
+    expect(currencyPair(`${name} to euro`)).toBe(`${code}EUR=X`);
+    expect(currencyPair(`us dollar ${name}`)).toBe(`USD${code}=X`);
+  });
+
   it('reads only two different currencies', () => {
     expect(currencyPair('gbp-jpy')).toBe('GBPJPY=X');
-    for (const text of ['google', 'amazon', 'nvidia', 'USD/USD', 'EUR', 'EUR/USD/JPY', 'BTC-USD'])
+    for (const text of [
+      'google',
+      'amazon',
+      'nvidia',
+      'USD/USD',
+      'EUR',
+      'EUR/USD/JPY',
+      'BTC-USD',
+      'euro',
+      'US dollar',
+      'euro to',
+      'euro to dollar to yen',
+      'euroto dollar',
+      'dollar in us dollars',
+      'Dollar General',
+    ])
       expect(currencyPair(text)).toBeUndefined();
   });
 });
