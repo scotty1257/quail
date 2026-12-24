@@ -378,6 +378,47 @@ describe('a conversation deleted on another device while it is on screen', () =>
     await p.leave();
   });
 
+  it('leaves what was said in Talk in the message box when the owner leaves before it is written down', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('end'));
+    await p.leave();
+    const said: string[] = [];
+    const left = p.unsentStore.live(undefined, { add: () => {}, error: (m) => said.push(m) });
+    await written(' count the owls ');
+    left();
+    expect(p.unsentStore.get('d')?.text).toBe('count the owls');
+    expect(p.unsentStore.get()).toBeUndefined();
+    expect(p.asked).not.toContain('turn.submit');
+    expect(said).toEqual([
+      'What you said in another conversation was not sent, because you left it. It is in that conversation’s message box.',
+    ]);
+  });
+
+  it('says that what was said in Talk could not be written down once the owner had left', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('end'));
+    await p.leave();
+    await written(new Error('The speech model stopped.'));
+    const said: string[] = [];
+    p.unsentStore.live('d', { add: () => {}, error: (m) => said.push(m) })();
+    expect(said).toEqual(['What you said last was not written down: The speech model stopped.']);
+  });
+
+  it('keeps nothing of Talk that the owner turned off while it was writing down', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('end'));
+    await p.click('Turn Talk off');
+    await p.leave();
+    await written('count the owls');
+    expect(p.unsentStore.get('d')).toBeUndefined();
+  });
+
   it('says on New that dictated words could not be written down once their box had gone', async () => {
     const p = await shown(undefined, { voice: true });
     const written = writesDown();

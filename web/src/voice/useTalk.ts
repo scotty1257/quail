@@ -19,8 +19,6 @@ import {
 /** Silence in Talk mode that ends a clip and starts a fresh one (and counts toward the two minutes). */
 const NO_SPEECH_MS = 8000;
 
-const NOT_SENT = 'What you said was not sent.';
-
 type Blocks = readonly { kind: string; turnId?: string; text?: string }[];
 
 export interface TalkInput {
@@ -54,8 +52,8 @@ export interface Talk {
 /**
  * Talk mode for one conversation: runs the loop talkStep describes (listen, write down, send with spoken: true,
  * speak the final answer, listen again), carrying out its effects on the mic, the engine and the speaker. It turns
- * off when the conversation is left or is gone; what was said and could not be sent goes to the message box. With
- * Talk off, a finished answer is still read aloud when "Read answers aloud" is on.
+ * off when the conversation is left or is gone; what was said and not sent by then goes to the message box. With Talk
+ * off, a finished answer is still read aloud when "Read answers aloud" is on.
  */
 export function useTalk(input: TalkInput): Talk {
   const [state, setState] = useState<TalkState>(TALK_OFF);
@@ -69,7 +67,7 @@ export function useTalk(input: TalkInput): Talk {
   const here = useRef(true);
   /** Somebody spoke in the clip being recorded. */
   const heard = useRef(false);
-  /** The words of the clip that is being written down. */
+  /** The words of the clip that is being written down, until somebody has them. */
   const writing = useRef<Promise<string> | undefined>(undefined);
   /** Counts mic openings, so events from a closed one are ignored. */
   const micRun = useRef(0);
@@ -139,14 +137,15 @@ export function useTalk(input: TalkInput): Talk {
         if (!open) return dispatch({ type: 'transcribed', text: '' });
         const words = open.finish();
         writing.current = words;
-        words
-          .finally(() => {
-            if (writing.current === words) writing.current = undefined;
-          })
-          .then(
-            (text) => dispatch({ type: 'transcribed', text }),
-            (e) => dispatch({ type: 'failed', message: voiceErrorText(e) }),
-          );
+        const heardAs = (event: TalkEvent) => {
+          if (writing.current !== words) return;
+          writing.current = undefined;
+          dispatch(event);
+        };
+        words.then(
+          (text) => heardAs({ type: 'transcribed', text }),
+          (e) => heardAs({ type: 'failed', message: voiceErrorText(e) }),
+        );
         return;
       }
       case 'send':
@@ -209,30 +208,36 @@ export function useTalk(input: TalkInput): Talk {
     dispatch({ type: 'approval', waiting: input.approvalWaiting });
   }, [input.approvalWaiting, dispatch]);
 
+  /** Turns Talk off for the owner, who did not: `words` go to the message box of the conversation they were for. */
+  const endTalk = useCallback(
+    (sessionId: string, words = writing.current) => {
+      writing.current = undefined;
+      words?.then(
+        (text) => text.trim() && giveBackSpoken(sessionId, text.trim()),
+        (e) => {
+          const lost = unheardLine(voiceErrorText(e));
+          if (here.current) latest.current.onError(lost);
+          else unsentStore.fail(sessionId, lost, lost);
+        },
+      );
+      dispatch({ type: 'switch', on: false, now: Date.now() });
+    },
+    [dispatch],
+  );
+
   // Before the effect after this one closes the mic: a sentence it cuts off is written down too, but not a clip in which
   // nobody spoke, as a speech model makes words up for silence. One sent already comes back by its refusal ('send').
   useEffect(() => {
     if (!input.gone) return;
-    const { sessionId, onError } = latest.current;
-    const words = writing.current ?? (heard.current ? closeMic()?.finish() : undefined);
-    words?.then(
-      (text) => text.trim() && giveBackSpoken(sessionId, text.trim(), new Error(NOT_SENT)),
-      (e) => {
-        const lost = unheardLine(voiceErrorText(e));
-        if (here.current) onError(lost);
-        else unsentStore.fail(sessionId, lost, lost);
-      },
-    );
-    dispatch({ type: 'switch', on: false, now: Date.now() });
-  }, [input.gone, closeMic, dispatch]);
+    endTalk(latest.current.sessionId, writing.current ?? (heard.current ? closeMic()?.finish() : undefined));
+  }, [input.gone, closeMic, endTalk]);
 
   useEffect(() => {
-    if (!input.available) dispatch({ type: 'switch', on: false, now: Date.now() });
-  }, [input.available, dispatch]);
+    if (!input.available) endTalk(latest.current.sessionId);
+  }, [input.available, endTalk]);
 
-  // Leaving the conversation turns Talk off, closing the mic and stopping speech.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new conversation is the only thing that ends Talk here.
-  useEffect(() => () => dispatch({ type: 'switch', on: false, now: Date.now() }), [input.sessionId]);
+  // Leaving the conversation closes the mic and stops speech. A sentence it cuts off goes, as a recording does.
+  useEffect(() => () => endTalk(input.sessionId), [input.sessionId, endTalk]);
 
   useEffect(() => {
     here.current = true;
@@ -244,6 +249,8 @@ export function useTalk(input: TalkInput): Talk {
   const toggle = useCallback(() => {
     const on = current.current.phase === 'off';
     if (on) stopSpeaking();
+    // Turned off by the owner: they want what is being written down no more.
+    else writing.current = undefined;
     dispatch({ type: 'switch', on, busy: latest.current.busy, now: Date.now() });
   }, [dispatch]);
 

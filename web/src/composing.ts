@@ -310,13 +310,20 @@ function saidElsewhere(unsent: UnsentStore, sessionId: string | undefined, e: un
   return mayHaveArrived(e) && untold ? untold : said;
 }
 
+const SPOKEN_UNSENT = 'What you said was not sent, because Talk ended first.';
+const SPOKEN_UNSENT_ELSEWHERE =
+  'What you said in another conversation was not sent, because you left it. It is in that conversation’s message box.';
+
 /**
  * What was said in Talk and not sent goes into its conversation's box, or New's when that conversation is gone, and
- * the page says why: Talk has no box of its own to put it back in.
+ * the page says why: Talk has no box of its own to put it back in. `e` is why the engine refused it; without one, Talk
+ * ended before it could be sent.
  */
-export function giveBackSpoken(sessionId: string, text: string, e: Error): void {
+export function giveBackSpoken(sessionId: string, text: string, e?: Error): void {
   unsentStore.arrive(sessionId, { text, attached: [], after: true });
-  unsentStore.fail(sessionId, e.message, saidElsewhere(unsentStore, sessionId, e, MESSAGE_UNSENT));
+  const ended = unsentStore.moved(sessionId) ? MOVED_UNSENT : SPOKEN_UNSENT_ELSEWHERE;
+  const elsewhere = e ? saidElsewhere(unsentStore, sessionId, e, MESSAGE_UNSENT) : ended;
+  unsentStore.fail(sessionId, e?.message ?? SPOKEN_UNSENT, elsewhere);
 }
 
 /** What was said and is lost, for a place that does not show the microphone it was said to. */
