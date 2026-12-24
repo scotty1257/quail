@@ -63,7 +63,8 @@ export class Watchdog {
    */
   waiting() {
     const limitSec = this.stallSec * WAITING_STALLS;
-    const left = this.lastProgress + limitSec * 1000 - Date.now();
+    // Not below 0: the clock may be past the limit (the Mac slept), and Node prints a warning for a negative wait.
+    const left = Math.max(0, this.lastProgress + limitSec * 1000 - Date.now());
     if (left > this.stallSec * 1000) return this.arm();
     this.arm(left, () => {
       this.waitedSec = Math.round(limitSec * 10) / 10;

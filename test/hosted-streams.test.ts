@@ -75,8 +75,8 @@ describe('a provider that sends keep-alive comments', () => {
     };
   };
   afterEach(() => {
+    vi.restoreAllMocks(); // first: a spy on a fake timer would put the fake back
     vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   it('is waited for, and its answer arrives', async () => {
@@ -100,6 +100,17 @@ describe('a provider that sends keep-alive comments', () => {
       ends: true,
       text: 'For 900s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.',
     });
+  });
+
+  it('is given up at once, with no timer set in the past, when a sleep of the Mac used up the time', () => {
+    vi.useFakeTimers();
+    const watch = new Watchdog(300);
+    vi.setSystemTime(Date.now() + 5000 * 1000);
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    watch.waiting();
+    expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([0]);
+    vi.advanceTimersByTime(1);
+    expect(watch).toMatchObject({ tripped: 'timeout', waitedSec: 900 });
   });
 
   it('is waited for by a side request too, as long and no longer', async () => {
