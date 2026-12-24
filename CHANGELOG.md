@@ -468,6 +468,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `read_file` reads files over 5 MB in parts, and UTF-16 text files are read as text, also when attached with @.
 - Switching an MCP server or a plugin on or off on the Extensions page now reaches your next conversation without Restart servers. Open conversations keep their tools.
 - Health and `/doctor` in the app no longer stop an MCP server that an open conversation is still using, or start one you switched off. A conversation that changes mode lets go of switched-off servers at once.
+- When two commands ask something at once, from one device or two, both questions are kept: the page shows them one after the other, a reload brings them back, and "Waiting for you" clears once they are answered.
 
 ## [0.4.0] - 2026-12-11
 
