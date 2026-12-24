@@ -175,13 +175,6 @@ export function readPortMessage(data: unknown): PortMessage {
   return undefined;
 }
 
-/**
- * How often, at most, a resize reaches the shell. Dragging the side column's handle refits the emulator every frame,
- * and each new grid would otherwise be a resize message and a SIGWINCH that makes the shell and a full-screen program
- * redraw; a tenth of a second keeps the shell close behind the drag without the storm.
- */
-export const RESIZE_WAIT_MS = 100;
-
 /** A shell's grid size. */
 export interface GridSize {
   cols: number;
@@ -189,68 +182,54 @@ export interface GridSize {
 }
 
 /**
- * Passes grid sizes on to `send` at most once every `waitMs`: the first change at once, then the latest one when the
- * wait is over, so the shell always ends on the emulator's last size. A size the shell already has is never sent, and
- * nothing is sent once disposed (the pane closed).
+ * How long a new size of the text stays, at least. Dragging the side column's handle changes the pane's on every frame,
+ * and each new grid makes the shell and a full-screen program draw again. The shell does it for the width it was told,
+ * so the text keeps that until the shell has answered (redraw.ts), which takes it some milliseconds.
  */
-export function coalescedResize(
-  first: GridSize,
-  send: (size: GridSize) => void,
-  waitMs = RESIZE_WAIT_MS,
-): { push(size: GridSize): void; dispose(): void } {
-  let sent = first;
-  let latest = first;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let disposed = false;
-  // Sends the latest size if the shell doesn't have it yet, and then waits before the next.
-  const flush = (): void => {
-    if (disposed || (latest.cols === sent.cols && latest.rows === sent.rows)) return;
-    sent = latest;
-    send(latest);
-    timer = setTimeout(() => {
-      timer = undefined;
-      flush();
-    }, waitMs);
-  };
-  return {
-    push(size) {
-      latest = size;
-      if (timer === undefined) flush();
-    },
-    dispose() {
-      disposed = true;
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
-    },
-  };
-}
+export const RESIZE_WAIT_MS = 100;
 
-/** A refit that takes longer than this is felt in a drag, which asks for one on every frame. */
+/** A refit that takes longer than this is felt in a drag. */
 const SLOW_FIT_MS = 30;
 
-/** How long the size must have stayed the same before a slow refit. */
+/** How long the pane's size must have stayed the same before a slow refit. */
 export const FIT_REST_MS = 120;
 
 /**
- * Calls `refit` at every change of size while that is quick, and once the size rests when the last one was slow: for a
- * new width, a long scrollback in many colours is written again (rewrap.ts), which can take some tenths of a second.
+ * Follows the pane's size with the text and the shell together: `fit` sizes the text and returns its grid, and `tell`
+ * passes that on to the shell when it is another than it has, `first` to begin with. The first change is followed at
+ * once and the next ones every RESIZE_WAIT_MS, so both always end on the last size. After a slow fit the next waits
+ * until the size rests: a long scrollback in many colours is written again (rewrap.ts), in some tenths of a second.
  */
-export function pacedFit(
-  refit: () => void,
+export function followSize(
+  first: GridSize,
+  o: { fit(): GridSize; tell(size: GridSize): void },
   now: () => number = () => performance.now(),
 ): { changed(): void; dispose(): void } {
+  let told = first;
   let took = 0;
+  let followed = Number.NEGATIVE_INFINITY;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const run = (): void => {
+  const follow = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
     const start = now();
-    refit();
-    took = now() - start;
+    const size = o.fit();
+    followed = now();
+    took = followed - start;
+    if (size.cols === told.cols && size.rows === told.rows) return;
+    told = size;
+    o.tell(size);
   };
   return {
     changed() {
-      clearTimeout(timer);
-      if (took <= SLOW_FIT_MS) run();
-      else timer = setTimeout(run, FIT_REST_MS);
+      if (took > SLOW_FIT_MS) {
+        clearTimeout(timer);
+        timer = setTimeout(follow, FIT_REST_MS);
+        return;
+      }
+      const wait = followed + RESIZE_WAIT_MS - now();
+      if (wait <= 0) follow();
+      else timer ??= setTimeout(follow, wait);
     },
     dispose: () => clearTimeout(timer),
   };

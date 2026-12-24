@@ -53,6 +53,11 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
   because some hundreds of the real ones made every write fail. When the library fails all the same, the pane keeps its
   last picture with the newest rows in view, and the shell, says so, and offers Restart, which asks first while a
   command runs.
+- **A new width:** ghostty wraps the rows again itself, in under 10 ms for 40,000 rows, but often leaves the cursor on
+  another character of its line, so it is sent back to its own (`reflow.ts`). A shell then draws the line being typed
+  again, and goes up to its start by the rows it had at the old width; until it has written, its moves are taken in
+  the rows it knew and made to where these are now (`redraw.ts`). So the text and the shell get each new width together,
+  at most one every 100 ms while the pane is dragged, and the shell's answer comes before the next.
 - **Many colours and links:** ghostty has room for 103 styles in a page of rows and moves a page that needs more, and
   its allocator hands the freed memory to the next page as it was. That gave wrong text, a failed write, or a new width
   that never came back. So once a terminal may have used more (`styles.ts`), the freed memory is zeroed after each write

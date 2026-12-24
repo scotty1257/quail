@@ -12,6 +12,7 @@
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { FitAddon, Ghostty, type GhosttyTerminal, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
+import type { StyledGrid } from './cells';
 import { type Clusters, clusterTable, type LaidOut } from './clusters';
 import { wholeCodes } from './codes';
 import { colorSlots, themed } from './colors';
@@ -21,7 +22,9 @@ import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addLinks } from './links';
 import { type Allocator, zeroAsWritten } from './memory';
-import { rewrap, type StyledGrid } from './rewrap';
+import { followRedraw } from './redraw';
+import { reflow } from './reflow';
+import { rewrap } from './rewrap';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
 import { outgrowth } from './styles';
@@ -168,17 +171,22 @@ function guarded(grid: GhosttyTerminal, wasm: Allocator, clusters: Clusters): Hi
   const whole = wholeCodes();
   const outgrowing = outgrowth();
   const standIns = clusters.writer();
+  const redraw = followRedraw(grid);
   let outgrown = false;
   grid.write = (data) => {
     if (typeof data !== 'string') return inner.write(data);
-    const output = standIns.write(whole(data));
+    const output = standIns.write(redraw.follow(whole(data)));
     outgrown = outgrowing(output, standIns.leftOver());
     if (outgrown) zeroFreed();
     inner.write(output);
   };
   grid.resize = (cols, rows) => {
-    if (cols === grid.cols || !outgrown) inner.resize(cols, rows);
-    else rewrap(inner, history, { cols, rows }, standIns.unfinished());
+    const size = { cols, rows };
+    redraw.resized(() => {
+      if (cols === grid.cols) inner.resize(cols, rows);
+      else if (outgrown) rewrap(inner, history, size, standIns.unfinished());
+      else reflow(inner, history, size);
+    });
   };
   return history;
 }

@@ -5,52 +5,25 @@
  * new width, and the rows are written again, as if the program had printed them now.
  */
 
-import { LINK_END, LINK_START } from './codes';
-import { colorCode, colorSlots } from './colors';
-import type { Grid, History } from './history';
-import { cellText } from './lines';
+import {
+  changedModes,
+  endOf,
+  isTaken,
+  moveTo,
+  NEW_ROW,
+  ORIGIN,
+  PLAIN,
+  type Row,
+  type StyledGrid,
+  shellRows,
+  styledText,
+  styleSet,
+  switched,
+  waitAfter,
+} from './cells';
+import { LINK_END } from './codes';
+import type { History } from './history';
 
-/** What is read of a cell. */
-interface StyledCell {
-  codepoint: number;
-  width: number;
-  grapheme_len: number;
-  fg_r: number;
-  fg_g: number;
-  fg_b: number;
-  bg_r: number;
-  bg_g: number;
-  bg_b: number;
-  flags: number;
-  hyperlink_id: number;
-}
-
-/** What is used of ghostty's terminal, besides what the history follows. */
-export interface StyledGrid extends Grid {
-  getCursor(): { x: number; y: number };
-  getMode(mode: number, ansi?: boolean): boolean;
-  getLine(y: number): StyledCell[] | null;
-  getScrollbackLine(y: number): StyledCell[] | null;
-  getGraphemeString(y: number, x: number): string;
-  getScrollbackGraphemeString(y: number, x: number): string;
-}
-
-/** The codes for the flags of a cell, by their bit. */
-const FLAGS = [1, 3, 4, 9, 7, 8, 5, 2];
-const PLAIN = '\x1b[0m';
-
-/** The modes that would change where the text goes, and how each is while it is written. */
-const MODES = [
-  { mode: 4, ansi: true, wanted: false }, // Text pushes the rest of the row along.
-  { mode: 69, ansi: false, wanted: false }, // Margins at the left and right.
-  { mode: 7, ansi: false, wanted: true }, // Text goes on in the next row.
-  { mode: 6, ansi: false, wanted: false }, // Rows count from the top of the part that scrolls.
-];
-const ORIGIN = MODES[3];
-const switched = (modes: typeof MODES, on: (m: (typeof MODES)[number]) => boolean): string =>
-  modes.map((m) => `\x1b[${m.ansi ? '' : '?'}${m.mode}${on(m) ? 'h' : 'l'}`).join('');
-
-const NEW_ROW = '\r\n';
 /** More than any page holds: ghostty gives each room for some 46,000. */
 const CELLS_PER_PAGE = 60_000;
 /** No style, no link, the plain characters. */
@@ -76,7 +49,7 @@ export function rewrap(
   size: { cols: number; rows: number },
   unfinished = '',
 ): void {
-  const changed = MODES.filter((m) => grid.getMode(m.mode, m.ansi) !== m.wanted);
+  const changed = changedModes(grid);
   // An escape code ends an unfinished one, and changing these modes sends the cursor to the first row.
   moveTo(grid, grid.getCursor(), `\x1b7${switched(changed, (m) => m.wanted)}`);
   let program: { screen: Screen; style: string } | undefined;
@@ -106,11 +79,6 @@ export function rewrap(
   if (unfinished) grid.write(unfinished);
 }
 
-/** Writes codes, then sends the cursor to a cell. */
-function moveTo(grid: StyledGrid, cell: { x: number; y: number }, codes = ''): void {
-  grid.write(`${codes}\x1b[${cell.y + 1};${cell.x + 1}H`);
-}
-
 /** The cursor, style and characters as they were last saved. That has a say in one of the modes too. */
 function asSaved(grid: StyledGrid): void {
   grid.write('\x1b8');
@@ -130,17 +98,7 @@ function takeShell(grid: StyledGrid, history: History): Screen {
     screen: kept,
     end: kept + grid.rows,
     cursor: { x: grid.getCursor().x, y: kept + grid.getCursor().y },
-    read(y) {
-      const above = y < kept;
-      const cells = (above ? grid.getScrollbackLine(y) : grid.getLine(y - kept)) ?? [];
-      const known = above ? history.runsOn(y) : y - kept + 1 < grid.rows && grid.isRowWrapped(y - kept + 1);
-      return {
-        cells,
-        cluster: (x) => (above ? grid.getScrollbackGraphemeString(y, x) : grid.getGraphemeString(y - kept, x)),
-        // Where nobody knows, a full row is taken to run on, as `continues` in emulator.ts does.
-        runsOn: known ?? isTaken(cells.at(-1)),
-      };
-    },
+    read: shellRows(grid, history),
   });
 }
 
@@ -167,7 +125,7 @@ function take(from: {
   screen: number;
   end: number;
   cursor: { x: number; y: number };
-  read(y: number): { cells: StyledCell[]; cluster(x: number): string; runsOn: boolean };
+  read(y: number): Row;
 }): Screen {
   const text = styledText();
   const whole = (y: number): string => {
@@ -201,15 +159,13 @@ function take(from: {
 function clear(grid: StyledGrid): string {
   const empty = `${NORMAL}\x1b[r\x1b[H\x1b[J`;
   grid.write(`\x1b7${empty}\x1b[3J`);
-  // Only a cell can say what the style is, so one is written with it.
   asSaved(grid);
-  grid.write('\x1b[Hx');
-  const cell = grid.getLine(0)?.[0];
+  const style = styleSet(grid, { x: 0, y: 0 });
   // The page that outgrew its room is still there, and the new size would move it. A new page has the usual size, so
   // the screen goes on to one, and the old ones are erased as rows above it.
   grid.write(`${NORMAL}${'\n'.repeat(Math.ceil(CELLS_PER_PAGE / grid.cols) + grid.rows)}`);
   grid.write(`${empty}\x1b[3J`);
-  return cell ? styledText().styleOf(cell) : '';
+  return style;
 }
 
 /**
@@ -230,78 +186,9 @@ function put(grid: StyledGrid, history: History, screen: Screen, style: string):
   if (screen.above && !screen.full && empty > 0) grid.write(`${NORMAL}${NEW_ROW.repeat(empty)}`);
 
   const y = Math.max(0, cursor.row - history.added());
-  if (waits && !screen.goesOn) {
-    // Only a character written on the last cell makes the cursor wait there.
-    const last = cells.findLastIndex((cell) => cell.width > 0);
-    const text = styledText().row(cells, (x) => grid.getGraphemeString(y, x), last);
-    grid.write(`${NORMAL}\x1b[${y + 1};${last + 1}H${text}${NORMAL}${style}`);
-  } else {
-    asSaved(grid);
-    moveTo(grid, waits ? { x: 0, y: Math.min(y + 1, grid.rows - 1) } : { x: cursor.x, y });
-  }
+  asSaved(grid);
+  if (waits && !screen.goesOn) waitAfter(grid, y, { cells, cluster: (x) => grid.getGraphemeString(y, x) }, style);
+  else moveTo(grid, waits ? { x: 0, y: Math.min(y + 1, grid.rows - 1) } : { x: cursor.x, y });
   // The shell's cursor is read from here again when a full-screen program is on top.
   grid.write('\x1b7');
-}
-
-/** Whether a character is in a cell, or the empty half of a wide one. */
-const isTaken = (cell: StyledCell | undefined): boolean =>
-  cell !== undefined && (cell.codepoint !== 0 || cell.width === 0);
-
-/** Where the text in a row ends: nothing was written after it. */
-const endOf = (cells: StyledCell[]): number => cells.findLastIndex(isTaken) + 1;
-
-const colorOf = (cell: StyledCell): number => (cell.fg_r << 16) | (cell.fg_g << 8) | cell.fg_b;
-const backgroundOf = (cell: StyledCell): number => (cell.bg_r << 16) | (cell.bg_g << 8) | cell.bg_b;
-
-/** Turns cells into text with the codes for their styles. It starts without a style and keeps the last one. */
-function styledText() {
-  const { fgColor, bgColor } = colorSlots();
-  let flags = 0;
-  let color = fgColor;
-  let background = bgColor;
-  let linked = false;
-  let startsLine = true;
-
-  /** The codes for a cell's style, or nothing when the one before it had the same. */
-  const styleOf = (cell: StyledCell): string => {
-    let codes = '';
-    const [fg, bg] = [colorOf(cell), backgroundOf(cell)];
-    if (cell.flags !== flags || fg !== color || bg !== background) {
-      [flags, color, background] = [cell.flags, fg, bg];
-      const set = FLAGS.filter((_, bit) => flags & (1 << bit));
-      codes = `\x1b[${[0, ...set, colorCode(fg, 'color'), colorCode(bg, 'background')].join(';')}m`;
-    }
-    if (cell.hyperlink_id > 0 !== linked) {
-      linked = !linked;
-      codes += linked ? LINK_START : LINK_END;
-    }
-    return codes;
-  };
-
-  return {
-    styleOf,
-    /** The cells from one to before another, less what is empty at the end of the row. */
-    row(cells: StyledCell[], cluster: (x: number) => string, from = 0, to = cells.length): string {
-      const end = to === cells.length ? endOf(cells) : to;
-      const last = cells.at(-1);
-      let text = '';
-      // A row coloured to its end was erased with that colour, and is again, before the text comes.
-      if (startsLine && to === cells.length && end < to && last && backgroundOf(last) !== bgColor) {
-        text += `${styleOf(last)}\x1b[K`;
-      }
-      for (let x = from; x < end; x++) {
-        const cell = cells[x];
-        if (cell.width > 0) text += styleOf(cell) + cellText(cell, () => cluster(x));
-      }
-      if (end > from) startsLine = false;
-      return text;
-    },
-    /** A line break, without a style: the new row would take on its background. */
-    newRow(): string {
-      const plain = flags === 0 && color === fgColor && background === bgColor;
-      const codes = `${plain ? '' : PLAIN}${linked ? LINK_END : ''}`;
-      [flags, color, background, linked, startsLine] = [0, fgColor, bgColor, false, true];
-      return codes + NEW_ROW;
-    },
-  };
 }

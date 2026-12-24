@@ -1492,6 +1492,98 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     ]);
   }, 60_000);
 
+  /**
+   * What a shell sends when it hears of a new width, as page code: zsh 5.9 and bash 3.2 as they were heard to, and a
+   * third way with the cursor at the line's start. It goes up by the rows its line had at the width before, `was`, and
+   * writes the prompt and the command again.
+   */
+  const SHELLS = {
+    zsh: "(line, was) => up(line, was) + '\\r\\r\\x1b[0m\\x1b[27m\\x1b[24m\\x1b[J' + line",
+    'zsh, below another line of its prompt,':
+      "(line, was) => up(line, was) + '\\r\\r\\x1b[A\\x1b[0m\\x1b[27m\\x1b[24m\\x1b[Jout 39\\r\\n' + line",
+    bash: "(line, was, cols) => '\\r\\x1b[K' + up(line, was) + line.replace(new RegExp('(?<=^(?:.{' + cols + '})+)(.)', 'g'), '$1\\r$1')",
+    'a shell that first goes to the end of the line':
+      "(line, was, cols) => '\\n'.repeat(rows(line, was)) + '\\r\\x1b[K' + up(line, was) + line + home(line, cols)",
+  };
+
+  it.each(Object.entries(SHELLS))(
+    'shows the command once, and every row above it, when %s draws it again at a new width',
+    async (name, redraw) => {
+      const got = await inTerminal(`
+        ${richPage(RICH['a link a line'])}
+        const rows = (line, cols) => Math.floor((line.length - 1) / cols);
+        const up = (line, cols) => '\\x1b[A'.repeat(rows(line, cols));
+        const home = (line, cols) => up(line, cols) + '\\r\\x1b[2C';
+        const redraw = ${redraw};
+        const wrong = [];
+        for (const rich of [false, true]) for (const tall of [1, 2, 3, 4, 5]) {
+          emu.write('\\x1b[2J\\x1b[3J\\x1b[H');
+          toCols(80);
+          const out = Array.from({ length: 40 }, (_, i) => 'out ' + i);
+          const line = '% ' + 'some command '.repeat(40).slice(0, 80 * (tall - 1) + 30).trim();
+          emu.write(out.map((text) => (rich ? link('x', text) : text) + '\\r\\n').join('') + line);
+          if (${name.startsWith('a shell')}) emu.write(home(line, 80));
+          let was = 80;
+          for (const cols of [60, 100, 47, 48, 120, 80]) {
+            toCols(cols);
+            emu.write(redraw(line, was, cols));
+            was = cols;
+            const { scrollback, screen } = emu.text();
+            const shown = [...scrollback, ...screen].filter(Boolean);
+            if (shown.join('|') !== [...out, line].join('|')) wrong.push({ rich, tall, cols, shown: shown.slice(37) });
+          }
+        }
+        return { wrong: wrong.length, first: wrong[0] };
+      `);
+      expect(got).toEqual({ wrong: 0 });
+    },
+    60_000,
+  );
+
+  it('leaves the cursor on its character at a new width', async () => {
+    const got = await inTerminal(`
+      ${richPage(RICH['a link a line'])}
+      const wrong = [];
+      let tries = 0;
+      const letters = (n, first = 0) => Array.from({ length: n }, (_, i) => String.fromCharCode(97 + ((first + i) % 26))).join('');
+      for (const above of [3, 60]) for (const was of [80, 47]) for (const cols of [40, 60, 70, 80, 140]) {
+        for (const [length, back] of [[20, 0], [80, 0], [81, 0], [140, 0], [160, 0], [230, 0], [230, 45], [140, 60], [140, 20]]) {
+          emu.write('\\x1b[0m\\x1b(B\\x1b[2J\\x1b[3J\\x1b[H');
+          toCols(was);
+          const up = Math.floor((length - 1) / was) - Math.floor((length - back) / was);
+          emu.write('above\\r\\n'.repeat(above) + letters(length));
+          if (back) emu.write('\\x1b[A'.repeat(up) + '\\x1b[' + (((length - back) % was) + 1) + 'G');
+          toCols(cols);
+          // What comes next is written at the cursor, with the characters for drawing lines if the program set them.
+          emu.write('\\x1b(0qq\\x1b(B');
+          const right = letters(length - back) + '──' + letters(Math.max(0, back - 2), length - back + 2);
+          const line = emu.text().screen.filter(Boolean).at(-1);
+          tries++;
+          if (line !== right) wrong.push({ above, was, cols, length, back, line, right });
+        }
+      }
+      return { tries, wrong: wrong.length, first: wrong[0] };
+    `);
+    expect(got).toEqual({ tries: 180, wrong: 0 });
+  }, 60_000);
+
+  it('still draws lines after a new width that the characters for it end at the edge of', async () => {
+    const got = await inTerminal(`
+      ${richPage(RICH['a link a line'])}
+      const seen = [];
+      for (const start of ['', link('x', 'rich') + '\\r\\n']) for (const [on, off] of [['\\x1b(0', '\\x1b(B'], ['\\x1b)0\\x0e', '\\x0f']]) {
+        emu.write('\\x1b[2J\\x1b[3J\\x1b[H' + start);
+        toCols(80);
+        emu.write(on + 'q'.repeat(60));
+        toCols(60);
+        emu.write('qqx' + off + 'x');
+        seen.push(emu.text().screen.filter(Boolean).at(-1).slice(58));
+      }
+      return seen;
+    `);
+    expect(got).toEqual(['────│x', '────│x', '────│x', '────│x']);
+  }, 60_000);
+
   it('still tells lines apart when old rows go while a colour code is half written', async () => {
     const got = await inTerminal(
       `

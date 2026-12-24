@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   readSideWidth,
   SIDE_DEFAULT,
@@ -14,7 +14,7 @@ import {
   TRANSCRIPT_MIN,
   writeSideWidth,
 } from '../web/src/sidepane';
-import { coalescedResize, FIT_REST_MS, pacedFit } from '../web/src/terminal/pane';
+import { FIT_REST_MS, followSize, RESIZE_WAIT_MS } from '../web/src/terminal/pane';
 import { SideRow } from '../web/src/views/SideRow';
 import { declaredAtTop, lengthPx } from './css';
 
@@ -116,74 +116,79 @@ describe('the remembered width', () => {
   });
 });
 
-describe("the terminal's resizes during a drag", () => {
+describe("the terminal's sizes during a drag", () => {
+  beforeEach(() => void vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('sends the first change at once, then at most one per wait, always ending on the last size', () => {
-    vi.useFakeTimers();
-    const sent: string[] = [];
-    const resize = coalescedResize({ cols: 80, rows: 24 }, (s) => sent.push(`${s.cols}x${s.rows}`), 100);
-    resize.push({ cols: 80, rows: 24 });
-    expect(sent).toEqual([]);
-    resize.push({ cols: 82, rows: 24 });
-    expect(sent).toEqual(['82x24']);
-    resize.push({ cols: 84, rows: 24 });
-    resize.push({ cols: 86, rows: 24 });
-    resize.push({ cols: 88, rows: 24 });
-    expect(sent).toEqual(['82x24']);
-    vi.advanceTimersByTime(100);
-    expect(sent).toEqual(['82x24', '88x24']);
-    vi.advanceTimersByTime(500);
-    expect(sent).toEqual(['82x24', '88x24']);
-    resize.push({ cols: 90, rows: 30 });
-    expect(sent).toEqual(['82x24', '88x24', '90x30']);
-  });
-
-  it('sends nothing once the pane is gone', () => {
-    vi.useFakeTimers();
-    const sent: unknown[] = [];
-    const resize = coalescedResize({ cols: 80, rows: 24 }, (s) => sent.push(s), 100);
-    resize.push({ cols: 82, rows: 24 });
-    resize.push({ cols: 90, rows: 24 });
-    resize.dispose();
-    vi.advanceTimersByTime(1000);
-    resize.push({ cols: 100, rows: 24 });
-    expect(sent).toEqual([{ cols: 82, rows: 24 }]);
-  });
-
-  it('refits the text at every change while that is quick, and only once the drag rests when it is slow', () => {
-    vi.useFakeTimers();
-    let clock = 0;
-    let takes = 5;
-    let fits = 0;
-    const refit = pacedFit(
-      () => {
-        fits++;
-        clock += takes;
+  /** A pane at 80 columns: `drag(cols)` changes its size, `fits` and `told` are what followed, `takes` how slow a fit is. */
+  const pane = () => {
+    const told: string[] = [];
+    const at = { cols: 80, rows: 24, takes: 5, fits: 0, clock: 0 };
+    const following = followSize(
+      { cols: 80, rows: 24 },
+      {
+        fit() {
+          at.fits++;
+          at.clock += at.takes;
+          return { cols: at.cols, rows: at.rows };
+        },
+        tell: (size) => told.push(`${size.cols}x${size.rows}`),
       },
-      () => clock,
+      () => at.clock,
     );
-    for (let i = 0; i < 3; i++) refit.changed();
-    expect(fits).toBe(3);
-    takes = 200;
-    for (let i = 0; i < 4; i++) refit.changed();
-    expect(fits).toBe(4);
-    vi.advanceTimersByTime(FIT_REST_MS - 1);
-    refit.changed();
-    vi.advanceTimersByTime(FIT_REST_MS - 1);
-    expect(fits).toBe(4);
-    takes = 5;
-    vi.advanceTimersByTime(1);
-    expect(fits).toBe(5);
-    // Quick again: the next change is followed at once.
-    refit.changed();
-    expect(fits).toBe(6);
-    takes = 200;
-    refit.changed();
-    refit.changed();
-    refit.dispose();
-    vi.advanceTimersByTime(1000);
-    expect(fits).toBe(7);
+    const drag = (cols: number, rows = 24) => {
+      Object.assign(at, { cols, rows });
+      following.changed();
+    };
+    const pass = (ms: number) => {
+      at.clock += ms;
+      vi.advanceTimersByTime(ms);
+    };
+    return { at, told, drag, pass, dispose: following.dispose };
+  };
+
+  it('gives the text and the shell each size together: the first at once, then one per wait, and the last one', () => {
+    const { at, told, drag, pass } = pane();
+    drag(80);
+    expect([at.fits, told]).toEqual([1, []]);
+    pass(RESIZE_WAIT_MS);
+    drag(82);
+    expect([at.fits, told]).toEqual([2, ['82x24']]);
+    for (const cols of [84, 86, 88]) drag(cols);
+    pass(RESIZE_WAIT_MS - 1);
+    expect([at.fits, told]).toEqual([2, ['82x24']]);
+    pass(1);
+    expect([at.fits, told]).toEqual([3, ['82x24', '88x24']]);
+    pass(500);
+    expect(at.fits).toBe(3);
+    drag(90, 30);
+    expect(told).toEqual(['82x24', '88x24', '90x30']);
+  });
+
+  it('follows nothing once the pane is gone', () => {
+    const { at, told, drag, pass, dispose } = pane();
+    drag(82);
+    drag(90);
+    dispose();
+    pass(1000);
+    expect([at.fits, told]).toEqual([1, ['82x24']]);
+  });
+
+  it('waits until the size rests after a slow fit, and goes on as before after a quick one', () => {
+    const { at, told, drag, pass } = pane();
+    at.takes = 200;
+    drag(82);
+    drag(84);
+    pass(FIT_REST_MS - 1);
+    drag(86);
+    pass(FIT_REST_MS - 1);
+    expect([at.fits, told]).toEqual([1, ['82x24']]);
+    at.takes = 5;
+    pass(1);
+    expect([at.fits, told]).toEqual([2, ['82x24', '86x24']]);
+    pass(RESIZE_WAIT_MS);
+    drag(88);
+    expect(told).toEqual(['82x24', '86x24', '88x24']);
   });
 });
 

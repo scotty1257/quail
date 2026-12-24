@@ -20,10 +20,9 @@ import {
   shellsElsewhere,
 } from '../terminal/live';
 import {
-  coalescedResize,
   exitLine,
+  followSize,
   PORT_NEVER_CAME,
-  pacedFit,
   portRendezvous,
   readPortMessage,
   TERMINAL_LOST,
@@ -162,17 +161,17 @@ function startTerminal(
       if (action === undefined) return 'shell';
       return action === 'app' ? 'app' : 'pane';
     });
-    // The emulator refits every frame the box changes size (dragging the side column's handle, or moving to another
-    // page's column), or less often when it is slow to; the shell hears of it at most every RESIZE_WAIT_MS, and always
-    // of the last size.
-    const resize = coalescedResize(size, (next) => terminal.resize(opened.id, next.cols, next.rows));
-    const refit = pacedFit(() => resize.push(emu.fit()));
-    const observer = new ResizeObserver(() => refit.changed());
+    // The box changes size on every frame while the side column's handle is dragged, and when another page's column
+    // takes the pane.
+    const following = followSize(size, {
+      fit: emu.fit,
+      tell: (next) => terminal.resize(opened.id, next.cols, next.rows),
+    });
+    const observer = new ResizeObserver(following.changed);
     observer.observe(element);
     undo.push(() => {
       observer.disconnect();
-      refit.dispose();
-      resize.dispose();
+      following.dispose();
     });
     // The emulator may have failed since it was made.
     if (!emulator) return;
