@@ -38,6 +38,10 @@ export class TurnState {
    * and not asked again, since the taint stays for the rest of the conversation.
    */
   heavyRefused = false;
+  /** The heavy model couldn't answer a request for advice this turn, for a reason that won't pass: not asked again. */
+  heavyFailed = false;
+  /** The model a handover took the turn from, for as long as the heavy one has it: the way back if that one fails. */
+  handedOverFrom?: string;
   /** Something in the current step failed; a clean step resets the strikes. */
   stepFailed = false;
   /** Automatic `verify` checks that failed this turn (capped by checks.maxRounds). */

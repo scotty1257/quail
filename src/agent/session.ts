@@ -127,7 +127,7 @@ import { withSpokenContext } from './spoken';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
-import { abortableDelay, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
+import { abortableDelay, hostedBusy, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
@@ -1471,6 +1471,7 @@ export class Session {
       await abortableDelay(wait, opts.signal);
       return 'retry';
     }
+    if (failed === 'hand_back') return yield* this.handBack(state, (failure as Error).message);
     if (failed) {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
@@ -1552,6 +1553,7 @@ export class Session {
             ? `hit the ${cap}-token limit while thinking`
             : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
+      if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`);
       yield {
         type: 'notice',
         text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
@@ -1865,14 +1867,38 @@ export class Session {
   }
 
   /**
+   * The heavy model has the turn and can't answer: give it back to the model it came from, which carries on from what
+   * is in the history. The turn doesn't move a second time (`escalated` stays set).
+   */
+  private async *handBack(state: TurnState, why: string): AsyncGenerator<AgentEvent, 'retry'> {
+    const heavy = this.model;
+    const from = state.handedOverFrom ?? heavy;
+    state.handedOverFrom = undefined;
+    state.partial = '';
+    state.cutOffRetried = false; // the other model gets its own tries at this step
+    state.badToolCallRetried = false;
+    state.hostedRetries = 0;
+    if (!remoteModel(heavy)) await makeRoomFor(this.config.host, from); // the GPU is the small model's again
+    this.model = from;
+    this.nextStep = 'retry';
+    yield {
+      type: 'notice',
+      text: `${heavy} couldn't answer: ${why.replace(/\.$/, '')}. ${from} carries on with the turn.`,
+      discard: true,
+    };
+    return 'retry';
+  }
+
+  /**
    * The heavy model a stuck turn may turn to, or undefined. A handover and a consult both send it the conversation,
    * so both pass these checks: a heavy model is set and is another model, the move is not from a hosted model to a
-   * local one (mayEscalateTo), the model is installed or its API key is set, and the conversation may leave for it
-   * (sendsOutTo). That last refusal is said once a turn.
+   * local one (mayEscalateTo), it didn't fail this turn already, the model is installed or its API key is set, and the
+   * conversation may leave for it (sendsOutTo). That last refusal is said once a turn.
    */
   private async *escalationTarget(state: TurnState): AsyncGenerator<AgentEvent, string | undefined> {
     const heavy = this.config.models.heavy;
-    if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy) || state.heavyRefused) return;
+    if (!heavy || this.model === heavy || !this.mayEscalateTo(heavy)) return;
+    if (state.heavyRefused || state.heavyFailed) return;
     const remote = remoteModel(heavy);
     const installed = remote
       ? !missingKey(remote)
@@ -1938,6 +1964,8 @@ export class Session {
     } catch (e) {
       if (signal?.aborted) throw e;
       failure = (e as Error).message;
+      // Handing the turn to a model that just said no would end it with the same error. A busy one may be free by then.
+      state.heavyFailed = !hostedBusy(e, this.config, heavy);
     } finally {
       this.nextStep = prevStep;
       if (local) await makeRoomFor(this.config.host, this.model);
@@ -1975,6 +2003,7 @@ export class Session {
     }
     state.escalated = true;
     const from = this.model;
+    state.handedOverFrom = from;
     await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
     this.model = heavy;
     state.refused.reset();

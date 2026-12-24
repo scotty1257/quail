@@ -41,4 +41,22 @@ describe('stepFailure', () => {
     const cancelled = AbortSignal.abort();
     expect(() => stepFailure(new BackendError('cut', 'truncated'), state(), cancelled, config, 'small')).toThrow();
   });
+
+  it('gives the turn back from a heavy model it was handed to, once nothing else helps', () => {
+    const s = state();
+    s.handedOverFrom = 'small';
+    const heavy = 'openrouter/x';
+    expect(stepFailure(new BackendError('no credit', 'bad_request', 402), s, live, config, heavy)).toBe('hand_back');
+    // The usual tries come first.
+    expect(stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, heavy)).toBe('hosted_busy');
+    s.hostedRetries = HOSTED_RETRIES;
+    expect(stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, heavy)).toBe('hand_back');
+    expect(stepFailure(new BackendError('xml', 'bad_tool_call'), s, live, config, heavy)).toBe('bad_tool_call');
+    s.badToolCallRetried = true;
+    expect(stepFailure(new BackendError('xml', 'bad_tool_call'), s, live, config, heavy)).toBe('hand_back');
+    // Not a request that failed: a fault in quail itself, or Esc.
+    expect(() => stepFailure(new TypeError('undefined'), s, live, config, heavy)).toThrow(TypeError);
+    const stopped = AbortSignal.abort();
+    expect(() => stepFailure(new BackendError('no', 'bad_request', 402), s, stopped, config, heavy)).toThrow();
+  });
 });

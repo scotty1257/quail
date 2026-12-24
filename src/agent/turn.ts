@@ -10,8 +10,11 @@ import type { TurnState } from './turnstate';
  * retry itself).
  */
 
-/** What a failed step does next: redo it ('cut_off', 'bad_tool_call', 'hosted_busy') or restart the server (an Error). */
-export type StepFailure = 'cut_off' | 'bad_tool_call' | 'hosted_busy' | Error;
+/**
+ * What a failed step does next: redo it ('cut_off', 'bad_tool_call', 'hosted_busy'), give the turn back to the model
+ * it was handed over from ('hand_back') or restart the server (an Error).
+ */
+export type StepFailure = 'cut_off' | 'bad_tool_call' | 'hosted_busy' | 'hand_back' | Error;
 
 /**
  * How many times one step is asked again after a hosted provider fails it in a way that clears by itself. With the
@@ -57,7 +60,9 @@ export function hostedBusy(e: unknown, config: Config, model: string): boolean {
  * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
  * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
  * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429, 5xx or
- * dropped connection, asked again up to HOSTED_RETRIES times with a doubling wait. Anything else is rethrown.
+ * dropped connection, asked again up to HOSTED_RETRIES times with a doubling wait. When none of that helps and the
+ * request went to a heavy model the turn was handed to, the model it came from takes it back ('hand_back'). Anything
+ * else is rethrown.
  */
 export function stepFailure(
   e: unknown,
@@ -67,8 +72,10 @@ export function stepFailure(
   model: string,
 ): StepFailure {
   if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried) return 'cut_off';
+  const canHandBack = e instanceof BackendError && state.handedOverFrom !== undefined && !signal.aborted;
   if (e instanceof BackendError && e.kind === 'bad_tool_call' && !signal.aborted) {
     if (!state.badToolCallRetried) return 'bad_tool_call';
+    if (canHandBack) return 'hand_back';
     throw new BackendError(
       `${model} wrote a tool call the server couldn't read, twice in a row (${e.message}). Try again, or switch to another model with /model.`,
       'bad_tool_call',
@@ -82,8 +89,9 @@ export function stepFailure(
     e instanceof BackendError &&
     e.kind === 'unavailable' &&
     restartableServer(config, model) !== undefined;
-  if (!restartable) throw e;
-  return e;
+  if (restartable) return e;
+  if (canHandBack) return 'hand_back';
+  throw e;
 }
 
 /** Waits `ms`, or less when `signal` aborts (the step then sees the abort as usual). */
