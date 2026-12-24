@@ -9,6 +9,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { resumeSession, savedConversation } from '../src/interaction/lifecycle';
 import { runCommand } from '../src/interaction/slash';
 import type { CommandHost } from '../src/interaction/slash/host';
+import { estimateTokens } from '../src/llm/tokens';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -265,6 +266,37 @@ describe('the size of a reopened conversation', () => {
     const events = await send(again, 'Colour?');
     expect(events.some((e) => e.type === 'compacting')).toBe(true);
     expect(fake.requests[0].format).toBeDefined();
+  });
+
+  it.each([
+    ['after a reopening', (s: Session) => resumeSession(newSession(), store.loadSession(s.id)!)],
+    ['after a switch of model', (s: Session) => s],
+  ])('does not count images that are left out, and is not compacted for them, %s', async (_when, goOn) => {
+    const s = await talked();
+    fake.script = [{ content: 'Square.' }];
+    await send(s, 'Shape?');
+    s.lastPromptTokens = s.contextBudget - 10;
+    s.save();
+    fake.capabilities = ['completion', 'tools'];
+    const again = goOn(s);
+    fake.script = [{ content: 'Grey.' }];
+    const events = await send(again, 'Colour?');
+    expect(events.some((e) => e.type === 'compacting')).toBe(false);
+    expect(fake.requests.at(-1)?.messages.some((m) => m.images)).toBe(false);
+  });
+
+  it('is still compacted when its words alone don’t fit', async () => {
+    const s = await talked();
+    let notes = 'Keep these numbers: ';
+    for (let i = 0; estimateTokens(notes) < s.contextBudget; i += 100)
+      notes += Array.from({ length: 100 }, (_, k) => i + k).join(' ');
+    fake.script = [{ content: 'Kept.' }];
+    await send(s, notes);
+    s.lastPromptTokens = s.contextBudget - 10;
+    s.save();
+    fake.capabilities = ['completion', 'tools'];
+    const events = await send(resumeSession(newSession(), store.loadSession(s.id)!), 'Colour?');
+    expect(events.some((e) => e.type === 'compacting')).toBe(true);
   });
 
   it('counts as unknown when it was saved without one, or as something that is no count', async () => {

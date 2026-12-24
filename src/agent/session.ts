@@ -1167,7 +1167,7 @@ export class Session {
 
   /**
    * Whether to summarize the history before the next request, make room without a continuation of it ('trim'), or
-   * neither. A conversation not counted yet (just resumed, or cut) that fits is left alone: the server has to read it
+   * neither. A conversation not counted yet (just cut, or saved without a count) that fits is left alone: the server has to read it
    * once anyway, and the summary after that is a cache hit.
    */
   shouldCompact(): 'summarize' | 'trim' | false {
@@ -1571,6 +1571,7 @@ export class Session {
 
   /** compact() for a turn, whose step still needs what a refusal taught it about the window. */
   private async compactInTurn(signal?: AbortSignal, o: CompactOptions = {}): Promise<CompactOutcome> {
+    if (!this.compactionPlan(o.budget)) return 'nothing';
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
     for await (const ev of this.leaveOutUnseenPictures(signal)) if (ev.type === 'notice') o.tell?.(ev.text);
     const asked = this.conversation.view;
@@ -2014,7 +2015,6 @@ export class Session {
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
       yield { type: 'notice', text };
-    yield* this.leaveOutUnseenPictures(opts.signal);
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -2047,6 +2047,7 @@ export class Session {
     const userMsg = ownersMessage(extra ? `${extra}\n\n${input}` : input, opts);
     if (this.pins) userMsg.pins = this.pins;
     const from = this.conversation.view.position();
+    const hadPictures = this.conversation.view.messages.some((m) => m.images?.length);
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     this.arriving = undefined;
     if (opts.waited) this.savedCopy.holds(opts.waited);
@@ -2056,6 +2057,8 @@ export class Session {
     if (gone) yield gone;
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
+    // This message's own were checked as it was readied. Asked again, a server that never answers holds it twice as long.
+    if (hadPictures) yield* this.leaveOutUnseenPictures(opts.signal);
     if (this.textHeldBack !== undefined) state.sentBack = 'now';
     this.running = { state, from };
 
@@ -2185,6 +2188,8 @@ export class Session {
    * no answer that isn't there at once: a message without an image never waits long for it, and `signal` ends the wait.
    * Changes sent bytes only after a switch, which has to read the conversation again anyway. The owner is told what was left
    * out. Every way to a request on another model passes here first: a turn, a /compact, a handover and its way back.
+   * The size last counted had the pictures in it, so without them the conversation is taken for its words, or it would
+   * be compacted for room it doesn't need. The frozen prefix is part of that size, so this comes once it is settled.
    */
   private async *leaveOutUnseenPictures(
     signal: AbortSignal = new AbortController().signal,
@@ -2198,7 +2203,9 @@ export class Session {
     const seen = leaveOutUnseen(messages, { model, sees, server: serverOf(host, model) });
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
     const text = applied.ok && pictureNotice(messages, seen, model);
-    if (text) yield { type: 'notice', text };
+    if (!text) return;
+    this.lastPromptTokens = Math.min(this.promptTokens(), this.promptEstimate(model));
+    yield { type: 'notice', text };
   }
 
   /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
