@@ -406,6 +406,14 @@ export function undoLastEvent(origin: string): MemoryEvent | undefined {
   });
 }
 
+/** The newest change that can be undone, whichever device's name it carries: undoLastEvent takes one device's only. */
+export function newestUndoable(): MemoryEvent | undefined {
+  const row = getDb()
+    .prepare('SELECT * FROM memory_events WHERE reverted = 0 AND reverts IS NULL ORDER BY seq DESC LIMIT 1')
+    .get() as EventRow | undefined;
+  return row && toEvent(row);
+}
+
 /** Events after local seq `seq`, oldest first: the export and the server's sync feed. */
 export function eventsAfter(seq: number, limit = 500): MemoryEvent[] {
   return (

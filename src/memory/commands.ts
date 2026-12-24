@@ -10,6 +10,7 @@ import {
   MEMORY_KINDS,
   type MemoryEvent,
   type MemoryRecord,
+  newestUndoable,
   recordById,
   recordHistory,
   undoLastEvent,
@@ -119,6 +120,22 @@ function undoneWhat(e: MemoryEvent): string {
   return `restoring ${t}`;
 }
 
+/**
+ * Undo the newest change made under `name`, or under this device's own name. Changes from before the database kept one
+ * name (#380) can carry another hostname of this Mac. They look like another device's, so the answer names it, and the
+ * owner says whether to undo that one (#495).
+ */
+function undo(name: string): MemoryCommandResult {
+  const e = undoLastEvent(name || deviceName());
+  if (e) return ok(`Undid ${undoneWhat(e)}`);
+  if (name) return info(`Nothing to undo under the name ${name}.`);
+  const other = newestUndoable();
+  if (!other) return info('Nothing to undo.');
+  return info(
+    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, was made under the name ${other.origin}. To undo it, type /memory undo ${other.origin}.`,
+  );
+}
+
 export function profileMarkdown(p: Profile | undefined): string {
   if (!p) return '_No profile yet. quail builds one once it knows a few things about you (`/memory profile rebuild`)._';
   const lines = PROFILE_SECTIONS.filter((k) => p.sections[k]).map((k) => `- **${title(k)}**: ${p.sections[k]}`);
@@ -158,10 +175,8 @@ export async function runMemoryCommand(c: Config, args: string[]): Promise<Memor
       if (!r || !forgetRecord(r.uid)) return error(`No memory ${rest[0] ?? ''} to forget. /memory lists them.`);
       return ok(`Forgot #${r.id}. /memory undo brings it back.`);
     }
-    case 'undo': {
-      const e = undoLastEvent(deviceName());
-      return e ? ok(`Undid ${undoneWhat(e)}`) : info('Nothing to undo.');
-    }
+    case 'undo':
+      return undo(rest.join(' ').trim());
     case 'history':
       return history(rest[0]);
     case 'profile':
