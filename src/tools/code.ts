@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
 import { lookUp } from '../apidocs/lookup';
+import { docsLeftOut } from '../apidocs/sources';
 import { buildProblemsCard, type MatchHit } from '../interaction/card';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
@@ -517,6 +518,12 @@ export const codeNavTool = defineTool({
   },
 });
 
+/** For a lookup that found nothing: the docs quail didn't read, so the model doesn't take an API in them for unknown. */
+function unreadDocsNote(ctx: ToolContext): string {
+  const why = docsLeftOut(ctx.config, ctx.cwd);
+  return why ? `\n\n${why} What you asked for may still exist.` : '';
+}
+
 export const apiDocsTool = defineTool({
   name: 'api_docs',
   description:
@@ -530,8 +537,10 @@ export const apiDocsTool = defineTool({
   label: (a) => a.query,
   async run(a, ctx) {
     const idx = apiIndex(ctx.config, ctx.cwd);
-    if (!idx)
-      return { output: 'No API docs are configured ([apiDocs] paths, or files in .quail/apidocs/).', isError: true };
+    if (!idx) {
+      const none = 'No API docs were found ([apiDocs] paths, or files in .quail/apidocs/).';
+      return { output: none + unreadDocsNote(ctx), isError: true };
+    }
     const q = a.query.trim();
     const { type: name, note, entries } = lookUp(idx, q, Math.min(givenNumber(a.limit) ?? 5, 15));
     if (name) {
@@ -548,11 +557,12 @@ export const apiDocsTool = defineTool({
     }
     if (!note && !entries.length)
       return {
-        output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,
+        output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.${unreadDocsNote(ctx)}`,
         summary: 'no match',
       };
+    const found = truncate([...(note ? [note] : []), ...entries.map((e) => formatEntry(e))].join('\n\n'), 10000);
     return {
-      output: truncate([...(note ? [note] : []), ...entries.map((e) => formatEntry(e))].join('\n\n'), 10000),
+      output: note ? found + unreadDocsNote(ctx) : found,
       summary: note ? 'no exact match' : countOf(entries.length, 'result'),
     };
   },

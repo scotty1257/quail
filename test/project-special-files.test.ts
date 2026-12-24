@@ -102,7 +102,8 @@ describe('a named pipe where a project keeps a file quail looks at by itself', (
       expect(trustFiles(project).map((f) => [f.path, f.problem])).toEqual([[name, "it isn't a regular file"]]);
       expect(isProjectTrusted(project)).toBe(false);
       trustProject(project);
-      expect(trustedInstructions(project)).toEqual([]);
+      // Only why it is missing, which the prompt says: none of its text.
+      expect(trustedInstructions(project)).toEqual([{ path: name, problem: "it isn't a regular file" }]);
     },
   );
 

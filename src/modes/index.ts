@@ -9,6 +9,7 @@ import type { AgentEvent } from '../agent/session';
 import { Session } from '../agent/session';
 import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
+import { docsLeftOut } from '../apidocs/sources';
 import { remindersTool } from '../apple';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
@@ -22,7 +23,7 @@ import { Viewer3d } from '../model3d/viewer';
 import { isGone, listProjectFiles, projectFiles, sh } from '../repo/project';
 import { prepareRepoIndex, repoMapText } from '../repo/repomap';
 import type { Listing } from '../repo/tree';
-import { decide, type Rules, trustedInstructions } from '../settings';
+import { decide, type Instructions, type Rules, trustedInstructions } from '../settings';
 import { allMemories, listTodos } from '../store/db';
 import { ASK_USER, askUserTool } from '../tools/ask';
 import { calculateTool } from '../tools/calc';
@@ -558,6 +559,46 @@ function visibleFiles(s: Session, files: string[]): string[] {
 const IGNORED_NOTE = "(git ignores this folder's files, so git status and git diff don't show changes to them)\n";
 
 /**
+ * The project's instruction files for this session: only once the project is trusted with them (they steer the model
+ * like a skill), and never one a deny rule covers.
+ */
+function instructionsFor(s: Session): Instructions[] {
+  const denied = deniedInPrompt(s.settings.rules, s.cwd);
+  return trustedInstructions(s.cwd).filter((f) => !denied?.(f.path));
+}
+
+/** The most characters of one instruction file a prompt carries: they are read again with every new conversation. */
+const INSTRUCTION_CHARS = 6000;
+
+/** What the model is given of an instruction file, and a line in brackets for what it isn't given. */
+function instructionText(f: Instructions): string {
+  if ('problem' in f) return `(left out: ${f.problem}, so you don't know the rules in it)`;
+  if (f.text.length <= INSTRUCTION_CHARS) return f.text;
+  const shown = f.text.slice(0, INSTRUCTION_CHARS);
+  const line = shown.replace(/\n$/, '').split('\n').length;
+  return `${shown}\n(cut at line ${line}: read the rest of ${f.path} with read_file before you change anything)`;
+}
+
+/** The prompt's section with the project's instructions, or '' when it has none. */
+function instructionsSection(s: Session): string {
+  const files = instructionsFor(s).map((f) => `### ${basename(f.path)}\n${instructionText(f)}`);
+  return files.length ? `## Project instructions\n${files.join('\n\n')}` : '';
+}
+
+/** What the owner is told, once per conversation, that quail couldn't read of what the model should know (#517). */
+function leftOutNotices(s: Session): string[] {
+  const unread = instructionsFor(s).flatMap((f) =>
+    'problem' in f
+      ? [
+          `quail left out ${f.path}: ${f.problem}. The model works without the rules in it. Make it a regular file of at most 256 KB that quail can read.`,
+        ]
+      : [],
+  );
+  const docs = s.mode === 'code' && docsLeftOut(s.config, s.cwd);
+  return docs ? [...unread, docs] : unread;
+}
+
+/**
  * Code mode's <project_files> block: the Environment, the trusted project instructions, the file list and the repo
  * map, as the system prompt carried them before they moved out of it. `listing` is the list it was built from, which
  * later "Files changed this session" lines are measured against, or undefined when the files could not be listed
@@ -573,11 +614,6 @@ export function projectFilesBlock(s: Session): { text: string; listing: Listing 
   const listing = listed && { ...listed, paths: visibleFiles(s, listed.paths) };
   const files = listing?.paths;
   const map = repoMapText(cwd, files ?? [], denied);
-  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
-  const instructions = trustedInstructions(cwd)
-    .filter((f) => !denied?.(f.path))
-    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
-    .join('\n\n');
   const sections = [
     [
       '## Environment',
@@ -594,7 +630,7 @@ export function projectFilesBlock(s: Session): { text: string; listing: Listing 
           ]
         : []),
     ].join('\n'),
-    instructions && `## Project instructions\n${instructions}`,
+    instructionsSection(s),
     files
       ? `## Files\n${listing.ignored && files.length ? IGNORED_NOTE : ''}${repoMap([...files]) || '(empty directory)'}`
       : '## Files\n(the file list could not be read: use list_dir and grep)',
@@ -667,12 +703,6 @@ function howToWorkOnDocuments(c: Config): string {
 export function workPrompt(s: Session): string {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
-  const denied = deniedInPrompt(s.settings.rules, cwd);
-  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
-  const instructions = trustedInstructions(cwd)
-    .filter((f) => !denied?.(f.path))
-    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
-    .join('\n\n');
 
   return [
     `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,
@@ -689,7 +719,7 @@ export function workPrompt(s: Session): string {
         ? "- Git repository (the current branch and status come with the user's messages in <git_status>)"
         : '- Not a git repository',
     ].join('\n'),
-    instructions && `## Project instructions\n${instructions}`,
+    instructionsSection(s),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -825,12 +855,21 @@ export function createSession(o: {
         resume: o.id !== undefined,
       });
 
+  /** Tells the owner what quail couldn't read of the project, with the first message of a conversation. */
+  let toldLeftOut = '';
+  function* tellLeftOut(s: Session): Generator<AgentEvent> {
+    if (toldLeftOut === s.id) return;
+    toldLeftOut = s.id;
+    for (const text of leftOutNotices(s)) yield { type: 'notice', text };
+  }
+
   async function* beforeTurn(
     s: Session,
     input: string,
     signal: AbortSignal,
     typed: string,
   ): AsyncGenerator<AgentEvent, string | undefined> {
+    if (isProjectMode(s.mode)) yield* tellLeftOut(s);
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
       yield* checkpointTurn(s, input);

@@ -224,7 +224,7 @@ describe('the other walks a session start or a keystroke runs', () => {
     const cwd = tempDir('walk');
     everyFolderHolds(100, (i) => `d${i}.md`, true);
     const config = { ...structuredClone(DEFAULTS), apiDocs: { paths: [cwd], auto: true } };
-    expect(docSources(config, cwd).length).toBeGreaterThan(0);
+    expect(docSources(config, cwd).files.length).toBeGreaterThan(0);
     expect(foldersOpened().length).toBeLessThanOrEqual(501);
   });
 

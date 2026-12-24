@@ -44,6 +44,8 @@ export interface Listing {
    * was cut, and in a folder that was read in part or not at all: a path missing there may still be on the disk.
    */
   covers: (path: string) => boolean;
+  /** The list was cut at its limit: there may be more files, which it can't name. */
+  cut?: true;
   /** Git ignores everything here, so the list is what the disk holds (listProjectFiles). */
   ignored?: true;
 }
@@ -84,7 +86,7 @@ export function listTree(root: string, limit: number, skip: ReadonlySet<string> 
       if (skip.has(entry.name)) continue;
       const path = join(folder, entry.name);
       paths.push(path);
-      if (paths.length >= limit) return { paths, covers };
+      if (paths.length >= limit) return { paths, covers, cut: true };
       if (leadsToFolder(entry, join(root, path))) folders.push(path);
     }
   }

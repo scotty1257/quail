@@ -382,14 +382,20 @@ function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): Trust
   return rec;
 }
 
+/** A project instruction file: its text, or why it wasn't read. */
+export type Instructions = { path: string; text: string } | { path: string; problem: string };
+
 /**
- * The project instruction files to put in the system prompt, by path: only once the project is trusted with them as
- * they are, and as the text that trust was checked against (never a second read that could differ).
+ * The project instruction files to put in the prompt, by path: only once the project is trusted with them as they are,
+ * and as the text that trust was checked against (never a second read that could differ). One that couldn't be read
+ * comes with the reason, so its rules are never missing without a word (#517).
  */
-export function trustedInstructions(cwd: string): { path: string; text: string }[] {
+export function trustedInstructions(cwd: string): Instructions[] {
   const files = trustFiles(cwd);
   if (!isProjectTrusted(cwd, files)) return [];
-  return files.filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path) && !f.problem);
+  return files
+    .filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path))
+    .map(({ path, text, problem }) => (problem ? { path, problem } : { path, text }));
 }
 
 /**

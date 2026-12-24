@@ -22,7 +22,7 @@ const indexes = new Map<string, ApiIndex>();
 
 /** The merged index for this project (built once per process; parsed files are cached on disk). */
 export function apiIndex(config: Config, cwd: string): ApiIndex | undefined {
-  const files = docSources(config, cwd);
+  const { files } = docSources(config, cwd);
   if (!files.length) return undefined;
   const key = files.join('\n');
   let idx = indexes.get(key);
@@ -40,4 +40,4 @@ export function apiIndex(config: Config, cwd: string): ApiIndex | undefined {
 }
 
 /** Whether any doc file is configured or present, without parsing one. */
-export const hasApiDocs = (config: Config, cwd: string) => docSources(config, cwd).length > 0;
+export const hasApiDocs = (config: Config, cwd: string) => docSources(config, cwd).files.length > 0;
