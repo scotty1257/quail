@@ -150,7 +150,8 @@ async function page(
     hints: () => container.querySelectorAll('.approval-key').map((h) => h.textContent),
     focused: () => win.document.activeElement,
     fire,
-    click: (node: FakeNode) => fire(node, 'click'),
+    /** Clicks a control once the card has been read. */
+    click: async (node: FakeNode) => fire(node, 'click', { timeStamp: await win.read() }),
     /** Focuses `node`, as a Tab or a click on it would. */
     focus: (node: FakeNode) => act(async () => node.focus()),
     /** Presses a key where the browser sends it: on the element with the focus. */
@@ -395,20 +396,20 @@ describe('the window’s keys', () => {
     expect(held.answers).toEqual([]);
   });
 
-  it('leave the window’s keys alone once this card has sent its answer, until it is lost', async () => {
+  it('keep a second Ctrl or Cmd+Enter once this card has sent its answer, and leave Escape alone, until it is lost', async () => {
     const link = pending();
     const p = await page(approval(), { send: link.send });
     await p.click(p.button(RUN));
-    // The engine's frame has not come yet: the keys go on to the composer, untouched.
-    for (const [key, mods] of [
-      ['Escape', {}],
-      ['Enter', { ctrlKey: true }],
-      ['Enter', { metaKey: true }],
-    ] as const) {
-      const e = await p.key(key, mods);
-      expect(e.defaultPrevented, key).toBe(false);
-      expect(e.stopped, key).toBe(false);
+    // The engine's frame has not come yet. Passed on, the key would send the draft in the message box, and the app's
+    // menu, whose Allow Once is the same key, would allow another approval that waits.
+    for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
+      const e = await p.key('Enter', mods);
+      expect(e.defaultPrevented).toBe(true);
+      expect(e.stopped).toBe(true);
     }
+    const passed = await p.key('Escape');
+    expect(passed.defaultPrevented).toBe(false);
+    expect(passed.stopped).toBe(false);
     expect(p.answers).toEqual(['yes']);
     // Lost, the card asks again, and owns its keys again.
     await link.drop();
@@ -446,8 +447,12 @@ describe('answers that need words', () => {
       expect(allowHeld(), label).toBe(true);
       for (const at of [field, p.composer]) {
         await p.focus(at);
-        for (const mods of [{ metaKey: true }, { ctrlKey: true }])
-          expect((await p.key('Enter', mods)).defaultPrevented, label).toBe(true);
+        for (const mods of [{ metaKey: true }, { ctrlKey: true }]) {
+          const e = await p.key('Enter', mods);
+          expect(e.defaultPrevented, label).toBe(true);
+          // Nor the message box, which would send the draft in it.
+          expect(e.stopped, label).toBe(true);
+        }
       }
       // Back to the buttons, Ctrl+Enter allows once again.
       await p.click(p.button('Back'));

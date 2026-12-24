@@ -281,6 +281,8 @@ export interface CommandView {
   allowHeld?: boolean;
   /** As WindowState.questionWaiting, read when the command arrives, for the same reason. */
   questionWaiting?: boolean;
+  /** Whether Allow Once came from a key still held down, or before the call could be read (allowFromMenu). */
+  tooSoon?: boolean;
 }
 
 /**
@@ -299,7 +301,8 @@ export interface CommandAction {
  * The page's response to a menu command, or undefined when there is nothing to do (no open conversation, no waiting
  * approval, or an approval that doesn't offer "yes", so the menu can't grant what the buttons wouldn't). Allow Once
  * never answers a question, whatever its frame offers, and answers nothing while any question waits
- * (WindowState.questionWaiting); Decline skips a question, as the card's Skip does.
+ * (WindowState.questionWaiting) or when it came too soon (CommandView.tooSoon); Decline skips a question, as the card's
+ * Skip does.
  */
 export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
   switch (c.kind) {
@@ -309,7 +312,7 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
         ? { request: ['turn.interrupt', { sessionId: view.sessionId }], composer: 'stopSending' }
         : undefined;
     case 'allowOnce':
-      return view.allowHeld || asksQuestion(view) ? undefined : answerAction(view, 'yes');
+      return view.allowHeld || view.tooSoon || asksQuestion(view) ? undefined : answerAction(view, 'yes');
     case 'decline':
       return answerAction(view, 'no');
     case 'reveal':

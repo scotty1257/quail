@@ -156,6 +156,9 @@ describe('commandAction', () => {
 
   it('never answers yes while the approval’s Edit or note form holds it, and still declines', () => {
     expect(commandAction({ kind: 'allowOnce' }, { ...view, allowHeld: true })).toBeUndefined();
+    // Nor with a key still down from the call before, or pressed before this one could be read (allowFromMenu).
+    expect(commandAction({ kind: 'allowOnce' }, { ...view, tooSoon: true })).toBeUndefined();
+    expect(commandAction({ kind: 'decline' }, { ...view, tooSoon: true })).toBeDefined();
     expect(commandAction({ kind: 'decline' }, { ...view, allowHeld: true })).toBeDefined();
   });
 

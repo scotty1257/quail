@@ -29,16 +29,19 @@ import {
   approvalQuestion,
   askedBy,
   type ButtonAnswer,
+  cardDrawnAt,
   diffLineKind,
   dockedApprovals,
   hasMoreBelow,
   holdAllow,
   isAllowKey,
   keptWith,
+  onceDrawn,
   pressedInSight,
   type QuestionButton,
   questionButtons,
   reasonSentence,
+  watchDrawn,
 } from '../approval';
 import { type Arrivals, nextArrivals } from '../arrive';
 import { messageBox, useFocusAfter } from '../focus';
@@ -74,6 +77,16 @@ interface Given {
 
 /** The page's platform, which the allow key's hint is worded for; none where there is no navigator. */
 const platform = (): string => (typeof navigator === 'undefined' ? '' : navigator.platform);
+
+/**
+ * Keeps a press for the card, whether or not it answers. Cmd/Ctrl+Enter must not go on from a card that refuses it: the
+ * message box would send the draft in it, and the app's menu, whose Allow Once is the same key, would allow the oldest
+ * call that waits.
+ */
+function keepPress(e: Pick<Event, 'preventDefault' | 'stopPropagation'>): void {
+  e.preventDefault();
+  e.stopPropagation();
+}
 
 /** Whether the owner asked for reduced motion: then there is no fold to wait for. */
 const holdsStill = (): boolean =>
@@ -150,35 +163,40 @@ export function ApprovalCard({
     [decisionId, onAnswer],
   );
 
-  // When this card was first drawn as the one the window's keys answer. Until then every key came too early.
-  const shownAt = useRef(Number.POSITIVE_INFINITY);
+  useEffect(() => (waiting ? watchDrawn(decisionId) : undefined), [waiting, decisionId]);
+
+  // When this card was first drawn as the one the window's keys answer, for this decision. Until then every key came
+  // too early.
+  const ownsKeysAt = useRef(Number.POSITIVE_INFINITY);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another decision in the same card starts the wait again.
   useEffect(() => {
     if (!autoFocus || !waiting) return;
-    const frame = requestAnimationFrame(() => {
-      shownAt.current = performance.now();
+    const stop = onceDrawn((at) => {
+      ownsKeysAt.current = at;
     });
     return () => {
-      cancelAnimationFrame(frame);
-      shownAt.current = Number.POSITIVE_INFINITY;
+      stop();
+      ownsKeysAt.current = Number.POSITIVE_INFINITY;
     };
-  }, [autoFocus, waiting]);
+  }, [autoFocus, waiting, decisionId]);
 
   useEffect(() => {
     if (!autoFocus || !waiting) return;
     const onKey = (e: KeyboardEvent) => {
-      // Sent from here, the card has nothing more to say until the engine's frame comes: the keys go on untouched.
-      if (sentFor.current === decisionId) return;
+      // Sent from here, the card has nothing more to say until the engine's frame comes.
+      if (sentFor.current === decisionId) {
+        if (isAllowKey(e)) keepPress(e);
+        return;
+      }
       const answer = approvalKey(e, block, open);
-      // Another card's open form holds Allow Once back (holdAllow).
+      // Another card's open form holds Allow Once back (holdAllow), and keeps the key.
       if (!answer || (answer === 'yes' && allowHeld())) return;
-      if (!pressedInSight(e, shownAt.current)) {
-        // Nor may the app's menu have it: its Allow Once, the same key, would allow what nobody has read.
-        if (answer === 'yes') e.preventDefault();
+      if (!pressedInSight(e, ownsKeysAt.current)) {
+        if (answer === 'yes') keepPress(e);
         return;
       }
       // Taken here, in the capture phase, the key never reaches a focused button's own keydown as well.
-      e.preventDefault();
-      e.stopPropagation();
+      keepPress(e);
       send(answer);
     };
     addEventListener('keydown', onKey, true);
@@ -186,13 +204,13 @@ export function ApprovalCard({
   }, [autoFocus, waiting, open, block, decisionId, send]);
 
   // With a form open, Cmd/Ctrl+Enter is taken whether or not this card owns the window's keys, and until the engine
-  // answers: a key the page leaves alone reaches the app's menu, whose Allow Once would run the command as asked.
+  // answers: the app's menu would otherwise run the command as asked.
   const holding = waiting && open !== undefined;
   useEffect(() => {
     if (!holding) return;
     const release = holdAllow();
     const take = (e: KeyboardEvent) => {
-      if (isAllowKey(e)) e.preventDefault();
+      if (isAllowKey(e)) keepPress(e);
     };
     addEventListener('keydown', take, true);
     return () => {
@@ -281,6 +299,10 @@ export function ApprovalCard({
           className="approval-fold"
           data-folding={mine ? (open ? 'form' : 'actions') : undefined}
           inert={mine !== undefined}
+          // The second click of a double click on the card before must not answer this one, which nobody has read.
+          onClickCapture={(e) => {
+            if (!pressedInSight(e, cardDrawnAt(decisionId))) keepPress(e);
+          }}
         >
           <div className="approval-ask">
             {open ? (

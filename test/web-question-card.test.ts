@@ -107,7 +107,8 @@ async function page(
     names: () => buttons().map(nameOf),
     focused: () => win.document.activeElement,
     fire,
-    click: (node: FakeNode) => fire(node, 'click'),
+    /** Clicks a control once the card has been read. */
+    click: async (node: FakeNode) => fire(node, 'click', { timeStamp: await win.read() }),
     /** Focuses `node`, as a Tab or a click on it would. */
     focus: (node: FakeNode) => act(async () => node.focus()),
     /** Presses a key where the browser sends it: on the element with the focus. */

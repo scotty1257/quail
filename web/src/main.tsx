@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Announcer } from './announcer';
-import { allowHeld, keepHeldAllowFromMenu, subscribeAllowHeld } from './approval';
+import { allowFromMenu, allowHeld, keepHeldAllowFromMenu, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
 import './app.css';
@@ -379,6 +379,9 @@ function useEngineFailure(state: ConnectionState): { failure?: string } | undefi
   return info;
 }
 
+/** Whether the app menu's Allow Once may allow the call that waits. */
+const menuMayAllow = allowFromMenu();
+
 /**
  * The desktop app's window: tells the app what this window shows (for its menus, Dock and notifications) and carries
  * out the menu commands, showing through `fail` what the engine refused. Does nothing in a browser.
@@ -421,7 +424,11 @@ function useDesktopWindow(
       bridge?.onCommand((command) =>
         runCommand(
           command,
-          { ...view.current, allowHeld: allowHeld() },
+          {
+            ...view.current,
+            allowHeld: allowHeld(),
+            tooSoon: command.kind === 'allowOnce' && !menuMayAllow(view.current.pending?.decisionId, performance.now()),
+          },
           {
             request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
             go: (next) => latest.current.go(next),

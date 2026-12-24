@@ -1,5 +1,6 @@
 import { APPROVAL_GRACE_MS, approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
+import { KeyPresses, LET_GO_MS } from '../../src/interaction/heldkey';
 import { pickedOption } from '../../src/interaction/question';
 import { toolRowVerb } from './activity';
 
@@ -174,9 +175,30 @@ export function approvalKey(
   return undefined;
 }
 
+/** When each waiting card was drawn, by its decision, on the page's clock. */
+const drawnAt = new Map<string, number>();
+
+/** When the card that asks for `decisionId` was drawn; Infinity until a frame has shown it, and once it is answered. */
+export const cardDrawnAt = (decisionId: string): number => drawnAt.get(decisionId) ?? Number.POSITIVE_INFINITY;
+
+/** Notes when the waiting card for `decisionId` is drawn. Returns the stop, for when it waits no more. */
+export function watchDrawn(decisionId: string): () => void {
+  const stop = onceDrawn((at) => drawnAt.set(decisionId, at));
+  return () => {
+    stop();
+    drawnAt.delete(decisionId);
+  };
+}
+
+/** Calls `then` with the page's time once what is on the page now has been drawn. Returns the stop. */
+export function onceDrawn(then: (at: number) => void): () => void {
+  const frame = requestAnimationFrame(() => then(performance.now()));
+  return () => cancelAnimationFrame(frame);
+}
+
 /**
- * Whether a key was pressed with the card already in sight, by the event's own time: the page may have been busy
- * drawing the card when the key went down, and handles it only afterwards. `shownAt` is when the card was drawn.
+ * Whether a key or a button was pressed with the card already in sight, by the event's own time: the page may have
+ * been busy drawing the card at the press, and handles it only afterwards. `shownAt` is when the card was drawn.
  */
 export const pressedInSight = (e: { timeStamp: number }, shownAt: number): boolean =>
   e.timeStamp - shownAt >= APPROVAL_GRACE_MS;
@@ -191,6 +213,21 @@ export function keepHeldAllowFromMenu(page: Pick<Window, 'addEventListener' | 'r
   };
   page.addEventListener('keydown', take, true);
   return () => page.removeEventListener('keydown', take, true);
+}
+
+/**
+ * Whether the app menu's Allow Once may allow the call `decisionId`, asked as each of its commands arrives at `now`.
+ * The menu gets Cmd/Ctrl+Enter whenever the page does not, such as with the focus in a mockup's frame, and says
+ * nothing of when the key went down or whether it only repeats. So the command has to come from a new press, told by
+ * the time since the one before, and the card has to have been in sight for longer than a held key's repeats are
+ * apart: with nothing to allow, the menu's item is off, and the first repeat to arrive looks like a new press.
+ */
+export function allowFromMenu(): (decisionId: string | undefined, now: number) => boolean {
+  const presses = new KeyPresses();
+  return (decisionId, now) => {
+    const pressed = presses.note('allowOnce', now);
+    return pressed && decisionId !== undefined && now - cardDrawnAt(decisionId) >= LET_GO_MS;
+  };
 }
 
 /** One entry for each card whose Edit or note form holds Allow Once back. */
