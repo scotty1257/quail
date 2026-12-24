@@ -70,6 +70,7 @@ import { asSaveRequest, DocumentGrants, documentPagePath, isMarkdownFile } from 
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { glassPanel, loadGlass } from './glass';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
+import { ignoreHeldAllow } from './heldallow';
 import { IPC } from './ipc';
 import { engineEnvWith, type KeyChange, keySaved, StoredKeys } from './keys';
 import { droppedFolder, linkAction } from './links';
@@ -541,6 +542,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   // a mockup's script can't reach a STUN or TURN server to carry data out. Nothing in the app uses WebRTC.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   guardNavigation(contents);
+  ignoreHeldAllow(contents);
   if (route.page === 'document') showsDocument(win, route.path);
   win.once('ready-to-show', () => win.show());
   // A new page (a reload, Settings from the menu) shows nothing and hears no command until it says what it shows.
