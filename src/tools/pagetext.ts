@@ -1,4 +1,5 @@
 import { convert, type DomNode, type FormatCallback } from 'html-to-text';
+import { writtenTitle } from './pagemeta';
 import { truncate } from './registry';
 
 /** What stands beside a page's content. */
@@ -45,10 +46,10 @@ function partFirst(body: DomNode[], whole: string, max: number): string {
 }
 
 /** The page's `<title>` on one line, with its entities (`&amp;`, `&mdash;`) as characters. */
-export function pageTitle(html: string): string {
-  const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? '';
-  return convert(title, { wordwrap: false }).replace(/\s+/g, ' ').trim();
-}
+export const pageTitle = (html: string): string =>
+  convert(writtenTitle(html) ?? '', { wordwrap: false })
+    .replace(/\s+/g, ' ')
+    .trim();
 
 /**
  * The part of a page to read first, with the page's headline when that stands outside it, or undefined when no part
@@ -167,7 +168,7 @@ function parsePage(html: string): DomNode[] {
   const take: FormatCallback = (root) => {
     page = root.children;
   };
-  convert(`<${ROOT}>${html}`, atRoot(take));
+  convert(`<${ROOT}>${capNesting(html)}`, atRoot(take));
   return page;
 }
 
@@ -178,4 +179,96 @@ function renderText(nodes: DomNode[]): string {
     atRoot((_, walk, builder) => walk(nodes, builder)),
   );
   return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** How deep elements may nest. Browsers stop at 512 too. */
+const MAX_NESTING = 500;
+
+/** Elements with no content, so an opening tag of one nests nothing. */
+const VOID = new Set(
+  'area base basefont br col command embed frame hr img input isindex keygen link meta param source track wbr'.split(
+    ' ',
+  ),
+);
+
+/** Elements whose content is text up to their closing tag, whatever `<` stands in it. */
+const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea']);
+
+/** The open elements that an opening tag ends, as the parser does it, since these are often left open. */
+const ENDS: Record<string, string[]> = {
+  p: ['p'],
+  li: ['li'],
+  dt: ['dt', 'dd'],
+  dd: ['dt', 'dd'],
+  option: ['option'],
+  tr: ['tr', 'th', 'td'],
+  th: ['th'],
+  td: ['thead', 'th', 'td'],
+  tbody: ['thead', 'tbody'],
+};
+
+/** Where the first match at or after `from` ends, or -1. */
+function endOf(html: string, what: RegExp, from: number): number {
+  what.lastIndex = from;
+  return what.test(html) ? what.lastIndex : -1;
+}
+
+/** Where the tag ends whose name ends at `from`, or -1. A `>` in a quoted attribute doesn't end it. */
+function tagEnd(html: string, from: number): number {
+  const next = /=\s*(["'])|>/g;
+  next.lastIndex = from;
+  for (let m = next.exec(html); m; m = next.exec(html)) {
+    if (!m[1]) return next.lastIndex;
+    const close = html.indexOf(m[1], next.lastIndex);
+    if (close < 0) return -1;
+    next.lastIndex = close + 1;
+  }
+  return -1;
+}
+
+/**
+ * The page with the tags of elements nested deeper than MAX_NESTING replaced by a space, so their text stays. The
+ * parser takes time with the square of the nesting, and html-to-text runs out of stack: a page of 500 KB in which no
+ * tag is closed stopped quail for six seconds (#495).
+ */
+export function capNesting(html: string): string {
+  const open: string[] = [];
+  const opened = new Map<string, number>();
+  const pop = () => {
+    const name = open.pop() ?? '';
+    opened.set(name, (opened.get(name) ?? 1) - 1);
+  };
+  const kept: string[] = [];
+  let from = 0;
+  const tag = /<(?:!--|(\/?)([a-z][^\s/>]*))/gi;
+  for (let m = tag.exec(html); m; m = tag.exec(html)) {
+    const name = m[2]?.toLowerCase();
+    const end = name ? tagEnd(html, tag.lastIndex) : endOf(html, /-->/g, tag.lastIndex);
+    if (end < 0) break;
+    tag.lastIndex = end;
+    if (!name || VOID.has(name)) continue;
+    const closing = m[1] !== '';
+    if (RAW_TEXT.has(name)) {
+      const after = closing ? end : endOf(html, new RegExp(`</${name}`, 'gi'), end);
+      if (after < 0) break;
+      tag.lastIndex = after;
+      continue;
+    }
+    let tooDeep: boolean;
+    if (closing) {
+      if (!opened.get(name)) continue;
+      while (open.at(-1) !== name) pop();
+      tooDeep = open.length > MAX_NESTING;
+      pop();
+    } else {
+      while (ENDS[name]?.includes(open.at(-1) ?? '')) pop();
+      open.push(name);
+      opened.set(name, (opened.get(name) ?? 0) + 1);
+      tooDeep = open.length > MAX_NESTING;
+    }
+    if (!tooDeep) continue;
+    kept.push(html.slice(from, m.index), ' ');
+    from = end;
+  }
+  return from ? kept.join('') + html.slice(from) : html;
 }

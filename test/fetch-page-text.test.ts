@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Net } from '../src/tools/netguard';
+import { capNesting, pageText, pageTitle } from '../src/tools/pagetext';
 import { fetchUrlTool, readUrl } from '../src/tools/web';
 import { toolCtx } from './helpers';
 
@@ -131,6 +132,46 @@ describe('fetch_url reads the part of a page that has its content', () => {
   it('reads the body when the main part is empty', async () => {
     const { output } = await read(page(`<main></main><div>${paragraphs(5)}</div>`));
     expect(output).toContain('Members debated');
+  });
+});
+
+/** One page that is never closed froze quail for seconds, and the time grew with the square of its size (#495). */
+describe('fetch_url on a broken page', () => {
+  /** The least CPU time of three runs, in ms, so that a busy Mac doesn't count. */
+  function cpuTime(run: () => void): number {
+    const times = [1, 2, 3].map(() => {
+      const start = process.cpuUsage();
+      run();
+      const { user, system } = process.cpuUsage(start);
+      return (user + system) / 1000;
+    });
+    return Math.min(...times);
+  }
+
+  it.each([
+    ['title tags without an end', '<title ', (html: string) => pageTitle(html)],
+    ['elements that are never closed', '<div>', (html: string) => pageText(html, 12_000)],
+    ['lists that are never closed', '<ul><li>', (html: string) => pageText(html, 12_000)],
+    ['tables that are never closed', '<table><tr><td>', (html: string) => pageText(html, 12_000)],
+  ])('takes time in step with its size: %s', (_, tag, run) => {
+    const taking = (bytes: number) => {
+      const html = `${tag.repeat(bytes / tag.length)}The end`;
+      return cpuTime(() => run(html));
+    };
+    expect(taking(2 ** 20)).toBeLessThan(taking(2 ** 17) * 24 + 100);
+  });
+
+  it('reads the text of a page that nests deeper than a browser allows, and what follows it', () => {
+    const deep = `${'<div>x '.repeat(3000)}${'</div>'.repeat(3000)}<p>After it</p>`;
+    expect(pageText(deep, 20_000).text).toMatch(/^x[x\s]+After it$/);
+    expect(pageText(`${'<b>'.repeat(100_000)}Still here`, 12_000).text).toBe('Still here');
+  });
+
+  it('takes away only tags that nest too deep', () => {
+    const list = `<ul>${'<li>One > two'.repeat(900)}</ul><!-- <div> --><script>${'"<div>"'.repeat(900)}</script>`;
+    const attributes = `<a title="${'<b>'.repeat(900)}">x</a>${'<br><img src=x><p>y'.repeat(900)}`;
+    for (const html of [list, attributes]) expect(capNesting(html)).toBe(html);
+    expect(capNesting(`${'<i>'.repeat(501)}deep</i></i>`)).toBe(`${'<i>'.repeat(500)} deep </i>`);
   });
 });
 
