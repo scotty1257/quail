@@ -1,7 +1,9 @@
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
@@ -97,33 +99,41 @@ function checkStillReal(dir: string): void {
     throw new Error(`${dir} moved while quail was writing (a symlink in its place?), so nothing was written`);
 }
 
+/** What writeAtomic did. `otherNames`: how many more hard links the file had, which still have its old content. */
+type Written = { exists: true } | { exists: false; otherNames: number };
+
 /**
  * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
- * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions. When the folder won't take
- * a new file but the file itself is writable (a sealed folder, a file the user may edit in a folder they don't own),
- * it writes the file in place instead, as an editor would.
+ * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions, and on a Mac its extended
+ * attributes (openCopy). When the folder won't take a new file but the file itself is writable (a sealed folder, a
+ * file the user may edit in a folder they don't own), it writes the file in place instead, as an editor would.
  *
  * `abs` must be a real path. Its folder is checked to still be that real folder after it is made and again just
  * before the file goes in, so a symlink swapped in after the caller's check can't send the write elsewhere. With
  * `exclusive` the file must not exist: the temp file is hard-linked into place, which fails rather than replace a
- * file that appeared meanwhile, and 'exists' comes back with nothing written.
+ * file that appeared meanwhile, and `exists` comes back with nothing written.
+ *
+ * A file with more hard links leaves them behind with the old content, and says so in the result. Writing to all of
+ * them in place would reach files nobody checked: a package manager's store, a backup, a name outside the project.
  */
-async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<'written' | 'exists'> {
+async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promise<Written> {
   const dir = dirname(abs);
   await mkdir(dir, { recursive: true });
   checkStillReal(dir);
-  const mode = exclusive ? undefined : (await stat(abs).catch(() => undefined))?.mode;
+  const now = exclusive ? undefined : await stat(abs).catch(() => undefined);
+  const mode = now?.mode;
   // Renaming over a read-only file would succeed where writing to it fails: keep read-only meaning read-only.
   if (mode !== undefined) await access(abs, constants.W_OK);
   const tmp = join(dir, `.${basename(abs)}.${randomBytes(4).toString('hex')}.quail-tmp`);
   let fh: Awaited<ReturnType<typeof open>>;
   try {
-    fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
+    const copy = now?.isFile() ? await openCopy(abs, tmp, now.mode) : undefined;
+    fh = copy ?? (await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777));
   } catch (e) {
     if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
     checkStillReal(dir);
     await writeInPlace(abs, data);
-    return 'written';
+    return { exists: false, otherNames: 0 };
   }
   try {
     try {
@@ -136,21 +146,43 @@ async function writeAtomic(abs: string, data: Buffer, exclusive = false): Promis
     if (!exclusive) {
       checkStillReal(dir);
       await rename(tmp, abs);
-      return 'written';
+      return { exists: false, otherNames: (now?.nlink ?? 1) - 1 };
     }
     try {
       checkStillReal(dir);
       await link(tmp, abs);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'exists';
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { exists: true };
       throw e;
     } finally {
       await unlink(tmp).catch(() => {});
     }
-    return 'written';
+    return { exists: false, otherNames: 0 };
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;
+  }
+}
+
+const run = promisify(execFile);
+
+/** How long openCopy waits for a copy, which takes milliseconds: never forever, whatever is at the path by then. */
+const COPY_TIMEOUT_MS = 10_000;
+
+/**
+ * `tmp` made as an emptied copy of the file at `abs` and opened for writing, so the file that replaces it keeps the
+ * extended attributes a Mac stores with a file: its Finder tags and comments (#376, #297). Node's own copy drops
+ * them; `cp -p` keeps them, and -c clones rather than copies the content. Undefined where there are none to keep, or
+ * when the copy failed: an edit without the tags is better than no edit.
+ */
+async function openCopy(abs: string, tmp: string, mode: number) {
+  if (process.platform !== 'darwin') return;
+  try {
+    await run('/bin/cp', ['-cp', abs, tmp], { timeout: COPY_TIMEOUT_MS });
+    await chmod(tmp, (mode & 0o777) | 0o200); // a file writable only by its group is copied as one we can't write to
+    return await open(tmp, constants.O_WRONLY | constants.O_TRUNC | constants.O_NOFOLLOW);
+  } catch {
+    await unlink(tmp).catch(() => {});
   }
 }
 
@@ -370,14 +402,26 @@ async function writeBack(last: UndoEntry): Promise<UndoResult> {
   return { ok: true, path: last.path };
 }
 
-/** Write the change and remember it for /undo; a failed write comes back as a tool result naming `path`. */
+/**
+ * Write the change and remember it for /undo. A failed write comes back as a tool result naming `path`; a good one as
+ * a note to put after the tool's answer, empty unless the file had other hard links.
+ */
 async function commit(ctx: ToolContext, abs: string, path: string, before: Buffer | null, after: Buffer) {
+  let written: Written;
   try {
-    await writeAtomic(abs, after);
+    written = await writeAtomic(abs, after);
   } catch (e) {
-    return writeFailure(path, e);
+    return { failed: writeFailure(path, e) };
   }
   remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
+  return { note: written.exists ? '' : hardLinkNote(path, written.otherNames) };
+}
+
+/** What the model should know when the file it changed had more hard links (writeAtomic). */
+function hardLinkNote(path: string, otherNames: number): string {
+  if (otherNames === 0) return '';
+  const links = otherNames === 1 ? '(a hard link), which still has' : '(hard links), which still have';
+  return `\n${path} had ${countOf(otherNames, 'other name')} ${links} the old content. Tell the user, in case that should change too.`;
 }
 
 /**
@@ -397,7 +441,7 @@ export async function writeOwnerFile(
   const before = await readRegularFile(abs);
   if (before !== null && !o.overwrite) return { exists: true };
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
-  if ((await writeAtomic(abs, data, before === null && !o.overwrite)) === 'exists') return { exists: true };
+  if ((await writeAtomic(abs, data, before === null && !o.overwrite)).exists) return { exists: true };
   remember({ conversation, path: abs, before, after: data });
   return { created: before === null };
 }
@@ -988,12 +1032,12 @@ export const editFileTool = defineTool({
         isError: true,
         summary: 'nothing changed',
       };
-    const failed = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
-    if (failed) return failed;
+    const saved = await commit(ctx, abs, a.path, file.bytes, encode(m.result, file.bom));
+    if (saved.failed) return saved.failed;
     noteWritten(ctx.conversation, abs, m.lastNew);
     const d = renderDiff(a.path, before, m.result);
     return {
-      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
+      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}${saved.note}`,
       summary: changedLines(d),
       display: d.text,
     };
@@ -1070,12 +1114,12 @@ export const writeFileTool = defineTool({
     const old = file.state === 'text' ? file.bytes : null;
     const bytes = encode(content, file.state === 'text' && file.bom);
     if (old?.equals(bytes)) return sameContent(a.path);
-    const failed = await commit(ctx, abs, a.path, old, bytes);
-    if (failed) return failed;
+    const saved = await commit(ctx, abs, a.path, old, bytes);
+    if (saved.failed) return saved.failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
     return {
-      output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).`,
+      output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).${saved.note}`,
       // The diff's count, not `lines`, which counts one more for a file that ends in a newline: quail web's chip for
       // the file reads this, and it should agree with the Changes pane.
       summary: before === null ? `created, ${countOf(d.added, 'line')}` : changedLines(d),
@@ -1117,13 +1161,13 @@ async function appendTo(
   const old = file.state === 'text' ? file.bytes : null;
   const bytes = encode(after, file.state === 'text' && file.bom);
   if (old?.equals(bytes)) return sameContent(path);
-  const failed = await commit(ctx, abs, path, old, bytes);
-  if (failed) return failed;
+  const saved = await commit(ctx, abs, path, old, bytes);
+  if (saved.failed) return saved.failed;
   const d = renderDiff(path, before, after, 40);
   const added = lineCount(after) - lineCount(before);
   const total = lineCount(after);
   return {
-    output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).`,
+    output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).${saved.note}`,
     summary: file.state === 'text' ? changedLines(d) : `created, ${countOf(d.added, 'line')}`,
     display: d.text,
   };
