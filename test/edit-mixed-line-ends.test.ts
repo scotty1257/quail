@@ -120,6 +120,35 @@ describe('edit_file with a long old_string', () => {
   });
 });
 
+describe('edit_file on a file with carriage returns inside its lines', () => {
+  it.each([
+    ['around the change', 'a\rb\nc\nd\n', 'a\nb\nc', 'a\nb\nC', 'a\rb\nC\nd\n'],
+    ['at the end of a changed line', 'a\rb\rc\n', 'a\nb\nc', 'a\nB\nc', 'a\rB\rc\n'],
+    ['around an added line', 'a\rb\rc\nd\n', 'a\nb\nc', 'a\nb\nnew\nc', 'a\rb\rnew\nc\nd\n'],
+    ['as its only line ends', 'a\rb\rc\r', 'b\nc', 'b\nnew\nc', 'a\rb\rnew\rc\r'],
+    ['and CRLF lines', 'a\r\nb\rc\r\nd\r\n', 'b\nc\nd', 'b\nc\nnew\nd', 'a\r\nb\rc\r\nnew\r\nd\r\n'],
+    ['when they are deleted', 'a\rb\nc\nd\n', 'a\nb\nc\n', '', 'd\n'],
+  ])('finds the lines as read_file shows them, and keeps those %s', async (_, text, old_string, new_string, after) => {
+    const p = project(text);
+    expect((await p.edit({ old_string, new_string })).isError).toBeFalsy();
+    expect(p.text()).toBe(after);
+  });
+
+  it('asks for more lines when two places look the same, and changes both with replace_all', async () => {
+    const p = project('x\ry\n-\nx\ny\n');
+    const change = { old_string: 'x\ny', new_string: 'x\nz' };
+    expect((await p.edit(change)).output).toContain('old_string appears 2 times');
+    await p.edit({ ...change, replace_all: true });
+    expect(p.text()).toBe('x\rz\n-\nx\nz\n');
+  });
+
+  it('finds one that was sent with the carriage return in it', async () => {
+    const p = project('x\ry\r\nz\r\nx\r\ny\r\n');
+    await p.edit({ old_string: 'x\ry\nz', new_string: 'x\ry\nZ' });
+    expect(p.text()).toBe('x\ry\r\nZ\r\nx\r\ny\r\n');
+  });
+});
+
 describe('edit_file on a CRLF file', () => {
   it('can take a carriage return off a line', async () => {
     const p = project('a\nb\r\nc\n');

@@ -556,11 +556,13 @@ function placesOf(text: string, part: string): Span[] {
 
 /**
  * Where each copy of `oldStr` is, whichever line ends the file has there: the model writes \n, while a file can hold
- * \r\n (#300) or a mix of the two (#320). Both texts are searched with \n, and the places are mapped back to the
- * file's own text. (One regex with \r?\n for each line end overflows V8's stack at about 800 lines.)
+ * \r\n (#300), a mix of the two (#320), or a \r on its own, which the model is shown as a line end too. Both texts are
+ * searched with \n, and the places are mapped back to the file's own text. (One regex with \r?\n for each line end
+ * overflows V8's stack at about 800 lines.)
  */
 function copiesOf(text: string, oldStr: string): Span[] {
-  const found = placesOf(text.replace(/\r\n/g, '\n'), oldStr.replace(/\r\n/g, '\n'));
+  const lineEnds = LONE_CR.test(oldStr) ? /\r\n/g : /\r\n?/g; // one that has a \r on its own means just that
+  const found = placesOf(text.replace(lineEnds, '\n'), oldStr.replace(/\r\n/g, '\n'));
   // An old_string that ends in a \r on its own is only in the file's own text.
   if (!found.length) return placesOf(text, oldStr);
   // Where each \r that was taken out would be in the searched text.
@@ -584,6 +586,15 @@ const wholeCopies = (text: string, part: string): Span[] =>
 const lineEndAt = (text: string, at: number): LineEnd | '' =>
   text.startsWith('\r\n', at) ? '\r\n' : text[at] === '\n' ? '\n' : '';
 
+/** A carriage return that doesn't end a line. Shown to the model, it looks like a line end. */
+const LONE_CR = /\r(?!\n)/;
+
+/** The `count` line ends in a copy of old_string. With fewer, it was found with a \r on its own as one (copiesOf). */
+function lineEndsIn(copy: string, count: number): string[] {
+  const ends = copy.match(/\r?\n/g) ?? [];
+  return ends.length === count ? ends : (copy.match(/\r\n?|\n/g) ?? []);
+}
+
 /** Text split at its line ends, whichever they are. */
 const linesOf = (text: string) => text.split(/\r?\n/);
 
@@ -602,15 +613,17 @@ function repeatedLines(oldLines: string[], newLines: string[]): { head: number; 
  * last being what follows the match ('' when it stops inside a line or at the end of the file).
  *
  * The lines repeated from the start and end of `oldLines` are context the model copied, so they keep the ends they
- * have; every other line gets `eol`, the file's own. The last line of a change keeps what followed the match, unless
- * that went with a repeated line and only new lines come after it.
+ * have; every other line gets `eol`, the file's own, except that a \r stays when each line is replaced by one: it can
+ * be inside a quoted cell. The last line of a change keeps what followed the match, unless that went with a repeated
+ * line and only new lines come after it.
  */
-function lineEndsFor(oldLines: string[], ends: (LineEnd | '')[], newLines: string[], eol: LineEnd): string[] {
+function lineEndsFor(oldLines: string[], ends: string[], newLines: string[], eol: string): string[] {
   const { head, tail } = repeatedLines(oldLines, newLines);
   const after = ends.at(-1) ?? '';
   return newLines.map((_, j) => {
     const fromEnd = newLines.length - j;
-    const own = j < head ? ends[j] : fromEnd <= tail ? ends.at(-fromEnd) : undefined;
+    const isKept = j < head || (ends[j] === '\r' && newLines.length === oldLines.length);
+    const own = isKept ? ends[j] : fromEnd <= tail ? ends.at(-fromEnd) : undefined;
     if (fromEnd > 1) return own || eol;
     if (!after) return '';
     return own ?? (head === oldLines.length ? eol : after);
@@ -628,11 +641,11 @@ function replaceCopies(
   newLines: string[],
   written = newLines,
 ): string {
-  const eol = lineEnd(text);
+  const eol = !text.includes('\n') && LONE_CR.test(text) ? '\r' : lineEnd(text);
   let out = '';
   let at = 0;
   for (const [n, { from, to }] of copies.entries()) {
-    const inside = [...text.slice(from, to).matchAll(/\r?\n/g)].map((m) => m[0] as LineEnd);
+    const inside = lineEndsIn(text.slice(from, to), oldLines.length - 1);
     // The line end after the match is replaced with it, except where the next copy starts with that line end.
     const after = copies[n + 1]?.from === to ? '' : lineEndAt(text, to);
     const ends = lineEndsFor(oldLines, [...inside, after], newLines, eol);
@@ -1083,9 +1096,6 @@ const SHORT_FILE_CHARS = 8000;
  * in the middle, and a line over about 6,600 characters is then cut with it, however often the model asks again.
  */
 const LONG_LINE_CHARS = 4000;
-
-/** A carriage return that doesn't end a line. Shown to the model, it looks like a line end. */
-const LONE_CR = /\r(?!\n)/;
 
 /** A short file whole, with line numbers; undefined for a longer one, and for one that can't be shown as it is. */
 function shortFile(text: string): string | undefined {
