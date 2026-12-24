@@ -481,7 +481,7 @@ export class SessionHost {
     if (params.today)
       return ok<'session.open'>(reply, () => {
         linkViewer();
-        void this.startBriefing(live);
+        this.startBriefing(live);
       });
     if (!resumed) return ok<'session.open'>(reply, linkViewer);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
@@ -523,17 +523,21 @@ export class SessionHost {
     return failure('invalid', `This engine does not offer the model ${model}. Choose one from the model list.`);
   }
 
-  /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
-  private async startBriefing(live: Live): Promise<void> {
-    try {
-      const name = "Today's briefing";
-      this.startTurn(live, { text: await this.briefing(this.config), line: name, label: name });
-    } catch (e) {
-      this.emitEvent(live, undefined, {
-        type: 'notice',
-        text: `Today's briefing could not gather its data: ${e instanceof Error ? e.message : String(e)}`,
-      });
-    }
+  /**
+   * Runs today's briefing as the conversation's first turn. Gathering its data can take many seconds (the Calendar and
+   * Reminders answer when they like), so it is part of the turn: the page shows it working, and Stop ends it.
+   */
+  private startBriefing(live: Live): void {
+    const name = "Today's briefing";
+    const gather = async () => {
+      try {
+        return await this.briefing(this.config);
+      } catch (e) {
+        throw new Error(`Today's briefing could not gather its data: ${messageOf(e)}`);
+      }
+    };
+    const turn = this.newTurn(live);
+    turn.done = this.runTurn(live, turn, { text: '', line: name, label: name }, gather);
   }
 
   private snapshot(live: Live): Served {
@@ -1112,8 +1116,11 @@ export class SessionHost {
     return ok<'session.close'>({ closed: true });
   }
 
-  /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, input: Input): Promise<void> {
+  /**
+   * Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. With
+   * `gather`, the turn starts by waiting for the text it sends, which replaces the input's.
+   */
+  private async runTurn(live: Live, turn: RunningTurn, input: Input, gather?: () => Promise<string>): Promise<void> {
     const { text, hooked, spoken, label } = input;
     const { turnId } = turn;
     const { session } = live;
@@ -1126,10 +1133,12 @@ export class SessionHost {
     if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
-      const ready = await readied(session, input);
+      const toSend = gather ? await unlessStopped(turn.controller.signal, gather()) : text;
+      // Stopped while it was gathered: there is nothing to send.
+      const ready = toSend === undefined ? undefined : await readied(session, { ...input, text: toSend });
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
-      if ('refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
-      else {
+      if (ready && 'refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
+      else if (ready) {
         const events = live.session.run(ready.text, {
           signal: turn.controller.signal,
           approve: (req) => this.approve(live, turn, req),
@@ -1594,4 +1603,12 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
+}
+
+/** `work`'s result, or undefined once the owner stops the turn: the work may go on, but nobody waits for it. */
+function unlessStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T | undefined> {
+  const stopped = new Promise<undefined>((resolve) => {
+    signal.addEventListener('abort', () => resolve(undefined), { once: true });
+  });
+  return Promise.race([work, stopped]);
 }

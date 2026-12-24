@@ -72,6 +72,8 @@ export interface HubOptions {
   clipIdleMs?: number;
   /** Replaces the model list a session.open's model is checked against (see HostOptions.offeredModels; the tests). */
   offeredModels?: HostOptions['offeredModels'];
+  /** Replaces what gathers today's briefing, which reads the owner's Calendar (see HostOptions.briefing; the tests). */
+  briefing?: HostOptions['briefing'];
   /**
    * The MCP servers this engine runs (the desktop app's). Every session waits for their first start, and for a switch
    * or a restart under way, since their tools are part of the cached prompt prefix. Absent: the engine runs none
@@ -196,6 +198,7 @@ export class SessionHub {
   private voiceState?: { service: VoiceService } | { off: string };
   /** Passed to every host this hub builds (the tests); undefined means the shared model list. */
   private readonly offeredModels?: HostOptions['offeredModels'];
+  private readonly briefing?: HostOptions['briefing'];
   private readonly mcp?: McpHost;
 
   constructor(o: HubOptions) {
@@ -204,6 +207,7 @@ export class SessionHub {
     this.voiceOption = o.voice;
     this.clipIdleMs = o.clipIdleMs;
     this.offeredModels = o.offeredModels;
+    this.briefing = o.briefing;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -545,6 +549,7 @@ export class SessionHub {
     const host = new SessionHost({
       config: this.config,
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
+      ...(this.briefing ? { briefing: this.briefing } : {}),
       viewers: () => conversation?.clients.size ?? 0,
       toolsReplaced: () => this.stopUnusedServers(),
       send: (frame) => {
