@@ -347,8 +347,7 @@ function AddressFields({ draft, set }: { draft: ServerDraft; set: (part: Partial
 /**
  * The MCP server form: a name (only for a new server), how quail reaches it (a program it runs, or a url), that
  * way's fields, whether it is trusted and how long it may take to start. On or off is the row's switch, not a field
- * here: a new server is saved on, and an edit keeps the switch's state from when the form opened (the row hides its
- * switch meanwhile). A config.toml server can also be removed, after asking. Saves and removals write config.toml;
+ * here: a new server is saved on, and an edit leaves it as it is by then. A config.toml server can also be removed, after asking. Saves and removals write config.toml;
  * servers pick them up on Restart servers. A server the form can't show exactly (`locked`) says so and isn't saved.
  */
 export function ServerForm({

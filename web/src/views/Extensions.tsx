@@ -322,7 +322,7 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
                   onOpen={() => ctx.setEditing(open ? undefined : { kind: 'server', key: server.name })}
                 />
               )}
-              {/* While its editor is open, the form owns the server's definition, so a switch here can't go stale under it. */}
+              {/* Its open editor takes the switch's place. */}
               {!open && (
                 <EnableSwitch
                   label={`Use the ${server.name} server`}

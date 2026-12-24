@@ -346,6 +346,18 @@ describe('MCP servers', () => {
     });
   });
 
+  it('leaves a server switched off or on as it is by then when an update says nothing of it', async () => {
+    writeConfig(LOCAL_SERVER);
+    await result('extensions.enable', { kind: 'server', id: 'local', enabled: false });
+    await result('extensions.mcp.save', { name: 'local', create: false, command: 'other' });
+    expect(loadConfig().mcp.servers.local).toEqual({ command: 'other', enabled: false });
+    await result('extensions.enable', { kind: 'server', id: 'local', enabled: true });
+    await result('extensions.mcp.save', { name: 'local', create: false, command: 'third' });
+    expect(loadConfig().mcp.servers.local).toEqual({ command: 'third', enabled: true });
+    await result('extensions.mcp.save', { name: 'local', create: false, command: 'third', enabled: false });
+    expect(loadConfig().mcp.servers.local).toMatchObject({ enabled: false });
+  });
+
   it('refuses a name that is taken, by config.toml or by a plugin server', async () => {
     writeConfig(LOCAL_SERVER);
     const taken = await refusal('extensions.mcp.save', { name: 'local', create: true, command: 'x' });

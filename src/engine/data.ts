@@ -653,7 +653,9 @@ type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['pa
 /**
  * Adds or replaces a config.toml server, checked against config.toml as it is now (never the engine's copy, as the
  * file may have been edited by hand). A new server may not take a name a plugin server already runs under:
- * config.toml's would win and the plugin's would silently stop. Nothing starts until Restart servers.
+ * config.toml's would win and the plugin's would silently stop. An edit that says nothing of `enabled` leaves the
+ * server switched off or on as it is by now: the switch is on the row, and may have been pressed while the form was
+ * open. Nothing starts until Restart servers.
  */
 function extensionsMcpSave(params: McpSaveParams): DataResult {
   const { name, create, ...fields } = params;
@@ -671,6 +673,8 @@ function extensionsMcpSave(params: McpSaveParams): DataResult {
       );
     }
   }
+  const switched = exists ? config.mcp?.servers?.[name]?.enabled : undefined;
+  if (switched !== undefined) cfg.enabled ??= switched;
   const problem = mcpServerProblem(name, cfg);
   if (problem) return failure('invalid', problem);
   return sentenceOnThrow(() => {

@@ -256,8 +256,6 @@ export interface ServerDraft {
   trust: boolean;
   /** Seconds, as typed; blank for the default. */
   startupTimeout: string;
-  /** Not on the form: a new server starts on, and an existing one keeps its switch (the row's). */
-  enabled: boolean;
   /**
    * Why this server can't be edited here, when its definition holds something the form can't show line by line
    * (serverDraftFrom); the form says so and refuses to save.
@@ -265,7 +263,7 @@ export interface ServerDraft {
   locked?: string;
 }
 
-/** The form for a new server: a program to run, switched on, asking before each tool. */
+/** The form for a new server: a program to run, asking before each tool. */
 export function emptyServerDraft(): ServerDraft {
   return {
     name: '',
@@ -279,7 +277,6 @@ export function emptyServerDraft(): ServerDraft {
     headers: '',
     trust: false,
     startupTimeout: '',
-    enabled: true,
   };
 }
 
@@ -307,7 +304,7 @@ function needsConfigFile(def: McpServerDefinition): boolean {
 
 /**
  * The form for a config.toml server's definition, as extensions.get returns it. Saving it unchanged writes the same
- * definition back; one the form can't show exactly is `locked`.
+ * definition back; one the form can't show exactly is `locked`. On or off is the row's switch, and not in the form.
  */
 export function serverDraftFrom(name: string, def: McpServerDefinition): ServerDraft {
   return {
@@ -323,7 +320,6 @@ export function serverDraftFrom(name: string, def: McpServerDefinition): ServerD
     headers: tableText(def.headers),
     trust: def.trust === true,
     startupTimeout: def.startup_timeout === undefined ? '' : String(def.startup_timeout),
-    enabled: def.enabled !== false,
   };
 }
 
@@ -398,7 +394,7 @@ export interface ServerSaveParams {
   cwd?: string;
   url?: string;
   headers?: Record<string, string>;
-  enabled: boolean;
+  enabled?: boolean;
   trust: boolean;
   startup_timeout?: number;
 }
@@ -406,8 +402,9 @@ export interface ServerSaveParams {
 /**
  * The server form as extensions.mcp.save's params, or the sentence that says what to fix. Only the chosen transport's
  * fields go: a program gets its command, arguments (one per line, exactly as written), env, inheritEnv and working
- * folder; an address its url and headers. So the definition has exactly one of command and url, as the engine requires. Empty lists and tables are
- * left out rather than written as empty.
+ * folder; an address its url and headers. So the definition has exactly one of command and url, as the engine requires.
+ * Empty lists and tables are left out rather than written as empty. A new server is saved switched on. An edit says
+ * nothing of that: the switch may have been pressed since the form opened, and the engine leaves it as it is.
  */
 export function serverSaveParams(d: ServerDraft, create: boolean): ServerSaveParams | { problem: string } {
   if (d.locked) return { problem: d.locked };
@@ -420,7 +417,7 @@ export function serverSaveParams(d: ServerDraft, create: boolean): ServerSavePar
   const common = {
     name,
     create,
-    enabled: d.enabled,
+    ...(create ? { enabled: true } : {}),
     trust: d.trust,
     ...(timeout.seconds === undefined ? {} : { startup_timeout: timeout.seconds }),
   };

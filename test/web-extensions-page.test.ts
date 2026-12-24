@@ -252,17 +252,16 @@ describe('the server form', () => {
       create: false,
       url: 'https://mcp.example.com/mcp',
       headers: { Authorization: 'Bearer $TOKEN' },
-      enabled: true,
       trust: false,
     });
   });
 
-  it('sends trust, inheritEnv, a working folder, the startup timeout and the switch as set', () => {
+  it('sends trust, inheritEnv, a working folder and the startup timeout as set', () => {
     const params = serverSaveParams(
-      stdio({ trust: true, inheritEnv: true, cwd: ' ~/mcp ', startupTimeout: '30', enabled: false }),
+      stdio({ trust: true, inheritEnv: true, cwd: ' ~/mcp ', startupTimeout: '30' }),
       true,
     );
-    expect(params).toMatchObject({ trust: true, inheritEnv: true, cwd: '~/mcp', startup_timeout: 30, enabled: false });
+    expect(params).toMatchObject({ trust: true, inheritEnv: true, cwd: '~/mcp', startup_timeout: 30 });
   });
 
   it('says what to fix', () => {
@@ -311,7 +310,6 @@ describe('the server form', () => {
       command: 'npx',
       args: ['', ' -x', 'a b '],
       env: { A: ' padded ', B: '' },
-      enabled: true,
       trust: false,
     };
     const draft = serverDraftFrom('github', def);
@@ -339,7 +337,7 @@ describe('the server form', () => {
     expect(parseTable('constructor=x', 'env')).toEqual({ problem: "The env can't use constructor as a name." });
   });
 
-  it("starts an edit from the server's definition, and saves it back unchanged", () => {
+  it("starts an edit from the server's definition, and saves it back unchanged but for the switch, which is the row's", () => {
     const def = {
       command: 'npx',
       args: ['-y', 'server'],
@@ -348,16 +346,14 @@ describe('the server form', () => {
       cwd: '/srv',
       trust: true,
       startup_timeout: 20,
-      enabled: false,
     };
-    const draft = serverDraftFrom('github', def);
+    const draft = serverDraftFrom('github', { ...def, enabled: false });
     expect(draft).toMatchObject({ transport: 'stdio', args: '-y\nserver', env: 'TOKEN=$TOKEN', startupTimeout: '20' });
     expect(serverSaveParams(draft, false)).toEqual({ name: 'github', create: false, ...def });
     expect(serverDraftFrom('web', { url: 'https://x', headers: { A: '1' } })).toMatchObject({
       transport: 'http',
       url: 'https://x',
       headers: 'A=1',
-      enabled: true,
     });
   });
 });

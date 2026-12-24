@@ -575,9 +575,10 @@ describe('words typed while a save is out', () => {
     await page.answer();
     expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
     await pressSave(page.node);
-    expect(page.saves().map(({ args, create }) => ({ args, create }))).toEqual([
-      { args: undefined, create: true },
-      { args: ['-y'], create: false },
+    // The row has its switch by then, which the second save must not undo.
+    expect(page.saves().map(({ args, create, enabled }) => ({ args, create, enabled }))).toEqual([
+      { args: undefined, create: true, enabled: true },
+      { args: ['-y'], create: false, enabled: undefined },
     ]);
     expect(page.node.querySelector('form')).toBeNull();
   });
@@ -887,7 +888,6 @@ describe('the MCP server form', () => {
         command: 'npx',
         args: ['-y', 'x'],
         env: { A: '$A' },
-        enabled: true,
         trust: false,
       },
     ]);
@@ -933,7 +933,7 @@ describe('the MCP server form', () => {
   });
 });
 
-describe('an open server editor owns the on/off state', () => {
+describe('an open server editor leaves on and off to the row', () => {
   const offServer = { kind: 'server', name: 'github', server: { command: 'npx', enabled: false } };
 
   it("hides the row's switch while its editor is open, and brings it back when it shuts", async () => {
@@ -945,14 +945,14 @@ describe('an open server editor owns the on/off state', () => {
     expect(switchNamed(node, 'Use the github server')).toBeDefined();
   });
 
-  it('has no on/off field, and saves an edit with the state it opened with', async () => {
+  it('has no on/off field, and says nothing of it in an edit, so the server stays as it is by then', async () => {
     const engine = fakeEngine({ 'extensions.get': offServer });
     const node = await mountPage(engine.request);
     await press(buttonNamed(servers(node), 'Edit'));
     expect(node.querySelectorAll('label').map((l) => l.textContent)).not.toContain('Use this server');
     await pressSave(node);
     expect(paramsOf(engine.calls, 'extensions.mcp.save')).toEqual([
-      { name: 'github', create: false, command: 'npx', enabled: false, trust: false },
+      { name: 'github', create: false, command: 'npx', trust: false },
     ]);
   });
 

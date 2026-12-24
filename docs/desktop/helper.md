@@ -574,3 +574,7 @@ whose connection dropped before that answer came reads the settings again, and s
 
 1.25 makes one field of a `stats.get` row optional too: a model has no `reuse` when no request to it said what came from
 the server's cache, as with a hosted provider that doesn't report it. A client says so, and doesn't show 0%.
+
+An `extensions.mcp.save` with `create: false` and no `enabled` leaves the server switched off or on as it is by then.
+Before 1.25 that switched it on. A client with a form for a server sends no `enabled`, as the switch may be pressed while
+the form is open.

@@ -316,6 +316,7 @@ function extensionMethodSchemas() {
       url: typed('A URL', 4096).optional(),
       headers: textTable.optional(),
       cwd: typed('A working folder', 4096).optional(),
+      /** Without it, an edit leaves the server switched off or on as it is. */
       enabled: z.boolean().optional(),
       trust: z.boolean().optional(),
       startup_timeout: z.number().max(MAX_STARTUP_TIMEOUT_S).optional(),
