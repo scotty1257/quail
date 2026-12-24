@@ -12,7 +12,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
-import { answerText, withoutReversal } from '../util/text';
+import { answerText, withoutReversal, writtenOut } from '../util/text';
 import { harnessNoteLine, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
@@ -121,9 +121,9 @@ export function escapeHtml(text: string): string {
 /** The longest a tool call's arguments run in the shared page; a write_file call carries a whole file. */
 const TOOL_ARGS_MAX = 120;
 
-/** A tool call's arguments on one short line. */
+/** A tool call's arguments on one short line, what can't be seen in them as the escape JSON has for it. */
 function toolArguments(args: unknown): string {
-  const text = (JSON.stringify(args) ?? '').replace(/\s+/g, ' ');
+  const text = writtenOut(JSON.stringify(args) ?? '', { prose: true }).replace(/\s+/g, ' ');
   return text.length > TOOL_ARGS_MAX ? `${text.slice(0, TOOL_ARGS_MAX)}…` : text;
 }
 
@@ -152,7 +152,7 @@ function messageHtml(m: Message): string[] {
   if (answer.trim()) out.push(`<section class="quail">`, `<h2>quail</h2>`, markdownToHtml(answer), `</section>`);
   for (const c of m.tool_calls ?? [])
     out.push(
-      `<p class="tool">🔧 <code>${escapeHtml(c.function.name)}</code> ${escapeHtml(toolArguments(c.function.arguments))}</p>`,
+      `<p class="tool">🔧 <code>${escapeHtml(withoutReversal(c.function.name))}</code> ${escapeHtml(toolArguments(c.function.arguments))}</p>`,
     );
   if (stopped) out.push(`<p class="note">${stopped}</p>`);
   return out;

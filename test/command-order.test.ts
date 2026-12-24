@@ -109,9 +109,10 @@ describe.runIf(process.platform === 'darwin')('the words of a command', { timeou
     const named = { name: 'open_\u202egpj.exe', label: '', summary: 'unknown tool\nand more', state: 'error' } as const;
     const got = await inView(`
       ${transcript([call(named)])}
-      return { named: page.textContent.split('open_gpj.exe').length - 1, turned: page.textContent.includes('\u202e') };
+      const tooltip = page.querySelector('.tool-row').title;
+      return { named: page.textContent.split('open_gpj.exe').length - 1, turned: page.textContent.includes('\u202e'), tooltip };
     `);
-    expect(got).toEqual({ named: 2, turned: false });
+    expect(got).toEqual({ named: 2, turned: false, tooltip: 'open_gpj.exe' });
   });
 
   it('do so in the path of a change', async () => {

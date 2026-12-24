@@ -20,6 +20,7 @@ import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
 import type { FinanceDisplay } from '../../../src/interaction/finance';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
+import { withoutReversal } from '../../../src/util/text';
 import type { Draft, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
 import { changedFile } from '../cards';
@@ -1316,7 +1317,7 @@ function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boo
   if (call.more === undefined && !call.detailCard) {
     return (
       <div className={className} data-kind="tool" data-tool={call.name} data-tool-kind={call.kind}>
-        <div className="tool-row" title={call.name}>
+        <div className="tool-row" title={withoutReversal(call.name)}>
           {cells}
           <span className="chevron-slot" aria-hidden="true" />
         </div>
@@ -1330,7 +1331,7 @@ function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boo
         isOpen={open}
         onOpenChange={onOpenChange}
         trigger={
-          <span className="tool-row" title={call.name}>
+          <span className="tool-row" title={withoutReversal(call.name)}>
             {cells}
           </span>
         }

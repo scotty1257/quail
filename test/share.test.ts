@@ -114,6 +114,13 @@ describe('an answer that talks about <think>', () => {
 });
 
 describe('shareDocument as HTML', () => {
+  it('names a call and its arguments in the order they are written', () => {
+    const call = { function: { name: 'open_\u202egpj.exe', arguments: { path: 'a\u202etxt.sh' } } };
+    const doc = html([{ role: 'assistant', content: '', tool_calls: [call] }]);
+    expect(doc).toContain('<code>open_gpj.exe</code> {&quot;path&quot;:&quot;a\\u202etxt.sh&quot;}');
+    expect(doc).not.toContain('\u202e');
+  });
+
   it('is one self-contained page with the title, the date and where it came from', () => {
     const page = html([{ role: 'assistant', content: 'hello' }], 'Plans & <ideas>');
     expect(page.startsWith('<!doctype html>')).toBe(true);
