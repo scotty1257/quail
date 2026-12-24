@@ -637,11 +637,13 @@ function FieldControl({
   const [text, setText] = useState(valueText);
   const [number, setNumber] = useState(valueNumber);
   // Astryx's number field keeps what was typed until it is left, and would then save it over a value read again since.
+  // While it has the focus a new one takes its place, and the focus with it.
   const [numberKey, setNumberKey] = useState(0);
+  const [hasFocus, setHasFocus] = useState(false);
   if (!isEdited && text !== valueText) setText(valueText);
   if (!isEdited && number !== valueNumber) {
     setNumber(valueNumber);
-    setNumberKey(numberKey + 1);
+    if (hasFocus) setNumberKey(numberKey + 1);
   }
   // The latest value the number field reports, read by the commit that follows it in the same event.
   const numberRef = useRef(number);
@@ -692,6 +694,7 @@ function FieldControl({
     return (
       <NumberInput
         key={numberKey}
+        hasAutoFocus={hasFocus}
         label={field.label}
         description={field.help}
         value={number}
@@ -715,7 +718,11 @@ function FieldControl({
           numberRef.current = next;
           onDraft(next);
         }}
-        onBlur={commitNumber}
+        onFocus={() => setHasFocus(true)}
+        onBlur={() => {
+          setHasFocus(false);
+          commitNumber();
+        }}
         onEnter={commitNumber}
       />
     );
@@ -771,7 +778,7 @@ function resultOnceRead(last: SaveResult | undefined, field: FieldWithValue): Sa
  */
 function SaveLine({ text, nth }: { text?: string; nth: number }): ReactNode {
   return (
-    <Text type="supporting" role="status" className="field-line">
+    <Text type="supporting" display="block" role="status" className="field-line">
       {text && <Fragment key={`${nth} ${text}`}>{text}</Fragment>}
     </Text>
   );
@@ -1131,7 +1138,7 @@ export const KEY_SOURCE_TEXT: Record<KeySource, string> = {
 /** A key's row can be removed when the Keychain holds an entry for it, readable or not. */
 const keyRemovable = (source: KeySource) => source === 'keychain' || source === 'unreadable';
 
-/** What a Set or Remove says under its row: the outcome in a sentence, and whether it failed. */
+/** What a Set or Remove says in its row: the outcome in a sentence, and whether it failed. */
 export interface KeyResult {
   text: string;
   failed: boolean;
@@ -1206,11 +1213,13 @@ export function KeyRow({
   const [editing, setEditing] = useState(start.editing ?? false);
   const [value, setValue] = useState('');
   const [result, setResult] = useState<KeyResult | undefined>(start.result);
+  const [answers, setAnswers] = useState(0);
   const [saving, runSave] = usePending();
   const [removing, runRemove] = usePending();
   const setButton = useRef<HTMLButtonElement>(null);
   const finish = (r: KeyResult | undefined) => {
     if (!r) return;
+    setAnswers((n) => n + 1);
     setResult(r);
     if (r.failed) return;
     setValue('');
@@ -1229,7 +1238,12 @@ export function KeyRow({
     <>
       <ListItem
         label={<span className="row-title">{status.name}</span>}
-        description={<Text type="supporting">{KEY_SOURCE_TEXT[status.source]}</Text>}
+        description={
+          <>
+            <Text type="supporting">{KEY_SOURCE_TEXT[status.source]}</Text>
+            <SaveLine text={result?.text} nth={answers} />
+          </>
+        }
         endContent={
           !editing && (
             <span className="row-actions">
@@ -1250,35 +1264,28 @@ export function KeyRow({
           )
         }
       />
-      {(editing || result) && (
+      {editing && (
         <li className="fact-more">
-          {editing && (
-            <RowForm opener={setButton} onSave={() => value.trim() && !saving && save()} onCancel={cancel}>
-              <TextInput
-                type="password"
-                label={`New value for ${status.name}`}
-                value={value}
-                onChange={setValue}
-                autoComplete="off"
-                hasSpellCheck={false}
-                hasAutoFocus
+          <RowForm opener={setButton} onSave={() => value.trim() && !saving && save()} onCancel={cancel}>
+            <TextInput
+              type="password"
+              label={`New value for ${status.name}`}
+              value={value}
+              onChange={setValue}
+              autoComplete="off"
+              hasSpellCheck={false}
+              hasAutoFocus
+            />
+            <div className="row-actions">
+              <Button variant="ghost" label="Cancel" onClick={cancel} />
+              <Button
+                type="submit"
+                variant="primary"
+                label={saving ? 'Saving…' : 'Save'}
+                isDisabled={!value.trim() || saving}
               />
-              <div className="row-actions">
-                <Button variant="ghost" label="Cancel" onClick={cancel} />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  label={saving ? 'Saving…' : 'Save'}
-                  isDisabled={!value.trim() || saving}
-                />
-              </div>
-            </RowForm>
-          )}
-          {result && (
-            <Text type="supporting" role="status">
-              {result.text}
-            </Text>
-          )}
+            </div>
+          </RowForm>
         </li>
       )}
     </>

@@ -162,6 +162,13 @@ export const pluginTarget = (p: ExtensionPluginRow): EnableTarget => ({ kind: 'p
 /** The parts of the list a search narrows. */
 export type ExtensionRows = Pick<ExtensionsList, 'skills' | 'servers' | 'plugins'>;
 
+/** Whether the item behind a switch is on in `list`, or undefined when it is no longer there. */
+export function isOnIn(list: ExtensionRows, { kind, id }: EnableTarget): boolean | undefined {
+  if (kind === 'skill') return list.skills.find((s) => skillEnableId(s) === id)?.enabled;
+  if (kind === 'server') return list.servers.find((s) => s.name === id)?.enabled;
+  return list.plugins.find((p) => p.id === id)?.enabled;
+}
+
 /**
  * The rows whose words hold every word of `query`, case ignored: a skill's name, description and origin, a server's
  * name and summary, a plugin's name, id and description. A blank query keeps everything.

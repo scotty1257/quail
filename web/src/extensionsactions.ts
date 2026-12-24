@@ -71,11 +71,18 @@ export const skillKey = (s: Pick<ExtensionSkillRow, 'origin' | 'name' | 'file'>)
 /** What a config.toml server change was, for the page's Restart servers offer. */
 export type ServerChange = 'saved' | 'removed';
 
+/** What a switch was asked to do. */
+export interface SwitchChange {
+  target: EnableTarget;
+  enabled: boolean;
+}
+
 /** What the rows need from the page: whether they may change anything, the open editor, and how to report back. */
 export interface RowContext {
   canEdit: boolean;
   actions: ExtensionActions;
-  onError: (message: string) => void;
+  /** A switch's change failed, with the sentence that says why. */
+  onNotSwitched: (change: SwitchChange, message: string) => void;
   editing: Editing;
   setEditing: (editing: Editing) => void;
   /** A config.toml server was saved or removed: the page offers Restart servers. */

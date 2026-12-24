@@ -2,9 +2,10 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExtensionsList } from '../src/engine/protocol/results';
+import type { ConnectionState } from '../web/src/connection';
 import type { Request } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
-import { extensionsList, serverRow, skillRow } from './fake-extensions';
+import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
 
 /*
  * The Extensions page in a running page: React's client renderer on a fake document, with an engine that answers by
@@ -65,13 +66,31 @@ function fakeEngine(answers: Record<string, Answer> = {}) {
   return { request, calls, methods: () => calls.map(([m]) => m) };
 }
 
+/** A connection that is ready, and a way to lose it and get it back. */
+function fakeConnection() {
+  const told = new Set<(state: ConnectionState) => void>();
+  const say = (state: ConnectionState) => act(async () => told.forEach((fn) => void fn(state)));
+  return {
+    onState: (fn: (state: ConnectionState) => void) => {
+      told.add(fn);
+      fn('ready');
+      return () => void told.delete(fn);
+    },
+    async dropAndReturn() {
+      await say('offline');
+      await say('ready');
+      await settle();
+    },
+  };
+}
+
 /** Mounts the page on `request` and waits for its list. */
-async function mountPage(request: Request): Promise<FakeNode> {
+async function mountPage(request: Request, connection?: ReturnType<typeof fakeConnection>): Promise<FakeNode> {
   const node = win.document.createElement('div');
   win.document.body.appendChild(node);
   const root = createRoot(node as unknown as Element);
   mounted.push({ root, node });
-  await act(async () => root.render(createElement(Extensions.ExtensionsPage, { request })));
+  await act(async () => root.render(createElement(Extensions.ExtensionsPage, { request, connection })));
   await settle();
   return node;
 }
@@ -159,6 +178,71 @@ describe('the switches', () => {
     expect(node.textContent).toContain('extensions.json is not valid JSON; fix it by hand.');
     expect((box as unknown as { checked: boolean }).checked).toBe(true);
     expect(node.textContent).not.toContain('Changes apply to your next conversation.');
+  });
+});
+
+describe('a switch whose answer was lost with the connection', () => {
+  const DROPPED = 'The connection dropped.';
+  const APPLIES = 'Changes apply to your next conversation.';
+  const NAMES = { skill: 'Use the pdf skill', server: 'Use the github server', plugin: 'Use the superpowers plugin' };
+  type Kind = keyof typeof NAMES;
+
+  /** The page on an engine whose every change loses its answer, once it is made or, for the kinds in `unmade`, before. */
+  async function losing(unmade: Kind[] = []) {
+    const on = { skill: true, server: true, plugin: false };
+    const engine = fakeEngine({
+      'extensions.list': () =>
+        extensionsList({
+          skills: [skillRow({ enabled: on.skill })],
+          servers: [serverRow({ enabled: on.server })],
+          plugins: [pluginRow({ enabled: on.plugin })],
+        }),
+      'extensions.enable': ({ kind, enabled }: { kind: Kind; enabled: boolean }) => {
+        if (!unmade.includes(kind)) on[kind] = enabled;
+        throw new Error(DROPPED);
+      },
+    });
+    const connection = fakeConnection();
+    const node = await mountPage(engine.request, connection);
+    return {
+      node,
+      connection,
+      press: (kind: Kind) => flip(switchNamed(node, NAMES[kind])),
+      isOn: (kind: Kind) => (switchNamed(node, NAMES[kind]) as unknown as { checked: boolean }).checked,
+    };
+  }
+
+  it.each([
+    ['skill', false],
+    ['server', false],
+    ['plugin', true],
+  ] as const)('shows a %s as it was saved once the connection is back, and says when it applies', async (kind, now) => {
+    const page = await losing();
+    await page.press(kind);
+    expect(page.node.textContent).toContain(DROPPED);
+    await page.connection.dropAndReturn();
+    expect(page.isOn(kind)).toBe(now);
+    expect(page.node.textContent).not.toContain(DROPPED);
+    expect(page.node.textContent).toContain(APPLIES);
+  });
+
+  it('still says the connection dropped when the change never reached the engine', async () => {
+    const page = await losing(['skill']);
+    await page.press('skill');
+    await page.connection.dropAndReturn();
+    expect(page.isOn('skill')).toBe(true);
+    expect(page.node.textContent).toContain(DROPPED);
+    expect(page.node.textContent).not.toContain(APPLIES);
+  });
+
+  it('says both when one of two changes was made', async () => {
+    const page = await losing(['skill']);
+    await page.press('skill');
+    await page.press('plugin');
+    await page.connection.dropAndReturn();
+    expect([page.isOn('skill'), page.isOn('plugin')]).toEqual([true, true]);
+    expect(page.node.textContent).toContain(DROPPED);
+    expect(page.node.textContent).toContain(APPLIES);
   });
 });
 

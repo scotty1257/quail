@@ -363,6 +363,7 @@ describe('a setting read again after the connection was lost', () => {
 
   it('keeps a number that is being typed, and a visited one takes the new value without saving the old', async () => {
     const s = await show(STEPS);
+    await act(async () => s.input().focus());
     await type(s.input(), '4');
     await s.readAgain(35);
     expect(s.input().value).toBe('4');
@@ -374,6 +375,42 @@ describe('a setting read again after the connection was lost', () => {
     expect(s.input().value).toBe('50');
     await leave(s.input());
     expect(s.sent).toEqual([40]);
+  });
+
+  it('leaves the keyboard in a number field that takes the new value, saved with Enter or only visited', async () => {
+    const s = await show(STEPS);
+    const hasFocus = () => win.document.activeElement === s.input();
+    await act(async () => s.input().focus());
+    await s.readAgain(35);
+    expect({ value: s.input().value, hasFocus: hasFocus() }).toEqual({ value: '35', hasFocus: true });
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await s.answer();
+    await s.readAgain(50);
+    expect({ value: s.input().value, hasFocus: hasFocus() }).toEqual({ value: '50', hasFocus: true });
+    expect(s.sent).toEqual([40]);
+  });
+
+  it('keeps a number field the one to type in when the window comes back to the front', async () => {
+    const s = await show(STEPS);
+    await act(async () => s.input().focus());
+    // Another app is in front: the field hears that it was left, and stays the page's active element.
+    await leave(s.input());
+    await s.readAgain(35);
+    expect({ value: s.input().value, isActive: win.document.activeElement === s.input() }).toEqual({
+      value: '35',
+      isActive: true,
+    });
+  });
+
+  it('gives the keyboard to no number field that did not have it', async () => {
+    const s = await show(STEPS);
+    await act(async () => s.input().focus());
+    // The fake document's blur() moves the focus and sends no event.
+    s.input().blur();
+    await leave(s.input());
+    await s.readAgain(35);
+    expect(win.document.activeElement === win.document.body).toBe(true);
   });
 
   it('shows a change that is on its way over an older reading', async () => {

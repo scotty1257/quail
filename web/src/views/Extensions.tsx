@@ -14,6 +14,7 @@ import type {
   ExtensionsList,
   McpServerStatus,
 } from '../../../src/engine/protocol/results';
+import type { Connection } from '../connection';
 import {
   type Editing,
   type ExtensionActions,
@@ -21,6 +22,7 @@ import {
   isEditing,
   type RowContext,
   type ServerChange,
+  type SwitchChange,
   skillKey,
 } from '../extensionsactions';
 import {
@@ -30,6 +32,7 @@ import {
   emptyServerDraft,
   emptyText,
   filterExtensions,
+  isOnIn,
   MCP_IN_APP_TEXT,
   NO_MATCH_TEXT,
   noteText,
@@ -47,7 +50,17 @@ import { useFocusAfter, useFocusAfterRow } from '../focus';
 import { Search } from '../icons';
 import { ServerEditor, ServerForm, SkillEditor, SkillForm, SkillViewer } from './ExtensionForms';
 import { NothingYet } from './Nest';
-import { ErrorLine, LoadError, Loading, Page, type Request, RisingBanner, useLoad, usePending } from './page';
+import {
+  ErrorLine,
+  LoadError,
+  Loading,
+  Page,
+  type Request,
+  RisingBanner,
+  useBackOnline,
+  useLoad,
+  usePending,
+} from './page';
 
 /** The button that opened an editor, which takes the focus back as the editor closes. */
 type Opener = RefObject<HTMLButtonElement | null>;
@@ -131,7 +144,7 @@ function EnableSwitch({
         setShown(next);
         void run(() => ctx.actions.enable(target, next)).catch((e: Error) => {
           setShown(undefined);
-          ctx.onError(e.message);
+          ctx.onNotSwitched({ target, enabled: next }, e.message);
         });
       }}
     />
@@ -524,10 +537,24 @@ export function ExtensionsView({
   const [editing, setEditing] = useState<Editing>(startEditing);
   const [serverChange, setServerChange] = useState<ServerChange>();
   const search = useRef<HTMLInputElement>(null);
+  // The switches whose change failed since the list was read. With only the answer lost, the change was made.
+  const [notSwitched, setNotSwitched] = useState<SwitchChange[]>([]);
+  const [wasSwitched, setWasSwitched] = useState(false);
+  const [reading, setReading] = useState(list);
+  if (list !== reading) {
+    setReading(list);
+    const made = notSwitched.filter((c) => isOnIn(list, c.target) === c.enabled);
+    if (made.length > 0) setWasSwitched(true);
+    if (made.length > 0 && made.length === notSwitched.length) setError(undefined);
+    setNotSwitched([]);
+  }
   const ctx: RowContext = {
     canEdit: list.canEdit,
     actions,
-    onError: setError,
+    onNotSwitched: (change, message) => {
+      setNotSwitched((before) => [...before, change]);
+      setError(message);
+    },
     editing,
     setEditing,
     onServerChanged: setServerChange,
@@ -555,7 +582,7 @@ export function ExtensionsView({
         onChange={setQuery}
       />
       {!list.canEdit && <Text type="supporting">{EDIT_IN_APP_TEXT}</Text>}
-      {changed && <RisingBanner status="info" title={CHANGES_APPLY_TEXT} collapsible={false} />}
+      {(changed || wasSwitched) && <RisingBanner status="info" title={CHANGES_APPLY_TEXT} collapsible={false} />}
       {list.broken && <RisingBanner status="warning" title={list.broken} collapsible={false} />}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => search.current} />
       <SkillsSection skills={shown.skills} plugins={list.plugins} ctx={ctx} searching={searching} />
@@ -578,8 +605,17 @@ export function ExtensionsView({
  * an on/off switch in the desktop app; a browser sees them read-only. Outside a conversation there is no project, so
  * project skills are not listed here.
  */
-export function ExtensionsPage({ request }: { request: Request }): ReactNode {
+export function ExtensionsPage({
+  request,
+  connection,
+}: {
+  request: Request;
+  /** Says when the connection is back, for the list to be read again. */
+  connection?: Pick<Connection, 'onState'>;
+}): ReactNode {
   const list = useLoad(() => request('extensions.list', {}), []);
+  // An answer lost with the connection may have been to a change that was made.
+  useBackOnline(connection, list.reload);
   const [changed, setChanged] = useState(false);
   const actions = extensionActions(request, () => {
     setChanged(true);

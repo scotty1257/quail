@@ -241,6 +241,42 @@ describe('a connection lost before the answer to a save', () => {
   });
 });
 
+describe('the Keys section', () => {
+  it('says what came of each Set and Remove in an element that was there before, in new text each time', async () => {
+    const answers = [
+      { ok: false as const, error: "The Keychain can't be opened." },
+      { ok: false as const, error: "The Keychain can't be opened." },
+      { ok: true as const },
+    ];
+    const bridge = {
+      keys: async () => [{ name: 'BRAVE_API_KEY', source: 'keychain' as const }],
+      setKey: () => new Promise<never>(() => {}),
+      removeKey: async () => answers.shift() ?? { ok: true as const },
+    };
+    const node = await mount(createElement(Settings.KeysSection, { bridge }));
+    const line = node.querySelector('.field-line') as FakeNode;
+    expect(line?.getAttribute('role')).toBe('status');
+    expect(line.textContent).toBe('');
+    const press = (words: string) =>
+      act(async () => {
+        const button = node.querySelectorAll('button').find((b) => b.textContent === words);
+        button?.dispatchEvent(new FakeEvent('click'));
+      });
+    await press('Remove');
+    const first = line.childNodes[0];
+    expect(first.textContent).toBe("The Keychain can't be opened.");
+    await press('Remove');
+    expect(line.textContent).toBe("The Keychain can't be opened.");
+    expect(line.childNodes[0] === first).toBe(false);
+    await press('Remove');
+    expect(line.textContent).toContain('BRAVE_API_KEY is removed from your Keychain.');
+    // Set opens the form and clears the line, which stays the element a screen reader knows.
+    await press('Set');
+    expect(line.textContent).toBe('');
+    expect(node.querySelectorAll('.field-line').map((l) => l === line)).toEqual([true]);
+  });
+});
+
 describe('the enrol page', () => {
   it("says a passkey wasn't created when that is cancelled, and what to press, not the browser's own error", async () => {
     // Chrome's words for a cancel, a time-out and a device that has no way to make one.

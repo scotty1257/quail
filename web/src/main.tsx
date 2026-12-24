@@ -488,7 +488,7 @@ function Body({
         />
       );
     case 'extensions':
-      return <ExtensionsPage request={request} />;
+      return <ExtensionsPage request={request} connection={connection} />;
     case 'health':
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':
