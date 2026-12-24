@@ -209,6 +209,7 @@ function App() {
   useEffect(() => {
     if (state === 'offline' && notice) announcer.offline(notice);
     if (state === 'ready') announcer.online();
+    if (state === 'signedOut') announcer.clear();
   }, [state, notice]);
 
   // Every other page comes in through here, so each glides in the same way (morph.ts); flushSync draws the new page

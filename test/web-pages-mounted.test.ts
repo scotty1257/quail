@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestError } from '../web/src/connection';
 import { getCollapsed, setCollapsed } from '../web/src/sidebar';
-import type { Request } from '../web/src/views/page';
+import { type Request, shortDate } from '../web/src/views/page';
 import { type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -141,7 +141,8 @@ describe('the settings page asks /auth only in the browser', () => {
     const reply = {
       passkeys: [
         { id: 'p1', device: 'iPhone', created: 0 },
-        { id: 'p2', device: 'Mac', created: 0 },
+        { id: 'p2', device: 'Passkey', created: Date.UTC(2026, 4, 3, 12) },
+        { id: 'p3', device: 'Passkey', created: Date.UTC(2026, 5, 9, 12) },
       ],
       devices: [{ device: 'Safari on iPhone', current: true }],
     };
@@ -150,7 +151,8 @@ describe('the settings page asks /auth only in the browser', () => {
     const names = [...page.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
     expect(names.filter((n) => /^(Remove|Sign out)/.test(n ?? ''))).toEqual([
       'Remove: iPhone',
-      'Remove: Mac',
+      `Remove: Passkey, added ${shortDate(Date.UTC(2026, 4, 3, 12))}`,
+      `Remove: Passkey, added ${shortDate(Date.UTC(2026, 5, 9, 12))}`,
       'Sign out: Safari on iPhone',
     ]);
   });

@@ -4,10 +4,11 @@
  * nothing of these, so an owner who can't see the page had to go and look. views/Announcements.tsx draws the words.
  */
 
-import { isReplayedTurn } from '../../src/interaction/blocks';
+import { splitArgs } from '../../src/interaction/approvalargs';
+import { type Block, isReplayedTurn } from '../../src/interaction/blocks';
 import { clipToWords } from '../../src/interaction/describe';
 import { duration } from '../../src/util/duration';
-import { approvalCode, approvalQuestion, askedBy } from './approval';
+import { approvalCode, approvalQuestion, askedBy, reasonSentence } from './approval';
 import type { ConversationState, Conversations, PendingDecision } from './store';
 import { folderName } from './views/page';
 
@@ -23,7 +24,9 @@ const STAY_MS = 10_000;
 /** How much of a reason or a command is said. The rest is on the page. */
 const DETAIL_CHARS = 200;
 
-const brief = (text: string): string => clipToWords(text.replace(/\s+/g, ' ').trim(), DETAIL_CHARS);
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+const brief = (text: string): string => clipToWords(oneLine(text), DETAIL_CHARS);
 
 /** What was last seen of the conversation on screen, which what comes next is news against. */
 interface Seen {
@@ -71,6 +74,12 @@ export class Announcer {
     this.look();
   }
 
+  /** Takes back all that was said, for a page whose owner is signed out: it may hold a command. */
+  clear(): void {
+    this.said = [];
+    this.tell();
+  }
+
   /** The page is offline, in the words it shows. The app's reason can arrive later, and is said too. */
   offline(words: string): void {
     if (this.outage.has(words)) return;
@@ -99,7 +108,7 @@ export class Announcer {
 
     const known = this.waiting.get(id);
     this.waiting.set(id, new Set(state.pending.map((p) => p.decisionId)));
-    for (const p of state.pending) if (!known?.has(p.decisionId)) this.say(waitingWords(p, status.cwd));
+    for (const p of state.pending) if (!known?.has(p.decisionId)) this.say(waitingWords(p, status));
   }
 
   private say(text: string): void {
@@ -126,10 +135,10 @@ const isNews = (turnId: string, before: Seen): boolean =>
 
 /** How a turn ended, in a sentence, with the reason when it did not get to its end. */
 function endWords(state: ConversationState, ended: NonNullable<ConversationState['ended']>): string {
+  // A rebuild closes every turn as done, also one that was stopped, that failed or that was lost with the engine.
+  if (isReplayedTurn(ended.turnId)) return 'Quail is no longer working. Its turn ended while the page was offline.';
   if (ended.outcome === 'interrupted') return 'Quail stopped.';
-  const said = state.transcript.blocks.filter(
-    (b) => b.turnId === ended.turnId && b.kind !== 'user' && b.kind !== 'output',
-  );
+  const said = state.transcript.blocks.filter((b) => b.turnId === ended.turnId && isOfTheTurn(b));
   const last = said.at(-1);
   const notice = last?.kind === 'notice' ? last : undefined;
   if (ended.outcome === 'error')
@@ -137,21 +146,61 @@ function endWords(state: ConversationState, ended: NonNullable<ConversationState
   // The engine ends a turn as done also when it gave up (the step limit) or never sent the message (a refusal, whose
   // reason is all the turn holds). A notice after an answer is only a remark.
   if (notice && (notice.ends || said.every((b) => b.kind === 'notice'))) return `Quail stopped: ${brief(notice.text)}`;
+  if (endsDeclined(said)) return 'Quail stopped.';
   const { phase } = state;
   const hatch = phase.kind === 'idle' ? phase.hatch : undefined;
   return hatch ? `Quail finished in ${duration(hatch.seconds, 'spaced')}.` : 'Quail finished.';
 }
 
-/** What quail waits for, in the words of its card: the question, which agent asks, and the command or the arguments. */
-function waitingWords(p: PendingDecision, cwd: string | undefined): string {
+/** Whether a block tells how the turn went: not the message, a command's output, or news such as a fact it saved. */
+const isOfTheTurn = (b: Block): boolean =>
+  b.kind !== 'user' && b.kind !== 'output' && !(b.kind === 'notice' && b.tone !== undefined);
+
+/** The answers that stop a turn (Block.answer). */
+const DECLINED: ReadonlySet<string> = new Set(['no', 'expired']);
+
+/**
+ * Whether the turn ended on a No, or on an approval that timed out, which counts as one. Either hands the turn back to
+ * the owner, and the engine ends it as done. After a subagent's declined call the turn goes on to an answer, and a
+ * question that was skipped stops nothing.
+ */
+function endsDeclined(said: Block[]): boolean {
+  const no = said.findLastIndex((b) => b.kind === 'approval' && !b.question && DECLINED.has(b.answer ?? ''));
+  return no >= 0 && !said.slice(no).some((b) => b.kind === 'assistant');
+}
+
+/**
+ * What quail waits for, in the words of its card: the question, which agent asks, why quail asks, and the command or
+ * the arguments. Cmd/Ctrl+Enter allows from the message box, so the owner may go by these words alone.
+ */
+function waitingWords(p: PendingDecision, status: ConversationState['status']): string {
   if (p.question) return `Quail has a question. ${brief(p.question.text)}`;
   const asker = askedBy(p);
   // A change or a plan is long, and the question names its file.
   const code = p.tool === 'run_command' || !p.preview ? approvalCode(p) : undefined;
   return [
     'Quail needs your approval.',
-    brief(approvalQuestion(p, cwd && folderName(cwd))),
+    brief(approvalQuestion(p, status.cwd && folderName(status.cwd))),
     ...(asker ? [`${asker}.`] : []),
-    ...(code ? [brief(code)] : []),
+    ...(p.reason ? [brief(reasonSentence(p.reason, status.auto))] : []),
+    ...(code ? [callWords(code === p.args ? argumentWords(code) : lineWords(code))] : []),
   ].join(' ');
+}
+
+/** What a call would do, and when that is cut, that it is: the end can be the part that matters (`&& rm -rf build`). */
+const callWords = (words: string): string =>
+  oneLine(words).length > DETAIL_CHARS ? `${brief(words)} There is more: the rest is on the card.` : oneLine(words);
+
+/** Text of several lines, with each line's end said: unsaid, the next one sounds like the rest of a comment. */
+const lineWords = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(', new line, ');
+
+/** The arguments, numbered when there are several, so a line in a value can't sound like another argument. */
+function argumentWords(args: string): string {
+  const each = splitArgs(args).map(lineWords);
+  return each.length === 1 ? each[0] : each.map((arg, i) => `Argument ${i + 1} of ${each.length}, ${arg}`).join('. ');
 }

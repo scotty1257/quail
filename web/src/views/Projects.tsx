@@ -7,7 +7,7 @@ import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import type { ProjectRow } from '../../../src/engine/protocol/results';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { useFocusAfterRow } from '../focus';
-import { rowAction } from '../rowname';
+import { rowAction, rowSubjects } from '../rowname';
 import { Confirm, useConfirmedDelete } from './Confirm';
 import { FolderPath } from './FolderPath';
 import { folderName } from './Home';
@@ -332,6 +332,7 @@ export async function chosenFolderStart(
 function LocalFolderItem({
   folder,
   eggRef,
+  subject,
   onOpen,
   onReveal,
   onForget,
@@ -339,6 +340,8 @@ function LocalFolderItem({
   folder: RecentFolder;
   /** The page's egg, which takes the focus when the last folder is forgotten. */
   eggRef?: RefObject<HTMLButtonElement | null>;
+  /** What its buttons say it is about: the folder's name, with its path when another has the same (rowSubjects). */
+  subject: string;
   onOpen: (o: { continue?: boolean }) => Promise<void>;
   onReveal: () => void;
   onForget: () => Promise<void>;
@@ -347,14 +350,13 @@ function LocalFolderItem({
   useFocusAfterRow(row, () => eggRef?.current);
   const [opening, run] = usePending();
   const open = (o: { continue?: boolean }) => void run(() => onOpen(o));
-  const name = folderName(folder.path);
   return (
     <ListItem
       ref={row}
       data-row="folder"
       label={
         <button type="button" className="row-title" disabled={opening} onClick={() => open({})}>
-          {name}
+          {folderName(folder.path)}
         </button>
       }
       description={
@@ -367,27 +369,27 @@ function LocalFolderItem({
           <Button
             variant="ghost"
             label="Open"
-            aria-label={rowAction('Open', name)}
+            aria-label={rowAction('Open', subject)}
             isDisabled={opening}
             onClick={() => open({})}
           />
           <Button
             variant="ghost"
             label="Continue"
-            aria-label={rowAction('Continue', name)}
+            aria-label={rowAction('Continue', subject)}
             isDisabled={opening}
             onClick={() => open({ continue: true })}
           />
           <Button
             variant="ghost"
             label="Reveal in Finder"
-            aria-label={rowAction('Reveal in Finder', name)}
+            aria-label={rowAction('Reveal in Finder', subject)}
             onClick={onReveal}
           />
           <Button
             variant="ghost"
             label="Forget"
-            aria-label={rowAction('Forget', name)}
+            aria-label={rowAction('Forget', subject)}
             onClick={() => void onForget()}
           />
         </span>
@@ -415,6 +417,7 @@ export function LocalProjectsView({
   onForget: (path: string) => Promise<void>;
   eggRef?: RefObject<HTMLButtonElement | null>;
 }): ReactNode {
+  const subjects = rowSubjects(folders.map((f) => ({ name: folderName(f.path), more: f.path })));
   return (
     <>
       <NestAction
@@ -424,11 +427,12 @@ export function LocalProjectsView({
         onPress={() => void onChoose()}
       />
       <List hasDividers>
-        {folders.map((f) => (
+        {folders.map((f, i) => (
           <LocalFolderItem
             key={f.path}
             folder={f}
             eggRef={eggRef}
+            subject={subjects[i]}
             onOpen={(o) => onOpen(folderStart(f, o))}
             onReveal={() => onReveal(f.path)}
             onForget={() => onForget(f.path)}

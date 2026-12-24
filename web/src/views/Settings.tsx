@@ -19,7 +19,7 @@ import { type Next, useFocusAfter } from '../focus';
 import { setHomeBackground, useHomeBackground } from '../homebackground';
 import { NavArrowDown, NavArrowRight, Search } from '../icons';
 import type { ModelList } from '../modelpicker';
-import { rowAction } from '../rowname';
+import { rowAction, rowSubjects } from '../rowname';
 import {
   changesModelList,
   clearsModel,
@@ -875,6 +875,10 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
     auth('/auth/revoke', body)
       .then(devices.reload)
       .catch((e: Error) => onError(e.message));
+  // Several passkeys can have the same name, such as the one a passkey gets when nobody names it.
+  const passkeys = rowSubjects(
+    (devices.data?.passkeys ?? []).map((p) => ({ name: p.device, more: `added ${shortDate(p.created)}` })),
+  );
   return [
     {
       title: 'Passkeys',
@@ -886,10 +890,10 @@ function deviceSections(devices: Loaded<Devices | undefined>, onError: (message:
           {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
           {devices.data && (
             <List hasDividers>
-              {devices.data.passkeys.map((p) => (
+              {devices.data.passkeys.map((p, i) => (
                 <RevokeRow
                   key={p.id}
-                  device={p.device}
+                  device={passkeys[i]}
                   label={
                     <>
                       {p.device} <Text type="supporting">added {shortDate(p.created)}</Text>

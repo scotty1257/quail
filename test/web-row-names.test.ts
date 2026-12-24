@@ -2,7 +2,7 @@ import { List } from '@astryxdesign/core/List';
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { rowAction } from '../web/src/rowname';
+import { rowAction, rowSubjects } from '../web/src/rowname';
 import { MemoryView } from '../web/src/views/Memory';
 import { LocalProjectsView, ProjectItem, ProjectsView } from '../web/src/views/Projects';
 import { KeyRow } from '../web/src/views/Settings';
@@ -108,6 +108,35 @@ describe('the buttons of a row', () => {
     ]);
   });
 
+  it('tell apart two facts that start with the same words, and two folders with the same name', () => {
+    const start = 'Wants every pull request in the quail repository to be written in short plain sentences';
+    const alike = createElement(MemoryView, {
+      memories: [fact('a', `${start}, without headings.`), fact('b', `${start}, with a list of the tests.`)] as never,
+      actions: {} as never,
+      rebuild: { state: 'idle', run: nothing } as never,
+    });
+    expect(names(alike).filter((n) => n.startsWith('Forget'))).toEqual([
+      `Forget: ${start}, without headings.`,
+      `Forget: ${start}, with a list of the tests.`,
+    ]);
+    const sameName = createElement(LocalProjectsView, {
+      folders: ['/Users/me/quail', '/Users/me/old/quail', '/Users/me/notes'].map((path) => ({
+        path,
+        mode: 'code',
+        openedAt: 0,
+      })) as never,
+      onOpen: nothing,
+      onChoose: nothing,
+      onReveal: () => {},
+      onForget: nothing,
+    });
+    expect(names(sameName).filter((n) => n.startsWith('Forget'))).toEqual([
+      'Forget: quail, /Users/me/quail',
+      'Forget: quail, /Users/me/old/quail',
+      'Forget: notes',
+    ]);
+  });
+
   it('in the list of keys name the key', () => {
     const row = createElement(KeyRow, {
       status: { name: 'FIRECRAWL_API_KEY', source: 'keychain' },
@@ -127,9 +156,31 @@ describe('the buttons of a row', () => {
   });
 });
 
+describe('rowSubjects', () => {
+  it('adds what tells two rows apart only to those that share a name, and a number where nothing does', () => {
+    const rows = [
+      { name: 'iPhone', more: 'added 3 May' },
+      { name: 'Passkey', more: 'added 3 May' },
+      { name: 'Passkey', more: 'added 9 June' },
+      { name: 'Passkey', more: 'added 9 June' },
+    ];
+    expect(rowSubjects(rows)).toEqual([
+      'iPhone',
+      'Passkey, added 3 May',
+      'Passkey, added 9 June, 1 of 2',
+      'Passkey, added 9 June, 2 of 2',
+    ]);
+    expect(rowSubjects([{ name: 'Likes tea.' }, { name: 'Likes tea.' }])).toEqual([
+      'Likes tea., 1 of 2',
+      'Likes tea., 2 of 2',
+    ]);
+  });
+});
+
 describe('rowAction', () => {
   it('says the start of a long fact, cut between words, on one line', () => {
-    const name = rowAction('Edit', `Keeps a list:\n\n  ${'one more thing and '.repeat(20)}`);
+    const [subject] = rowSubjects([{ name: `Keeps a list:\n\n  ${'one more thing and '.repeat(20)}` }]);
+    const name = rowAction('Edit', subject);
     expect(name).toMatch(/^Edit: Keeps a list: one more thing and .*…$/);
     expect(name.length).toBeLessThan(100);
   });

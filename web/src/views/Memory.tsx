@@ -15,7 +15,7 @@ import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '
 import { firstField, useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
-import { rowAction } from '../rowname';
+import { rowAction, rowSubjects } from '../rowname';
 import { NothingYet } from './Nest';
 import {
   ErrorLine,
@@ -173,6 +173,8 @@ export function MemoryView({
   /** What takes the focus when the last fact is forgotten. */
   lastFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
+  const told = rowSubjects(memories.map((m) => ({ name: m.text })));
+  const subjects = new Map(memories.map((m, i) => [m.uid, told[i]]));
   return (
     <>
       <ProfileSection profile={profile} rebuild={rebuild} />
@@ -185,7 +187,7 @@ export function MemoryView({
             <Heading level={2}>{heading}</Heading>
             <List hasDividers>
               {facts.map((m) => (
-                <Fact key={m.uid} memory={m} actions={actions} lastFocus={lastFocus} />
+                <Fact key={m.uid} memory={m} subject={subjects.get(m.uid)} actions={actions} lastFocus={lastFocus} />
               ))}
             </List>
           </div>
@@ -244,11 +246,14 @@ function useHistory(
  */
 export function Fact({
   memory,
+  subject = memory.text,
   actions,
   lastFocus,
   start = {},
 }: {
   memory: MemoryRecord;
+  /** What its buttons say it is about, different from every other fact in the list (rowSubjects). */
+  subject?: string;
   actions: MemoryActions;
   lastFocus?: RefObject<HTMLElement | null>;
   start?: FactStart;
@@ -307,7 +312,7 @@ export function Fact({
                 ref={editButton}
                 variant="ghost"
                 label="Edit"
-                aria-label={rowAction('Edit', memory.text)}
+                aria-label={rowAction('Edit', subject)}
                 onClick={() => {
                   // The draft is read when the form opens, so it starts from the fact as it is now.
                   setText(memory.text);
@@ -317,14 +322,14 @@ export function Fact({
               <Button
                 variant="ghost"
                 label="History"
-                aria-label={rowAction('History', memory.text)}
+                aria-label={rowAction('History', subject)}
                 aria-expanded={history.open}
                 onClick={history.toggle}
               />
               <Button
                 variant="destructive"
                 label={forgetting ? 'Forgetting…' : 'Forget'}
-                aria-label={rowAction(forgetting ? 'Forgetting…' : 'Forget', memory.text)}
+                aria-label={rowAction(forgetting ? 'Forgetting…' : 'Forget', subject)}
                 isDisabled={forgetting}
                 onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
               />
