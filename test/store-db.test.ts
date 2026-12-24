@@ -578,6 +578,41 @@ describe('searching sessions skips what quail added to a message', () => {
     expect(await ids('user_shell')).toEqual([]);
   });
 
+  it('finds the line typed for a command, and shows it, though the message sent is what it stands for (#500)', async () => {
+    store.getDb(tempDb());
+    const command = (typedLine: unknown, content = 'Write a recipe for: crepes\nLong house rules.') =>
+      [
+        { role: 'user', content: 'hello' },
+        { role: 'user', content, typedLine },
+      ] as { role: string; content: string }[];
+    save('typed', 1, command('/recipe crepes for Lisbon'));
+    const hit = { id: 'typed', snippet: '/recipe crepes for Lisbon' };
+    expect(await store.searchSessions('/recipe')).toMatchObject([hit]);
+    // Words in both are shown as typed; words only in what was sent still find it.
+    expect(await store.searchSessions('crepes')).toMatchObject([hit]);
+    expect((await store.searchSessions('house rules'))[0].snippet).toContain('Long house rules.');
+    expect(await ids('ЛИССАБОН')).toEqual([]);
+    save('cyrillic', 2, command('/рецепт блины, Лиссабон'));
+    expect(await ids('ЛИССАБОН')).toEqual(['cyrillic']);
+    // Only a line typed for a user's message: not one that isn't text, nor one on another message.
+    save('odd', 3, command({ note: 'zebra' }));
+    save('other', 4, [{ role: 'assistant', content: 'Hi.', typedLine: 'zebra' } as { role: string; content: string }]);
+    expect(await ids('zebra')).toEqual([]);
+  });
+
+  it('finds an edited command by the text it was changed to, and one saved without its line by what was sent', async () => {
+    store.getDb(tempDb());
+    const content = 'Write a recipe for: waffles';
+    const edited = { role: 'user', content, ownWords: content, typedLine: '/recipe crepes\nwaffles' };
+    save('edited', 1, [edited]);
+    save('older', 2, [{ role: 'user', content }]);
+    expect(await store.searchSessions('waffles')).toMatchObject([
+      { id: 'older', snippet: content },
+      { id: 'edited', snippet: content },
+    ]);
+    expect(await ids('/recipe')).toEqual([]);
+  });
+
   it('does not match the reminder quail appended to a tool’s result, and matches the result itself', async () => {
     store.getDb(tempDb());
     const reminder = '\n\n<reminder>\nPLAN MODE (read-only): investigate with the plan tool\n</reminder>';

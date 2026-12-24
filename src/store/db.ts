@@ -1209,8 +1209,9 @@ const SEARCHED_AT_ONCE = 10;
 /**
  * The saved sessions whose title or messages hold `q`, in any case (src/store/match.ts), newest first. A message holds
  * it when what was said or run does: a user's message or a tool's result without what quail added to it
- * (searchableMessageText), or any other message's text. A session found in its messages carries `snippet`: about
- * SNIPPET_CHARS of the first message that holds the words, round them (searchSnippet).
+ * (searchableMessageText), the line typed for a command (StoredMessage.typedLine), or any other message's text. A
+ * session found in its messages carries `snippet`: about SNIPPET_CHARS of the first message that holds the words, round
+ * them (searchSnippet).
  *
  * A few sessions are searched at a time, from the newest, until `limit` are found, and the process does its other work
  * in between: SQLite runs on the thread that streams a turn, and one query over 5,000 long conversations held it for up
@@ -1296,7 +1297,13 @@ function sessionSearch(operator: string, forms: SoughtForm[]): { sql: string; va
                   CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
                 END`;
   const role = `CASE WHEN m.type = 'object' THEN json_extract(m.value, '$.role') END`;
-  const said = `CASE WHEN ${holds('text')} THEN
+  // A command's message is found by the line typed for it too, and shown by it. An edited one is the owner's text
+  // (ownWords) and goes by that alone. Only an object has a role, so nothing else is opened a third time.
+  const typed = `CASE WHEN role = 'user' THEN
+                   CASE WHEN json_type(message, '$.typedLine') = 'text' AND json_type(message, '$.ownWords') IS NULL
+                     THEN json_extract(message, '$.typedLine') END
+                 END`;
+  const said = `CASE WHEN ${holds('typed')} THEN typed WHEN ${holds('text')} THEN
                   CASE WHEN role IN ('user', 'tool') THEN ${SEARCHABLE}(role, text) ELSE text END
                 END`;
   const sql = `SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
@@ -1304,7 +1311,14 @@ function sessionSearch(operator: string, forms: SoughtForm[]): { sql: string; va
         SELECT ${AROUND}(said, ?1)
         FROM (
           SELECT ${said} AS said
-          FROM (SELECT ${text} AS text, ${role} AS role FROM json_each(sessions.messages) m ${ONCE})
+          FROM (
+            SELECT text, role, ${typed} AS typed
+            FROM (
+              SELECT ${text} AS text, ${role} AS role, m.value AS message
+              FROM json_each(sessions.messages) m ${ONCE}
+            )
+            ${ONCE}
+          )
           ${ONCE}
         )
         WHERE ${holds('said')} LIMIT 1
