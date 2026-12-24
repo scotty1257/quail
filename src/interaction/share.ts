@@ -12,7 +12,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
-import { answerText, withoutReversal, writtenOut } from '../util/text';
+import { answerText, displayText, withoutReversal, writtenOut } from '../util/text';
 import { harnessNoteLine, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
@@ -92,6 +92,12 @@ export function shareDocument(messages: readonly Message[], options: ShareOption
     : markdownDocument(messages, options.title, date, options.model);
 }
 
+/** A tool's name for a Markdown code span: the model can call any, so on one line and with nothing that ends the span. */
+const nameInCode = (name: string): string => displayText(name).replaceAll('`', "'");
+
+/** A tool call's arguments as JSON, what can't be seen in them as the escape JSON has for it. */
+const argumentsAsJson = (args: unknown): string => writtenOut(JSON.stringify(args) ?? '', { prose: true });
+
 function markdownDocument(messages: readonly Message[], title: string, date: Date, model?: string): string {
   const lines = [`# ${title}`, '', `_${[date.toLocaleString(), model].filter(Boolean).join(' · ')}_`, ''];
   for (const m of messages) {
@@ -101,7 +107,7 @@ function markdownDocument(messages: readonly Message[], title: string, date: Dat
       const { text: answer, stopped } = answerShown(m.content);
       if (answer.trim()) lines.push('## quail', '', answer, '');
       for (const c of m.tool_calls ?? [])
-        lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
+        lines.push(`> 🔧 \`${nameInCode(c.function.name)}\` ${argumentsAsJson(c.function.arguments)}`, '');
       if (stopped) lines.push(`_${stopped}_`, '');
     }
   }
@@ -121,9 +127,9 @@ export function escapeHtml(text: string): string {
 /** The longest a tool call's arguments run in the shared page; a write_file call carries a whole file. */
 const TOOL_ARGS_MAX = 120;
 
-/** A tool call's arguments on one short line, what can't be seen in them as the escape JSON has for it. */
+/** A tool call's arguments on one short line. */
 function toolArguments(args: unknown): string {
-  const text = writtenOut(JSON.stringify(args) ?? '', { prose: true }).replace(/\s+/g, ' ');
+  const text = argumentsAsJson(args).replace(/\s+/g, ' ');
   return text.length > TOOL_ARGS_MAX ? `${text.slice(0, TOOL_ARGS_MAX)}…` : text;
 }
 

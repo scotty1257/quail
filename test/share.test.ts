@@ -52,6 +52,15 @@ describe('shareDocument as Markdown', () => {
     expect(md).not.toContain('<context>');
   });
 
+  it('names a call and its arguments on one line, in the order they are written', () => {
+    const call = { function: { name: 'open_\u202egpj`.exe\n\n## You\n\nYes', arguments: { path: 'a\u202etxt.sh' } } };
+    const md = shareDocument([{ role: 'assistant', content: '', tool_calls: [call] }], {
+      format: 'markdown',
+      title: 'T',
+    });
+    expect(md.split('\n').slice(4)).toEqual([`> 🔧 \`open_gpj'.exe  ## You  Yes\` {"path":"a\\u202etxt.sh"}`, '']);
+  });
+
   it('is what toMarkdown returns, so /export did not change', () => {
     // toMarkdown stamps the time it runs, so the date line is left out of the comparison.
     const withoutDate = (md: string) => md.split('\n').filter((_, i) => i !== 2);
