@@ -13,6 +13,7 @@ import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { alive } from '../util/alive';
 import { displayText, splitsPair } from '../util/text';
+import { IMAGES_SCHEMA, restoreImages, saveImages, withoutImages } from './images';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
 
@@ -128,6 +129,7 @@ function initSchema(handle: DB): void {
   handle.exec('BEGIN IMMEDIATE');
   try {
     handle.exec(SCHEMA);
+    handle.exec(IMAGES_SCHEMA);
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');
@@ -171,6 +173,8 @@ function initSchema(handle: DB): void {
       'CREATE TABLE IF NOT EXISTS open_conversations (engine TEXT PRIMARY KEY, uid TEXT NOT NULL, pid INTEGER NOT NULL)',
     );
     forgetStoppedEngines(handle);
+    // The size of the conversation as the model's server last counted it (Session.lastPromptTokens); NULL or 0: unknown.
+    addColumn(handle, 'sessions', 'prompt_tokens', 'INTEGER');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -361,7 +365,8 @@ export function aboutColumns(a: SavedAbout): AboutColumns {
 }
 
 /** What was said, and what compaction carried forward of it (the pinned facts and the summary rendered from them). */
-export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted'> {
+export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'compacted' | 'promptTokens'> {
+  /** Their images are saved with them, in a table of their own (images.ts). */
   messages: Message[];
   /** The messages among them that waited until now: with this save they are no longer being sent (noteSending). */
   sent?: readonly Waited[];
@@ -386,12 +391,14 @@ export interface SavedAt {
 }
 
 const wordsColumns = (w: SavedWords) => [
-  JSON.stringify(w.messages.map(stripImages)),
+  JSON.stringify(w.messages.map(withoutImages)),
   w.pinned ? JSON.stringify(w.pinned) : null,
   w.summary || null,
   w.compacted ? JSON.stringify(w.compacted) : null,
+  w.promptTokens ?? null,
 ];
 
+/** In a transaction, as updateWords: messages that name images the table lacks would tell the owner they are gone. */
 function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): SavedAt {
   const uid = randomUUID();
   const rev = randomUUID();
@@ -399,22 +406,24 @@ function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: 
   getDb()
     .prepare(
       `INSERT INTO sessions
-       (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted, prompt_tokens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
+  saveImages(getDb(), at.id, words.messages);
   return { id: at.id, uid, rev };
 }
 
-/** Updates a row's words, its revision and its date. */
+/** Updates a row's words, its revision and its date. In a transaction. */
 function updateWords(id: string, words: SavedWords): string {
   const rev = randomUUID();
   getDb()
     .prepare(
-      `UPDATE sessions SET messages = ?, pinned = ?, summary = ?, compacted = COALESCE(?, compacted), rev = ?, updated = ?
-       WHERE id = ?`,
+      `UPDATE sessions SET messages = ?, pinned = ?, summary = ?, compacted = COALESCE(?, compacted), prompt_tokens = ?,
+         rev = ?, updated = ? WHERE id = ?`,
     )
     .run(...wordsColumns(words), rev, Date.now(), id);
+  saveImages(getDb(), id, words.messages);
   return rev;
 }
 
@@ -440,9 +449,11 @@ export function saveSession(
   const { mode, model, title } = s;
   const about = aboutColumns({ mode, model, title, egress, checkpoints, view3d, mockups, textHeldBack });
   const words = { messages, ...rest };
-  if (!hasSession(s.id)) return void insertRow(s, about, words);
-  updateAbout(s.id, about);
-  updateWords(s.id, words);
+  inTransaction(() => {
+    if (!hasSession(s.id)) return void insertRow(s, about, words);
+    updateAbout(s.id, about);
+    updateWords(s.id, words);
+  });
 }
 
 /**
@@ -721,11 +732,6 @@ export function loadCheckpoints(id: string): SavedCheckpoint[] {
   }
 }
 
-function stripImages(m: Message): Message {
-  const { images: _images, ...rest } = m;
-  return rest;
-}
-
 export function listSessions(mode?: string, limit = 15): SessionRow[] {
   const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
     ${mode ? 'WHERE mode = ?' : ''} ORDER BY updated DESC LIMIT ?`;
@@ -762,9 +768,13 @@ type StoredSession = SessionRow & {
   queued?: string | null;
   uid: string | null;
   rev: string | null;
+  prompt_tokens?: number | null;
 };
 
-/** A saved session as loadSession and latestSession return it, with its messages read. */
+/**
+ * A saved session as loadSession and latestSession return it, with its messages read. Their images are only named in
+ * them: a caller that carries the conversation on puts them back with sessionImages.
+ */
 export type LoadedSession = SessionRow &
   SavedKept & {
     messages: Message[];
@@ -879,6 +889,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
     compacted: parseCompacted(row.compacted),
+    promptTokens: Number.isSafeInteger(row.prompt_tokens) ? Math.max(0, row.prompt_tokens as number) : 0,
     view3d: row.view3d || null,
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
@@ -926,6 +937,11 @@ export function loadSessionById(id: string): LoadedSession | undefined {
   return loaded(row?.id === id ? row : undefined);
 }
 
+/** The messages of the session saved under this id, as loaded, with the images they were sent with put back. */
+export function sessionImages(id: string, messages: Message[]): Message[] {
+  return restoreImages(getDb(), id, messages);
+}
+
 /** What compaction carried forward, as a saved session has it. */
 interface SavedKept {
   pinned?: PinnedFacts;
@@ -937,6 +953,8 @@ interface SavedKept {
    * before quail kept it (or the stored value is damaged). Saving without it keeps what the row has.
    */
   compacted?: CompactedCount | null;
+  /** The size of the conversation as the model's server last counted it, images included; 0 or absent when unknown. */
+  promptTokens?: number;
 }
 
 /** Messages and owner's messages compaction has removed from the front of a conversation (Conversation, View.position). */
@@ -1046,6 +1064,7 @@ export function archiveSession(id: string, archivedId: string): boolean {
       getDb()
         .prepare("UPDATE sessions SET id = ? WHERE id = ? AND (messages <> '[]' OR summary IS NOT NULL)")
         .run(archivedId, id).changes > 0;
+    if (moved) getDb().prepare('UPDATE session_images SET session = ? WHERE session = ?').run(archivedId, id);
     journal.moveSessionRecords(id, archivedId);
     return moved;
   });

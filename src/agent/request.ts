@@ -118,6 +118,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `pins` are the model and thinking a custom command's file named for the turn the message started (readPins): which
  * providers the conversation was sent to. A retry reads the file again (retryPins).
  *
+ * `by` is the model that wrote a reply: only that one is known to have read the pictures before it.
+ *
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.
  *
@@ -126,6 +128,8 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * message, so one with a larger window reads all of it, whatever was left out for another. It is stored so that every
  * later request to that model repeats the same bytes; the message itself keeps every word, for the transcript, a retry
  * and a summary. asSent reads it.
+ * `imagesGone` is how many of the message's images its save could not give back (src/store/images.ts). The model is told
+ * where they were, so it does not answer about a picture it never got.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -144,6 +148,8 @@ export type StoredMessage = Message & {
   unread?: string[];
   label?: string;
   pins?: TurnPins;
+  by?: string;
+  imagesGone?: number;
   picturesLeftOut?: PicturesLeftOut;
   sentTo?: Readonly<Record<string, SentTexts>>;
 };
@@ -248,9 +254,16 @@ export function shownCard(m: Message): CardDisplay | undefined {
   return m.role === 'tool' ? readCardDisplay((m as StoredMessage).card) : undefined;
 }
 
+/** What a model reads in place of `count` images quail no longer has. */
+const imagesLost = (count: number) =>
+  count === 1
+    ? '[an image sent with this message is gone: quail could not read it back]'
+    : `[${count} images sent with this message are gone: quail could not read them back]`;
+
 /**
  * One message in canonical form, as requests to `model` carry it (asSent): fixed key order (role, content, thinking, images,
- * tool_calls, tool_name), empty optional fields left out, tool-call arguments as ordered objects.
+ * tool_calls, tool_name), empty optional fields left out, tool-call arguments as ordered objects. An image that can't go
+ * (lost, or left out) leaves a line in the text, the same one every time, so the bytes stay the same between requests.
  */
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve', model?: string): Message {
   const { content, tool_calls } = asSent(m, model);
@@ -259,6 +272,8 @@ export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'prese
   const leftOut = leftOutNote(m);
   if (leftOut) out.content += `\n${leftOut}`;
   else if (m.images?.length) out.images = m.images;
+  const { imagesGone } = m as StoredMessage;
+  if (imagesGone) out.content += `\n${imagesLost(imagesGone)}`;
   if (tool_calls?.length) out.tool_calls = tool_calls.map(canonicalToolCall);
   if (m.role === 'tool' && m.tool_name) out.tool_name = m.tool_name;
   return out;

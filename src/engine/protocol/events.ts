@@ -69,7 +69,7 @@ import {
 } from '../../interaction/weather';
 import { LETTERS, mockupSummarySchema } from '../../mockup/store';
 import { sceneSchema } from '../../model3d/scene';
-import { answerSchema, modeSchema } from './intents';
+import { answerSchema, modeSchema, sentImageId } from './intents';
 
 const count = z.number().int().nonnegative();
 const positive = z.number().int().positive();
@@ -605,6 +605,10 @@ export const controllerSchema = z.discriminatedUnion('kind', [
      * owner typed, and in a replay.
      */
     line: z.string().optional(),
+    /** 1.25: on a replayed turn, the ids of the images its message was sent with; image.read serves one as `sent`. */
+    images: z.array(sentImageId).optional(),
+    /** 1.25: how many of its images the save could not give back. */
+    imagesGone: z.number().int().positive().optional(),
   }),
   z.strictObject({
     kind: z.literal('turn.ended'),

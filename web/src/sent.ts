@@ -1,9 +1,10 @@
 import { isReplayedTurn } from '../../src/interaction/blocks';
 
 /**
- * The images this page sent with a message, so the transcript can show them under it. The engine's transcript carries
- * a message's words and not its images, so they are remembered here, in the page's memory alone: a reload, or
- * another tab, shows the message without them.
+ * The images this page sent with a message, so the transcript can show them under it. The engine tells a message's
+ * words as its turn starts, and not its images, so they are remembered here, in the page's memory alone: another tab
+ * shows the message without them. Only a message replayed from the saved conversation names its images (`images` on its
+ * block), which the page then reads from the engine when it remembers none itself.
  *
  * A message is tied to its images by the turn it started, never by its words alone: two messages may say the same
  * thing, and a queued one recalled to the composer never shows. A send the engine started at once is bound to the
@@ -191,7 +192,7 @@ export function answerResend(state: SentState, id: number): SentState {
 export type ResetCause = 'heard' | 'missed';
 
 /**
- * The transcript was rebuilt from the saved conversation, which has no images: the blocks and what was looked at go.
+ * The transcript was rebuilt from the saved conversation: the blocks and what was looked at go.
  * Over a reset the page heard, the images of each message whose number is known are carried, for the replay to give
  * back (settleSent); images carried over an earlier reset and not given back yet go. Over a reset that followed
  * frames the page missed, nothing is carried: a replayed message with an old number and words may be another

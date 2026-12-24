@@ -3,7 +3,7 @@ import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
-import { type CompactedCount, queuedCounts, type SavedAt } from '../store/db';
+import { type CompactedCount, queuedCounts, type SavedAt, sessionImages } from '../store/db';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -38,25 +38,28 @@ export interface SavedSession extends SavedAt {
   compacted?: CompactedCount | null;
   /** Where it holds a call written as text that didn't run (Session.textHeldBack); absent for none. */
   textHeldBack?: number;
+  /** The conversation's size as the model's server last counted it; 0 or absent when unknown. */
+  promptTokens?: number;
 }
 
 /**
  * The parts of a saved conversation that the Session carrying it on is made from; nothing when there is none. Every
  * way back into a conversation (/resume, `quail -r` and `-c`, the hub's open and its reopen after an idle close) passes
  * these, so none of them can leave one out: a reopened conversation without its compaction count put back the wrong
- * turn's files (#211).
+ * turn's files (#211), and one without its images had the model answer about a picture it no longer had (#351).
  */
 export function savedConversation(saved: SavedSession | undefined) {
   if (!saved) return {};
   return {
     id: saved.id,
-    messages: saved.messages,
+    messages: sessionImages(saved.id, saved.messages),
     title: saved.title,
     egress: saved.egress ?? null,
     pinned: saved.pinned,
     summary: saved.summary,
     compacted: saved.compacted,
     textHeldBack: saved.textHeldBack,
+    promptTokens: saved.promptTokens,
     view3d: saved.view3d,
     savedMockups: saved.mockups,
     savedAt: { id: saved.id, uid: saved.uid, rev: saved.rev },

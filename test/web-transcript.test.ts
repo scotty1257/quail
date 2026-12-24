@@ -83,6 +83,21 @@ describe('the transcript', () => {
     expect(out).toContain(words[kind]);
   });
 
+  it('has a tile for each image a reopened message was sent with, and says which are gone', () => {
+    const message = { ...FIXTURES.user, images: ['id1', 'id2', 'id1'], imagesGone: 1 } as Block;
+    const out = render([message]);
+    expect(count(out, '<button type="button" class="sent-image')).toBe(2);
+    expect(count(out, 'Image not found')).toBe(1);
+    expect(render([FIXTURES.user])).not.toContain('sent-images');
+    // The page's own copy of what it sent wins: it is here already.
+    const sentImages = new Map([['a', ['iVBORw0KGgo=']]]);
+    const own = renderToStaticMarkup(
+      createElement(Transcript, { blocks: [message], onAnswer: async () => true, sentImages }),
+    );
+    expect(own).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+    expect(own).not.toContain('Image not found');
+  });
+
   it('draws a group of tool calls as one card, one line per call', () => {
     const second = { ...FIXTURES.tool, id: 'd2', callId: 'c2', label: 'src/lexer.ts' } as Block;
     const out = render([FIXTURES.tool, second]);

@@ -34,6 +34,10 @@ export type Block =
        * an engine that does not number them.
        */
       turn?: number;
+      /** The images saved with the message, by id (image.read's `sent`), on a message replayed from its save. */
+      images?: string[];
+      /** How many of its images the save could not give back. */
+      imagesGone?: number;
     }
   | {
       id: string;
@@ -168,7 +172,7 @@ export const isReplayedTurn = (turnId: string) => turnId.startsWith('saved-');
 
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
-  | { kind: 'turn.started'; turnId: string; input: string; line?: string }
+  | { kind: 'turn.started'; turnId: string; input: string; line?: string; images?: string[]; imagesGone?: number }
   | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number; queued?: true }
   | {
       kind: 'approval.requested';

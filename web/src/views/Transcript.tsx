@@ -75,7 +75,7 @@ import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 import { QuoteView } from './QuoteView';
-import { SentImages } from './SentImages';
+import { SavedImages, SentImages } from './SentImages';
 import { ToolImages } from './ToolImages';
 import { WeatherView } from './WeatherView';
 
@@ -115,6 +115,8 @@ interface Drawing {
   readImage?: ReadToolImage;
   /** Ticks a todo on its list card (todos.set); without it the boxes are only drawn. */
   onTick?: TickTodo;
+  /** Fetches an image sent with a replayed message, by its id. */
+  readSent?: ReadToolImage;
   /** The conversation shown, whose Changes pane a change chip opens. */
   session: string;
   row: MessageRow;
@@ -146,6 +148,7 @@ export function Transcript({
   sentImages,
   readImage,
   onTick,
+  readSent,
   editing,
   session = '',
   caughtUp = false,
@@ -189,6 +192,8 @@ export function Transcript({
   readImage?: ReadToolImage;
   /** Ticks a todo on its list card (todos.set); without it the boxes are only drawn. */
   onTick?: TickTodo;
+  /** Fetches an image sent with a replayed message, by its id (image.read); likewise. */
+  readSent?: ReadToolImage;
   /** The owner's message being edited in the composer. */
   editing?: string;
   /** Something over the transcript is waiting for Escape (a question card, Compare): the Copy mark leaves it the key. */
@@ -231,6 +236,7 @@ export function Transcript({
     editing,
     readImage,
     onTick,
+    readSent,
     session,
     arrived: arrivedHere(arrivals.arrived, fromDock),
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
@@ -1014,14 +1020,18 @@ function EditingMark(): ReactNode {
   );
 }
 
-/** The owner's message: the bubble, the images this page sent with it, and the row under it. */
+/** The owner's message: the bubble, its images (this page's own, or else the saved ones), and the row under it. */
 function UserMessage({ row, drawing }: { row: UserRow; drawing: Drawing }): ReactNode {
   return (
     <>
       <ChatMessage sender="user">
         <ChatMessageBubble className="user-bubble">{row.block.text}</ChatMessageBubble>
       </ChatMessage>
-      <SentImages images={row.sent} />
+      {row.sent ? (
+        <SentImages images={row.sent} />
+      ) : (
+        <SavedImages ids={row.block.images} gone={row.block.imagesGone} read={drawing.readSent} />
+      )}
       {row.id === drawing.editing && <EditingMark />}
       <MessageRowView block={row.block} row={drawing.row} aside={false} timeUnseen={drawing.dated.has(row.id)} />
     </>

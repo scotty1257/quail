@@ -223,10 +223,10 @@ function journal(handle: Handle, op: MemoryOp, record: MemoryRecord, reverts?: s
 }
 
 /**
- * Run `fn` in one write transaction, or in a savepoint when a caller already holds one, so a memory and its event are
- * written together or not at all.
+ * Run `fn` in one write transaction, or in a savepoint when a caller already holds one, so a memory and its event (or
+ * a conversation and its images) are written together or not at all.
  */
-function tx<T>(fn: (handle: Handle) => T): T {
+export function tx<T>(fn: (handle: Handle) => T): T {
   const handle = getDb();
   const nested = handle.isTransaction;
   handle.exec(nested ? 'SAVEPOINT memory_tx' : 'BEGIN IMMEDIATE');

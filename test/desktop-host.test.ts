@@ -1755,7 +1755,7 @@ describe('how full the context is', () => {
     expect((await snapshot(sessionId)).contextUsed).toBe(0);
   });
 
-  it('a resumed conversation says nothing is used until its first reply is measured, as the terminal does', async () => {
+  it('a resumed conversation says how full it was when it was saved, as the terminal does', async () => {
     host = hostWith(WINDOWS);
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
@@ -1767,9 +1767,9 @@ describe('how full the context is', () => {
 
     frames = [];
     host = hostWith(WINDOWS);
-    // The engine measures a conversation when the server answers; a saved one has no measurement until then.
+    // The last measurement is saved with the conversation, so one that was nearly full is compacted before it is sent.
     expect(await openSession(cwd, { resume: sessionId })).toMatchObject({
-      contextUsed: 0,
+      contextUsed: before.measured,
       contextLimit: WINDOWS.default,
       contextCompactAt: COMPACT_AT.default,
     });

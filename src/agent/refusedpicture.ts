@@ -104,6 +104,10 @@ export function refusedOutright(
   return messages.slice(answeredBy === model ? messages.findLastIndex(isReply) + 1 : 0).some(goes);
 }
 
+/** The model that last replied, which has read the pictures it was sent; undefined when that isn't known. */
+export const answeredBy = (messages: readonly StoredMessage[]): string | undefined =>
+  messages.findLast((m) => m.by)?.by;
+
 /** A reply the model wrote, not only the note that the turn was stopped before it wrote one. */
 function isReply(m: Message): boolean {
   if (m.role !== 'assistant') return false;

@@ -12,9 +12,11 @@ import {
 import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import { type Config, DEFAULTS } from '../src/config';
+import { savedConversation } from '../src/interaction/lifecycle';
 import { BackendError, contextOverflow } from '../src/llm/backend';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
+import * as store from '../src/store/db';
 import { FakeOpenAI } from './fake-openai';
 
 /**
@@ -43,7 +45,8 @@ const TURNS = { timeout: 30_000 };
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const REFUSED = { error: { status: 400, message: 'Failed to load image or audio file' } };
 
-async function session() {
+/** A new conversation, or with `saved` the one last saved under that id, opened again. */
+async function session(saved?: string, model = 'fake/m') {
   const config: Config = { ...structuredClone(DEFAULTS), grounding: 'off', checkpoints: false };
   config.providers = {
     ...config.providers,
@@ -55,9 +58,17 @@ async function session() {
     config,
     mode: 'chat',
     cwd: mkdtempSync(join(tmpdir(), 'quail-proj-')),
-    model: 'fake/m',
+    ...(saved && savedConversation(store.loadSession(saved))),
+    model,
   });
   s.hostedRetryMs = 1;
+  return s;
+}
+
+/** A conversation with a picture that fake/m has read and answered. */
+async function answered() {
+  const s = await session();
+  await say(s, 'what is this?', [PNG]);
   return s;
 }
 
@@ -203,6 +214,22 @@ describe('a conversation with pictures on a model that can’t see them', TURNS,
     s.model = 'fake/m';
     await say(s, 'what colour was it?');
     expect(lastRequest()).toContain('base64,');
+  });
+
+  it('goes on too when it was opened again with that model, which has not answered them', async () => {
+    const vague = { error: { status: 400, message: 'Provider returned error' } };
+    hosted.script = [{ content: 'A pixel.' }, vague, { content: 'Red.' }, vague, { content: 'Four.' }];
+    const { id } = await answered();
+    // The model that did answer them has read them, so the same refusal is about something else.
+    const same = await session(id);
+    await expect(say(same, 'what colour was it?')).rejects.toThrow(/Provider returned error$/);
+    await say(same, 'what colour was it?');
+    expect(lastRequest()).toContain('base64,');
+
+    const other = await session(id, 'fake/other');
+    await expect(say(other, '2+2?')).rejects.toThrow(/may be the pictures sent earlier.*\/retry/);
+    await say(other, '2+2?');
+    expect(lastRequest()).not.toContain('base64,');
   });
 
   it('goes on after a hosted model has refused them, which only trying can tell', async () => {

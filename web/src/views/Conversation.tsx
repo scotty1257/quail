@@ -47,7 +47,7 @@ import { toggleTerminal } from '../terminal/live';
 import { type SidePane, sidePanes, subscribeTerminal, terminalOpen } from '../terminal/pane';
 import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
-import { readToolImage } from '../toolimages';
+import { readSentImage, readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
 import { imagesQueued, keptEdits, leftIn, movedFrom, moveHome, subscribeUnsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
@@ -352,6 +352,7 @@ function ConversationView({
   );
   const readImage = useCallback((path: string) => readToolImage(connection, sessionId, path), [connection, sessionId]);
   const onTick = useMemo(() => tickTodo(connection), [connection]);
+  const readSent = useCallback((id: string) => readSentImage(connection, sessionId, id), [connection, sessionId]);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const title = state?.status.title;
   const model = state?.status.model || undefined;
@@ -674,6 +675,7 @@ function ConversationView({
                 onError={setError}
                 readImage={readImage}
                 onTick={onTick}
+                readSent={readSent}
                 // Nothing a replay or a rebuild brings moves into place: only what arrives once the page has caught up.
                 session={sessionId}
                 caughtUp={state.caughtUp}

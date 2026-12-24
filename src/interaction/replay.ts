@@ -16,6 +16,7 @@ import {
 import { RERUN_DECLINED } from '../agent/rerun';
 import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
 import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted, withoutEditedNote } from '../agent/toolcall';
+import { imageIds } from '../store/images';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
@@ -280,7 +281,8 @@ const NOTICE_MAX = 160;
  * pictures a tool made, the answer to a question quail asked, and that the call never ran because the owner declined
  * it, it was interrupted or quail refused it (see replayedResults). Tool-role messages are not replayed on their own:
  * the calls stand for them. The owner's message and quail's text carry the time their message was saved with; a message
- * saved without one gets none, never a guess.
+ * saved without one gets none, never a guess. The owner's message also names the images it was sent with, and says how
+ * many are gone.
  *
  * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn says it
  * too), counted on from `turnsBefore`, the messages compaction already summarised away (the conversation's
@@ -304,7 +306,8 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       turns += 1;
       turnId = replayedTurnId(turns);
       if (isOwnerMessage(m)) number = ++typed;
-      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: shownText(m) } } });
+      const started: ControllerLine = { kind: 'turn.started', turnId, input: shownText(m), ...sentImages(m) };
+      out.push({ turnId, ...timeOf(m), body: { controller: started } });
     } else if (m.role === 'assistant') {
       const { text, stopped } = replyShown(m.content);
       if (text.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text } } });
@@ -315,6 +318,12 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
   });
   if (turnId !== undefined) out.push(turnEnded(turnId, number));
   return out;
+}
+
+/** The images a message was sent with, by id, and how many of them are gone; nothing for a message without any. */
+function sentImages(m: Message): { images?: string[]; imagesGone?: number } {
+  const { imagesGone } = m as StoredMessage;
+  return { ...(m.images?.length ? { images: imageIds(m.images) } : {}), ...(imagesGone ? { imagesGone } : {}) };
 }
 
 function timeOf(m: Message): { at?: number } {

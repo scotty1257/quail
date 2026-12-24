@@ -780,6 +780,8 @@ export function createSession(o: {
   compacted?: CompactedCount | null;
   /** The note of a call written as text that didn't run, saved with a resumed session (see Session.textHeldBack). */
   textHeldBack?: number;
+  /** The size of a resumed session when it was saved (see SessionInit.promptTokens). */
+  promptTokens?: number;
   /** A live conversation another session handed over (a mode switch; see SessionInit.conversation). */
   conversation?: Conversation;
   /**
@@ -981,6 +983,7 @@ export function createSession(o: {
     summary: o.summary,
     compacted: o.compacted,
     textHeldBack: o.textHeldBack,
+    promptTokens: o.promptTokens,
     conversation: o.conversation,
     savedCopy: o.savedCopy,
     history,

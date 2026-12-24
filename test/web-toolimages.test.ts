@@ -1,8 +1,9 @@
 import { act, createElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import type { Block } from '../src/interaction/blocks';
 import { Connection, type WebSocketLike } from '../web/src/connection';
-import { ImageNotFound, readToolImage } from '../web/src/toolimages';
+import { ImageNotFound, readSentImage, readToolImage } from '../web/src/toolimages';
 import { installFakeWindow } from './fake-dom';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -14,6 +15,14 @@ describe('reading a tool image from the engine', () => {
     expect(requestBinary).toHaveBeenCalledWith('image.read', { sessionId: 's1', path: '/work/.quail/images/a.png' });
     expect(got.mime).toBe('image/png');
     expect([...new Uint8Array(got.bytes)]).toEqual([...PNG]);
+  });
+
+  it('asks for an image sent with a message by its id, and fails the same ways', async () => {
+    const requestBinary = vi.fn().mockResolvedValueOnce({ result: { mime: 'image/jpeg' }, bytes: PNG.buffer });
+    expect((await readSentImage({ requestBinary }, 's1', 'abc')).mime).toBe('image/jpeg');
+    expect(requestBinary).toHaveBeenCalledWith('image.read', { sessionId: 's1', sent: 'abc' });
+    requestBinary.mockRejectedValueOnce(new Error('Image not found'));
+    await expect(readSentImage({ requestBinary }, 's1', 'abc')).rejects.toBeInstanceOf(ImageNotFound);
   });
 
   it('turns any refusal into one ImageNotFound, so the tile reads the same for a missing file', async () => {
@@ -85,6 +94,27 @@ describe('a tool image on a page whose connection drops', () => {
     up = true;
     await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
     expect(node.querySelectorAll('img')).toHaveLength(1);
+    await act(async () => root.unmount());
+  });
+});
+
+describe('the images of a reopened message on the page', () => {
+  const page = installFakeWindow();
+  afterAll(() => vi.unstubAllGlobals());
+  let createRoot: typeof import('react-dom/client').createRoot;
+  let Transcript: typeof import('../web/src/views/Transcript').Transcript;
+  beforeAll(async () => {
+    ({ createRoot } = await import('react-dom/client'));
+    ({ Transcript } = await import('../web/src/views/Transcript'));
+  });
+
+  it('asks for each image a message names once, and for nothing when it names none', async () => {
+    const user = (id: string, over: object = {}): Block => ({ id, kind: 'user', turnId: id, text: 'look', ...over });
+    const blocks = [user('a'), user('b', { imagesGone: 1 }), user('c', { images: ['id1', 'id2', 'id1'] })];
+    const readSent = vi.fn(() => new Promise<never>(() => {}));
+    const root = createRoot(page.document.createElement('div') as unknown as Element);
+    await act(async () => root.render(createElement(Transcript, { blocks, onAnswer: async () => true, readSent })));
+    expect(readSent.mock.calls).toEqual([['id1'], ['id2']]);
     await act(async () => root.unmount());
   });
 });

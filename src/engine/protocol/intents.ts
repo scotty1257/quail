@@ -51,6 +51,9 @@ const fact = typed('A fact', 2000).min(1);
 /** An absolute path: the helper never resolves a relative one against its own working directory. */
 const absolutePath = z.string().refine((path) => path.startsWith('/'), 'must be an absolute path');
 
+/** The name of an image sent with a message: the hash of its data (src/store/images.ts), so it can't name a file. */
+export const sentImageId = z.string().regex(/^[0-9a-f]{64}$/, 'must be an image id');
+
 /**
  * The queued message a client names: its place and words as the client saw them and, from 1.25, its id (queue.updated).
  * With the id the engine takes that very message or none, where two may have the same words.
@@ -184,8 +187,12 @@ export const methodSchemas = {
    * Hub (1.11): the bytes of a picture a tool saved for the owner (a tool result's `shownImages`), by its absolute
    * path. The hub serves only a png, jpeg, webp or gif file below the conversation's `.quail/images`, and answers with
    * a reply and then one binary message to that client alone, as viewer.mesh does.
+   * 1.25: or of an image sent with one of the conversation's messages (`sent`, an id from a replayed turn.started).
    */
-  'image.read': z.strictObject({ sessionId, path: absolutePath.max(4096) }),
+  'image.read': z.union([
+    z.strictObject({ sessionId, path: absolutePath.max(4096) }),
+    z.strictObject({ sessionId, sent: sentImageId }),
+  ]),
   ...dataMethodSchemas(),
   ...viewerMethodSchemas(),
   ...voiceMethodSchemas(),

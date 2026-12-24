@@ -607,6 +607,14 @@ describe('the revisions hook', () => {
       expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).not.toContain('attached');
     });
 
+    it('says so for a message replayed with the image its save gave back', () => {
+      forgetSentImages('s1');
+      const saved = TWO.map((b) => (b.id === 'u1' ? { ...b, images: ['id1', 'id2'] } : b)) as Block[];
+      const d = drive(saved);
+      d.press('u1', 'edit');
+      expect(renderToStaticMarkup(d.revisions.bar as ReactElement)).toContain('Its images stay attached.');
+    });
+
     it('shows the image under a retried message', async () => {
       forgetSentImages('s1');
       rememberSent('s1', 'Now add a test', ['TEST']).answered({ turnId: 't2' });

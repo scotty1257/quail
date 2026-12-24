@@ -69,7 +69,7 @@ import {
   saveRule,
   withAddedRules,
 } from '../settings';
-import type { CompactedCount, Waited } from '../store/db';
+import { type CompactedCount, sessionImages, type Waited } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
@@ -137,6 +137,7 @@ import {
 import { RequestRecorder } from './recorder';
 import { refusedStepsNotice } from './refused';
 import {
+  answeredBy,
   asSentence,
   leaveOutAfterRefusal,
   leaveOutUnseen,
@@ -229,6 +230,11 @@ export interface SessionInit {
   compacted?: CompactedCount | null;
   /** The note saved with the session (Session.textHeldBack); absent for none, or when it was saved before the note was. */
   textHeldBack?: number;
+  /**
+   * The size of a saved session as the model's server last counted it, images included; 0 or absent when unknown. So a
+   * reopened conversation is compacted when it would have been, and not only after a first request that is too big.
+   */
+  promptTokens?: number;
   /** A live conversation another Session handed over (a mode switch); the saved fields above are then not read. */
   conversation?: Conversation;
   /**
@@ -383,7 +389,7 @@ export class Session {
   whereLimitMs = 5000;
   /** The first wait before asking a busy or unreachable hosted provider again; each later wait doubles it. */
   hostedRetryMs = 2000;
-  /** The model that last replied here since the conversation was opened: it has read the pictures it was sent. */
+  /** The model that last replied here since the conversation was opened: another one may get other texts (takenOver). */
   private answeredBy: string | undefined;
   /**
    * Set while the session's model goes on with a conversation that another one answered in before it, and whether what
@@ -428,6 +434,8 @@ export class Session {
    * scripts). Estimates are scaled by it until a request is answered, or the room made would still be too little.
    */
   private underestimate = 1;
+  /** The owner was told that images of this conversation are gone. */
+  private toldGone = false;
   /** Where the conversation is saved, and what of it is. */
   savedCopy: SavedCopy;
   /**
@@ -577,6 +585,7 @@ export class Session {
       );
     this.title = o.title ?? null;
     this.savedCopy = o.savedCopy ?? new SavedCopy(this.id);
+    this.takeCount(o.promptTokens);
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -707,6 +716,14 @@ export class Session {
 
   set lastPromptTokens(tokens: number) {
     this.counted = { tokens, messages: this.conversation.view.messages.length, model: this.model };
+  }
+
+  /** Goes on from the count saved with the conversation: its model's own, when that wrote the last reply. */
+  private takeCount(tokens = 0) {
+    this.lastPromptTokens = tokens;
+    const { messages } = this.conversation.view;
+    if (tokens && answeredBy(messages) === this.model)
+      this.countedBy.set(this.model, { tokens, messages, estimated: false });
   }
 
   /** Share of the usable context the last request filled (0–1). */
@@ -847,7 +864,8 @@ export class Session {
     const { saved, generation } = this.conversation.view;
     return {
       generation,
-      words: saved,
+      // What was added since the count is estimated: the count is saved as one of the whole conversation.
+      words: { ...saved, promptTokens: this.lastPromptTokens && Math.round(this.promptTokens()) },
       about: {
         mode: this.mode,
         model: this.ownModel,
@@ -879,8 +897,9 @@ export class Session {
   catchUp(o: { reopened?: boolean } = {}): string | undefined {
     if (this.ephemeral) return;
     const before = this.snapshot();
-    const newer = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
-    if (!newer) return;
+    const saved = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
+    if (!saved) return;
+    const newer = { ...saved, messages: sessionImages(saved.id, saved.messages) };
     const elsewhere = this.savedCopy.uid !== newer.uid && this.savedCopy.id !== undefined;
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
     this.title = newer.title;
@@ -889,7 +908,7 @@ export class Session {
     if (newer.view3d) void this.viewer3d?.restoreSaved(newer.view3d);
     this.noteRead(newer.egress);
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
-    this.lastPromptTokens = 0; // measured again with the next reply
+    this.takeCount(newer.promptTokens);
     this.savedCopy.read(newer, this.snapshot(), before);
     return elsewhere
       ? `This is how the conversation went on in the other window. What was said here is saved as “${before.about.title}”.`
@@ -1522,7 +1541,7 @@ export class Session {
     const { cut, older, allowance } = plan;
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
     // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
-    const tokensOf = this.messageSizer();
+    const tokensOf = this.pictureSizer();
     const raw = await this.summaryReply(asked, cut, signal, o.tell);
     // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
     // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
@@ -1564,6 +1583,22 @@ export class Session {
   }
 
   /**
+   * messageSizer with the pictures a message carries, for what a compaction takes out: left out of the size, a
+   * conversation full of them had nothing to take out and was sent past the window. Only the server knows what one
+   * takes, so it is what the server counted above the words, shared among them; 0 when it has counted nothing.
+   */
+  private pictureSizer(): (m: StoredMessage) => number {
+    const sizeOf = this.messageSizer();
+    const sent = (m: StoredMessage) => (m.picturesLeftOut ? 0 : (m.images?.length ?? 0));
+    const counted = this.conversation.view.messages.slice(0, this.counted.messages);
+    const pictures = counted.reduce((n, m) => n + sent(m), 0);
+    if (!pictures || !this.lastPromptTokens) return sizeOf;
+    const words = this.prefixTokens(0) + counted.reduce((n, m) => n + this.messageSizer(0)(m), 0);
+    const each = Math.max(0, this.lastPromptTokens - words) / pictures;
+    return (m) => sizeOf(m) + Math.ceil(sent(m) * each);
+  }
+
+  /**
    * What a compaction for `budget` would take out: the turns before `cut`, which don't fit `allowance` tokens, and the
    * `older` tool output of the kept ones. Undefined when everything would stay as it is (a chat that fits, a latest
    * turn with nothing old in it): a summary would only make the conversation longer.
@@ -1571,7 +1606,7 @@ export class Session {
   private compactionPlan(budget?: number): { cut: number; older: number[]; allowance: number } | undefined {
     const { messages } = this.conversation.view;
     if (!messages.some((m) => m.role === 'user')) return undefined;
-    const tokensOf = this.messageSizer();
+    const tokensOf = this.pictureSizer();
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
@@ -1979,6 +2014,8 @@ export class Session {
     if (opts.waited) this.savedCopy.holds(opts.waited);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
     this.save();
+    const gone = this.goneNotice();
+    if (gone) yield gone;
     // After beforeTurn: on the first turn this freezes the system prompt and tool schemas.
     const state = new TurnState(this.callable());
     if (this.textHeldBack !== undefined) state.sentBack = 'now';
@@ -2097,7 +2134,8 @@ export class Session {
    */
   private afterRefusal(e: unknown): unknown {
     const fault = pictureFault(e);
-    const after = fault && leaveOutAfterRefusal(this.conversation.view.messages, fault, this.model, this.answeredBy);
+    const { messages } = this.conversation.view;
+    const after = fault && leaveOutAfterRefusal(messages, fault, this.model, answeredBy(messages));
     if (!after) return e;
     this.conversation.apply({ kind: 'rewrite', map: () => after.messages });
     return withPictureNews(e as BackendError, after.says);
@@ -2119,6 +2157,18 @@ export class Session {
     const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
     return applied.ok && leftOut(seen) > leftOut(messages);
+  }
+
+  /** The notice that images are gone from this conversation (StoredMessage.imagesGone), the first time it goes on. */
+  private goneNotice(): AgentEvent | undefined {
+    const gone = this.conversation.view.messages.reduce((n, m) => n + (m.imagesGone ?? 0), 0);
+    if (!gone || this.toldGone) return undefined;
+    this.toldGone = true;
+    const what =
+      gone === 1
+        ? 'An image in this conversation could not be read back from its save, so the model no longer sees it. Attach it again to ask about it.'
+        : `${gone} images in this conversation could not be read back from its save, so the model no longer sees them. Attach them again to ask about them.`;
+    return { type: 'notice', text: what };
   }
 
   /** Add messages to the end of the conversation (see Conversation's append). */
@@ -2290,7 +2340,8 @@ export class Session {
       }
     } catch (e) {
       failure = e;
-      if (refusedOutright(e, this.conversation.view.messages, this.model, this.answeredBy)) throw e;
+      const { messages } = this.conversation.view;
+      if (refusedOutright(e, messages, this.model, answeredBy(messages))) throw e;
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
@@ -2567,7 +2618,7 @@ export class Session {
       thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
-    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
+    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now(), by: this.model };
     this.add(stored);
     this.answeredBy = this.model;
     // After the reply is stored: the count covers it.

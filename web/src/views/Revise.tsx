@@ -463,8 +463,8 @@ export function useRevisions({
     step({ type: 'cancel' });
   };
   /**
-   * The editing bar, saying the message's images stay attached when this page sent it with some; with no edit open, the
-   * words of those that were not sent. Until the transcript is whole nobody can say whether their messages are there.
+   * The editing bar, saying the message's images stay attached when it has some; with no edit open, the words of those
+   * that were not sent. Until the transcript is whole nobody can say whether their messages are there.
    */
   const editingBar = () => {
     const { editing, pending, sessionId: id } = store.current;
@@ -474,8 +474,11 @@ export function useRevisions({
       const off = pending ? REVISE_PENDING : busy ? REVISE_WHILE_BUSY : undefined;
       return <KeptEdits edits={edits} off={off} onUse={goOnWith} onDiscard={discardKept} />;
     }
-    const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
-    const line = editingLine(editing, latest.current.blocks, images);
+    const { blocks: shown } = latest.current;
+    const message = shown.find((b) => b.id === editing.id);
+    const saved = message?.kind === 'user' ? message.images : undefined;
+    const images = sentImages(id, shown).get(editing.id) ?? saved;
+    const line = editingLine(editing, shown, images?.length);
     return <EditingBar line={line} onCancel={() => step({ type: 'cancel' })} />;
   };
   return {

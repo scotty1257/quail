@@ -53,6 +53,7 @@ import { createSession } from '../modes';
 import { settingsProblems } from '../settings';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
+import { imageIds } from '../store/images';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
@@ -1563,6 +1564,16 @@ export class SessionHost {
   /** The conversation's tools, for the hub to tell which MCP servers are still needed; none before session.open. */
   tools(): ToolDef[] {
     return this.live?.session.tools ?? [];
+  }
+
+  /** The bytes of an image sent with one of this conversation's messages, by its id; undefined when none has it. */
+  sentImage(id: string): Buffer | undefined {
+    for (const { role, images } of this.live?.session.conversation.view.messages ?? []) {
+      // The owner's messages alone: a tool's picture for the model (a screenshot) is not shown on the page.
+      const at = role === 'user' && images ? imageIds(images).indexOf(id) : -1;
+      if (images && at >= 0) return Buffer.from(images[at] as string, 'base64');
+    }
+    return undefined;
   }
 
   /** The seq of the newest event frame sent. */

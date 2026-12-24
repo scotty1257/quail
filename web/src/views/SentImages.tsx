@@ -1,6 +1,8 @@
 import { type ReactNode, useRef, useState } from 'react';
 import { dataUrl, sniffMime } from '../attachment';
+import type { ReadToolImage } from '../toolimages';
 import { ImageViewer } from './ImageViewer';
+import { ToolImages } from './ToolImages';
 
 /**
  * The images that went with one of the owner's messages, under its bubble. Each is a button that opens it in the
@@ -37,4 +39,23 @@ export function SentImages({ images }: { images?: string[] }): ReactNode {
       {open !== undefined && <ImageViewer image={pictures[open]} onClose={close} />}
     </div>
   );
+}
+
+/**
+ * The images of a message this page did not send, or sent before a reload: the engine names them (`ids`) when it
+ * replays the conversation from its save, and serves each through `read`. Each of the `gone`, which the save could not
+ * give back, is a tile that says so, as the model was told.
+ */
+export function SavedImages({
+  ids = [],
+  gone,
+  read,
+}: {
+  ids?: readonly string[];
+  gone?: number;
+  read?: ReadToolImage;
+}): ReactNode {
+  // The same image attached twice is one id, and shown once.
+  const images = [...new Set(ids)].map((path) => ({ path }));
+  return <ToolImages images={images} gone={gone} read={read} title="Image" className="sent-images" />;
 }

@@ -496,11 +496,12 @@ export class SessionHub {
   /**
    * Answers image.read for a client that follows the conversation, as sendMesh does: the reply, then the picture as
    * one binary message to that client alone. Only a picture below the conversation's own `.quail/images` is served
-   * (readToolImage), so a page can't use this to read any other file the engine can.
+   * (readToolImage), so a page can't use this to read any other file the engine can. An image named by `sent` comes
+   * from the conversation's own messages, never from a file.
    */
   private sendImage(client: Client, host: SessionHost, frame: Extract<RequestFrame, { method: 'image.read' }>): void {
     const { requestId } = frame;
-    const image = this.imageFor(client, host, frame.params.path);
+    const image = this.imageFor(client, host, frame.params);
     if (!image.ok) {
       reply(client, requestId, image.error.code, image.error.message);
       return;
@@ -518,8 +519,8 @@ export class SessionHub {
     }
   }
 
-  /** The picture at `path` for this client, or why it can't have it: it takes no binary, or the picture is too big. */
-  private imageFor(client: Client, host: SessionHost, path: string): ImageRead {
+  /** The picture asked for, for this client, or why it can't have it: it takes no binary, or the picture is too big. */
+  private imageFor(client: Client, host: SessionHost, wanted: ImageWanted): ImageRead {
     const maxBytes = client.out.sendBinary ? client.out.maxBinaryBytes : undefined;
     if (maxBytes === undefined)
       return refuseImage(
@@ -528,7 +529,7 @@ export class SessionHub {
       );
     const cwd = host.info()?.cwd;
     if (cwd === undefined) return refuseImage('notFound', 'No conversation is open.');
-    const image = readToolImage(cwd, path);
+    const image = 'sent' in wanted ? sentImage(host, wanted.sent) : readToolImage(cwd, wanted.path);
     if (image.ok && image.bytes.byteLength > maxBytes)
       return refuseImage('tooLarge', 'That picture is too big to send over this connection.');
     return image;
@@ -1021,9 +1022,18 @@ const NOT_ITS_IMAGE = 'That file is not one of this conversation’s images.';
 const NOT_AN_IMAGE = 'That file is not a png, jpeg, webp or gif image.';
 const IMAGE_TOO_BIG = 'That picture is over 20 MB, the most quail serves.';
 
+type ImageWanted = Extract<RequestFrame, { method: 'image.read' }>['params'];
 type ImageRead = { ok: true; bytes: Buffer; mime: ShownImage['mime'] } | { ok: false; error: Refusal };
 
 const refuseImage = (code: ErrorCode, message: string): ImageRead => ({ ok: false, error: { code, message } });
+
+/** An image sent with one of the conversation's messages; its kind is read from its bytes, as for a tool's picture. */
+function sentImage(host: SessionHost, id: string): ImageRead {
+  const bytes = host.sentImage(id);
+  if (!bytes) return refuseImage('notFound', IMAGE_NOT_FOUND);
+  const mime = imageMime(bytes);
+  return mime ? { ok: true, bytes, mime } : refuseImage('invalid', NOT_AN_IMAGE);
+}
 
 /**
  * A picture a tool saved for the owner, read for image.read: the file at `path`, only when it is a regular file
