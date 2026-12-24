@@ -447,6 +447,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Every `quail` command refuses an option or value it can't use and names the ones it takes, instead of ignoring it: `quail stats --days abc` no longer means 7 days, and `quail eval --tasks a,b` runs only those tasks.
 - `quail -p` exits 0 when the model sent an empty reply part way but went on to finish; a run that ends on an empty reply still exits 1.
 - quail web and the desktop app: when the connection drops twice in a row, the page goes on following its conversation, so you can send without reloading. A link opened while the connection drops now opens, and Projects, Memory, Health, Changes, mockups, search and the slash menu fill in by themselves once it is back.
+- In the terminal, a key pressed the moment `/context`, `/model`, a question or an approval opens now goes to it. Before, Enter or an arrow could be lost, and typed text could land in the prompt behind it.
 
 ## [0.4.0] - 2026-12-11
 
