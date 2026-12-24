@@ -13,6 +13,7 @@ import { countOf } from '../util/count';
 import { textEncoding } from '../util/filetext';
 import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
+import { headText } from '../util/text';
 import { breaksBlocks } from './blocks';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
@@ -566,11 +567,12 @@ function copiesOf(text: string, oldStr: string): Span[] {
   return found.map(({ from, to }) => ({ from: inFile(from), to: inFile(to) }));
 }
 
+/** Whether the place `at` in `text` is inside a word. */
+const isInWord = (text: string, at: number) => /^\w\w$/.test(text.slice(Math.max(0, at - 1), at + 1));
+
 /** The copies of `part` that are not cut out of a longer word: "mode = 2" isn't in "mode = 20". */
-function wholeCopies(text: string, part: string): Span[] {
-  const isInWord = (at: number) => /^\w\w$/.test(text.slice(Math.max(0, at - 1), at + 1));
-  return copiesOf(text, part).filter(({ from, to }) => !isInWord(from) && !isInWord(to));
-}
+const wholeCopies = (text: string, part: string): Span[] =>
+  copiesOf(text, part).filter(({ from, to }) => !isInWord(text, from) && !isInWord(text, to));
 
 /** The line end at `at` in `text`, or '' when the text goes on (or stops) there. */
 const lineEndAt = (text: string, at: number): LineEnd | '' =>
@@ -779,6 +781,17 @@ function madeAt(text: string, oldStr: string, written: string): number | undefin
   const found = exact.length ? exact : looseCopies(text, oldStr).map(withoutIndent);
   const isOwn = (at: Span) => own.some(({ from, to }) => from <= at.from && at.to <= to);
   return found.length > 0 && found.every(isOwn) ? text.slice(0, own[0].from).split('\n').length : undefined;
+}
+
+/**
+ * The line where `written` has become part of a longer word since ("v = 10" where the file now says "v = 100"), or
+ * undefined when the file still has it whole.
+ */
+function changedSince(text: string, written: string): { line: number; now: string } | undefined {
+  if (wholeCopies(text, written).length > 0) return;
+  const { from, to } = copiesOf(text, written)[0];
+  const line = text.slice(0, isInWord(text, to) ? to : from).split('\n').length;
+  return { line, now: headText(text.split('\n')[line - 1].trim(), 200) };
 }
 
 /** `text` without the whole lines at `span`: their line end goes too, or the one before them at the end of the file. */
@@ -1212,6 +1225,12 @@ const alreadyApplied = (path: string, line?: number, fits = false) => ({
   summary: 'already applied',
 });
 
+/** The answer to an edit that was made at `line` and has been changed since: that line reads `now`. Not an error either. */
+const madeAndChanged = (path: string, line: number, now: string) => ({
+  output: `Nothing changed: line ${line} of ${path} now reads "${now}". To change it, copy old_string from there; otherwise continue with the next step.`,
+  summary: 'already applied',
+});
+
 /** `s` parsed as JSON, or undefined (small models sometimes send an array as a JSON string). */
 const parseJson = (s: string): unknown => {
   try {
@@ -1256,7 +1275,7 @@ function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; 
 
 type Applied =
   | { ok: true; result: string; fuzzy: boolean; count: number; edits: MadeEdit[] }
-  | { ok: 'already'; line: number; fits?: boolean }
+  | { ok: 'already'; line: number; fits?: boolean; now?: string }
   | { ok: false; error: string };
 
 /** Apply the call's changes in order (all or nothing), except one that `made` has and that is still there. */
@@ -1271,8 +1290,10 @@ function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
   for (const [i, e] of edits.entries()) {
     const before = made.find((m) => isSameChange(m, e));
     const there = before && madeAt(cur, e.old_string, before.written);
-    if (there !== undefined && edits.length === 1)
-      return { ok: 'already', line: there, fits: copiesOf(cur, e.old_string).length > 0 };
+    if (before && there !== undefined && edits.length === 1) {
+      const fits = copiesOf(cur, e.old_string).length > 0;
+      return { ok: 'already', line: there, fits, ...changedSince(cur, before.written) };
+    }
     // Nothing to change, wherever it is, or changed before.
     if (there !== undefined || (e.old_string !== '' && e.old_string === e.new_string)) {
       applied.push({ ...e, written: before?.written ?? e.new_string });
@@ -1345,7 +1366,8 @@ export const editFileTool = defineTool({
     const before = file.text;
     const made = madeIn(ctx.conversation, abs);
     const m = applyAll(before, a, made);
-    if (m.ok === 'already') return alreadyApplied(a.path, m.line, m.fits);
+    if (m.ok === 'already')
+      return m.now === undefined ? alreadyApplied(a.path, m.line, m.fits) : madeAndChanged(a.path, m.line, m.now);
     if (!m.ok)
       return {
         output: m.error,

@@ -95,6 +95,26 @@ describe('an edit that is sent again and still matches, in what it wrote itself 
     expect((await p.edit(replaced)).output).toMatch(/^This change is already in a\.py \(line 3\)\..*next step\.$/);
   });
 
+  it('is not called made when what it wrote has been changed since, and not made either', async () => {
+    const p = project('a = 0\nv = 1\n');
+    const NEXT = 'To change it, copy old_string from there; otherwise continue with the next step.';
+    await p.edit(change('v = 1', 'v = 10'));
+    await p.edit(change('v = 10', 'v = 100'));
+    const again = await p.edit(change('v = 1', 'v = 10'));
+    expect(again.isError).toBeFalsy();
+    expect(again.output).toBe(`Nothing changed: line 2 of a.py now reads "v = 100". ${NEXT}`);
+    expect(p.text()).toBe('a = 0\nv = 100\n');
+
+    // The line that was changed is the one shown, in an edit of several.
+    const lines = project('a = 0\r\nv = 1\r\n');
+    await lines.edit(change('a = 0\nv = 1', 'a = 0\nv = 12'));
+    await lines.edit(change('v = 12', 'v = 123'));
+    expect((await lines.edit(change('a = 0\nv = 1', 'a = 0\nv = 12'))).output).toBe(
+      `Nothing changed: line 2 of a.py now reads "v = 123". ${NEXT}`,
+    );
+    expect(lines.text()).toBe('a = 0\r\nv = 123\r\n');
+  });
+
   it('is not called made when the text is only the start of a longer word in the file', async () => {
     const p = project('mode = 1\n');
     await p.edit(change('mode = 1', 'mode = 2'));

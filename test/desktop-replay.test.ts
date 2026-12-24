@@ -323,6 +323,11 @@ describe('a reopened edit: whether it changed its file', () => {
   it('says "already applied" for an edit sent again, as it said live, so it is not counted as a change', () => {
     const again = turn([edit, "This change is already in src/a.ts (line 3). Don't send it again; continue."]);
     expect(ends(again)).toEqual([{ output: '', summary: 'already applied' }]);
+    const since = turn([
+      edit,
+      'Nothing changed: line 3 of src/a.ts now reads "v = 100". To change it, copy old_string.',
+    ]);
+    expect(ends(since)).toEqual([{ output: '', summary: 'already applied' }]);
   });
 
   it('says the same for a write of what the file already held, which did not fail', () => {
