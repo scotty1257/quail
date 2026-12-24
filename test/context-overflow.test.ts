@@ -185,6 +185,29 @@ describe('one text longer than the window by itself', () => {
     expect(requests().at(-1)!.messages.slice(0, whole.length)).toEqual(whole);
   });
 
+  it('is whole again for the small model when the heavy one refused it even shortened', async () => {
+    const s = await session(
+      {
+        context: { default: 65536 },
+        escalateAfter: 3,
+        escalation: 'handover',
+        models: { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: 'fake/heavy', fast: 'fake/m' },
+      },
+      'code',
+    );
+    const long = `what went wrong? ${prose(15000)}`;
+    const asked: string[] = [];
+    server.responder = (body) => {
+      const { model } = body as unknown as { model: string };
+      asked.push(`${model} ${JSON.stringify((body as Body).messages).includes(long) ? 'whole' : 'shortened'}`);
+      if (model === 'heavy') return { error: { status: 400, message: 'prompt is too long' } };
+      return asked.length > 3 ? { content: 'done' } : { tool_calls: [read(`missing${asked.length}.txt`)] };
+    };
+    await run(s, long);
+    expect(asked).toEqual([...Array(3).fill('m whole'), 'heavy whole', 'heavy shortened', 'm whole']);
+    expect(answer(s)?.content).toBe('done');
+  });
+
   it('stays shortened after a switch to a model whose window is no larger, and in the conversation', async () => {
     server.window = 32768;
     const s = await session();
