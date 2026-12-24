@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
 import { render } from 'ink';
 import { createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -162,6 +163,23 @@ describe('a long answer in the terminal', () => {
       const rows = (frames.at(-1) ?? '').split('\n').filter((row) => /word\d{6}/.test(row));
       expect(rows.length).toBeGreaterThan(8);
       for (const row of rows.slice(0, -1)) expect(row.match(/word\d{6}/g)?.length, row).toBeGreaterThan(4);
+    } finally {
+      ink.unmount();
+    }
+  }, 30_000);
+
+  it('keeps the borders of a table in fullscreen at 44 columns', async () => {
+    const note = 'words that go on for longer than the cell is wide';
+    fake.script = [{ content: `| Bird | Notes |\n| --- | --- |\n| quail | ${note} |\n\nthe-end` }];
+    const { ink, frames, shows } = answering({ columns: 44, fullscreen: true });
+    try {
+      await shows('tok/s');
+      await vi.waitFor(() => expect(frames.at(-1)).toContain('the-end'), { timeout: 5000 });
+      const rows = stripVTControlCharacters(frames.at(-1) ?? '').split('\n');
+      const from = rows.findIndex((row) => row.includes('Bird'));
+      const table = rows.slice(from, rows.findIndex((row) => row.includes('the-end')) - 1);
+      expect(table.length).toBeGreaterThan(3);
+      for (const row of table) expect(row).toMatch(/[│├╰└].*[│┤╯┘]/);
     } finally {
       ink.unmount();
     }

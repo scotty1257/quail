@@ -6,6 +6,7 @@ import type { Session } from '../src/agent/session';
 import { answerWidth } from '../src/ui/components';
 import { Header } from '../src/ui/header';
 import { useItemRenderer } from '../src/ui/items';
+import { renderMarkdown } from '../src/ui/markdown';
 import type { Item } from '../src/ui/transcript';
 
 const session = {
@@ -51,6 +52,18 @@ describe('transcript inset', () => {
       const lines = drawn({ kind: 'md', id: 3, rendered, first: true }, 40);
       expect(lines.at(-1)?.trim(), `${wide}`).toBe('');
       expect(lines.slice(0, -1).filter((l) => !l.trim()).length, `${wide}`).toBe(0);
+    }
+  });
+
+  // A table's rows are as wide as the answer may be: in a width that is one too many each loses its right border.
+  it('draws a table with both its borders in a narrow terminal', () => {
+    const cell = 'words that go on for longer than the cell is wide';
+    const table = `| Bird | Notes |\n| --- | --- |\n| quail | ${cell} |\n| wren | ${cell} |`;
+    for (const columns of [36, 40, 43, 44, 45, 60]) {
+      const rendered = renderMarkdown(table, answerWidth(columns));
+      const rows = drawn({ kind: 'md', id: 4, rendered, first: true }, columns).filter((l) => l.trim());
+      expect(rows.length, `${columns}`).toBeGreaterThan(5);
+      for (const row of rows) expect(row, `${columns}`).toMatch(/^ [◆ ] [│╭├╰┌└].*[│╮┤╯┐┘]\s*$/);
     }
   });
 });

@@ -155,10 +155,11 @@ const ANSWER_MARK = { first: '◆ ', later: '  ' } as const;
 
 /**
  * The columns an answer's rows may take in a terminal `columns` wide, for renderMarkdown: what INSET and the mark
- * leave. One more, and Ink measures the full rows as two each and draws them as one, with the rest left blank.
+ * leave. One more, and Ink measures the full rows as two each and draws them as one, with the rest left blank, or puts
+ * a table's right border on a row of its own. So the floor is only for a terminal too narrow to read an answer in.
  */
 export const answerWidth = (columns: number) =>
-  Math.max(40, columns - INSET.left - INSET.right - ANSWER_MARK.first.length);
+  Math.max(20, columns - INSET.left - INSET.right - ANSWER_MARK.first.length);
 
 /** Lays its children out inside INSET, so transcript items and the typing box share the header's edges. */
 export function Inset({ children }: { children: ReactNode }) {
