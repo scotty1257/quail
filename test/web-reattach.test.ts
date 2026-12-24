@@ -27,6 +27,7 @@ function testConfig(): Config {
     checkpoints: false,
     local: NO_LOCAL_SERVER,
     models,
+    compaction: { ...DEFAULTS.compaction, target: 0.01 }, // so /compact has something to take out of a short chat
     memory: { capture: 'off', remote: '' },
   };
 }
