@@ -20,13 +20,16 @@ export const isQwen4Arch = (arch: string | undefined): boolean => !!arch?.starts
 /**
  * The keys a Qwen4 model gets in the models preset (src/models/llamastart.ts). The first three read its per-layer token
  * embeddings (the "engram") from the SSD on demand instead of keeping them in memory, as the model card's command
- * does. The sampling keys are the thinking-mode recommendation, as the server's defaults for requests that carry
- * none of their own; quail's requests send theirs each time (localSampling, src/models/local.ts).
+ * does. The physical batch of 2048 reads a 17k-token prompt 14% faster than the default 512 (docs/performance.md,
+ * "Qwen4 drafting and batch size"). The sampling keys are the thinking-mode recommendation, as the server's defaults
+ * for requests that carry none of their own; quail's requests send theirs each time (localSampling,
+ * src/models/local.ts).
  */
 export const QWEN4_PRESET_LINES: readonly string[] = [
   'load-mode = mmap',
   'lazy-mode = on',
   'override-tensor = per_layer_token_embd=CPU',
+  'ubatch-size = 2048',
   'temp = 1.0',
   'top-p = 0.95',
   'top-k = 20',

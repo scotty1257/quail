@@ -195,6 +195,31 @@ it does. quail learns that per model, in its data folder, and every bench run st
 Two runs on a fresh server hung for 13–16 minutes with the server showing no progress, and the watchdog didn't cut
 them off; six more runs (three with the cache, three without) didn't reproduce it.
 
+## Qwen4 drafting and batch size (2026-12-23)
+
+`local/qwen4-35b-a3b-ud-iq4_xs` on the 48 GB Mac (M5 Pro), llama.cpp 1.2.0, 128k window, one slot.
+
+**Prompt batch: `ubatch-size = 2048`.** A 16,756-token prompt, two runs each: 1,059 and 1,065 tok/s, against 931 and
+936 with the default 512. In the Qwen4 preset.
+
+**Drafting: unchanged (`draft-mtp`, length 3).** One quail turn that rewrites a 48-line file with `write_file` (817
+tokens in that reply, about 1,100 in the turn), one run each unless given:
+
+| Drafting | The `write_file` reply | Whole turn |
+|---|---|---|
+| **`draft-mtp`, length 3 (kept)** | 101–102 tok/s (2 runs) | 93–98 |
+| the same, sampled drafts | 102 | 96 |
+| `draft-mtp`, length 4 | 110 | 97 |
+| `draft-mtp`, length 2, sampled drafts | 90 | 87 |
+| `ngram-mod,draft-mtp`, length 2, sampled drafts | 73–74 (2 runs) | 75 |
+
+- **Measure drafting in a quail turn, not with bare prompts.** Bare chat requests at temperature 1.0 ranked these the
+  other way round: n-grams rewrote a file at 127–154 tok/s against 83, and length 2 beat 3. In a real turn the file is
+  an argument of a tool call and the reply samples at 0.7, and most n-gram drafts were rejected (40% accepted).
+- **DFlash2 is slower than no drafting.** Unsloth's `dflash-Qwen4-35B-A3B` drafter gave 36–64 tok/s on bare prompts at
+  lengths 3 to 7, greedy and sampled, where no drafting gave 47–60 and MTP 58–83. Not tried in a quail turn.
+- **Flash attention stays on.** llama.cpp turns it off by itself for the layers Metal can't run it for.
+
 ## Open questions from the plan, answered here
 
 | Question | Answer on this machine |

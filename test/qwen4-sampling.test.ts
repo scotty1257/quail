@@ -74,6 +74,7 @@ describe('the models preset for a Qwen4 model', () => {
         'load-mode = mmap',
         'lazy-mode = on',
         'override-tensor = per_layer_token_embd=CPU',
+        'ubatch-size = 2048',
         'temp = 1.0',
         'top-p = 0.95',
         'top-k = 20',
