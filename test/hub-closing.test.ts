@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
@@ -21,17 +22,18 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-function newHub(o: { capture?: 'auto' | 'off'; idleCloseMs?: number } = {}): SessionHub {
+function newHub(o: { capture?: 'auto' | 'off'; idleCloseMs?: number; roots?: string[] } = {}): SessionHub {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,
+    local: { ...DEFAULTS.local, start: false },
     grounding: 'off',
     checkpoints: false,
     models: { ...models, embed: '' },
     memory: { capture: o.capture ?? 'off', remote: '' },
   };
-  return new SessionHub({ config, roots: [root], idleCloseMs: o.idleCloseMs });
+  return new SessionHub({ config, roots: o.roots ?? [root], idleCloseMs: o.idleCloseMs });
 }
 beforeEach(() => {
   const data = mkdtempSync(join(tmpdir(), 'quail-closing-'));
@@ -75,22 +77,73 @@ async function open(c: ReturnType<typeof client>): Promise<string> {
   return (await c.result('session.open', { cwd, mode: 'chat' })).sessionId;
 }
 
+/** A conversation in which the owner said one thing worth remembering; `reading` runs when a capture asks for it. */
+async function toRemember(c: ReturnType<typeof client>, reading: () => unknown = () => {}): Promise<string> {
+  fake.responder = (req) => {
+    const system = String(req.messages[0].content);
+    if (/what a personal assistant should remember/.test(system)) {
+      reading();
+      return { content: JSON.stringify({ facts: ['Is a nurse in Leeds.'] }) };
+    }
+    if (/sort facts/.test(system))
+      return { content: JSON.stringify({ kind: 'identity', sensitive: false, entities: [] }) };
+    return undefined;
+  };
+  const sessionId = await open(c);
+  fake.script = [{ content: 'Good to know.' }];
+  await c.result('turn.submit', { sessionId, text: 'I am a nurse in Leeds.' });
+  await waitFor(() => c.events('turn.ended')[0], 'the turn');
+  return sessionId;
+}
+
 describe('stopping the engine soon after an answer', () => {
   it('still remembers what the owner said', async () => {
     hub = newHub({ capture: 'auto' });
-    fake.responder = (req) => {
-      const system = String(req.messages[0].content);
-      if (/what a personal assistant should remember/.test(system))
-        return { content: JSON.stringify({ facts: ['Is a nurse in Leeds.'] }) };
-      if (/sort facts/.test(system))
-        return { content: JSON.stringify({ kind: 'identity', sensitive: false, entities: [] }) };
-      return undefined;
+    await toRemember(client());
+    await hub.closeAll();
+    expect(activeRecords().map((r) => r.text)).toEqual(['Is a nurse in Leeds.']);
+  });
+});
+
+describe('a database that cannot be written when a conversation closes', () => {
+  /** Another program holding the database, as a backup or a second quail in the middle of a write does. */
+  function lock(): () => void {
+    const other = new DatabaseSync(process.env.QUAIL_DB as string);
+    other.exec('BEGIN IMMEDIATE');
+    return () => {
+      other.exec('ROLLBACK');
+      other.close();
     };
-    const c = client();
-    const sessionId = await open(c);
-    fake.script = [{ content: 'Good to know.' }];
-    await c.result('turn.submit', { sessionId, text: 'I am a nurse in Leeds.' });
-    await waitFor(() => c.events('turn.ended')[0], 'the turn');
+  }
+  beforeEach(() => void store.getDb(process.env.QUAIL_DB, 20));
+
+  it('does not end the engine when the close is an idle one: the conversation opens again', async () => {
+    const unhandled: unknown[] = [];
+    const heard = process.listeners('unhandledRejection');
+    process.removeAllListeners('unhandledRejection');
+    process.on('unhandledRejection', (e) => unhandled.push(e));
+    try {
+      hub = newHub({ idleCloseMs: 20 });
+      const c = client();
+      const sessionId = await toRemember(c);
+      const unlock = lock();
+      c.conn.detach();
+      await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the idle close');
+      await new Promise((r) => setTimeout(r, 60));
+      unlock();
+      expect(unhandled).toEqual([]);
+      expect(await client().result('session.attach', { sessionId })).toMatchObject({ sessionId });
+    } finally {
+      process.removeAllListeners('unhandledRejection');
+      for (const listener of heard) process.on('unhandledRejection', listener);
+    }
+  });
+
+  it('does not keep a stopping engine from remembering what was said', async () => {
+    hub = newHub({ capture: 'auto' });
+    let unlock = () => {};
+    await toRemember(client(), () => unlock());
+    unlock = lock();
     await hub.closeAll();
     expect(activeRecords().map((r) => r.text)).toEqual(['Is a nurse in Leeds.']);
   });
@@ -163,6 +216,47 @@ describe('a queued message when its conversation closes', () => {
     expect(later.events('queue.updated')).toEqual([]);
   });
 
+  it.each([
+    ['another message', 'turn.submit', { text: 'What did we do?' }],
+    ['a command', 'command.invoke', { line: '/compact' }],
+  ])('is not sent behind %s once its conversation was opened again', async (_what, method, params) => {
+    hub = newHub();
+    const old = [{ text: 'then delete the old branch' }, { text: 'and the tag' }];
+    const sessionId = await queuedBehind(client(), ...old);
+    await hub.closeAll();
+
+    hub = newHub();
+    const c = client();
+    await c.result('session.open', { cwd: root, resume: sessionId });
+    const ended = c.events('turn.ended').length;
+    fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+    await c.result(method, { sessionId, ...params });
+    if (method === 'turn.submit')
+      await waitFor(() => (c.events('turn.ended').length > ended ? true : undefined), 'the turn');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(texts().filter((t) => /delete the old branch|and the tag/.test(t))).toEqual([]);
+    expect(waiting(c)).toEqual({ kind: 'queue.updated', items: old.map((q) => q.text) });
+
+    // Once the owner sends it, the rest follows as it was meant to.
+    await c.result('queue.send', { sessionId, index: 0, text: old[0].text });
+    await waitFor(() => (texts().at(-1)?.includes('and the tag') ? true : undefined), 'both');
+  });
+
+  it('once dropped, no longer holds back what is queued after it', async () => {
+    hub = newHub();
+    const sessionId = await queuedBehind(client(), { text: 'then delete the old branch' });
+    await hub.closeAll();
+
+    hub = newHub();
+    const c = client();
+    await c.result('session.open', { cwd: root, resume: sessionId });
+    await c.result('queue.recall', { sessionId });
+    fake.script = [{ content: 'one', delayMs: 30 }, { content: 'two' }];
+    await c.result('turn.submit', { sessionId, text: 'What did we do?' });
+    await c.result('turn.submit', { sessionId, text: 'And before that?', queue: true });
+    await waitFor(() => (texts().at(-1)?.includes('And before that?') ? true : undefined), 'the queued message');
+  });
+
   it('is still there when the engine dies without closing the conversation', async () => {
     hub = newHub();
     const c = client();
@@ -177,25 +271,37 @@ describe('a queued message when its conversation closes', () => {
     ]);
   });
 
+  /** Who holds a message and what they may attach: the desktop app anything, a page what its server's folders hold. */
+  const APP = { operator: true, wide: false };
+  const PAGE = { operator: false, wide: false };
+  const WIDE_PAGE = { operator: false, wide: true };
   it.each([
-    ['a browser', false],
-    ['the desktop app', true],
-  ])("keeps what its sender's mentions may reach, sent from %s", async (_who, operator) => {
-    hub = newHub();
-    const outside = join(mkdtempSync(join(tmpdir(), 'quail-closing-outside-')), 'outside.txt');
-    writeFileSync(outside, 'words from outside');
-    const text = `read @${outside}`;
-    const sessionId = await queuedBehind(client({ operator }), { text });
+    ['the app, sent from the app', APP, APP, true],
+    ['the app, sent from a page', APP, PAGE, false],
+    ['a page, sent from a page', PAGE, PAGE, false],
+    ['a page, sent from the app', PAGE, APP, false],
+    ['a page, and its server still serves the folder', WIDE_PAGE, WIDE_PAGE, true],
+    ['a page, and its server serves the folder no longer', WIDE_PAGE, PAGE, false],
+  ])('attaches only what both who wrote it and who sends it may: queued in %s', async (_who, wrote, sends, reached) => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'quail-closing-outside-')));
+    writeFileSync(join(folder, 'outside.txt'), 'words from outside');
+    const roots = (o: { wide: boolean }) => (o.wide ? [root, folder] : [root]);
+    const text = `read @${join(folder, 'outside.txt')}`;
+    hub = newHub({ roots: roots(wrote) });
+    const sessionId = await queuedBehind(client(wrote), { text }, { text: `${text} again` });
     await hub.closeAll();
 
-    hub = newHub();
-    const c = client();
+    hub = newHub({ roots: roots(sends) });
+    const c = client(sends);
     await c.result('session.open', { cwd: root, resume: sessionId });
-    fake.script = [{ content: 'Done.' }];
+    fake.script = [{ content: 'Done.' }, { content: 'Done.' }];
     await c.result('queue.send', { sessionId, index: 0, text });
-    await waitFor(() => (fake.requests.length === 2 ? true : undefined), 'the queued message');
-    expect(texts()[1]).toContain('outside.txt');
-    expect(texts()[1].includes('words from outside')).toBe(operator);
+    // The one behind it goes because of the same Send.
+    await waitFor(() => (fake.requests.length === 3 ? true : undefined), 'both queued messages');
+    for (const sent of texts().slice(1)) {
+      expect(sent).toContain('outside.txt');
+      expect(sent.includes('words from outside')).toBe(reached);
+    }
   });
 });
 
@@ -215,6 +321,11 @@ describe('queueToSave and savedQueue', () => {
       expect(savedQueue(JSON.stringify([{ text: 'read @a', mentions }]))).toEqual([
         { text: 'read @a', mentions: { mentionRoots: [] } },
       ]);
+  });
+
+  it('paths that cannot be read as not the owner’s leave no words that are, so a retry attaches nothing', () => {
+    const [read] = savedQueue(JSON.stringify([{ text: 'hi', attached: 'hi @a', ownWords: 'hi @a', unread: 7 }]));
+    expect(read).toEqual({ text: 'hi', attached: 'hi @a' });
   });
 
   it('what is not a queued message is left out', () => {

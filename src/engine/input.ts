@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
+import { isInside } from '../tools/fs';
 
 /**
  * What the sender of a request may attach with @mentions. Without `mentionRoots` the sender is at this machine (the
@@ -34,27 +35,52 @@ export interface Input {
   label?: string;
 }
 
+/**
+ * A queued message as `sender` may send it on: its mentions reach only what both it and `sender` may attach. The one who
+ * queued it may have been the desktop app, or a page of a server that served more folders than it does now.
+ */
+export function sentBy(input: Input, { mentionRoots: may }: Sender): Input {
+  if (!input.mentions || !may) return input;
+  const { mentionRoots: might } = input.mentions;
+  return { ...input, mentions: { mentionRoots: might ? sharedFolders(might, may) : may } };
+}
+
+/** The folders that are in both lists or inside a folder of the other one. */
+function sharedFolders(a: string[], b: string[]): string[] {
+  const within = (folders: string[], others: string[]) => folders.filter((f) => others.some((o) => isInside(o, f)));
+  return [...new Set([...within(a, b), ...within(b, a)])];
+}
+
 /** A queued message as the clients list it. */
 export const queueLabel = (input: Input) => input.line ?? input.text;
 
 /**
- * A queued message as it is saved. A field that can't be read is left out and the words are kept, except the sender's
- * mention limits: without them a browser's message could attach any file, so unreadable ones allow no folder.
+ * A queued message as it is saved. A field that can't be read is left out and the words are kept, with two exceptions
+ * that would let a message attach more than it may: unreadable mention limits allow no folder, and when the paths that
+ * aren't the owner's can't be read, none of the words count as the owner's.
  */
-const savedInputSchema = z.object({
-  text: z.string(),
-  images: z.array(z.string()).optional().catch(undefined),
-  spoken: z.boolean().optional().catch(undefined),
-  mentions: z
-    .strictObject({ mentionRoots: z.array(z.string()).optional() })
-    .optional()
-    .catch({ mentionRoots: [] }),
-  attached: z.string().optional().catch(undefined),
-  ownWords: z.string().optional().catch(undefined),
-  unread: z.array(z.string()).optional().catch(undefined),
-  line: z.string().optional().catch(undefined),
-  label: z.string().optional().catch(undefined),
-});
+const savedInputSchema = z
+  .object({
+    text: z.string(),
+    images: z.array(z.string()).optional().catch(undefined),
+    spoken: z.boolean().optional().catch(undefined),
+    mentions: z
+      .strictObject({ mentionRoots: z.array(z.string()).optional() })
+      .optional()
+      .catch({ mentionRoots: [] }),
+    attached: z.string().optional().catch(undefined),
+    ownWords: z.string().optional().catch(undefined),
+    unread: z.array(z.string()).nullish().catch(null),
+    line: z.string().optional().catch(undefined),
+    label: z.string().optional().catch(undefined),
+  })
+  .transform(
+    ({ unread, ownWords, ...input }): Input => ({
+      ...input,
+      ...(unread !== null && ownWords !== undefined ? { ownWords } : {}),
+      ...(unread ? { unread } : {}),
+    }),
+  );
 
 /**
  * The messages waiting in a conversation as its saved row holds them (store.saveQueue), or null when none wait. What
