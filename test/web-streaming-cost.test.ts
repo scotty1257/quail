@@ -360,10 +360,9 @@ describe('the state around the transcript', () => {
     expect(steadyState(running, store.get('s'))).toBe(store.get('s'));
   });
 
-  // A new conversation has none of these fields, and gaining one counted as no change: the question of its first
-  // /model was asked and never drawn (#407).
+  // A new conversation has none of these fields, and gaining one counted as no change: a command's question was such
+  // a field, and the first one was asked and never drawn (#407).
   it.each([
-    ['prompt', { kind: 'prompt.requested', promptId: 'p', prompt: 'select', title: 'Model', items: [] }],
     ['viewer', { scene: null, meshId: 'm' }],
     ['mockups', { sets: [], open: null }],
     ['lastOutput', { name: 'read_file', label: 'a.ts', text: 'x' }],
@@ -389,7 +388,7 @@ describe('the state around the transcript', () => {
         controller: {
           kind: 'prompt.requested',
           promptId: 'p',
-          prompt: 'select',
+          type: 'pick',
           title: 'Pick a model',
           items: [{ value: 'a', label: 'Ornith' }],
         },

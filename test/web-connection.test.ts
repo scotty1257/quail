@@ -699,6 +699,31 @@ describe('applyFrame', () => {
     expect(s.ended).toEqual({ turnId: 't2', outcome: 'interrupted' });
   });
 
+  it('keeps every question a command waits on, oldest first, until each is closed', () => {
+    const at = (seq: number, controller: unknown) =>
+      ({ kind: 'event', sessionId: 's1', seq, controller }) as EventFrame;
+    const ask = (promptId: string) => ({
+      kind: 'prompt.requested',
+      promptId,
+      type: 'pick',
+      title: promptId,
+      items: [],
+    });
+    const ids = (s: ReturnType<typeof emptyConversation>) => s.prompts.map((p) => p.promptId);
+    let s = emptyConversation();
+    s = applyFrame(s, at(1, ask('p1')), 0);
+    s = applyFrame(s, at(2, ask('p2')), 0);
+    s = applyFrame(s, at(3, ask('p3')), 0);
+    expect(ids(s)).toEqual(['p1', 'p2', 'p3']);
+    s = applyFrame(s, at(4, { kind: 'prompt.closed', promptId: 'p2' }), 0);
+    expect(ids(s)).toEqual(['p1', 'p3']);
+    s = applyFrame(s, at(5, { kind: 'prompt.closed', promptId: 'p1' }), 0);
+    expect(ids(s)).toEqual(['p3']);
+    // Sent again, a question keeps one place.
+    s = applyFrame(s, at(6, ask('p3')), 0);
+    expect(ids(s)).toEqual(['p3']);
+  });
+
   it('tracks approvals, prompts, the queue and the status line', () => {
     let s = emptyConversation();
     const at = (seq: number, controller: unknown) =>
@@ -719,9 +744,9 @@ describe('applyFrame', () => {
     s = applyFrame(s, at(2, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }), 0);
     expect(s.pending).toEqual([]);
     s = applyFrame(s, at(3, { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Model', items: [] }), 0);
-    expect(s.prompt?.promptId).toBe('p1');
+    expect(s.prompts.map((p) => p.promptId)).toEqual(['p1']);
     s = applyFrame(s, at(4, { kind: 'prompt.closed', promptId: 'p1' }), 0);
-    expect(s.prompt).toBeUndefined();
+    expect(s.prompts).toEqual([]);
     s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }), 0);
     expect(s.queue).toEqual(['next']);
     s = applyFrame(

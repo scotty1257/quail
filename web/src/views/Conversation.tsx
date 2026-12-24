@@ -325,6 +325,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         ? connection.request('session.setAuto', { sessionId, auto: step.on })
         : connection.request('command.invoke', { sessionId, line: step.on ? '/plan on' : '/plan off' }),
     );
+  // One question at a time, the oldest: the one being read is never swapped for a newer one under the owner's finger.
+  const question = state.prompts.at(0);
   const line = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
   const busyLine =
     line &&
@@ -407,12 +409,14 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
             <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
               <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-              {state.prompt && (
+              {question && (
                 <PromptDialog
-                  prompt={state.prompt}
+                  key={question.promptId}
+                  prompt={question}
+                  later={state.prompts.length - 1}
                   onAnswer={(value) =>
                     void connection
-                      .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
+                      .request('prompt.answer', { sessionId, promptId: question.promptId, value })
                       .catch(() => {})
                   }
                 />
@@ -422,7 +426,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 sessionId={sessionId}
                 current={state.status.model}
                 open={pickingModel}
-                blocked={state.prompt !== undefined}
+                blocked={question !== undefined}
                 onClose={closeModelPicker}
                 onOpen={openModelPicker}
                 anchorRef={modelButton}
@@ -451,7 +455,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 escapeTaken={pageTakesEscape({
                   speaking: speaking || talk.phase === 'speaking',
                   editing: revisions.editing !== undefined,
-                  prompt: state.prompt !== undefined,
+                  prompt: question !== undefined,
                   comparing: comparing !== undefined,
                 })}
                 // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
@@ -491,7 +495,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 connection={connection}
                 sessionId={sessionId}
                 open={contextMenu.shown}
-                blocked={state.prompt !== undefined}
+                blocked={question !== undefined}
                 onClose={contextMenu.close}
                 onOpen={contextMenu.open}
                 anchorRef={contextMenu.button}
@@ -519,7 +523,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 live={state.status.busy}
                 draft={state.draft}
                 editing={revisions.editing}
-                covered={state.prompt !== undefined || comparing !== undefined}
+                covered={question !== undefined || comparing !== undefined}
                 actionsFor={actionsFor}
                 onError={setError}
                 readImage={readImage}

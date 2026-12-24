@@ -303,22 +303,68 @@ describe('what a rebuild after a reset shows of decisions', () => {
     await laptop.conversations.submit(id, 'hello');
     await waitFor(() => (laptop.conversations.get(id)?.transcript.outcome ? 1 : undefined), 'the turn');
     void laptop.connection.request('command.invoke', { sessionId: id, line: '/model' }).catch(() => {});
-    const asked = await waitFor(() => laptop.conversations.get(id)?.prompt, 'the question');
+    const asked = await waitFor(() => laptop.conversations.get(id)?.prompts[0], 'the question');
 
     const phone = page();
     await phone.conversations.attach(id);
     await waitFor(() => (phone.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
     expect(phone.conversations.resets(id)).toBeGreaterThan(0);
-    expect(phone.conversations.get(id)?.prompt?.promptId).toBe(asked.promptId);
+    expect(phone.conversations.get(id)?.prompts[0]?.promptId).toBe(asked.promptId);
 
     await laptop.connection.request('prompt.answer', { sessionId: id, promptId: asked.promptId, value: null });
-    await waitFor(() => (phone.conversations.get(id)?.prompt === undefined ? 1 : undefined), 'the question to close');
+    await waitFor(() => (phone.conversations.get(id)?.prompts.length === 0 ? 1 : undefined), 'the question to close');
     const tablet = page();
     await tablet.conversations.attach(id);
     await waitFor(() => (tablet.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
     expect(tablet.conversations.resets(id)).toBeGreaterThan(0);
-    expect(tablet.conversations.get(id)?.prompt).toBeUndefined();
+    expect(tablet.conversations.get(id)?.prompts).toEqual([]);
   });
+
+  it.each([
+    ['replayed', undefined],
+    ['rebuilt', 5],
+  ])(
+    'shows both of two waiting questions once the page is %s, and nothing waits when both are answered',
+    async (_how, eventBuffer) => {
+      await newHub(eventBuffer === undefined ? {} : { eventBuffer });
+      fake.script = [{ content: 'A few words, so the hub keeps more frames than it has room for.' }];
+      const laptop = page();
+      const id = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+      await laptop.conversations.submit(id, 'hello');
+      await waitFor(() => (laptop.conversations.get(id)?.transcript.outcome ? 1 : undefined), 'the turn');
+      const phone = page();
+      await phone.conversations.attach(id);
+      const asked = (p: typeof phone) => p.conversations.get(id)?.prompts.map((q) => q.title) ?? [];
+      const answerFirst = (p: typeof phone) =>
+        p.connection.request('prompt.answer', {
+          sessionId: id,
+          promptId: p.conversations.get(id)?.prompts[0].promptId ?? '',
+          value: null,
+        });
+      for (const [p, line] of [
+        [laptop, '/delete'],
+        [phone, '/model'],
+      ] as const) {
+        const before = asked(p).length;
+        void p.connection.request('command.invoke', { sessionId: id, line }).catch(() => {});
+        await waitFor(() => (asked(p).length > before ? 1 : undefined), line);
+      }
+      const both = [expect.stringContaining('Delete message 1'), 'Model'];
+      expect(asked(phone)).toEqual(both);
+      const reloaded = page();
+      await reloaded.conversations.attach(id);
+      await waitFor(() => (reloaded.conversations.caughtUp(id) ? 1 : undefined), 'caught up');
+      expect(asked(reloaded)).toEqual(both);
+
+      await answerFirst(reloaded);
+      await waitFor(() => (asked(laptop).length === 1 ? 1 : undefined), 'the first to close');
+      expect(asked(laptop)).toEqual(['Model']);
+      expect(hub.live()[0].waiting).toBe(true);
+      await answerFirst(laptop);
+      await waitFor(() => (asked(phone).length === 0 ? 1 : undefined), 'the second to close');
+      expect(hub.live()[0].waiting).toBe(false);
+    },
+  );
 
   it('shows no card on a second reset after another device answered it', async () => {
     await newHub({ eventBuffer: 5 });

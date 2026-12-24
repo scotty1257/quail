@@ -65,8 +65,8 @@ export interface ConversationState {
   status: StatusLine;
   /** Approvals waiting for an answer, oldest first. */
   pending: PendingDecision[];
-  /** A slash command's question (pick or confirm), while it waits. */
-  prompt?: PromptRequest;
+  /** The questions slash commands wait on (pick or confirm), oldest first: two devices can each ask one. */
+  prompts: PromptRequest[];
   /** Messages waiting to run after the current turn. */
   queue: string[];
   /** The newest tool result in full, which /output shows. */
@@ -116,6 +116,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     turnModels: {},
     status: { mode: 'chat', model: '', auto: false, planMode: false, busy: false, ...status },
     pending: [],
+    prompts: [],
     queue: [],
     awaiting: false,
     phase: { kind: 'idle' },
@@ -280,9 +281,9 @@ function applyController(s: ConversationState, c: Controller): ConversationState
     case 'approval.expired':
       return { ...s, pending: s.pending.filter((p) => p.decisionId !== c.decisionId) };
     case 'prompt.requested':
-      return { ...s, prompt: c };
+      return { ...s, prompts: [...s.prompts.filter((p) => p.promptId !== c.promptId), c] };
     case 'prompt.closed':
-      return s.prompt?.promptId === c.promptId ? { ...s, prompt: undefined } : s;
+      return { ...s, prompts: s.prompts.filter((p) => p.promptId !== c.promptId) };
     case 'queue.updated':
       return { ...s, queue: c.items };
     case 'status.changed': {
