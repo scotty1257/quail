@@ -35,14 +35,20 @@ function withoutBrackets(symbol: string): string {
   return shorter === symbol ? symbol : withoutBrackets(shorter);
 }
 
+/** What follows the name in a declaration: `class Box extends Shape`, `type Alias = Box`, `makeBox: string`. */
+const AFTER_NAME = /(?:\s+(?:extends|implements)\b|\s*(?:[={,;|]|:\s)).*$/s;
+
+/** Names in `text`; a shell function's can hold hyphens (`my-func`). */
+const namesIn = (text: string) => text.match(/[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+)*/gu) ?? [];
+
 /**
  * The member a symbol names and the class it is qualified by: `Parser.parse`, `Parser::parse`, `Parser#parse()`. Models
- * copy a symbol from the code around it, so receivers, arguments, type arguments and operators are read past. No name
- * for a symbol that holds none (`+`).
+ * copy a symbol from the code around it, so receivers, arguments, type arguments, operators and the rest of a
+ * declaration are read past. No name for a symbol that holds none (`+`).
  */
 export function splitSymbol(symbol: string): { name?: string; container?: string } {
-  const namesIn = (text: string) => text.match(/[\p{L}\p{N}_$]+/gu) ?? [];
-  const bare = withoutBrackets(symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, ''));
+  const called = symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, '');
+  const bare = withoutBrackets(called).replace(AFTER_NAME, '');
   const names = namesIn(bare).length ? namesIn(bare) : namesIn(symbol); // `<Box>` is a name in brackets
   return { name: names.at(-1), container: names.at(-2) };
 }
@@ -62,7 +68,8 @@ export function locate(lines: string[], symbol: string, sentLine?: number): Posi
   for (let i = 0; i < lines.length; i++) order.push(i);
   // Prefer a line that also contains the qualifier (Type.member) when one was given.
   if (container && !line) {
-    const q = lines.findIndex((l) => re.test(l) && l.includes(container));
+    const type = wholeWord(container);
+    const q = lines.findIndex((l) => re.test(l) && type.test(l));
     if (q >= 0) order.unshift(q);
   }
   for (const i of order) {
@@ -164,16 +171,20 @@ export function inContainer<T extends { container?: string }>(defs: T[], contain
   return own.length ? own : defs;
 }
 
-/** Where the repo map defines `symbol`, without files the rules cover. A Ruby method's `?` or `!` is part of its name. */
+/**
+ * Where the repo map defines `symbol`, without files the rules cover. Its last part is looked up as written first:
+ * `empty?` and `name=` in Ruby and `operator==` in C++ are whole names. splitSymbol's name comes after that.
+ */
 async function definitionsOf(ctx: ToolContext, symbol: string, blocked: Blocked) {
   const defs = (await prepareRepoIndex(ctx.cwd))?.defs;
-  const { name, container } = splitSymbol(symbol);
-  if (!defs || !name) return [];
-  const ending = symbol.replace(/\(.*$/s, '').match(/[?!]$/)?.[0];
-  const found = (ending && defs.get(name + ending)) || defs.get(name) || [];
+  if (!defs) return [];
+  const parts = symbol.replace(/\(.*$/s, '').trim().split(/[.:#]/).filter(Boolean);
+  const asWritten = defs.get(parts.at(-1) ?? '');
+  const { name = '', container } = splitSymbol(symbol);
+  const found = asWritten ?? defs.get(name) ?? [];
   return inContainer(
     found.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))),
-    container,
+    asWritten ? splitSymbol(parts.slice(0, -1).join('.')).name : container,
   );
 }
 

@@ -49,6 +49,8 @@ describe('code_nav symbols, as a model writes them', () => {
     ['items[0]', 'items', undefined],
     ['Box?', 'Box', undefined],
     ['$store.café', 'café', '$store'],
+    ['my-func', 'my-func', undefined],
+    ['makeBox: string', 'makeBox', undefined],
   ])('%s', (symbol, name, container) => {
     expect(splitSymbol(symbol)).toEqual({ name, container });
     expect(locate([`x ${container ?? ''} ${name} y`], symbol)).toEqual({
@@ -68,6 +70,45 @@ describe('code_nav symbols, as a model writes them', () => {
 
   it('finds a Ruby method whose name ends in a question mark', async () => {
     expect((await project()({ action: 'definition', symbol: 'List#empty?' })).output).toContain('list.rb:2');
+  });
+
+  it.each([
+    ['my-func', 'run.sh:2: '],
+    ['Money::operator==', 'money.cpp:3: '],
+    ['operator==', 'money.cpp:3: '],
+    ['Coin#==', 'coin.rb:6: '],
+    ['name=', 'coin.rb:3: '],
+    ['Coin#name', 'coin.rb:2: '],
+    ['class Box extends Shape', 'shapes.ts:2: '],
+    ['class Box<T> extends Shape<T> {', 'shapes.ts:2: '],
+    ['type Alias = Box', 'shapes.ts:3: '],
+    ['makeBox: string', 'shapes.ts:4: '],
+  ])('%s is the thing declared, not a word beside it', async (symbol, place) => {
+    const cwd = realTempDir('nav-declared');
+    writeFileSync(join(cwd, 'run.sh'), 'func() { :; }\nmy-func() { func; }\n');
+    writeFileSync(
+      join(cwd, 'money.cpp'),
+      'struct Money {\n  int cents;\n  bool operator==(const Money& o) const { return cents == o.cents; }\n};\n',
+    );
+    writeFileSync(join(cwd, 'bill.rb'), 'class Bill\n  def ==(o)\n    true\n  end\nend\n');
+    writeFileSync(
+      join(cwd, 'coin.rb'),
+      'class Coin\n  def name = @name\n  def name=(n)\n    @name = n\n  end\n  def ==(o)\n    true\n  end\nend\n',
+    );
+    writeFileSync(
+      join(cwd, 'shapes.ts'),
+      'export class Shape {}\nexport class Box extends Shape {}\nexport type Alias = Box;\nexport function makeBox(): string { return ""; }\nexport function string() {}\n',
+    );
+    const lsp = { ts: 'off', rb: 'off', cpp: 'off' };
+    const ctx = toolCtx(cwd, { ...structuredClone(DEFAULTS), lsp });
+    const r = await codeNavTool.run({ action: 'definition', symbol }, ctx);
+    const [, ...found] = (typeof r === 'string' ? r : r.output).split('\n'); // after "[no language server …]"
+    expect(found).toEqual([expect.stringContaining(place)]);
+  });
+
+  it('prefers the line that names the type itself, not a longer name that holds it', () => {
+    const lines = ['HTTPServer.Handle(a)', 'Server.Handle(b)'];
+    expect(locate(lines, 'Server.Handle')).toEqual({ line: 1, character: 7 });
   });
 
   it('says so when the symbol holds no name', async () => {
