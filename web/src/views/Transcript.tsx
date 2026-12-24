@@ -13,12 +13,14 @@ import {
   useState,
 } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
+import type { MergedCard } from '../../../src/interaction/card';
 import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
 import type { FinanceDisplay } from '../../../src/interaction/finance';
 import type { TurnStatsState } from '../../../src/interaction/turnstats';
 import type { Draft, TurnFinance, TurnImage, TurnMap, TurnWeather } from '../activity';
 import { type Arrivals, type Cut, type CutState, nextArrivals, nextCuts } from '../arrive';
+import { changedFile } from '../cards';
 import { inFolder, showDiffFile } from '../diffpane';
 import { layerOpen } from '../escape';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
@@ -29,6 +31,7 @@ import { useReducedMotion } from '../pixel/frame';
 import {
   type ActivityRow,
   type AnswerRow,
+  type DetailCard,
   type LastOutput,
   type LineTone,
   type NoticeTopic,
@@ -60,6 +63,8 @@ import {
 } from '../turnfoot';
 import { AnsweredCard } from './AnsweredCard';
 import { ApprovalCard, type SendAnswer } from './ApprovalCard';
+import type { FileOpener } from './CardFrame';
+import { CardView } from './CardView';
 import { CompanyView } from './CompanyView';
 import { LiveDots } from './LiveDots';
 import { MapView } from './MapView';
@@ -125,6 +130,7 @@ export function Transcript({
   onAnswer,
   folder,
   lastOutput,
+  cardOutputs,
   mode = 'work',
   live = false,
   draft,
@@ -159,6 +165,8 @@ export function Transcript({
   /** The conversation's working folder, which an approval card names; unknown, the cards name none. */
   folder?: string;
   lastOutput?: LastOutput;
+  /** What the calls with a card in their row printed, by block id (ConversationState.cardOutputs). */
+  cardOutputs?: Readonly<Record<string, string>>;
   /** The conversation's mode: chat, ask and code fold each turn's steps into one activity line (see foldsActivity). */
   mode?: string;
   /** A turn is running: the newest turn's activity line names the step at work. */
@@ -201,6 +209,7 @@ export function Transcript({
     turnModels,
     models: rememberedModels()?.models,
     lastOutput,
+    cardOutputs,
     sentImages,
   });
   const rows = withoutDocked(all, docked);
@@ -365,7 +374,7 @@ interface RowProps {
 /** Every block a row draws, by id: its own, and those of the steps folded into it. */
 function drawnIds(row: TranscriptRow): string[] {
   if (row.kind === 'activity') return [row.id, row.firstStep, ...row.steps.flatMap(drawnIds)];
-  if (row.kind === 'weather' || row.kind === 'finance') return [row.id, row.toolId];
+  if (row.kind === 'weather' || row.kind === 'finance' || row.kind === 'card') return [row.id, row.toolId];
   if (row.kind !== 'tools') return [row.id];
   return row.pieces.flatMap((p) =>
     p.kind === 'call' ? [p.call.id] : p.steps.map((s) => (s.kind === 'call' ? s.call.id : s.answer.id)),
@@ -424,6 +433,12 @@ const RowItem = memo(function RowItem({ row, drawing }: RowProps): ReactNode {
           <FinanceView finance={row.finance} drawing={drawing} />
         </li>
       );
+    case 'card':
+      return (
+        <li className={drawing.arrived.has(row.toolId) ? 'row-card rise-card' : 'row-card'} data-kind="card">
+          <AnswerCard card={row.card} drawing={drawing} />
+        </li>
+      );
     case 'images':
       return (
         <li className="row-images" data-kind="images">
@@ -458,7 +473,7 @@ function RowBody({
   row,
   drawing,
 }: {
-  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'finance' | 'images' | 'turn-stats' }>;
+  row: Exclude<TranscriptRow, { kind: 'tools' | 'map' | 'weather' | 'finance' | 'card' | 'images' | 'turn-stats' }>;
   drawing: Drawing;
 }): ReactNode {
   switch (row.kind) {
@@ -530,6 +545,17 @@ function FinanceView({ finance, drawing }: { finance: FinanceDisplay; drawing: D
 const pieceFinances = (finances: readonly TurnFinance[], drawing: Drawing) =>
   finances.map(({ id, finance }) => <FinanceView key={`finance-${id}`} finance={finance} drawing={drawing} />);
 
+/** A display card that is part of the answer: a table, a calculation, the pages read, a list or a clock. */
+function AnswerCard({ card, drawing }: { card: MergedCard['card']; drawing: Drawing }): ReactNode {
+  return <CardView card={card} slot={ANSWER_SLOT} now={drawing.row.now} locale={drawing.row.locale} />;
+}
+
+const ANSWER_SLOT = { place: 'answer' } as const;
+
+/** The display cards of a piece of a tool group, drawn after its finance cards. */
+const pieceCards = (cards: readonly MergedCard[], drawing: Drawing) =>
+  cards.map(({ id, card }) => <AnswerCard key={`card-${id}`} card={card} drawing={drawing} />);
+
 /** The pictures of a piece of a tool group, drawn after it like its map. */
 const pieceImages = (images: readonly TurnImage[], drawing: Drawing) =>
   images.map(({ id, images: shown }) => <ToolImages key={`images-${id}`} images={shown} read={drawing.readImage} />);
@@ -547,6 +573,7 @@ function ToolGroup({ row, drawing }: { row: ToolsRow; drawing: Drawing }): React
           {pieceMap(p.map, drawing)}
           {pieceWeathers(p.weathers, drawing)}
           {pieceFinances(p.finances, drawing)}
+          {pieceCards(p.cards, drawing)}
           {pieceImages(p.images, drawing)}
         </Fragment>
       ))}
@@ -1081,7 +1108,34 @@ function AnswerText(o: {
 
 /** A tool call's row, with the drop-in of one that arrived live. */
 function ToolCall({ call, drawing }: { call: ToolCallRow; drawing: Drawing }): ReactNode {
-  return <ToolLine call={call} arrived={drawing.arrived.has(call.id)} />;
+  return <ToolLine call={call} arrived={drawing.arrived.has(call.id)} drawing={drawing} />;
+}
+
+/** Opens a path of a row's card in the conversation's Changes pane, for the files the turn changed (changedFile). */
+function openerIn({ card, changes }: DetailCard, { session, folder }: Drawing): FileOpener | undefined {
+  if (!changes) return undefined;
+  const from = card.kind === 'problems' ? 'any' : 'same';
+  const paths = changes.files.map((file) => file.path);
+  return (path) => {
+    const file = changedFile(path, paths, folder, from);
+    return file === undefined ? undefined : () => showDiffFile(session, file, changes.scope);
+  };
+}
+
+/** The card an opened tool row shows in place of its text, under the whole call when the row cuts that short. */
+function RowCard({ detail, drawing }: { detail: DetailCard; drawing: Drawing }): ReactNode {
+  return (
+    <>
+      {detail.call && <pre className="tool-more">{detail.call}</pre>}
+      <CardView
+        card={detail.card}
+        slot={{ place: 'detail', output: detail.output }}
+        openerFor={openerIn(detail, drawing)}
+        now={drawing.row.now}
+        locale={drawing.row.locale}
+      />
+    </>
+  );
 }
 
 /**
@@ -1186,8 +1240,17 @@ function StepMark({ call }: { call: ToolCallRow }): ReactNode {
  * The cells come in two groups: the call (the verb and what it acted on) and its result (what it reported and its
  * time). A wide window lays the cells out as one line and the groups draw nothing; on a phone the result goes under
  * the call when the two don't fit, whole, rather than being cut to make room for the time (app.css).
+ *
+ * It opens to its card where it has one. That is first drawn when the row opens and then kept, with whatever the
+ * reader sorted or opened in it: a search can hold 200 lines, and a long turn many searches nobody opens.
  */
-function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): ReactNode {
+function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boolean; drawing: Drawing }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const onOpenChange = (isOpen: boolean) => {
+    setOpen(isOpen);
+    if (isOpen) setOpened(true);
+  };
   const className = `tool tool-${call.state}${call.waiting ? ' tool-waiting' : ''}${arrived ? ' step-in' : ''}`;
   const cells = (
     <>
@@ -1205,7 +1268,7 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
       </span>
     </>
   );
-  if (call.more === undefined) {
+  if (call.more === undefined && !call.detailCard) {
     return (
       <div className={className} data-kind="tool" data-tool={call.name} data-tool-kind={call.kind}>
         <div className="tool-row" title={call.name}>
@@ -1219,14 +1282,19 @@ function ToolLine({ call, arrived }: { call: ToolCallRow; arrived?: boolean }): 
     <div className={className} data-kind="tool" data-tool={call.name} data-tool-kind={call.kind}>
       <Collapsible
         chevronPosition="end"
-        defaultIsOpen={false}
+        isOpen={open}
+        onOpenChange={onOpenChange}
         trigger={
           <span className="tool-row" title={call.name}>
             {cells}
           </span>
         }
       >
-        <pre className="tool-more">{call.more}</pre>
+        {call.detailCard ? (
+          opened && <RowCard detail={call.detailCard} drawing={drawing} />
+        ) : (
+          <pre className="tool-more">{call.more}</pre>
+        )}
       </Collapsible>
     </div>
   );

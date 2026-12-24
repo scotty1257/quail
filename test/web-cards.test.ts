@@ -1,0 +1,704 @@
+import { act, createElement } from 'react';
+import type { Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Cell, ClockCard, ListCard, MatchesCard, PageCard, TableCard } from '../src/interaction/card';
+import { isPlainNumberColumn, minutesAhead } from '../src/interaction/cardwords';
+import {
+  calcView,
+  changedFile,
+  clockView,
+  JSON_PAGE,
+  type JsonNode,
+  jsonTree,
+  listView,
+  matchesView,
+  nextSort,
+  pageView,
+  problemsView,
+  TODO_GONE,
+  tableView,
+} from '../web/src/cards';
+import type { TickTodo } from '../web/src/views/ListCardView';
+import { declared } from './css';
+import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
+
+/** Thursday 24 December 2026, 20:42:45 UTC: 45 seconds in, which a zone's difference must not turn into a minute. */
+const AT = Date.UTC(2026, 11, 24, 20, 42, 45);
+const HOUR = 60 * 60 * 1000;
+const CLOCK = { now: AT + 60_000, locale: 'en-US', timeZone: 'UTC' };
+
+const STATES: TableCard = {
+  kind: 'table',
+  title: 'States',
+  columns: [{ label: 'State' }, { label: 'Birds', numeric: true }, { label: 'Year', numeric: true }],
+  rows: [
+    ['Texas', 9, 2024],
+    ['Ohio', 1200.5, 2025],
+    ['Iowa', null, 2026],
+    ['Kansas', 80, 2023],
+  ],
+};
+const many = (n: number): TableCard => ({
+  kind: 'table',
+  columns: [{ label: 'N', numeric: true }],
+  rows: Array.from({ length: n }, (_, i) => [i]),
+});
+const column = (card: TableCard, at: number, sort?: Parameters<typeof tableView>[1]) =>
+  tableView(card, sort).rows.map((row) => row[at]);
+
+describe('a table card', () => {
+  it('orders a numeric column by number, not by its text, with a gap last either way', () => {
+    expect(column(STATES, 0, { column: 1, descending: false })).toEqual(['Texas', 'Kansas', 'Ohio', 'Iowa']);
+    expect(column(STATES, 0, { column: 1, descending: true })).toEqual(['Ohio', 'Kansas', 'Texas', 'Iowa']);
+  });
+
+  it('starts a numeric column at its largest and a text one at its first, then turns, then goes back', () => {
+    const down = nextSort(STATES, undefined, 1);
+    expect(down).toEqual({ column: 1, descending: true });
+    const up = nextSort(STATES, down, 1);
+    expect(up).toEqual({ column: 1, descending: false });
+    expect(nextSort(STATES, up, 1)).toBeUndefined();
+    expect(nextSort(STATES, down, 0)).toEqual({ column: 0, descending: false });
+  });
+
+  it('sorts every row of a long table, not only the ones on show', () => {
+    expect(column(many(14), 0, { column: 0, descending: true })[0]).toBe('13');
+  });
+
+  it('puts numbers before text, and orders numbers written as text by their value', () => {
+    const sorted = (...cells: Cell[]) =>
+      column({ kind: 'table', columns: [{ label: 'V' }], rows: cells.map((c) => [c]) }, 0, {
+        column: 0,
+        descending: false,
+      });
+    expect(sorted('x', -3, '10', '-5', 2, 'a', '-4')).toEqual(['-5', '-4', '-3', '2', '10', 'a', 'x']);
+    expect(sorted('1.5', '1.25', '1.3')).toEqual(['1.25', '1.3', '1.5']);
+  });
+
+  it('keeps the order of the tool for equal rows, both ways', () => {
+    const card: TableCard = {
+      ...STATES,
+      rows: [
+        ['b', 1, 1],
+        ['a', 1, 1],
+        ['c', 2, 1],
+      ] as Cell[][],
+    };
+    expect(column(card, 0, { column: 1, descending: false })).toEqual(['b', 'a', 'c']);
+    expect(column(card, 0, { column: 1, descending: true })).toEqual(['c', 'b', 'a']);
+  });
+
+  it('writes a column to one count of decimals, grouped, but never groups a year', () => {
+    expect(column(STATES, 1)).toEqual(['9.0', '1,200.5', null, '80.0']);
+    expect(column(STATES, 2)).toEqual(['2024', '2025', '2026', '2023']);
+  });
+
+  it('leaves a number with a long tail as it is, and does not pad its column to match', () => {
+    const card: TableCard = {
+      kind: 'table',
+      columns: [{ label: 'V', numeric: true }],
+      rows: [[0.1 + 0.2], [1], [1e-7]],
+    };
+    expect(column(card, 0)).toEqual(['0.30000000000000004', '1.0000', '1e-7']);
+  });
+
+  it('shows ten rows until it is opened, and scrolls once opened past twenty', () => {
+    expect(tableView(many(10)).toggle).toBeUndefined();
+    const shut = tableView(many(14));
+    expect([shut.rows.length, shut.toggle, shut.scrolls]).toEqual([10, 'Show all 14 rows', false]);
+    const open = tableView(many(14), undefined, true);
+    expect([open.rows.length, open.toggle, open.scrolls]).toEqual([14, 'Show the first 10 rows', false]);
+    expect(tableView(many(21), undefined, true).scrolls).toBe(true);
+  });
+
+  it('says how many rows were left out, and then gives no count of its own', () => {
+    const view = tableView({ ...STATES, more: 1104 });
+    expect([view.count, view.left]).toEqual([undefined, '1,104 more rows were left out.']);
+    expect(tableView(STATES).count).toBe('4 rows');
+    expect(tableView({ ...STATES, more: 1 }).left).toBe('1 more row was left out.');
+  });
+
+  it('sets a column of commit hashes in the code face, and not one of plain numbers', () => {
+    const of = (...cells: string[]) =>
+      tableView({ kind: 'table', columns: [{ label: 'C' }], rows: cells.map((c) => [c]) }).columns[0].look;
+    expect(of('bafee596', '2caae054')).toBe('code');
+    expect(of('12345678', '87654321')).toBe('short');
+    expect(of('x'.repeat(80))).toBe('long');
+  });
+});
+
+describe('a column of names in figures', () => {
+  it('is told by a word of its label', () => {
+    for (const label of ['id', 'userId', 'user_id', 'Year', 'Port', 'Zip code', 'No.', 'Number'])
+      expect(isPlainNumberColumn(label, [123456]), label).toBe(true);
+    for (const label of ['Width', 'Note', 'Numbers', 'Airports', 'Paid'])
+      expect(isPlainNumberColumn(label, [123456]), label).toBe(false);
+  });
+
+  it('is told by every value being a year, whatever gaps there are', () => {
+    expect(isPlainNumberColumn('Season', [1900, null, 2100])).toBe(true);
+    expect(isPlainNumberColumn('Season', [2024, 2101])).toBe(false);
+    expect(isPlainNumberColumn('Season', [2024.5])).toBe(false);
+    expect(isPlainNumberColumn('Season', [null])).toBe(false);
+  });
+});
+
+describe('a calculation card', () => {
+  const tex = (expression: string, result = '1') =>
+    calcView({ kind: 'calc', lines: [{ expression, result }] }).lines[0];
+
+  it('groups thousands and stacks a fraction at full size', () => {
+    const line = tex('1234567 / 1000', '1234.5678');
+    expect(line.expression).toBe('\\displaystyle \\frac{1{,}234{,}567}{1{,}000}');
+    expect(line.result).toBe('\\displaystyle = 1{,}234.5678');
+  });
+
+  it('does not take the comma between two arguments for a separator', () => {
+    expect(tex('round(12345, 2)').expression).toContain('12{,}345');
+  });
+
+  it('names itself by how many there are, and says what a merged one left out', () => {
+    const line = { expression: '1+1', result: '2' };
+    expect(calcView({ kind: 'calc', lines: [line] }).name).toBe('Calculation');
+    const view = calcView({ kind: 'calc', lines: [line, line], more: 3 });
+    expect([view.name, view.left]).toEqual(['2 calculations', '3 more calculations']);
+  });
+});
+
+const PAGE: PageCard = {
+  kind: 'page',
+  url: 'https://example.org/quail',
+  site: 'example.org',
+  title: 'Quail',
+  description: 'About quail.',
+  words: 4100,
+  minutes: 18,
+  published: '2026-11-18',
+  cut: true,
+};
+
+describe('a page card', () => {
+  it('says its site, its length, its date in no time zone, and that only its start was read', () => {
+    expect(pageView(PAGE, 'en-US').facts).toEqual([
+      'example.org',
+      '18 min read',
+      'Nov 18, 2026',
+      'Quail read only the start',
+    ]);
+  });
+
+  it('gives no address for one that is not http(s)', () => {
+    expect(pageView({ ...PAGE, url: 'javascript:alert(1)' }).url).toBeUndefined();
+    expect(pageView({ ...PAGE, url: 'http://example.org/' }).url).toBe('http://example.org/');
+  });
+});
+
+describe('a list card', () => {
+  const todos: ListCard = {
+    kind: 'list',
+    of: 'todos',
+    changed: 2,
+    items: [
+      { id: 1, text: 'Late', due: '2026-12-21' },
+      { id: 2, text: 'Ticked', due: '2026-12-24', done: true },
+      { id: 3, text: 'Now', due: '2026-12-24' },
+      { id: 4, text: 'Next', due: '2026-12-25' },
+      { id: 5, text: 'Later', due: '2027-01-09' },
+      { id: 6, text: 'Vague', due: 'soon' },
+      { id: 7, text: 'Free' },
+      { id: 8, text: 'Old', done: true },
+    ],
+  };
+  const notes = (card: ListCard, clock = CLOCK) => listView(card, clock).items.map((item) => item.note);
+
+  it('tells each due day by the reader’s today', () => {
+    expect(notes(todos)).toEqual([
+      'Overdue since Dec 21',
+      'Just done',
+      'Today',
+      'Tomorrow',
+      'Sat, Jan 9',
+      'soon',
+      undefined,
+      'Done',
+    ]);
+    // In Auckland it is already the 25th.
+    expect(notes(todos, { ...CLOCK, timeZone: 'Pacific/Auckland' }).slice(2, 4)).toEqual([
+      'Overdue since Dec 24',
+      'Today',
+    ]);
+  });
+
+  it('counts the open ones, unless some were left out', () => {
+    expect(listView(todos, CLOCK).count).toBe('6 open');
+    const cut = listView({ ...todos, more: 11 }, CLOCK);
+    expect([cut.count, cut.left]).toEqual([undefined, '11 more todos were left out.']);
+  });
+
+  it('dates a note by the day it was saved, with the year once that is over', () => {
+    const saved: ListCard = {
+      kind: 'list',
+      of: 'notes',
+      items: [
+        { id: 1, text: 'a', created: Date.UTC(2026, 11, 12) },
+        { id: 2, text: 'b', created: Date.UTC(2025, 11, 12) },
+      ],
+    };
+    expect(notes(saved)).toEqual(['Dec 12', 'Dec 12, 2025']);
+    expect(listView(saved, CLOCK).count).toBe('2 notes');
+  });
+
+  it('has words for an empty list', () => {
+    expect(listView({ kind: 'list', of: 'todos', items: [] }, CLOCK).none).toBe('Nothing on your list.');
+  });
+});
+
+describe('a matches card', () => {
+  const line = (text: string, spans: [number, number][]) => {
+    const card: MatchesCard = {
+      kind: 'matches',
+      files: [{ path: 'a.ts', hits: [{ line: 4, text, spans }] }],
+      total: 1,
+    };
+    return matchesView(card)
+      .files[0].lines[0].parts.map((p) => (p.hit ? `[${p.text}]` : p.text))
+      .join('');
+  };
+
+  it('marks what matched, by UTF-16 offsets', () => {
+    expect(
+      line('a quail, a quail', [
+        [2, 7],
+        [11, 16],
+      ]),
+    ).toBe('a [quail], a [quail]');
+    expect(line('🐦 quail', [[3, 8]])).toBe('🐦 [quail]');
+  });
+
+  it('leaves unmarked a match that would split a character as it is seen', () => {
+    const keycap = '1\uFE0F\u20E3 one';
+    expect(line(keycap, [[0, 1]])).toBe(keycap);
+    expect(line(keycap, [[0, 3]])).toBe('[1\uFE0F\u20E3] one');
+    const accented = 'cafe\u0301 au lait';
+    expect(line(accented, [[0, 4]])).toBe(accented);
+    expect(
+      line(accented, [
+        [0, 4],
+        [6, 8],
+      ]),
+    ).toBe('cafe\u0301 [au] lait');
+  });
+
+  it('counts each file and what was left out', () => {
+    const hit = { line: 1, text: 'x' };
+    const card: MatchesCard = {
+      kind: 'matches',
+      query: 'x',
+      files: [
+        { path: 'a', hits: [hit, hit] },
+        { path: 'b', hits: [hit] },
+      ],
+      total: 5,
+      more: 2,
+    };
+    const view = matchesView(card);
+    expect(view.files.map((f) => f.count)).toEqual(['2 matches', '1 match']);
+    expect([view.name, view.left]).toEqual(['Matches for x', ['2 more matches were left out.']]);
+  });
+
+  it('gives only a floor for a search that stopped counting or skipped a file', () => {
+    const hit = { line: 1, text: 'x' };
+    const card: MatchesCard = {
+      kind: 'matches',
+      files: [{ path: 'a', hits: [hit, hit] }],
+      total: 7,
+      more: 5,
+      partial: true,
+    };
+    const why = 'Quail stopped counting or could not read every file.';
+    expect(matchesView(card).left).toEqual(['7+ matches, at least 5 not shown', why]);
+    expect(matchesView(card).files[0].count).toBe('2+ matches');
+    const all = matchesView({ ...card, files: [{ path: 'a', hits: [hit] }], total: 1, more: undefined });
+    expect([all.left, all.files[0].count]).toEqual([['1+ matches', why], '1+ matches']);
+  });
+});
+
+describe('a problems card', () => {
+  it('counts errors and warnings and says where each one is', () => {
+    const view = problemsView({
+      kind: 'problems',
+      items: [
+        { file: 'src/a.ts', line: 12, column: 5, severity: 'error', message: 'No', code: 'TS2345' },
+        { file: 'src/b.ts', line: 3, severity: 'error', message: 'No' },
+        { file: 'src/c.ts', column: 5, severity: 'warning', message: 'Hm' },
+      ],
+      more: 4,
+    });
+    expect(view.count).toBe('2 errors, 1 warning');
+    expect(view.items.map((i) => `${i.word} ${i.where}`)).toEqual([
+      'Error src/a.ts:12:5',
+      'Error src/b.ts:3',
+      'Warning src/c.ts',
+    ]);
+    expect(view.left).toBe('4 more problems were left out.');
+  });
+});
+
+describe('a path that opens in the Changes pane', () => {
+  it('is one this turn changed, whether or not it is written from the folder', () => {
+    expect(changedFile('src/a.ts', ['/work/src/a.ts'], '/work')).toBe('src/a.ts');
+    expect(changedFile('/work/src/a.ts', ['src/a.ts'], '/work')).toBe('src/a.ts');
+    expect(changedFile('src/b.ts', ['src/a.ts'], '/work')).toBeUndefined();
+  });
+
+  it('is never a file of the same name in another folder', () => {
+    expect(changedFile('package.json', ['web/package.json'], '/work')).toBeUndefined();
+    expect(changedFile('src/index.ts', ['web/src/index.ts'], '/work')).toBeUndefined();
+    expect(changedFile('web/package.json', ['package.json'], '/work', 'any')).toBeUndefined();
+  });
+
+  it('may be the end of a changed path for a compiler, which can run in a folder of the project', () => {
+    const of = (path: string, ...changed: string[]) => changedFile(path, changed, '/work', 'any');
+    expect(of('src/index.ts', 'web/src/index.ts')).toBe('web/src/index.ts');
+    expect(of('src/index.ts', 'web/src/index.ts', 'src/index.ts')).toBe('src/index.ts');
+    // Two could be meant, or the name alone says nothing of where: then none is opened.
+    expect(of('src/index.ts', 'web/src/index.ts', 'app/src/index.ts')).toBeUndefined();
+    expect(of('index.ts', 'web/index.ts')).toBeUndefined();
+    expect(of('/other/src/index.ts', 'src/index.ts')).toBeUndefined();
+  });
+});
+
+describe('a JSON tree', () => {
+  /** The tree written back out, so a test reads it at a glance. */
+  const flat = (n: JsonNode): unknown =>
+    n.children.length > 0 ? n.children.map((c) => [c.key, flat(c)]) : `${n.type} ${n.text}`;
+
+  it('keeps the order, the names and the numbers as they were written', () => {
+    expect(
+      flat(jsonTree('{"b": 12345678901234567890, "2": "\\u00e9 \\"q\\"", "1": [true, null], "": {}, "e": []}')),
+    ).toEqual([
+      ['b', 'number 12345678901234567890'],
+      ['2', 'string "é \\"q\\""'],
+      [
+        '1',
+        [
+          ['0', 'word true'],
+          ['1', 'word null'],
+        ],
+      ],
+      ['', 'object {}'],
+      ['e', 'list []'],
+    ]);
+  });
+
+  it('says how much a list and an object hold', () => {
+    const tree = jsonTree('{"a": [1, 2], "b": {"c": 1}}');
+    expect([tree.text, tree.size]).toEqual(['{ }', '2 keys']);
+    expect(tree.children.map((c) => [c.text, c.size])).toEqual([
+      ['[ ]', '2 items'],
+      ['{ }', '1 key'],
+    ]);
+  });
+
+  it('reads brackets, commas and colons inside a string as text', () => {
+    expect(flat(jsonTree('["a:[1,2]", ":"]'))).toEqual([
+      ['0', 'string "a:[1,2]"'],
+      ['1', 'string ":"'],
+    ]);
+  });
+});
+
+describe('a clock card', () => {
+  const clock = (zones: [string, string][], at = AT): ClockCard => ({
+    kind: 'clock',
+    at,
+    zones: zones.map(([label, timeZone]) => ({ label, timeZone })),
+  });
+  const PORTLAND: [string, string] = ['Portland', 'America/Los_Angeles'];
+  const apart = (zone: string, at = AT) => clockView(clock([PORTLAND, ['There', zone]], at), CLOCK).zones[1].apart;
+
+  it('says each place’s time, its day where that differs, and how far it is from the reader', () => {
+    const view = clockView(clock([PORTLAND, ['Tokyo', 'Asia/Tokyo']]), CLOCK);
+    expect(view.name).toBe('The time in Portland and Tokyo');
+    expect(view.zones).toEqual([
+      { label: 'Portland', time: '12:42 PM', day: 'Thursday, Dec 24', tag: undefined, apart: 'Your time' },
+      { label: 'Tokyo', time: '5:42 AM', day: 'Friday, Dec 25', tag: 'Tomorrow', apart: '17 hours ahead of you' },
+    ]);
+  });
+
+  it('compares whole minutes, so 45 seconds past one take nothing off', () => {
+    expect(minutesAhead(AT, 'Asia/Tokyo', 'America/New_York')).toBe(14 * 60);
+    expect(minutesAhead(AT, 'America/New_York', 'Asia/Tokyo')).toBe(-14 * 60);
+    expect(minutesAhead(AT, 'Asia/Kolkata', 'UTC')).toBe(330);
+    expect(apart('Asia/Kolkata')).toBe('13.5 hours ahead of you');
+    expect(apart('Pacific/Honolulu')).toBe('2 hours behind you');
+    expect(apart('America/Denver')).toBe('1 hour ahead of you');
+    expect(apart('America/Los_Angeles')).toBe('Same time as you');
+  });
+
+  it('says when it is from once it is over an hour old, and drops the day’s tag, which would be wrong by then', () => {
+    const card = clock([PORTLAND, ['Tokyo', 'Asia/Tokyo']]);
+    expect(clockView(card, { ...CLOCK, now: AT + HOUR }).age).toBeUndefined();
+    const old = clockView(card, { ...CLOCK, now: AT + HOUR + 1 });
+    expect(old.age).toBe('Times from Thu, Dec 24, 8:42 PM');
+    expect(old.zones[1].tag).toBeUndefined();
+  });
+});
+
+// ── the views ───────────────────────────────────────────────────────────────
+
+let win = installFakeWindow();
+let createRoot: typeof import('react-dom/client').createRoot;
+let CardView: typeof import('../web/src/views/CardView').CardView;
+type CardProps = Parameters<typeof CardView>[0];
+const mounted: { root: Root; node: FakeNode }[] = [];
+
+beforeAll(async () => {
+  ({ createRoot } = await import('react-dom/client'));
+  ({ CardView } = await import('../web/src/views/CardView'));
+});
+
+beforeEach(() => {
+  win = installFakeWindow();
+});
+
+afterEach(async () => {
+  for (const { root } of mounted.splice(0)) await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+const props = (card: CardProps['card'], over: Partial<CardProps> = {}): CardProps => ({
+  card,
+  slot: { place: 'answer' },
+  ...CLOCK,
+  ...over,
+});
+const draw = (card: CardProps['card'], over?: Partial<CardProps>) =>
+  renderToStaticMarkup(createElement(CardView, props(card, over)));
+
+async function mount(card: CardProps['card'], over?: Partial<CardProps>): Promise<FakeNode> {
+  const node = win.document.createElement('div');
+  win.document.body.appendChild(node);
+  const root = createRoot(node as unknown as Element);
+  mounted.push({ root, node });
+  await act(async () => root.render(createElement(CardView, props(card, over))));
+  return node;
+}
+
+const press = (node: FakeNode) => act(async () => void node.dispatchEvent(new FakeEvent('click')));
+const button = (node: FakeNode, words: string) => {
+  const found = node.findAll((n) => n.localName === 'button' && n.textContent.includes(words))[0];
+  if (!found) throw new Error(`no button says ${words}`);
+  return found;
+};
+
+describe('the cards as drawn', () => {
+  it('draws the header of a table as buttons, and says which one it is sorted by', async () => {
+    const node = await mount(STATES);
+    const headers = () => node.querySelectorAll('th');
+    expect(headers().map((th) => th.getAttribute('aria-sort'))).toEqual([null, null, null]);
+    await press(button(node, 'Birds'));
+    expect(headers().map((th) => th.getAttribute('aria-sort'))).toEqual([null, 'descending', null]);
+    expect(node.querySelectorAll('tr')[1].textContent).toContain('Ohio');
+  });
+
+  it('opens a long table and folds it back, on one button', async () => {
+    const node = await mount(many(30));
+    const toggle = button(node, 'Show all 30 rows');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await press(toggle);
+    expect(node.querySelectorAll('tr')).toHaveLength(31);
+    expect(button(node, 'Show the first 10 rows')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('says a gap in a table in words as well as with a dash', () => {
+    expect(draw(STATES)).toContain('<span class="sr-only">No value</span>');
+  });
+
+  it('draws a calculation as a list of lines', () => {
+    const line = { expression: '1+1', result: '2' };
+    const out = draw({ kind: 'calc', lines: [line, line] });
+    expect(out).toContain('aria-label="2 calculations"');
+    expect(out.match(/<li/g)).toHaveLength(2);
+  });
+
+  it('links an http(s) page and no other, telling the site nothing of where it came from', () => {
+    const out = draw({ ...PAGE, url: 'http://example.org/' });
+    expect(out).toContain('href="http://example.org/" target="_blank" rel="noreferrer noopener"');
+    expect(draw({ ...PAGE, url: 'data:text/html,x' })).not.toContain('<a');
+    expect(draw(PAGE)).not.toContain('<img');
+  });
+
+  it('draws several pages of a turn as one card', () => {
+    const out = draw({ kind: 'pages', pages: [PAGE, { ...PAGE, title: 'Two' }] });
+    expect(out).toContain('Read 2 pages');
+    expect(out.match(/<li/g)).toHaveLength(2);
+    expect(out.match(/class="tool-card"/g)).toHaveLength(1);
+  });
+
+  it('draws what a page, a file or a command said as text, never as markup', () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const cards: CardProps['card'][] = [
+      { ...PAGE, title: evil, description: evil, site: evil },
+      { kind: 'table', title: evil, columns: [{ label: evil }], rows: [[evil]] },
+      { kind: 'calc', lines: [{ expression: evil, result: evil }] },
+      { kind: 'list', of: 'notes', items: [{ id: 1, text: evil }] },
+      { kind: 'matches', files: [{ path: evil, hits: [{ line: 1, text: evil, spans: [[0, 4]] }] }], total: 1 },
+      { kind: 'problems', items: [{ file: evil, severity: 'error', message: evil, code: evil }] },
+      { kind: 'json', text: JSON.stringify({ [evil]: evil }) },
+      { kind: 'clock', at: AT, zones: [{ label: evil, timeZone: 'UTC' }] },
+    ];
+    for (const card of cards) expect(draw(card), card.kind).not.toMatch(/<img/);
+  });
+
+  it('draws a todo’s box as a picture with its state in words, and not as a button', () => {
+    const out = draw({
+      kind: 'list',
+      of: 'todos',
+      items: [
+        { id: 1, text: 'Feed', done: true },
+        { id: 2, text: 'Clean', due: '2026-12-21' },
+      ],
+    });
+    expect(out).toContain('<span class="sr-only">Done: </span>');
+    expect(out).toContain('<span class="sr-only">To do: </span>');
+    expect(out).not.toContain('<button');
+  });
+
+  it('ticks a todo where it can, and says when it is no longer on the list', async () => {
+    const said: Awaited<ReturnType<TickTodo>>[] = ['ok', 'gone'];
+    const onTick = vi.fn<TickTodo>(async () => said.shift() ?? 'ok');
+    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
+    const box = () => node.querySelector('[role="checkbox"]');
+    await press(box() as FakeNode);
+    expect(onTick).toHaveBeenLastCalledWith(7, true);
+    expect(box()?.getAttribute('aria-checked')).toBe('true');
+    box()?.focus();
+    await press(box() as FakeNode);
+    expect(onTick).toHaveBeenLastCalledWith(7, false);
+    expect(node.textContent).toContain(TODO_GONE);
+    // The box stays, and the focus on it, but does nothing more.
+    expect(win.document.activeElement).toBe(box());
+    expect(box()?.getAttribute('aria-disabled')).toBe('true');
+    await press(box() as FakeNode);
+    expect(onTick).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts a tick back when the engine refuses it', async () => {
+    const onTick = vi.fn<TickTodo>(async () => Promise.reject(new Error('offline')));
+    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
+    await press(node.querySelector('[role="checkbox"]') as FakeNode);
+    expect(node.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('makes a button of a path only where it opens something', async () => {
+    const card: MatchesCard = {
+      kind: 'matches',
+      files: ['a.ts', 'b.ts'].map((path) => ({ path, hits: [{ line: 1, text: 'x' }] })),
+      total: 2,
+    };
+    const opened = vi.fn();
+    const node = await mount(card, { openerFor: (path) => (path === 'a.ts' ? () => opened(path) : undefined) });
+    expect(node.querySelectorAll('button').map((b) => b.textContent)).toEqual(['a.ts, open in Changes']);
+    await press(button(node, 'a.ts'));
+    expect(opened).toHaveBeenCalledWith('a.ts');
+  });
+
+  it('says error and warning in words beside their icons', () => {
+    const out = draw({ kind: 'problems', items: [{ file: 'a', severity: 'warning', message: 'Hm' }] });
+    expect(out).toContain('Warning:');
+  });
+
+  it('draws the inside of a JSON branch once it is opened, and a long list a page at a time', async () => {
+    const list = JSON.stringify({ shut: { deep: 'inside' }, long: Array.from({ length: 450 }, (_, i) => i) });
+    const node = await mount({ kind: 'json', text: list });
+    expect(node.textContent).not.toContain('inside');
+    const [, shut, long] = node.querySelectorAll('details');
+    const open = (details: FakeNode) =>
+      act(async () => {
+        Object.assign(details, { open: true });
+        details.dispatchEvent(new FakeEvent('toggle', { bubbles: false }));
+      });
+    await open(shut);
+    expect(node.textContent).toContain('inside');
+    await open(long);
+    const leaves = () => long.querySelectorAll('.card-json-leaf').length;
+    expect(leaves()).toBe(JSON_PAGE);
+    const more = button(node, 'Show 200 more');
+    await press(more);
+    expect(button(node, 'Show 50 more')).toBe(more);
+    await press(more);
+    expect(leaves()).toBe(450);
+    expect(button(node, 'Show the first 200')).toBe(more);
+  });
+
+  it('draws the largest JSON a card holds without drawing all of it', () => {
+    const wide = `[${'1,'.repeat(32_000)}1]`;
+    expect(draw({ kind: 'json', text: wide }).match(/card-json-leaf/g)).toHaveLength(JSON_PAGE);
+    const deep = `${'['.repeat(100)}1${']'.repeat(100)}`;
+    expect(draw({ kind: 'json', text: deep }).match(/<details/g)).toHaveLength(2);
+  });
+});
+
+describe('the cards’ stylesheet', () => {
+  it('drops the pages’ descriptions on a phone only', () => {
+    expect(declared('.card-pages .card-page-about', 'display')).toBeUndefined();
+    expect(declared('.tool-card[data-narrow] .card-pages .card-page-about', 'display')).toBe('none');
+  });
+
+  it('holds a table’s hidden words in the box that scrolls, so they never widen the page', () => {
+    expect(declared('.card-table', 'position')).toBe('relative');
+    expect(declared('.card-table', 'isolation')).toBe('isolate');
+  });
+
+  it('keeps the sort arrow out of the width of its column, in the padding before a number and after a word', () => {
+    // Placed from the name, so in a wide column it is not at the far edge, beside the next column's arrow.
+    expect(declared('.card-sort-name', 'position')).toBe('relative');
+    expect(declared('.card-sort-name > svg', 'position')).toBe('absolute');
+    expect(declared('.card-sort-name > svg', 'inset-inline')).toBe('var(--card-arrow-side)');
+    expect(declared('.card-sort-button', '--card-arrow-side')).toBe('100% auto');
+    expect(draw(STATES)).toMatch(/<span class="card-sort-name">State<svg/);
+    expect(declared('.card-table [data-look="number"] > .card-sort-button', '--card-arrow-side')).toBe('auto 100%');
+  });
+
+  it('fades the end of what scrolls sideways only while it is marked as having more', () => {
+    for (const box of ['.card-table', '.card-json', '.card-calc-expression']) {
+      expect(declared(`${box}[data-more]`, 'mask-image'), box).toMatch(/^linear-gradient\(to right,.*transparent\)$/);
+      expect(declared(box, 'mask-image'), box).toBeUndefined();
+    }
+  });
+});
+
+describe('the output a card stands in for', () => {
+  const card = many(3);
+  const slot = { place: 'detail', output: 'raw text' } as const;
+
+  it('swaps with the card on one button that keeps the focus, and brings Copy with it', async () => {
+    const node = await mount(card, { slot });
+    const swap = button(node, 'Show output');
+    expect(node.querySelectorAll('button').some((b) => b.getAttribute('aria-label') === 'Copy output')).toBe(false);
+    swap.focus();
+    await press(swap);
+    expect(node.querySelector('.tool-card-output')?.textContent).toBe('raw text');
+    expect(node.querySelectorAll('button').some((b) => b.getAttribute('aria-label') === 'Copy output')).toBe(true);
+    expect(button(node, 'Show card')).toBe(swap);
+    expect(win.document.activeElement).toBe(swap);
+    await press(swap);
+    expect(node.querySelector('.tool-card-output')).toBeNull();
+  });
+
+  it('comes back to the card as the reader left it', async () => {
+    const node = await mount(card, { slot });
+    await press(button(node, 'N'));
+    await press(button(node, 'Show output'));
+    await press(button(node, 'Show card'));
+    expect(node.querySelector('th')?.getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('is not offered where there is none, nor on a card in the answer', () => {
+    expect(draw(card, { slot: { place: 'detail' } })).not.toContain('Show output');
+    expect(draw(card, { slot: { place: 'answer', output: 'raw text' } })).not.toContain('Show output');
+  });
+});
