@@ -545,6 +545,26 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - On the page and in the app, the approval card for a tool with no preview shows every argument it would send, short ones first, says if a long one is cut or there is more to scroll to, and names the subagent that asks. Text inside one argument can no longer look like another.
 - A key held down, or pressed twice, no longer answers more than you saw: not the next approval, not the command you chose to edit first, and not the message in the box. In the Quail app the menu's Allow Once follows the same rule.
 - A screen reader says when quail finishes, needs your approval (for what and why), stops with an error, or goes offline, and no longer says "Quail finished" for a stopped turn. Rows that look alike have different button names.
+- `quail -p` uses every word of a prompt typed without quotes and sends piped text with it, as `quail ask` does. A prompt that starts with a dash works too. When its output is cut (`| head`), it ends quietly with the conversation saved and starts no command or file change that was about to run.
+- Text you pipe into quail is never remembered as something you said, no longer names the conversation, and is marked for the model as data.
+- `quail cmd` uses piped text. When the input never ends, it reads the first 8,000 characters, says so and answers.
+- `quail sessions rm` with several ids looks them all up first, so a short id that matches two conversations never deletes one.
+- Terminal commands say what went wrong in a sentence, also when their folder has been deleted, and failures exit 1. `/copy`, `/diff` and `/jobs` show their usage for a word they don't know, and `NO_COLOR` is respected at a terminal.
+- `/retry` works after `/export` and keeps the exported file. `/retry` and `/rewind` list a file of yours that `/export` replaced.
+- A very long answer no longer runs the terminal out of memory, and a very long word piped in no longer fails.
+- `edit_file` puts lines in the right block when only the old text lost its indents, refuses when it can't tell, and no longer indents the new line twice. With `replace_all`, a line no longer moves to another block when the places have different indents.
+- A Python function, class or method can no longer lose its body to `...`, also when it is renamed in the same edit or the edit adds another function. An edit that puts `...` or `// ... existing code ...` in place of a function's code is refused even when the file has the same line somewhere else, and the message says how to add a stub.
+- An edit sent twice no longer indents the lines again or adds them twice, and quail says how to add the text a second time if that is meant. "Already in the file" is said only when the text is there.
+- `list_dir` asks before it lists folders outside the project that are named inside braces, or a folder that holds keys and passwords, and the question names each one. It leaves out what it finds in such a folder it didn't ask about.
+- `grep` and `list_dir` understand lists such as `*.ts,*.tsx`. `grep` understands `/x/i`, `"x"` and `a\|b`, searches an ignored folder you name, follows `glob` without ripgrep, and says when no file matches, a path can't be read or a pattern is broken.
+- In Settings on the web and in the app, Enter saves a text setting, spaces around a pasted value are dropped, and a change that couldn't be saved goes back and says why. "Saved." never stands beside a value that isn't saved.
+- Settings shows what was really saved after a lost connection and when you open it again, and keeps what you were typing. A form for a new skill or MCP server finds out whether it was saved.
+- Settings has one Voice section, and this device's switch is now "Read answers aloud on this device". Settings, `/settings` and `quail config set` refuse a voice name or speaking rate the speech engine can't use, and changing the engine says which saved voice or rate no longer applies.
+- Settings says that edits made in config.toml apply when Quail restarts. A line there that can't be read is named, with what to do about it.
+- Changing the local server's port and then opening Extensions no longer sends requests to the new port before quail restarts.
+- `/settings` keeps what you typed when a value is refused and shows the whole reason. Screen readers hear every save on the Settings page.
+- Cancelling a new passkey and a broken `extensions.json` say what happened and what to do. Health no longer warns about a terminal, and Check again shows when the checks last ran.
+- `calculate` gives every digit of large whole numbers and keeps cents, marks a rounded result with ≈, and says why when there is no result.
 
 ## [0.4.0] - 2026-12-11
 
