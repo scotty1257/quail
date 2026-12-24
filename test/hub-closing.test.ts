@@ -491,6 +491,26 @@ describe('a queued message when its conversation closes', () => {
       expect(left()).toHaveLength(2);
     });
 
+    it('is sent once when the conversation /clear set aside is opened again before the new one is saved', async () => {
+      const { c, sessionId } = await stopped();
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      const aside = store.listSessions().find((s) => s.id !== sessionId)?.id ?? 'none';
+      const other = client();
+      await other.result('session.open', { cwd: root, resume: aside });
+      const shown = [waiting(c), waiting(other)].map((q) => q?.items.length ?? 0);
+      fake.script = Array.from({ length: 6 }, () => ({ content: 'one' }));
+      for (const [page, id] of [
+        [other, aside],
+        [c, sessionId],
+      ] as const) {
+        await page.result('queue.send', { sessionId: id, index: 0, text: LEFT[0] }).catch(() => {});
+        await quiet();
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const times = LEFT.map((text) => fake.requests.filter((r) => r.messages.at(-1)?.content.includes(text)).length);
+      expect({ shown, times }).toEqual({ shown: expect.anything(), times: [1, 1] });
+    });
+
     it('does not hold back a message queued behind the next turn', async () => {
       const { c, sessionId } = await stopped();
       fake.script = [{ content: 'one', delayMs: 40 }, { content: 'two' }];
