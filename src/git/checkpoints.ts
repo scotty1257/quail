@@ -1364,7 +1364,8 @@ export class Checkpoints {
   /**
    * What rewinding to `cp` would change (as changedSince lists it) and which of those paths were changed outside
    * quail since: after a turn ended, or between turns (before a later checkpoint was taken). Those are the conflicts
-   * the user must see before anything is overwritten. A git failure throws, so the caller restores nothing.
+   * the user must see before anything is overwritten, with whatever ignored file stands where the rewind would put
+   * something (see unsavedInTheWay). A git failure throws, so the caller restores nothing.
    */
   planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }> {
     return this.exclusive(() => this.planNow(cp));
@@ -1388,7 +1389,41 @@ export class Checkpoints {
     }
     const baseline = this.settled ?? this.list.at(-1)?.sha;
     if (baseline) outside.push(await this.names(['diff', '--cached', baseline]));
-    return { changed, conflicts: rewindConflicts(rewinding, outside), untouched };
+    const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
+    return { changed, conflicts: [...conflicts], untouched };
+  }
+
+  /**
+   * What stands on disk where a rewind would put back a path that is staged no more, and is not staged itself: an
+   * ignored file under a name quail freed (it moved `config.json` away and ignored the name, and the owner wrote a
+   * new one), a folder with ignored files in it where the checkpoint has a file, or an ignored file where it has a
+   * folder. No snapshot holds a copy, not even the one a rewind takes first, and quail can't tell who wrote it.
+   */
+  private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
+    const gone = changes.filter((c) => c.status === 'D').map((c) => this.standingAt(c.path));
+    const standing = [...new Set(gone.filter((path) => path !== undefined))];
+    const unsaved: string[] = [];
+    for (const chunk of chunks(standing)) {
+      // Without --exclude-standard, untracked means ignored files too.
+      const list = ['ls-files', '--others', '--directory', '--no-empty-directory', '-z', '--', ...chunk];
+      unsaved.push(...(await this.git(['--literal-pathspecs', ...list])).stdout.split('\0').filter(Boolean));
+    }
+    return standing.filter((path) => unsaved.some((name) => isUnder(name, path)));
+  }
+
+  /** What is on disk in the way of a file at `path`: that path itself, or a file where it needs a folder. */
+  private standingAt(path: string): string | undefined {
+    const parts = path.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const at = parts.slice(0, i).join('/');
+      try {
+        const isFolder = lstatSync(join(this.cwd, at)).isDirectory();
+        if (i === parts.length || !isFolder) return at;
+      } catch {
+        return undefined; // nothing there
+      }
+    }
+    return undefined;
   }
 
   /**

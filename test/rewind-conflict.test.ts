@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkpoints, rewindConflicts } from '../src/git/checkpoints';
+import { Checkpoints, RestoreError, rewindConflicts } from '../src/git/checkpoints';
 import { dataDir } from '../src/paths';
 import { tempDir } from './helpers';
 
@@ -237,6 +237,93 @@ describe('/rewind and files git ignores (#49)', () => {
     await cps.restore(cp);
     expect(readFileSync(join(cwd, 'notes.txt'), 'utf8')).toBe('changed by a command\n');
   });
+});
+
+// Ignored files are staged nowhere, so a rewind that puts something else in their place leaves no copy of them.
+describe('/rewind asks before it puts a file back where an ignored one stands now', () => {
+  /** A project holding `held`, which quail's one tool call then changes with `quail`. */
+  async function turnThat(held: string, quail: (cwd: string) => void) {
+    const cwd = tempDir('rewind-stands');
+    mkdirSync(dirname(join(cwd, held)), { recursive: true });
+    writeFileSync(join(cwd, held), 'old\n');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await byQuail(cps, () => {
+      writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+      quail(cwd);
+    });
+    return { cwd, cps, cp };
+  }
+  const moveAndIgnore = (cwd: string) => {
+    renameSync(join(cwd, 'config.json'), join(cwd, 'config.example.json'));
+    writeFileSync(join(cwd, '.gitignore'), 'config.json\n');
+  };
+
+  for (const when of ['during the turn', 'after it'])
+    it(`a file the owner wrote ${when} under a name quail freed and ignored`, async () => {
+      const { cwd, cps, cp } = await turnThat('config.json', moveAndIgnore);
+      if (when === 'after it') await cps.settle();
+      writeFileSync(join(cwd, 'config.json'), 'my own keys\n');
+      if (when === 'during the turn') await cps.settle();
+      const { conflicts } = await cps.planRestore(cp);
+      expect(conflicts).toEqual(['config.json']);
+      const [shown] = await cps.conflicts(cp, conflicts);
+      expect(shown.now).toEqual({ kind: 'file', bytes: Buffer.from('my own keys\n') });
+      expect(shown.restored).toEqual({ kind: 'file', bytes: Buffer.from('old\n') });
+      await cps.restore(cp, { keep: conflicts });
+      expect(readFileSync(join(cwd, 'config.json'), 'utf8')).toBe('my own keys\n');
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
+      expect(existsSync(join(cwd, 'config.example.json'))).toBe(false);
+    });
+
+  it('a folder with an ignored file in it, where the checkpoint has a file', async () => {
+    const { cwd, cps, cp } = await turnThat('data', (cwd) => {
+      rmSync(join(cwd, 'data'));
+      mkdirSync(join(cwd, 'data'));
+      writeFileSync(join(cwd, '.gitignore'), 'data/\n');
+    });
+    writeFileSync(join(cwd, 'data', 'mine.md'), 'mine\n');
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['data']);
+    await cps.restore(cp, { keep: conflicts });
+    expect(readFileSync(join(cwd, 'data', 'mine.md'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
+  });
+
+  it('an ignored file where the checkpoint has a folder, named as what stands there', async () => {
+    const { cwd, cps, cp } = await turnThat('data/deep/x.txt', (cwd) => {
+      rmSync(join(cwd, 'data'), { recursive: true });
+      writeFileSync(join(cwd, '.gitignore'), 'data\n');
+    });
+    writeFileSync(join(cwd, 'data'), 'mine\n');
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['data']);
+    const [shown] = await cps.conflicts(cp, conflicts);
+    expect(shown.now).toEqual({ kind: 'file', bytes: Buffer.from('mine\n') });
+    expect(shown.restored).toEqual({ kind: 'directory' });
+    // The folder can't come back while the file is kept, so nothing is touched and the error says to move it.
+    const err = await cps.restore(cp, { keep: conflicts }).catch((e) => e);
+    expect(err).toBeInstanceOf(RestoreError);
+    expect((err as Error).message).toMatch(/^Nothing was rewound: data\/deep\/x\.txt can't be restored while data/);
+    expect(readFileSync(join(cwd, 'data'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n');
+  });
+
+  for (const holds of ['a staged file', 'nothing'])
+    it(`but not about a folder that holds ${holds}`, async () => {
+      const { cwd, cps, cp } = await turnThat('data', (cwd) => {
+        rmSync(join(cwd, 'data'));
+        mkdirSync(join(cwd, 'data'));
+        if (holds === 'a staged file') writeFileSync(join(cwd, 'data', 'made.md'), 'made by quail\n');
+      });
+      await cps.settle();
+      expect((await cps.planRestore(cp)).conflicts).toEqual([]);
+      await cps.restore(cp);
+      expect(readFileSync(join(cwd, 'data'), 'utf8')).toBe('old\n');
+    });
 });
 
 describe('/rewind to before quail first edited a file the checkpoint does not hold (#222)', () => {
