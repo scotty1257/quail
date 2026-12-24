@@ -21,6 +21,13 @@ describe('validateConfig', () => {
     expect(issues[0].message).toContain('ui.mouse');
     expect(issues[1].message).toContain('grounding');
   });
+  it('knows [aliases], and drops an alias that is not a model’s name', () => {
+    expect(check({ aliases: { quick: 'openrouter/x', GPT_5: 'openrouter/y' } }).issues).toEqual([]);
+    const { issues, cleaned } = check({ aliases: { quick: 5, slow: 'm' }, alias: {} });
+    expect(cleaned.aliases).toEqual({ slow: 'm' });
+    expect(issues.map((i) => i.path)).toEqual(['aliases.quick', 'alias']);
+    expect(issues[1].message).toContain('did you mean `aliases`');
+  });
   it('takes out a variable pasted among the settings, and says where it goes without its value', () => {
     const { issues, cleaned } = check({
       OPENROUTER_API_KEY: 'sk-fake',
@@ -147,6 +154,11 @@ describe('explainTomlError', () => {
     expect(msg).toMatch(/^Invalid TOML document: invalid value\n\n3: {2}mode = quick\n +\^\n\nText values need quotes/);
     expect(msg).not.toContain('fake-');
   });
+  it('reads line 9 too, whose number the parser pads', () => {
+    const nine = (line: string) => explainTomlError(tomlError(`${'\n'.repeat(8)}${line}\n`));
+    expect(nine('code = qwen3.5:4b')).toContain('need quotes');
+    expect(nine('KEYS = ["fake-one",')).toBe('Invalid TOML document: invalid value (near line 9)');
+  });
   it('says where to look when the line at fault is empty, so there is nothing to quote', () => {
     expect(explainTomlError(tomlError('KEYS = ["fake-one",\n'))).toBe(
       'Invalid TOML document: invalid value (near line 1)',
@@ -244,6 +256,38 @@ describe('parseConfigText', () => {
     const { raw, skipped } = parseConfigText('[mcp.servers.a]\nurl = "http://x"\nheaders."Api-Version" = 2024-06-01\n');
     expect(raw).toEqual({ mcp: { servers: { a: { url: 'http://x', headers: {} } } } });
     expect(skipped.map((s) => s.path)).toEqual(['mcp.servers.a.headers.Api-Version']);
+  });
+  it('says where a variable written beside a server’s settings belongs, without its value', () => {
+    const { raw, skipped } = parseConfigText(
+      '[mcp.servers.gh]\ncommand = "gh-mcp"\nGITHUB_TOKEN = "fake-one"\nDEBUG = 1\n[mcp.servers.gh.env]\nMODE = "x"\n',
+    );
+    expect(raw).toEqual({ mcp: { servers: { gh: { command: 'gh-mcp', env: { MODE: 'x' } } } } });
+    expect(skipped).toEqual([
+      {
+        path: 'mcp.servers.gh.GITHUB_TOKEN',
+        message:
+          'is a variable, not a setting of the server — skipped. Write GITHUB_TOKEN = "…" under [mcp.servers.gh.env] to give it to the server.',
+      },
+      { path: 'mcp.servers.gh.DEBUG', message: expect.stringContaining('under [mcp.servers.gh.env]') },
+    ]);
+  });
+  it('says so for one without quotes too, which is not TOML', () => {
+    const { raw, skipped } = parseConfigText('[mcp.servers.gh]\ncommand = "gh-mcp"\nGITHUB_TOKEN=fake-one\n');
+    expect(raw).toEqual({ mcp: { servers: { gh: { command: 'gh-mcp' } } } });
+    expect(skipped.map((s) => s.path)).toEqual(['line 3']);
+    expect(skipped[0].message).toContain(
+      'Write GITHUB_TOKEN = "…" under [mcp.servers.gh.env] to give it to the server.',
+    );
+    expect(skipped[0].message).not.toContain('shell profile');
+  });
+  it('names a header for a server reached by url, which gets no variables', () => {
+    const { raw, skipped } = parseConfigText('[mcp.servers.gh]\nurl = "http://x"\nGITHUB_TOKEN = "fake-one"\n');
+    expect(raw).toEqual({ mcp: { servers: { gh: { url: 'http://x' } } } });
+    expect(skipped).toEqual([
+      { path: 'mcp.servers.gh.GITHUB_TOKEN', message: expect.stringContaining('under [mcp.servers.gh.headers]') },
+    ]);
+    expect(skipped[0].message).toContain('$GITHUB_TOKEN');
+    expect(skipped[0].message).not.toContain('fake-one');
   });
   it('says that a name is set twice when that is what is wrong', () => {
     const { raw, skipped } = parseConfigText('[mcp.servers.a.env]\nMODE="x"\nMODE="y"\n');

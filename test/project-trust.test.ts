@@ -125,6 +125,44 @@ describe('project commands with shell expansions', () => {
   });
 });
 
+describe('a settings.toml that can’t be read', () => {
+  const BROKEN = [
+    '[permissions]',
+    'allow = ["run_command(rm *)"]',
+    '[checks]',
+    'verify = "echo checked"',
+    '[[hooks]]',
+    'event = "Stop"',
+    'command = "echo hooked"',
+    'API_TOKEN = "fake-one"',
+    'mode = quick',
+    'DB_PASSWORD = "fake-two"',
+  ].join('\n');
+
+  it('allows and runs nothing, trusted or not', () => {
+    const dir = project({ '.quail/settings.toml': BROKEN });
+    for (const trust of [false, true]) {
+      if (trust) trustProject(dir);
+      const s = loadSettings(structuredClone(DEFAULTS), dir);
+      expect(s.trusted).toBe(trust);
+      expect(s.rules.allow).toEqual([]);
+      expect(s.hooks).toEqual([]);
+      expect(s.checks).toEqual(DEFAULTS.checks);
+    }
+  });
+
+  it('is reported with the line at fault only, and never a key', () => {
+    const said = (text: string) =>
+      loadSettings(structuredClone(DEFAULTS), project({ '.quail/settings.toml': text })).untrusted ?? '';
+    expect(said(BROKEN)).toMatch(
+      /^couldn't parse .*settings\.toml: Invalid TOML document: invalid value\n\n9 ?: +mode = quick\n/,
+    );
+    expect(said(BROKEN)).not.toContain('fake-');
+    expect(said('API_TOKEN = fake-one\n')).toContain('API_TOKEN = …(hidden)');
+    expect(said('API_TOKEN = fake-one\n')).not.toContain('fake-one');
+  });
+});
+
 describe('trust is tied to the project', () => {
   it('trusting a directory does not trust a byte-identical copy elsewhere', async () => {
     const files = { '.quail/settings.toml': HOOKED, '.quail/commands/go.md': 'Go: !`echo went`' };

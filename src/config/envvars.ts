@@ -1,5 +1,6 @@
 import { DEFAULT_PROVIDERS } from '../llm/providers';
 import type { ConfigIssue } from './check';
+import { tomlKey } from './edit';
 
 /*
  * Environment variables in config.toml: the ones that belong there (an MCP server's `env` and `headers`), and the ones
@@ -29,37 +30,69 @@ export function exportAdvice(name: string): string {
   return `Put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc) and remove the line${provider ? `; the ${provider} provider reads it from there` : ''}.`;
 }
 
+/**
+ * Where a variable for an MCP server goes; `server` is its table, `mcp.servers.<name>`. A server gets a minimal
+ * environment, so exporting the variable would not reach it.
+ */
+export const serverEnvAdvice = (name: string, server: string) =>
+  `Write ${name} = "…" under [${server}.env] to give it to the server.`;
+
+/** The same for a server reached by url, which quail doesn't start: a header is all it can be given. */
+const headerAdvice = (name: string, server: string) =>
+  `A server reached by url gets no variables. Export ${name} in your shell profile (e.g. ~/.zshrc) and use it under [${server}.headers], such as Authorization = "Bearer $${name}".`;
+
 /** A line of config.toml with everything after the first credential's name hidden: `API_KEY = …(hidden)`. */
 export function hideSecretValue(line: string): string {
   return line.replace(new RegExp(`((?:${SECRET_WORD})[\\w"'.-]*(?:\\s*[=:,]\\s*|\\s+)).+`, 'i'), '$1…(hidden)');
 }
 
 /**
- * Makes the `env` and `headers` of every MCP server in `raw` the text a variable or a header is, where `text` is the
- * file `raw` was parsed from. A flag and a whole number become what the file says. Anything else TOML reads without
- * quotes would arrive written differently (2024-06-01 as a long date, 1.10 as 1.1, 0x1F as 31), so it is taken out,
- * with an issue that asks for quotes.
+ * Checks the variables and headers of every MCP server in `raw`, which was parsed from `text`. What a server would not
+ * get as written is taken out of `raw`, with an issue that says how to write it.
  */
-export function serverValuesAsText(raw: Record<string, unknown>, text: string): ConfigIssue[] {
-  const issues: ConfigIssue[] = [];
+export function checkServerVariables(raw: Record<string, unknown>, text: string): ConfigIssue[] {
   const servers = isObj(raw.mcp) && isObj(raw.mcp.servers) ? raw.mcp.servers : {};
-  for (const [server, cfg] of Object.entries(servers)) {
-    for (const table of ['env', 'headers']) {
-      const values = isObj(cfg) ? cfg[table] : undefined;
-      if (!isObj(values)) continue;
-      for (const [name, value] of Object.entries(values)) {
-        if (typeof value === 'string') continue;
-        if (typeof value === 'boolean' || (Number.isInteger(value) && inPlainDigits(name, text))) {
-          values[name] = String(value);
-          continue;
-        }
-        delete values[name];
-        issues.push({
-          path: `mcp.servers.${server}.${table}.${name}`,
-          message: `is skipped, because the server would not get it as you wrote it. Put the value in quotes: ${name} = "…".`,
-        });
-      }
+  return Object.entries(servers).flatMap(([name, cfg]) => {
+    if (!isObj(cfg)) return [];
+    const server = `mcp.servers.${tomlKey(name)}`;
+    return [
+      ...misplacedVariables(cfg, server),
+      ...valuesAsText(cfg.env, `${server}.env`, text),
+      ...valuesAsText(cfg.headers, `${server}.headers`, text),
+    ];
+  });
+}
+
+/** Takes out the variables written beside a server's settings, where nothing reads them, and says where they go. */
+function misplacedVariables(cfg: Record<string, unknown>, server: string): ConfigIssue[] {
+  const advice = cfg.url ? headerAdvice : serverEnvAdvice;
+  const names = Object.keys(cfg).filter((name) => isPastedVariable(name, cfg[name]));
+  for (const name of names) delete cfg[name];
+  return names.map((name) => ({
+    path: `${server}.${name}`,
+    message: `is a variable, not a setting of the server — skipped. ${advice(name, server)}`,
+  }));
+}
+
+/**
+ * Makes `values`, the `env` or `headers` table called `table`, the text a variable or a header is. A flag and a whole
+ * number become what the file says. Anything else TOML reads without quotes would arrive written differently
+ * (2024-06-01 as a long date, 1.10 as 1.1, 0x1F as 31), so it is taken out, with an issue that asks for quotes.
+ */
+function valuesAsText(values: unknown, table: string, text: string): ConfigIssue[] {
+  if (!isObj(values)) return [];
+  const issues: ConfigIssue[] = [];
+  for (const [name, value] of Object.entries(values)) {
+    if (typeof value === 'string') continue;
+    if (typeof value === 'boolean' || (Number.isInteger(value) && inPlainDigits(name, text))) {
+      values[name] = String(value);
+      continue;
     }
+    delete values[name];
+    issues.push({
+      path: `${table}.${name}`,
+      message: `is skipped, because the server would not get it as you wrote it. Put the value in quotes: ${name} = "…".`,
+    });
   }
   return issues;
 }

@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
-import type { Checks, Config, Hook, HookEvent } from './config';
+import { type Checks, type Config, explainTomlError, type Hook, type HookEvent } from './config';
 import { hookTimeout } from './config/check';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { dataDir, userSkillDirs } from './paths';
@@ -557,7 +557,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   try {
     proj = parse(text) as Record<string, unknown>;
   } catch (e) {
-    out.untrusted = `couldn't parse ${p}: ${(e as Error).message}`;
+    out.untrusted = `couldn't parse ${p}: ${explainTomlError((e as Error).message)}`;
     return out;
   }
   const perms = (proj.permissions ?? {}) as Record<string, unknown>;

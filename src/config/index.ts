@@ -10,7 +10,7 @@ import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { type ConfigIssue, validateConfig } from './check';
-import { exportAdvice, hideSecretValue, serverValuesAsText } from './envvars';
+import { checkServerVariables, exportAdvice, hideSecretValue, serverEnvAdvice } from './envvars';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 
@@ -211,7 +211,7 @@ export interface Config {
   configIssues?: ConfigIssue[];
   /** Set when the active profile can't be loaded (reported by the CLI). */
   profileError?: string;
-  /** Model names the active profile routes elsewhere (base → pinned build). Set by loadConfig. */
+  /** Model names that stand for another model. loadConfig adds the active profile's (base → pinned build). */
   aliases?: Record<string, string>;
   /** Hosted OpenAI-compatible APIs. Use a model as `<provider>/<model>`, e.g. "openrouter/nousresearch/hermes-4-405b". */
   providers: Record<string, Provider>;
@@ -377,6 +377,7 @@ export const DEFAULTS: Config = {
   edits: { maxRewriteLines: 40 },
   prompts: { style: 'auto' },
   profile: '',
+  aliases: {},
   memory: { capture: 'auto', remote: '' },
   providers: DEFAULT_PROVIDERS,
 };
@@ -406,10 +407,11 @@ export function explainTomlError(message: string): string {
   // The quoted line the caret (^) points at. smol-toml leaves out an empty line, and its caret with it.
   const caret = lines.findIndex((l) => /^\s*\^\s*$/.test(l));
   const line = caret > 0 ? lines[caret - 1] : undefined;
-  const near = lines.map((l) => /^(\d+):/.exec(l)?.[1]).find((n) => n);
+  // A quoted line starts with its number, padded where the next one has a digit more (`9 :  code = x`).
+  const near = lines.map((l) => /^(\d+) *:/.exec(l)?.[1]).find((n) => n);
   const where = line ? `\n\n${hideSecretValue(line)}\n${lines[caret]}` : near ? ` (near line ${near})` : '';
   let out = `${lines[0]}${where}`.replace(SECRETISH, (m) => `${m.slice(0, 4)}…(hidden)`);
-  const code = line?.replace(/^\s*\d+:\s*/, '') ?? '';
+  const code = line?.replace(/^\d+ *:\s*/, '') ?? '';
   if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
     const name = code.replace(/^export\s+/, '').split('=')[0];
     out += `\n\nThat line is shell syntax, not TOML. Environment variables don't go in this file: remove the line and put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc), or set apiKeyEnv = "${name}" on the provider.`;
@@ -424,8 +426,8 @@ const SHELL_LINE = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/;
  * Parse config text. A shell-style line that isn't TOML (`KEY=value`, `export KEY=value`: usually an API key pasted
  * into the wrong file) is skipped with a warning instead of stopping quail; any other syntax error still throws.
  * Only the line the parser stopped at is judged, so what is valid TOML is kept: `KEY="value"` in a server's env
- * table, or a line of a long string that happens to look like one. That table's values come back as text
- * (serverValuesAsText).
+ * table, or a line of a long string that happens to look like one. The servers' variables are checked, and come back
+ * as text (checkServerVariables).
  */
 export function parseConfigText(text: string): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
   const skipped: ConfigIssue[] = [];
@@ -434,7 +436,7 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
     try {
       const kept = lines.join('\n');
       const raw = parse(kept) as Record<string, unknown>;
-      return { raw, skipped: [...skipped, ...serverValuesAsText(raw, kept)] };
+      return { raw, skipped: [...skipped, ...checkServerVariables(raw, kept)] };
     } catch (e) {
       if (!(e instanceof TomlError)) throw e;
       const at = e.line - 1;
@@ -454,8 +456,9 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
 /** What to do about a skipped shell-style line that sets `name`, under the table header `table`. Never its value. */
 function shellLineMessage(name: string, table: string): string {
   const skipped = `\`${name}=…\` is shell syntax, not TOML — skipped.`;
-  // An MCP server gets a minimal environment, so exporting the variable would not reach it.
-  if (/^\s*\[mcp\.servers\..+\.env\s*\]/.test(table)) return `${skipped} Write ${name} = "…" to give it to the server.`;
+  // The server's own table or its env table: either way the variable is meant for the server.
+  const server = /^\s*\[(mcp\.servers\.(?:"[^"]*"|'[^']*'|[\w-]+))(?:\.env)?\s*\]/.exec(table)?.[1];
+  if (server) return `${skipped} ${serverEnvAdvice(name, server)}`;
   return `${skipped} ${exportAdvice(name)}`;
 }
 
