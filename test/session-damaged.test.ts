@@ -84,6 +84,15 @@ describe('quail -r <id> on a conversation whose saved messages are damaged', () 
   });
 });
 
+describe('quail -c when the newest conversation in the folder has nothing said in it', () => {
+  it('carries on with the one before, since a terminal shows nothing of the messages that wait in it', () => {
+    save(GOOD_ID);
+    save(CUT_ID, { messages: '[]' });
+    for (const mode of [undefined, 'chat'] as const)
+      expect(run(() => sessionToContinue(mode, '/p/site')).returned).toMatchObject({ id: GOOD_ID });
+  });
+});
+
 describe('quail -c when the newest conversation in the folder is damaged', () => {
   it('names that conversation, says the sentence, and does not carry on with an older one', () => {
     save(GOOD_ID);

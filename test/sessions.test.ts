@@ -94,9 +94,10 @@ describe('switching a session to another mode', () => {
   });
   it('finds the newest session for a folder in any mode when no mode is given', async () => {
     const store = await import('../src/store/db');
-    store.saveSession({ id: 'eeee5555', mode: 'code', model: 'm', title: 'old code', cwd: '/proj' }, []);
+    const said = [{ role: 'user', content: 'hello' }];
+    store.saveSession({ id: 'eeee5555', mode: 'code', model: 'm', title: 'old code', cwd: '/proj' }, said);
     await new Promise((r) => setTimeout(r, 5));
-    store.saveSession({ id: 'ffff6666', mode: 'chat', model: 'm', title: 'new chat', cwd: '/proj' }, []);
+    store.saveSession({ id: 'ffff6666', mode: 'chat', model: 'm', title: 'new chat', cwd: '/proj' }, said);
     expect(store.latestSession(undefined, '/proj')?.id).toBe('ffff6666');
     expect(store.latestSession('code', '/proj')?.id).toBe('eeee5555');
   });

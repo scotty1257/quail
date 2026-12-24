@@ -764,14 +764,9 @@ export class SessionHost {
   private dropUnsaid(live: Live): void {
     const { session, queue } = live;
     const uid = session.savedUid;
-    if (uid === undefined || queue.length || held(live) || !session.unsaid) return;
-    try {
-      if (store.openElsewhere(uid, this.engine)) return;
-      session.keepUnsaid(undefined);
-      this.syncQueue(live);
-    } catch {
-      // As in syncQueue. The close tries again.
-    }
+    if (uid === undefined || queue.length || held(live) || !session.unsaid || this.openInAnother(live)) return;
+    session.keepUnsaid(undefined);
+    this.syncQueue(live);
   }
 
   /** The conversation is still the one that keeps the queue, for this engine and any other that has it open. */
@@ -1550,9 +1545,12 @@ export class SessionHost {
 
   /** The owner stopped what ran: the messages left waiting go only when they send one (sendQueued). */
   private holdQueue(live: Live): void {
-    if (live.queue.every((input) => input.heldWith)) return;
-    live.queue = heldBack(live.queue);
-    this.queueChanged(live);
+    // Nothing to hold back, but the turn may have saved the conversation for the first time since they were queued.
+    if (live.queue.every((input) => input.heldWith)) this.refreshQueue(live);
+    else {
+      live.queue = heldBack(live.queue);
+      this.queueChanged(live);
+    }
   }
 
   /**
@@ -1666,7 +1664,19 @@ export class SessionHost {
     live.session.save();
     this.syncQueue(live);
     const waiting = live.queue.find((input) => !input.writing);
+    // An empty one that nothing waits in any more goes, but not while another window may go on in it.
+    if (!waiting && this.openInAnother(live)) return;
     if (live.session.keepUnsaid(waiting && queueLabel(waiting))) this.syncQueue(live);
+  }
+
+  /** Whether another running engine has the conversation open too; assumed when the database can't say. */
+  private openInAnother(live: Live): boolean {
+    const uid = live.session.savedUid;
+    try {
+      return uid !== undefined && store.openElsewhere(uid, this.engine);
+    } catch {
+      return true;
+    }
   }
 
   private forget(live: Live): void {

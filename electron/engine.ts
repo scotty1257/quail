@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { type Config, loadConfig } from '../src/config';
-import { closeDb } from '../src/store/db';
+import { closeDb, getDb } from '../src/store/db';
 import { messagePortFrames, type ParentChannel, runEngineProcess } from './engine-core';
 import { asMainToEngine } from './messages';
 
@@ -12,6 +12,7 @@ import { asMainToEngine } from './messages';
 
 function main(): void {
   const config = startupConfig();
+  openStore();
   runEngineProcess(
     {
       config,
@@ -40,6 +41,19 @@ function startupConfig(): Config {
   for (const issue of config.configIssues ?? []) process.stderr.write(`quail: config ${issue.path} ${issue.message}\n`);
   if (config.profileError) return stop(config.profileError);
   return config;
+}
+
+/**
+ * Opens the database before a window asks for anything: right after an update this can wait for another quail
+ * (LockedDatabase), and the engine answers nobody while it does. When it can't be had the engine starts all the same,
+ * and each request that needs it says so.
+ */
+function openStore(): void {
+  try {
+    getDb();
+  } catch (e) {
+    process.stderr.write(`quail: ${e instanceof Error ? e.message : String(e)}\n`);
+  }
 }
 
 function stop(message: string): never {

@@ -80,11 +80,14 @@ export async function webCommand(config: Config, { rest, values }: CliArgs) {
 async function serveWeb(config: Config, values: CliArgs['values']) {
   const options = webServeOptions(config, values);
   if (typeof options === 'string') fail(options);
-  const [{ SessionHub }, { startWebServer }, { closeDb }] = await Promise.all([
+  const [{ SessionHub }, { startWebServer }, { closeDb, getDb }] = await Promise.all([
     import('../engine/hub'),
     import('../web/server'),
     import('../store/db'),
   ]);
+  // Before it listens: right after an update this can wait for another quail (LockedDatabase), and nobody is answered
+  // while it does.
+  getDb();
   mkdirSync(projectsDir(), { recursive: true });
   servesBrowsers();
   const hub = new SessionHub({ config, roots: [projectsDir()] });

@@ -80,6 +80,9 @@ const SCHEMA = `
     INSERT OR IGNORE INTO deleted_todos(id) VALUES (old.id); END;
 `;
 
+/** A conversation that something was said in, also when compaction left only its summary. */
+const SAID = "(messages <> '[]' OR summary IS NOT NULL)";
+
 /** Gives a row that has none a `uid` and a `rev` (SavedAt). */
 const NAMED = 'uid = coalesce(uid, lower(hex(randomblob(16)))), rev = coalesce(rev, lower(hex(randomblob(16))))';
 
@@ -1304,17 +1307,18 @@ export function lineUnder(row: SearchHit & { description?: string }): string | u
 }
 
 /**
- * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. Throws DamagedSession when that
- * session's saved messages cannot be read: an older session is never returned in its place, since the caller asked
- * to carry on with the newest. The error's message then names the session first, since the caller did not.
+ * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. One with nothing said, kept only
+ * for the messages that wait in it, is none to carry on with: a terminal would show it blank. Throws DamagedSession
+ * when that session's saved messages cannot be read: an older session is never returned in its place, since the caller
+ * asked to carry on with the newest. The error's message then names the session first, since the caller did not.
  */
 export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
   const row = (
     mode
       ? getDb()
-          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
+          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`)
           .get(mode, cwd)
-      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
+      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? AND ${SAID} ORDER BY updated DESC LIMIT 1`).get(cwd)
   ) as StoredSession | undefined;
   return loaded(row, (found) => newestLead(found, mode));
 }

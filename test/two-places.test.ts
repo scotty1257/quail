@@ -669,6 +669,35 @@ describe('a queued message, with two engines on the conversation', () => {
     expect(rows()).toEqual([]);
   });
 
+  it('is saved with the new start after every message was deleted, also when its first turn was stopped', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await first.result('session.revise', { sessionId: id, action: 'delete', turn: 1 });
+    const turnId = await submitted(first, id, 'a new start', { hang: true });
+    await first.result('turn.interrupt', { sessionId: id });
+    await first.ended(turnId);
+    expect(waitingIn(id)).toEqual(['and the hotel']);
+  });
+
+  it('dropped from an empty conversation in one window leaves it to the other, which goes on in it', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await first.result('session.revise', { sessionId: id, action: 'delete', turn: 1 });
+    await hub.closeAll();
+    const [one, last] = [newHub(), newHub()];
+    const [closing, staying] = [client(one), client(last)];
+    await closing.result('session.open', { cwd: root, resume: id });
+    await staying.result('session.open', { cwd: root, resume: id });
+    await closing.result('queue.recall', { sessionId: id });
+    await one.closeAll();
+    const from = staying.frames.length;
+    await staying.turn(id, 'a new start');
+    expect(JSON.stringify(staying.frames.slice(from))).not.toContain('was deleted in another window');
+    expect(saved(id)).toEqual(['a new start']);
+    expect(rows().flatMap((r) => waitingIn(r.id))).toEqual([]);
+    expect(rows()).toHaveLength(1);
+  });
+
   it('dropped from an empty conversation leaves one that can be deleted while it is open', async () => {
     const { id, hub, first } = await both('and the hotel');
     await hubs.find((h) => h !== hub)?.closeAll();

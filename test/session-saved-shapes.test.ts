@@ -386,7 +386,8 @@ describe('what was saved outside a turn, or by an older quail, loads again', () 
     store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(JSON.stringify(messages), s.id);
     expect(store.loadSession(s.id)?.messages).toEqual(messages);
     expect(store.loadSessionById(s.id)?.messages).toEqual(messages);
-    expect(store.latestSession(undefined, s.cwd)?.messages).toEqual(messages);
+    // `quail -c` has nothing to carry on with in one that nothing was said in.
+    expect(store.latestSession(undefined, s.cwd)?.messages).toEqual(messages.length ? messages : undefined);
     // It opens, too: resuming it builds a session and reads every message without throwing.
     const saved = store.loadSessionById(s.id);
     if (!saved) throw new Error('the session was not saved');
