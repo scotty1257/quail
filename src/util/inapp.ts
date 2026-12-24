@@ -3,6 +3,6 @@
  * server. Only for wording: in the app the advice is about Quail itself (macOS lists Quail, not a terminal, under
  * Privacy & Security), and there is no terminal to restart.
  */
-export function inDesktopApp(versions: { electron?: string } = process.versions): boolean {
-  return versions.electron !== undefined;
+export function inDesktopApp(versions: object = process.versions): boolean {
+  return (versions as { electron?: string }).electron !== undefined;
 }

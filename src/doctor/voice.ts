@@ -1,13 +1,16 @@
 import { basename } from 'node:path';
+import { CONFIG_FILE, TERMINAL_PANE } from '../advice';
 import type { Config } from '../config';
 import { inDesktopApp } from '../util/inapp';
 import { resolveTranscription, resolveVoice } from '../voice/dictate';
 import { resolveSpeech } from '../voice/tts';
 import type { Check } from './check';
-import { CONFIG_FILE, TERMINAL_PANE } from './inapp';
 
 /** Where the commands and settings in src/voice's messages are, in the app. */
 const WHERE_IN_APP = `Run commands in ${TERMINAL_PANE}; [voice] settings are in Settings ▸ Voice or ${CONFIG_FILE}.`;
+
+/** Why macOS say is no voice for the app: without Kokoro its engine offers the page none (src/engine/voice.ts). */
+const APP_NEEDS_KOKORO = 'the mic button, Talk and Read answers aloud need the Kokoro voice';
 
 /**
  * Voice input (ctrl+t): the recorder, whisper.cpp and the model. Informational when it isn't set up: voice input is
@@ -52,24 +55,35 @@ function appVoiceCheck(voice: Config['voice']): Check {
 
 /**
  * Voice output (/say): the Kokoro model and voice. Informational when the model isn't downloaded, since `say` reads
- * answers instead on a Mac, and the line gives the download. A wrong voice name or a ttsModel folder that isn't a
- * Kokoro model is a warning: someone set it up and it never works.
+ * answers instead in a terminal on a Mac, and the line gives the download. A wrong voice name or a ttsModel folder
+ * that isn't a Kokoro model is a warning: someone set it up and it never works.
  */
 export function voiceOutputCheck(config: Pick<Config, 'voice'>, inApp = inDesktopApp()): Check {
   const v = config.voice;
-  if (v.engine === 'say') return { name: 'Voice output', status: 'ok', detail: 'macOS say ([voice] engine = "say")' };
+  if (v.engine === 'say')
+    return {
+      name: 'Voice output',
+      status: 'ok',
+      detail: inApp
+        ? `off in the app — ${APP_NEEDS_KOKORO}, and Speech engine is say, which speaks only in a terminal. Choose kokoro in Settings ▸ Voice, then quit and reopen Quail.`
+        : 'macOS say ([voice] engine = "say")',
+    };
   const r = resolveSpeech(v);
   if (r.ok) {
     const speed = r.plan.speed === 1 ? '' : ` · speed ${r.plan.speed}`;
     return { name: 'Voice output', status: 'ok', detail: `kokoro · ${r.plan.voice}${speed}` };
   }
-  // The app's Talk has no fallback: without Kokoro it isn't offered.
-  const fallback = process.platform === 'darwin' && !inApp ? ', answers are read with macOS say' : '';
-  const message = inApp ? `${r.message.replace(/\.$/, '')}. ${WHERE_IN_APP}` : r.message;
   const configured = Boolean(v.ttsModel) || r.message.startsWith('[voice] name');
+  if (inApp)
+    return {
+      name: 'Voice output',
+      status: configured ? 'warn' : 'ok',
+      detail: `${configured ? 'off' : 'not set up'} — ${APP_NEEDS_KOKORO}. ${r.message.replace(/\.$/, '')}. ${WHERE_IN_APP}`,
+    };
+  const fallback = process.platform === 'darwin' ? ', answers are read with macOS say' : '';
   return {
     name: 'Voice output',
     status: configured ? 'warn' : 'ok',
-    detail: configured ? message : `not set up${fallback} — ${message}`,
+    detail: configured ? r.message : `not set up${fallback} — ${r.message}`,
   };
 }

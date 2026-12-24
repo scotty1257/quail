@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Ollama, type ToolCall } from 'ollama';
+import { advice } from '../advice';
 import {
   abortError,
   type Backend,
@@ -84,15 +85,12 @@ export function mapOllamaError(e: unknown, host: string): Error {
     code === 'ECONNREFUSED' ||
     code === 'UND_ERR_SOCKET'
   )
-    return new OllamaUnavailable(
-      `Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`,
-      code,
-    );
+    return new OllamaUnavailable(`Can't reach Ollama at ${host}. ${advice('ollamaDown')}`, code);
   const status = (e as { status_code?: number })?.status_code;
   if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);
   if (/does not support tools/i.test(msg)) return new BackendError(msg, 'no_tools', status);
   if (/not found/i.test(msg) && /model/i.test(msg))
-    return new BackendError(`${msg} — try \`ollama pull <model>\` or /model.`, 'model_not_found', status);
+    return new BackendError(`${msg} — ${advice('ollamaModel')}`, 'model_not_found', status);
   if (isBadToolCall(msg, status)) return new BackendError(msg, 'bad_tool_call', status);
   return new BackendError(msg, status && status < 500 ? 'bad_request' : 'server', status);
 }

@@ -1,5 +1,6 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
+import { advice } from '../advice';
 import type { Config } from '../config';
 import { storedKey } from '../config/credentials';
 import { buildSources } from '../interaction/citations';
@@ -100,14 +101,12 @@ async function searchProviderHits(c: Config, query: string, n: number, signal: A
     return j.results.slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
   }
   if (provider === 'duckduckgo') return duckduckgo(query, n, timeout);
-  throw new Error(
-    'Web search is not configured. Set TINYFISH_API_KEY, OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.',
-  );
+  throw new Error(`Web search is not configured. ${advice('searchOff')}`);
 }
 
 /** What to do about a TinyFish error status, as a suffix for the error message. */
 function tinyfishHint(status: number): string {
-  if (status === 401) return ' (check TINYFISH_API_KEY, or run quail setup tinyfish)';
+  if (status === 401) return ` (${advice('tinyfishKey')})`;
   if (status === 402) return ' (out of credits)';
   if (status === 429) return " (over the rate limit or today's free allowance, which resets at 00:00 UTC)";
   return '';
@@ -129,9 +128,7 @@ export function tinyfishKeyUsable(key: string): boolean {
  */
 export async function tinyfishSearch(key: string, query: string, signal: AbortSignal): Promise<Hit[]> {
   if (!tinyfishKeyUsable(key))
-    throw new Error(
-      "TinyFish search: the API key has a character an API key can't contain (check TINYFISH_API_KEY, or run quail setup tinyfish)",
-    );
+    throw new Error(`TinyFish search: the API key has a character an API key can't contain (${advice('tinyfishKey')})`);
   const r = await fetch(`https://api.search.tinyfish.ai/?query=${encodeURIComponent(query)}`, {
     headers: { 'X-API-Key': key, Accept: 'application/json' },
     signal,
@@ -235,9 +232,7 @@ async function duckduckgo(query: string, n: number, signal: AbortSignal): Promis
   const html = await r.text();
   const hits = parseDuckDuckGoLite(html, n);
   if (!hits.length && /anomaly|captcha/i.test(html))
-    throw new Error(
-      'DuckDuckGo is rate-limiting this machine. Try again shortly, or run `quail setup search` to configure another provider.',
-    );
+    throw new Error(`DuckDuckGo is rate-limiting this machine. ${advice('searchLimited')}`);
   return hits;
 }
 

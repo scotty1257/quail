@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { basename, relative } from 'node:path';
 import { z } from 'zod';
+import { advice } from '../advice';
 import type { Config } from '../config';
 import { missingKey, remoteModel } from '../llm/providers';
 import { resolvePath } from '../pathutil';
@@ -90,11 +91,7 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
     async run({ prompt, image }, ctx) {
       const model = config.imageModel;
       const remote = remoteModel('openrouter/x');
-      if (!remote || missingKey(remote))
-        return fail(
-          'No OpenRouter key. Set OPENROUTER_API_KEY, or run `quail setup openrouter`, then ask again.',
-          'no key',
-        );
+      if (!remote || missingKey(remote)) return fail(`No OpenRouter key. ${advice('imageKey')}`, 'no key');
       const parts: unknown[] = [{ type: 'text', text: prompt }];
       if (image) {
         const url = await readSourceImage(ctx.cwd, image);

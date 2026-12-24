@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
+import { missingProfileAdvice } from '../advice';
 import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from '../llm/providers';
 import { remoteContextLength } from '../llm/remotecontext';
 import type { ThinkLevel } from '../llm/thinklevels';
@@ -510,7 +511,7 @@ export function applyProfile(config: Config) {
   const p = loadProfile(config.profile);
   if (!p) {
     // Not fatal here: `quail profile use none` must still be able to load the config to fix it.
-    config.profileError = `Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${configPath()}.`;
+    config.profileError = `Profile "${config.profile}" not found (${profilePath(config.profile)}). ${missingProfileAdvice(config.profile, configPath())}`;
     return;
   }
   const target = p.backend === 'ollama' ? p.model : `${p.provider}/${p.model}`;

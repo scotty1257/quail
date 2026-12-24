@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { advice } from '../advice';
 import { dataDir } from '../paths';
 import { ensurePrivateDir } from '../privatefs';
 import { inDesktopApp } from '../util/inapp';
@@ -419,7 +420,7 @@ function removeOldHelpers(keep: string): void {
 
 /** What to do about a helper path that doesn't exist, by where the path came from. */
 function missingHelper(helper: string, fromEnv: boolean): ScreenError {
-  const fix = fromEnv ? 'unset or fix QUAIL_SCREEN_HELPER' : 'run quail doctor to rebuild it';
+  const fix = fromEnv ? 'unset or fix QUAIL_SCREEN_HELPER' : advice('screenHelper');
   return new ScreenError(`the screen helper isn't at ${helper}; ${fix}`, 'error');
 }
 

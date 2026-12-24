@@ -296,8 +296,28 @@ describe('the rest of Health', () => {
       'off — turn on Voice input in Settings ▸ Voice',
     );
     expect(voiceOutputCheck({ voice }, false).detail).not.toContain('View ▸ Terminal');
-    expect(voiceOutputCheck({ voice }, true).detail).toMatch(/^not set up — The Kokoro voice is not installed/);
+    expect(voiceOutputCheck({ voice }, true).detail).toContain('The Kokoro voice is not installed');
     expect(voiceOutputCheck({ voice }, true).detail).toContain(where);
+  });
+
+  it('says that the app’s voice needs Kokoro, where a terminal has macOS say', () => {
+    const { voice } = DEFAULTS;
+    const needs = 'the mic button, Talk and Read answers aloud need the Kokoro voice';
+    const say = { voice: { ...voice, engine: 'say' as const } };
+    expect(voiceOutputCheck(say, false).detail).toBe('macOS say ([voice] engine = "say")');
+    expect(voiceOutputCheck(say, true)).toEqual({
+      name: 'Voice output',
+      status: 'ok',
+      detail: `off in the app — ${needs}, and Speech engine is say, which speaks only in a terminal. Choose kokoro in Settings ▸ Voice, then quit and reopen Quail.`,
+    });
+    expect(voiceOutputCheck({ voice }, true).detail).toMatch(
+      new RegExp(`^not set up — ${needs}\\. The Kokoro voice is not installed`),
+    );
+    const broken = voiceOutputCheck({ voice: { ...voice, ttsModel: '/nowhere' } }, true);
+    expect(broken).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining(`off — ${needs}. [voice] ttsModel`),
+    });
   });
 
   it.runIf(process.platform === 'darwin')('says where to run the command that installs swiftc', async () => {

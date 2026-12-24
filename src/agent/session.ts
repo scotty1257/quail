@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
+import { connectAdvice, installHeavyAdvice } from '../advice';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -1845,14 +1846,14 @@ export class Session {
     if (heavy === this.model || !this.mayEscalateTo(heavy)) return again;
     const remote = remoteModel(heavy);
     if (remote && missingKey(remote))
-      return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. Run quail setup ${remote.provider}, or send your message again.`;
+      return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. ${connectAdvice(remote.provider)}, or send your message again.`;
     if (remote) return again;
     const installed = await listModels(this.config.host).then(
       (ms) => ms.some((m) => m.name === heavy),
       () => false,
     );
     if (installed) return again;
-    return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. Run ollama pull ${heavy}, or send your message again.`;
+    return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. ${installHeavyAdvice(heavy)}, or send your message again.`;
   }
 
   /**

@@ -2,6 +2,7 @@ import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:c
 import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { advice } from '../advice';
 import type { Config, LocalServer } from '../config';
 import { llamaLogPath } from '../llm/llamalog';
 import { isRouterList } from '../llm/llamaserver';
@@ -317,10 +318,7 @@ interface Run {
 /** Spawn llama-server detached, its output appended to the log. Throws when it can't be started at all. */
 function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const bin = (o.findBin ?? findLlamaServer)();
-  if (!bin)
-    throw new LlamaStartError(
-      "llama-server isn't installed (not on PATH). Install it with `brew install llama.cpp`, or set [local] start = false and run a server yourself.",
-    );
+  if (!bin) throw new LlamaStartError(`llama-server isn't installed (not on PATH). ${advice('llamaServer')}`);
   const folder = modelsFolderPath(local);
   if (!existsSync(folder))
     throw new LlamaStartError(

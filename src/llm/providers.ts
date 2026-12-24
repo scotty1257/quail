@@ -74,6 +74,9 @@ export function setProviders(p: Record<string, Provider>) {
   providers = p;
 }
 
+/** The [providers] entry of this name, if there is one. */
+export const providerNamed = (name: string): Provider | undefined => providers[name];
+
 export interface RemoteModel {
   provider: string;
   kind: 'openai' | 'llama-server';

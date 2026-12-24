@@ -1,4 +1,5 @@
 /** Commands about the session as a whole: switching mode, /resume, /copy, /export, /memory, /todos and /config. */
+import { advice } from '../../advice';
 import { stripContext } from '../../attachments';
 import { ensureConfigFile } from '../../config';
 import { runMemoryCommand } from '../../memory/commands';
@@ -166,7 +167,7 @@ export function cmdConfig(ctx: CommandContext) {
       `- Persona: \`${tildify(personaPath())}\` _(free-form notes on how quail should talk to you)_`,
       `- Change settings: \`/settings\``,
       `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
-      `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
+      `- Web search: ${searchProvider(s.config) ?? `not configured — ${advice('searchSetup')}`}`,
       `- Grounding: ${s.grounding} · ${escalationLine(s)}`,
     ].join('\n'),
   );

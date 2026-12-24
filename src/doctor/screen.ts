@@ -1,7 +1,7 @@
+import { inTerminalPane } from '../advice';
 import { ensureHelper, ScreenError, screenPerms } from '../screen';
 import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
-import { inTerminalPane } from './inapp';
 
 const XCODE = 'xcode-select --install';
 const PRIVACY = 'System Settings → Privacy & Security';

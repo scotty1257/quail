@@ -1,4 +1,5 @@
 import type { Message, ToolCall } from 'ollama';
+import { missingKeyAdvice, refusedKeyAdvice } from '../advice';
 import {
   abortError,
   type Backend,
@@ -43,8 +44,7 @@ class RemoteError extends BackendError {
 }
 
 function headers(r: RemoteModel): Record<string, string> {
-  if (missingKey(r))
-    throw new BackendError(`No API key for ${r.provider}. Set one with \`${r.keyHint}\` (see quail models).`, 'auth');
+  if (missingKey(r)) throw new BackendError(`No API key for ${r.provider}. ${missingKeyAdvice(r)}`, 'auth');
   return {
     'Content-Type': 'application/json',
     ...(r.apiKey ? { Authorization: `Bearer ${r.apiKey}` } : {}),
@@ -255,7 +255,7 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
   } catch {}
-  if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — check your ${r.provider} key (${r.keyHint})`;
+  if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
   if (s === 429)
     throw new RemoteError(
       `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. Wait a moment, or check your plan's limits.`,

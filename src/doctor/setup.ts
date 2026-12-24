@@ -1,10 +1,10 @@
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { CONFIG_FILE } from '../advice';
 import type { Config } from '../config';
 import { configPath, dataDir } from '../paths';
 import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
-import { CONFIG_FILE } from './inapp';
 
 /* Checks on quail's own footing: the Node.js version, the config and profile, and the data directory. */
 

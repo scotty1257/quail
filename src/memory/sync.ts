@@ -1,3 +1,4 @@
+import { remoteLoginAdvice, unsharedMemoryAdvice } from '../advice';
 import type { Config } from '../config';
 import { saveKey, storedKey } from '../config/credentials';
 import {
@@ -204,13 +205,10 @@ export function backgroundSync(c: Config): Promise<string | undefined> {
 /** How a sync someone asked for went (`/memory sync`, `quail remote status`), with its tone. */
 export function syncSummary(result: SyncResult, remote: string): { text: string; tone: 'ok' | 'info' | 'error' } {
   if ('local' in result) {
-    return {
-      text: 'Memory stays on this Mac. Run quail remote login <address> to share it with quail web.',
-      tone: 'info',
-    };
+    return { text: unsharedMemoryAdvice(), tone: 'info' };
   }
   if ('signedOut' in result) {
-    return { text: `This Mac is not signed in to ${remote}. Run quail remote login ${remote}.`, tone: 'error' };
+    return { text: remoteLoginAdvice(remote), tone: 'error' };
   }
   if ('refused' in result && result.refused === true) {
     return { text: refusedSentence(true, remote).replace('Memory sync: ', ''), tone: 'error' };

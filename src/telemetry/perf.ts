@@ -1,3 +1,4 @@
+import { advice } from '../advice';
 import { renderPinned } from '../agent/compaction';
 import type { FailureKind } from '../agent/failures';
 import type { Session } from '../agent/session';
@@ -38,7 +39,7 @@ export function perfReport(s: Session): string {
   const measured = calibration(s.model).contextBudget;
   rows.push([
     'Context',
-    `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()} — run quail bench context to measure)`}`,
+    `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()}${advice('contextSize')})`}`,
   ]);
   if (p.reloads) rows.push(['Model reloads', `${p.reloads} — each one starts with a cold cache`]);
   if (p.prefixBreaks) rows.push(['Prefix breaks', `${p.prefixBreaks} — a request that didn't extend the previous one`]);

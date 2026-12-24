@@ -1,3 +1,4 @@
+import { CONFIG_FILE, changeModelAdvice, inTerminalPane, setKeyAdvice } from '../advice';
 import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
 import { allCalibrations } from '../llm/calibration';
@@ -8,7 +9,6 @@ import { gb } from '../util/bytes';
 import { inDesktopApp } from '../util/inapp';
 import { within } from '../util/within';
 import type { Check } from './check';
-import { CONFIG_FILE, changeModelAdvice, inTerminalPane, setKeyAdvice } from './inapp';
 
 /**
  * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and

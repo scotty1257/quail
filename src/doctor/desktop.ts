@@ -1,5 +1,5 @@
+import { inTerminalPane } from '../advice';
 import type { Check } from './check';
-import { inTerminalPane } from './inapp';
 
 /**
  * The desktop app's login-shell read. The app sets QUAIL_DESKTOP_ENV=fallback when it couldn't get your shell's

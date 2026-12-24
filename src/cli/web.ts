@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
 import { projectsDir } from '../paths';
 import { stopOnSignals } from '../shutdown';
+import { servesBrowsers } from '../util/surface';
 import { type AuthOptions, enrolmentLink } from '../web/auth';
 import { issueDeviceToken } from '../web/passkeys';
 import type { CliArgs } from './args';
@@ -84,6 +85,7 @@ async function serveWeb(config: Config, values: CliArgs['values']) {
     import('../store/db'),
   ]);
   mkdirSync(projectsDir(), { recursive: true });
+  servesBrowsers();
   const hub = new SessionHub({ config, roots: [projectsDir()] });
   const staticDir = fileURLToPath(new URL('./web', import.meta.url));
   const server = await startWebServer(config, {

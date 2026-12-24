@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { inTerminalPane } from '../advice';
 import type { Config } from '../config';
 import {
   findLlamaServer,
@@ -11,7 +12,6 @@ import {
 import { type LocalModel, listLocalModels, missingLocalModel } from '../models/local';
 import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
-import { inTerminalPane } from './inapp';
 
 /**
  * quail's own llama-server, when some role uses a `local/…` model: the binary, the models folder (and that each

@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statfsSync } from 'node:fs';
+import { inTerminalPane } from '../advice';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { searchProvider } from '../tools/web';
 import { inDesktopApp } from '../util/inapp';
 import { listPasskeys } from '../web/passkeys';
 import type { Check } from './check';
-import { inTerminalPane } from './inapp';
 
 /* Checks on the machine around quail: git, the macOS sandbox, web search and the terminal. */
 
