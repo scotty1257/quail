@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { messageTokens, shortenMessages } from '../src/agent/compaction';
 import { Conversation } from '../src/agent/conversation';
-import { buildRequest, canonicalMessage, shownCard } from '../src/agent/request';
+import { buildRequest, canonicalMessage, type StoredMessage, shownCard } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
+import { stripContext } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent } from '../src/engine/host';
 import { decodeFrame } from '../src/engine/protocol';
@@ -15,7 +17,9 @@ import { EMPTY_TRANSCRIPT } from '../src/interaction/blocks';
 import type { CardDisplay } from '../src/interaction/card';
 import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
+import { estimateTokens } from '../src/llm/tokens';
 import * as store from '../src/store/db';
+import { contextBreakdown } from '../src/telemetry/contextbreakdown';
 import { defineTool, type ToolResult } from '../src/tools/registry';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama } from './fake-ollama';
@@ -122,6 +126,25 @@ describe('a result with a card in a conversation', () => {
     );
     const stored = history.find((m) => m.role === 'tool') as Message;
     expect(Object.keys(canonicalMessage(stored))).toEqual(['role', 'content', 'tool_name']);
+  });
+
+  it('takes no room in the context, and stays, with failed, on a result that had to be shortened', () => {
+    const rows = Array.from({ length: 500 }, (_, i) => [`only-on-the-card ${i}`, i]);
+    const bare: StoredMessage = { role: 'tool', content: 'a row '.repeat(3000), tool_name: 'query' };
+    const result: StoredMessage = { ...bare, failed: true, card: { ...TABLE, rows } };
+    const sizeOf = messageTokens('small', 'preserve');
+    expect(sizeOf(result)).toBe(sizeOf(bare));
+    const used = (message: StoredMessage) =>
+      contextBreakdown(
+        { system: 'S', tools: [], messages: [message], model: 'small', budget: 9000, lastPromptTokens: 0 },
+        stripContext,
+      ).used;
+    expect(used(result)).toBe(used(bare));
+    const shorten = (message: StoredMessage) =>
+      shortenMessages([message], 1000, sizeOf, (text) => estimateTokens(text, { model: 'small' })).messages[0];
+    expect(shorten(result)).toEqual({ ...shorten(bare), failed: true, card: { ...TABLE, rows } });
+    expect(sizeOf(shorten(result))).toBeLessThanOrEqual(1000);
+    expect(canonicalMessage(shorten(result))).toEqual(canonicalMessage(shorten(bare)));
   });
 
   it('gives the transcript the card on the tool result, and the reducer puts it on the tool row', async () => {

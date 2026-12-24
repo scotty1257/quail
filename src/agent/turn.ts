@@ -69,13 +69,14 @@ export function hostedBusy(e: unknown, config: Config, model: string): boolean {
 
 /**
  * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply that broke off is redone
- * once, since each try may be paid for; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
- * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
- * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
- * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429, 5xx or
- * dropped connection, asked again up to HOSTED_RETRIES times (hostedRetryDelay says when). 'too_long' is a request
- * refused as longer than the context window, redone after making room. When none of that helps and the request went to
- * a heavy model the turn was handed to, the model it came from takes it back ('hand_back'). Anything else is rethrown.
+ * once, since each try may be paid for; what streamed of it is discarded), or the error from a local server that
+ * stopped (crash, update, someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call
+ * parser rejecting what the model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes
+ * out well-formed, so it is redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a
+ * provider's 429, 5xx or dropped connection, asked again up to HOSTED_RETRIES times (hostedRetryDelay says when).
+ * 'too_long' is a request refused as longer than the context window, redone after making room. When none of that helps
+ * and the request went to a heavy model the turn was handed to, the model it came from takes it back ('hand_back').
+ * Anything else is rethrown.
  */
 export function stepFailure(
   e: unknown,

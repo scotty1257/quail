@@ -193,8 +193,8 @@ export function shownCard(m: Message): CardDisplay | undefined {
 }
 
 /**
- * One message in canonical form, as requests carry it (asSent): fixed key order (role, content, thinking, images, tool_calls, tool_name),
- * empty optional fields left out, tool-call arguments as ordered objects.
+ * One message in canonical form, as requests carry it (asSent): fixed key order (role, content, thinking, images,
+ * tool_calls, tool_name), empty optional fields left out, tool-call arguments as ordered objects.
  */
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve'): Message {
   const { content, tool_calls } = asSent(m);
