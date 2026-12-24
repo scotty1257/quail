@@ -47,32 +47,62 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
   return runsLaterReason(relative(root, real)) ?? secretPathReason(abs, cwd);
 }
 
-/** Why a list_dir pattern needs a human: any glob in it does, or any choice in its braces (`{/etc,src}/*`). */
-function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
-  for (const glob of splitGlobs(pattern)) {
-    const choices = writtenOut(glob);
-    if (!choices) return `the pattern ${pattern} stands for too many others to check where they lead`;
-    const reason = [glob, ...choices].map((g) => globAskReason(root, g, cwd)).find(Boolean);
-    if (reason) return reason;
-  }
+/**
+ * The globs in a list_dir pattern, and each one they stand for without braces; undefined when those are too many to
+ * check. Node's glob reads a backslash as a slash on every system, so `.config\gh/*` is taken both ways.
+ */
+function globsIn(pattern: string): { globs: string[]; choices: string[] } | undefined {
+  const globs = [...new Set(splitGlobs(pattern).flatMap((g) => [g.replaceAll('\\', '/'), g]))];
+  const choices = globs.map(writtenOut);
+  return choices.every((c) => c !== undefined) ? { globs, choices: [...new Set(choices.flat())] } : undefined;
 }
 
 /**
- * Why a list_dir glob needs a human: it climbs out of the folder being listed (`../../.ssh/*`, `{..,src}/*`, an
- * absolute path), so checking `path` alone says nothing about where it reads; or the folder its fixed part names is a
- * secret one (`.ssh/*` listed from `~`); or that folder holds a secret one a glob could match (`.s*h/*`, `{.ssh,x}/*`
- * or `**` from `~`), which is the check grep makes.
+ * Why a list_dir pattern needs a human: any glob in it does, or any choice in its braces (`{/etc,src}/*`). A secret
+ * folder comes first, since what is in one is only listed when the question was about it.
  */
-function globAskReason(root: string, glob: string, cwd: string): string | undefined {
-  const shown = displayPath(cwd, root);
+function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
+  const all = globsIn(pattern);
+  if (!all) return `the pattern ${pattern} stands for too many others to check where they lead`;
+  const looks = [...new Set([...all.globs, ...all.choices])].map((g) => lookOf(root, g, cwd));
+  return looks.find((l) => l.secret)?.secret ?? looks.find((l) => l.outside)?.outside;
+}
+
+/**
+ * Tells whether a match of a list_dir pattern (its path and real path) is in a secret folder that the question about the
+ * call wasn't about. A glob can be written in ways that question doesn't recognise ("[.-.]" is a dot too).
+ */
+function isUnaskedSecret(root: string, pattern: string, cwd: string): (at: string, real: string) => boolean {
+  const looks = (globsIn(pattern)?.choices ?? []).map((g) => lookOf(root, g, cwd));
+  const asked = looks.filter((l) => l.secret).map((l) => l.folder);
+  if (secretPathReason(root, cwd)) asked.push(root);
+  const folders = asked.flatMap((f) => [f, realTarget(f) ?? f]);
+  const isSecret = new Map<string, boolean>(); // by folder: the check reads many paths, and a folder can hold thousands
+  return (at, real) => {
+    const folder = dirname(at);
+    if (!isSecret.has(folder)) isSecret.set(folder, secretPathReason(folder, cwd) !== undefined);
+    return isSecret.get(folder)! && !folders.some((f) => within(f, at) || within(f, real));
+  };
+}
+
+/**
+ * The folder that the fixed part of a list_dir glob names, and why listing it needs a human. `secret`: that folder is
+ * a secret one (`.ssh/*` listed from `~`), or it holds one that the glob could match (`.s*h/*`, `{.ssh,x}/*` or `**`
+ * from `~`), which is the check grep makes. `outside`: the glob climbs out of the folder being listed (`../../x/*`,
+ * `{..,src}/*`, an absolute path), so checking `path` alone says nothing about where it reads.
+ */
+function lookOf(root: string, glob: string, cwd: string): { folder: string; secret?: string; outside?: string } {
   const pattern = glob.replace(/\[(.)\]|\\(.)/g, '$1$2'); // "[.]" and "\." are ways to write a plain dot
-  if (pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~'))
-    return `the pattern ${pattern} reaches outside ${shown}`;
-  // The part before the first glob character is a fixed folder; everything after stays below it.
   const parts = pattern.split('/').filter(Boolean);
+  // The part before the first glob character is a fixed folder; everything after stays below it.
   const firstGlob = parts.findIndex((p) => /[*?[\]{}()!+@]/.test(p));
-  const base = join(root, ...(firstGlob < 0 ? parts : parts.slice(0, firstGlob)));
-  return firstGlob < 0 ? secretPathReason(base, cwd) : searchSecretReason(base, cwd);
+  const folder = join(isAbsolute(pattern) ? '/' : root, ...(firstGlob < 0 ? parts : parts.slice(0, firstGlob)));
+  const isOutside = pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~');
+  return {
+    folder,
+    secret: firstGlob < 0 ? secretPathReason(folder, cwd) : searchSecretReason(folder, cwd),
+    outside: isOutside ? `the pattern ${pattern} reaches outside ${displayPath(cwd, root)}` : undefined,
+  };
 }
 
 /** How many matches a list_dir pattern shows before it says it stopped. */
@@ -255,6 +285,8 @@ export const listDirTool = defineTool({
       // the folder can lead the listing anywhere. Matches that really live outside the folder are left out.
       const realBase = realTarget(root);
       let outside = 0;
+      let secret = 0;
+      const isUnasked = isUnaskedSecret(root, pattern, ctx.cwd);
       for await (const f of glob(patterns, {
         cwd: root,
         exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name),
@@ -266,6 +298,10 @@ export const listDirTool = defineTool({
           continue;
         }
         if (blocked.test(at)) continue;
+        if (isUnasked(at, real)) {
+          secret++;
+          continue;
+        }
         out.add(f);
         // One past the cap, so a listing with exactly 300 matches isn't reported as cut short.
         if (out.size > LIST_MATCH_CAP) break;
@@ -275,6 +311,9 @@ export const listDirTool = defineTool({
       const note =
         (outside
           ? `\n(${countOf(outside, 'match', 'matches')} left out: outside ${displayPath(ctx.cwd, root)}, or led there by a symlink. Give the folder they are in as path to list it.)`
+          : '') +
+        (secret
+          ? `\n(${countOf(secret, 'match', 'matches')} left out: in a folder that holds secrets. Give that folder as path to ask for it.)`
           : '') +
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();

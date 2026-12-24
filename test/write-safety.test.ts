@@ -208,6 +208,56 @@ describe('secret files always ask to read', () => {
     expect(ask(listDirTool, { path: '~/notes', pattern: '**/*' }, proj)).toBeUndefined();
   });
 
+  // Node's glob reads a backslash as a slash on every system.
+  it('asks when a backslash in a list_dir glob leads to a secret folder', () => {
+    const proj = join(home, 'proj');
+    mkdirSync(proj);
+    for (const p of ['.ssh', '.config/gh']) mkdirSync(join(home, p), { recursive: true });
+    symlinkSync(join(home, '.ssh'), join(proj, 'link'));
+    for (const pattern of ['.config\\gh/*', '.confi[g]\\gh/*', 'proj\\link/*', '{x,.config\\gh}/*', '.\\.ssh/*'])
+      expect(ask(listDirTool, { path: '~', pattern }, proj), pattern).toMatch(/holds your|contains ~/);
+    expect(ask(listDirTool, { pattern: 'src\\[id\\]/*' }, proj)).toBeUndefined();
+  });
+
+  it('leaves out what a list_dir glob finds in a secret folder that it did not ask about', async () => {
+    const proj = join(home, 'proj');
+    mkdirSync(join(proj, 'src'), { recursive: true });
+    for (const p of ['.ssh', '.config/gh', 'Documents']) mkdirSync(join(home, p), { recursive: true });
+    for (const p of ['.ssh/id_rsa', '.config/gh/hosts.yml', 'proj/src/a.ts']) writeFileSync(join(home, p), 'x');
+    symlinkSync(join(home, '.ssh'), join(proj, 'link'));
+    const left = '\n(1 match left out: in a folder that holds secrets. Give that folder as path to ask for it.)';
+    for (const [pattern, shown] of [
+      ['Documents/[.-.][.-.]/.ssh/*', 'No matches.'],
+      ['proj/lin[k-k]/*', 'No matches.'],
+      ['proj/{src,lin[k-k]}/*', 'proj/src/a.ts'],
+    ]) {
+      expect(ask(listDirTool, { path: '~', pattern }, proj), pattern).toBeUndefined();
+      expect((await run(listDirTool, { path: '~', pattern }, proj)).output, pattern).toBe(shown + left);
+    }
+    // Asked about one secret folder only.
+    const one = { path: '~', pattern: '{.config/gh,Documents/[.-.][.-.]/.ssh}/*' };
+    expect(ask(listDirTool, one, proj)).toMatch(/holds your/);
+    expect((await run(listDirTool, one, proj)).output).toBe(`.config/gh/hosts.yml${left}`);
+  });
+
+  it('lists what it asked about in a secret folder, and the name of a link to one', async () => {
+    const proj = join(home, 'proj');
+    mkdirSync(proj);
+    for (const p of ['.ssh', 'Documents']) mkdirSync(join(home, p));
+    writeFileSync(join(home, '.ssh', 'id_rsa'), 'x');
+    symlinkSync(join(home, '.ssh'), join(proj, 'link'));
+    for (const args of [
+      { path: '~/.ssh', pattern: '*' },
+      ...['.ssh/*', '.s*h/*', '{.ssh,x}/*', '.\\.ssh/*', 'Documents/../.ssh/*', 'proj/link/*', `${home}/.ssh/*`].map(
+        (pattern) => ({ path: '~', pattern }),
+      ),
+    ]) {
+      expect(ask(listDirTool, args, proj), args.pattern).toBeTruthy();
+      expect((await run(listDirTool, args, proj)).output, args.pattern).toMatch(/^\S*id_rsa$/);
+    }
+    expect((await run(listDirTool, { path: '~', pattern: 'proj/*' }, proj)).output).toBe('proj/link');
+  });
+
   it("doesn't list files a glob reaches through a symlink that leads out of the folder", async () => {
     const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
