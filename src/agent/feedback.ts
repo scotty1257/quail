@@ -12,7 +12,7 @@ import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
 import { condenseOutput } from '../tools/testoutput';
 import { countOf } from '../util/count';
-import { within } from '../util/within';
+import { untilStopped, within } from '../util/within';
 import type { AgentEvent } from './events';
 
 /**
@@ -54,14 +54,14 @@ function startFailureNotice(cwd: string, e: LspStartError): string {
 }
 
 /**
- * Errors the language server reports for a file right after an edit: `text` and `errors` when there are some, and a
- * `notice` for the user when the server failed to start. Undefined when clean or no server is known for the file.
+ * Errors the language server reports for a file right after an edit: `text` and `errors` when there are some, and
+ * `failed` when the server failed to start. Undefined when clean or no server is known for the file.
  */
 async function editDiagnostics(
   config: Config,
   cwd: string,
   path: string,
-): Promise<{ text: string; errors: number } | { notice: string } | undefined> {
+): Promise<{ text: string; errors: number } | { failed: LspStartError } | undefined> {
   const abs = resolvePath(cwd, path);
   try {
     // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
@@ -76,8 +76,7 @@ async function editDiagnostics(
     const text = formatDiagnostics(path, errors, 1, 20);
     return { text: withHints(text, apiHints(config, cwd, text)), errors: errors.length };
   } catch (e) {
-    const notice = e instanceof LspStartError ? startFailureNotice(cwd, e) : '';
-    return notice ? { notice } : undefined;
+    return e instanceof LspStartError ? { failed: e } : undefined;
   }
 }
 
@@ -120,9 +119,12 @@ export async function editFeedback(
   }
   if (o.mode !== 'code' || o.checks.lspDiagnostics === false || typeof o.path !== 'string' || o.signal.aborted)
     return { result };
-  const diag = await editDiagnostics(o.config, o.cwd, o.path);
+  const diag = await untilStopped(o.signal, editDiagnostics(o.config, o.cwd, o.path));
   if (!diag) return { result };
-  if ('notice' in diag) return { result, notice: diag.notice };
+  if ('failed' in diag) {
+    const notice = startFailureNotice(o.cwd, diag.failed);
+    return notice ? { result, notice } : { result };
+  }
   return {
     result: {
       ...result,

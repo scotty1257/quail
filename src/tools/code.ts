@@ -15,6 +15,7 @@ import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { withoutBrackets } from '../util/symbol';
+import { unlessStopped } from '../util/within';
 import { blockedFiles, type FoundMatch, matchesCard, rel, secretPathReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
@@ -355,7 +356,7 @@ async function pathProblem(path: string, ctx: ToolContext): Promise<ToolResult |
   return special ? { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' } : undefined;
 }
 
-export const codeNavTool = defineTool({
+const codeNav = defineTool({
   name: 'code_nav',
   description:
     "Exact code navigation through the language server: where a symbol is defined, every place it is used, its type/signature (hover), compiler diagnostics for a file, or a file's outline. More precise than grep. Give the symbol name and the file where you saw it (and the line if you know it).",
@@ -530,6 +531,15 @@ export const codeNavTool = defineTool({
     }
   },
 });
+
+/**
+ * code_nav, with every wait in it (the language server's start, its answers, the repo map) ended by Stop. It only reads,
+ * so the work is left to finish unseen: a server that was starting is then there for the next message.
+ */
+export const codeNavTool: typeof codeNav = {
+  ...codeNav,
+  run: async (a, ctx) => unlessStopped(ctx.signal, codeNav.run(a, ctx)),
+};
 
 /** For a lookup that found nothing: the docs quail didn't read, so the model doesn't take an API in them for unknown. */
 function unreadDocsNote(ctx: ToolContext): string {

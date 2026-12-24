@@ -18,3 +18,10 @@ export function untilStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<
   });
   return Promise.race([work, stopped]).finally(() => signal.removeEventListener('abort', stop));
 }
+
+/** untilStopped for a step of the turn: it rejects as a stopped request does, so the step ends as interrupted. */
+export async function unlessStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  const result = await untilStopped(signal, work);
+  signal.throwIfAborted();
+  return result as T;
+}
