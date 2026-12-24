@@ -99,7 +99,7 @@ function splitFrontmatter(text: string): { entries?: Entry[]; body: string } {
  * Splits a Markdown file into its frontmatter and body. A small YAML subset, enough for skill, command and agent
  * files: `key: value` lines (keys may hold hyphens), single- or double-quoted values, indented continuation lines,
  * and `>` (folded) or `|` (literal) blocks. Anything else in the frontmatter is ignored rather than rejected. A value
- * is text: frontmatterList reads a list, frontmatterFlag an on/off value.
+ * is text: frontmatterList reads a list.
  */
 export function parseFrontmatter(text: string): { meta: Record<string, string>; body: string } {
   const { entries = [], body } = splitFrontmatter(text);
@@ -138,14 +138,8 @@ function scalarValue(first: string, more: string[]): string {
   return value;
 }
 
-/** Text without the YAML comment that ends it, for a value that never holds a ` #` of its own (a model, a tool). */
+/** Text without the YAML comment that ends it, for a value that never holds a ` #` of its own (a model, a tool, a `think:` word). */
 export const withoutComment = (text: string) => text.replace(/(^|\s)#.*$/, '').trim();
-
-/** An on/off frontmatter value: YAML's `true`, `yes` and `on` in any case are on. Undefined when it isn't set. */
-export function frontmatterFlag(value: string | undefined): boolean | undefined {
-  const set = withoutComment(value ?? '');
-  return set ? /^(true|yes|on)$/i.test(set) : undefined;
-}
 
 /**
  * The names a frontmatter key lists: `a, b`, `[a, b]` on one line or several, or one `- a` per line. Undefined when the

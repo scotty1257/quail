@@ -1,3 +1,5 @@
+import type { Think } from '../llm/backend';
+
 /**
  * Follow-ups typed while quail is busy. Each keeps everything it was typed with (images, and a custom command's
  * model and think setting), so it runs the same as it would have run at once. The queue drains one item each
@@ -16,7 +18,7 @@ export interface Followup {
   /** What the saved conversation shows for a prompt a command wrote (StoredMessage.label). */
   label?: string;
   model?: string;
-  think?: boolean;
+  think?: Think;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
   shell?: boolean;
 }

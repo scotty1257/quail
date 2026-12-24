@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
 import type { TurnPins } from '../interaction/turnpins';
+import type { Think } from '../llm/backend';
 import { isInside } from '../tools/fs';
 
 /**
@@ -70,6 +71,8 @@ function sharedFolders(a: string[], b: string[]): string[] {
 /** A queued message as the clients list it. */
 export const queueLabel = (input: Input) => input.line ?? input.text;
 
+const thinkSchema: z.ZodType<Think> = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
+
 /**
  * A queued message as it is saved. A field that can't be read is left out and the words are kept, with two exceptions
  * that would let a message attach more than it may: unreadable mention limits allow no folder, and when the paths that
@@ -89,7 +92,7 @@ const savedInputSchema = z
     unread: z.array(z.string()).nullish().catch(null),
     line: z.string().optional().catch(undefined),
     label: z.string().optional().catch(undefined),
-    pins: z.object({ model: z.string().optional(), think: z.boolean().optional() }).optional().catch(undefined),
+    pins: z.object({ model: z.string().optional(), think: thinkSchema.optional() }).optional().catch(undefined),
   })
   .transform(
     ({ unread, ownWords, ...input }): Input => ({

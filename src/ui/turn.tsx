@@ -8,6 +8,7 @@ import { codeSpans } from '../interaction/codespans';
 import { INTERRUPTED } from '../interaction/strip';
 import { pinForTurn } from '../interaction/turnpins';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
+import type { Think } from '../llm/backend';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
@@ -37,7 +38,7 @@ export interface TurnOptions {
   display?: string;
   images?: string[];
   model?: string;
-  think?: boolean;
+  think?: Think;
   /** The UserPromptSubmit hooks already ran for this message (/retry and /edit ask before they cut): not again. */
   hooked?: PromptHook;
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */

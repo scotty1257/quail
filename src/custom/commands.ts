@@ -4,11 +4,14 @@ import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { enabledPlugins, readPluginFile } from '../extensions/plugins';
 import type { TurnPins } from '../interaction/turnpins';
+import type { Think } from '../llm/backend';
+import { ignoredThink, readAskedThink } from '../llm/thinklevels';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
+import { tildify } from '../util/format';
 import { readSmallFile } from '../util/smallfile';
 import { nameSlug } from '../util/text';
-import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './skills';
+import { onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md, the commands/ folder of each
@@ -18,7 +21,7 @@ import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './
  *   ---
  *   description: Review the staged diff
  *   model: gpt-oss:20b
- *   think: true
+ *   think: low            (off, low, medium, high, or true and false)
  *   ---
  *   Review this diff for bugs: !`git diff --cached`
  *   Focus on: $ARGUMENTS
@@ -47,7 +50,9 @@ export interface CustomCommand {
   body: string;
   /** What its file asks for. A project's may not get it: a front end runs the command on Expansion.pins. */
   model?: string;
-  think?: boolean;
+  think?: Think;
+  /** The file's `think:` word when it is none quail knows: expandCommand's notice names it. */
+  badThink?: string;
   source: 'user' | 'plugin' | 'project';
   /** The file it was read from and its exact text: a project command is trusted only with that text. */
   file?: string;
@@ -72,7 +77,7 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
     body,
     // A plugin's file is written for Claude and names one of its models (opus), which no server here has.
     model: source === 'plugin' ? undefined : withoutComment(meta.model ?? '') || undefined,
-    think: frontmatterFlag(meta.think),
+    ...readAskedThink(withoutComment(meta.think ?? '')),
     source,
     file,
     text: raw,
@@ -115,7 +120,7 @@ const PLACEHOLDER = /!`([^`]+)`|\$ARGUMENTS|\$([1-9])|\$\$|\\\$/g;
 
 /**
  * A custom command's prompt, and the model and thinking its turn runs on. `notice`, when set, tells the user what was
- * left out and why (an untrusted project's shell parts, and the model it names).
+ * left out and why: an untrusted project's shell parts and the model it names, a `think:` word quail doesn't know.
  */
 export interface Expansion {
   text: string;
@@ -146,7 +151,11 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   text += c.body.slice(at);
   if (args && !usesArgs) text += `\n\n${args}`;
   const pins = { model: trusted ? c.model : undefined, think: c.think };
-  return { text, pins, ...(trusted ? {} : { notice: leftOutNotice(c, shell, cwd) }) };
+  const notices = [
+    ...(c.badThink === undefined ? [] : [ignoredThink(c.badThink, c.file ? tildify(c.file) : `${c.name}'s file`)]),
+    ...(trusted ? [] : [leftOutNotice(c, shell, cwd)]),
+  ];
+  return { text, pins, ...(notices.length ? { notice: notices.join(' ') } : {}) };
 }
 
 async function placeholderValue(

@@ -7,7 +7,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
-import { commandsDir, skillsDir } from '../src/paths';
+import { agentsDir, commandsDir, skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
 import { autoModeWarning } from '../src/startup';
 import { loadSessionById } from '../src/store/db';
@@ -861,6 +861,51 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     await turnsEnded(2);
     expect(controllers('turn.started').at(-1)?.input).toBe('/recipe pancakes');
     expect(userTexts()).toEqual(['Write a recipe for: pancakes\nLong house rules.']);
+  });
+});
+
+describe('think: in the file of a command or an agent (#481)', { timeout: TIMEOUT_MS }, () => {
+  beforeEach(() => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-commands-think-')));
+    for (const dir of [commandsDir(), agentsDir()]) mkdirSync(dir, { recursive: true });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+  const file = (think: string) => `---\nmodel: gpt-oss:20b\nthink: ${think}\n---\nPlan the work.\n`;
+  const asked = () => fake.requests.map((r) => [r.model, r.think]);
+
+  it('sends the level a command names, and warns about a word that is none', async () => {
+    writeFileSync(join(commandsDir(), 'quick.md'), file('low'));
+    writeFileSync(join(commandsDir(), 'wrong.md'), file('maximum'));
+    const { sessionId } = await openProject();
+    await call('command.invoke', { sessionId, line: '/think off' });
+    fake.script = [{ content: 'A plan.' }, { content: 'Another.' }];
+    await call('command.invoke', { sessionId, line: '/quick' });
+    await turnsEnded(1);
+    const before = noticeEvents().length;
+    await call('command.invoke', { sessionId, line: '/wrong' });
+    await turnsEnded(2);
+    expect(asked()).toEqual([
+      ['gpt-oss:20b', 'low'],
+      ['gpt-oss:20b', false],
+    ]);
+    const warning = noticeEvents()[before];
+    expect(warning.text).toMatch(
+      /^`think: maximum` in .*wrong\.md is ignored: write off, low, medium, high, true or false\.$/,
+    );
+    expect(warning.tone).toBeUndefined();
+  });
+
+  it('sends the level an agent names', async () => {
+    writeFileSync(join(agentsDir(), 'planner.md'), file('low'));
+    const { sessionId } = await openProject();
+    fake.script = [
+      toolCall('task', { agent: 'planner', task: 'plan it' }),
+      { content: 'The plan.' },
+      { content: 'Here is the plan.' },
+    ];
+    await call('turn.submit', { sessionId, text: 'plan it with the planner' });
+    await turnsEnded(1);
+    expect(asked()[1]).toEqual(['gpt-oss:20b', 'low']);
   });
 });
 

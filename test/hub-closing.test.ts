@@ -617,6 +617,11 @@ describe('queueToSave and savedQueue', () => {
     expect(savedQueue(null)).toEqual([]);
   });
 
+  it.each([true, false, 'low', 'medium', 'high'] as const)('keep a command that asks for think: %s', (think) => {
+    const command: Input = { text: 'Plan it.', line: '/plan-it', label: '/plan-it', pins: { model: 'big', think } };
+    expect(savedQueue(queueToSave([command]))).toEqual([command]);
+  });
+
   it('a mention limit that cannot be read allows no folder, and the words are kept', () => {
     for (const mentions of [7, { mentionRoots: 'all' }, { roots: ['/w'] }])
       expect(savedQueue(JSON.stringify([{ text: 'read @a', mentions }]))).toEqual([

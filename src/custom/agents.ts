@@ -2,12 +2,14 @@ import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile } from '../extensions/plugins';
+import type { Think } from '../llm/backend';
+import { readAskedThink } from '../llm/thinklevels';
 import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 import { smallFileText } from '../util/smallfile';
 import { nameSlug } from '../util/text';
-import { frontmatterFlag, frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './skills';
+import { frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -20,7 +22,7 @@ import { frontmatterFlag, frontmatterList, onOneLine, parseFrontmatter, withoutC
  *   description: Reviews a diff for bugs
  *   tools: read_file, grep, run_command
  *   model: gpt-oss:20b
- *   think: true
+ *   think: low            (off, low, medium, high, or true and false)
  *   ---
  *   You are a careful code reviewer. …
  *
@@ -37,7 +39,9 @@ export interface AgentDef {
    */
   tools: string[];
   model?: string;
-  think?: boolean;
+  think?: Think;
+  /** The file's `think:` word when it is none quail knows; /agents names it. */
+  badThink?: string;
   prompt: string;
   source: 'builtin' | 'user' | 'plugin' | 'project';
 }
@@ -120,7 +124,7 @@ function parseAgent(file: string, text: string, source: AgentDef['source']): Age
     description: onOneLine(meta.description ?? '') || prompt.split('\n')[0].slice(0, 80),
     tools: frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS,
     model: withoutComment(meta.model ?? '') || undefined,
-    think: frontmatterFlag(meta.think),
+    ...readAskedThink(withoutComment(meta.think ?? '')),
     prompt,
     source,
   };

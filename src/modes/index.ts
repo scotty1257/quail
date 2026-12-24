@@ -16,6 +16,7 @@ import { isProjectMode, readPersona } from '../config';
 import { type AgentDef, loadAgents, taskTool } from '../custom/agents';
 import { loadSkills } from '../custom/skills';
 import { isHosted } from '../llm/providers';
+import { thinkAsAsked } from '../llm/thinklevels';
 import { mcpTools } from '../mcp';
 import { Mockups } from '../mockup/mockups';
 import { Viewer3d } from '../model3d/viewer';
@@ -984,7 +985,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
   child.egress = parent.egress;
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
-  if (def.think !== undefined) child.think = def.think;
+  if (def.think !== undefined) child.think = thinkAsAsked(child.config, child.model, child.mode, def.think);
   // In plan mode a subagent may only read.
   const pool = new Map(parent.tools.map((t) => [t.name, t]));
   child.allowedTools = new Set(

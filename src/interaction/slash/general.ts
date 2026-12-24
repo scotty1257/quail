@@ -2,7 +2,7 @@ import { stripContext } from '../../attachments';
 import { saveThinkLevel } from '../../config/edit';
 import { loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
-import { levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
+import { ignoredThink, levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
 import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
@@ -215,7 +215,7 @@ export function cmdAgents(ctx: CommandContext) {
       '',
       ...agents.map(
         (a) =>
-          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ') || 'none (check `tools:` in its file)'}`,
+          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ') || 'none (check `tools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
       ),
       '',
       `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,

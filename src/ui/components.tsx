@@ -842,15 +842,18 @@ export function Select<T>({
 
 // ── memory review (end of chat) ─────────────────────────────────────────────
 
+/** Asks which facts to keep. As in a Select, an Enter typed ahead saves nothing: `facts` must be one array throughout. */
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
+  const shownFor = useShownFor(facts);
   const [i, setI] = useState(0);
   const [on, setOn] = useState<boolean[]>(() => facts.map(() => true));
   useKeyInput((input, key) => {
     if (key.upArrow) setI((x) => (x - 1 + facts.length) % facts.length);
     else if (key.downArrow) setI((x) => (x + 1) % facts.length);
     else if (input === ' ') setOn((xs) => xs.map((v, k) => (k === i ? !v : v)));
-    else if (key.return) onDone(facts.filter((_, k) => on[k]));
-    else if (key.escape) onDone([]);
+    else if (key.return) {
+      if (canAnswerApproval(key, shownFor())) onDone(facts.filter((_, k) => on[k]));
+    } else if (key.escape) onDone([]);
   });
   return (
     <Panel bar={theme.accent} paddingY={1} marginBottom={1}>

@@ -1,10 +1,11 @@
 import { Text } from 'ink';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
-import { useKeyInput } from './keyinput';
+import { useKeyInput, useShownFor } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
-import { type Line, pickerScreen } from './modelpicker';
+import { choosesIn, type Line, type PickerKey, pickerScreen } from './modelpicker';
 import { theme } from './theme';
+import { canAnswerApproval } from './typeahead';
 
 /** A line's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
 function colour(tone: Line['tone'] = 'text'): string {
@@ -30,8 +31,10 @@ export function ModelPanel({
 }) {
   const state = useSyncExternalStore(browser.subscribe, browser.getState);
   useEffect(() => () => browser.dispose(), [browser]);
-  useKeyInput((input, key) =>
-    browser.key({
+  // By name: a view is a new object after every key, and one that comes up by itself (a failed load) counts anew.
+  const shownFor = useShownFor(state.stack[state.stack.length - 1].name);
+  useKeyInput((input, key) => {
+    const pressed: PickerKey = {
       input,
       up: key.upArrow,
       down: key.downArrow,
@@ -43,8 +46,10 @@ export function ModelPanel({
       ctrl: key.ctrl,
       meta: key.meta,
       tab: key.tab,
-    }),
-  );
+    };
+    if (choosesIn(browser.getState(), pressed) && !canAnswerApproval(key, shownFor())) return;
+    browser.key(pressed);
+  });
   const screen = pickerScreen(state, { width, visible });
   return (
     <Panel bar={theme.accent} paddingY={1}>

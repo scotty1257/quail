@@ -8,10 +8,13 @@ import { askUserTool } from '../src/tools/ask';
 import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
-import { Select } from '../src/ui/components';
+import { MemoryReview, Select } from '../src/ui/components';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
 import { TextInput } from '../src/ui/input';
+import { type BrowserDeps, ModelBrowser } from '../src/ui/modelbrowser';
+import { ModelPanel } from '../src/ui/modelpanel';
+import { listEntries } from '../src/ui/modelpicker';
 import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -74,6 +77,7 @@ function terminal() {
       ahead = { on, key };
     },
     shows: (text: string) => all.includes(text),
+    all: () => all,
     /** The key was typed, and the app has read it. */
     read: () => !ahead && stdin.readableLength === 0,
   };
@@ -83,6 +87,10 @@ function terminal() {
 interface Box {
   on: (n: number) => string;
   draw: (n: number, answer: (a: unknown) => void) => ReactElement;
+  /** The key that answers it once it has been seen: 1 where there is none here. */
+  answer?: string;
+  /** A letter filters it, where a number is then no answer: letters have their own test below. */
+  filters?: boolean;
 }
 
 const command = (n: number): ApprovalRequest => ({
@@ -116,6 +124,25 @@ const lists = [1, 2].map((n) => [
   { label: `No, keep message ${n}`, value: 'no' },
   { label: 'Yes, delete', value: 'yes' },
 ]);
+const facts = [1, 2].map((n) => [`Has ${n} cats`, 'Lives in Leeds']);
+
+/** The /model picker on `local` models and two others, which are chosen at once; `load` loads a local one. */
+const modelPicker = (select: (value: string) => void, local: string[] = [], load?: BrowserDeps['load']) => {
+  const others = ['gemma4:e4b', 'gpt-oss:20b'].map((id) => ({ label: id, value: id }));
+  const entries = listEntries(
+    local.map((id) => ({ id, status: 'unloaded' as const })),
+    others,
+    'gemma4:e4b',
+  );
+  const browser = new ModelBrowser(entries, {
+    select,
+    load,
+    notice: () => {},
+    folder: '/models',
+  } as unknown as BrowserDeps);
+  return createElement(ModelPanel, { browser, width: 80, visible: 10 });
+};
+
 const needs = { needs: ['project instructions AGENTS.md'], again: false, caveat: 'Scripts can run.' };
 
 const approval = (req: ApprovalRequest, answer: (a: unknown) => void) =>
@@ -133,9 +160,16 @@ const BOXES: Record<string, Box> = {
     draw: (n, answer) => createElement(ConflictDialog, { prompt: conflicts[n - 1], onChoose: answer }),
   },
   'a list that deletes or restores something': {
+    filters: true,
     on: (n) => `No, keep message ${n}`,
     draw: (n, answer) =>
       createElement(Select<string>, { title: 'Delete it?', items: lists[n - 1], onSelect: answer, onCancel: () => {} }),
+  },
+  'the /model picker': { filters: true, on: () => 'gemma4:e4b', draw: (_n, answer) => modelPicker(answer) },
+  'the memories to save': {
+    on: (n) => `Has ${n} cats`,
+    draw: (n, answer) => createElement(MemoryReview, { facts: facts[n - 1], onDone: answer }),
+    answer: '\r',
   },
   'trust in a project': {
     on: () => 'project instructions AGENTS.md',
@@ -186,11 +220,11 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
   };
 
   /** Once the grace period after its frame is over, the box takes an answer: a new press, also of the same key. */
-  async function answersLater(t: ReturnType<typeof terminal>, answers: unknown[]) {
+  async function answersLater(t: ReturnType<typeof terminal>, answers: unknown[], key = '1') {
     for (let k = 0; !answers.length && k < 100; k++) {
       await wait(20);
       extra += LET_GO_MS;
-      t.stdin.push('1');
+      t.stdin.push(key);
       await until(t.read, 'the key to be read');
       await wait(5);
     }
@@ -198,8 +232,7 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
   }
 
   for (const [name, box] of Object.entries(BOXES)) {
-    // A letter filters a list, where a number is then no answer: that has its own test below.
-    const keys = Object.entries(KEYS).filter(([key]) => key !== 'y' || !name.startsWith('a list'));
+    const keys = Object.entries(KEYS).filter(([key]) => key !== 'y' || !box.filters);
     it.each(keys)(`does not answer ${name}: %s`, async (_key, bytes) => {
       const t = terminal();
       const answers: unknown[] = [];
@@ -208,9 +241,44 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
       await until(t.read, 'the key to be read');
       await wait(20);
       expect(answers).toEqual([]);
-      await answersLater(t, answers);
+      await answersLater(t, answers, box.answer);
     });
   }
+
+  it('does not use a model whose loading failed for an Enter typed before that was on screen', async () => {
+    const t = terminal();
+    const answers: unknown[] = [];
+    let fail = (_: Error) => {};
+    const load = () => new Promise<never>((_resolve, reject) => (fail = reject));
+    mount(
+      t,
+      modelPicker((value) => answers.push(value), ['big'], load),
+    );
+    await until(() => t.shows('local/big'), 'the list');
+    for (let k = 0; !t.shows('Loading') && k < 100; k++) {
+      await wait(20);
+      extra += LET_GO_MS;
+      t.stdin.push('1'); // while the model loads, a number does nothing
+    }
+    await wait(20);
+    extra += 10 * APPROVAL_GRACE_MS;
+    t.typeAhead('not enough memory', '\r');
+    fail(new Error('not enough memory'));
+    await until(t.read, 'the key to be read');
+    await wait(20);
+    expect(answers).toEqual([]);
+    await answersLater(t, answers, '\r');
+    expect(answers).toEqual(['local/big']);
+  });
+
+  it.each(['the /model picker', 'the memories to save'])('moves in %s for an arrow typed ahead', async (name) => {
+    const box = BOXES[name];
+    const t = terminal();
+    t.typeAhead(box.on(1), '\x1b[B');
+    mount(t, createElement(Opening, { box: box.draw(1, () => {}) }));
+    const second = name === 'the /model picker' ? 'gpt-oss:20b' : '◉ Lives in Leeds';
+    await until(() => new RegExp(`❯ [^\\n]*${second}`).test(t.all()), 'the cursor on the second row');
+  });
 
   it('lets letters typed ahead of a list filter it, which chooses nothing', async () => {
     const t = terminal();
@@ -226,25 +294,28 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     expect(answers).toEqual(['yes']);
   });
 
-  it.each(['a command', 'a question', 'an undo conflict', 'a list that deletes or restores something'])(
-    'does not answer %s that takes the place of another in the same box',
-    async (name) => {
-      const box = BOXES[name];
-      const t = terminal();
-      const answers: unknown[] = [];
-      const answer = (a: unknown) => answers.push(a);
-      const { rerender } = mount(t, box.draw(1, answer));
-      await until(() => t.shows(box.on(1)), 'the first box');
-      await wait(20);
-      extra += 10 * APPROVAL_GRACE_MS;
-      t.typeAhead(box.on(2), '2');
-      rerender(box.draw(2, answer));
-      await until(t.read, 'the key to be read');
-      await wait(20);
-      expect(answers).toEqual([]);
-      await answersLater(t, answers);
-    },
-  );
+  it.each([
+    'a command',
+    'a question',
+    'an undo conflict',
+    'a list that deletes or restores something',
+    'the memories to save',
+  ])('does not answer %s that takes the place of another in the same box', async (name) => {
+    const box = BOXES[name];
+    const t = terminal();
+    const answers: unknown[] = [];
+    const answer = (a: unknown) => answers.push(a);
+    const { rerender } = mount(t, box.draw(1, answer));
+    await until(() => t.shows(box.on(1)), 'the first box');
+    await wait(20);
+    extra += 10 * APPROVAL_GRACE_MS;
+    t.typeAhead(box.on(2), '2');
+    rerender(box.draw(2, answer));
+    await until(t.read, 'the key to be read');
+    await wait(20);
+    expect(answers).toEqual([]);
+    await answersLater(t, answers, box.answer);
+  });
 
   /** The key goes down and stays down for two seconds: once, again after the delay before repeats, then quickly. */
   async function hold(t: ReturnType<typeof terminal>, bytes: string, opened = async () => {}, first = 1500) {
@@ -269,6 +340,8 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     ['a question', '\r'],
     ['a question', '1'],
     ['an undo conflict', '\r'],
+    ['a list that deletes or restores something', '\r'],
+    ['the memories to save', '\r'],
   ])('held down over %s answers it, and not the next one: %j', async (name, bytes) => {
     const box = BOXES[name];
     const t = terminal();
@@ -301,9 +374,9 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     );
     await until(() => t.shows(box.on(1)), 'the box');
     await wait(20);
-    await hold(t, '1', undefined, 10);
+    await hold(t, box.answer ?? '1', undefined, 10);
     expect(answers).toEqual([]);
-    await answersLater(t, answers);
+    await answersLater(t, answers, box.answer);
   });
 
   it('still knows a held key when the clock is set back', async () => {
