@@ -199,8 +199,14 @@ const BLANKS = new Set([' ', '\t']);
 const SEPARATORS = ['&&', '||', ';;', '|&', '&!', '&|', ';', '|', '&', '\n', '\r'];
 /** zsh's `&` that also disowns the command. bash reads `&!x` as `&` and a program called `!x`. */
 const DISOWNS = new Set(['&!', '&|']);
-/** Redirection operators, longest first. The word after one is a file or a here-doc delimiter, not an argument. */
-const REDIRECTIONS = ['&>>', '<<<', '<<-', '&>', '<<', '>>', '<&', '>&', '<>', '>|', '<', '>'];
+/**
+ * Redirection operators, longest first. The word after one is a file or a here-doc delimiter, not an argument. zsh
+ * alone has `>>&`, and a `|` after any that writes (`>>|`, `&>|`); to bash those lines are errors, so nothing runs.
+ */
+const REDIRECTIONS = [
+  ...['&>>|', '>>&|', '&>>', '&>|', '>>&', '>>|', '>&|', '<<<', '<<-'],
+  ...['&>', '<<', '>>', '<&', '>&', '<>', '>|', '<', '>'],
+];
 /** Characters that end a word. Each one is handled by Reader.read as a blank, a parenthesis or an operator. */
 const WORD_END = new Set([...BLANKS, '\n', '\r', ';', '&', '|', '(', ')', '<', '>']);
 /**
@@ -317,6 +323,8 @@ class Reader {
   private testEnd: number | undefined;
   /** The statement follows a SETS_VARIABLE word. */
   private setsVariable = false;
+  /** Where the statement has a `!` right after an operator that writes: zsh reads `>! f` as `>| f`. */
+  private forcedWrites: number[] = [];
   /** The next word is the file of this redirection operator. */
   private redirectTarget: string | undefined;
   /** The statement being read has a word with an expansion in it. */
@@ -521,6 +529,8 @@ class Reader {
       if (HERE_DOCS.has(operator)) this.openHereDoc(operator, w);
       else {
         this.found.redirects.push({ operator, target: w.text, unresolved: w.expands, fd: this.fd });
+        if (operator.includes('>') && !operator.endsWith('|') && this.src[w.start] === '!')
+          this.forcedWrites.push(w.start);
         // Only `2>&1` and a plain `>/dev/null` leave the line readable to the safe check; anything else may write.
         const quiet =
           !w.expands &&
@@ -564,6 +574,13 @@ class Reader {
   }
 
   private endStatement() {
+    if (this.forcedWrites.length) {
+      // bash writes a file called `!`, so the statement is read both ways: zsh's program can be a word further on.
+      let asZsh = this.src.slice(0, this.to);
+      for (const at of this.forcedWrites) asZsh = `${asZsh.slice(0, at)}|${asZsh.slice(at + 1)}`;
+      readScript(asZsh.slice(this.from), this.depth + 1, this.found);
+      this.forcedWrites = [];
+    }
     if (this.argv.length) {
       const raw = this.src.slice(this.from, this.to).trim();
       const statement: Statement = { argv: this.argv, raw, ...(this.unresolved && { unresolved: true }) };
@@ -815,7 +832,7 @@ function collect(statement: Statement, depth: number, found: Found) {
   for (const variant of variants)
     for (const argv of unwrapCommand(variant)) {
       found.commands.push({ argv, raw: statement.raw, invocation, ...(unresolved && { unresolved: true }) });
-      for (const code of embeddedScripts(argv)) readScript(code, depth + 1, found);
+      for (const code of [...embeddedScripts(argv), ...variableScripts(argv)]) readScript(code, depth + 1, found);
       for (const inner of findExecCommands(argv))
         collect({ argv: inner, raw: statement.raw, unresolved }, depth + 1, found);
     }
@@ -880,6 +897,26 @@ function firstBraceGroup(word: string): { start: number; end: number; alternativ
 // ── code inside arguments ───────────────────────────────────────────────────
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'busybox']);
+
+/** Variables whose value git, a pager or a program that opens an editor hands to a shell. */
+const RUN_VALUES = new Set([
+  ...['GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_PAGER'],
+  ...['GIT_ASKPASS', 'GIT_PROXY_COMMAND', 'SSH_ASKPASS', 'SUDO_ASKPASS', 'EDITOR', 'VISUAL', 'PAGER', 'MANPAGER'],
+  ...['LESSOPEN', 'LESSCLOSE', 'BROWSER', 'RSYNC_RSH'],
+]);
+
+/** Commands whose words set variables for what runs after them. */
+const SETS_VARIABLES = new Set(['env', 'export', 'declare', 'typeset', 'local', 'readonly']);
+
+/** The code in the variables a command sets: `EDITOR='rm x' git commit` runs `rm x FILE`. */
+function variableScripts(argv: string[]): string[] {
+  const program = argv.findIndex((word) => !ASSIGNMENT.test(word));
+  const setting = SETS_VARIABLES.has(argv[0]) ? argv : argv.slice(0, program < 0 ? undefined : program);
+  return setting.flatMap((word) => {
+    const [, name = '', value = ''] = /^(\w+)\+?=!?(.*)$/s.exec(word) ?? []; // git runs an alias of `!cmd` as `cmd`
+    return RUN_VALUES.has(name) || /^GIT_CONFIG_VALUE_\d+$/.test(name) ? [value] : [];
+  });
+}
 
 /** Programs whose `-c CODE` (or `--command CODE`) a shell runs. `script -c` is Linux's; macOS's takes the words. */
 const TAKES_SCRIPT = new Set(['su', 'flock', 'script', 'emulate']);
@@ -997,12 +1034,6 @@ const PACKAGE_SUBCOMMANDS = new Map([
   ['bun', ['x']],
 ]);
 
-const TIMEOUT = wrapper(
-  ['-s', '--signal', '-k', '--kill-after'],
-  ['--preserve-status', '--foreground', '-v', '--verbose'],
-  { positionals: 1 },
-);
-
 /** Commands that run the rest of their arguments as another command. */
 const WRAPPERS = new Map<string, Wrapper>([
   [
@@ -1051,8 +1082,12 @@ const WRAPPERS = new Map<string, Wrapper>([
       ],
     ),
   ],
-  ['timeout', TIMEOUT],
-  ['gtimeout', TIMEOUT], // Homebrew's coreutils
+  [
+    'timeout',
+    wrapper(['-s', '--signal', '-k', '--kill-after'], ['--preserve-status', '--foreground', '-v', '--verbose'], {
+      positionals: 1,
+    }),
+  ],
   ['stdbuf', wrapper(['-i', '--input', '-o', '--output', '-e', '--error'], [])],
   ['noglob', wrapper([], [])], // zsh precommand modifiers
   ['nocorrect', wrapper([], [])],
@@ -1128,9 +1163,22 @@ const WRAPPERS = new Map<string, Wrapper>([
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 
+/**
+ * GNU tools Homebrew installs with a `g` in front (`grm`, `gfind`), beside macOS's own: those that delete, change or
+ * write files, stop processes, or run another command.
+ */
+const GNU_TOOLS = new Set([
+  ...['rm', 'unlink', 'shred', 'chmod', 'chown', 'dd', 'kill', 'cp', 'mv', 'ln', 'install', 'tee', 'sed', 'tar'],
+  ...['find', 'xargs', 'env', 'nice', 'nohup', 'timeout', 'stdbuf'],
+]);
+
+/** A program's own name: `rm` for `grm`. */
+const plainName = (program = '') =>
+  program.startsWith('g') && GNU_TOOLS.has(program.slice(1)) ? program.slice(1) : program;
+
 /** The wrapper a command starts with and the wrapper's arguments, or undefined when it is no wrapper. */
 function wrapperOf([program, ...args]: string[]): { wrapper: Wrapper; args: string[] } | undefined {
-  const wrapper = WRAPPERS.get(program);
+  const wrapper = WRAPPERS.get(plainName(program));
   if (wrapper) return { wrapper, args };
   const at = args.findIndex((word) => PACKAGE_SUBCOMMANDS.get(program)?.includes(word));
   // Only npm's own options and their values may come first: `npm install x` installs a package called x.
@@ -1145,22 +1193,22 @@ export const runsPackage = (argv: string[]) => wrapperOf(argv)?.wrapper === PACK
 /**
  * The forms a command takes on its way to the program that really runs: `sudo FOO=1 /bin/rm x` gives
  * `sudo FOO=1 /bin/rm x`, `FOO=1 /bin/rm x` and `rm x`. Each step strips leading `NAME=value` assignments,
- * reduces the program to its basename in lower case, and removes one wrapper with its options. When a wrapper has an option the
- * reader doesn't know (`env -iu X curl`), it can't tell where the command starts, so every later word becomes a
- * form of its own. Deny and ask rules are matched against every form.
+ * reduces the program to its basename in lower case, and removes one wrapper with its options. When a wrapper has an
+ * option the reader doesn't know (`env -iu X curl`), it can't tell where the command starts, so every later word
+ * becomes a form of its own. A GNU tool gets a form with its plain name too (`grm x` gives `rm x`). Deny and ask rules
+ * are matched against every form.
  */
 export function unwrapCommand(argv: string[]): string[][] {
   const forms = [argv];
   let rest = argv;
   // Each round removes a wrapper's name, so the line's length bounds the rounds.
   for (let rounds = argv.join(' ').length + 1; rounds > 0 && rest.length; rounds--) {
-    rest = programFirst(rest);
-    addForm(forms, rest);
+    rest = addProgram(forms, rest);
     const wrapped = wrapperOf(rest);
     if (!wrapped) break;
     const skipped = skipWrapper(wrapped.wrapper, wrapped.args);
     if (!skipped.certain) {
-      for (const suffix of suffixes(skipped.rest)) addForm(forms, programFirst(suffix));
+      for (const suffix of suffixes(skipped.rest)) addProgram(forms, suffix);
       break;
     }
     rest = skipped.rest;
@@ -1188,6 +1236,16 @@ const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
 
 function addForm(forms: string[][], form: string[]) {
   if (!forms.some((f) => f.join('\0') === form.join('\0'))) forms.push(form);
+}
+
+/** Adds the command with its program first (programFirst), and by its plain name, which is the form it returns. */
+function addProgram(forms: string[][], argv: string[]): string[] {
+  const named = programFirst(argv);
+  addForm(forms, named);
+  if (!named.length) return named;
+  const plain = [plainName(named[0]), ...named.slice(1)];
+  addForm(forms, plain);
+  return plain;
 }
 
 /**

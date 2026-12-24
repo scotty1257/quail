@@ -138,6 +138,9 @@ describe('a line that can change what a name runs asks (#210)', () => {
     'mapfile -t PATH < p; cat x',
     'wait -p PATH; cat x',
     "bash -kc 'cat x PATH=bin'",
+    'read HOME < p; export HOME; zsh y.sh',
+    'HOME+=/x zsh y.sh',
+    'for HOME in .; do zsh y.sh; done',
     "bash --rcfile ./x -ic 'cat x'",
     'let x=PATH=1; cat x',
     'x=PATH=1; ((x)); cat x', // arithmetic runs the value of x
@@ -170,6 +173,11 @@ describe('a line that can change what a name runs asks (#210)', () => {
 describe('an activate script the line writes itself asks', () => {
   it.each([
     'cp x .venv/bin/activate; source .venv/bin/activate',
+    'cp x .venv/bin/a*; source .venv/bin/activate',
+    'cp x .venv/bin/?ctivate; source .venv/bin/activate',
+    'cp -r x/. .venv; source .venv/bin/activate',
+    'echo x > .venv/bin/$f; source .venv/bin/activate',
+    'cat x | tee ~/.cargo/e*; source ~/.cargo/env',
     'echo x > .venv/bin/activate && . .venv/bin/activate',
     'source ../x/bin/activate',
     'source /tmp/x/bin/activate',
@@ -195,6 +203,9 @@ const ORDINARY = [
   ...['head -50 src/a.ts', 'sed -n 1,50p src/a.ts', "sed -i '' 's/a/b/' src/a.ts", 'grep -rn TODO src'],
   ...['grep -rn "function foo()" src', "grep -rn 'export PATH=' .", 'grep -n "source " Makefile', 'rg -n alias src'],
   ...["rg 'hash -p' docs", "find . -name '*.ts'", 'find . -type f | xargs grep TODO', 'mkdir -p src && touch src/a.ts'],
+  ...['cp src/a.ts src/b.ts', 'cp -r src dist', 'mv src/a.ts docs/', 'install -m 755 build/x bin/x', 'ln -s ../a b'],
+  ...['cp a.txt b.txt && ln -sf b.txt c.txt', 'cp .env.example .venv/x; echo ok', 'mv build/a.js dist/'],
+  ...['gsed -n 1p a.txt', 'gfind . -name "*.ts"', 'gdate +%s', 'gcc a.c', 'git branch -m new', 'git branch -c a b'],
   ...['cp a.txt b.txt', 'mv a.txt b.txt', 'rm build/out.txt', 'echo hello > out.txt', 'echo "a (b) c"', 'pwd'],
   ...["printf '%s\\n' PATH", 'command -v node >/dev/null 2>&1 && echo yes', 'type node', 'which node', 'hash -r'],
   ...['hash node 2>/dev/null || echo missing', 'node script.js', 'node -e "function f(){return 1}; f()"'],

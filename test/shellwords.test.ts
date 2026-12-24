@@ -57,6 +57,14 @@ describe('parseShellLine: redirections', () => {
   it('finds redirections inside substitutions and sh -c', () => {
     expect(redirects(`echo $(echo x > a) \`echo y > b\`; sh -c 'echo z > c'`)).toEqual(['> a', '> b', '> c']);
   });
+  it("reads zsh's forced writes, and `>!` both as zsh and as bash does", () => {
+    expect(redirects('a >>| b')).toEqual(['>>| b']);
+    expect(redirects('a &>| b')).toEqual(['&>| b']);
+    expect(redirects('a >! b')).toEqual(['> !', '>| b']);
+    expect(redirects('a >>!b')).toEqual(['>> !b', '>>| b']);
+    expect(redirects('echo "🙂🙂" >! b')).toEqual(['> !', '>| b']);
+    expect(commands('>! a b c')).toEqual(['b c', 'a b c']);
+  });
   it('leaves out here-doc delimiters and here-strings', () => {
     expect(redirects('cat <<EOF > out\nx\nEOF')).toEqual(['> out']);
     expect(redirects('cat <<< text')).toEqual([]);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decide, type Rules } from '../src/settings';
 import { classifyCommand } from '../src/tools/classify';
 import { sensitiveTextReason } from '../src/tools/sensitive';
-import { parseShellLine } from '../src/tools/shellwords';
+import { parseShellLine, unwrapCommand } from '../src/tools/shellwords';
 
 // The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
 const asks = (command: string) => classifyCommand(command).danger;
@@ -518,6 +518,33 @@ describe('commands nested too deeply to read ask', () => {
     let line = 'find src -delete';
     for (let i = 0; i < 10; i++) line = `sh -c ${quote(line)}`;
     expect(asks(line)).toMatch(/too deeply/);
+  });
+});
+
+describe("Homebrew's names for the GNU tools (#443)", () => {
+  it.each([
+    ['grm -rf src', 'recursive/forced delete'],
+    ['/opt/homebrew/bin/grm -rf src', 'recursive/forced delete'],
+    ['gfind . -delete', 'recursive/forced delete'],
+    ['gfind . -exec rm {} +', 'recursive/forced delete'],
+    ['find . -exec grm {} +', 'recursive/forced delete'],
+    ['gfind . -print0 | gxargs -0 rm', 'recursive/forced delete'],
+    ['find . | xargs grm', 'recursive/forced delete'],
+    ['genv FOO=1 grm -rf src', 'recursive/forced delete'],
+    ['gnice -n 5 gnohup rm -rf src', 'recursive/forced delete'],
+    ['gdd if=/dev/zero of=x', 'system-level command'],
+    ['gchmod -R 777 src', 'permission change'],
+    ['gchown me src', 'permission change'],
+    ['gkill -9 1', 'kills processes'],
+  ])('%s asks', (command, reason) => {
+    expect(classifyCommand(command).danger).toBe(reason);
+  });
+
+  it('a deny rule on the plain name matches', () => {
+    expect(unwrapCommand(['grm', 'x'])).toEqual([
+      ['grm', 'x'],
+      ['rm', 'x'],
+    ]);
   });
 });
 
