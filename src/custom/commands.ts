@@ -108,6 +108,14 @@ export function loadCommands(cwd?: string): CustomCommand[] {
  */
 const PLACEHOLDER = /!`([^`]+)`|\$ARGUMENTS|\$([1-9])|\$\$|\\\$/g;
 
+/** Whether a placeholder puts the typed arguments in: itself, or in a shell part that reads them. */
+const placesArguments = (m: RegExpMatchArray): boolean =>
+  m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
+
+/** Whether a command's template has a place for the words typed after its name. */
+export const takesWords = (c: Pick<CustomCommand, 'body'>): boolean =>
+  [...c.body.matchAll(PLACEHOLDER)].some(placesArguments);
+
 /**
  * A custom command's prompt. `notice`, when set, tells the user what was left out of it and why (an untrusted
  * project's shell parts).
@@ -138,16 +146,14 @@ export async function expandCommand(
   const words = args.split(/\s+/).filter(Boolean);
   let text = '';
   let at = 0;
-  let usesArgs = false; // when the template doesn't place its arguments, they go at the end
   for (const m of c.body.matchAll(PLACEHOLDER)) {
-    // A shell part that reads $ARGUMENTS or $1…$9 places the arguments too.
-    usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
     text += c.body.slice(at, m.index);
     at = m.index + m[0].length;
     text += await placeholderValue(m, args, words, cwd, allowShell && !signal?.aborted, signal);
   }
   text += c.body.slice(at);
-  if (args && !usesArgs) text += `\n\n${args}`;
+  // A template with no place for its arguments gets them at its end.
+  if (args && !takesWords(c)) text += `\n\n${args}`;
   return allowShell ? { text } : { text, notice: leftOutNotice(c, shell, cwd) };
 }
 

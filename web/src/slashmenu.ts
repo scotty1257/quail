@@ -196,8 +196,7 @@ const placeOf = (c: CommandEntry) => (c.source ? undefined : ORDER.get(c.name)) 
 export function commandMenu(list: CommandEntry[], typed: string, place: MenuPlace): MenuSection[] {
   const matches = commandMatches(offeredCommands(list, place), typed);
   const inFull = (c: CommandEntry) => c.name === typed || c.aliases.includes(typed);
-  // The engine doesn't say whether one of the user's own needs words, so that one is completed first.
-  const needsWords = (c: CommandEntry) => c.source !== undefined || NEEDS_WORDS.has(c.name);
+  const needsWords = (c: CommandEntry) => (c.source ? c.needsWords !== false : NEEDS_WORDS.has(c.name));
   const row = (c: CommandEntry): MenuRow => ({
     value: `${c.name} `,
     label: c.name,
@@ -224,6 +223,16 @@ export interface MenuRow {
   complete?: boolean;
   /** Where the caret goes in `value`; the end when absent. A file picked mid-message leaves the rest after it. */
   caret?: number;
+}
+
+/**
+ * Whether picking `row` would change nothing in the box, which holds `text` with the caret at `caret`: a command typed
+ * in full that needs no words, or a folder (`@src/`), which gets no space after it. Enter sends the line then, as in
+ * the terminal; picking would only close the menu.
+ */
+export function changesNothing(row: MenuRow | undefined, text: string, caret: number): boolean {
+  if (!row) return false;
+  return row.complete === true || (row.value === text && (row.caret ?? row.value.length) === caret);
 }
 
 /** The top and bottom of a box on screen, in CSS pixels from the top of the window. */

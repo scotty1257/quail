@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { holdFocus } from '../web/src/composer';
 import {
+  changesNothing,
   commandHint,
   commandMenu,
   gapBetween,
@@ -262,9 +263,25 @@ describe('the order of the slash menu', () => {
     expect(rename.map((r) => [r.label, r.complete])).toEqual([['/rename', undefined]]);
   });
 
-  it('does not mark one of your own, which may need words', () => {
+  it('marks one of your own only when the engine says that it needs no words', () => {
     const fix = { name: '/fix', aliases: [], help: 'Fix an issue.', source: 'command' as const };
-    expect(commandMenu([fix], '/fix', 'conversation')[0].rows[0].complete).toBeUndefined();
+    const marked = (needsWords?: boolean) => commandMenu([{ ...fix, needsWords }], '/fix', 'home')[0].rows[0].complete;
+    expect([marked(false), marked(true), marked()]).toEqual([true, undefined, undefined]);
+  });
+
+  it('changes nothing for a row that is typed already: a command that needs no words, or a folder', () => {
+    const [ship, rename, src] = [
+      { value: '/ship ', label: '/ship', complete: true },
+      { value: '/rename ', label: '/rename' },
+      { value: 'Look at @src/', label: 'src/', caret: 13 },
+    ];
+    expect(changesNothing(ship, '/ship', 5)).toBe(true);
+    expect(changesNothing(rename, '/rename', 7)).toBe(false);
+    expect(changesNothing(src, 'Look at @src/', 13)).toBe(true);
+    expect(changesNothing(src, 'Look at @sr', 11)).toBe(false);
+    // Picking a file before other words moves the caret past the space, so that typing goes on.
+    expect(changesNothing({ value: '@a.md and', label: 'a.md', caret: 6 }, '@a.md and', 5)).toBe(false);
+    expect(changesNothing(undefined, '/ship', 5)).toBe(false);
   });
 
   it('puts a command it has no heading for under More, before Help', () => {

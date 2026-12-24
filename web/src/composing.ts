@@ -40,13 +40,16 @@ import { sayArg } from './voice/say';
  */
 type CommandListReply = { commands: CommandEntry[]; own?: unknown };
 
-/** One of `own`'s entries, read defensively: anything but a `/name` of a known source is dropped; no help is ''. */
+/**
+ * One of `own`'s entries, read defensively: anything but a `/name` of a known source is dropped; no help is ''; one that
+ * doesn't say whether it needs words is taken to, so that Enter completes it and doesn't run it.
+ */
 function ownEntry(o: unknown): CommandEntry | undefined {
   if (!o || typeof o !== 'object') return undefined;
-  const { name, help, source } = o as Record<string, unknown>;
+  const { name, help, source, needsWords } = o as Record<string, unknown>;
   if (typeof name !== 'string' || !name.startsWith('/')) return undefined;
   if (source !== 'skill' && source !== 'command' && source !== 'mcp') return undefined;
-  return { name, aliases: [], help: typeof help === 'string' ? help : '', source };
+  return { name, aliases: [], help: typeof help === 'string' ? help : '', source, needsWords: needsWords !== false };
 }
 
 /** The built-ins, then the user's own that no built-in name takes (the engine already leaves those out). */

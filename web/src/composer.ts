@@ -23,7 +23,7 @@ export interface ComposerState {
   inFence?: boolean;
   /** Escape was pressed in the block: Tab leaves the box as usual until the next key. */
   tabLeaves?: boolean;
-  /** The menu's highlighted row is a command that is already typed in full (MenuRow.complete). */
+  /** What the menu's highlighted row stands for is typed already, so picking it would change nothing (changesNothing). */
   complete?: boolean;
 }
 
@@ -51,8 +51,8 @@ export type ComposerAction =
  * runs brings back the last queued message. Inside an open ``` block Enter adds a line (busy or not) and Tab and
  * Shift+Tab indent and outdent, as an editor's would, until Escape lets Tab leave the box; an open menu and an input
  * method still come first. Command+Enter (Control+Enter) sends from anywhere, so a block left open can still be sent
- * from the keyboard. Enter on a menu picks its highlighted row, except a command typed in full, which it sends. Pure,
- * so the tests call it without a browser.
+ * from the keyboard. Enter on a menu picks its highlighted row, or sends when that is typed in full. Pure, so the tests
+ * call it without a browser.
  */
 export function composerKey(
   e: { key: string; shiftKey: boolean; composing: boolean; metaKey?: boolean; ctrlKey?: boolean },
@@ -61,7 +61,7 @@ export function composerKey(
   if (e.composing || state.held) return { type: 'none' };
   if (state.menu !== 'none') {
     if (e.key === 'Escape') return { type: 'closeMenu' };
-    // Picking a command that is typed in full would only close the menu, and Enter would be needed twice.
+    // Picking what is typed in full would only close the menu, and Enter would be needed twice.
     if ((e.key === 'Enter' && !e.shiftKey && !state.complete) || e.key === 'Tab') return { type: 'pick' };
   }
   if (e.key === 'Escape' && state.waiting) return { type: 'stopSending' };
@@ -116,6 +116,8 @@ export interface CommandEntry {
   aliases: string[];
   help: string;
   source?: 'skill' | 'command' | 'mcp';
+  /** One of the user's own that waits for words after its name (OwnCommand.needsWords). */
+  needsWords?: boolean;
 }
 
 /** The commands whose name or an alias starts with what was typed, in list order; nothing unless it starts with `/`. */

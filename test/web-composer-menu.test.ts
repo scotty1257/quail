@@ -61,6 +61,11 @@ const COMMANDS = [
   { name: '/code', aliases: [], help: 'switch this conversation to code mode' },
   { name: '/model', aliases: [], help: 'switch model' },
 ];
+/** Your own commands, one that is ready to run and one that needs words. */
+const OWN = [
+  { name: '/ship', help: 'Ship it.', source: 'command', needsWords: false },
+  { name: '/fix', help: 'Fix an issue.', source: 'command', needsWords: true },
+];
 const RENAME = { name: '/rename', aliases: [], help: 'name this session: /rename <title>' };
 
 /**
@@ -70,14 +75,17 @@ const RENAME = { name: '/rename', aliases: [], help: 'name this session: /rename
 async function page({
   files,
   commands = COMMANDS,
+  own = [],
 }: {
   files?: () => Promise<Record<string, unknown>>;
   commands?: typeof COMMANDS;
+  own?: typeof OWN;
 } = {}) {
   const sent: string[] = [];
-  const request = async (method: string, params?: { line?: string }) => {
+  const request = async (method: string, params?: { line?: string; text?: string }) => {
     if (method === 'command.invoke') sent.push(params?.line ?? '');
-    if (method === 'command.list') return { commands };
+    if (method === 'turn.submit') sent.push(params?.text ?? '');
+    if (method === 'command.list') return { commands, own };
     if (method === 'files.complete') return files ? files() : { paths: ['src/', 'README.md'] };
     return {};
   };
@@ -98,7 +106,7 @@ async function page({
     });
   return {
     box,
-    /** The commands the composer sent. */
+    /** The commands and messages the composer sent. */
     sent,
     elsewhere,
     options: () => container.querySelectorAll('[role="option"]'),
@@ -161,6 +169,43 @@ describe("the composer's menu in the page", () => {
     await p.key('Enter');
     expect((p.box as FakeNode & { value: string }).value).toBe('/rename ');
     expect(p.sent).toEqual([]);
+  });
+
+  it('sends one of your own with one Enter when it needs no words, and waits for them when it does', async () => {
+    const p = await page({ own: OWN });
+    await p.focus(p.box);
+    await p.type('/fix');
+    await p.key('Enter');
+    expect((p.box as FakeNode & { value: string }).value).toBe('/fix ');
+    expect(p.sent).toEqual([]);
+    await p.type('/ship');
+    await p.key('Enter');
+    expect(p.sent).toEqual(['/ship']);
+  });
+
+  it('runs no command on a held Enter, typed in full or completed from the list by the same press', async () => {
+    const p = await page({ own: OWN });
+    await p.focus(p.box);
+    await p.type('/ship');
+    expect(await p.pressed({ key: 'Enter', repeat: true })).toBe(true);
+    await p.type('/sh');
+    await p.key('Enter');
+    expect((p.box as FakeNode & { value: string }).value).toBe('/ship ');
+    expect(await p.pressed({ key: 'Enter', repeat: true })).toBe(true);
+    expect(p.sent).toEqual([]);
+  });
+
+  it('sends a message that ends in a folder typed in full with one Enter, and completes one that is not', async () => {
+    const p = await page({ files: async () => ({ paths: ['src/', 'src/a.ts'] }) });
+    await p.focus(p.box);
+    await p.type('Look at @sr');
+    await p.key('Enter');
+    expect((p.box as FakeNode & { value: string }).value).toBe('Look at @src/');
+    expect(p.sent).toEqual([]);
+    await p.type('What is in @src/');
+    expect(p.listbox()).not.toBeNull();
+    await p.key('Enter');
+    expect(p.sent).toEqual(['What is in @src/']);
   });
 
   it('takes Enter in a blank box, which would add a line, and leaves Shift+Enter to the browser', async () => {

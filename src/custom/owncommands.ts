@@ -1,8 +1,8 @@
 import type { OwnCommand } from '../engine/protocol/results';
 import { descriptorFor } from '../interaction/commands';
 import { mcpPromptCommands } from '../mcp';
-import type { PromptCommand } from '../mcp/prompts';
-import { type CustomCommand, loadCommands } from './commands';
+import { type PromptCommand, promptNeedsWords } from '../mcp/prompts';
+import { type CustomCommand, loadCommands, takesWords } from './commands';
 import { skillSlashName, slashSkills } from './skillcommand';
 import { type Skill, scanSkills } from './skills';
 
@@ -18,27 +18,56 @@ interface OwnEntry {
   description: string;
   source: OwnCommand['source'];
   label: string;
+  /** Whether it waits for words after its name (OwnCommand.needsWords). */
+  needsWords: boolean;
 }
 
 /**
  * Custom commands no built-in takes, then the skills neither a built-in nor a custom command hides, then the MCP
- * prompts (whose `/<server>:<prompt>` names can't clash).
+ * prompts (whose `/<server>:<prompt>` names can't clash). A skill runs without a request, so it never needs words.
  */
 function ownEntries(custom: CustomCommand[], skills: Skill[], prompts: PromptCommand[]): OwnEntry[] {
   return [
     ...custom
       .filter((c) => !descriptorFor(c.name))
-      .map((c): OwnEntry => ({ name: c.name, description: c.description, source: 'command', label: c.source })),
+      .map(
+        (c): OwnEntry => ({
+          name: c.name,
+          description: c.description,
+          source: 'command',
+          label: c.source,
+          needsWords: takesWords(c),
+        }),
+      ),
     ...slashSkills(skills, custom).map(
-      (k): OwnEntry => ({ name: skillSlashName(k), description: k.description, source: 'skill', label: 'skill' }),
+      (k): OwnEntry => ({
+        name: skillSlashName(k),
+        description: k.description,
+        source: 'skill',
+        label: 'skill',
+        needsWords: false,
+      }),
     ),
-    ...prompts.map((p): OwnEntry => ({ name: p.name, description: p.description, source: 'mcp', label: 'mcp' })),
+    ...prompts.map(
+      (p): OwnEntry => ({
+        name: p.name,
+        description: p.description,
+        source: 'mcp',
+        label: 'mcp',
+        needsWords: promptNeedsWords(p.prompt),
+      }),
+    ),
   ];
 }
 
 /** The own commands as command.list sends them. `help` is the description alone: the client shows the kind. */
 export function ownCommandList(custom: CustomCommand[], skills: Skill[], prompts: PromptCommand[]): OwnCommand[] {
-  return ownEntries(custom, skills, prompts).map((e) => ({ name: e.name, help: e.description, source: e.source }));
+  return ownEntries(custom, skills, prompts).map((e) => ({
+    name: e.name,
+    help: e.description,
+    source: e.source,
+    needsWords: e.needsWords,
+  }));
 }
 
 /**

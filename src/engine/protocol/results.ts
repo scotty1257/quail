@@ -102,9 +102,16 @@ export type CommandEntry = {
 
 /**
  * A skill, custom command or MCP prompt that `/name` runs, as command.list's `own` list sends it (1.16). `help` is its
- * description alone; `source` says which kind, so a client can group them apart from the built-ins.
+ * description alone; `source` says which kind, so a client can group them apart from the built-ins. `needsWords` (1.25)
+ * says whether it waits for words after its name: a custom command whose template has a place for them, or an MCP prompt
+ * with a required argument. A client can run any other as soon as its name is typed.
  */
-export type OwnCommand = { name: string; help: string; source: 'skill' | 'command' | 'mcp' };
+export type OwnCommand = {
+  name: string;
+  help: string;
+  source: 'skill' | 'command' | 'mcp';
+  needsWords?: boolean;
+};
 
 /** A saved conversation, as sessions.list sends it. */
 export type SessionRow = {

@@ -41,6 +41,9 @@ export function promptCommands(servers: PromptServer[]): PromptCommand[] {
   return out;
 }
 
+/** Whether a prompt can't be fetched without words after its name: one of its arguments is required. */
+export const promptNeedsWords = (prompt: McpPrompt): boolean => (prompt.arguments ?? []).some((a) => a.required);
+
 /** `Usage: /github:foo <owner> <repo> [state]`: required arguments in <>, optional ones in []. */
 export function promptUsage(prompt: McpPrompt, command: string): string {
   const args = (prompt.arguments ?? []).map((a) => (a.required ? `<${a.name}>` : `[${a.name}]`));

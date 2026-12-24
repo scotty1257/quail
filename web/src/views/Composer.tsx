@@ -58,6 +58,7 @@ import { Plus, Xmark } from '../icons';
 import { justAnswered } from '../questionfocus';
 import { showCaret } from '../showcaret';
 import {
+  changesNothing,
   type Edges,
   gapBetween,
   type MenuPlacement,
@@ -909,7 +910,7 @@ export function Composer({
         cycle: onCycleMode !== undefined,
         inFence,
         tabLeaves: leaves,
-        complete: rows[selected]?.complete,
+        complete: changesNothing(rows[selected], text, box.selectionStart),
       },
     );
     // An Enter that answered a question or ran a command is still down as the box gets the focus, or is pressed twice:

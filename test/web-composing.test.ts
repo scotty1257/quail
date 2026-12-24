@@ -604,12 +604,16 @@ describe('the menu', () => {
   });
 
   it('lists your skills after the built-ins, asking for this conversation’s', async () => {
-    const own = [{ name: '/better-ui', help: 'Polishes surfaces and icons.', source: 'skill' }];
+    const own = [
+      { name: '/better-ui', help: 'Polishes surfaces and icons.', source: 'skill', needsWords: false },
+      { name: '/fix', help: 'Fixes an issue.', source: 'command', needsWords: true },
+      { name: '/old', help: 'From an engine that does not say.', source: 'command' },
+    ];
     const p = composer({ answer: (m) => (m === 'command.list' ? { commands: COMMANDS, own } : {}) });
     p.c.focused(0);
     p.c.type('/');
     await tick();
-    expect(p.snap().sections.map((s) => s.heading)).toEqual(['Model', 'Skills', 'Help']);
+    expect(p.snap().sections.map((s) => s.heading)).toEqual(['Model', 'Skills', 'Your commands', 'Help']);
     p.c.type('/b');
     await tick();
     p.c.type('/be');
@@ -617,6 +621,13 @@ describe('the menu', () => {
     expect(p.snap().rows).toEqual([
       { value: '/better-ui ', label: '/better-ui', hint: 'Polishes surfaces and icons.' },
     ]);
+    // Typed in full, only one that needs no words is ready to send.
+    const isReady = async (typed: string) => {
+      p.c.type(typed);
+      await tick();
+      return p.snap().rows[0].complete === true;
+    };
+    expect([await isReady('/better-ui'), await isReady('/fix'), await isReady('/old')]).toEqual([true, false, false]);
     expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }]);
   });
 

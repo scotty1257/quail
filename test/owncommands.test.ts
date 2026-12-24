@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CustomCommand } from '../src/custom/commands';
 import { ownCommandList, ownCommands, ownHelpRows } from '../src/custom/owncommands';
 import type { Skill } from '../src/custom/skills';
+import type { McpPrompt } from '../src/mcp/client';
 import type { PromptCommand } from '../src/mcp/prompts';
 import { skillsDir } from '../src/paths';
 import { trustProject } from '../src/settings';
@@ -27,15 +28,20 @@ const skill = (name: string): Skill => ({
   origin: 'user',
 });
 
-const command = (name: string, source: CustomCommand['source'] = 'user'): CustomCommand => ({
+const command = (name: string, source: CustomCommand['source'] = 'user', body = 'Go.'): CustomCommand => ({
   name,
   description: `run ${name}`,
-  body: 'Go.',
+  body,
   source,
 });
 
-const prompt = (name: string): PromptCommand =>
-  ({ name, description: `prompt ${name}`, prompt: { name }, server: {} }) as unknown as PromptCommand;
+const prompt = (name: string, args?: McpPrompt['arguments']): PromptCommand =>
+  ({
+    name,
+    description: `prompt ${name}`,
+    prompt: { name, arguments: args },
+    server: {},
+  }) as unknown as PromptCommand;
 
 /** Writes `<dir>/<name>/SKILL.md` with that name and description. */
 function writeSkill(dir: string, name: string, description: string): void {
@@ -51,17 +57,39 @@ describe('ownCommandList', () => {
       [prompt('/github:issues')],
     );
     expect(list).toEqual([
-      { name: '/deploy', help: 'run /deploy', source: 'command' },
-      { name: '/tools:lint', help: 'run /tools:lint', source: 'command' },
-      { name: '/better-ui', help: 'better-ui things', source: 'skill' },
-      { name: '/release', help: 'release things', source: 'skill' },
-      { name: '/github:issues', help: 'prompt /github:issues', source: 'mcp' },
+      { name: '/deploy', help: 'run /deploy', source: 'command', needsWords: false },
+      { name: '/tools:lint', help: 'run /tools:lint', source: 'command', needsWords: false },
+      { name: '/better-ui', help: 'better-ui things', source: 'skill', needsWords: false },
+      { name: '/release', help: 'release things', source: 'skill', needsWords: false },
+      { name: '/github:issues', help: 'prompt /github:issues', source: 'mcp', needsWords: false },
     ]);
+  });
+
+  it.each([
+    ['Fix issue $ARGUMENTS.', true],
+    ['Compare $1 with $2.', true],
+    ['The log of it: !`git log "$1"`', true],
+    ['The log of it: !`git log ${ARGUMENTS}`', true],
+    ['Review this diff: !`git diff --cached`', false],
+    ['It costs $$1, and \\$2 at most.', false],
+    ['Go.', false],
+  ])('says that a command whose template has a place for words needs them: %s', (body, needsWords) => {
+    expect(ownCommandList([command('/fix', 'user', body)], [], [])).toMatchObject([{ name: '/fix', needsWords }]);
+  });
+
+  it('says that an MCP prompt needs words when one of its arguments is required', () => {
+    const style = { name: 'style' };
+    const list = ownCommandList(
+      [],
+      [],
+      [prompt('/a:x', [style]), prompt('/a:y', [style, { name: 'n', required: true }])],
+    );
+    expect(list.map((c) => c.needsWords)).toEqual([false, true]);
   });
 
   it('leaves out a skill a built-in or a custom command takes, and a custom command named like a built-in', () => {
     const list = ownCommandList([command('/release'), command('/model')], [skill('help'), skill('release')], []);
-    expect(list).toEqual([{ name: '/release', help: 'run /release', source: 'command' }]);
+    expect(list).toEqual([{ name: '/release', help: 'run /release', source: 'command', needsWords: false }]);
   });
 });
 

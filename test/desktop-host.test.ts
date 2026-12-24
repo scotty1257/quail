@@ -1820,7 +1820,7 @@ describe("session host: the owner's skills and commands (protocol 1.16)", () => 
     expect((reply.result.commands as { name: string }[]).map((c) => c.name)).toEqual(
       COMMAND_DESCRIPTORS.map((d) => d.name),
     );
-    expect(reply.result.own).toEqual([{ name: '/demo', help: 'A user skill.', source: 'skill' }]);
+    expect(reply.result.own).toEqual([{ name: '/demo', help: 'A user skill.', source: 'skill', needsWords: false }]);
   });
 
   it("adds a trusted project's skills for the conversation's id, and refuses another id", async () => {

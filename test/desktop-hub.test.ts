@@ -645,7 +645,7 @@ describe('the session hub', () => {
       const b = client();
       const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
       const listed = await a.result('command.list', { sessionId });
-      expect(listed.own).toEqual([{ name: '/proj', help: 'A project skill.', source: 'skill' }]);
+      expect(listed.own).toEqual([{ name: '/proj', help: 'A project skill.', source: 'skill', needsWords: false }]);
       expect((await a.result('command.list', {})).own).toEqual([]);
       const refused = await b.call('command.list', { sessionId });
       expect(refused.ok === false && refused.error.code).toBe('notFound');
