@@ -1138,8 +1138,12 @@ export const lazyPlaceholder = (newText: string, oldText = '', path = ''): strin
 function placeholderError(what: string, advice: string, newText: string, oldText: string, path: string) {
   const all = leftOut(newText, oldText, path);
   if (!all.length) return undefined;
+  // All of them are named: a yes for the first alone would also remove the code that another one stands for.
+  const names = [...new Set(all.map((l) => `"${l.newName}"`))];
+  const [areStubs, stubs] =
+    names.length > 1 ? ['are all meant as new stubs', 'stubs'] : ['is meant as a new stub', 'stub'];
   const ifMeant = all.every((l) => l.newName)
-    ? ` If "${all[0].newName}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
+    ? ` If ${names.join(', ')} ${areStubs} and the old code should go, make two separate edits: remove the old code first, then add the ${stubs}.`
     : '';
   return `${what} contains a placeholder ("${all[0].line}") instead of real code. ${advice}${ifMeant}`;
 }

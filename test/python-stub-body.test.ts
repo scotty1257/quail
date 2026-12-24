@@ -152,6 +152,17 @@ describe('"..." as the body of a Python function or class (#369)', () => {
   const TWO_EDITS =
     'If "b" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.';
 
+  it('names every stub that has a new name, so the advice is not followed for one of them alone', async () => {
+    const dir = tempDir('stub-two-names');
+    const before = 'def a(x):\n    return 1\n\ndef b(x):\n    return 2\n';
+    writeFileSync(join(dir, 'a.py'), before);
+    const after = 'def c(x):\n    ...\n\ndef d(x):\n    ...\n';
+    const args = { path: 'a.py', old_string: before, new_string: after } as never;
+    expect(((await editFileTool.run(args, toolCtx(dir) as never)) as ToolResult).output).toMatch(
+      / If "c", "d" are all meant as new stubs and the old code should go, .* then add the stubs\.$/,
+    );
+  });
+
   it('says that two separate edits work when the function has a new name, and they do', async () => {
     const dir = tempDir('stub-two-edits');
     const before = 'class F:\n    def a(self):\n        return 1\n';
