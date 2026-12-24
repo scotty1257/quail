@@ -19,7 +19,7 @@ import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { eachKey, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, pastedLine, useKeyInput, useKeyState } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
@@ -850,6 +850,12 @@ export function Select<T>({
       else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input))
         setState({ filter: filter + input, at: 0 });
     }),
+    {
+      onPaste: (raw) => {
+        const text = pastedLine(raw);
+        if (text && answered.current !== items) setState({ filter: now().filter + text, at: 0 });
+      },
+    },
   );
   return (
     <Panel bar={theme.accent} paddingY={fit.spaced ? 1 : 0}>

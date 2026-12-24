@@ -9,6 +9,7 @@ import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { createSession } from '../src/modes';
 import type { TrustNeeds } from '../src/settings';
+import { askUserTool } from '../src/tools/ask';
 import { runCommandTool } from '../src/tools/shell';
 import { App } from '../src/ui/app';
 import { Approval } from '../src/ui/approval';
@@ -17,6 +18,10 @@ import { ConflictDialog } from '../src/ui/conflictdialog';
 import { loadHistory } from '../src/ui/history';
 import { TextInput } from '../src/ui/input';
 import { splitKeys, useKeyInput } from '../src/ui/keyinput';
+import { type BrowserDeps, ModelBrowser } from '../src/ui/modelbrowser';
+import { ModelPanel } from '../src/ui/modelpanel';
+import { listEntries } from '../src/ui/modelpicker';
+import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
@@ -287,6 +292,73 @@ describe('the boxes that ask, given several keys in one read', () => {
     await box.read(`${DOWN}\r`);
     box.stop();
     expect(chosen).toEqual(['trust']);
+  });
+});
+
+describe('a paste into a box that acts on keys', () => {
+  const paste = (text: string) => `\x1b[200~${text}\x1b[201~`;
+  /** Pastes that would each answer, pick or save something if they were keys. */
+  const PASTES = ['1', '2\rsome text\r', 'y', '\rtext\r', ' \r', 'e', '\x1b'].map(paste);
+  const command: ApprovalRequest = {
+    tool: runCommandTool,
+    label: 'rm -rf build',
+    args: { command: 'rm -rf build' },
+    risk: 'exec',
+  };
+  const question: ApprovalRequest = {
+    tool: askUserTool,
+    label: 'Which one?',
+    args: {},
+    risk: 'safe',
+    question: { text: 'Which one?', options: ['One', 'Two'] },
+  };
+  const conflict = {
+    title: 'Changed outside quail',
+    preview: '-a\n+b',
+    options: [
+      { label: 'Cancel', value: 'cancel' as const },
+      { label: 'Overwrite', value: 'overwrite' as const },
+    ],
+    onChoose() {},
+  };
+  const items = ['alpha', 'beta', 'gamma'].map((v) => ({ label: v, value: v }));
+  const list = (answer: (a: unknown) => void) =>
+    createElement(Select<string>, { title: 'Pick', items, onSelect: answer, onCancel: () => answer('cancelled') });
+  const boxes: Record<string, (answer: (a: unknown) => void) => ReactElement> = {
+    'a command to approve': (onAnswer) =>
+      createElement(Approval, { req: command, onAnswer, autoAvailable: false, auto: false }),
+    'a question': (onAnswer) => createElement(Question, { req: question, onAnswer, width: 80, maxRows: 30 }),
+    'an undo conflict': (onChoose) => createElement(ConflictDialog, { prompt: conflict, onChoose }),
+    'trust in a project': (onChoose) =>
+      createElement(TrustPicker, { needs: { needs: ['2 hooks'] } as TrustNeeds, onChoose }),
+    'a list': list,
+    'the /model list': (select) => {
+      const others = items.map((it) => ({ ...it, hint: 'remote' }));
+      const browser = new ModelBrowser(listEntries([], others, ''), { select } as unknown as BrowserDeps);
+      browser.onClose = () => select('closed');
+      return createElement(ModelPanel, { browser, width: 80, visible: 8, rows: 20 });
+    },
+    'the facts to remember': (onDone) => createElement(MemoryReview, { facts: ['a', 'b'], onDone }),
+  };
+
+  it.each(Object.entries(boxes))('answers nothing: %s', async (_name, draw) => {
+    const answers: unknown[] = [];
+    const box = await show(draw((a) => answers.push(a)));
+    await wait(APPROVAL_GRACE_MS + 20);
+    for (const text of PASTES) await box.read(text);
+    box.stop();
+    expect(answers).toEqual([]);
+  });
+
+  it('is the filter of a list, on one line, until a key picks', async () => {
+    const answers: unknown[] = [];
+    const box = await show(list((a) => answers.push(a)));
+    await box.read(paste('gam\r'));
+    expect(box.plain()).toContain('filter: gam');
+    expect(answers).toEqual([]);
+    await box.read('\r');
+    box.stop();
+    expect(answers).toEqual(['gamma']);
   });
 });
 

@@ -1,7 +1,7 @@
 import { Text } from 'ink';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
-import { eachKey, useKeyInput } from './keyinput';
+import { eachKey, pastedLine, useKeyInput } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
 import { fitPicker, type Line } from './modelpicker';
 import { theme } from './theme';
@@ -49,6 +49,7 @@ export function ModelPanel({
         tab: key.tab,
       }),
     ),
+    { onPaste: (text) => browser.paste(pastedLine(text)) },
   );
   const screen = fitPicker(state, { width, visible, rows });
   return (

@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { Box, type Key, Text, useApp, usePaste } from 'ink';
+import { Box, type Key, Text, useApp } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import { folded } from '../store/match';
@@ -12,7 +12,7 @@ import { editInEditor } from './editor';
 import { displayWidth, expandTabs, graphemes, truncateEnd } from './graphemes';
 import { HISTORY_START, walkHistory } from './history';
 import { inputView } from './inputview';
-import { eachKey, notePaste, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -218,21 +218,17 @@ export function TextInput({
 
   const pastes = useRef(new Map<number, string>());
   const pasteId = useRef(0);
-  usePaste(
-    (raw) => {
-      notePaste();
-      const text = promptText(raw);
-      const searching = searchNow();
-      if (searching) return searchFor(searching, text);
-      const id = pasteId.current + 1;
-      const chip = pasteChip(text, id);
-      if (chip === undefined) return insert(text);
-      pasteId.current = id;
-      pastes.current.set(id, text);
-      insert(chip);
-    },
-    { isActive: active },
-  );
+  const onPaste = (raw: string) => {
+    const text = promptText(raw);
+    const searching = searchNow();
+    if (searching) return searchFor(searching, text);
+    const id = pasteId.current + 1;
+    const chip = pasteChip(text, id);
+    if (chip === undefined) return insert(text);
+    pasteId.current = id;
+    pastes.current.set(id, text);
+    insert(chip);
+  };
 
   const heldSinceBefore = useHeldSinceBefore(active);
 
@@ -407,7 +403,7 @@ export function TextInput({
       if (key.escape || key.pageUp || key.pageDown) return;
       if (!heldSinceBefore({ typing: true })) insert(input);
     }),
-    { isActive: active },
+    { isActive: active, onPaste },
   );
 
   function setCursorTo(n: number) {

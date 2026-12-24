@@ -1,6 +1,7 @@
-import { type Key, useApp, useInput } from 'ink';
+import { type Key, useApp, useInput, usePaste } from 'ink';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { type KeyPace, KeyPresses, type Told, UNKNOWN_PACE } from '../interaction/heldkey';
+import { promptText } from '../util/text';
 import { stoodStill, watchStill } from './awake';
 
 /** The keys over every box, as one held down outlives the box it closed. */
@@ -68,9 +69,6 @@ function noteKey(name: string, told?: Told): void {
   watchStill();
 }
 
-/** Notes a paste, for a box that takes one: whatever key comes after it was pressed after it. */
-export const notePaste = (): void => noteKey('paste', 'new');
-
 /**
  * Ink's useInput for everything in quail that takes keys: a box has them from the moment its frame is on screen.
  *
@@ -84,15 +82,28 @@ export const notePaste = (): void => noteKey('paste', 'new');
  * Listening is not the same as being seen: Ink may write the frame a moment later, and a slow terminal later still. A
  * box that a key typed ahead must not answer asks useShownFor.
  *
- * Ink's usePaste listens in the same way, and is covered as long as its box also takes keys through this hook.
+ * A paste is not keys: the line break in it is no Enter and a `y` in it no answer, so it never answers, picks or saves
+ * anything. A box that takes text gets it in `onPaste`, and in any other it does nothing. Every box listens for one all
+ * the same: Ink hands a paste nobody listens for to the keys, and the terminal marks pastes only while somebody does.
  */
-export function useKeyInput(handler: (input: string, key: Key) => void, o: { isActive?: boolean } = {}): void {
+export function useKeyInput(
+  handler: (input: string, key: Key) => void,
+  o: { isActive?: boolean; onPaste?: (text: string) => void } = {},
+): void {
   const active = o.isActive ?? true;
   useInput(
     (input, key) => {
       const { name, told } = lastKey(input, key);
       noteKey(name, told);
       handler(input, key);
+    },
+    { isActive: active },
+  );
+  usePaste(
+    (text) => {
+      // Whatever key comes after it was pressed after it, so it is no repeat of the one before.
+      noteKey('paste', 'new');
+      o.onPaste?.(text);
     },
     { isActive: active },
   );
@@ -144,6 +155,9 @@ export function useHeldSinceBefore(active: boolean): (key?: { typing?: boolean }
   }, [active]);
   return ({ typing = false } = {}) => presses.down < (typing ? since.current : Math.max(since.current, screenSince));
 }
+
+/** A paste for a field of one line: its line breaks as spaces, and none at its ends. */
+export const pastedLine = (paste: string): string => promptText(paste).trim().replace(/\s+/g, ' ');
 
 /** What a box is told about one key: the text it typed, if any, and Ink's flags. */
 export interface KeyPress {

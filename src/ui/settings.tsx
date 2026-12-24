@@ -6,7 +6,7 @@ import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
 import { truncateEnd, truncateStart } from './graphemes';
-import { eachKey, useKeyInput, useKeyState } from './keyinput';
+import { eachKey, pastedLine, useKeyInput, useKeyState } from './keyinput';
 import { BOX } from './questionbox';
 import {
   type PageKey,
@@ -16,6 +16,7 @@ import {
   pageKeys,
   pageLayout,
   pageRows,
+  pastedOnPage,
   savedMessage,
 } from './settingspage';
 import { theme } from './theme';
@@ -67,6 +68,7 @@ export function SettingsPanel({
       }
       setState(next);
     }),
+    { onPaste: (text) => setState(pastedOnPage(stateNow(), pastedLine(text))) },
   );
 
   const layout = pageLayout(CONFIG_FIELDS[state.cursor], state.message?.text, width, maxRows);

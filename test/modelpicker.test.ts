@@ -12,6 +12,7 @@ import {
   type PickerState,
   pickerEvent,
   pickerKey,
+  pickerPaste,
   pickerScreen,
   resultHint,
 } from '../src/ui/modelpicker';
@@ -200,6 +201,14 @@ describe('Find', () => {
     const query = press(start(), { input: '', up: true }, ENTER, ...'ornith', CTRL_U, ...'qwen');
     expect(top(query.state)).toEqual({ name: 'query', draft: 'qwen' });
     expect(top(press(start(), ...'tiny', CTRL_U).state)).toMatchObject({ name: 'list', filter: '' });
+  });
+
+  it('adds a paste to the search or the list’s filter, and nowhere else', () => {
+    const query = press(start(), { input: '', up: true }, ENTER, ...'ornith ').state;
+    expect(top(pickerPaste(query, '35b'))).toEqual({ name: 'query', draft: 'ornith 35b' });
+    expect(top(pickerPaste(press(start(), DOWN).state, '1'))).toMatchObject({ name: 'list', filter: '1', cursor: 0 });
+    const details = onDetails();
+    expect(pickerPaste(details, 'q4')).toBe(details);
   });
 
   it('ignores an empty query and a stale answer', () => {

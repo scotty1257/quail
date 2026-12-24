@@ -23,6 +23,7 @@ import {
   type PickerState,
   pickerEvent,
   pickerKey,
+  pickerPaste,
 } from './modelpicker';
 
 /**
@@ -92,6 +93,10 @@ export class ModelBrowser {
     const { state, effect } = pickerKey(this.state, k);
     this.set(state);
     if (effect) this.run(effect);
+  }
+
+  paste(text: string): void {
+    if (!this.closed) this.set(pickerPaste(this.state, text));
   }
 
   /** Close: stop any work, and say what became of a pull that was running. */

@@ -60,6 +60,22 @@ describe('the settings panel', () => {
     app.unmount();
   });
 
+  it('saves nothing for a paste, whose line breaks are no Enter', async () => {
+    const path = tempConfig('');
+    const { stdin, text, app } = await mount(path);
+    const paste = (what: string) => stdin.write(`\x1b[200~${what}\x1b[201~`);
+    paste('\r\x15local/one\r');
+    await wait(100);
+    expect(text()).not.toContain('enter save');
+    stdin.write(`${ENTER}\x15`);
+    paste('\nlocal/two\r\n');
+    await vi.waitFor(() => expect(text()).toContain('local/two'), 4000);
+    expect(readFileSync(path, 'utf8')).toBe('');
+    stdin.write(ENTER);
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toContain('"local/two"'), 4000);
+    app.unmount();
+  });
+
   it('draws the title and the Models heading on the first frame', async () => {
     const { text, app } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     expect(text()).toContain('Settings');

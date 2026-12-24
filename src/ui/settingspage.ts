@@ -115,6 +115,12 @@ function draftKey(state: PageState, key: PageKey, fields: ConfigField[]): PageRe
   return { state };
 }
 
+/** The page after a paste, which only adds to the draft of a field being edited: it changes and saves no setting. */
+export function pastedOnPage(state: PageState, text: string): PageState {
+  if (state.draft === undefined || !text) return state;
+  return { cursor: state.cursor, draft: state.draft + text };
+}
+
 /** Enter on a draft: the value to save, or the error to show while the draft stays open. */
 function submitDraft(cursor: number, draft: string, field: ConfigField | undefined): PageResult {
   if (!field) return { state: { cursor } };

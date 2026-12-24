@@ -254,6 +254,15 @@ export function pickerKey(state: PickerState, key: PickerKey): KeyResult {
   }
 }
 
+/** The picker after a paste, which only adds to the list's filter or to the search: it picks and downloads nothing. */
+export function pickerPaste(state: PickerState, text: string): PickerState {
+  const view = top(state);
+  if (!text) return state;
+  if (view.name === 'list') return replaceTop(state, { ...view, filter: view.filter + text, cursor: 0 });
+  if (view.name === 'query') return replaceTop(state, { ...view, draft: view.draft + text });
+  return state;
+}
+
 function listKey(state: PickerState, view: Extract<View, { name: 'list' }>, key: PickerKey): KeyResult {
   const shown = shownEntries(state.entries, view.filter);
   const cur = Math.min(view.cursor, Math.max(0, shown.length - 1));

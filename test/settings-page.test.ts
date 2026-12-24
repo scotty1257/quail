@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS, type ConfigField, fieldValue } from '../src/config/fields';
-import { applyLive, type PageState, pageKey, pageLayout, pageRows, savedMessage } from '../src/ui/settingspage';
+import {
+  applyLive,
+  type PageState,
+  pageKey,
+  pageLayout,
+  pageRows,
+  pastedOnPage,
+  savedMessage,
+} from '../src/ui/settingspage';
 
 const current = (f: ConfigField) => fieldValue(structuredClone(DEFAULTS), f);
 const indexOf = (key: string) => CONFIG_FIELDS.findIndex((f) => f.key === key);
@@ -72,6 +80,15 @@ describe('the settings page keys', () => {
     expect(state).toEqual({ cursor, draft: '' });
     state = pageKey(state, { input: 'local/new' }, CONFIG_FIELDS, current).state;
     expect(pageKey(state, { input: '', enter: true }, CONFIG_FIELDS, current).save?.value).toBe('local/new');
+  });
+
+  it('adds a paste to the draft, and does nothing with one while no field is edited', () => {
+    expect(pastedOnPage({ cursor: 2, draft: 'local/', message: { text: 'no', tone: 'error' } }, 'one')).toEqual({
+      cursor: 2,
+      draft: 'local/one',
+    });
+    const browsing = { cursor: 2 };
+    expect(pastedOnPage(browsing, 'one')).toBe(browsing);
   });
 
   it('keeps editing with an error message when the draft does not fit the field', () => {
