@@ -19,7 +19,7 @@ describe('TOOL_NAMES', () => {
   it('has every tool quail defines: a permission rule for any other is reported as a mistake', () => {
     expect([...new Set(definedTools())].sort()).toEqual([...TOOL_NAMES].sort());
     // Each definition was seen, so a new way to write one can't hide a tool from this test.
-    expect(definedTools()).toHaveLength(code.match(/(?<!function )\bdefineTool\(/g)?.length ?? 0);
+    expect(definedTools()).toHaveLength(code.match(/(?<!function )\bdefineTool[<(]/g)?.length ?? 0);
   });
 
   it('has the tool each other harness’s name stands for', () => {
