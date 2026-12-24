@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
+import { readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
 import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
@@ -11,6 +12,7 @@ import { fileLink, webLink } from '../links';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
+import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
 import { detab } from './markdown';
@@ -291,7 +293,7 @@ export function ToolLine({
   expanded?: boolean;
   /** A call that went fine is one row with its summary, no display and no blank line after it (see compactRow). */
   compact?: boolean;
-  /** The columns the row may take, for a weather card's day bars; 80 when not given. */
+  /** The columns the row may take, for a weather or finance card; 80 when not given. */
   width?: number;
 }) {
   const outcome = toolOutcome(result);
@@ -369,6 +371,7 @@ export function ToolLine({
           <MapsLink result={result} />
           <ImagesLink result={result} />
           <WeatherCard result={result} width={width - 2} />
+          <FinanceCard result={result} width={width - 2} />
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
@@ -377,6 +380,7 @@ export function ToolLine({
           <MapsLink result={result} />
           <ImagesLink result={result} />
           <WeatherCard result={result} width={width - 2} />
+          <FinanceCard result={result} width={width - 2} />
         </Box>
       ) : null}
     </Box>
@@ -512,6 +516,39 @@ function WeatherCard({ result, width }: { result: ToolResult; width: number }) {
         </Box>
       ) : null}
       {card.stale ? <Text color={theme.faint}>{card.stale}</Text> : null}
+    </Box>
+  );
+}
+
+/** The theme colour of each finance tone. A rise and a fall take the ones for done and failed, and always an arrow. */
+const FINANCE_COLOR: Record<FinanceTone, keyof typeof theme> = {
+  text: 'text',
+  muted: 'muted',
+  faint: 'faint',
+  up: 'ok',
+  down: 'err',
+};
+
+/**
+ * The finance card under a quote or company result (see financeCard). The numbers are read again here, so a result
+ * replayed from a saved conversation is checked like a live one, and a failed call has no card. A screen reader gets
+ * sentences instead of the drawing.
+ */
+function FinanceCard({ result, width }: { result: ToolResult; width: number }) {
+  const finance = result.isError ? undefined : readFinanceDisplay(result.finance);
+  if (!finance) return null;
+  const card = financeCard(finance, { width, plain: screenReader(), light: look.light });
+  return (
+    <Box flexDirection="column">
+      {card.map((line, i) => (
+        <Text key={i}>
+          {line.map((seg, j) => (
+            <Text key={j} color={theme[FINANCE_COLOR[seg.tone]]}>
+              {seg.text}
+            </Text>
+          ))}
+        </Text>
+      ))}
     </Box>
   );
 }
