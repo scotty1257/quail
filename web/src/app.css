@@ -10095,8 +10095,10 @@ button.row-title:disabled {
   padding: var(--spacing-2) var(--spacing-3);
 }
 
+/* At 200% text a phone's row is too narrow for the four views: the last ones go under the first. */
 .view3d-group {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-1);
 }
 
