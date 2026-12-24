@@ -36,23 +36,54 @@ function leadsToFolder(entry: Dirent, path: string): boolean {
   }
 }
 
+/** Files and folders by path, and what the list can say about a path it doesn't hold. */
+export interface Listing {
+  paths: string[];
+  /**
+   * Whether `path` would be listed if it were there. False past the end of a list that was cut, and in a folder that
+   * was read in part or not at all: a path missing there may still be on the disk.
+   */
+  covers: (path: string) => boolean;
+}
+
+/** Whether `a` comes after `b` in listTree's order: shallower first, then folder by folder by the bytes of the name. */
+function comesAfter(a: string, b: string): boolean {
+  const [as, bs] = [a.split('/'), b.split('/')];
+  if (as.length !== bs.length) return as.length > bs.length;
+  const i = as.findIndex((name, level) => name !== bs[level]);
+  return i >= 0 && Buffer.compare(Buffer.from(as[i]), Buffer.from(bs[i])) > 0;
+}
+
 /**
  * The first `limit` files and folders under `root`, relative to it, without the names in `skip` and what they hold.
  * They come level by level, the order of `readdirSync(root, { recursive: true })`, which can't stop early: it blocked
  * for 167 s in a folder of 1.3 million entries (#204). Here a folder is opened only once it is on the list itself, so
- * at most `limit` are, and a link back to a parent ends there too. Throws when a folder it opens can't be read.
+ * at most `limit` are, and a link back to a parent ends there too. A folder below `root` that can't be read is listed
+ * without what it holds (~/.Trash is one, #341). Throws when `root` can't be read.
  */
-export function listTree(root: string, limit: number, skip: ReadonlySet<string> = new Set()): string[] {
+export function listTree(root: string, limit: number, skip: ReadonlySet<string> = new Set()): Listing {
   const paths: string[] = [];
+  const notWhole: string[] = []; // folders read in part or not at all, each as the start of the paths in it
+  const covers = (path: string) =>
+    !(paths.length >= limit && comesAfter(path, paths[paths.length - 1])) &&
+    !notWhole.some((start) => path.startsWith(start));
   const folders = ['']; // grows while it is walked: each level adds the next
   for (const folder of folders) {
-    for (const entry of folderEntries(join(root, folder))) {
+    let entries: Dirent[] = [];
+    try {
+      entries = folderEntries(join(root, folder));
+      if (entries.length >= MAX_FOLDER_ENTRIES) notWhole.push(folder && `${folder}/`);
+    } catch (e) {
+      if (!folder) throw e;
+      notWhole.push(`${folder}/`);
+    }
+    for (const entry of entries) {
       if (skip.has(entry.name)) continue;
       const path = join(folder, entry.name);
       paths.push(path);
-      if (paths.length >= limit) return paths;
+      if (paths.length >= limit) return { paths, covers };
       if (leadsToFolder(entry, join(root, path))) folders.push(path);
     }
   }
-  return paths;
+  return { paths, covers };
 }

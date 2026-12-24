@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -197,6 +197,55 @@ describe('the project map in the first message', () => {
     // A file a rule hides after the list went out is not reported as deleted.
     s.settings.rules.deny.push('read_file(app.ts)');
     await go(s, 'three');
+    expect(lastSent()).not.toContain('Files changed this session');
+  });
+
+  /** `count` files named f0000.txt, f0001.txt and so on: outside git the list holds the first 2,000 paths. */
+  const manyFiles = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${String(i).padStart(4, '0')}.txt`, '']));
+
+  it('does not call a file deleted that a new one pushed off the end of a long list', async () => {
+    const s = await session(manyFiles(2000));
+    await go(s, 'one');
+    writeFileSync(join(s.cwd, 'a.txt'), 'x\n');
+    await go(s, 'two');
+    expect(lastSent()).toContain('Files changed this session:\n+ a.txt\n</project_files>');
+    // It is past the end of the list now, but once it is gone the model hears so.
+    unlinkSync(join(s.cwd, 'f1999.txt'));
+    await go(s, 'three');
+    expect(lastSent()).toContain('Files changed this session:\n+ a.txt\n- f1999.txt\n</project_files>');
+  });
+
+  it('does not call a file created that a deletion brought into a long list', async () => {
+    const s = await session(manyFiles(2001));
+    await go(s, 'one');
+    unlinkSync(join(s.cwd, 'f0000.txt'));
+    await go(s, 'two');
+    expect(lastSent()).toContain('Files changed this session:\n- f0000.txt\n</project_files>');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('reads nothing into a folder quail may not read for a while', async () => {
+    const s = await session({ 'app.js': 'x\n', 'private/a.txt': 'a\n' });
+    const folder = join(s.cwd, 'private');
+    await go(s, 'one');
+    chmodSync(folder, 0o000);
+    await go(s, 'two');
+    expect(lastSent()).not.toContain('Files changed this session');
+    chmodSync(folder, 0o755);
+    unlinkSync(join(folder, 'a.txt'));
+    await go(s, 'three');
+    expect(lastSent()).toContain('Files changed this session:\n- private/a.txt\n</project_files>');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('lists the rest of a project with a folder quail may not read', async () => {
+    const s = await session({ 'app.js': 'x\n', 'private/a.txt': 'a\n', 'src/b.js': 'y\n' });
+    const folder = join(s.cwd, 'private');
+    chmodSync(folder, 0o000);
+    await go(s, 'one');
+    expect(lastSent()).toMatch(/## Files\napp\.js\nprivate\nsrc\nsrc\/b\.js/);
+    // What was in it all along is not news once it can be read.
+    chmodSync(folder, 0o755);
+    await go(s, 'two');
     expect(lastSent()).not.toContain('Files changed this session');
   });
 

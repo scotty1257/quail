@@ -34,7 +34,8 @@ export function docSources(config: Config, cwd: string): string[] {
       const st = statSync(r);
       if (st.isFile()) files.push(r);
       else if (st.isDirectory())
-        for (const f of listTree(r, MAX_DOC_TREE)) if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
+        for (const f of listTree(r, MAX_DOC_TREE).paths)
+          if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
     } catch {}
   }
   return [...new Set(files)];

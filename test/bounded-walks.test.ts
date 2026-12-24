@@ -2,10 +2,12 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { docSources } from '../src/apidocs/sources';
+import { expandMentions } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { listMentionPaths } from '../src/interaction/mentionpaths';
 import { codeMap } from '../src/repo/codemap';
-import { listProjectFiles } from '../src/repo/project';
+import { listProjectFiles, projectFiles } from '../src/repo/project';
+import { listTree } from '../src/repo/tree';
 import { tempDir } from './helpers';
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -15,6 +17,7 @@ vi.mock('node:fs', async (importOriginal) => {
     opendirSync: vi.fn(actual.opendirSync),
     readdirSync: vi.fn(actual.readdirSync),
     statSync: vi.fn(actual.statSync),
+    realpathSync: Object.assign(actual.realpathSync.bind(null), { native: vi.fn(actual.realpathSync.native) }),
   };
 });
 
@@ -94,7 +97,7 @@ describe('the project file list outside a repository', () => {
     fs.symlinkSync(join(root, 'b'), join(root, 'a', 'linked'));
     fs.symlinkSync(join(root, 'missing'), join(root, 'broken'));
     fs.symlinkSync(join(root, 'Z.md'), join(root, 'linked.md'));
-    const files = listProjectFiles(root);
+    const files = projectFiles(root);
     expect(files).toEqual(listedInFull(root));
     expect(files).toEqual(expect.arrayContaining(['a/linked/x/1.ts', 'broken', 'a/y/z/3.ts', '😀.md']));
   });
@@ -107,7 +110,7 @@ describe('the project file list outside a repository', () => {
       folders.flatMap((d) => Array.from({ length: 10 }, (_, i) => `${d}/${i}.ts`)),
     );
     clearCounts();
-    const files = listProjectFiles(root);
+    const files = projectFiles(root);
     // The 300 folders are the first 300 paths; ten files in each of the next 170 make 2,000.
     expect(foldersOpened()).toHaveLength(1 + 170);
     expect(files).toEqual(listedInFull(root));
@@ -117,7 +120,7 @@ describe('the project file list outside a repository', () => {
     const root = tempDir('walk');
     writeTree(root, ['src/a.ts', 'node_modules/p/lib/index.js', '.git/objects/ab/cd', 'src/__pycache__/a.pyc']);
     clearCounts();
-    expect(listProjectFiles(root)).toEqual(['src', 'src/a.ts']);
+    expect(projectFiles(root)).toEqual(['src', 'src/a.ts']);
     expect(foldersOpened()).toEqual([root, join(root, 'src')]);
   });
 
@@ -126,17 +129,46 @@ describe('the project file list outside a repository', () => {
     writeTree(root, ['a.ts', 'b.ts']);
     for (const name of ['l1', 'l2', 'l3']) fs.symlinkSync(root, join(root, name));
     clearCounts();
-    expect(listProjectFiles(root)).toHaveLength(2000);
+    expect(projectFiles(root)).toHaveLength(2000);
     expect(foldersOpened().length).toBeLessThanOrEqual(2000);
   });
 
   it('reads only part of one enormous folder', () => {
     const { entriesRead } = everyFolderHolds(Number.POSITIVE_INFINITY, (i) => `${i}.log`, false);
-    expect(listProjectFiles(tempDir('walk'))).toHaveLength(2000);
+    expect(projectFiles(tempDir('walk'))).toHaveLength(2000);
     expect(entriesRead()).toBeLessThanOrEqual(50_000);
   });
 
-  it('is undefined when a folder in it cannot be read', () => {
+  it('says which paths a cut list speaks for: those up to its last one', () => {
+    const root = tempDir('walk');
+    writeTree(root, ['b/x/1.ts', 'b/2.ts', 'a/y/z/3.ts', 'Z.md', '～.md', '😀.md', 'a-b/4.ts', 'a/5.ts', 'a.md']);
+    const all = listedInFull(root);
+    expect(listTree(root, 1000).paths).toEqual(all);
+    for (let limit = 1; limit < all.length; limit++) {
+      const { covers } = listTree(root, limit);
+      expect(all.filter(covers), `cut at ${limit}`).toEqual(all.slice(0, limit));
+    }
+  });
+
+  it('speaks for no path in a folder it read in part or not at all', () => {
+    const root = tempDir('walk');
+    writeTree(root, ['src/a.ts', 'private/b.ts']);
+    opendir.mockImplementation((path) => {
+      if (String(path).endsWith('private')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+      return actual.opendirSync(path);
+    });
+    const { paths, covers } = listTree(root, 1000);
+    expect(paths).toEqual(['private', 'src', 'src/a.ts']);
+    expect(['private', 'private/b.ts', 'private/c/d.ts', 'src/new.ts', 'private.ts'].filter(covers)).toEqual([
+      'private',
+      'src/new.ts',
+      'private.ts',
+    ]);
+    everyFolderHolds(Number.POSITIVE_INFINITY, (i) => `${i}.log`, false);
+    expect(listTree(root, 100_000).covers('new.log')).toBe(false);
+  });
+
+  it('is undefined when the folder itself cannot be read', () => {
     opendir.mockImplementation(() => {
       throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
     });
@@ -155,6 +187,36 @@ describe('the other walks a session start or a keystroke runs', () => {
     const root = tempDir('walk');
     writeTree(root, ['b/2.ts', 'b/deep/3.ts', 'Z.md', 'a.md', 'é.md', '.hidden/4.ts', 'node_modules/p/index.js']);
     expect(listMentionPaths(root)).toEqual(['Z.md', 'a.md', 'b/', 'b/2.ts', 'b/deep/', 'é.md']);
+  });
+
+  it('an attached folder reads only part of an enormous one, and shows its first 200 entries', () => {
+    const cwd = tempDir('walk');
+    const { entriesRead } = everyFolderHolds(
+      Number.POSITIVE_INFINITY,
+      (i) => `${String(i).padStart(9, '0')}.log`,
+      false,
+    );
+    const { text } = expandMentions('look in @.', cwd, { allow: [], deny: ['read_file(*7.log)'], ask: [] });
+    const shown = text.match(/^\d+\.log$/gm) ?? [];
+    expect(shown).toHaveLength(200);
+    expect(shown.filter((name) => name.endsWith('7.log'))).toEqual([]);
+    expect(entriesRead()).toBeLessThanOrEqual(50_000);
+  });
+
+  it('an attached folder checks no more entries against the rules than it needs', () => {
+    const cwd = tempDir('walk');
+    writeTree(
+      cwd,
+      Array.from({ length: 1000 }, (_, i) => `f${String(i).padStart(4, '0')}.txt`),
+    );
+    const realpath = vi.mocked(fs.realpathSync.native);
+    realpath.mockClear();
+    const { text } = expandMentions('look in @.', cwd, { allow: [], deny: ['read_file(f00*)'], ask: [] });
+    const shown = text.match(/^f\d+\.txt$/gm) ?? [];
+    expect([shown[0], shown.at(-1), shown.length]).toEqual(['f0100.txt', 'f0299.txt', 200]);
+    // Each check resolves the entry's real path: 100 left out, 200 shown.
+    const checked = realpath.mock.calls.filter(([path]) => String(path).endsWith('.txt'));
+    expect(checked).toHaveLength(300);
   });
 
   it('the search for API docs ends in a folder that never does', () => {

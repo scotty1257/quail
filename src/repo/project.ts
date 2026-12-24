@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { listTree } from './tree';
+import { lstatSync } from 'node:fs';
+import { type Listing, listTree } from './tree';
 
 /**
  * Room for git's output. execFileSync's default is 1 MiB: a repository whose file names pass that made the call throw,
@@ -38,7 +39,16 @@ export function insideGitWorkTree(cwd: string): boolean {
  * which is no file at all (#252).
  */
 export function projectFiles(cwd: string): string[] {
-  return listProjectFiles(cwd) ?? [];
+  return listProjectFiles(cwd)?.paths ?? [];
+}
+
+/** Whether nothing is at `path` any more. A path quail may not look at counts as still there. */
+export function isGone(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
 }
 
 /** The most files and folders listed in a folder outside a repository; the walk stops there. */
@@ -49,12 +59,13 @@ const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.ve
 
 /**
  * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
- * failed or timed out inside a repository, or the walk of a folder outside one failed. A caller comparing two lists
- * (code mode's "Files changed this session") must not read a failed listing as every file deleted.
+ * failed or timed out inside a repository, or a folder outside one could not be read. A caller comparing two lists
+ * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path outside
+ * what a list `covers` as created or deleted.
  */
-export function listProjectFiles(cwd: string): string[] | undefined {
+export function listProjectFiles(cwd: string): Listing | undefined {
   const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
-  if (listed !== undefined) return listed.split('\0').filter(Boolean);
+  if (listed !== undefined) return { paths: listed.split('\0').filter(Boolean), covers: () => true };
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
   if (insideGitWorkTree(cwd)) return undefined;
   try {
