@@ -63,8 +63,9 @@ function patternAskReason(root: string, pattern: string, cwd: string): string | 
  * secret one (`.ssh/*` listed from `~`); or that folder holds a secret one a glob could match (`.s*h/*`, `{.ssh,x}/*`
  * or `**` from `~`), which is the check grep makes.
  */
-function globAskReason(root: string, pattern: string, cwd: string): string | undefined {
+function globAskReason(root: string, glob: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, root);
+  const pattern = glob.replace(/\[(.)\]|\\(.)/g, '$1$2'); // "[.]" and "\." are ways to write a plain dot
   if (pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~'))
     return `the pattern ${pattern} reaches outside ${shown}`;
   // The part before the first glob character is a fixed folder; everything after stays below it.

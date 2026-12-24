@@ -193,12 +193,22 @@ describe('list_dir (#366)', () => {
     expect(ask({ pattern: '*.ts,*.tsx' })).toBeUndefined();
   });
 
-  it('asks when a choice in braces leads outside', () => {
+  it('asks when a choice in braces, or a dot written as a glob, leads outside', () => {
     const [dir, other] = [project('src/a.ts'), project('secret/k.ts')];
     const ask = (pattern: string) => listDirTool.alwaysAsk?.({ pattern } as never, toolCtx(dir) as never);
-    const outside = [`*.py {${other}/secret,src}/*`, `{src,${other}}/*`, '{,x}/etc/*', '{.,x}./*/*', '{~,src}/*'];
+    const outside = [
+      `*.py {${other}/secret,src}/*`,
+      `{src,${other}}/*`,
+      '{,x}/etc/*',
+      '{.,x}./*/*',
+      '{~,src}/*',
+      '[.][.]/*/*',
+      '\\.\\./*/*',
+    ];
     for (const pattern of outside) expect(ask(pattern), pattern).toMatch(/reaches outside/);
     expect(ask('{a,b}'.repeat(40))).toMatch(/too many/);
+    const fromHome = { path: '~', pattern: '\\.ssh/*' };
+    expect(listDirTool.alwaysAsk?.(fromHome as never, toolCtx(dir) as never)).toMatch(/SSH keys/);
     expect(ask('{src,lib}/*.{ts,tsx}')).toBeUndefined();
   });
 
