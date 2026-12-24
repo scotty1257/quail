@@ -46,7 +46,7 @@ import { thinkLine } from '../thinkmenu';
 import { tickTodo } from '../ticks';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
-import { type Unsent, unsentStore } from '../unsent';
+import { leftIn, moveHome, subscribeUnsent, type Unsent, unsentStore } from '../unsent';
 import { floatingDock, trackDockHeight } from '../viewport';
 import { useVoiceAvailable } from '../voice/available';
 import { sayHere } from '../voice/say';
@@ -368,19 +368,20 @@ function ConversationView({
   );
   // What it says of a failure reaches the page as `stopped`.
   const askAgain = () => void conversations.attach(sessionId).catch(() => {});
-  // What is written here and not sent: the box is not drawn in a conversation that is gone, and must not take it along.
-  const unsent = gone ? (unsentStore.get(sessionId) ?? unsentIn(composer)) : undefined;
+  // A conversation that is gone has no box, so what was not sent there goes along to a new one. A message on its way as
+  // it went comes back a moment later: that redraws the line, and the press reads what is there by then.
+  const draftHere = () => (gone ? unsentStore.get(sessionId) : undefined);
+  useSyncExternalStore(subscribeUnsent, draftHere, draftHere);
+  const whatIsLeft = () =>
+    leftIn(sessionId, { box: draftHere() ?? unsentIn(composer), queue: conversations.get(sessionId)?.queue ?? [] });
   const startNew = () => {
-    if (unsent) {
-      unsentStore.arrive(undefined, unsent);
-      unsentStore.keep(sessionId, { text: '', attached: [] });
-    }
+    moveHome(sessionId, whatIsLeft());
     onGo?.({ page: 'home' });
   };
   const stoppedLine = stopped && (
     <StoppedLine
       stopped={stopped}
-      unsent={unsent !== undefined}
+      left={gone ? whatIsLeft() : undefined}
       onRetry={askAgain}
       onNew={startNew}
       onList={() => onGo?.({ page: 'sessions' })}

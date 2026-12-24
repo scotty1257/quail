@@ -8,7 +8,16 @@ import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
 import { catchDroppedFiles } from '../web/src/filedrop';
 import { leave } from '../web/src/foot';
-import { forgetUnsent, forgetUnsentIn, forgetUnsentOnSignOut, MAX_UNSENT_CHARS, unsentStore } from '../web/src/unsent';
+import {
+  forgetUnsent,
+  forgetUnsentIn,
+  forgetUnsentOnSignOut,
+  leftIn,
+  leftLine,
+  MAX_UNSENT_CHARS,
+  moveHome,
+  unsentStore,
+} from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -241,6 +250,60 @@ describe('an unsent message', () => {
   });
 });
 
+describe('what is left in a conversation that is gone', () => {
+  const image = (data: string) => ({ id: data.slice(0, 4), name: 'Image', mime: 'image/png', data });
+  const none = { box: undefined, queue: [] };
+  beforeEach(() => unsentStore.live('elsewhere', { add: () => {}, error: () => {} })());
+
+  it('is what was queued, then what the box held', () => {
+    expect(leftIn('a', none)).toBeUndefined();
+    const box = { text: 'half a thought', attached: [image('AAAA')] };
+    expect(leftIn('a', { box, queue: ['one', 'two'] })).toEqual({ ...box, text: 'one\n\ntwo\n\nhalf a thought' });
+    expect(leftIn('a', { box: undefined, queue: ['one'] })).toEqual({ text: 'one', attached: [] });
+  });
+
+  it('goes to the box of a new conversation once, however often it is asked for', () => {
+    const left = leftIn('a', { box: undefined, queue: ['one'] });
+    moveHome('a', left);
+    expect(unsentStore.get()?.text).toBe('one');
+    expect(leftIn('a', { box: undefined, queue: ['one'] })).toBeUndefined();
+  });
+
+  it('takes its images along without pushing out another draft’s', () => {
+    const half = 'A'.repeat(MAX_UNSENT_CHARS / 2);
+    unsentStore.keep('other', { text: 'other', attached: [image(half)] });
+    unsentStore.keep('a', { text: '', attached: [image(half)] });
+    moveHome('a', unsentStore.get('a'));
+    expect(unsentStore.get()?.attached).toHaveLength(1);
+    expect(unsentStore.get('other')?.attached).toHaveLength(1);
+    expect(unsentStore.get('a')).toBeUndefined();
+  });
+
+  it('says which images did not go along, in the conversation and in the new box', () => {
+    const half = 'A'.repeat(MAX_UNSENT_CHARS / 2);
+    unsentStore.keep('a', { text: '', attached: [image(half), image(half.slice(1))] });
+    unsentStore.keep('b', { text: 'b', attached: [image(half)] });
+    const left = leftIn('a', { box: unsentStore.get('a'), queue: [] });
+    const gone = '2 images you had not sent were let go, because unsent images were taking up too much room.';
+    expect(leftLine(left)).toBe(gone);
+    moveHome('a', left);
+    const errors: string[] = [];
+    composer(undefined, { onError: (m) => errors.push(m) });
+    expect(errors).toEqual([
+      '2 images you had attached here were let go, because unsent images were taking up too much room. Attach them again.',
+    ]);
+  });
+
+  it('is said in one line, whatever it is', () => {
+    expect(leftLine(undefined)).toBeUndefined();
+    const text = 'What you had not sent goes with you to a new conversation';
+    expect(leftLine({ text: 'one\n\ntwo', attached: [] })).toBe(`${text}.`);
+    expect(leftLine({ text: 'one', attached: [], dropped: 1 })).toBe(
+      `${text}, without an image that took up too much room.`,
+    );
+  });
+});
+
 describe('a composer the owner has left', () => {
   /** Conversation a with a send that is out, and the way to make it fail. */
   function sendingFromA(errors: string[] = []) {
@@ -282,6 +345,30 @@ describe('a composer the owner has left', () => {
     ]);
     b.leave();
     expect(composer('a').text()).toBe('first try');
+  });
+
+  it('follows the owner to a new conversation when its own is gone, and says where it is', async () => {
+    const errors: string[] = [];
+    const fail = sendingFromA(errors);
+    moveHome('a', undefined);
+    const home = composer(undefined, { onError: (m) => errors.push(m) });
+    home.c.type('typed since');
+    await fail();
+    expect(home.text()).toBe('first try\n\ntyped since');
+    expect(unsentStore.get('a')).toBeUndefined();
+    const said = 'A message was not sent, because its conversation is gone. It is in the message box on New.';
+    expect(errors).toEqual([said]);
+  });
+
+  it('says so on New when that is not on the page yet', async () => {
+    const errors: string[] = [];
+    const fail = sendingFromA(errors);
+    moveHome('a', undefined);
+    await fail();
+    expect(composer(undefined, { onError: (m) => errors.push(m) }).text()).toBe('first try');
+    expect(errors).toEqual([
+      'A message was not sent, because its conversation is gone. It is in the message box on New.',
+    ]);
   });
 
   it('does not say a message is back in a conversation deleted while its send was out', async () => {

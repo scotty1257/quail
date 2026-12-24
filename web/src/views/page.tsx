@@ -21,6 +21,7 @@ import { type Connection, connectionDropped, type Unsure, type UnsureMessage } f
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 import type { Stopped } from '../store';
+import { leftLine, type Unsent } from '../unsent';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
 export type Request = Connection['request'];
@@ -250,14 +251,14 @@ export function LoadError({
 /** Why the page does not hear from a conversation, and the ways on (Conversations.stopped). */
 export function StoppedLine({
   stopped,
-  unsent,
+  left,
   onRetry,
   onNew,
   onList,
 }: {
   stopped: Stopped;
-  /** Something is written in its box and not sent: it goes along to a new conversation. */
-  unsent: boolean;
+  /** What is not sent there: it goes along to a new conversation. */
+  left?: Unsent;
   onRetry: () => void;
   onNew: () => void;
   onList: () => void;
@@ -267,7 +268,7 @@ export function StoppedLine({
     <RisingBanner
       status={gone ? 'info' : 'error'}
       title={message}
-      description={unsent ? 'The message you had not sent goes with you to a new conversation.' : undefined}
+      description={leftLine(left)}
       role="alert"
       collapsible={false}
       endContent={

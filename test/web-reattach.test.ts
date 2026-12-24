@@ -791,6 +791,18 @@ describe('a conversation deleted on another page or device', () => {
     expect(a.conversations.stopped(sessionId)).toEqual(stopped);
   });
 
+  it('leaves its queued messages on the page, for the owner to take along', async () => {
+    const { a, b, sessionId } = await shown();
+    fake.script = [{ content: 'Working on it.', delayMs: 4000 }];
+    await a.conversations.submit(sessionId, 'start');
+    await a.connection.request('turn.submit', { sessionId, text: 'two', queue: true });
+    await a.connection.request('turn.interrupt', { sessionId });
+    await waitFor(() => (a.conversations.get(sessionId)?.status.busy === false ? 1 : undefined), 'the stop');
+    await b.connection.request('sessions.delete', { sessionIds: [sessionId] });
+    await waitFor(() => a.conversations.stopped(sessionId)?.gone, 'the page to say so');
+    expect(a.conversations.get(sessionId)?.queue).toEqual(['two']);
+  });
+
   it('is found gone by a page that was offline when it was deleted', async () => {
     const waiting: (() => void)[] = [];
     const a = page((_ms, fn) => void waiting.push(fn));

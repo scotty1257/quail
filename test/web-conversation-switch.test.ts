@@ -126,17 +126,20 @@ describe('after switching conversations', () => {
 });
 
 describe('a conversation deleted on another device while it is on screen', () => {
-  it('has no box to write in, and what was written goes along to a new conversation', async () => {
+  /** The page on conversation 'd': `show` draws it, stopped or not; a message sent there is out until `refuse`. */
+  async function shown(state = emptyConversation({ title: 'Coveys' })) {
     const { setDraft } = await import('../web/src/draft');
-    const { unsentStore } = await import('../web/src/unsent');
+    const { unsentStore, forgetUnsent } = await import('../web/src/unsent');
+    forgetUnsent();
+    let refuse: (e: Error) => void = () => {};
     const connection = {
       onEvent: () => () => {},
       onState: () => () => {},
       offers: () => false,
       capabilities: [],
-      request: async () => ({}),
+      request: (method: string) =>
+        method === 'turn.submit' ? new Promise((_, reject) => (refuse = reject)) : Promise.resolve({}),
     } as never;
-    const state = emptyConversation({ title: 'Coveys' });
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
     const gone: string[] = [];
     const container = win.document.createElement('div');
@@ -155,27 +158,78 @@ describe('a conversation deleted on another device while it is on screen', () =>
         ),
       );
     await show();
-    await act(async () => setDraft('half a thought', 'd'));
-    expect(container.querySelector('textarea')?.value).toBe('half a thought');
-
-    await show({ message: 'This conversation was deleted.', gone: true });
-    expect(container.textContent).toContain('This conversation was deleted.');
-    expect(container.querySelector('textarea')).toBeNull();
     const press = (label: string) =>
       act(async () => {
         const button = container.querySelectorAll('button').find((b) => b.textContent === label);
         if (!button) throw new Error(`no ${label} button`);
         button.dispatchEvent(new FakeEvent('click'));
       });
-    await expect(press('Try again')).rejects.toThrow('no Try again button');
+    return {
+      container,
+      unsentStore,
+      gone,
+      press,
+      write: (text: string) => act(async () => setDraft(text, 'd')),
+      /** Sends a message the engine has not answered yet. */
+      send: (text: string) => act(async () => setDraft(text, 'd', { send: true })),
+      refuse: () => act(async () => refuse(new Error('Open or attach to it first.'))),
+      goes: () => show({ message: 'This conversation was deleted.', gone: true }),
+      leave: () => act(async () => root.unmount()),
+    };
+  }
+  const GOES_ALONG = 'What you had not sent goes with you to a new conversation.';
+
+  it('has no box to write in, and what was written goes along to a new conversation', async () => {
+    const p = await shown();
+    await p.write('half a thought');
+    expect(p.container.querySelector('textarea')?.value).toBe('half a thought');
+
+    await p.goes();
+    expect(p.container.textContent).toContain('This conversation was deleted.');
+    expect(p.container.querySelector('textarea')).toBeNull();
+    await expect(p.press('Try again')).rejects.toThrow('no Try again button');
     // It is said to be there, and stays until it is taken along.
-    expect(container.textContent).toContain('The message you had not sent goes with you to a new conversation.');
-    await press('Conversations');
-    expect(unsentStore.get('d')?.text).toBe('half a thought');
-    await press('New conversation');
-    expect(gone).toEqual(['sessions', 'home']);
-    expect(unsentStore.get()?.text).toBe('half a thought');
-    expect(unsentStore.get('d')).toBeUndefined();
-    await act(async () => root.unmount());
+    expect(p.container.textContent).toContain(GOES_ALONG);
+    await p.press('Conversations');
+    expect(p.unsentStore.get('d')?.text).toBe('half a thought');
+    await p.press('New conversation');
+    expect(p.gone).toEqual(['sessions', 'home']);
+    expect(p.unsentStore.get()?.text).toBe('half a thought');
+    expect(p.unsentStore.get('d')).toBeUndefined();
+    await p.leave();
+  });
+
+  it('takes along a message that was on its way, and says so as it comes back', async () => {
+    const p = await shown();
+    await p.send('on its way');
+    await p.goes();
+    expect(p.container.textContent).not.toContain(GOES_ALONG);
+    await p.refuse();
+    expect(p.container.textContent).toContain(GOES_ALONG);
+    await p.press('New conversation');
+    expect(p.unsentStore.get()?.text).toBe('on its way');
+    await p.leave();
+  });
+
+  it('takes it along too when the owner is quicker than the refusal', async () => {
+    const p = await shown();
+    await p.send('on its way');
+    await p.goes();
+    await p.press('New conversation');
+    expect(p.unsentStore.get()).toBeUndefined();
+    await p.refuse();
+    expect(p.unsentStore.get()?.text).toBe('on its way');
+    await p.leave();
+  });
+
+  it('takes along the messages still queued, the ones kept for the owner too', async () => {
+    const queue = ['count the owls', 'and the quail'];
+    const p = await shown({ ...emptyConversation({ title: 'Coveys' }), queue, queueForOwner: [0] });
+    await p.write('half a thought');
+    await p.goes();
+    expect(p.container.textContent).toContain(GOES_ALONG);
+    await p.press('New conversation');
+    expect(p.unsentStore.get()?.text).toBe('count the owls\n\nand the quail\n\nhalf a thought');
+    await p.leave();
   });
 });

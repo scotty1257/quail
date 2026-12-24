@@ -246,6 +246,7 @@ const made = (data: readonly string[], first: number) => data.map((d, i) => atta
 
 /** What failed, for the error line of another conversation than the one it was for. */
 const MESSAGE_UNSENT = 'A message in another conversation was not sent. It is back in that conversation’s message box.';
+const MOVED_UNSENT = 'A message was not sent, because its conversation is gone. It is in the message box on New.';
 const HOME_UNSENT = 'Your message from New was not sent. It is back in the message box there.';
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
@@ -455,8 +456,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   /** Says what went wrong where the owner is; `what` names what failed, for a page that shows something else. */
   function complain(message: string, what: string) {
-    if (disposed && deps.unsent) deps.unsent.fail(ctx.sessionId, message, `${what} ${message}`);
-    else onError(message);
+    if (!disposed || !deps.unsent) return onError(message);
+    const followed = what === MESSAGE_UNSENT && deps.unsent.moved(ctx.sessionId);
+    deps.unsent.fail(ctx.sessionId, message, followed ? MOVED_UNSENT : `${what} ${message}`);
   }
 
   /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */

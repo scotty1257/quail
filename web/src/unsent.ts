@@ -45,7 +45,8 @@ export interface Late extends Unsent {
 
 /** What a box holds once something late has joined it: neither side loses anything. */
 export function mergeLate(box: Unsent, late: Late): Unsent {
-  const dropped = box.dropped ? { dropped: box.dropped } : {};
+  const gone = (box.dropped ?? 0) + (late.dropped ?? 0);
+  const dropped = gone ? { dropped: gone } : {};
   if (late.place !== undefined) return { ...mergeFailed(box, late, late.place), ...dropped };
   if (late.after) {
     const text = late.text ? filledText(box.text, { text: late.text, append: true }) : box.text;
@@ -106,8 +107,13 @@ export interface UnsentStore {
   waits(sessionId?: string): boolean;
   /** The box for this conversation is on the page, until the returned function is called. */
   live(sessionId: string | undefined, box: LiveBox): () => void;
-  /** Something late for a box whose composer has gone: joins the box now on the page, or what is kept for the next. */
+  /**
+   * Something late for a box whose composer has gone: joins the box now on the page, or what is kept for the next. What
+   * was for a conversation that is gone too joins New's (moveHome).
+   */
   arrive(sessionId: string | undefined, late: Late): void;
+  /** Whether what a conversation had unsent moved to New's box (moveHome). */
+  moved(sessionId: string | undefined): boolean;
   /**
    * Something failed for a composer that has gone. Its conversation's box says `message` when it is on the page;
    * another conversation's box says `elsewhere`, which names what failed; with no box on the page, `message` waits
@@ -127,6 +133,19 @@ const coming = new Map<string, Set<Promise<boolean>>>();
 const failures = new Map<string, { message: string; refused?: boolean }>();
 /** Conversations deleted here: what is still on its way back to one has no box to return to. */
 const deleted = new Set<string>();
+/** Conversations that are gone, whose drafts the owner took along to New: what still comes back to one goes there too. */
+const moved = new Set<string>();
+const listeners = new Set<() => void>();
+
+function changed(): void {
+  for (const fn of [...listeners]) fn();
+}
+
+/** Calls `fn` whenever a kept draft changes, until the returned function is called. */
+export function subscribeUnsent(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
 /**
  * The sign-in ended: the requests it cut off fail a moment later and would bring their messages back. Nothing is
  * kept until a box is drawn again, which takes a new sign-in.
@@ -163,9 +182,9 @@ export const unsentStore: UnsentStore = {
   keep: (sessionId = HOME, unsent) => {
     if (closed) return;
     kept.delete(sessionId);
-    if (unsent.text === '' && unsent.attached.length === 0) return;
-    kept.set(sessionId, unsent);
+    if (unsent.text !== '' || unsent.attached.length > 0 || unsent.dropped) kept.set(sessionId, unsent);
     trim();
+    changed();
   },
   arriving: (sessionId = HOME) => {
     const there = coming.get(sessionId) ?? new Set();
@@ -184,24 +203,62 @@ export const unsentStore: UnsentStore = {
     };
   },
   arrive: (sessionId = HOME, late) => {
-    if (closed || deleted.has(sessionId)) return;
+    if (closed) return;
+    if (moved.has(sessionId)) return unsentStore.arrive(HOME, late);
+    if (deleted.has(sessionId)) return;
     const box = live.get(sessionId);
     if (box) box.add(late);
     else unsentStore.keep(sessionId, mergeLate(kept.get(sessionId) ?? { text: '', attached: [] }, late));
   },
+  moved: (sessionId = HOME) => moved.has(sessionId),
   fail: (sessionId = HOME, message, elsewhere, refused) => {
     if (closed) return;
     const own = live.get(sessionId);
     const other = [...live.values()].at(-1);
-    if (deleted.has(sessionId)) return other?.error(DELETED_UNSENT);
+    if (deleted.has(sessionId) && !moved.has(sessionId)) return other?.error(DELETED_UNSENT);
     if (own) own.error(message, refused);
     else if (other) other.error(elsewhere);
+    else if (moved.has(sessionId)) failures.set(HOME, { message: elsewhere });
     else failures.set(sessionId, { message, refused });
   },
 };
 
 /** What a send says when its conversation was deleted while it was out. */
 const DELETED_UNSENT = 'A message was not sent, because its conversation was deleted.';
+
+/**
+ * What is unsent in a conversation that is gone: the messages queued there, then what its box held. Undefined when
+ * there is nothing. The queue counts until it has moved with the rest (moveHome).
+ */
+export function leftIn(
+  sessionId: string,
+  { box, queue }: { box: Unsent | undefined; queue: readonly string[] },
+): Unsent | undefined {
+  const queued = moved.has(sessionId) ? [] : queue;
+  if (!box && queued.length === 0) return undefined;
+  return { attached: [], ...box, text: [...queued, box?.text].filter(Boolean).join(GAP) };
+}
+
+/** What a conversation that is gone says of what is `left` in it, or undefined when nothing is. */
+export function leftLine(left: Unsent | undefined): string | undefined {
+  if (!left) return undefined;
+  const n = left.dropped ?? 0;
+  if (!left.text && !left.attached.length)
+    return `${n === 1 ? 'An image you had not sent was' : `${n} images you had not sent were`} let go, because unsent images were taking up too much room.`;
+  const without = n === 0 ? '' : `, without ${n === 1 ? 'an image' : `${n} images`} that took up too much room`;
+  return `What you had not sent goes with you to a new conversation${without}.`;
+}
+
+/**
+ * Takes what is `left` in a conversation that is gone to New's box. A message still on its way there follows once it
+ * fails (arrive), so it does not matter whether the owner or the engine's refusal is quicker.
+ */
+export function moveHome(sessionId: string, left: Unsent | undefined): void {
+  moved.add(sessionId);
+  // Out first: counted twice, its images would push out another draft's.
+  kept.delete(sessionId);
+  if (left) unsentStore.arrive(HOME, left);
+}
 
 /** Drops home's unsent `text`: it went with the conversation home opened. Anything typed there since stays. */
 export function forgetHomeUnsent(text: string): void {
@@ -214,6 +271,7 @@ export function forgetUnsentIn(sessionId: string): void {
   coming.delete(sessionId);
   failures.delete(sessionId);
   deleted.add(sessionId);
+  changed();
 }
 
 /** Drops every unsent message: the sign-in ended. */
@@ -222,7 +280,9 @@ export function forgetUnsent(): void {
   coming.clear();
   failures.clear();
   deleted.clear();
+  moved.clear();
   closed = true;
+  changed();
 }
 
 /** Drops every unsent message whenever the sign-in ends, by the owner or by the server. Returns what stops it. */
