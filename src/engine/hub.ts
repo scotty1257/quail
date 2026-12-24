@@ -385,7 +385,8 @@ export class SessionHub {
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
     if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
     // Only the desktop app's own window may attach, with an @mention, what lies outside the folders quail may use.
-    await conversation.host.handle(this.renamed(client, frame), client.operator ? {} : { mentionRoots: this.roots });
+    const sender = client.operator ? {} : { mentionRoots: this.roots };
+    await conversation.host.handle(this.renamed(client, frame), sender, client.id);
     if (frame.method === 'session.close') this.dropClosed(sessionId);
   }
 
@@ -552,7 +553,7 @@ export class SessionHub {
       config: this.config,
       ...(this.offeredModels ? { offeredModels: this.offeredModels } : {}),
       ...(this.briefing ? { briefing: this.briefing } : {}),
-      viewers: () => conversation?.clients.size ?? 0,
+      viewers: () => [...(conversation?.clients ?? [])].map((c) => c.id),
       toolsReplaced: () => this.stopUnusedServers(),
       send: (frame, o) => {
         if (frame.kind === 'reply') {

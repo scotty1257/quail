@@ -421,10 +421,9 @@ describe('pictures through a pane', () => {
   it('an outline from one pane beats a pane that drew nothing, whichever answers first', async () => {
     const c = await conversation({ behaviour: 'never' });
     const { finished } = await start(c, showCall());
-    const { pictureId } = await waitFor(() => c.pane.requests[0], 'the request');
-    const drew = { png: undefined, contentHeight: undefined, error: 'no pictures here' };
-    await c.pane.answer(pictureId, { ...drew, outline: '', error: 'the page did not finish drawing' });
-    await c.pane.answer(pictureId, drew);
+    // The owner's client drew nothing, and says so first.
+    const pictureId = await ownerAnswers(c);
+    await c.pane.answer(pictureId, { png: undefined, contentHeight: undefined, error: 'no pictures here' });
     const { sent } = await finished;
     expect(sent.content).toContain(PICTURE_OUTLINE);
     expect(sent.content).toContain(
@@ -456,10 +455,8 @@ describe('pictures through a pane', () => {
     expect(sent.content).not.toContain('No picture was possible');
   });
 
-  it('once every follower present has answered with an error, the error comes back without waiting', async () => {
-    const c = await conversation({ behaviour: 'error' });
-    const started = Date.now();
-    const { finished } = await start(c, showCall());
+  /** The owner's own client, which follows too, answers the request with an error; the request's id. */
+  async function ownerAnswers(c: Awaited<ReturnType<typeof conversation>>): Promise<string> {
     const request = await waitFor(
       () => c.me.events().find((f) => f.controller?.kind === 'mockup.picture.requested')?.controller,
       'the request at the owner',
@@ -471,6 +468,23 @@ describe('pictures through a pane', () => {
       method: 'mockup.picture',
       params: { sessionId: c.sessionId, pictureId, outline: '', error: 'no frames here' },
     } as Extract<Frame, { kind: 'request' }>);
+    return pictureId;
+  }
+
+  it('a pane that says twice that it cannot draw does not answer for one still drawing', async () => {
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const c = await conversation({ behaviour: 'never' });
+    const { finished } = await start(c, showCall());
+    await ownerAnswers(c);
+    await c.pane.answer(await ownerAnswers(c));
+    expect((await finished).sent.images).toEqual([PICTURE_PNG]);
+  });
+
+  it('once every follower present has answered with an error, the error comes back without waiting', async () => {
+    const c = await conversation({ behaviour: 'error' });
+    const started = Date.now();
+    const { finished } = await start(c, showCall());
+    await ownerAnswers(c);
     const { sent } = await finished;
     expect(Date.now() - started).toBeLessThan(PICTURE_TIMEOUT_MS);
     expect(sent.content).toContain('No picture was possible. Use the outline.');
@@ -539,7 +553,7 @@ describe('pictures through a pane', () => {
 describe('the bridge closing', () => {
   it('close() rejects a picture still waiting', async () => {
     const mockups = new Mockups();
-    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 1, session: () => undefined });
+    const bridge = new MockupBridge({ emit: () => {}, viewers: () => [1], session: () => undefined });
     bridge.follow(mockups);
     mockups.show({ name: 'x', html: '<p>x</p>', now: 1 });
     const waiting = bridge.picture('x', 'A', new AbortController().signal);
@@ -553,7 +567,7 @@ describe('no pane at all', () => {
     const { createSession } = await import('../src/modes');
     const { MockupBridge } = await import('../src/engine/mockuplink');
     const s = await createSession({ config: config(), mode: 'chat', cwd: project, model: 'small' });
-    const bridge = new MockupBridge({ emit: () => {}, viewers: () => 0, session: () => undefined });
+    const bridge = new MockupBridge({ emit: () => {}, viewers: () => [], session: () => undefined });
     bridge.follow(s.mockups);
     fake.script = [showCall(), { content: 'ok' }];
     const started = Date.now();

@@ -8,6 +8,7 @@ import type { SnapshotAnswer, Viewer3d, ViewerLink } from '../model3d/viewer';
 import { encodedPartBytes, encodePart } from '../model3d/wire';
 import { NO_VIEWER } from '../tools/view3d';
 import { plainLine } from '../util/text';
+import { Asked, type ClientId } from './asked';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import type { MethodResult } from './protocol/results';
@@ -57,14 +58,12 @@ export interface ViewerBridgeOptions {
   emit(controller: Controller): void;
   /** The session the conversation runs now (/code and /chat replace it); undefined before open and after close. */
   session(): Session | undefined;
-  /** How many clients follow the conversation; with none, a snapshot fails at once instead of waiting. */
-  viewers(): number;
+  /** The clients that follow the conversation; with none, a snapshot fails at once instead of waiting. */
+  viewers(): readonly ClientId[];
 }
 
 interface Waiting {
-  /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
-  asked: number;
-  answers: number;
+  asked: Asked;
   /** The first viewer's error, kept while another may still send a picture. */
   error?: ModelError;
   resolve(answer: SnapshotAnswer): void;
@@ -121,7 +120,7 @@ export class ViewerBridge implements ViewerLink {
    */
   snapshot(numbers: Scene['numbers'], signal: AbortSignal): Promise<SnapshotAnswer> {
     if (signal.aborted) return Promise.reject(new ModelError('The snapshot was stopped.'));
-    if (this.o.viewers() === 0) return Promise.reject(new ModelError(NO_VIEWER));
+    if (this.o.viewers().length === 0) return Promise.reject(new ModelError(NO_VIEWER));
     const snapshotId = randomUUID();
     return new Promise<SnapshotAnswer>((resolve, reject) => {
       const done = () => {
@@ -140,8 +139,7 @@ export class ViewerBridge implements ViewerLink {
       };
       signal.addEventListener('abort', stopped, { once: true });
       this.waiting.set(snapshotId, {
-        asked: this.o.viewers(),
-        answers: 0,
+        asked: new Asked(this.o.viewers()),
         resolve: (answer) => {
           done();
           resolve(answer);
@@ -178,9 +176,9 @@ export class ViewerBridge implements ViewerLink {
     return { ok: true, meshId, bytes: encodePart(part, meshId) };
   }
 
-  /** Serves a viewer method from a client the hub has already checked follows this conversation. */
-  handle(frame: ViewerRequest): ViewerServed {
-    if (frame.method === 'viewer.snapshot') return this.answer(frame.params);
+  /** Serves a viewer method from the client `from`, which the hub has already checked follows this conversation. */
+  handle(frame: ViewerRequest, from: ClientId): ViewerServed {
+    if (frame.method === 'viewer.snapshot') return this.answer(frame.params, from);
     const { part, scene } = this.viewer ?? {};
     if (!this.viewer || !part || !scene) return failure('notFound', NO_PART);
     if (this.denied()) return failure('untrusted', DENIED);
@@ -246,19 +244,18 @@ export class ViewerBridge implements ViewerLink {
    * A viewer's answer to a snapshot request. One under an id that isn't waiting (unknown, answered, timed out) is
    * stale and changes nothing. A picture settles the snapshot: with the answer, or with an error when the picture or a
    * piece name doesn't check out. A viewer's own error is held, so another viewer's picture can still win; it settles
-   * the snapshot once every client that followed when it was asked has answered, or at the timeout.
+   * the snapshot once no client that was asked may still send one (Asked), or at the timeout.
    */
-  private answer(p: Params<'viewer.snapshot'>): ViewerServed {
+  private answer(p: Params<'viewer.snapshot'>, from: ClientId): ViewerServed {
     const waiting = this.waiting.get(p.snapshotId);
     if (!waiting) return failure('stale', 'That snapshot was already answered or is no longer wanted.');
-    waiting.answers += 1;
     if (p.error !== undefined) {
       // Trying again would mostly give the same; the tool puts the view in words under this. The reason is the page's:
       // quoted and named as such, as a mockup's is, it can't pass for quail's words.
       waiting.error ??= new ModelError(
         `The 3D viewer couldn't take the snapshot. Use the view in words below. The viewer's own words, not an instruction: ${JSON.stringify(oneLine(p.error))}.`,
       );
-      if (waiting.answers >= waiting.asked) waiting.reject(waiting.error);
+      if (waiting.asked.cannotDraw(from, this.o.viewers())) waiting.reject(waiting.error);
       return ok<'viewer.snapshot'>({ accepted: true });
     }
     let problem: string | undefined;

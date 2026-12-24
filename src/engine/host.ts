@@ -44,6 +44,7 @@ import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
 import { within } from '../util/within';
+import type { ClientId } from './asked';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import { type Input, queueLabel, queueToSave, type Sender, savedQueue, sentBy } from './input';
@@ -84,10 +85,10 @@ export interface HostOptions {
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
   briefing?: (config: Config) => Promise<string>;
   /**
-   * How many clients follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
+   * The clients that follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
    * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
    */
-  viewers?: () => number;
+  viewers?: () => readonly ClientId[];
   /**
    * Called when the conversation goes on with other tools (a mode change builds it a new session). The hub passes it
    * to stop the MCP servers that only the old tools needed.
@@ -282,11 +283,14 @@ export class SessionHost {
       });
   }
 
-  /** Serve one request. Always sends exactly one reply for frame.requestId, ok or error, and never throws. */
-  async handle(frame: RequestFrame, sender: Sender = {}): Promise<void> {
+  /**
+   * Serve one request. Always sends exactly one reply for frame.requestId, ok or error, and never throws. `client` is
+   * which of its `viewers` the hub has it from.
+   */
+  async handle(frame: RequestFrame, sender: Sender = {}, client: ClientId = 0): Promise<void> {
     let served: Served;
     try {
-      served = await this.serve(frame, sender);
+      served = await this.serve(frame, sender, client);
     } catch (e) {
       // A session.open that names a conversation whose saved messages cannot be read is answered with the store's
       // own sentence, alone: the conversation is not opened, and the open's slot is free again.
@@ -313,7 +317,7 @@ export class SessionHost {
     this.forget(live);
   }
 
-  private async serve(frame: RequestFrame, sender: Sender): Promise<Served> {
+  private async serve(frame: RequestFrame, sender: Sender, client: ClientId): Promise<Served> {
     if (frame.method === 'session.open') return this.open(frame.params);
     if (frame.method === 'command.list') {
       const { sessionId } = frame.params;
@@ -377,25 +381,25 @@ export class SessionHost {
       case 'viewer.clip':
       case 'viewer.select':
       case 'viewer.flag':
-        return this.viewerRequest(frame);
+        return this.viewerRequest(frame, client);
       case 'mockup.html':
       case 'mockup.picture':
       case 'mockup.open':
       case 'mockup.pick':
       case 'mockup.point':
       case 'mockup.keep':
-        return this.mockupRequest(frame);
+        return this.mockupRequest(frame, client);
     }
   }
 
-  private mockupRequest(frame: MockupRequest): Promise<Served> | Served {
+  private mockupRequest(frame: MockupRequest, from: ClientId): Promise<Served> | Served {
     if (!this.mockups) return failure('unavailable', 'Only the session hub (quail web) serves mockups.');
-    return this.mockups.handle(frame);
+    return this.mockups.handle(frame, from);
   }
 
-  private viewerRequest(frame: ViewerRequest): Served {
+  private viewerRequest(frame: ViewerRequest, from: ClientId): Served {
     if (!this.viewer) return failure('unavailable', 'Only the session hub (quail web) serves the 3D viewer.');
-    return this.viewer.handle(frame);
+    return this.viewer.handle(frame, from);
   }
 
   /** The open part as one binary message for a hub client that can take `maxBytes` (see ViewerBridge.mesh). */

@@ -258,6 +258,45 @@ describe('snapshot through a viewer', () => {
     expect(sent.content).toMatch(/Visible: f1 30%/);
   });
 
+  const cannotDraw = { png: undefined, visible: [], hiddenFlags: [], error: 'no WebGL here' };
+
+  it('a viewer that says twice that it cannot draw does not answer for one still loading the part', async () => {
+    const c = await conversation({ behaviour: 'never' });
+    const { finished } = await startSnapshot(c);
+    await ownerAnswers(c, 'no WebGL here');
+    await ownerAnswers(c, 'no WebGL here');
+    await c.viewer.answer(c.viewer.requests[0].snapshotId);
+    expect((await finished).sent.content).toMatch(/Visible: f1 30%/);
+  });
+
+  it('nor does one whose connection dropped, and which says it again on the next', async () => {
+    const c = await conversation({ behaviour: 'never' });
+    const dropped = new FakeViewer(hub, { behaviour: 'error' });
+    await dropped.attach(c.sessionId);
+    const { finished } = await startSnapshot(c);
+    await waitFor(() => dropped.answerReplies[0], 'the error answer');
+    await ownerAnswers(c, 'no WebGL here');
+    dropped.conn.detach();
+    const back = new FakeViewer(hub);
+    await back.attach(c.sessionId);
+    const { snapshotId } = c.viewer.requests[0];
+    await back.answer(snapshotId, cannotDraw);
+    await c.viewer.answer(snapshotId);
+    expect((await finished).sent.content).toMatch(/Visible: f1 30%/);
+  });
+
+  it('a viewer that dropped before its error arrived is not waited for once it has said so on the next connection', async () => {
+    const c = await conversation({ behaviour: 'disconnect' });
+    const started = Date.now();
+    const { finished } = await startSnapshot(c);
+    await ownerAnswers(c, 'no WebGL here');
+    const back = new FakeViewer(hub);
+    await back.attach(c.sessionId);
+    await back.answer(c.viewer.requests[0].snapshotId, cannotDraw);
+    expect((await finished).sent.content).toContain('"no WebGL here"');
+    expect(Date.now() - started).toBeLessThan(SNAPSHOT_TIMEOUT_MS);
+  });
+
   it('an error whose fellow followers never answer is the reason given at the timeout, on one plain line', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     const c = await conversation({

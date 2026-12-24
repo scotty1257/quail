@@ -26,6 +26,9 @@ type MeshRequest = Extract<RequestFrame, { method: 'viewer.mesh' }>;
  */
 export const TERMINAL_VIEWER_SESSION = 'terminal';
 
+/** The window's one client for the bridges: one page at a time, and its next connection is the same page. */
+const PAGE = 1;
+
 const VIEWER_METHODS = new Set<string>([
   'viewer.mesh',
   'viewer.snapshot',
@@ -117,7 +120,7 @@ export class TermViewer {
 
   constructor(private readonly o: TermViewerOptions) {
     // While the server runs a page is expected (the browser takes a moment), so a snapshot or a picture waits for one.
-    const viewers = () => (this.server || this.starting ? 1 : 0);
+    const viewers = () => (this.server || this.starting ? [PAGE] : []);
     this.bridge = new ViewerBridge({ emit: (c) => this.emit(c), session: () => o.session(), viewers });
     // Keep saves into the folder of the session the terminal runs now, by its rules, and /undo there reverts it.
     this.mockupBridge = new MockupBridge({ emit: (c) => this.emit(c), viewers, session: () => o.session() });
@@ -307,7 +310,7 @@ export class TermViewer {
       if (frame.params.sessionId !== TERMINAL_VIEWER_SESSION)
         return reply(problem('notFound', "This window shows only the terminal's mockups."));
       try {
-        return reply(await this.mockupBridge.handle(frame));
+        return reply(await this.mockupBridge.handle(frame, PAGE));
       } catch {
         return reply(problem('invalid', 'The mockups could not do that. Reload the page, then try again.'));
       }
@@ -322,7 +325,7 @@ export class TermViewer {
     if (frame.params.sessionId !== TERMINAL_VIEWER_SESSION)
       return reply(problem('notFound', "This window shows only the terminal's 3D viewer."));
     try {
-      if (frame.method !== 'viewer.mesh') return reply(this.bridge.handle(frame));
+      if (frame.method !== 'viewer.mesh') return reply(this.bridge.handle(frame, PAGE));
       const mesh = this.bridge.mesh(out.maxBinaryBytes);
       if (!mesh.ok) return reply(mesh);
       reply({ ok: true, result: { meshId: mesh.meshId, bytes: mesh.bytes.byteLength } });

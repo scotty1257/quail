@@ -12,6 +12,7 @@ import {
   WIDTHS,
 } from '../mockup/store';
 import { plainLine, withoutUnseen } from '../util/text';
+import { Asked, type ClientId } from './asked';
 import { type KeepPlace, keepMockup } from './mockupkeep';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
@@ -36,8 +37,8 @@ export type MockupServed =
 export interface MockupBridgeOptions {
   /** Sends a controller event to every client following the conversation. */
   emit(controller: Controller): void;
-  /** How many clients follow the conversation; with none, a picture is not asked for at all. */
-  viewers(): number;
+  /** The clients that follow the conversation; with none, a picture is not asked for at all. */
+  viewers(): readonly ClientId[];
   /** The host's current session, whose folder, rules and /undo a Keep uses; absent, Keep is refused. */
   session(): KeepPlace | undefined;
 }
@@ -108,9 +109,7 @@ export function checkedOutline(text: string): string {
 interface Waiting {
   /** The version's width in CSS px when it was asked for, which the picture must be drawn at. */
   width: number;
-  /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
-  asked: number;
-  answers: number;
+  asked: Asked;
   /** A pane's error, kept while another may still send a picture: the first with an outline, or else the last. */
   error?: PictureAnswer;
   resolve(answer: PictureAnswer): void;
@@ -162,7 +161,7 @@ export class MockupBridge implements MockupLink {
   }
 
   canDraw(): boolean {
-    return this.o.viewers() > 0;
+    return this.o.viewers().length > 0;
   }
 
   /**
@@ -205,8 +204,7 @@ export class MockupBridge implements MockupLink {
       signal.addEventListener('abort', stopped, { once: true });
       this.waiting.set(pictureId, {
         width,
-        asked: this.o.viewers(),
-        answers: 0,
+        asked: new Asked(this.o.viewers()),
         resolve: (answer) => {
           done();
           resolve(answer);
@@ -220,9 +218,9 @@ export class MockupBridge implements MockupLink {
     });
   }
 
-  /** Serves a mockup method from a client the hub has already checked follows this conversation. */
-  async handle(frame: MockupRequest): Promise<MockupServed> {
-    if (frame.method === 'mockup.picture') return this.answer(frame.params);
+  /** Serves a mockup method from the client `from`, which the hub has already checked follows this conversation. */
+  async handle(frame: MockupRequest, from: ClientId): Promise<MockupServed> {
+    if (frame.method === 'mockup.picture') return this.answer(frame.params, from);
     const mockups = this.mockups;
     if (!mockups) return failure('notFound', NO_MOCKUPS);
     const { set, letter } = frame.params;
@@ -284,16 +282,15 @@ export class MockupBridge implements MockupLink {
    * A pane's answer to a picture request. One under an id that isn't waiting (unknown, answered, timed out) is stale
    * and changes nothing. A picture settles it: with the picture and the outline, or with an error (and an invalid
    * reply) when the PNG doesn't check out. A pane's own error is held, so another pane's picture can still win; it
-   * settles the request once every client that followed when it was asked has answered, or at the timeout. An outline
-   * that isn't one outlineOf writes is replaced whole (checkedOutline).
+   * settles the request once no client that was asked may still send one (Asked), or at the timeout. An outline that
+   * isn't one outlineOf writes is replaced whole (checkedOutline).
    */
-  private answer(p: Params<'mockup.picture'>): MockupServed {
+  private answer(p: Params<'mockup.picture'>, from: ClientId): MockupServed {
     const waiting = this.waiting.get(p.pictureId);
     if (!waiting) return failure('stale', 'That picture was already answered or is no longer wanted.');
-    waiting.answers += 1;
     if (p.error !== undefined) {
       if (!waiting.error?.outline) waiting.error = { outline: checkedOutline(p.outline), error: oneLine(p.error) };
-      if (waiting.answers >= waiting.asked) waiting.resolve(waiting.error);
+      if (waiting.asked.cannotDraw(from, this.o.viewers())) waiting.resolve(waiting.error);
       return ok<'mockup.picture'>({ accepted: true });
     }
     let size: PictureSize | undefined;
