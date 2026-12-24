@@ -1650,6 +1650,19 @@ describe('session host: MCP prompts', () => {
     expect(fake.requests[0].messages.at(-1)?.content).toContain('Say hello to bob.');
   });
 
+  it('starts no turn in a conversation that was closed while the prompt was fetched', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/fake:greet bob' });
+    const typed = host.handle(inv);
+    await host.handle(request('session.close', { sessionId }));
+    await typed;
+    expect(replyFor(inv.requestId)).toMatchObject({
+      ok: false,
+      error: { message: 'The conversation was closed before /fake:greet started, so nothing was sent.' },
+    });
+    expect(controllers('turn.started')).toEqual([]);
+  });
+
   it('answers a missing argument with the usage line and starts no turn', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const inv = request('command.invoke', { sessionId, line: '/fake:greet' });

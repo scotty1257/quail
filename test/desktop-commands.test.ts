@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -500,6 +500,76 @@ describe('files that go back while something else happens (#456)', { timeout: TI
     files.go();
     await rewind.done;
     expect(read('a.txt')).toBe('v2');
+  });
+
+  describe('a command of the owner’s whose conversation is closed before it is ready', () => {
+    beforeEach(() => {
+      vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-commands-closing-')));
+      mkdirSync(commandsDir(), { recursive: true });
+      const shell = 'touch started; for i in $(seq 1 200); do [ -f go ] && break; sleep 0.02; done; echo ready';
+      writeFileSync(join(commandsDir(), 'fix.md'), `Edit a.txt. !\`${shell}\`\n`);
+      mkdirSync(join(skillsDir(), 'demo'), { recursive: true });
+      writeFileSync(join(skillsDir(), 'demo', 'SKILL.md'), '---\nname: demo\ndescription: A demo.\n---\nDo it.\n');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    /** Types /fix after a message and closes the conversation while its shell part runs; `finish` lets that part end. */
+    async function closedMeanwhile() {
+      const opened = await openProject();
+      fake.script = [{ content: 'Hi.' }];
+      await call('turn.submit', { sessionId: opened.sessionId, text: 'hello' });
+      await turnsEnded(1);
+      fake.reset();
+      frames = [];
+      const typed = call('command.invoke', { sessionId: opened.sessionId, line: '/fix' });
+      await waitFor(() => existsSync(join(opened.cwd, 'started')), 'the shell part');
+      expect(await call('session.close', { sessionId: opened.sessionId })).toMatchObject({ ok: true });
+      const finish = async () => {
+        writeFileSync(join(opened.cwd, 'go'), '');
+        const reply = await typed;
+        await new Promise((r) => setTimeout(r, 100));
+        return reply;
+      };
+      return { ...opened, finish };
+    }
+    const refused = (name: string) => ({
+      ok: false,
+      error: {
+        code: 'unavailable',
+        message: `The conversation was closed before ${name} started, so nothing was sent.`,
+      },
+    });
+
+    it('starts no turn, and says so', async () => {
+      const { read, finish } = await closedMeanwhile();
+      fake.script = editing('a.txt', 'v1', 'v2');
+      expect(await finish()).toMatchObject(refused('/fix'));
+      expect(controllers('turn.started')).toEqual([]);
+      expect(fake.requests).toEqual([]);
+      expect(read('a.txt')).toBe('v1');
+    });
+
+    it('leaves alone what was said since the conversation was opened again', async () => {
+      const { cwd, sessionId, finish } = await closedMeanwhile();
+      const again = await call('session.open', { cwd, mode: 'code', resume: sessionId });
+      expect(again).toMatchObject({ ok: true, result: { sessionId } });
+      fake.script = [{ content: 'Noted.' }, { content: 'Fixing.' }];
+      await call('turn.submit', { sessionId, text: 'said since' });
+      await turnsEnded(2); // the first is the one read back
+      const reply = await finish();
+      const saved = loadSessionById(sessionId)?.messages.map((m) => stripContext(m.content));
+      expect(saved?.slice(-4)).toEqual(['hello', 'Hi.', 'said since', 'Noted.']);
+      expect(fake.requests).toHaveLength(1);
+      expect(reply).toMatchObject(refused('/fix'));
+    });
+
+    it('starts no turn when it is a skill', async () => {
+      const { sessionId } = await openProject();
+      const typed = call('command.invoke', { sessionId, line: '/demo the garden' });
+      await call('session.close', { sessionId });
+      expect(await typed).toMatchObject(refused('/demo'));
+      expect(controllers('turn.started')).toEqual([]);
+    });
   });
 
   it.each(['planRestore', 'restore'] as const)(

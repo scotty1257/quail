@@ -593,6 +593,7 @@ export class SessionHost {
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
     if (live.working.size) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
+    if (live.closing) return failure('unavailable', CLOSING);
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok<'turn.submit'>({ turnId: turn.turnId }, () => {
@@ -609,9 +610,11 @@ export class SessionHost {
 
   /**
    * Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. Returns the
-   * turn's id, or undefined when the message waits.
+   * turn's id, or undefined when the message waits, or when the conversation closed while a command got it ready: a turn
+   * there would change files with nobody to see it.
    */
   private startTurn(live: Live, input: Input): string | undefined {
+    if (live.closing) return;
     if (held(live)) {
       live.queue.push(joining(input));
       this.queueChanged(live);
@@ -646,6 +649,8 @@ export class SessionHost {
    */
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
+    // It still waits: the close has saved it, or is about to.
+    if (live.closing) return failure('unavailable', CLOSING);
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     const { heldWith } = live.queue[index];
@@ -729,6 +734,10 @@ export class SessionHost {
 
   /** Runs what a command of the owner's wrote as a turn shown as the typed line, or queues it, and says which. */
   private startCommand(live: Live, input: Input & { line: string }): Served {
+    if (live.closing) {
+      const [cmd] = input.line.split(/\s/, 1);
+      return failure('unavailable', `The conversation was closed before ${cmd} started, so nothing was sent.`);
+    }
     const turnId = this.startTurn(live, { ...input, label: input.line });
     return ok<'command.invoke'>({ ran: true, turn: true, ...optional({ turnId }) });
   }
@@ -1712,6 +1721,9 @@ export function commandList(cwd: string | undefined): MethodResult<'command.list
 function notFound(): Served {
   return failure('notFound', 'No open conversation has that session id. Open a session first.');
 }
+
+/** Said to a message sent after everything in its conversation has stopped, while the close still saves it. */
+const CLOSING = 'This conversation is closing, so the message was not sent. Open it again to send it.';
 
 function busy(message: string): Served {
   return failure('busy', message);

@@ -135,6 +135,34 @@ describe('stopping the engine soon after an answer', () => {
   });
 });
 
+describe('a conversation the page closes while quail still remembers what was said', () => {
+  it.each([
+    ['a message', 'turn.submit', { text: 'One more thing.' }],
+    ['a waiting message', 'queue.send', { index: 0, text: 'and then book the train' }],
+  ])('does not start a turn for %s sent meanwhile', async (_what, method, params) => {
+    hub = newHub({ capture: 'auto' });
+    const c = client();
+    let meanwhile: Promise<string> | undefined;
+    const sessionId = await toRemember(c, () => {
+      meanwhile ??= c.result(method, { sessionId, ...params }).then(
+        () => 'went ahead',
+        (e: Error) => e.message,
+      );
+    });
+    if (method === 'queue.send') {
+      fake.script = [{ content: 'Thinking it over. '.repeat(40), delayMs: 20 }];
+      await c.result('turn.submit', { sessionId, text: 'And I like trains.' });
+      await c.result('turn.submit', { sessionId, text: params.text, queue: true });
+      await c.result('turn.interrupt', { sessionId });
+      await waitFor(() => c.events('turn.ended')[1], 'the stopped turn');
+    }
+    const turns = c.events('turn.started').length;
+    await c.result('session.close', { sessionId });
+    expect(await waitFor(() => meanwhile, 'the message')).toMatch(/closed|closing/);
+    expect(c.events('turn.started')).toHaveLength(turns);
+  });
+});
+
 describe('a conversation still waiting to open when the engine stops', () => {
   it.each(['session.open', 'session.attach'])('is not opened after it (%s)', async (method) => {
     hub = newHub();
