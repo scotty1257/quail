@@ -63,6 +63,11 @@ describe('run_command: reading a secret location always asks', () => {
     'grep --directories=recurse token ~',
     'grep -drecurse token ~',
     'grep -n -d recurse token ../..',
+    'ls -aR ~',
+    'ls --recursive -a ../..',
+    'tree -a ~',
+    'du -ah ~',
+    'fd -H id_rsa ~',
   ])('%j', (command) => {
     expect(reason(command)).toBeTruthy();
     expect(classifyCommand(command, project).safe).toBe(false);
@@ -81,6 +86,11 @@ describe('run_command: ordinary reads do not ask', () => {
     'ls ~',
     'ls -la ~/code',
     'ls ~/code/*',
+    'ls -R src',
+    'ls -lart ~',
+    'tree -a',
+    'du -sh ~',
+    'du -a src',
     'grep -rn foo src',
     'rg foo',
     'rg foo src',

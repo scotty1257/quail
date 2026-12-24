@@ -2091,8 +2091,8 @@ function envGlobReason(word: string, { path, known }: WordPath, root: string): s
     return `may read an environment file outside the project (${word}), and those usually hold secrets`;
 }
 
-/** Programs that read every file under a folder they are given (grep only when told to recurse). */
-const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'tar', 'zip', 'rsync', 'scp']);
+/** Programs that read, or name, every file under a folder they are given (grep, ls and du only when told to). */
+const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'fd', 'tree', 'tar', 'zip', 'rsync', 'scp']);
 const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep']);
 
 /** grep's ways to recurse: `-r`, `-R`, `-rn`, `--recursive`, `-d recurse`, `-drecurse`, `--directories=recurse`. */
@@ -2108,6 +2108,8 @@ function grepRecurses(args: string[]): boolean {
 function readsRecursively([program, ...args]: string[]): boolean {
   if (RECURSIVE_READERS.has(program)) return true;
   if (GREPS.has(program)) return grepRecurses(args);
+  if (program === 'ls') return args.some((a) => /^-[a-zA-Z1]*R/.test(a) || a === '--recursive');
+  if (program === 'du') return args.some((a) => /^-[a-zA-Z]*a/.test(a) || a === '--all');
   if (program === 'cp') return args.some((a) => /^-[a-zA-Z]*[rRa]/.test(a) || a === '--recursive' || a === '--archive');
   return false;
 }
