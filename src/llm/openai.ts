@@ -283,19 +283,34 @@ export interface LlamaTimings {
   draft_n_accepted?: number;
 }
 
+/** A tool call as far as it has streamed in, with the `index` its server gave it, if any. */
+interface StreamedCall {
+  index?: number;
+  id?: string;
+  name: string;
+  args: string;
+}
+
 /**
- * Which call a streamed tool-call delta belongs to. OpenAI sends `index` on every delta; some servers omit it, sending
- * `id` and `name` once and then bare argument pieces, which continue the last call.
+ * The place in `calls` of the call a streamed delta belongs to; `calls.length` when it starts a new one. OpenAI sends
+ * `index` on every delta, but some servers give every parallel call the same one, so there a new id with a name starts
+ * a call too (a new id alone doesn't: other servers make one up for each piece). Some omit `index`, sending `id` and
+ * `name` once and then bare argument pieces, which continue the last call.
  */
 function deltaSlot(
   tc: { index?: number; id?: string; function?: { name?: string } },
-  calls: { id?: string }[],
+  calls: readonly StreamedCall[],
 ): number {
-  if (tc.index !== undefined) return tc.index;
+  const startsNamed = !!tc.function?.name;
+  if (tc.index !== undefined) {
+    const at = calls.findLastIndex((c) => c.index === tc.index);
+    const isAnother = startsNamed && !!tc.id && !!calls[at]?.id && calls[at].id !== tc.id;
+    return at < 0 || isAnother ? calls.length : at;
+  }
   const last = calls.length - 1;
   if (last < 0) return 0;
   if (tc.id && tc.id !== calls[last].id) return calls.length;
-  if (!tc.id && tc.function?.name) return calls.length;
+  if (!tc.id && startsNamed) return calls.length;
   return last;
 }
 
@@ -367,7 +382,7 @@ export class OpenAIBackend implements Backend {
     if (!res.ok || !res.body) await fail(res, r);
 
     const split = new ThinkSplitter();
-    const calls: { id?: string; name: string; args: string }[] = [];
+    const calls: StreamedCall[] = [];
     let content = '';
     let thinking = '';
     let usage: {
@@ -439,7 +454,7 @@ export class OpenAIBackend implements Backend {
       let drafted: DraftedCall | undefined;
       for (const tc of d.tool_calls ?? []) {
         const i = deltaSlot(tc, calls);
-        calls[i] ??= { name: '', args: '' };
+        calls[i] ??= { index: tc.index, name: '', args: '' };
         if (tc.id) calls[i].id = tc.id;
         // Some servers repeat the whole name on every delta, so only append a name that isn't already the call's name.
         if (tc.function?.name && calls[i].name !== tc.function.name) calls[i].name += tc.function.name;
@@ -499,7 +514,7 @@ export class OpenAIBackend implements Backend {
       yield { type: 'text', text: tail.text };
     }
 
-    const named = calls.filter((c) => c?.name);
+    const named = calls.filter((c) => c.name);
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.

@@ -511,6 +511,42 @@ describe('#45: streamed tool calls keep their arguments', () => {
     });
   });
 
+  it('keeps two calls apart that a server streams under one index, each with its own id (#362)', async () => {
+    const done = await toolCallsFrom([
+      { tool_calls: [{ index: 0, id: 'a', function: { name: 'list_dir', arguments: '{"path":' } }] },
+      { tool_calls: [{ index: 0, function: { arguments: '"src"}' } }] },
+      { tool_calls: [{ index: 0, id: 'b', function: { name: 'read_file', arguments: '' } }] },
+      { tool_calls: [{ index: 0, function: { arguments: '{"path":"a' } }] },
+      { tool_calls: [{ index: 0, id: 'b', function: { arguments: '.ts"}' } }] },
+      { tool_calls: [{ index: 1, id: 'c', function: { name: 'read_file', arguments: '{"path":"b.ts"}' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [
+        { function: { name: 'list_dir', arguments: { path: 'src' } } },
+        { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+        { function: { name: 'read_file', arguments: { path: 'b.ts' } } },
+      ],
+    });
+  });
+
+  it('keeps one call whole when its pieces bring new ids but no name, or its id comes late (#362)', async () => {
+    for (const ids of [
+      ['a', 'b', 'c'],
+      [undefined, 'a', 'a'],
+    ]) {
+      const done = await toolCallsFrom([
+        { tool_calls: [{ index: 0, id: ids[0], function: { name: 'read_file', arguments: '{"path":' } }] },
+        { tool_calls: [{ index: 0, id: ids[1], function: { arguments: '"a.' } }] },
+        { tool_calls: [{ index: 0, id: ids[2], function: { arguments: 'ts"}' } }] },
+      ]);
+      expect(done).toMatchObject({
+        type: 'done',
+        toolCalls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+      });
+    }
+  });
+
   it('reads arguments whose string holds a raw newline or tab, in any split (#317)', async () => {
     const done = await toolCallsFrom([
       {
