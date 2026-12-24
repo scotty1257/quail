@@ -1,5 +1,5 @@
 import { expandEnvRefs, missingEnvRefs } from '../util/childenv';
-import { holdsSignIn, shownHost, withShownAddresses } from '../util/http';
+import { holdsSignIn, shownHost, withoutOwnKey, withShownAddresses } from '../util/http';
 import { headText } from '../util/text';
 import {
   type McpServerConfig,
@@ -154,7 +154,8 @@ export class HttpTransport implements McpTransport {
         : res.status === 401 || res.status === 403
           ? ' (check headers / token)'
           : '';
-      return fail(`HTTP ${res.status}${auth}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+      const reply = withoutOwnKey(await res.text().catch(() => ''), this.cfg.url!, true);
+      return fail(`HTTP ${res.status}${auth}: ${reply.slice(0, 200)}`);
     }
     const type = res.headers.get('content-type') ?? '';
     if (type.includes('text/event-stream') && res.body) {
@@ -174,7 +175,7 @@ export class HttpTransport implements McpTransport {
     }
     this.events.onText(text);
     // As with a stream: nothing more is coming, so a request this left unanswered would wait out its whole timeout.
-    fail(unansweredWhy(text, type));
+    fail(unansweredWhy(withoutOwnKey(text, this.cfg.url!, true), type));
   }
 }
 

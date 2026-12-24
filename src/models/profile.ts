@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { profilesDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
+import { holdsSignIn, shownAddress, withShownAddresses } from '../util/http';
 
 /**
  * A profile pins everything about one model on one machine that decides whether its KV cache survives: the exact
@@ -187,10 +188,15 @@ async function requestJson<T>(
     if (!res.ok) return { error: `HTTP ${res.status}` };
     return { value: (await res.json()) as T };
   } catch (e) {
-    const name = (e as Error).name;
-    return { error: name === 'TimeoutError' || name === 'AbortError' ? timedOut(ms) : (e as Error).message };
+    const { name, message } = e as Error;
+    if (name === 'TimeoutError' || name === 'AbortError') return { error: timedOut(ms) };
+    if (holdsSignIn(url)) return { error: "quail can't use an address with a user name or password in it" };
+    return { error: withShownAddresses(message) };
   }
 }
+
+/** What to do about a server that quail never asks, because of the sign-in in its address at `place`. */
+const withoutSignIn = (place: string) => `take the user name and password out of ${place}`;
 
 const timedOut = (ms: number) => `timed out after ${ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${ms}ms`}`;
 
@@ -219,9 +225,11 @@ async function checkOllama(p: OllamaProfile, host: string, o: { deep?: boolean }
       {
         name: 'Ollama reachable',
         ok: false,
-        expected: host,
+        expected: shownAddress(host),
         actual: reply.error,
-        fix: 'start Ollama (`ollama serve` or the app)',
+        fix: holdsSignIn(host)
+          ? withoutSignIn(p.host ? '`host` in the profile' : '`host` in config.toml')
+          : 'start Ollama (`ollama serve` or the app)',
       },
     ];
   checks.push({
@@ -377,9 +385,9 @@ async function checkLlamaServer(p: LlamaServerProfile): Promise<Check[]> {
       {
         name: 'llama-server reachable',
         ok: false,
-        expected: root,
+        expected: shownAddress(root),
         actual: reply.error,
-        fix: `quail profile serve ${p.id}`,
+        fix: holdsSignIn(root) ? withoutSignIn('`url` in the profile') : `quail profile serve ${p.id}`,
       },
     ];
   const checks: Check[] = [];

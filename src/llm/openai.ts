@@ -1,6 +1,6 @@
 import type { Message, ToolCall } from 'ollama';
 import { missingKeyAdvice, refusedKeyAdvice, signInAddressAdvice } from '../advice';
-import { holdsSignIn, shownAddress } from '../util/http';
+import { holdsSignIn, shownAddress, withoutOwnKey } from '../util/http';
 import {
   abortError,
   type Backend,
@@ -327,7 +327,7 @@ const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|
 const HTML_PAGE = /^\s*<(?:!doctype|html)/i;
 
 async function fail(res: Response, r: RemoteModel): Promise<never> {
-  const body = await res.text().catch(() => '');
+  const body = withoutOwnKey(await res.text().catch(() => ''), r.baseUrl);
   const s = res.status;
   if (HTML_PAGE.test(body))
     throw new RemoteError(

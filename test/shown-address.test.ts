@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { signInAddressAdvice } from '../src/advice';
 import { DEFAULTS } from '../src/config';
 import { modelChecks } from '../src/doctor/models';
@@ -8,9 +10,11 @@ import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
 import { type RemoteModel, setProviders } from '../src/llm/providers';
 import { HttpTransport } from '../src/mcp/http';
+import { checkProfile } from '../src/models/profile';
 import { ProviderStartError, startableProvider } from '../src/models/providerstart';
 import { imageGenTool } from '../src/tools/imagegen';
-import { holdsSignIn, shownAddress, shownHost, withShownAddresses } from '../src/util/http';
+import { webSearchTool } from '../src/tools/web';
+import { holdsSignIn, shownAddress, shownHost, withoutOwnKey, withShownAddresses } from '../src/util/http';
 
 /*
  * An address in a config can hold a key: a user name and password, or `?key=…`. An error is kept in the conversation
@@ -60,6 +64,62 @@ describe('shownAddress', () => {
   });
 });
 
+describe('a password with a slash in it, which ends the host early', () => {
+  it('does not read as the path', () => {
+    expect(shownAddress('http://hidden-user:12/hidden-word@gpu-box:8080/v1')).toBe("an address quail can't read");
+    expect(shownHost('https://hidden-user/hidden-word@mcp.test/s')).toBe("an address quail can't read");
+  });
+
+  it('does not either when the slash is its last character', () => {
+    expect(shownAddress('http://hidden-user:12/@gpu-box:8080/v1')).toBe("an address quail can't read");
+    expect(shownHost('https://hidden-word/@mcp.test/s')).toBe("an address quail can't read");
+  });
+
+  it('makes an address that can’t be read one with a sign-in in it', () => {
+    expect(holdsSignIn('http://hidden-user:a/hidden-word@gpu-box:8080')).toBe(true);
+    expect(holdsSignIn('http://[bad/v1')).toBe(false);
+  });
+
+  it('is told from a path that names an owner', () => {
+    expect(shownAddress('https://mcp.test/@owner/server')).toBe('https://mcp.test/@owner/server');
+    expect(shownHost('https://mcp.test/@owner/server')).toBe('https://mcp.test/…');
+  });
+});
+
+describe('withoutOwnKey', () => {
+  it('hides the key in what a server says about its own address', () => {
+    const url = 'https://mcp.test/s/hidden-key/mcp?token=hidden-word';
+    expect(withoutOwnKey('Cannot POST /s/hidden-key/mcp', url, true)).toBe('Cannot POST …');
+    expect(withoutOwnKey('no route for /s/hidden-key/mcp?token=hidden-word', url, true)).toBe('no route for …');
+    expect(withoutOwnKey('no route for /v1?key=hidden-key', 'http://gpu-box/v1?key=hidden-key')).toBe(
+      'no route for /v1…',
+    );
+  });
+
+  it('hides the key by itself too, as a web page or an error quotes it', () => {
+    const url = 'https://mcp.test/s/hidden-key/mcp?v=1&token=hidden%2Bword';
+    expect(withoutOwnKey('<pre>Cannot POST /s/hidden-key/mcp?v=1&amp;token=hidden%2Bword</pre>', url, true)).toBe(
+      '<pre>Cannot POST …?v=1&amp;token=…</pre>',
+    );
+    expect(withoutOwnKey('{"error":"no server at \\/hidden-key\\/mcp"}', url, true)).toBe(
+      '{"error":"no server at \\/…\\/mcp"}',
+    );
+    expect(withoutOwnKey('version 1: token hidden+word has expired', url, true)).toBe('version 1: token … has expired');
+    // Without its escapes, from the path as well, and from a query that is the key alone.
+    expect(withoutOwnKey('no server hidden+key==', 'https://mcp.test/s/hidden%2Bkey%3D%3D/mcp', true)).toBe(
+      'no server …',
+    );
+    expect(withoutOwnKey('unknown token hidden-key', 'https://mcp.test/mcp?hidden-key', true)).toBe('unknown token …');
+    expect(withoutOwnKey('unknown token hidden+key==', 'https://mcp.test/mcp?hidden%2Bkey==', true)).toBe(
+      'unknown token …',
+    );
+    // A % that escapes nothing leaves the other escapes readable.
+    expect(withoutOwnKey('unknown token 100%hidden+key', 'https://mcp.test/mcp?token=100%hidden%2Bkey', true)).toBe(
+      'unknown token …',
+    );
+  });
+});
+
 describe('withShownAddresses', () => {
   it('shows each address in a sentence that way, and leaves the sentence as it was', () => {
     expect(withShownAddresses(`No answer from ${LEAKY}.`)).toBe('No answer from http://127.0.0.1:9/v1.');
@@ -76,6 +136,39 @@ describe('withShownAddresses', () => {
 });
 
 describe('an error that names a server', () => {
+  it('is as careful when a profile does not match', async () => {
+    const at = `http://hidden-user:a'hidden-word@127.0.0.1:9`;
+    const checks = [
+      ...(await checkProfile({ backend: 'ollama', host: at, env: {} } as never, at)),
+      ...(await checkProfile({ backend: 'llama-server', id: 'x', url: at, args: [] } as never, at)),
+    ];
+    expect(checks.map((c) => c.expected)).toEqual(['http://127.0.0.1:9', 'http://127.0.0.1:9']);
+    expect(JSON.stringify(checks)).not.toMatch(/hidden/);
+  });
+
+  it.each(['http://hidden-user:hidden-word@127.0.0.1:9', 'http://hidden-user:a/hidden-word@127.0.0.1:9'])(
+    'is as careful when a web search asks SearXNG at %s',
+    async (searxngUrl) => {
+      const web = { ...DEFAULTS.web, provider: 'searxng', searxngUrl };
+      const ctx = { config: { ...structuredClone(DEFAULTS), web }, signal: AbortSignal.timeout(5000) };
+      const error = await webSearchTool.run({ query: 'x' } as never, ctx as never).catch((e: Error) => e);
+      expect((error as Error).message).toContain('web.searxngUrl');
+      expect((error as Error).message).not.toMatch(/hidden/);
+    },
+  );
+
+  it('gives no advice to start a server whose address it can’t use', async () => {
+    const at = 'http://hidden-user:hidden-word@127.0.0.1:9';
+    const checks = [
+      ...(await checkProfile({ backend: 'ollama', host: at, env: {} } as never, at)),
+      ...(await checkProfile({ backend: 'llama-server', id: 'x', url: at, args: [] } as never, at)),
+    ];
+    expect(checks.map((c) => c.fix)).toEqual([
+      'take the user name and password out of `host` in the profile',
+      'take the user name and password out of `url` in the profile',
+    ]);
+  });
+
   it.each([
     ['an OpenAI-compatible provider', new OpenAIBackend(remote(QUERY)), 'http://127.0.0.1:9/v1'],
     ['Ollama', new OllamaBackend('http://127.0.0.1:9'), 'http://127.0.0.1:9'],
@@ -123,6 +216,41 @@ describe('an error that names a server', () => {
     });
     expect(why).toMatch(/^can't reach http:\/\/127\.0\.0\.1:9\/…: /);
     expect(why).not.toMatch(/hidden/);
+  });
+});
+
+describe('a server that repeats its own address in an error', () => {
+  let server: Server;
+  let root: string;
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const isPage = req.url?.startsWith('/page');
+      res.writeHead(isPage ? 200 : 404, { 'content-type': 'text/plain' }).end(`Cannot ${req.method} ${req.url}`);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => void server.close());
+
+  const mcpFailure = (url: string) =>
+    new Promise<string>((resolve) => {
+      const events = {
+        onRequestOpened: () => true,
+        onRequestFailed: (_: number, reason: string) => resolve(reason),
+        onText: () => {},
+      };
+      new HttpTransport({ url }, events as never).send({ jsonrpc: '2.0', id: 1, method: 'initialize' } as never);
+    });
+
+  it('has the key taken out of it for an MCP server', async () => {
+    expect(await mcpFailure(`${root}/s/hidden-key/mcp?token=hidden-word`)).toBe('HTTP 404: Cannot POST …');
+    expect(await mcpFailure(`${root}/page/hidden-key`)).toBe('the reply was not JSON: Cannot POST …');
+  });
+
+  it('has the key taken out of it for a provider', async () => {
+    const { message } = await failure(new OpenAIBackend(remote(`${root}/v1?key=hidden-key`)));
+    expect(message).toMatch(/^corp 404: Cannot POST \/v1/);
+    expect(message).not.toMatch(/hidden/);
   });
 });
 

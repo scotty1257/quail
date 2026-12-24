@@ -5,7 +5,7 @@ import { storedKey } from '../config/credentials';
 import { buildPageCard, type PageCard } from '../interaction/card';
 import { buildSources } from '../interaction/citations';
 import { countOf } from '../util/count';
-import { USER_AGENT } from '../util/http';
+import { holdsSignIn, USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
 import { type PageMeta, pageMeta, pageTitle, writtenTitle } from './pagemeta';
 import { pageText } from './pagetext';
@@ -94,6 +94,9 @@ async function searchProviderHits(c: Config, query: string, n: number, signal: A
     return firecrawlHits(await r.json());
   }
   if (provider === 'searxng') {
+    // fetch refuses such an address in an error that quotes it.
+    if (holdsSignIn(c.web.searxngUrl))
+      throw new Error("quail can't use an address with a user name or password in it: take that out of web.searxngUrl");
     const r = await fetch(`${c.web.searxngUrl.replace(/\/$/, '')}/search?format=json&q=${encodeURIComponent(query)}`, {
       headers: { 'User-Agent': UA },
       signal: timeout,
