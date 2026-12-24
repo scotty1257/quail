@@ -34,6 +34,11 @@ export interface Input {
   /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
   label?: string;
   /**
+   * In the queue: its name for the clients (queue.updated), so that what one asks of it never falls to another message
+   * with the same words. Random and not saved: a name from before a restart is nobody's.
+   */
+  id?: string;
+  /**
    * In the queue: only the owner starts it (SessionHost.sendQueued), whatever else ends. Stop left it waiting, or it
    * came back with a saved conversation, and may be weeks old. The messages held back at the same moment share the
    * value, and sending one of them lets just those follow it. Not saved: every message that comes back is held.
@@ -93,7 +98,9 @@ const savedInputSchema = z
  * the hooks said of a message is not kept: they are asked again when it is sent.
  */
 export function queueToSave(queue: readonly Input[]): string | null {
-  return queue.length ? JSON.stringify(queue.map(({ hooked: _asked, heldWith: _held, ...input }) => input)) : null;
+  return queue.length
+    ? JSON.stringify(queue.map(({ hooked: _asked, id: _id, heldWith: _held, ...input }) => input))
+    : null;
 }
 
 /** The messages queueToSave wrote, in their order; what is not a message is left out. */

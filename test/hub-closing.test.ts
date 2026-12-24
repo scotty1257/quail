@@ -212,7 +212,17 @@ describe('a queued message when its conversation closes', () => {
     await c.result('turn.interrupt', { sessionId });
     await waitFor(() => c.events('turn.ended')[0], 'the stopped turn');
   }
-  const waiting = (c: ReturnType<typeof client>) => c.events('queue.updated').at(-1);
+  const queue = (c: ReturnType<typeof client>) => {
+    const frame = c.events('queue.updated').at(-1);
+    return frame?.kind === 'queue.updated' ? frame : undefined;
+  };
+  /** What the page shows as waiting; the messages' ids are random. */
+  const waiting = (c: ReturnType<typeof client>) => {
+    const frame = queue(c);
+    if (!frame) return undefined;
+    const { ids: _random, ...shown } = frame;
+    return shown;
+  };
   const texts = () => fake.requests.map((r) => String(r.messages.at(-1)?.content));
   const sent = (text: string) => waitFor(() => (texts().at(-1)?.includes(text) ? true : undefined), text);
   /** Every turn and command has ended. */
@@ -479,6 +489,57 @@ describe('a queued message when its conversation closes', () => {
       await new Promise((r) => setTimeout(r, 60));
       expect(left()).toEqual([]);
       expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [LEFT[0]], forOwner: [0] });
+    });
+  });
+
+  describe('with the same words as another one', () => {
+    /** Two from before a restart, and one since with the first one's words, all held back; and what the page shows. */
+    async function twins() {
+      hub = newHub();
+      const sessionId = await queuedBehind(client(), { text: 'run it' }, { text: 'and push' });
+      await hub.closeAll();
+      hub = newHub();
+      const c = client();
+      await c.result('session.open', { cwd: root, resume: sessionId });
+      fake.script = [{ hang: true }, { content: 'Ran.' }];
+      await c.result('turn.submit', { sessionId, text: 'new one' });
+      await sent('new one');
+      await c.result('turn.submit', { sessionId, text: 'run it', queue: true });
+      await c.result('turn.interrupt', { sessionId });
+      await quiet();
+      const { items = [], ids = [] } = queue(c) ?? {};
+      expect(items).toEqual(['run it', 'and push', 'run it']);
+      expect(new Set(ids).size).toBe(3);
+      return { c, sessionId, newest: { sessionId, index: 2, text: 'run it', id: ids[2] } };
+    }
+    const older = { kind: 'queue.updated', items: ['run it', 'and push'], forOwner: [0, 1] };
+
+    it('is sent once: the same Send again, from a list that is out of date, sends nothing', async () => {
+      const { c, newest } = await twins();
+      const asked = fake.requests.length;
+      await c.result('queue.send', newest);
+      await quiet();
+      expect(await c.result('queue.send', newest)).toEqual({ turnId: null });
+      await new Promise((r) => setTimeout(r, 60));
+      expect(fake.requests).toHaveLength(asked + 1);
+      expect(waiting(c)).toEqual(older);
+    });
+
+    it('from a page that sends no id, is found by its place and words, as before there were ids', async () => {
+      const { c, newest } = await twins();
+      const { id: _none, ...named } = newest;
+      expect(await c.result('queue.recall', named)).toEqual({ text: 'run it' });
+      expect(waiting(c)).toEqual(older);
+      // The next one with those words, at that place or before it.
+      expect(await c.result('queue.recall', named)).toEqual({ text: 'run it' });
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: ['and push'], forOwner: [0] });
+    });
+
+    it('is dropped once, however often Drop is pressed', async () => {
+      const { c, newest } = await twins();
+      const [first, second] = await Promise.all([c.result('queue.recall', newest), c.result('queue.recall', newest)]);
+      expect([first, second]).toEqual([{ text: 'run it' }, { text: null }]);
+      expect(waiting(c)).toEqual(older);
     });
   });
 

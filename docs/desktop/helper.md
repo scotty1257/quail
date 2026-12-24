@@ -311,9 +311,10 @@ replayed.
 ## Protocol 1.20
 
 1.20 adds one method and changes no earlier shape. `queue.send` runs a queued message now, named as `queue.recall`
-names one: its place (`index`) and its words (`text`), both required. What waits when the owner stops a turn never starts
-on its own, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or `{ "turnId": null }`
-when that message is no longer queued and nothing starts. While a turn runs it is refused as `busy`.
+names one: its place (`index`) and its words (`text`), both required, and from 1.25 its `id`. What waits when the owner
+stops a turn never starts on its own, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or
+`{ "turnId": null }` when that message is no longer queued and nothing starts. While a turn runs it is refused as
+`busy`.
 
 ## Protocol 1.21
 
@@ -367,6 +368,11 @@ them all has no `more`. `after`, the uid of the last memory a reply gave, asks f
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
 commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
 names it in `turnId`; without one, the command waits in the queue.
+
+A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
+`id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it
+they take the nearest one with the same words, which may be another. An id is good for as long as the conversation stays
+open in the engine that gave it.
 
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is

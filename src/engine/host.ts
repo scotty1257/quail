@@ -438,7 +438,7 @@ export class SessionHost {
       ...savedConversation(resumed),
     });
     // Messages that were waiting when it closed wait again, and only the owner sends them.
-    const queue = heldBack(savedQueue(resumed?.queued ?? null));
+    const queue = heldBack(savedQueue(resumed?.queued ?? null).map(joining));
     const live: Live = {
       session,
       seq: 0,
@@ -570,7 +570,7 @@ export class SessionHost {
 
   private submit(live: Live, input: Input, queue = false): Served {
     if (held(live) && queue) {
-      live.queue.push(input);
+      live.queue.push(joining(input));
       return ok<'turn.submit'>({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
@@ -595,7 +595,7 @@ export class SessionHost {
    */
   private startTurn(live: Live, input: Input): string | undefined {
     if (held(live)) {
-      live.queue.push(input);
+      live.queue.push(joining(input));
       this.queueChanged(live);
       return;
     }
@@ -611,7 +611,7 @@ export class SessionHost {
    * words is the one, and none at all means it has gone to quail already.
    */
   private recall(live: Live, at?: QueuedName): Served {
-    const index = queuedAt(live.queue.map(queueLabel), at);
+    const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.recall'>({ text: null });
     const [input] = live.queue.splice(index, 1);
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
@@ -628,7 +628,7 @@ export class SessionHost {
    */
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
-    const index = queuedAt(live.queue.map(queueLabel), at);
+    const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     const { heldWith } = live.queue[index];
     // Sending one says nothing about the ones held back at another time, so those still wait.
@@ -1345,6 +1345,9 @@ async function readied(session: Session, input: Input): Promise<Readied> {
   return readyMessage(session, draft, messageSender(input.mentions ?? {}));
 }
 
+/** A message as it joins the queue. */
+const joining = (input: Input): Input => ({ ...input, id: randomUUID() });
+
 /** Holds back the messages that aren't yet, all of them together (Input.heldWith). */
 function heldBack(queue: Input[]): Input[] {
   const heldWith = Symbol('held back');
@@ -1354,7 +1357,13 @@ function heldBack(queue: Input[]): Input[] {
 /** The frame that lists the messages waiting in a conversation. */
 const queueFrame = ({ queue }: Live) => {
   const forOwner = queue.flatMap((input, i) => (input.heldWith ? [i] : []));
-  return { kind: 'queue.updated' as const, items: queue.map(queueLabel), ...(forOwner.length ? { forOwner } : {}) };
+  const ids = queue.map((input) => input.id ?? '');
+  return {
+    kind: 'queue.updated' as const,
+    items: queue.map(queueLabel),
+    ...(ids.length ? { ids } : {}),
+    ...(forOwner.length ? { forOwner } : {}),
+  };
 };
 
 /**
@@ -1384,8 +1393,18 @@ function mustWait(live: Live, cmd: string): string {
   return `${cmd} has to wait until quail has ${done}. ${wait}`;
 }
 
-/** A queued message as a client names it: its place in the queue when the client saw it, and its words. */
-type QueuedName = { index: number; text: string };
+/**
+ * A queued message as a client names it: its place in the queue when the client saw it, its words, and its id (1.25),
+ * which an older page doesn't send.
+ */
+type QueuedName = { index: number; text: string; id?: string };
+
+/** Where in the queue the message a client names is. With an id it is that message or none; else see queuedAt. */
+function queuedIndex(queue: readonly Input[], at?: QueuedName): number | undefined {
+  if (at?.id === undefined) return queuedAt(queue.map(queueLabel), at);
+  const index = queue.findIndex((input) => input.id === at.id);
+  return index < 0 ? undefined : index;
+}
 
 /**
  * Where in the queue `queue.recall` takes from: the newest message when the client names none; else the message

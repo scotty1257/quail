@@ -112,6 +112,8 @@ export interface ComposerContext {
   held: boolean;
   /** The messages queued, as the engine last said. */
   queue: readonly string[];
+  /** Their ids, in the same order, when the engine gives them. */
+  queueIds?: readonly string[];
   /** The page's own send in place of a conversation's: home's. */
   onSend?: SendTo;
 }
@@ -452,7 +454,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     async takeQueued(index, o = {}) {
       const { sessionId } = ctx;
-      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index) : undefined;
+      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index, ctx.queueIds) : undefined;
       if (!params || ctx.held) return;
       const back = await recalled(params);
       // The pressed row leaves the page, so the keyboard goes on in the box.
@@ -463,7 +465,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     async sendQueued(index) {
       const { sessionId } = ctx;
-      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index) : undefined;
+      const params = sessionId ? queuedRecall(sessionId, ctx.queue, index, ctx.queueIds) : undefined;
       if (!params || sendingQueued) return;
       sendingQueued = true;
       const taken = deps.onSending?.();

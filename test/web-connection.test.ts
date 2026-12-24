@@ -750,8 +750,14 @@ describe('applyFrame', () => {
     s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }), 0);
     expect(s.queue).toEqual(['next']);
     expect(s.queueForOwner).toEqual([]);
-    s = applyFrame(s, at(6, { kind: 'queue.updated', items: ['old', 'next'], forOwner: [0] }), 0);
+    expect(s.queueIds).toEqual([]);
+    const ids = ['a1', 'b2'];
+    s = applyFrame(s, at(6, { kind: 'queue.updated', items: ['old', 'next'], ids, forOwner: [0] }), 0);
     expect(s.queueForOwner).toEqual([0]);
+    expect(s.queueIds).toEqual(ids);
+    // An engine that gives no ids: the ones from before are not kept for its messages.
+    const old = applyFrame(s, at(7, { kind: 'queue.updated', items: ['next'] }), 0);
+    expect(old.queueIds).toEqual([]);
     s = applyFrame(
       s,
       at(7, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),

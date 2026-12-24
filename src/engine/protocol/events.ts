@@ -452,12 +452,14 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   /**
-   * The messages that wait, oldest first. `forOwner` (1.25) is the places in `items` of those that go only when a client
-   * sends one (`queue.send`), whatever turn ends; left out when there are none.
+   * The messages that wait, oldest first. `ids` (1.25) names each of `items`, in their order, for `queue.send` and
+   * `queue.recall`. `forOwner` (1.25) is the places in `items` of those that go only when a client sends one, whatever
+   * turn ends. Each is left out when it would be empty.
    */
   z.strictObject({
     kind: z.literal('queue.updated'),
     items: z.array(z.string()),
+    ids: z.array(z.string()).optional(),
     forOwner: z.array(z.number().int().nonnegative()).optional(),
   }),
   /**

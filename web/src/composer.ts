@@ -320,18 +320,21 @@ export function recalledFrom(
 }
 
 /**
- * The `queue.recall` params for the queued message the owner pressed, to edit or to drop: its place and the words
- * shown there. The queue moves as turns start, so the engine takes that message where it went, or none once it has
- * gone to quail; never the one that happens to be at that place now. Undefined for a place the page shows no message
- * at: a place without words would name no message, and the engine refuses it.
+ * The `queue.recall` params for the queued message the owner pressed, to edit or to drop: its place, the words shown
+ * there and its id, when the engine gave one. The queue moves as turns start, so the engine takes that message where it
+ * went, or none once it has gone to quail; never the one that happens to be at that place now. Undefined for a place
+ * the page shows no message at: a place without words would name no message, and the engine refuses it.
  */
 export function queuedRecall(
   sessionId: string,
   queue: readonly string[],
   index: number,
-): { sessionId: string; index: number; text: string } | undefined {
+  ids: readonly string[] = [],
+): { sessionId: string; index: number; text: string; id?: string } | undefined {
   const text = queue[index];
-  return Number.isInteger(index) && index >= 0 && text !== undefined ? { sessionId, index, text } : undefined;
+  if (!Number.isInteger(index) || index < 0 || text === undefined) return undefined;
+  const id = ids[index];
+  return { sessionId, index, text, ...(id === undefined ? {} : { id }) };
 }
 
 /**

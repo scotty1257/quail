@@ -172,7 +172,20 @@ describe('a queued message recalled to the composer', () => {
   });
 
   it('is asked for by its place and its words when pressed, so the engine takes that one or none', () => {
-    expect(queuedRecall('s1', ['first', 'second', 'first'], 2)).toEqual({ sessionId: 's1', index: 2, text: 'first' });
+    // As an engine before 1.25 needs it, which refuses a name it does not know: no id at all.
+    const asked = { sessionId: 's1', index: 2, text: 'first' };
+    expect(queuedRecall('s1', ['first', 'second', 'first'], 2)).toStrictEqual(asked);
+    expect(queuedRecall('s1', ['first', 'second', 'first'], 2, [])).toStrictEqual(asked);
+  });
+
+  it('is asked for by its id too when the engine gave one, since two can have the same words', () => {
+    const ids = ['a1', 'b2', 'c3'];
+    expect(queuedRecall('s1', ['first', 'second', 'first'], 2, ids)).toEqual({
+      sessionId: 's1',
+      index: 2,
+      text: 'first',
+      id: 'c3',
+    });
   });
 
   it('is not asked for at a place the page shows nothing, which would name no message', () => {

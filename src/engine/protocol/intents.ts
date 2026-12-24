@@ -44,6 +44,17 @@ const decisionId = z.string().min(1);
 const absolutePath = z.string().refine((path) => path.startsWith('/'), 'must be an absolute path');
 
 /**
+ * The queued message a client names: its place and words as the client saw them and, from 1.25, its id (queue.updated).
+ * With the id the engine takes that very message or none, where two may have the same words.
+ */
+const queuedMessage = z.strictObject({
+  sessionId,
+  index: z.number().int().nonnegative(),
+  text: z.string(),
+  id: z.string().optional(),
+});
+
+/**
  * The params of each client → helper method. Every object is strict: a field the method doesn't name is an error,
  * so a client can't smuggle a shell command or a filesystem path into a method that has none.
  */
@@ -105,19 +116,16 @@ export const methodSchemas = {
   'session.setAuto': z.strictObject({ sessionId, auto: z.boolean() }),
   /**
    * A queued message back to the composer: the newest (↑), or the one named by both its place (`index`, oldest first)
-   * and its words (`text`, what the client saw there), to edit or drop. The queue moves as turns start, so the engine
-   * takes that message where it went, or nothing once it is no longer queued. Half a name is refused: a place alone
-   * would take whichever message sits there now, and words alone the newest.
+   * and its words (`text`, what the client saw there), to edit or drop (see queuedMessage for its id). The queue moves
+   * as turns start, so the engine takes that message where it went, or nothing once it is no longer queued. Half a name
+   * is refused: a place alone would take whichever message sits there now, and words alone the newest.
    */
-  'queue.recall': z.union([
-    z.strictObject({ sessionId }),
-    z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
-  ]),
+  'queue.recall': z.union([z.strictObject({ sessionId }), queuedMessage]),
   /**
    * 1.20: runs a queued message now, named as `queue.recall` names one. What a stopped turn left waiting never starts
    * on its own, so this is how the owner sends it. Refused as busy while a turn runs.
    */
-  'queue.send': z.strictObject({ sessionId, index: z.number().int().nonnegative(), text: z.string() }),
+  'queue.send': queuedMessage,
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   /** With a `sessionId` (1.16), the reply's `own` list adds that conversation's project commands and skills. */
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),

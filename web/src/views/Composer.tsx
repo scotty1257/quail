@@ -514,6 +514,7 @@ export function Composer({
   sessionId,
   busy = false,
   queue = [],
+  queueIds,
   queueForOwner,
   onError,
   footer,
@@ -534,6 +535,8 @@ export function Composer({
   sessionId?: string;
   busy?: boolean;
   queue?: string[];
+  /** The id of each message in `queue` (ConversationState.queueIds). */
+  queueIds?: readonly string[];
   /** The places in `queue` of those only the owner sends (ConversationState.queueForOwner). */
   queueForOwner?: readonly number[];
   /** Says why a send failed; the text is already back in the box. */
@@ -559,7 +562,7 @@ export function Composer({
   beforeSend?: ReactNode;
 }): ReactNode {
   const composer = useComposerController({ connection, onError, onDraftChange }, controller);
-  composer.setContext({ sessionId, held, queue, onSend });
+  composer.setContext({ sessionId, held, queue, queueIds, onSend });
   const { text, attached, menu, rows, sections, selected, sends, suggestion } = useComposerSnapshot(composer);
   /** The attachment open in the viewer, by id. */
   const [viewing, setViewing] = useState<string>();

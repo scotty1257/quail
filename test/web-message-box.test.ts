@@ -366,6 +366,15 @@ describe('a queued message that a stopped turn left waiting', () => {
     expect(errors).toEqual(['Quail is working.']);
   });
 
+  it('is named by its id, to send it and to drop it', async () => {
+    const ids: unknown[] = [];
+    const a = composer('a', { request: async (_method, params) => void ids.push((params as { id?: string }).id) });
+    a.c.setContext({ sessionId: 'a', held: false, queue: ['same', 'same'], queueIds: ['a1', 'b2'] });
+    await a.c.sendQueued(1);
+    await a.c.takeQueued(0, { drop: true });
+    expect(ids).toEqual(['b2', 'a1']);
+  });
+
   it('goes once when Send is pressed twice, and can be pressed again after an answer', async () => {
     let answer: (reply: unknown) => void = () => {};
     const request = vi.fn(() => new Promise((resolve) => (answer = resolve)));
