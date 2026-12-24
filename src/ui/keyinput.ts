@@ -98,8 +98,9 @@ export function useShownFor(what: unknown): () => number {
 
 /**
  * For a box that text is typed in: whether the last key has been down since before the box had the keys (`active`). The
- * Enter that opened the box or closed the one over it, held, must not go on to send what is in it: a command that was
- * to be edited first ran as it was, and a half-written message went out.
+ * key that opened the box or closed the one over it, held, must not go on in it. Enter sent what was there: a command
+ * that was to be edited first ran as it was, and a half-written message went out. An `e` or a digit was typed into the
+ * command (`rm -rf build1eee`).
  */
 export function useHeldSinceBefore(active: boolean): () => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);

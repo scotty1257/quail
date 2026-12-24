@@ -392,6 +392,28 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     expect(answers).toEqual([{ edit: { command: 'rm -rf build10' } }]);
   });
 
+  it.each([
+    ['a command', 'e', 'enter to run it', '0', { edit: { command: 'rm -rf build10' } }],
+    ['a command', '2', 'enter to run it', '0', { edit: { command: 'rm -rf build10' } }],
+    ['a question', '3', 'press enter', 'DuckDB', { feedback: 'DuckDB' }],
+  ])('held down to open the text box of %s types nothing in it: %s', async (name, bytes, opened, typed, sent) => {
+    const box = BOXES[name];
+    const t = terminal();
+    const answers: unknown[] = [];
+    mount(
+      t,
+      box.draw(1, (a) => answers.push(a)),
+    );
+    await until(() => t.shows(box.on(1)), 'the box');
+    await wait(20);
+    await hold(t, bytes, () => until(() => t.shows(opened), 'the text box'));
+    t.stdin.push(typed);
+    await until(() => t.shows(typed), 'the typed text');
+    t.stdin.push('\r');
+    await until(() => answers.length === 1, 'the answer');
+    expect(answers).toEqual([sent]);
+  });
+
   /** An approval answered with `bytes` over a message box that holds a draft, and what that box then sends. */
   async function overMessage(bytes: string) {
     const t = terminal();
@@ -406,6 +428,17 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     await wait(20);
     return { t, sent };
   }
+
+  it('held down to answer one types nothing in the message box, where the same letter can be typed again', async () => {
+    const { t, sent } = await overMessage('y');
+    await hold(t, 'y', undefined, 500);
+    extra += LET_GO_MS;
+    t.stdin.push('y');
+    await until(t.read, 'the key to be read');
+    t.stdin.push('\r');
+    await until(() => sent.length > 0, 'the message');
+    expect(sent).toEqual(['half a messy']);
+  });
 
   it.each([
     ['typed in the same read', 'age\r'],
