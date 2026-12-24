@@ -21,7 +21,7 @@ export interface SearchPlan {
 export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string {
   return [
     "Decide whether answering the user's latest message needs a web search.",
-    "Rule 1, before anything else: search=false when the message asks for the price or level of a stock, a commodity (gold, oil), a currency pair, a crypto coin or a market index, how one has moved over any period (today, this month, this year, five years), how two or more compare, or a company's figures (P/E, market cap, revenue, earnings). The quote and company tools give those live; a web search only adds older numbers.",
+    "Rule 1, before anything else: search=false when the message asks for the price or level of a stock, a commodity (gold, oil), a currency pair, a crypto coin or a market index, how one has moved over any period (today, this month, this year, five years), how two or more of these compare, or a listed company's figures (P/E, market cap, revenue, earnings). The quote and company tools give those live; a web search only adds older numbers. Why a price moved, and news about a company, are not rule 1.",
     'Otherwise search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices of things you buy, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.',
     'search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, and questions about the user themselves.',
     ...(mode === 'always'
@@ -29,7 +29,7 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
           'The user wants answers grounded in the web: for everything outside rule 1, prefer search=true unless it is clearly chit-chat.',
         ]
       : []),
-    'Rule 1 decides every market question, a comparison of stocks included: search=false.',
+    'Rule 1 decides a question about a market figure, a comparison of stocks included: search=false.',
     `query: a concise search-engine query (resolve pronouns from the conversation). Today is ${today}.`,
   ].join('\n');
 }

@@ -59,7 +59,10 @@ describe('groundTurn', () => {
     expect(lines[1]).toMatch(
       /^Rule 1, before anything else: search=false when the message asks for the price or level of a stock/,
     );
-    expect(lines[1]).toContain("or a company's figures (P/E, market cap, revenue, earnings)");
+    expect(lines[1]).toContain(
+      "how two or more of these compare, or a listed company's figures (P/E, market cap, revenue, earnings)",
+    );
+    expect(lines[1]).toMatch(/Why a price moved, and news about a company, are not rule 1\.$/);
     expect(lines[1]).toContain('The quote and company tools give those live');
     expect(lines[2]).toMatch(/^Otherwise search=true for: /);
     expect(lines[2]).toContain('prices of things you buy');
@@ -73,7 +76,9 @@ describe('groundTurn', () => {
     );
     expect(auto.join('\n')).not.toContain('grounded in the web');
     for (const lines of [always, auto]) {
-      expect(lines.at(-2)).toBe('Rule 1 decides every market question, a comparison of stocks included: search=false.');
+      expect(lines.at(-2)).toBe(
+        'Rule 1 decides a question about a market figure, a comparison of stocks included: search=false.',
+      );
       expect(lines.at(-1)).toBe(
         'query: a concise search-engine query (resolve pronouns from the conversation). Today is Thu Dec 24 2026.',
       );
