@@ -211,7 +211,8 @@ export class ToolRunner {
       const why = refusal.shown.summary;
       state.refused.add({
         tool: admitted.name,
-        told: refusal.history,
+        // A repeated call is told in one of two ways (admitCall), which may take turns: one reason, so its short form.
+        told: refusal.refused === 'repeated' ? why : refusal.history,
         ...(refusal.refused === 'invalid_args'
           ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(call.function.arguments) }
           : { why }),

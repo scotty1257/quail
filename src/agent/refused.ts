@@ -1,7 +1,7 @@
 /** One call quail turned down without running it. */
 export interface RefusedCall {
   tool: string;
-  /** What the model was told: the same words again mean it is stuck on the same thing. */
+  /** What the model was told, or a short form of it: the same words again mean it is stuck on the same thing. */
   told: string;
   /** Why, in a few words, for the person reading the notice. */
   why: string;

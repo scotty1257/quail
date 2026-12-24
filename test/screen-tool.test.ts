@@ -794,6 +794,18 @@ describe('screen in a session', () => {
         expect(refusalIn(told[0])).toEqual({ summary: 'repeated call' });
       });
 
+      // The click and the look are refused in different words, by turns: still one model stuck on one thing.
+      it('ends the turn as early as in a window that is listed whole', async () => {
+        const end = async (window: Tree) => {
+          const { at, events } = await refused(looking(12, next), () => window);
+          return { at, notice: events.flatMap((e) => (e.type === 'notice' && e.ends ? [e.text] : [])) };
+        };
+        const ended = await end(cut(TREE));
+        expect(ended.at).toEqual([5, 7, 8, 9]);
+        expect(ended.notice[0]).toMatch(/^Stopped the turn: the model's last 3 steps made no call that could run\./);
+        expect(ended).toEqual(await end(TREE));
+      });
+
       it('answers a key that does not exist like any mistake', async () => {
         const { at, events } = await refused([look, { action: 'key', keys: 'cmd+nonsense' }, look], () => cut(TREE));
         expect(at).toEqual([]);
