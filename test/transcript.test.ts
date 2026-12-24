@@ -32,7 +32,7 @@ describe('replayItems', () => {
           { function: { name: 'gone', arguments: {} } },
         ],
       },
-      { role: 'tool', content: 'file body' },
+      ...['read_file', 'call_tool', 'boom', 'gone'].map((name) => ({ role: 'tool', content: 'ok', tool_name: name })),
     ] as Message[];
     const items = replayItems({ conversation: Conversation.load({ messages }), tools }, 80);
     expect(items.map((i) => i.kind)).toEqual(['user', 'notice', 'md', 'tool', 'tool', 'tool', 'tool']);

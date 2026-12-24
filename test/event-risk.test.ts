@@ -57,6 +57,8 @@ describe('risk on tool events', () => {
           { function: { name: 'run_command', arguments: { command: 'rm -rf build' } } },
         ],
       },
+      { role: 'tool', content: 'a.txt\n[exit 0]', tool_name: 'run_command' },
+      { role: 'tool', content: '(no output)\n[exit 0]', tool_name: 'run_command' },
     ] as Message[];
     const items = replayItems(
       { conversation: Conversation.load({ messages }), tools: [runCommandTool] as Session['tools'] },

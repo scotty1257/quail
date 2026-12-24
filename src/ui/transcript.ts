@@ -4,7 +4,7 @@ import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
-import { replayedCalls, replayedResults } from '../interaction/replay';
+import { replayedStep } from '../interaction/replay';
 import { INTERRUPTED, replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
 import { autoModeWarning } from '../startup';
@@ -75,9 +75,8 @@ export function replayItems(s: Pick<Session, 'conversation' | 'tools'>, width: n
           ...(sources ? { sources } : {}),
         });
       }
-      const results = replayedResults(messages, index);
-      for (const [k, call] of replayedCalls(messages, index, byName).entries())
-        out.push({ kind: 'tool', ...call, result: results[k], ms: 0 });
+      for (const { call, result } of replayedStep(messages, index, byName))
+        out.push({ kind: 'tool', ...call, result, ms: 0 });
       if (interrupted) out.push({ kind: 'notice', text: INTERRUPTED, tone: 'warn' });
     }
   }

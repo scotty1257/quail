@@ -1,4 +1,4 @@
-import type { Message } from 'ollama';
+import type { Message, ToolCall } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
 import {
@@ -12,8 +12,9 @@ import {
   shownText,
   shownWeather,
 } from '../agent/request';
+import { RERUN_DECLINED } from '../agent/rerun';
 import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
-import { asAnswered, wasInterrupted } from '../agent/toolcall';
+import { asAnswered, INTERRUPTED_BY_USER, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
@@ -49,11 +50,7 @@ export interface ReplayedCall {
  * the command. The label is '' when the tool is gone or its label function can't read the arguments, so a replay still
  * shows the call.
  */
-export function replayedCalls(
-  messages: readonly Message[],
-  index: number,
-  byName: Map<string, ToolDef>,
-): ReplayedCall[] {
+function replayedCalls(messages: readonly Message[], index: number, byName: Map<string, ToolDef>): ReplayedCall[] {
   const results = storedResults(messages, index);
   return (messages[index]?.tool_calls ?? []).map((raw, k) => {
     const name = ranTool(raw, results[k]?.content) || raw.function.name;
@@ -66,6 +63,51 @@ export function replayedCalls(
     return { name, label, risk: replayedRisk(tool, args) };
   });
 }
+
+/**
+ * The calls of the assistant message at `index` as a reopened transcript draws them: each one that had its turn, and
+ * how it ended. A step runs its calls one after another, so when the turn stopped at one, those after it had no row.
+ */
+export function replayedStep(
+  messages: readonly Message[],
+  index: number,
+  byName: Map<string, ToolDef>,
+): { call: ReplayedCall; result: ToolResult }[] {
+  const results = replayedResults(messages, index);
+  return replayedCalls(messages, index, byName)
+    .slice(0, reachedCalls(messages, index))
+    .map((call, k) => ({ call, result: results[k] }));
+}
+
+/**
+ * How many calls of the assistant message at `index` had their turn. Those that didn't end have the result the session
+ * gives when it repairs a step (INTERRUPTED_BY_USER). The first of them is the one that was running when the turn was
+ * stopped or quail quit, unless the call before it is where the turn stopped; the rest never started.
+ */
+function reachedCalls(messages: readonly Message[], index: number): number {
+  const calls = messages[index]?.tool_calls ?? [];
+  const results = storedResults(messages, index);
+  const open = results.findIndex((r) => r && asAnswered(r.content) === INTERRUPTED_BY_USER);
+  if (open < 0) return calls.length;
+  const before = results[open - 1];
+  return before && stoppedTurn(calls[open - 1], before.content) ? open : open + 1;
+}
+
+/**
+ * Whether the turn stopped at a call with this result: the owner pressed Stop, or said no to it without words. A no
+ * with words sends the model on.
+ */
+function stoppedTurn(call: ToolCall, result: string): boolean {
+  if (wasInterrupted(result) || stoppedCommand(call, result)) return true;
+  const said = asAnswered(result);
+  if (said.endsWith(RERUN_DECLINED)) return true;
+  const refused = refusedAs(call, result);
+  return refused === 'plan rejected' || (refused === 'declined' && !said.includes(' The user said: '));
+}
+
+/** Whether this is a command that Stop cut off: its result ends with that, where another's ends with its exit code. */
+const stoppedCommand = (call: ToolCall, result: string): boolean =>
+  asAnswered(result).endsWith('\n[interrupted]') && ranTool(call, result) === 'run_command';
 
 /** A stored call's arguments as `tool` was given them; as they are stored when it can't read them. */
 function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknown>): Record<string, unknown> {
@@ -80,7 +122,7 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
  * its saved result says so (refusedAs, wasInterrupted); a call cut off mid-run, which the session gave a result when
- * it was repaired, reads as interrupted too. A call quail refused (its arguments, a rule, a hook) ends failed, with the
+ * it was repaired, reads as interrupted too, and so does a command that was stopped while it ran. A call quail refused (its arguments, a rule, a hook) ends failed, with the
  * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
  * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
  * did live (replayedAnswer). Every other call ends as "earlier", with no output, because what a tool printed is not
@@ -96,6 +138,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
     const whenFailed = failedCard ? { card: failedCard } : {};
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
+    if (result && stoppedCommand(calls[k], result.content))
+      return { output: '', isError: true, summary: 'interrupted · earlier', ...whenFailed };
     // Compaction took the words that would say so, and left what the session noted beside them.
     if (result && isCompacted(result.content) && (result as StoredMessage).failed)
       return { output: '', isError: true, summary: 'earlier', ...whenFailed };
@@ -219,10 +263,8 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
     } else if (m.role === 'assistant') {
       const { text, interrupted } = replyShown(m.content);
       if (text.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text } } });
-      const results = replayedResults(messages, index);
-      for (const [k, call] of replayedCalls(messages, index, byName).entries()) {
-        out.push(...replayedToolCall(call, turnId, k, index, results[k]));
-      }
+      for (const [k, { call, result }] of replayedStep(messages, index, byName).entries())
+        out.push(...replayedToolCall(call, turnId, k, index, result));
       if (interrupted) out.push({ turnId, body: { event: { type: 'notice', text: INTERRUPTED } } });
     }
   });

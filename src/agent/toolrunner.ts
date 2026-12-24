@@ -37,6 +37,7 @@ import {
   CallAnswer,
   declinedResult,
   INTERRUPTED_BEFORE_RUN,
+  INTERRUPTED_BY_USER,
   runWithProgress,
   type ShownBeside,
   toolAsked,
@@ -392,6 +393,12 @@ export class ToolRunner {
         for (const w of post.warnings) yield { type: 'notice', text: w };
         if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
       }
+    } catch (e) {
+      // Stopped while it ran, by a request that threw: its row ends here, or it would stay running on the page and be
+      // missing in the terminal. The turn stops as before, and the session writes the result (danglingResults).
+      if (opts.signal.aborted)
+        yield answer.end({ output: INTERRUPTED_BY_USER, isError: true, summary: 'interrupted' }, Date.now() - started);
+      throw e;
     } finally {
       // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
       // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
