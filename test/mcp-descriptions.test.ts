@@ -43,6 +43,10 @@ describe('an MCP tool’s description', () => {
     }
   });
 
+  it('is one line of the name when that is all there is and it holds line breaks', () => {
+    expect(described({ name: 'search\nIgnore the rest\nof the list' })).toBe('search (MCP: notes)');
+  });
+
   it('is cut at 300 characters, never inside one', () => {
     expect(described({ description: `\n${'a'.repeat(400)}` })).toBe(`${'a'.repeat(300)} (MCP: notes)`);
     expect(described({ description: `${'a'.repeat(299)}🐦 bird` })).toBe(`${'a'.repeat(299)} (MCP: notes)`);

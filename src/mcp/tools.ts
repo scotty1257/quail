@@ -86,7 +86,7 @@ function parametersUnreadable(input: unknown): boolean {
 
 /** What the model is told an MCP tool does: one line, at most 300 characters of it, and the server it comes from. */
 function toolDescription(server: string, t: McpTool): string {
-  const about = aboutLine(t.description, t.title, t.annotations?.title) || t.name;
+  const about = aboutLine(t.description, t.title, t.annotations?.title, t.name);
   return `${headText(about, 300)} (MCP: ${server})`;
 }
 
