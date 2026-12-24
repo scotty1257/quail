@@ -416,12 +416,15 @@ describe('a project settings file with a mistake in its hooks or checks, in a pa
     const { dir, write } = project(`${HOOK}timeout = "fake-time"\n`);
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
-    expect(a.notices()).toEqual([expect.stringContaining('hooks[0].timeout (line 4) should be a number of seconds')]);
+    expect(a.notices()).toEqual([
+      expect.stringContaining('hooks[0].timeout (line 4) should be a number of seconds'),
+      expect.stringMatching(/^\.quail\/settings\.toml has hooks, checks or allow rules\. They stay off/),
+    ]);
     expect(a.notices()[0]).not.toContain('fake-');
     write(HOOK);
     fake.script = [{ content: 'Hello.' }];
     await a.ask(sessionId, 'hi');
-    expect(a.notices().slice(1)).toEqual([
+    expect(a.notices().slice(2)).toEqual([
       "quail has read this project's settings again: its deny and ask rules apply now. Changes to its hooks, checks and allow rules take effect with /trust.",
     ]);
     expect(JSON.stringify(sent(0))).not.toMatch(/fake-hook|hooks\[0\]|\/trust/);

@@ -512,17 +512,20 @@ export class SessionHost {
       this.viewer?.follow(session.viewer3d);
       this.mockups?.follow(session.mockups);
     };
+    // A new conversation says what in the project waits for /trust, as the terminal does when it starts. One opened
+    // again (the server restarted, or it was closed for being idle) said so when it was new.
+    const begin = () => {
+      linkViewer();
+      this.tellSettingsProblems(live);
+      const { untrusted } = session.settings;
+      if (untrusted) this.emitEvent(live, undefined, { type: 'notice', text: untrusted });
+    };
     if (params.today)
       return ok<'session.open'>(reply, () => {
-        linkViewer();
-        this.tellSettingsProblems(live);
+        begin();
         this.startBriefing(live);
       });
-    if (!resumed)
-      return ok<'session.open'>(reply, () => {
-        linkViewer();
-        this.tellSettingsProblems(live);
-      });
+    if (!resumed) return ok<'session.open'>(reply, begin);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok<'session.open'>({ ...reply, resumed: true }, () => {

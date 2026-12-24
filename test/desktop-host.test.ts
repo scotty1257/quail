@@ -326,6 +326,26 @@ describe('session host', () => {
     for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
+  it("says once, as a new conversation opens, what in the project waits for the owner's trust", async () => {
+    const cwd = projectDir();
+    mkdirSync(join(cwd, '.quail', 'commands'), { recursive: true });
+    writeFileSync(join(cwd, '.quail', 'commands', 'review.md'), 'Review this: !`git diff`\n');
+    const notes = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [f.event.text] : []));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    expect(frames[0].kind).toBe('reply');
+    expect(notes()).toEqual([
+      '.quail/commands/review.md runs shell commands. They stay off until you trust this project: /trust, or `quail trust` in a shell.',
+    ]);
+    fake.script = [{ content: 'Hello.' }];
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    await host.handle(request('session.close', { sessionId }));
+    frames = [];
+    host = newHost();
+    await openSession(cwd, { resume: sessionId });
+    expect(notes()).toEqual([]);
+  });
+
   it('remembers facts from a turn when the session closes and says so in a notice', async () => {
     host = new SessionHost({
       config: { ...testConfig(), memory: { capture: 'auto', remote: '' } },
