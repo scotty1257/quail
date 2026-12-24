@@ -101,6 +101,8 @@ describe('calculate on what has no result', () => {
     ['10^30 % pi', 'No remainder can be taken of a number this large'],
     ['(exp(50) + 1) - exp(50)', 'too large and too close to each other'],
     ['1/(sqrt(2) - sqrt(2))', 'too small to tell from zero'],
+    ['ceil((0.00000024**16)**21)', "ceil can't work with a number too small to tell from zero"],
+    ['floor(-(0.5^5000))', 'too small to tell from zero'],
   ])('%s is an error that says why', async (expression, reason) => {
     const r = await calculate(expression);
     expect(r).toMatchObject({ isError: true });

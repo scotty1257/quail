@@ -257,6 +257,9 @@ export function evaluate(expr: string): Value {
 
   function call(name: string, args: Value[]): Value {
     if (name === 'pow') return raise(args[0], args[1]);
+    // The next whole number above or below a double of 0 depends on the tiny number it may stand for.
+    if ((name === 'floor' || name === 'ceil') && args[0] === 0)
+      fail(`${name} can't work with a number too small to tell from zero`);
     if (Object.hasOwn(EXACT_FUNCS, name)) return real(EXACT_FUNCS[name](...args));
     const numbers = args.map(toNumber);
     if (numbers.some((n, k) => !Number.isFinite(n) || (n === 0 && !isZero(args[k]))))
