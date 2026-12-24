@@ -1,4 +1,4 @@
-import { type Attachment, base64Bytes, modelsRead, shareRoom, sharesLength } from './attachment';
+import { type Attachment, base64Bytes, base64Length, modelsRead, shareRoom, sharesLength } from './attachment';
 
 /*
  * Making a message's pictures fit one frame together, in types models read. A picture that fits is sent byte for byte;
@@ -25,6 +25,15 @@ export interface Refused {
  */
 export const LEAST_SHARE = 90_000;
 
+/** How much more room a picture needs than its copy was made for before it is made again: less would not show. */
+const GROWS_FROM = 1.25;
+
+/** What a picture could use of the frame: its own size, or its file's when it is a smaller copy of that. */
+const wanted = (a: Attachment) => Math.max(a.data.length, a.whole ? base64Length(a.whole.file.size) : 0);
+
+/** Whether the picture is a copy that was made for much less than `share`: the ones beside it have gone. */
+const grows = (a: Attachment, share: number) => a.whole !== undefined && share > a.whole.room * GROWS_FROM;
+
 /** The pictures of a message once they fit it together. */
 export interface Fitted {
   /** What was attached before, in its order; the same objects where nothing changed. */
@@ -39,7 +48,7 @@ export interface Fitted {
 /**
  * Fits what is attached (`box`) and what is being attached (`added`) into `room` characters of one frame. New pictures
  * the frame has no room for, and those the browser cannot read, are left out and named; one attached before stays, as
- * small as it must be.
+ * small as it must be, and is made larger again when there is room.
  */
 export async function fitTogether(
   box: Attachment[],
@@ -60,7 +69,7 @@ export async function fitTogether(
   for (;;) {
     const all = [...box, ...coming];
     const shares = shareRoom(
-      all.map((a) => ({ size: a.data.length, fixed: fixed.has(a.id) })),
+      all.map((a) => (fixed.has(a.id) ? { size: a.data.length, fixed: true } : { size: wanted(a) })),
       room,
     );
     const crowded = shares.some((share, i) => share < Math.min(all[i].data.length, LEAST_SHARE));
@@ -92,7 +101,7 @@ async function fitEach(
 ): Promise<Attachment[] | { failed: Attachment }> {
   const fitted: Attachment[] = [];
   for (const [i, a] of all.entries()) {
-    if (a.data.length <= shares[i]) {
+    if (a.data.length <= shares[i] && !grows(a, shares[i])) {
       fitted.push(a);
       continue;
     }
@@ -107,7 +116,7 @@ async function fitEach(
 async function encodedAgain(a: Attachment, room: number, shrink: Shrink): Promise<Attachment | undefined> {
   const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
   const made = await shrink(whole.file, whole.mime, room).catch(() => undefined);
-  return made && { ...a, ...made, whole };
+  return made && { ...a, ...made, whole: { ...whole, room } };
 }
 
 /** What the page says about pictures that were not attached; undefined when all were. */

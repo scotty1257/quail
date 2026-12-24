@@ -109,7 +109,7 @@ export interface UnsentStore {
   fail(sessionId: string | undefined, message: string, elsewhere: string): void;
 }
 
-/** The most base64 the drafts keep together, as sent.ts caps a conversation's sent images: 8 MiB. */
+/** The most the drafts' images take together, as sent.ts caps a conversation's sent images: 8 MiB. */
 export const MAX_UNSENT_CHARS = 8 * 1024 * 1024;
 
 const HOME = '';
@@ -125,16 +125,28 @@ const deleted = new Set<string>();
  */
 let closed = false;
 
-/** Lets the images of the drafts changed longest ago go until the rest fit; their words stay, and how many went. */
-function trim(): void {
-  const size = (u: Unsent) => u.attached.reduce((sum, a) => sum + a.data.length, 0);
-  let total = [...kept.values()].reduce((sum, u) => sum + size(u), 0);
+/** The base64 of a draft's images, and the bytes of the files that smaller copies among them were made from. */
+const imagesSize = (u: Unsent) => u.attached.reduce((sum, a) => sum + a.data.length + (a.whole?.file.size ?? 0), 0);
+
+/** Changes the drafts by `lighter`, the one changed longest ago first, until they fit the cap together. */
+function lighten(lighter: (unsent: Unsent) => Unsent): void {
+  let total = [...kept.values()].reduce((sum, u) => sum + imagesSize(u), 0);
   for (const [key, unsent] of [...kept]) {
     if (total <= MAX_UNSENT_CHARS) return;
-    total -= size(unsent);
-    const dropped = (unsent.dropped ?? 0) + unsent.attached.length;
-    if (unsent.attached.length) kept.set(key, { text: unsent.text, attached: [], dropped });
+    if (!unsent.attached.length) continue;
+    const less = lighter(unsent);
+    total -= imagesSize(unsent) - imagesSize(less);
+    kept.set(key, less);
   }
+}
+
+/**
+ * Brings the drafts under the cap. The files that smaller copies were made from go first: the copies can still be
+ * sent, they only can't be made larger again. Then the images go; the words stay, and how many images went.
+ */
+function trim(): void {
+  lighten((u) => ({ ...u, attached: u.attached.map(({ whole: _, ...image }) => image) }));
+  lighten(({ text, attached, dropped = 0 }) => ({ text, attached: [], dropped: dropped + attached.length }));
 }
 
 /** The page's own store, which every composer it draws uses. */

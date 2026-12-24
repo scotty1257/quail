@@ -115,6 +115,20 @@ describe('fitting pictures in one message', () => {
     expect(third.fits).toBe(true);
   });
 
+  it('makes one larger again, from its own file, once it has the room of the ones removed', async () => {
+    const { shrink, asked } = shrinker();
+    const three = [picture('a', 4_000_000), picture('b', 4_000_000), picture('c', 4_000_000)];
+    const crowded = (await fitTogether([], three, room, shrink)).added;
+    const [b] = (await fitTogether([crowded[1]], [], room, shrink)).box;
+    expect(b.data.length).toBeGreaterThan(crowded[1].data.length * 2.9);
+    expect(asked.at(-1)?.file).toBe(crowded[1].whole?.file);
+    // Not again for a little more room, or when nothing has changed.
+    const asks = asked.length;
+    expect((await fitTogether([b], [], room, shrink)).box[0]).toBe(b);
+    expect((await fitTogether([b], [], room * 1.1, shrink)).box[0]).toBe(b);
+    expect(asked).toHaveLength(asks);
+  });
+
   it('makes a marked-up picture smaller from its marked-up bytes, never from the picture before the marks', async () => {
     const { shrink, asked } = shrinker();
     const [shrunk] = (await fitTogether([], [picture('secret.png', 5_000_000)], room, shrink)).added;

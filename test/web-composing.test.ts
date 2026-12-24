@@ -864,6 +864,33 @@ describe('pictures larger than a message', () => {
     expect(p.snap().images[0].length).toBeGreaterThan(900_000);
   });
 
+  it('grow back when the ones beside them are removed, from the marked-up bytes when they were marked up', async () => {
+    const from: string[] = [];
+    const noting: Shrink = async (blob, mime, room) => {
+      from.push(
+        Buffer.from(await blob.arrayBuffer())
+          .toString('base64')
+          .slice(0, 12),
+      );
+      return shrink(blob, mime, room);
+    };
+    const p = composer({ deps: { readFile, shrink: noting } });
+    await p.c.attach([photo(5_000_000)]);
+    const [first] = p.snap().attached;
+    const marked = 'iVBORw0KGgoM'.padEnd(900_000, 'M');
+    p.c.replaceAttachment(first.id, { name: 'marked.png', mime: 'image/png', data: marked });
+    await p.c.attach([photo(5_000_000)]);
+    const small = p.snap().images[0].length;
+    expect(small).toBeLessThan(600_000);
+    from.length = 0;
+    p.c.detach(p.snap().attached[1].id);
+    p.c.type('look');
+    await p.c.submit();
+    const [sent] = p.sent('turn.submit')[0].images as string[];
+    expect(sent.length).toBeGreaterThan(small * 1.4);
+    expect(from).toEqual(['iVBORw0KGgoM']);
+  });
+
   it('forget the picture they were made from once marked up, so black-outs are never undone by a later fit', async () => {
     const p = composer({ deps: { readFile, shrink } });
     await p.c.attach([photo(5_000_000)]);

@@ -16,11 +16,11 @@ export interface Attachment {
   edited?: boolean;
   /**
    * The picture `data` is a copy of, when it had to be made smaller to fit the message or converted to a type models
-   * read (fitpictures.ts). A
-   * later fit starts from it again, and the viewer opens it, so a crop keeps its detail. An edited picture never has
-   * the one from before the edit: that one has no black-outs.
+   * read (fitpictures.ts), and the `room` the copy was made for. A later fit starts from it again, and the viewer
+   * opens it, so a crop keeps its detail. An edited picture never has the one from before the edit: that one has no
+   * black-outs.
    */
-  whole?: { mime: string; file: Blob };
+  whole?: { mime: string; file: Blob; room: number };
 }
 
 /** What the viewer shows and hands back: an attachment without its place in the composer. */

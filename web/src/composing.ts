@@ -486,6 +486,14 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return refusal === undefined;
   }
 
+  /** Gives the room of a picture that was removed to the ones made smaller beside it. An Enter waits for it. */
+  function shareAgain() {
+    if (!snap.attached.some((a) => a.whole)) return;
+    const sharing = makeRoom([], messageRoom()).then(() => true);
+    arriving.add(sharing);
+    void sharing.finally(() => arriving.delete(sharing));
+  }
+
   /**
    * Waits until the box can go in one message. False when it can't, and the page has said why, or when it should not
    * any more: the owner has changed it, or turned to an edit, another conversation or another page meanwhile.
@@ -624,6 +632,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (ctx.held) return;
       stopSending();
       set({ attached: snap.attached.filter((a) => a.id !== id) });
+      shareAgain();
       // Its buttons are gone with it; the message box is where the owner was.
       view?.focus();
     },

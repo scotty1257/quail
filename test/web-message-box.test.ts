@@ -207,6 +207,22 @@ describe('an unsent message', () => {
     ]);
   });
 
+  it('counts the originals kept beside smaller copies, and lets those go before any image', () => {
+    const file = new Blob([new Uint8Array(MAX_UNSENT_CHARS * 0.6)]);
+    unsentStore.live('elsewhere', { add: () => {}, error: () => {} })();
+    for (const id of ['a', 'b']) {
+      const image = { id, name: 'photo.jpg', mime: 'image/jpeg', data: 'A'.repeat(1000) };
+      unsentStore.keep(id, {
+        text: `draft ${id}`,
+        attached: [{ ...image, whole: { mime: 'image/jpeg', file, room: 1000 } }],
+      });
+    }
+    const kept = ['a', 'b'].map((id) => unsentStore.get(id));
+    expect(kept.map((k) => k?.attached.map((a) => a.data.length))).toEqual([[1000], [1000]]);
+    expect(kept.map((k) => k?.attached.map((a) => a.whole !== undefined))).toEqual([[false], [true]]);
+    expect(kept.map((k) => k?.dropped)).toEqual([undefined, undefined]);
+  });
+
   it('says images went from a box that held nothing else, and keeps saying it until the box is shown', () => {
     const half = 'A'.repeat(MAX_UNSENT_CHARS / 2);
     const errors: string[] = [];
