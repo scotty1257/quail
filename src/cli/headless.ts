@@ -10,7 +10,7 @@ import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import type { ToolResult } from '../tools/registry';
-import { onClosedPipe } from './closedpipe';
+import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
 import { fail } from './fail';
 
@@ -138,6 +138,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     readerGone = true;
     ac.abort();
   });
+  lookForReader(process.stdout);
   const err = (s: string) =>
     format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
   const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');

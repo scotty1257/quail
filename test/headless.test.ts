@@ -456,6 +456,31 @@ describe('quail -p when what reads its output goes away', () => {
     60_000,
   );
 
+  // The reader leaves once the command has begun, which prints nothing: there is no write to notice it by. The
+  // command ends by itself after ten seconds, so a run that doesn't stop it still ends.
+  it.each(['text', 'json', 'stream-json'])(
+    'stops a silent command that is running, with %s output',
+    async (format) => {
+      const { home, cwd } = dirs();
+      // A length no other run has, to look for it by afterwards.
+      const nap = `sleep 10.${process.pid}`;
+      const command = `touch started && ${nap} && touch finished`;
+      fake.script = [
+        { content: 'Running it.\n', tool_calls: [{ function: { name: 'run_command', arguments: { command } } }] },
+        { content: 'done' },
+      ];
+      const reader = 'for i in $(seq 200); do [ -e started ] && break; sleep 0.1; done';
+      const line = `quail code --auto -p "run it" --output-format ${format} < /dev/null | ( ${reader} )`;
+      const { stderr } = await shell(home, cwd, line);
+      expect(stderr).toBe('');
+      expect(existsSync(join(cwd, 'started'))).toBe(true);
+      expect(existsSync(join(cwd, 'finished'))).toBe(false);
+      await expect(run('pgrep', ['-f', nap])).rejects.toMatchObject({ code: 1 });
+      expect(savedText(home)).toContain('run it');
+    },
+    60_000,
+  );
+
   it('says nothing on a closed stderr either', async () => {
     const { home, cwd } = dirs();
     fake.script = [{ content: long }];
