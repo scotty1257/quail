@@ -194,15 +194,18 @@ export const KILL_GRACE_MS = 2000;
  */
 const GRACE = `/bin/sleep ${KILL_GRACE_MS / 1000}`;
 
-/** Send a signal to a whole process group; false when the group is already gone. */
-function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
+/** Send a signal to a process, or with a negative number to a whole process group; false when it is already gone. */
+function sendSignal(pid: number, signal: NodeJS.Signals): boolean {
   try {
-    process.kill(-pgid, signal);
+    process.kill(pid, signal);
     return true;
   } catch {
     return false;
   }
 }
+
+/** Send a signal to a whole process group; false when the group is already gone. */
+const signalGroup = (pgid: number, signal: NodeJS.Signals): boolean => sendSignal(-pgid, signal);
 
 /**
  * Stop a process group that has lost its guard: SIGTERM now, and SIGKILL after the grace period from a shell that
@@ -236,26 +239,43 @@ const GUARD_SHELL = '/bin/bash';
 const GUARD_FD = 3;
 
 /**
+ * The part of a guard that sends SIGTERM to what is left of the process group $1 once its leader, which got one first,
+ * has ended. A leader that is still there after the grace period gets SIGKILL.
+ */
+const REST_AFTER_LEADER = [
+  // `{1..20}` of a tenth of a second: the grace period.
+  `for n in {1..${KILL_GRACE_MS / 100}}; do kill -s 0 "$1" || break; /bin/sleep 0.1 ${GUARD_FD}<&-; done`,
+  'kill -s KILL "$1"',
+  'kill -s TERM -- "-$1"',
+];
+
+/**
  * What the guard of a command or MCP server runs, so that it ends with quail however quail ends: an engine that is
  * stuck, crashes or is killed stops nothing itself. The guard waits for quail's word on the process group $1: `leave`
  * to let it be, or `kill` when quail has sent SIGTERM and only the SIGKILL is left to do. Many programs save on the
  * first SIGTERM and end at once on a second, so they get one. When the guard's pipe closes without a word, quail is
  * gone, and the guard does both. The guard's own word, `killed`, tells quail that its work is done: a guard that ends
  * without it was killed.
+ *
+ * With `leaderFirst` the SIGTERM goes to the leader alone, and to the rest once it has ended. npx, npm exec and uv run
+ * stay as the parent of the MCP server they start and pass the signal on, so one to the whole group reached the server
+ * twice. Quail's word `rest` says that it has told the leader.
  */
-const GUARD = [
-  // A command that stops others by name (`killall bash`) should not take away its own guard.
-  'trap "" HUP INT TERM',
-  // bash gives up a read after $TMOUT seconds, which would look like a quail that is gone.
-  'unset TMOUT',
-  `read -r word <&${GUARD_FD}`,
-  '[ "$word" = leave ] && exit',
-  '[ "$word" = kill ] || kill -s TERM -- "-$1"',
-  // Without the pipe, so that quail hears it at once when the guard is killed while it waits here.
-  `${GRACE} ${GUARD_FD}<&-`,
-  'kill -s KILL -- "-$1"',
-  `echo killed >&${GUARD_FD}`,
-].join('\n');
+const guardScript = (leaderFirst: boolean) =>
+  [
+    // A command that stops others by name (`killall bash`) should not take away its own guard.
+    'trap "" HUP INT TERM',
+    // bash gives up a read after $TMOUT seconds, which would look like a quail that is gone.
+    'unset TMOUT',
+    `read -r word <&${GUARD_FD}`,
+    '[ "$word" = leave ] && exit',
+    `[ "$word" ] || kill -s TERM -- "${leaderFirst ? '' : '-'}$1"`,
+    ...(leaderFirst ? ['if [ "$word" != kill ]; then', ...REST_AFTER_LEADER, 'fi'] : []),
+    // Without the pipe, so that quail hears it at once when the guard is killed while it waits here.
+    `${GRACE} ${GUARD_FD}<&-`,
+    'kill -s KILL -- "-$1"',
+    `echo killed >&${GUARD_FD}`,
+  ].join('\n');
 
 /**
  * Leaves the guard ($1), then becomes the command (after the --), so the command keeps the process id and exit code
@@ -318,6 +338,7 @@ export class CommandGroup {
   constructor(
     private pgid: number,
     private guard: Socket,
+    private leaderFirst = false,
   ) {
     guard.on('error', () => {});
     guard.on('data', () => (this.killed = true));
@@ -347,14 +368,16 @@ export class CommandGroup {
 
   /**
    * Stop all its processes: SIGTERM now, and SIGKILL from the guard after the grace period, so a process that ignores
-   * SIGTERM can't outlive the stop, nor quail. False when there is nothing to stop.
+   * SIGTERM can't outlive the stop, nor quail. With `leaderFirst` the guard tells the others, unless the leader has
+   * ended already (guardScript). False when there is nothing to stop.
    */
   stop(): boolean {
     if (this.state === 'guarded') {
-      if (signalGroup(this.pgid, 'SIGTERM')) {
+      const leaderTold = this.leaderFirst && sendSignal(this.pgid, 'SIGTERM');
+      if (leaderTold || signalGroup(this.pgid, 'SIGTERM')) {
         this.state = 'stopping';
-        this.guard.end('kill\n');
-        this.killLater();
+        this.guard.end(leaderTold ? 'rest\n' : 'kill\n');
+        this.killLater(leaderTold ? 2 : 1);
         // One that may not be signalled keeps its guard for as long as it runs.
       } else this.alive();
     }
@@ -385,10 +408,13 @@ export class CommandGroup {
     this.state = 'over';
   }
 
-  /** Has quail send the SIGKILL itself soon after the guard, or the shell that stands in for it, should have. */
-  private killLater() {
+  /**
+   * Has quail send the SIGKILL itself soon after the guard, or the shell that stands in for it, should have: after so
+   * many grace periods, each with half a second to spare.
+   */
+  private killLater(periods = 1) {
     // Not from the timer itself: after quail was stuck it may come before the guard's word, which is already there.
-    this.lastResort = setTimeout(() => setImmediate(() => this.kill()), KILL_GRACE_MS + 500).unref();
+    this.lastResort = setTimeout(() => setImmediate(() => this.kill()), periods * (KILL_GRACE_MS + 500)).unref();
   }
 
   private kill() {
@@ -408,18 +434,25 @@ export interface GuardedProcess {
 
 /**
  * Start a program as the leader of its own process group, so a stop reaches every process it starts, and with a guard
- * that stops the group when quail is gone (GUARD). One that can't be started gives the child an `error` event, as with
- * Node's own spawn.
+ * that stops the group when quail is gone (guardScript). One that can't be started gives the child an `error` event, as
+ * with Node's own spawn.
  */
 export function spawnGuarded(
   command: string,
   args: string[],
-  o: { cwd?: string; env: NodeJS.ProcessEnv; stdin?: 'pipe' | 'ignore' },
+  o: {
+    cwd?: string;
+    env: NodeJS.ProcessEnv;
+    stdin?: 'pipe' | 'ignore';
+    /** Stops the program itself first, and what it started once it has ended: for one that may pass the signal on. */
+    leaderFirst?: boolean;
+  },
 ): GuardedProcess {
   // macOS takes these from a program of its own such as the shell, which sets them again.
   const kept = Object.entries(o.env).flatMap(([name, value]) => (/^DYLD_\w+$/.test(name) ? [`${name}=${value}`] : []));
   // -p: bash leaves BASH_ENV and the functions in the environment to the program.
-  const start = [GUARD_SHELL, '-p', '-c', START, 'quail', GUARD, ...kept, '--', command, ...args];
+  const guard = guardScript(!!o.leaderFirst);
+  const start = [GUARD_SHELL, '-p', '-c', START, 'quail', guard, ...kept, '--', command, ...args];
   // A program that can't be started is asked for by itself, for Node's own error: bash's words would name bash.
   const [file, ...rest] = startProblem(command, o.env.PATH, o.cwd) ? [command, ...args] : start;
   const child = spawn(file!, rest, {
@@ -429,7 +462,8 @@ export function spawnGuarded(
     stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe', 'pipe'],
     // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
   }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
-  const group = child.pid ? new CommandGroup(child.pid, child.stdio[GUARD_FD] as unknown as Socket) : undefined;
+  const pipe = child.stdio[GUARD_FD] as unknown as Socket;
+  const group = child.pid ? new CommandGroup(child.pid, pipe, o.leaderFirst) : undefined;
   const onEnded: GuardedProcess['onEnded'] = (then) => {
     let open = 3;
     const ended = () => {

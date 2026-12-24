@@ -21,17 +21,17 @@ export class StdioTransport implements McpTransport {
   }
 
   /**
-   * Start the server in its own process group, so stop() can signal the whole group. Wrappers such as npx, uvx or a
-   * shell script start the real server as their child; signalling only the wrapper leaves that server running. The
-   * child is not unref'd: quail still waits on it like any other child. When quail is gone without having stopped it,
-   * its guard does (spawnGuarded).
+   * Start the server in its own process group, so stop() can reach the whole group. Wrappers such as npx, uvx or a
+   * shell script start the real server as their child; signalling only the wrapper may leave that server running, and
+   * signalling both at once tells it twice when the wrapper passes the signal on. The child is not unref'd: quail still
+   * waits on it like any other child. When quail is gone without having stopped it, its guard does (spawnGuarded).
    */
   connect() {
     const { command = '', args = [], cwd } = this.cfg;
     const env = this.environment();
     const problem = startProblem(command, env.PATH, cwd);
     if (problem) return this.couldNotStart(problem);
-    const { child, group } = spawnGuarded(command, args, { cwd, env, stdin: 'pipe' });
+    const { child, group } = spawnGuarded(command, args, { cwd, env, stdin: 'pipe', leaderFirst: true });
     this.child = child;
     this.group = group;
     child.stdout.setEncoding('utf8');
@@ -76,9 +76,9 @@ export class StdioTransport implements McpTransport {
   }
 
   /**
-   * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS, also when the
-   * wrapper has already exited: the real server may ignore SIGTERM. Only the first stop signals, and only while the
-   * group is the server's own (CommandGroup).
+   * End stdin, then SIGTERM the command and, once it has ended, what is left of its process group; each gets
+   * KILL_GRACE_MS before SIGKILL. That way a server behind a wrapper gets one SIGTERM, from the wrapper or from quail.
+   * Only the first stop signals, and only while the group is the server's own (CommandGroup).
    */
   stop() {
     try {

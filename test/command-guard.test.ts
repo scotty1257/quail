@@ -116,29 +116,34 @@ describe('when quail ends', () => {
     expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
   }, 25_000);
 
-  /** A server that saves for a moment on its first SIGTERM, and ends at once on a second as Node does by itself. */
-  const SAVES = `
-const { writeFileSync } = require('node:fs');
-process.once('SIGTERM', () => setTimeout(() => { writeFileSync('saved', ''); process.exit(); }, 300));
-setInterval(() => {}, 1000);
-writeFileSync('pgid', process.pid + '\\n');
-`;
-
-  it.each([
-    ['by itself', 'pgid'],
-    ['stuck and then killed', undefined],
-  ])(
-    '%s, an MCP server gets one SIGTERM and the time to save, also when its PATH has no sleep',
-    async (_, ready) => {
-      const cwd = realTempDir('command-guard');
-      const server = { command: process.execPath, args: ['-e', SAVES], cwd, env: { PATH: '/nowhere' } };
-      const { child, pgid } = await quailIn(cwd, { server, ready });
-      if (!ready) child.kill('SIGKILL');
-      expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
-      expect(existsSync(join(cwd, 'saved'))).toBe(true);
-    },
-    25_000,
-  );
+  // npx, npm exec and uv run pass a SIGTERM on to the server they started, which then got a second one (#535).
+  const launchers = [
+    ['by itself', []],
+    ['by one that passes the signal on', ['forwards']],
+    ['by one that ignores the signal', ['keeps']],
+    ['by one that ends without passing the signal on', ['ends']],
+  ] as const;
+  describe.each(launchers)('an MCP server started %s', (_, way) => {
+    it.each([
+      ['quits', 'pgid'],
+      ['is stuck and then killed', undefined],
+    ])(
+      'gets one SIGTERM and the time to save when quail %s, also when its PATH has no sleep',
+      async (_how, ready) => {
+        const cwd = realTempDir('command-guard');
+        const fixture = (name: string) => join(__dirname, 'fixtures', name);
+        const launcher = way.length ? [fixture('launcher.mjs'), ...way, process.execPath] : [];
+        const args = [...launcher, fixture('saving-server.cjs')];
+        const server = { command: process.execPath, args, cwd, env: { PATH: '/nowhere' } };
+        const { child, pgid } = await quailIn(cwd, { server, ready });
+        if (!ready) child.kill('SIGKILL');
+        expect(await until(() => !there(-pgid), 2 * KILL_GRACE_MS + 4000)).toBe(true);
+        expect(readFileSync(join(cwd, 'told'), 'utf8')).toBe('SIGTERM\n');
+        expect(existsSync(join(cwd, 'saved'))).toBe(true);
+      },
+      25_000,
+    );
+  });
 
   it('by itself, a command is told once to stop', async () => {
     const command = 'trap "echo stop >> told" TERM; echo $$ > pgid; sleep 1 & wait; sleep 1 & wait';

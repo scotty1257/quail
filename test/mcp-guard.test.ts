@@ -79,6 +79,42 @@ describe('stopping a server', () => {
   }, 15_000);
 });
 
+// A server that is edited, switched off or removed is stopped so, while quail runs on.
+describe.each([
+  ['by itself', []],
+  ['by a launcher that passes the signal on', ['forwards']],
+  ['by a launcher that ignores the signal', ['keeps']],
+  ['by a launcher that ends without passing the signal on', ['ends']],
+])('stopping a server started %s', (_, way) => {
+  const fixture = (name: string) => join(__dirname, 'fixtures', name);
+  const args = [
+    ...(way.length ? [fixture('launcher.mjs'), ...way, process.execPath] : []),
+    fixture('saving-server.cjs'),
+  ];
+  const started = async (env: Record<string, string> = {}) => {
+    const cwd = tempDir('mcp-saves');
+    const { transport, pid } = start(process.execPath, args, env, cwd);
+    expect(await until(() => existsSync(join(cwd, 'pgid')), 5000)).toBe(true);
+    return { transport, cwd, pid };
+  };
+
+  it('gives it one SIGTERM and the time to save', async () => {
+    const { transport, cwd, pid } = await started();
+    transport.stop();
+    expect(await until(() => !running(-pid), 2 * KILL_GRACE_MS + 4000)).toBe(true);
+    expect(readFileSync(join(cwd, 'told'), 'utf8')).toBe('SIGTERM\n');
+    expect(existsSync(join(cwd, 'saved'))).toBe(true);
+  }, 15_000);
+
+  it('leaves nothing running when it ignores SIGTERM', async () => {
+    const { transport, cwd, pid } = await started({ STUBBORN: '1' });
+    transport.stop();
+    expect(await until(() => !running(-pid), 2 * KILL_GRACE_MS + 4000)).toBe(true);
+    expect(existsSync(join(cwd, 'told'))).toBe(true);
+    expect(await until(() => guardsOf(pid).length === 0, KILL_GRACE_MS + 2000)).toBe(true);
+  }, 15_000);
+});
+
 describe('a server that ends by itself', () => {
   it('takes its guard with it', async () => {
     const { closed, pid } = start(process.execPath, ['-e', 'setTimeout(() => process.exit(3), 500)']);
