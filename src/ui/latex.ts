@@ -60,6 +60,8 @@ const SYMBOLS: Record<string, string> = {
   forall: '∀',
   exists: '∃',
   nexists: '∄',
+  top: '⊤',
+  bot: '⊥',
   emptyset: '∅',
   varnothing: '∅',
   neg: '¬',
@@ -67,6 +69,8 @@ const SYMBOLS: Record<string, string> = {
   sum: '∑',
   prod: '∏',
   coprod: '∐',
+  bigcup: '⋃',
+  bigcap: '⋂',
   int: '∫',
   iint: '∬',
   iiint: '∭',
@@ -167,8 +171,12 @@ const SPACED: Record<string, string> = {
   perp: '⊥',
   parallel: '∥',
   mid: '|',
+  nmid: '∤',
+  nparallel: '∦',
   models: '⊨',
   vdash: '⊢',
+  therefore: '∴',
+  because: '∵',
 };
 
 const SUPERSCRIPT: Record<string, string> = {
@@ -242,7 +250,7 @@ const SUPERSCRIPT: Record<string, string> = {
   θ: 'ᶿ',
   '∘': '°',
   '′': '′',
-  '*': '*',
+  '⊤': 'ᵀ',
 };
 
 const SUBSCRIPT: Record<string, string> = {
@@ -300,12 +308,15 @@ const BLACKBOARD: Record<string, string> = {
   '1': '𝟙',
 };
 
-/** Combining marks for accents, drawn over the letter before them. */
+/** A bar over a character, which joins the bars of its neighbours. */
+const BAR = '\u0305';
+
+/** Combining marks for accents, drawn over the letter before them (see accent). */
 const ACCENTS: Record<string, string> = {
   hat: '\u0302',
   widehat: '\u0302',
   bar: '\u0304',
-  overline: '\u0305',
+  overline: BAR,
   tilde: '\u0303',
   widetilde: '\u0303',
   vec: '\u20d7',
@@ -330,7 +341,7 @@ const NEGATED: Record<string, string> = {
 };
 
 /** Operators whose scope is everything after them, so a fraction there needs no parentheses. */
-const BIG = new Set(['sum', 'prod', 'coprod', 'int', 'iint', 'iiint', 'oint', 'lim', 'limsup', 'liminf']);
+const BIG = new Set('sum prod coprod bigcup bigcap int iint iiint oint lim limsup liminf'.split(' '));
 
 /** Functions LaTeX knows by name: `\sin{x}` is their argument in braces, not a command with one. */
 const FUNCTIONS = new Set(
@@ -422,6 +433,12 @@ const ATOM = `(?:\\d+(?:\\.\\d+)?|.\\p{M}*′*[${Object.values(SUBSCRIPT).join('
 const LONE_ATOM = new RegExp(`^${ATOM}$`, 'u');
 /** A root and nothing else, with or without its index and its parentheses. */
 const LONE_ROOT = new RegExp(`^[${Object.values(SUPERSCRIPT).join('')}]*√(?:${ATOM}|\\([^()]*\\))$`, 'u');
+/** Text that ends in a small raised character, which would read as the index of a root right after it. */
+const RAISED_END = new RegExp(`[${Object.values(SUPERSCRIPT).join('')}]$`, 'u');
+/** Text that would read as going on from what comes before it: a sign, a root (³√y). */
+const GOES_ON = new RegExp(`^[-−+±∓√${Object.values(SUPERSCRIPT).join('')}]`, 'u');
+/** One letter or digit with its marks, and its subscript. */
+const LETTER = new RegExp(`^(.\\p{M}*)([${Object.values(SUBSCRIPT).join('')}]*)$`, 'u');
 
 /**
  * A drawn piece of a formula. What it reads as can depend on its neighbours (a/b before a c), so pieces are put
@@ -431,11 +448,14 @@ interface Piece {
   kind: Kind;
   text: string;
   apart?: string;
+  /** For a bar: whether it ends the size that an earlier one began. */
+  closes?: boolean;
 }
 
 /**
  * `operator` is what LaTeX puts room around, `break` a wide space or a new line, `big` a sum, an integral or a limit,
- * `grid` the cells of an array without brackets, `other` a letter, a digit or anything drawn that stands for itself.
+ * `grid` the cells of an array without brackets, `function` a name or a call (sin, hat(xy)), `other` a letter, a digit
+ * or anything drawn that stands for itself.
  */
 type Kind =
   | 'fraction'
@@ -502,6 +522,9 @@ export function latexToUnicode(tex: string): string {
 
 const LINE_BREAK = /\\\\\*?(?:\[-?[\d.]+\s*[a-z]+\])?/y;
 const END = /\\end\s*\{[^}]*\}?/y;
+/** Plain TeX for a fraction and for a binomial of all that is in the group: {a \over b}, {n \choose k}. */
+const OVER = /over(?![A-Za-z])/y;
+const CHOOSE = /choose(?![A-Za-z])/y;
 
 /** The pieces up to the end, up to the `}` that closes a group, or up to the end of a cell (which `ended` names). */
 function sequence(r: Reader, until: 'all' | 'group' | 'cell'): Piece[] {
@@ -517,7 +540,12 @@ function sequence(r: Reader, until: 'all' | 'group' | 'cell'): Piece[] {
     if (c === '}') {
       if (until === 'group') return out;
     } else if (c === '{') out.push(...sequence(r, 'group'));
-    else if (c === '^' || c === '_') out.push(script(c, argument(r)));
+    else if (c === '^' || c === '_') {
+      // x ^2 is x^2, but in x {}^2 the 2 stands on its own.
+      if (/\s/.test(r.src[r.at - 2])) while (out[out.length - 1]?.kind === 'space') out.pop();
+      out.push(script(c, argument(r)));
+    } else if (c === '\\' && until === 'group' && r.take(OVER)) return [over(join(out), join(sequence(r, until)))];
+    else if (c === '\\' && until === 'group' && r.take(CHOOSE)) return [choose(join(out), join(sequence(r, until)))];
     else if (c === '\\') out.push(...command(r));
     else if (c !== '&') out.push(character(c));
   }
@@ -597,39 +625,83 @@ function isFactorAfter({ piece: { kind, text }, touching }: Neighbour): boolean 
 }
 
 /** Whether what comes before a fraction is a factor of it, a function of it, or divided by it. */
-function isFactorBefore({ piece: { kind, text }, touching }: Neighbour): boolean {
+const isFactorBefore = (before: Neighbour): boolean => /[/÷]\s*$/.test(before.piece.text) || multiplies(before);
+
+/** Whether what comes before a piece multiplies it, or is a function of it. */
+function multiplies({ piece: { kind, text, closes }, touching }: Neighbour): boolean {
+  if (closes) return true;
   if (kind === 'text') return touching && /[\p{L}\d]$/u.test(text);
-  if (/[/÷]\s*$/.test(text)) return true;
   if (kind === 'operator' || kind === 'break') return false;
   return kind !== 'other' || !(OPERATOR.test(text[text.length - 1]) || /[.;:([{⟨⌊⌈|‖]$/.test(text));
 }
 
 /** Pieces as one text, each drawn so that its neighbours can't be read as part of it. */
-const join = (all: Piece[]): string => all.map((_, at) => drawn(all, at)).join('');
+function join(all: Piece[]): string {
+  const marked = withSizes(all);
+  return marked.map((_, at) => drawn(marked, at)).join('');
+}
+
+/** The pieces, with each bar that ends a size marked: the second one of |x|, of ‖v‖. */
+function withSizes(all: Piece[]): Piece[] {
+  const open = new Set<string>();
+  return all.map((piece) => {
+    if (piece.text !== '|' && piece.text !== '‖') return piece;
+    const closes = open.delete(piece.text);
+    if (!closes) open.add(piece.text);
+    return { ...piece, closes };
+  });
+}
 
 function drawn(all: Piece[], at: number): string {
   const { kind, text, apart = text } = all[at];
+  if (kind === 'space') return text;
   if (kind === 'fraction') return fraction(all, at);
   const before = neighbour(all, at, -1);
   // Cells inside brackets are a matrix; without them, rows under each other.
   if (kind === 'grid') return before && /[([{⟨|‖]$/.test(before.piece.text) ? apart : text;
   const after = neighbour(all, at, 1);
-  // An index would read as a power of what it touches: x³√y.
-  if (kind === 'root' && before?.touching && !text.startsWith('√') && isFactorBefore(before)) return `(${text})`;
+  if (kind === 'root') return rootAmong(all[at], before, after);
+  if (kind === 'script') return scriptBefore(all[at], after, followsBig(all, at));
+  // n log n, not nlog n; -log n and (log n) show where the name starts. Two bars over letters are not one.
+  const runsInto = isName(all[at]) ? before && multiplies(before) : text[1] === BAR && before?.piece.text.endsWith(BAR);
+  const lead = before?.touching && runsInto ? ' ' : '';
+  return lead + text + (kind === 'function' && after?.touching && runsOn(text, after.piece) ? ' ' : '');
+}
+
+/** Whether a piece starts with a name of letters, which run together with letters before it: sin, lim, hat(xy). */
+const isName = ({ kind, text }: Piece): boolean => (kind === 'function' || kind === 'big') && /^\p{L}/u.test(text);
+
+/** Whether a name runs together with what follows: sin x, not sinx; sin(x) and sin²x show where the name ends. */
+const runsOn = (name: string, { kind, text }: Piece): boolean =>
+  /\p{L}$/u.test(name) && (kind === 'other' || kind === 'text') && /^[\p{L}\d∞∂∇]/u.test(text);
+
+/** A root next to what is before and after it, in parentheses where they would change what it covers. */
+function rootAmong({ text, apart = text }: Piece, before?: Neighbour, after?: Neighbour): string {
+  // An index would read as a power of what it touches: x³√y, |x|³√y.
+  if (!text.startsWith('√') && before?.touching && isFactorBefore(before)) return `(${text})`;
+  // log ((2a)^(1/n)), not log (2a)^(1/n).
+  if (text.startsWith('(') && before?.piece.kind === 'function') return `(${text})`;
   if (!after?.touching) return text;
   const next = after.piece;
-  if (kind === 'root') {
-    if (next.kind === 'script' || /^[!′%]/.test(next.text)) return `(${text})`;
-    return next.kind !== 'root' && isFactorAfter(after) ? apart : text;
-  }
-  if (kind === 'script') {
-    // A fraction after ∑ₙ^∞ gets a space of its own.
-    if (next.kind === 'fraction' && followsBig(all, at)) return text;
-    return isFactorAfter(after) ? apart : text;
-  }
-  // sin x, not sinx; sin(x) and sin²x show where the name ends.
-  if (kind === 'function' && next.kind === 'other' && /^[\p{L}\d∞∂∇]/u.test(next.text)) return `${text} `;
-  return text;
+  if (next.kind === 'script' || /^[!′%]/.test(next.text)) return `(${text})`;
+  return next.kind !== 'root' && isFactorAfter(after) ? apart : text;
+}
+
+/** Whether the star at the end of a text would read as a times sign before what touches it: x*-1. */
+const starAsTimes = (text: string, { piece, touching }: Neighbour): boolean =>
+  touching && text.endsWith('*') && /^[-−+/]/.test(piece.text);
+
+/** A script before what comes after it. */
+function scriptBefore({ text, apart = text }: Piece, after: Neighbour | undefined, big: boolean): string {
+  if (!after) return text;
+  const { touching, piece: next } = after;
+  // x* = 3, but x^* y and x^*-1, where a bare star is a times sign.
+  if (text === '*') return isFactorAfter(after) || starAsTimes(text, after) ? apart : text;
+  // A fraction after ∑ₙ^∞ gets a space of its own.
+  if (!touching || (next.kind === 'fraction' && big)) return text;
+  // x³ √y, not x³√y.
+  if (next.kind === 'root' && RAISED_END.test(text)) return `${text} `;
+  return isFactorAfter(after) ? apart : text;
 }
 
 /** A fraction, in parentheses next to a factor: (a/b)c, since a/bc has the c below the bar. */
@@ -637,11 +709,14 @@ function fraction(all: Piece[], at: number): string {
   const { text } = all[at];
   const before = neighbour(all, at, -1);
   const after = neighbour(all, at, 1);
-  if (after && isFactorAfter(after)) return `(${text})`;
+  if (after && (isFactorAfter(after) || starAsTimes(text, after))) return `(${text})`;
   // 2 1/2 is a number, not a product.
   const mixed = /^\d+\/\d+$/.test(text) && before?.piece.kind === 'other' && /\d$/.test(before.piece.text);
   if (mixed || followsBig(all, at)) return before?.touching ? ` ${text}` : text;
-  return before && isFactorBefore(before) ? `(${text})` : text;
+  if (!before) return text;
+  // -(-a/b), not --a/b.
+  const signs = /^[-−]/.test(text) && /[-−+±∓·×]\s*$/.test(before.piece.text);
+  return signs || isFactorBefore(before) ? `(${text})` : text;
 }
 
 /** A braced group as written, for text inside math; nested braces are kept balanced and then dropped. */
@@ -683,12 +758,17 @@ function optional(r: Reader): string | undefined {
   return join(sequence(new Reader(inner), 'all'));
 }
 
+/** Words in a script, which a script without spaces would run together: `sin x`, `n times`. */
+const WORDS = /\p{L}{2}\s+[\p{L}\d]|[\p{L}\d]\s+\p{L}{2}/u;
+
 /** A superscript or subscript in Unicode when every character has one; otherwise ^x or ^(…). */
 function script(mark: '^' | '_', body: string): Piece {
   const map = mark === '^' ? SUPERSCRIPT : SUBSCRIPT;
   const tight = [...body.replace(/\s+/g, '')];
   const all = `${mark}(${body.replace(/\s+/g, ' ').trim()})`;
   if (tight.length === 0) return { kind: 'script', text: '' };
+  if (mark === '^' && /^[*∗]$/.test(tight.join(''))) return { kind: 'script', text: '*', apart: '^*' };
+  if (WORDS.test(body)) return { kind: 'script', text: all };
   if (tight.every((c) => map[c] !== undefined)) return { kind: 'script', text: tight.map((c) => map[c]).join('') };
   if (tight.length === 1) return { kind: 'script', text: `${mark}${tight[0]}`, apart: all };
   return { kind: 'script', text: all };
@@ -700,6 +780,11 @@ function term(s: string): string {
   const single = !OPERATOR.test(t.replace(/^[-−]/, '')) && !t.includes('√');
   return single || LONE_ROOT.test(t) ? t : `(${t})`;
 }
+
+const over = (top: string, bottom: string): Piece => ({ kind: 'fraction', text: `${term(top)}/${term(bottom)}` });
+const choose = (n: string, k: string): Piece => call('C', `${n.trim()}, ${k.trim()}`);
+/** Something with a name of its own, drawn as a function of what it was given. */
+const call = (name: string, given: string): Piece => ({ kind: 'function', text: `${name}(${given})` });
 
 /** Whether one pair of parentheses holds all of `s`, so that it needs no second pair: `(x²)`, but not `(a)(b)`. */
 function inParentheses(s: string): boolean {
@@ -720,7 +805,7 @@ function root(r: Reader): Piece {
   const wrapped = inParentheses(body) ? body : `(${body})`;
   const held = LONE_ATOM.test(body) ? body : wrapped;
   // An index without small letters would read as a factor: y^(1/q), not q√y.
-  if (index && small?.text.startsWith('^')) return other(`${held}^(1/${term(index)})`);
+  if (index && small?.text.startsWith('^')) return { kind: 'root', text: `${held}^(1/${term(index)})` };
   const sign = `${small?.text ?? ''}√`;
   return { kind: 'root', text: sign + held, apart: sign + wrapped };
 }
@@ -755,7 +840,7 @@ function symbol(r: Reader): Piece {
  * b`) the space stays.
  */
 function endOfName(r: Reader, out: string): string {
-  if (r.skipSpaces() === 0 || r.done) return '';
+  if (r.skipSpaces() === 0 || r.done || /[\^_]/.test(r.peek())) return '';
   if (!/[A-Za-z0-9]/.test(r.peek())) return ' ';
   return /[A-Za-z]$/.test(out) ? ' ' : '';
 }
@@ -782,29 +867,30 @@ function unknown(name: string, r: Reader): Piece {
   while (r.peek() === '{') given.push(argument(r).trim());
   const all = given.join(', ');
   if (all === '') return { kind: 'function', text: name };
-  return other([...all].length === 1 && !CALLED.has(name) ? name + all : `${name}(${all})`);
+  return [...all].length === 1 && !CALLED.has(name) ? { kind: 'function', text: name + all } : call(name, all);
 }
 
 /** The commands that read arguments, drawn; undefined for any other command. */
 function withArguments(name: string, r: Reader): Piece[] | undefined {
   if (name === 'frac' || name === 'dfrac' || name === 'tfrac' || name === 'cfrac') {
     const top = argument(r);
-    return [{ kind: 'fraction', text: `${term(top)}/${term(argument(r))}` }];
+    return [over(top, argument(r))];
   }
   if (name === 'binom' || name === 'dbinom' || name === 'tbinom') {
     const n = argument(r);
-    return [other(`C(${n.trim()}, ${argument(r).trim()})`)];
+    return [choose(n, argument(r))];
   }
   if (name === 'sqrt') return [root(r)];
   if (name === 'mathbb') return [other([...argument(r)].map((c) => BLACKBOARD[c] ?? c).join(''))];
   if (TEXT.has(name)) return [{ kind: 'text', text: verbatim(r) }];
+  if (name === 'mathrm') return upright(pieces(r));
   if (UNWRAP.has(name)) return pieces(r);
   if (name === 'operatorname') {
     // The starred form only puts its limits underneath.
     r.take(/ *\*/y);
     return [{ kind: 'function', text: argument(r) }];
   }
-  if (ACCENTS[name] !== undefined) return [other(accent(argument(r).trim(), ACCENTS[name]))];
+  if (ACCENTS[name] !== undefined) return [accent(name, argument(r).trim())];
   if (name === 'not') {
     const next = argument(r).trim();
     return [operator(NEGATED[next] ?? `${next}\u0338`)];
@@ -825,15 +911,19 @@ function withArguments(name: string, r: Reader): Piece[] | undefined {
   if (name === 'tag') return [{ kind: 'text', text: ` (${verbatim(r)})` }];
   if (name === 'pmod') return [{ kind: 'text', text: ` (mod ${argument(r).trim()})` }];
   if (name === 'bmod' || name === 'mod') return [operator(' mod ')];
+  if (name === 'colon') return [operator(': ')];
   return undefined;
 }
 
 /** What `\begin{…}` starts: a matrix or a grid of cells, read to its end; other environments only drop their name. */
 function environment(r: Reader): Piece[] {
-  const name = verbatim(r);
+  const written = verbatim(r);
+  const name = written.replace(/\*$/, '');
   if (name === 'array' || name === 'tabular') verbatim(r);
   const brackets = BRACKETS.get(name);
   if (brackets) {
+    // \begin{bmatrix*}[r] says how its columns are aligned.
+    if (written !== name) optional(r);
     const [open, close] = brackets;
     return [other(open + inline(grid(r)) + close)];
   }
@@ -849,12 +939,21 @@ function environment(r: Reader): Piece[] {
   return [];
 }
 
+/** What `\mathrm` holds: a word is a name (rank, kg), which stands apart from its neighbours; a lone letter is not. */
+function upright(held: Piece[]): Piece[] {
+  const text = join(held);
+  return /^\p{L}{2,}$/u.test(text) ? [{ kind: 'function', text }] : held;
+}
+
 /**
- * An accent over a letter, composed where Unicode has the accented letter (ȳ); over several, an overline runs along
- * all of them and other marks sit on the last.
+ * An accent over a letter, composed where Unicode has the accented letter (ȳ). Over several, a bar runs along all of
+ * them; no other mark can, and on the last letter alone it would mean that letter, so its name is written: hat(xy).
  */
-function accent(body: string, mark: string): string {
-  const chars = [...body];
-  const drawn = chars.length > 1 && mark === '̅' ? chars.map((c) => c + mark).join('') : body + mark;
-  return drawn.normalize('NFC');
+function accent(name: string, body: string): Piece {
+  if (body === '') return space('');
+  const [, letter, below] = LETTER.exec(body) ?? [];
+  if (letter) return other((letter + ACCENTS[name]).normalize('NFC') + below);
+  if (name !== 'bar' && name !== 'overline') return call(name.replace(/^wide/, ''), body);
+  if (GOES_ON.test(body)) return call('bar', body);
+  return other([...body].map((c) => c + BAR).join(''));
 }

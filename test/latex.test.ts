@@ -206,6 +206,92 @@ describe('latexToUnicode', () => {
     expect(latexToUnicode('\\ln\\theta')).toBe('ln θ');
   });
 
+  it('never draws a star as a times sign', () => {
+    expect(latexToUnicode('A^*B')).toBe('A^*B');
+    expect(latexToUnicode('A^{*} B')).toBe('A^* B');
+    expect(latexToUnicode('f^*(x)')).toBe('f^*(x)');
+    expect(latexToUnicode('x^*-1')).toBe('x^*-1');
+    expect(latexToUnicode('x^* = 3')).toBe('x* = 3');
+    expect(latexToUnicode('(x^\\ast, y^*)')).toBe('(x*, y*)');
+    expect(latexToUnicode('x^{**}')).toBe('x^(**)');
+    expect(latexToUnicode('x^{*2}')).toBe('x^(*2)');
+  });
+
+  it('draws an accent over everything it covers', () => {
+    expect(latexToUnicode('\\bar{x+y}z')).toBe('x\u0305+\u0305y\u0305z');
+    expect(latexToUnicode('a - \\bar{-x}')).toBe('a - bar(-x)');
+    expect(latexToUnicode('x^2\\bar{\\sqrt{y}}')).toBe('x² bar(√y)');
+    expect(latexToUnicode('\\hat{xy}')).toBe('hat(xy)');
+    expect(latexToUnicode('\\vec{AB}')).toBe('vec(AB)');
+    expect(latexToUnicode('\\widetilde{x+y}z')).toBe('tilde(x+y)z');
+    expect(latexToUnicode('\\hat{y_1}')).toBe('\u0177₁');
+    expect(latexToUnicode('\\bar{x^2}')).toBe('x\u0305²\u0305');
+    expect(latexToUnicode('x\\hat{}')).toBe('x');
+  });
+
+  it('joins a script to what it belongs to', () => {
+    expect(latexToUnicode('\\pi ^2')).toBe('π²');
+    expect(latexToUnicode('x _1')).toBe('x₁');
+    expect(latexToUnicode('A {}^{14}C')).toBe('A ¹⁴C');
+  });
+
+  it('draws a transpose', () => {
+    expect(latexToUnicode('x^\\top y')).toBe('xᵀ y');
+    expect(latexToUnicode('W^{\\top}W')).toBe('WᵀW');
+    expect(latexToUnicode('\\top \\ne \\bot')).toBe('⊤ ≠ ⊥');
+  });
+
+  it('keeps a name apart from what comes before it', () => {
+    expect(latexToUnicode('n\\log n')).toBe('n log n');
+    expect(latexToUnicode('2\\sin x\\cos x')).toBe('2 sin x cos x');
+    expect(latexToUnicode('n\\ln\\ln n')).toBe('n ln ln n');
+    expect(latexToUnicode('p_i\\log p_i')).toBe('pᵢ log pᵢ');
+    expect(latexToUnicode('(n+1)\\log n')).toBe('(n+1) log n');
+    expect(latexToUnicode('n/\\log n')).toBe('n/log n');
+    expect(latexToUnicode('-\\log(\\log n)')).toBe('-log(log n)');
+    expect(latexToUnicode('c\\lim_{x \\to 0}f')).toBe('c lim_(x → 0)f');
+    expect(latexToUnicode('\\mathrm{rank}A')).toBe('rank A');
+    expect(latexToUnicode('5\\mathrm{kg}')).toBe('5 kg');
+    expect(latexToUnicode('a\\foo b')).toBe('a foo b');
+  });
+
+  it('keeps the words of a script apart', () => {
+    expect(latexToUnicode('x^{\\sin y}')).toBe('x^(sin y)');
+    expect(latexToUnicode('a_{n\\text{ times}}')).toBe('a_(n times)');
+    expect(latexToUnicode('e^{i k x}')).toBe('eⁱᵏˣ');
+  });
+
+  it('draws relations by their symbol', () => {
+    expect(latexToUnicode('a\\nmid b')).toBe('a ∤ b');
+    expect(latexToUnicode('a \\nparallel b')).toBe('a ∦ b');
+    expect(latexToUnicode('f\\colon A\\to B')).toBe('f: A → B');
+    expect(latexToUnicode('\\therefore x = 1')).toBe('∴ x = 1');
+    expect(latexToUnicode('\\bigcup_i A_i')).toBe('⋃ᵢ Aᵢ');
+  });
+
+  it('keeps a root apart from a power, a bar or a number before it', () => {
+    expect(latexToUnicode('|x|\\sqrt[3]{y}')).toBe('|x|(³√y)');
+    expect(latexToUnicode('x^3\\sqrt{y}')).toBe('x³ √y');
+    expect(latexToUnicode('7\\sqrt[q]{7}')).toBe('7(7^(1/q))');
+    expect(latexToUnicode('\\sqrt[q]{y}^2')).toBe('(y^(1/q))²');
+  });
+
+  it('keeps a minus in a numerator apart from the sign before it', () => {
+    expect(latexToUnicode('-\\frac{-a}{b}')).toBe('-(-a/b)');
+    expect(latexToUnicode('a + \\frac{-1}{2}')).toBe('a + (-1/2)');
+    expect(latexToUnicode('x = \\frac{-b}{2a}')).toBe('x = -b/2a');
+  });
+
+  it('reads the fractions of plain TeX', () => {
+    expect(latexToUnicode('{a \\over b}c')).toBe('(a/b)c');
+    expect(latexToUnicode('x = {a+1\\over b}')).toBe('x = (a+1)/b');
+    expect(latexToUnicode('{n \\choose k}')).toBe('C(n, k)');
+  });
+
+  it('reads a matrix whose columns are aligned', () => {
+    expect(latexToUnicode('\\begin{bmatrix*}[r] 1 & -2 \\end{bmatrix*}')).toBe('[1, -2]');
+  });
+
   it('never fails on half a formula', () => {
     const whole = '\\frac{a}{b}^2 \\sqrt[3]{x}y \\begin{pmatrix} 1 & 2 \\\\ 3 & \\foo{4}{5} \\end{pmatrix}_n';
     for (let at = 0; at <= whole.length; at++) expect(() => latexToUnicode(whole.slice(0, at))).not.toThrow();
