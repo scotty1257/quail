@@ -63,6 +63,14 @@ describe.skipIf(!hasRg)('grep in a folder that is not a git repository (#322)', 
     expect(await found(dir, { path: 'node_modules/pkg' })).toEqual([DEPENDENCY]);
   });
 
+  it('searches a folder that path names when .gitignore lists what is in it, still without node_modules', async () => {
+    const dir = folder(['src/a.js', 'dist/a.js', 'dist/x/b.js', 'dist/node_modules/c.js'], 'dist/**\n');
+    expect(await found(dir)).toEqual(['src/a.js']);
+    expect(await found(dir, { path: 'dist' })).toEqual(['dist/a.js', 'dist/x/b.js']);
+    expect(await found(dir, { path: 'dist/x' })).toEqual(['dist/x/b.js']);
+    expect(await found(join(dir, 'dist'))).toEqual(['a.js', 'x/b.js']);
+  });
+
   it('says which folders it skipped when nothing matched', async () => {
     const r = await grep(folder(['build/a.js']));
     expect(r.summary).toBe('no matches');

@@ -295,7 +295,7 @@ export const grepTool = defineTool({
     const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
     if (glob) args.push(`--glob=${glob}`);
     const inRepo = inGitRepo(target);
-    if (!inRepo) args.push(...OUTSIDE_GIT_FLAGS); // after the model's glob: the last glob that matches wins
+    if (!inRepo) args.push(...outsideGitFlags(target)); // after the model's glob: the last glob that matches wins
     const nothingNote = inRepo ? HIDDEN_NOTE : OUTSIDE_GIT_NOTE;
     const search = (flags: string[]) =>
       searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked, nothingNote);
@@ -339,8 +339,14 @@ function inGitRepo(abs: string): boolean {
  * How rg searches outside a git repository. There it ignores .gitignore unless told not to, and filled the results
  * with matches in node_modules (#322); the folders list_dir skips are skipped too, since many such projects have no
  * .gitignore. In a repository .gitignore alone decides: a build folder that is tracked is source.
+ *
+ * A search in or under one of those folders was asked for by name, so it doesn't follow .gitignore: a `dist/**` there
+ * would hide everything in the folder.
  */
-const OUTSIDE_GIT_FLAGS = ['--no-require-git', ...[...IGNORED].map((name) => `--glob=!${name}`)];
+function outsideGitFlags(target: string): string[] {
+  const named = target.split('/').some((name) => IGNORED.has(name));
+  return [...(named ? [] : ['--no-require-git']), ...[...IGNORED].map((name) => `--glob=!${name}`)];
+}
 
 /** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
 const PLAIN_TEXT_NOTE = "Searched as plain text: the pattern isn't a valid regex.";
@@ -545,7 +551,7 @@ function runRg(
  */
 const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give their path to search them.";
 
-/** HIDDEN_NOTE for a search outside a git repository, which skips more (OUTSIDE_GIT_FLAGS). */
+/** HIDDEN_NOTE for a search outside a git repository, which skips more (outsideGitFlags). */
 const OUTSIDE_GIT_NOTE =
   "Hidden folders, .gitignore'd files, and folders like node_modules, dist and build were skipped; give their path to search them.";
 
