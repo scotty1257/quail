@@ -173,6 +173,7 @@ describe('searchableToolText', () => {
     const reminded = `${printed}\n\n<reminder>\nr\n</reminder>`;
     expect(searchableToolText(reminded)).toBe(printed);
     expect(stripContext(reminded)).toBe(printed);
+    expect(searchableToolText(`${printed}\n</reminder>`)).toBe(`${printed}\n</reminder>`);
     // A step asked again with another reminder leaves two of quail's in one message.
     expect(searchableToolText(`${reminded}\n\n<reminder>\ns\n</reminder>`)).toBe(printed);
     const shell = '<user_shell command="cat a.md" note="n">\n';
@@ -198,7 +199,7 @@ describe('stripping a stored message', () => {
       } catch {}
     }
     let out = content
-      .replace(/(?:\n\n<reminder>(?:(?!\n\n<reminder>)[\s\S])*<\/reminder>)+$/, '')
+      .replace(/(?:\n\n<reminder>(?:(?!\n\n<reminder>|<\/reminder>)[\s\S])*<\/reminder>)+$/, '')
       .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
     for (let prev = ''; prev !== out; ) {
       prev = out;

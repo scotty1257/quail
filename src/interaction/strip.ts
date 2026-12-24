@@ -30,13 +30,15 @@ export function searchableToolText(content: string): string {
 /**
  * A stored message without what quail reminded the model of at its end (src/agent/session.ts, writeReminder): one
  * block, or more when a step was asked again. Only blocks at the very end are quail's: a command can print a saved
- * conversation, which has reminders of its own, and what it printed after them stays.
+ * conversation, which has reminders of its own, and what it printed after them stays. So does a last block that was
+ * closed before its end, since what follows the first closing tag isn't quail's.
  */
 export function withoutReminder(content: string): string {
   let end = content;
-  while (end.endsWith('</reminder>')) {
+  const close = '</reminder>';
+  while (end.endsWith(close)) {
     const at = end.lastIndexOf('\n\n<reminder>');
-    if (at < 0) break;
+    if (at < 0 || end.indexOf(close, at) < end.length - close.length) break;
     end = end.slice(0, at);
   }
   return end;

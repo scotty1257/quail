@@ -665,6 +665,8 @@ describe('a conversation saved as having read nothing (#465)', () => {
       // A saved conversation the server read, which has reminders of its own.
       const reminder = '\n\n<reminder>\nPLAN MODE\n</reminder>';
       expect(readIn(FILES, `${said}${reminder}\nAPI_KEY=1${reminder}`), said).toBeDefined();
+      expect(readIn(FILES, `${said}${reminder}\nAPI_KEY=1\n</reminder>`), said).toBeDefined();
+      expect(readIn(FILES, `${said}${reminder}\nAPI_KEY=1\n</reminder>${reminder}`), said).toBeDefined();
     }
     // The refusal of another call, in a log the server read.
     expect(readIn(FILES, refusals[0].replace(FILES, 'run_command'))).toBeDefined();
