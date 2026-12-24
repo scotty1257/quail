@@ -18,7 +18,7 @@ import { breaksBlocks } from './blocks';
 import { READ_LIMIT, READ_MAX_CHARS, rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
-import { stubsIn } from './pystub';
+import { type Stub, stubsIn } from './pystub';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 import { readTaintReason } from './sensitive';
 
@@ -1170,11 +1170,11 @@ type LeftOut = { line: string; newName?: string };
 function leftOut(newText: string, oldText: string, path: string): LeftOut[] {
   const [lines, oldLines] = [newText, oldText].map((text) => text.split('\n'));
   const found = placeholdersIn(lines);
-  if (!found.length) return [];
-  const stubs = isPython(path) ? stubsIn(newText, oldText) : undefined;
-  const isNew = newInPlace(lines, found, oldLines, placeholdersIn(oldLines));
-  return found.flatMap((at) => {
-    const stub = stubs?.get(at);
+  const stubs = isPython(path) ? stubsIn(newText, oldText) : new Map<number, Stub>();
+  const isNew = found.length ? newInPlace(lines, found, oldLines, placeholdersIn(oldLines)) : new Set<number>();
+  const all = [...new Set([...found, ...stubs.keys()])].sort((a, b) => a - b);
+  return all.flatMap((at) => {
+    const stub = stubs.get(at);
     if (stub ? !stub.codeLost : !isNew.has(at)) return [];
     return [{ line: lines[at].trim(), newName: stub?.codeLost === 'other name' ? stub.name : undefined }];
   });

@@ -116,6 +116,73 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(before);
   });
 
+  const LOAD = 'def load(x):\n    a = open(x)\n    b = a.read()\n    c = parse(b)\n    return c\n';
+  const indented = (code: string) => code.replace(/^(?=.)/gm, '    ');
+  /** What `load` does, in the methods of a class. */
+  const LOADER =
+    'class Loader:\n    def __init__(self, x):\n        a = open(x)\n        b = a.read()\n\n    def run(self):\n        c = parse(b)\n        return c\n';
+
+  it.each([
+    ['a function that becomes a class', LOAD, 'class load:\n    ...\n', 'same name'],
+    ['the same on one line', LOAD, 'class load: ...\n', 'same name'],
+    ['a function that becomes a class with another name', LOAD, 'class Loader:\n    ...\n', 'other name'],
+    ['the same with a base and a docstring', LOAD, 'class Loader(Base):\n    """Loads."""\n    ...\n', 'other name'],
+    ['the same on one line, with a comment', LOAD, 'class Loader(Base): ...  # later\n', 'other name'],
+    ['a function that keeps its name, on one line', LOAD, 'def load(x) -> str: ...\n', 'same name'],
+    ['a class that becomes a function', LOADER, 'def Loader(x):\n    ...\n', 'same name'],
+    ['a class that becomes a function with another name', LOADER, 'def load(x):\n    ...\n', 'other name'],
+    [
+      'one of the methods that are taken out of a class',
+      `${LOADER}\n    def stop(self):\n        close(a)\n`,
+      `${LOAD}\ndef end(x):\n    ...\n`,
+      'other name',
+    ],
+    [
+      'a function that shares a line with one that is renamed',
+      'def a(x):\n    y = x\n    return y\n\ndef b(x):\n    y = 2\n    z = 3\n    return y\n',
+      'def a(x):\n    ...\n\ndef c(x):\n    y = 2\n    z = 3\n    return y\n',
+      'same name',
+    ],
+  ])('is a placeholder in place of %s (#517)', async (_, before, after, name) => {
+    const dir = tempDir('stub-kind');
+    writeFileSync(join(dir, 'a.py'), before);
+    const ctx = toolCtx(dir) as never;
+    const edited = await editFileTool.run({ path: 'a.py', old_string: before, new_string: after } as never, ctx);
+    const wrote = await writeFileTool.run({ path: 'a.py', content: after } as never, ctx);
+    for (const r of [edited, wrote] as ToolResult[]) {
+      expect(r.summary).toBe('placeholder rejected');
+      expect(r.output.includes('make two separate edits')).toBe(name === 'other name');
+    }
+    expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(before);
+  });
+
+  const ERROR = 'class LoadError(Exception):\n    ...\n\n';
+  it.each([
+    ['beside a function that becomes a class with its code', LOAD, ERROR + LOADER],
+    ['beside a function that becomes a method', LOAD, `${ERROR}class Loader:\n${indented(LOAD)}`],
+    [
+      'beside a function that becomes a class without methods',
+      LOAD,
+      `${ERROR}class load:\n    a = open(x)\n    b = a.read()\n    c = parse(b)\n`,
+    ],
+    ['beside a class that is taken apart', `class F:\n${indented(LOAD)}`, `${LOAD}\ndef save(x):\n    ...\n`],
+    [
+      'in an interface that is pulled out',
+      `class Reader:\n${indented(LOAD)}`,
+      `class Reader(Protocol):\n    def load(x):\n        ...\n\nclass File:\n${indented(LOAD)}`,
+    ],
+    [
+      'where it was, in a class with a new name that loses another method',
+      'class A:\n    def a(self):\n        return 1\n\n    def b(self):\n        ...\n',
+      'class B:\n    def b(self):\n        ...\n',
+    ],
+    ['on the line of the header', LOAD, `@overload\ndef load(x: int) -> int: ...\nclass E(Exception): ...\n${LOAD}`],
+    ['on the line of the header, where it was', 'def a(x) -> int: ...\n', 'def a(x, y=...) -> int: ...\n'],
+    ['as a class where a function without code goes', 'def load(x):\n    pass\n', 'class load:\n    ...\n'],
+  ])('is code %s (#517)', (_, before, after) => {
+    for (const path of ['a.py', 'a.pyi']) expect(lazyPlaceholder(after, before, path)).toBeUndefined();
+  });
+
   it.each([
     ['beside a function that stays', 'def f(x):\n    return x\n', 'def f(x):\n    return x\n\ndef g(x):\n    ...\n'],
     ['in a new class, where a function outside it goes', 'def f(x):\n    return x\n', PROTOCOL],

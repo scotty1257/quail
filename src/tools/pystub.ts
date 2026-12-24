@@ -67,42 +67,70 @@ const inClass = (h: Header) => JSON.stringify([h.kind, h.name, h.inside]);
 
 /**
  * The defs and classes of the `old` text whose code is gone from the text `now`. One that was moved or renamed still has
- * its code when a new one has at least half of its lines. Each new one counts for one old one: with two alike, the
- * code of the first would otherwise hide that the second lost its own.
+ * its code when a new one has at least half of its lines, or all of them when its own name is still there with `...`:
+ * two short functions easily share a `return x`. Each new one counts for one old one, the one it shares most lines
+ * with: with two alike, the code of the first would otherwise hide that the second lost its own.
  */
 function withoutTheirCode(now: Header[], old: Header[]): Header[] {
   const [has, had] = [countCode(now), countCode(old)];
   const gone = new Set(old.filter((h) => h.code.length && has(h) < had(h)));
-  for (const { kind, name, code } of now.filter((h) => h.code.length && has(h) !== had(h))) {
+  const added = now.filter((h) => h.code.length && has(h) !== had(h));
+  const ofAnyKind = (h: Header) => JSON.stringify([h.name, h.inside]);
+  const stubs = new Set(now.filter((h) => !h.code.length).map(ofAnyKind));
+  const kept = new Set<string>();
+  /** Take the old one of this `kind` that `code`, now under `name`, comes from as kept. */
+  const keep = (kind: string, name: string, code: string[]) => {
     const lines = new Set(code);
-    const isFrom = (h: Header) => h.kind === kind && h.code.filter((l) => lines.has(l)).length * 2 >= h.code.length;
-    const candidates = [...gone];
-    const from = candidates.find((h) => h.name === name && isFrom(h)) ?? candidates.find(isFrom);
-    if (from) gone.delete(from);
+    const shared = (h: Header) => h.code.filter((l) => lines.has(l)).length;
+    const isFrom = (h: Header) => shared(h) >= h.code.length / (h.name !== name && stubs.has(ofAnyKind(h)) ? 1 : 2);
+    const from = [...gone].filter((h) => h.kind === kind && isFrom(h)).sort((a, b) => shared(b) - shared(a));
+    const best = from.find((h) => h.name === name) ?? from[0];
+    if (!best) return;
+    gone.delete(best);
+    for (const line of code) kept.add(line);
+  };
+  for (const h of added) keep(h.kind, h.name, h.code);
+  // A function can also become a class, its code spread over the methods. What one of them kept is not counted again.
+  const classes = added.filter((h) => h.kind === 'class');
+  for (const { name, code } of classes) {
+    const rest = code.filter((l) => !kept.has(l));
+    keep('def', name, rest);
   }
   return [...gone];
 }
 
 /**
  * Tells for a def or class of the text `now` whose body is `...` whether the dots stand for code of the `old` text,
- * and whether that had the same name. Only the kind and the name count: a function that is given another parameter, a
- * return type or `async` is still the same one. A new name is taken for a new name of any that lost its code in the
- * same class, or outside any.
+ * and whether that had the same name. Only the name counts: a function that is given another parameter, a return type
+ * or `async` is still the same one, and one that becomes a class has lost its code all the same (#517). A new name is
+ * taken for a new name of any that lost its code in the same class, or outside any.
  */
 function codeBehind(now: Header[], old: Header[]): (stub: Header) => Stub['codeLost'] {
   const names = [now, old].map((headers) => new Set(headers.map((h) => h.name)));
   const isInBoth = (name: string) => names.every((n) => n.has(name));
   // A class that only one of the texts has may be the other's under a new name, so all of those count as one place.
-  const inPlace = ({ kind, inside }: Header) => JSON.stringify([kind, inside && isInBoth(inside) ? inside : !!inside]);
-  const byName = (h: Header) => `${h.kind} ${h.name}`;
+  const inPlace = (what: string, { inside }: Header) =>
+    JSON.stringify([what, inside && isInBoth(inside) ? inside : !!inside]);
   const lost = withoutTheirCode(now, old);
-  const [lostInClass, lostNames, lostInPlace] = [inClass, byName, inPlace].map((keyOf) => new Set(lost.map(keyOf)));
+  /** Whether a class is gone but its functions are not: they were taken out of it, and no function stands for it. */
+  const isTakenApart = ({ kind, name }: Header) => {
+    const functions = old.filter((h) => h.inside === name && h.code.length);
+    return kind === 'class' && functions.length > 0 && !functions.some((h) => lost.includes(h));
+  };
+  const lostInClass = new Set(lost.map(inClass));
+  const lostNames = new Set(lost.map((h) => h.name));
+  const lostInPlace = new Set(
+    lost.flatMap((h) => (isTakenApart(h) ? ['class'] : ['class', 'def']).map((kind) => inPlace(kind, h))),
+  );
   const wasInClass = new Set(old.map(inClass));
+  const wasStub = new Set(old.filter((h) => !h.code.length).map((h) => inPlace(h.name, h)));
   return (stub) => {
     // One that was there before is only asked about its own code: another of the same name can go with its code.
     if (wasInClass.has(inClass(stub))) return lostInClass.has(inClass(stub)) ? 'same name' : undefined;
-    if (lostNames.has(byName(stub))) return 'same name';
-    return lostInPlace.has(inPlace(stub)) ? 'other name' : undefined;
+    if (lostNames.has(stub.name)) return 'same name';
+    // It had no code before either, in a class that has another name now.
+    if (wasStub.has(inPlace(stub.name, stub))) return undefined;
+    return lostInPlace.has(inPlace(stub.kind, stub)) ? 'other name' : undefined;
   };
 }
 
@@ -128,6 +156,7 @@ export type Stub = { name: string; codeLost?: 'same name' | 'other name' };
 
 /** The stubs in the Python `newText` that is to replace `oldText`, by the line of their `...`. */
 export function stubsIn(newText: string, oldText: string): Map<number, Stub> {
+  if (!newText.includes('...')) return new Map();
   const [lines, oldLines] = [newText, oldText].map((text) => text.split(/\r?\n/));
   const now = headersIn(lines);
   const codeOf = codeBehind(now, headersIn(oldLines));
@@ -135,6 +164,11 @@ export function stubsIn(newText: string, oldText: string): Map<number, Stub> {
   for (const [at, line] of lines.entries()) {
     const stub = line.trim() === '...' ? stubAt(lines, now, at) : undefined;
     if (stub) stubs.set(at, { name: stub.name, codeLost: codeOf(stub) });
+  }
+  // The dots can also stand after the colon: `def f(x) -> int: ...`.
+  for (const header of now) {
+    const end = headerEnd(lines, header.at);
+    if (end?.rest === '...') stubs.set(end.line, { name: header.name, codeLost: codeOf(header) });
   }
   return stubs;
 }
