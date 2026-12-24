@@ -75,10 +75,11 @@ export function displayText(s: string): string {
 }
 
 /**
- * Every control character, line breaks and the 8-bit ones (U+0085, U+009B) among them, and every format character:
- * those nobody sees and those that turn the reading direction round. JSON.stringify leaves most of them as they are.
+ * Every control character, line breaks and the 8-bit ones (U+0085, U+009B) among them, the line and paragraph
+ * separators, and every character that nobody sees or that turns the reading direction round. Variation selectors are
+ * among them: a run of those after one letter can carry a whole sentence. JSON.stringify leaves most as they are.
  */
-const UNSEEN = /[\p{Cc}\p{Cf}]/gu;
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
 /** One line of untrusted text for the model, with a space for each character a reader would not see in it. */
 export const withoutUnseen = (line: string): string => line.replace(UNSEEN, ' ');

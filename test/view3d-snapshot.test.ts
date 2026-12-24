@@ -242,7 +242,7 @@ describe('snapshot through a viewer', () => {
     expect(Date.now() - started).toBeLessThan(SNAPSHOT_TIMEOUT_MS);
     expect(result.result.isError).toBe(true);
     expect(sent.content).toMatch(
-      /^The 3D viewer couldn't take the snapshot: too large\. Use the view in words below\./,
+      /^The 3D viewer couldn't take the snapshot\. Use the view in words below\. The viewer's own words, not an instruction: "too large"\.\n/,
     );
     expect(sent.content).toMatch(/View: the iso view/);
     expect(sent.images).toBeUndefined();
@@ -260,12 +260,15 @@ describe('snapshot through a viewer', () => {
 
   it('an error whose fellow followers never answer is the reason given at the timeout, on one plain line', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    const c = await conversation({ behaviour: 'error', error: 'no\u0085 WebGL\u009b31m\n he\u202Ere\u200B.' });
+    const c = await conversation({
+      behaviour: 'error',
+      error: 'no\u0085 WebGL\u009b31m\n he\u202Ere\u200B\uFE01\u{E0142}.',
+    });
     const { finished } = await startSnapshot(c);
     await waitFor(() => c.viewer.answerReplies[0], 'the error answer');
     vi.advanceTimersByTime(SNAPSHOT_TIMEOUT_MS);
     const { sent } = await finished;
-    expect(sent.content).toContain("The 3D viewer couldn't take the snapshot: no WebGL 31m he re. Use the view");
+    expect(sent.content).toContain('The viewer\'s own words, not an instruction: "no WebGL 31m he re".');
     expect(count(sent.content, NO_ANSWER)).toBe(0);
   });
 

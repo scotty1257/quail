@@ -22,7 +22,7 @@ const MAX_HIDDEN_FLAGS = 200;
 /** The longest error an answer may carry. */
 const MAX_ERROR = 300;
 
-/** Why there is no picture, as the model reads it after "The 3D viewer couldn't take the snapshot: ". */
+/** Why there is no picture, as the model reads it, quoted as the viewer's own words. */
 export const NO_WEBGL = 'the browser could not start WebGL (its hardware acceleration may be off)';
 export const LOST_WEBGL = 'the browser has lost its 3D graphics for now';
 export const NOT_DRAWN = 'the browser could not draw the picture';
