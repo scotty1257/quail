@@ -13,6 +13,11 @@ export interface KnownTools {
   has(name: string): boolean;
   /** Whether there is any MCP server, on or off. The names of its tools are known only while it runs. */
   hasServers(): boolean;
+  /**
+   * Whether a rule's pattern has something to be matched with in a call of this tool (ruleSubject in settings.ts), so
+   * `memory(forget*)` is told apart from a rule that can apply. True when that isn't known.
+   */
+  takesPattern(name: string): boolean;
 }
 
 /**
@@ -31,10 +36,28 @@ export function knownTools(config: { mcp?: unknown } = {}): KnownTools {
     // Any other character of a server's tool is a _ in its name (mcpToolName): `fs_read ` and `fs_read,fs_write` are none.
     has: (name) => OWN.has(name) || (/^[\w-]+$/.test(name) && ofServers().some((prefix) => name.startsWith(prefix))),
     hasServers: () => ofServers().length > 0,
+    takesPattern: (name) => !OWN.has(name) || WITH_PATTERN.has(name),
   };
 }
 
-const OWN = new Set(TOOL_NAMES);
+/** Rules and hooks never see call_tool itself, only the tool it runs. */
+const OWN_NAMES = TOOL_NAMES.filter((name) => name !== 'call_tool');
+const OWN = new Set(OWN_NAMES);
+/** Those with a command, an address, a search, an agent or a file to match a pattern with; test/tool-names.test.ts. */
+const WITH_PATTERN = new Set([
+  'code_nav',
+  'edit_file',
+  'fetch_url',
+  'generate_image',
+  'grep',
+  'list_dir',
+  'read_file',
+  'run_command',
+  'task',
+  'view3d',
+  'web_search',
+  'write_file',
+]);
 /** The most wrong names a suggestion is looked for: a cloned repo's file could hold tens of thousands. */
 const MAX_SUGGESTED = 50;
 
@@ -49,7 +72,7 @@ function meantTool(name: string): string | undefined {
   if (OWN.has(lower)) return lower;
   if (Object.hasOwn(TOOL_ALIASES, lower)) return TOOL_ALIASES[lower];
   // Two slips in a name of four letters could be any other name.
-  return name.length > 4 ? nearest(name, TOOL_NAMES) : undefined;
+  return name.length > 4 ? nearest(name, OWN_NAMES) : undefined;
 }
 
 /** The tools `names` were probably meant to be, each once. */

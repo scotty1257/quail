@@ -162,6 +162,51 @@ describe('a rule for a tool quail doesn’t have', () => {
   });
 });
 
+describe('a pattern on a tool that has nothing to match it with', () => {
+  const ALONE = "Write the tool's name alone: that covers every call of it.";
+
+  it.each(['memory(forget*)', 'skill(deploy*)', 'jobs(kill)', 'weather(fake)'])('is said, and kept: %s', (rule) => {
+    const { raw, said } = read('[permissions]', `deny = ["read_file(a)", "${rule}"]`);
+    expect(raw).toEqual({ permissions: { deny: ['read_file(a)', rule] } });
+    expect(said).toEqual([
+      `permissions.deny has a pattern on a tool with nothing to match it with (line 2; rule 2), so that rule doesn't apply. ${ALONE}`,
+    ]);
+    expect(flagProblem('--deny', [rule])).toBe(
+      `--deny has a pattern on a tool with nothing to match it with, so quail did not start. ${ALONE}`,
+    );
+    expect(flagProblem('--allow', ['read_file', rule])).toBe(
+      `--allow has a pattern on a tool with nothing to match it with (rule 2), so it doesn't apply. ${ALONE}`,
+    );
+  });
+
+  it('is said once for a list', () => {
+    expect(read('[permissions]', 'ask = ["memory(a)", "skill(b)", "grep(c)"]').said).toEqual([
+      "permissions.ask has patterns on tools with nothing to match them with (line 2; rules 1 and 2), so those rules don't apply. Write each tool's name alone: that covers every call of it.",
+    ]);
+  });
+
+  it.each(['memory', 'memory()', 'memory(*)', 'skill( ** )', '*(secrets/**)', 'task(explore)', 'web_search(fake*)'])(
+    'is not said of a rule that applies: %s',
+    (rule) => {
+      expect(read('[permissions]', `deny = ["${rule}"]`).said).toEqual([]);
+      expect(flagProblem('--deny', [rule])).toBeUndefined();
+    },
+  );
+
+  it('is not said of the tool of an MCP server that has not run yet: it may take a path', () => {
+    const rule = 'deny = ["fs_read(secrets/**)"]';
+    expect(read('[permissions]', rule, '[mcp.servers.fs]', 'command = "x"').said).toEqual([]);
+  });
+});
+
+it('a rule for call_tool is a mistake: rules and hooks are asked about the tool it runs', () => {
+  expect(read('[permissions]', 'deny = ["call_tool"]').said).toEqual([
+    expect.stringMatching(
+      /^permissions\.deny names a tool quail doesn't have \(line 2; rule 1\).* Write its exact name/,
+    ),
+  ]);
+});
+
 describe('rules under a name quail doesn’t read', () => {
   it.each([
     [['[permission]', 'deny = ["fake"]'], 'permission', 'line 1', 'Did you mean [permissions]?'],

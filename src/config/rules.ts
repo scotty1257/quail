@@ -44,6 +44,30 @@ export function parseRule(rule: string): { tool: string; pattern?: string } | un
   return m ? { tool: m[1], pattern: m[2]?.trim() } : undefined;
 }
 
+/** Whether a rule's pattern leaves no call of its tool out, so there is nothing to match: `tool`, `tool()`, `tool(*)`. */
+export const coversEveryCall = (pattern: string | undefined): boolean =>
+  !pattern || pattern === '*' || pattern === '**';
+
+/** The rules in `rules`, by their place from 1, whose pattern is on a tool that has nothing to match it with. */
+function uselessPatterns(rules: unknown[], tools: KnownTools): number[] {
+  return rules.flatMap((rule, i) => {
+    const parsed = typeof rule === 'string' ? parseRule(rule) : undefined;
+    return parsed && !coversEveryCall(parsed.pattern) && !tools.takesPattern(parsed.tool) ? [i + 1] : [];
+  });
+}
+
+/** What is wrong with such a rule. It says what a rule without the pattern does, as that covers more. */
+const uselessPattern = (one: boolean) =>
+  one
+    ? {
+        problem: 'has a pattern on a tool with nothing to match it with',
+        advice: "Write the tool's name alone: that covers every call of it.",
+      }
+    : {
+        problem: 'has patterns on tools with nothing to match them with',
+        advice: "Write each tool's name alone: that covers every call of it.",
+      };
+
 /**
  * `run_command(a), read_file(b)` in one text: it reads as one rule with an odd pattern, which matches nothing. Only a
  * tool named after the first rule's own bracket has closed counts: `run_command(python -c 'f(1), my_func(2)')` is one.
@@ -77,7 +101,9 @@ export function flagProblem(
   };
   const unusable = rules.flatMap((rule, i) => (!parseRule(rule) || holdsSeveral(rule) ? [i + 1] : []));
   const example = `${flag} "run_command(${flag === '--deny' ? 'rm *' : 'npm test*'})"`;
-  const unknown = unknownTools(rules.map(toolOf), knownTools(config));
+  const tools = knownTools(config);
+  const unknown = unknownTools(rules.map(toolOf), tools);
+  const useless = uselessPatterns(rules, tools);
   const problems = [
     ...said(
       unusable,
@@ -85,6 +111,7 @@ export function flagProblem(
       `Write each rule as "tool" or "tool(pattern)", in a flag of its own: ${example}.`,
     ),
     ...said(unknown.numbers, (one) => `names ${one ? 'a tool' : 'tools'} quail doesn't have`, unknown.advice),
+    ...said(useless, (one) => uselessPattern(one).problem, uselessPattern(useless.length === 1).advice),
   ];
   return problems.join(' ') || undefined;
 }
@@ -224,6 +251,7 @@ function listMistakes(permissions: Table, list: string, tools: KnownTools): Mist
   const unusable = numbers((rule) => !isRule(rule) && !isBlank(rule));
   const several = numbers((rule) => isRule(rule) && holdsSeveral(rule));
   const unknown = unknownTools(rules.map(toolOf), tools);
+  const useless = uselessPatterns(rules, tools);
   const mistakes: Mistake[] = [];
   if (unusable.length)
     mistakes.push({
@@ -251,6 +279,17 @@ function listMistakes(permissions: Table, list: string, tools: KnownTools): Mist
           ? `names a tool quail doesn't have${where}, so that rule doesn't apply. ${unknown.advice}`
           : `names tools quail doesn't have${where}, so those rules don't apply. ${unknown.advice}`,
     });
+  // Never made into a rule for every call: whoever wrote the pattern didn't ask for that.
+  if (useless.length) {
+    const one = useless.length === 1;
+    const { problem, advice } = uselessPattern(one);
+    const off = one ? "that rule doesn't apply" : "those rules don't apply";
+    mistakes.push({
+      ...setting,
+      rules: oneText ? undefined : useless,
+      message: (where) => `${problem}${where}, so ${off}. ${advice}`,
+    });
+  }
   return mistakes;
 }
 

@@ -9,7 +9,15 @@ import { type Checks, type Config, explainTomlError, type Hook, type HookEvent }
 import { type ConfigIssue, hookTimeout } from './config/check';
 import { checkCommands, isAboutCommands } from './config/commands';
 import { knownTools } from './config/namedtools';
-import { checkRules, deniedAnyway, flagProblem, lineFinder, MAX_REPORTED, parseRule } from './config/rules';
+import {
+  checkRules,
+  coversEveryCall,
+  deniedAnyway,
+  flagProblem,
+  lineFinder,
+  MAX_REPORTED,
+  parseRule,
+} from './config/rules';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -845,7 +853,7 @@ function matchOne(rule: string, tool: string, subject: string | undefined, caref
   const r = parseRule(rule);
   if (!r) return false;
   if (r.tool !== '*' && r.tool !== tool) return false;
-  if (!r.pattern || r.pattern === '*' || r.pattern === '**') return true;
+  if (!r.pattern || coversEveryCall(r.pattern)) return true;
   if (subject === undefined) return false;
   if (tool === 'run_command') return commandGlob(r.pattern).test(subject);
   if (tool === 'fetch_url') {
@@ -905,7 +913,7 @@ const namesTool = (ruleTool: string, tool: string, careful: boolean) =>
 function matchPath(rule: string, tool: string, t: PathTarget, cwd: string, careful: boolean): boolean {
   const r = parseRule(rule);
   if (!r || !namesTool(r.tool, tool, careful)) return false;
-  if (!r.pattern || r.pattern === '*' || r.pattern === '**') return true;
+  if (!r.pattern || coversEveryCall(r.pattern)) return true;
   return pathMatches(r.pattern, t, cwd, careful);
 }
 
