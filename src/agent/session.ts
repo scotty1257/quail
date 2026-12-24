@@ -1099,7 +1099,9 @@ export class Session {
     // The date in the frozen system prompt went stale (a session running past midnight).
     if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);
-    return parts.length ? `<reminder>\n${parts.join('\n\n')}\n</reminder>` : '';
+    // A plan step can name the tag, and a block that is closed early is not taken off again (withoutReminder).
+    const text = parts.join('\n\n').replace(/<(\/?reminder)>/g, '[$1]');
+    return text ? `<reminder>\n${text}\n</reminder>` : '';
   }
 
   /** Run a subagent (the task tool) to completion and return its report. */

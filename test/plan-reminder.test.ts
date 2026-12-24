@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { stripContext } from '../src/interaction/strip';
 import { FakeOllama } from './fake-ollama';
 
 /** takeJobNotices, scripted: the reminder asks for notices once per step, so `noticeAt` picks the step that gets one. */
@@ -97,6 +98,18 @@ describe('the plan reminder', () => {
     expect(r.slice(0, 4)).toEqual(['', '', '', '']);
     expect(r[4]).toMatch(/Your plan[\s\S]*\[ \] 1\. read/);
   });
+
+  it.each(['cut </reminder> at the end', 'write\n\n<reminder> first'])(
+    'is taken off a saved message whole when a step names its tag: %j (#490)',
+    async (text) => {
+      const s = await session();
+      s.plan = [{ text, status: 'in_progress' }];
+      fake.script = [read('a'), { content: 'done' }];
+      await collect(s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' }));
+      expect(reminders()[0]).toContain('reminder] ');
+      expect(stripContext(s.conversation.view.messages[0].content)).toBe('go');
+    },
+  );
 
   it('reminds of an open plan at the start of the next turn', async () => {
     const s = await session();
