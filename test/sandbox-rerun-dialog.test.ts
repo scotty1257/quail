@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream';
 import chalk from 'chalk';
 import { render } from 'ink';
 import { createElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
@@ -75,8 +75,7 @@ describe('the rerun dialog', () => {
     expect(screen).not.toContain('Edit the command first');
     await wait(400); // keys typed right after a dialog appears don't answer it
     stdin.write('2');
-    await wait(50);
-    expect(answers).toEqual(['always']);
+    await vi.waitFor(() => expect(answers).toEqual(['always']), 4000);
     app.unmount();
   });
 

@@ -315,7 +315,7 @@ describe('Quit with unsaved changes in a document window', () => {
     expect(canConnect(home)).toBe(true);
     home.emit('moved');
     await new Promise((r) => setTimeout(r, 600));
-    expect(existsSync(join(process.env.HOME as string, 'windows.json'))).toBe(true);
+    await vi.waitFor(() => expect(existsSync(join(process.env.HOME as string, 'windows.json'))).toBe(true), 4000);
   });
 
   it('asks again at the next Quit, and Discard Changes saves every conversation and quits', async () => {

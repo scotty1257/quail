@@ -121,8 +121,7 @@ describe('loginShellEnv with a real shell process', () => {
     );
     const got = await loginShellEnv({ shell, execPath: process.execPath, home: dir, base: {}, timeoutMs: 400 });
     expect(got.source).toBe('shell');
-    await new Promise((r) => setTimeout(r, 900));
     const pid = Number(readFileSync(`${shell}.pid`, 'utf8'));
-    expect(() => process.kill(pid, 0)).toThrow();
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 10_000);
   }, 15_000);
 });

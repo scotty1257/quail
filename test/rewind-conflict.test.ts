@@ -1,9 +1,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, rewindConflicts } from '../src/git/checkpoints';
 import { dataDir } from '../src/paths';
 import { tempDir } from './helpers';
+
+// Each snapshot, tool call and restore here runs git several times, so the work itself is slow: 2 s for the longest
+// test on a quiet Mac, and past vitest's 5 s limit on a busy one.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** A project with a.txt and b.txt, a checkpoint at the start of a turn, and quail's edits during that turn. */
 async function afterOneTurn() {

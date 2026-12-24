@@ -34,7 +34,16 @@ function testConfig(): Config {
     grounding: 'off',
     checkpoints: false,
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
-    models: { ...DEFAULTS.models, code: 'small', chat: 'small', work: 'small', fast: 'small', agent: 'small' },
+    // heavy too: the default is the real model on this Mac, and a question asked a third time turned to it for advice.
+    models: {
+      ...DEFAULTS.models,
+      code: 'small',
+      chat: 'small',
+      work: 'small',
+      fast: 'small',
+      agent: 'small',
+      heavy: 'small',
+    },
   };
 }
 

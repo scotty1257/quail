@@ -131,7 +131,7 @@ describe('deleting an open conversation', () => {
   });
 
   it('refuses one with a turn running', async () => {
-    fake.script = [{ content: 'Slow.', delayMs: 600 }];
+    fake.script = [{ hang: true }];
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;
     await a.result('turn.submit', { sessionId, text: 'hi' });
@@ -162,7 +162,7 @@ describe('deleting an open conversation', () => {
   });
 
   it('removes a project whose only conversations are idle, but not one with a turn running', async () => {
-    fake.script = [{ content: 'Hello.' }, { content: 'Slow.', delayMs: 600 }];
+    fake.script = [{ content: 'Hello.' }, { hang: true }];
     const projects = join(root, 'projects');
     const dir = project(projects);
     const name = dir.split('/').at(-1) as string;

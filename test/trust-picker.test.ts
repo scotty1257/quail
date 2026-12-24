@@ -217,8 +217,7 @@ describe('the picker on screen', () => {
     stdin.write('2');
     await wait(50);
     stdin.write('\x03');
-    await wait(50);
-    expect(chosen).toEqual(['trust', 'quit']);
+    await vi.waitFor(() => expect(chosen).toEqual(['trust', 'quit']), 4000);
     app.unmount();
   });
 });
