@@ -610,6 +610,13 @@ describe('memory', () => {
     expect(texts).toEqual(['Works at Acme.']);
   });
 
+  it('memory.undo says where to undo a change made under another name: the Memory page takes no commands', async () => {
+    addRecord({ text: 'Works at Acme.', source: 'user' });
+    store.getDb().exec("UPDATE memory_events SET origin = 'cloud'");
+    const { notice } = await result('memory.undo', {});
+    expect(notice).toMatch(/To undo it, type \/memory undo #\d+ in a conversation\.$/);
+  });
+
   it('adds a fact, lists people and episodes, and shows the profile', async () => {
     const added = await result('memory.add', { text: 'My sister is Ana.' });
     expect((added.memory as { text: string }).text).toBe('My sister is Ana.');

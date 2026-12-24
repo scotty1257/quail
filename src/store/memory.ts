@@ -368,20 +368,30 @@ function stateBefore(handle: Handle, memoryUid: string, seq: number): MemoryReco
 }
 
 /**
- * Reverse this device's newest change that hasn't been undone. The reversal is journaled as ordinary events (so it
+ * The newest change that can be undone: of all, or only of those made under one device's name or to one memory. A
+ * memory that replaced another began with that change, so it counts as one to both.
+ */
+export function newestUndoable(only: { origin?: string; memoryUid?: string } = {}): MemoryEvent | undefined {
+  const { origin = null, memoryUid = null } = only;
+  const row = getDb()
+    .prepare(
+      `SELECT * FROM memory_events WHERE reverted = 0 AND reverts IS NULL AND (?1 IS NULL OR origin = ?1)
+       AND (?2 IS NULL OR memory_uid = ?2 OR (op = 'supersede' AND record ->> 'supersededBy' = ?2))
+       ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(origin, memoryUid) as EventRow | undefined;
+  return row && toEvent(row);
+}
+
+/**
+ * Reverse the newest change of newestUndoable(only), and return it. The reversal is journaled as ordinary events (so it
  * syncs like any change) marked as reverting the original, which is why a second undo reaches the change before
  * rather than undoing the undo. A supersede reverses both halves: the old memory comes back and its replacement goes.
- * Returns the event that was undone.
  */
-export function undoLastEvent(origin: string): MemoryEvent | undefined {
+export function undoNewest(only: { origin?: string; memoryUid?: string }): MemoryEvent | undefined {
   return tx((handle) => {
-    const row = handle
-      .prepare(
-        'SELECT * FROM memory_events WHERE origin = ? AND reverted = 0 AND reverts IS NULL ORDER BY seq DESC LIMIT 1',
-      )
-      .get(origin) as EventRow | undefined;
-    if (!row) return;
-    const e = toEvent(row);
+    const e = newestUndoable(only);
+    if (!e) return;
     const revert = (uid: string, c: Change, op: MemoryOp) => {
       const r = change(handle, uid, c);
       if (r) journal(handle, op, r, e.uid);
@@ -406,13 +416,8 @@ export function undoLastEvent(origin: string): MemoryEvent | undefined {
   });
 }
 
-/** The newest change that can be undone, whichever device's name it carries: undoLastEvent takes one device's only. */
-export function newestUndoable(): MemoryEvent | undefined {
-  const row = getDb()
-    .prepare('SELECT * FROM memory_events WHERE reverted = 0 AND reverts IS NULL ORDER BY seq DESC LIMIT 1')
-    .get() as EventRow | undefined;
-  return row && toEvent(row);
-}
+/** Reverse this device's newest change that hasn't been undone, and return it. */
+export const undoLastEvent = (origin: string): MemoryEvent | undefined => undoNewest({ origin });
 
 /** Events after local seq `seq`, oldest first: the export and the server's sync feed. */
 export function eventsAfter(seq: number, limit = 500): MemoryEvent[] {

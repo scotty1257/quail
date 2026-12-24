@@ -12,8 +12,10 @@ import {
   type MemoryRecord,
   newestUndoable,
   recordById,
+  recordByUid,
   recordHistory,
   undoLastEvent,
+  undoNewest,
 } from '../store/memory';
 import { entitiesWithCounts } from './classify';
 import { searchEpisodes } from './episodes';
@@ -28,7 +30,7 @@ export interface MemoryCommandResult {
 }
 
 const USAGE =
-  '/memory · search <text> · edit <id> <text> · forget <id> · undo · history <id> · profile [rebuild] · people · sync';
+  '/memory · search <text> · edit <id> <text> · forget <id> · undo [id] · history <id> · profile [rebuild] · people · sync';
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -121,19 +123,47 @@ function undoneWhat(e: MemoryEvent): string {
 }
 
 /**
- * Undo the newest change made under `name`, or under this device's own name. Changes from before the database kept one
- * name (#380) can carry another hostname of this Mac. They look like another device's, so the answer names it, and the
- * owner says whether to undo that one (#495).
+ * The change that `/memory undo #12` was last said to undo, by the memory's uid. A sync can bring another change to that
+ * memory in between, and the command can be sent twice: the owner hears about a change before it is taken back.
  */
-function undo(name: string): MemoryCommandResult {
-  const e = undoLastEvent(name || deviceName());
-  if (e) return ok(`Undid ${undoneWhat(e)}`);
-  if (name) return info(`Nothing to undo under the name ${name}.`);
+const named = new Map<string, string>();
+
+/** How to undo a change made under another name, which `/memory undo` alone leaves as it is. */
+function offerToUndo(e: MemoryEvent, where: string): string {
+  named.set(e.memoryUid, e.uid);
+  return `was made under the name ${e.origin}. To undo it, type /memory undo #${recordByUid(e.memoryUid)?.id}${where}.`;
+}
+
+/**
+ * Undo the newest change made under this device's name. Changes from before the database kept one name (#380) can carry
+ * another hostname of this Mac. They look like another device's, so the answer names the newest of those, and the
+ * owner says whether to undo it (#495). `where` ends that sentence on a page that takes no commands itself.
+ */
+export function undoOwnChange(where = ''): MemoryCommandResult {
+  const own = undoLastEvent(deviceName());
   const other = newestUndoable();
+  if (own && other && other.seq > own.seq)
+    return ok(`Undid ${undoneWhat(own)}. A newer change, ${undoneWhat(other)}, ${offerToUndo(other, where)}`);
+  if (own) return ok(`Undid ${undoneWhat(own)}`);
   if (!other) return info('Nothing to undo.');
   return info(
-    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, was made under the name ${other.origin}. To undo it, type /memory undo ${other.origin}.`,
+    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, ${offerToUndo(other, where)}`,
   );
+}
+
+/** Undo the newest change to one memory, whichever device made it. */
+function undoChangeTo(r: MemoryRecord): MemoryCommandResult {
+  const only = { memoryUid: r.uid };
+  const e = newestUndoable(only);
+  if (!e) return info(`Nothing to undo for #${r.id}.`);
+  const isAnother = named.has(r.uid) && named.get(r.uid) !== e.uid;
+  named.set(r.uid, e.uid);
+  if (isAnother)
+    return info(
+      `Nothing was undone: the last change to #${r.id} is now ${undoneWhat(e)}. To undo that one, type /memory undo #${r.id} again.`,
+    );
+  undoNewest(only);
+  return ok(`Undid ${undoneWhat(e)}`);
 }
 
 export function profileMarkdown(p: Profile | undefined): string {
@@ -175,8 +205,11 @@ export async function runMemoryCommand(c: Config, args: string[]): Promise<Memor
       if (!r || !forgetRecord(r.uid)) return error(`No memory ${rest[0] ?? ''} to forget. /memory lists them.`);
       return ok(`Forgot #${r.id}. /memory undo brings it back.`);
     }
-    case 'undo':
-      return undo(rest.join(' ').trim());
+    case 'undo': {
+      if (!rest[0]) return undoOwnChange();
+      const r = byId(rest[0]);
+      return r ? undoChangeTo(r) : error(`No memory ${rest[0]}. /memory lists them.`);
+    }
     case 'history':
       return history(rest[0]);
     case 'profile':

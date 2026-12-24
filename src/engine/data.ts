@@ -21,7 +21,7 @@ import type { McpHost } from '../mcp/host';
 import type { McpServerConfig } from '../mcp/transport';
 import { saveMemory } from '../memory';
 import { entitiesWithCounts, recordsAbout } from '../memory/classify';
-import { runMemoryCommand } from '../memory/commands';
+import { undoOwnChange } from '../memory/commands';
 import { recentEpisodes, searchEpisodes } from '../memory/episodes';
 import { rebuildProfile, storedProfile } from '../memory/profile';
 import { configPath } from '../paths';
@@ -183,7 +183,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'memory.restore':
       return withMemory(frame.params.uid, (r) => ok<'memory.restore'>({ restored: restoreRecord(r.uid) }));
     case 'memory.undo': {
-      const done = await runMemoryCommand(ctx.config, ['undo']);
+      const done = undoOwnChange(' in a conversation');
       return ok<'memory.undo'>({ notice: done.notice?.text ?? done.markdown ?? '' });
     }
     case 'memory.history':
