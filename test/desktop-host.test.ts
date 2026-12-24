@@ -405,6 +405,23 @@ describe('session host', () => {
     for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
+  it('runs nothing when a client sends a changed command that can’t run, and says why', async () => {
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [call('run_command', { command: 'echo one > out.txt' }), { content: 'done' }];
+    await submit(sessionId, 'write it');
+    const [req] = await waitForApprovals(1);
+    expect((await answer(sessionId, req.decisionId, { edit: { command: ['echo', 2] } })).ok).toBe(true);
+    await waitForController('turn.ended');
+    expect(() => readFileSync(join(cwd, 'out.txt'))).toThrow();
+    const events = frames.flatMap((f) => (f.kind === 'event' && f.event ? [f.event] : []));
+    expect(events.some((e) => e.type === 'notice' && /can't run as you changed it \(command: /.test(e.text))).toBe(
+      true,
+    );
+    expect(events.find((e) => e.type === 'tool_end')).toMatchObject({ result: { isError: true } });
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
   it('refuses an answer that was not offered as invalid and keeps the turn waiting', async () => {
     // A write outside the project carries a reason, and a reason takes away the project-wide rule, so 'project' is
     // not offered.

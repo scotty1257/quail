@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/events';
 import type { ToolOutcome } from '../src/agent/failures';
 import { RepeatedCalls } from '../src/agent/repeats';
-import { admitCall, approvedPathFor, CallAnswer, runWithProgress } from '../src/agent/toolcall';
+import { admitCall, approvedPathFor, CallAnswer, editedCall, runWithProgress } from '../src/agent/toolcall';
+import { acceptedAnswers } from '../src/interaction/approvals';
+import type { McpClient } from '../src/mcp/client';
+import { mcpToolDefs } from '../src/mcp/tools';
 import { readFileTool } from '../src/tools/fs';
-import type { ToolResult } from '../src/tools/registry';
+import type { ToolDef, ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
 
 const byName = new Map([[readFileTool.name, readFileTool]]);
@@ -14,6 +17,47 @@ const withShell = new Map([
   [runCommandTool.name, runCommandTool],
 ]);
 const call = (name: string, args: unknown) => ({ function: { name, arguments: args as Record<string, unknown> } });
+
+describe('editedCall', () => {
+  /** A tool as an MCP server describes it. */
+  const fromServer = (inputSchema: Record<string, unknown>) =>
+    mcpToolDefs({ name: 'srv', tools: [{ name: 'add', inputSchema }] } as unknown as McpClient)[0];
+  const add = fromServer({
+    type: 'object',
+    properties: { title: { type: 'string' }, days: { type: 'integer', minimum: 1 } },
+    required: ['title'],
+    additionalProperties: false,
+  });
+
+  it('puts the change in the call, and leaves the rest of it as it was', () => {
+    const args = { command: 'npm test', timeout_sec: 5 };
+    expect(editedCall(runCommandTool, args, { command: 'npm t' })).toEqual({ args: { ...args, command: 'npm t' } });
+    // An argument the owner cleared is left out, so the tool's own default applies.
+    expect(editedCall(runCommandTool, args, { timeout_sec: null })).toEqual({ args: { command: 'npm test' } });
+    expect(editedCall(add, { title: 'a' }, { days: '2' })).toEqual({ args: { title: 'a', days: 2 } });
+    // A server that doesn't say what its tool takes gets every argument as it is.
+    expect(editedCall(fromServer({}), { a: 1 }, { b: 2 })).toEqual({ args: { a: 1, b: 2 } });
+  });
+
+  it('says why a call can’t run as it was changed', () => {
+    const problem = (tool: ToolDef, args: Record<string, unknown>, edit: Record<string, unknown>) => {
+      const edited = editedCall(tool, args, edit);
+      return 'problem' in edited ? edited.problem : undefined;
+    };
+    expect(problem(add, { title: 'a' }, { days: 0 })).toMatch(/^days: /);
+    expect(problem(add, { title: 'a' }, { title: null })).toMatch(/^title: /);
+    expect(problem(add, { title: 'a' }, { name: 'b' })).toMatch(/"name"/);
+    expect(problem(runCommandTool, { command: 'ls' }, { cmd: 'x' })).toBe('run_command has no argument named cmd');
+    expect(problem(runCommandTool, { command: 'ls' }, JSON.parse('{"__proto__": {"command": "x"}}'))).toBe(
+      'run_command has no argument named __proto__',
+    );
+    expect(problem(runCommandTool, { command: 'ls' }, {})).toBe('the change is empty');
+  });
+
+  it('is only ever asked for by a command: no other tool’s approval offers to edit it', () => {
+    expect(acceptedAnswers({ tool: add, args: { title: 'a', command: 'ls' } })).not.toContain('edit');
+  });
+});
 
 describe('admitCall', () => {
   it('admits a known tool with parsed arguments and its label, unwrapping call_tool', () => {

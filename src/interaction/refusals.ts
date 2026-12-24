@@ -5,13 +5,16 @@
 /** One refusal's words from beginning to end; the group is the tool they name. `of` is the only tool that gets one. */
 type RefusalText = readonly [whole: RegExp, summary: string, of?: string];
 
+/** The summary of a call that didn't run because the owner's change to it couldn't be used (editedCall). */
+export const UNUSABLE_EDIT = "can't run as you changed it";
+
 /**
- * Quail's refusals of a call (admitCall, ToolRunner.run and cutOff, readQuestion) and the owner's (declinedResult,
- * exitPlanCall), each with the summary its row has.
- * test/refused-replay.test.ts makes them in a live session, so a refusal whose words change fails there. They are
- * matched whole, since a command can print the same words, and its result always ends with how it exited. A hook's
- * words can end in any way, so of that one only a command's exit line rules it out. The last two are only a notice
- * while the turn runs (Refusal.shown).
+ * Quail's refusals of a call (admitCall, ToolRunner.run and cutOff, readQuestion), the owner's (declinedResult,
+ * exitPlanCall) and that of a call that can't run as the owner changed it (unusableEditResult), each with the summary
+ * its row has. test/refused-replay.test.ts makes them in a live session, so a refusal whose words change fails there.
+ * They are matched whole, since a command can print the same words, and its result always ends with how it exited. A
+ * hook's words can end in any way, so of that one only a command's exit line rules it out. The last two are only a
+ * notice while the turn runs (Refusal.shown).
  */
 const REFUSALS: readonly RefusalText[] = [
   [
@@ -40,6 +43,10 @@ const REFUSALS: readonly RefusalText[] = [
   ],
   [/^Not run: the command stops inside [^\n]*: they end the call early\.$/, 'command cut short', 'run_command'],
   [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
+  [
+    /^The user changed this (\S+) call before allowing it, but it can't run as changed \([\s\S]*\nThis is not a no: [^\n]*, or ask them\.$/,
+    UNUSABLE_EDIT,
+  ],
   [/^The user rejected the plan\. Wait for their instructions\.$/, 'plan rejected', 'exit_plan'],
   [
     /^The user wants changes to the plan: [\s\S]*\nKeep investigating [^\n]* with the revised plan\.$/,

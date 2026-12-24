@@ -174,6 +174,45 @@ describe('agent loop', () => {
     expect(result?.content).not.toContain('\n2');
   });
 
+  it.each([
+    ['a value the tool doesn’t take', { command: 5 }, 'command: '],
+    ['an argument the tool doesn’t have', { cmd: 'echo edited' }, 'run_command has no argument named cmd'],
+    ['a layer round the arguments', { arguments: { command: 'echo edited' } }, 'no argument named arguments'],
+    ['nothing at all', {}, 'the change is empty'],
+  ])('runs neither the command nor the edit when the user changed it to %s, and goes on', async (_what, edit, why) => {
+    const s = await session('code', { sandbox: false });
+    const first = call('run_command', { command: 'echo one > ran.txt' });
+    fake.script = [first, first, { content: 'ok' }];
+    const asked: ApprovalRequest[] = [];
+    const approve = async (r: ApprovalRequest): Promise<ApprovalAnswer> => (asked.push(r) === 1 ? { edit } : 'no');
+    const evs = await collect(s.run('run it', { signal: new AbortController().signal, approve }));
+
+    expect(() => readFileSync(join(s.cwd, 'ran.txt'))).toThrow();
+    expect(evs.some((e) => e.type === 'tool_start')).toBe(false);
+    // Nothing is remembered: the same command asks again, with every answer it had.
+    expect([...s.allowed]).toEqual([]);
+    expect(asked.map((r) => r.rule)).toEqual([asked[0].rule, asked[0].rule]);
+    const end = evs.find((e) => e.type === 'tool_end');
+    expect(end).toMatchObject({ label: 'echo one > ran.txt', result: { isError: true } });
+    expect(evs.flatMap((e) => (e.type === 'notice' ? [e.text] : [])).join('\n')).toContain(why);
+    const told = String(fake.requests[1].messages.at(-1)?.content);
+    for (const words of [why, 'The user changed this run_command call', JSON.stringify(edit), 'This is not a no'])
+      expect(told).toContain(words);
+    expect(told).not.toContain('declined');
+  });
+
+  it('runs neither in auto mode, where a command still asks', async () => {
+    const s = await session('code', { sandbox: false });
+    s.auto = true;
+    writeFileSync(join(s.cwd, 'keep.txt'), 'kept');
+    fake.script = [call('run_command', { command: 'rm -rf keep.txt' }), { content: 'ok' }];
+    await collect(
+      s.run('clean', { signal: new AbortController().signal, approve: async () => ({ edit: { command: null } }) }),
+    );
+    expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('kept');
+    expect(fake.requests).toHaveLength(2);
+  });
+
   it('always asks for dangerous commands, even in auto mode', async () => {
     const s = await session('code');
     s.auto = true;

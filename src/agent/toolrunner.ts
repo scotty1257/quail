@@ -4,20 +4,13 @@ import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
+import { UNUSABLE_EDIT } from '../interaction/refusals';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
 import { targetPath } from '../tools/edit';
 import { capOutput, capSummarised, scratchRoot } from '../tools/output';
-import {
-  type PlanStep,
-  parseArgs,
-  type Risk,
-  type ToolContext,
-  type ToolDef,
-  type ToolResult,
-  traitsOf,
-} from '../tools/registry';
+import { type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
 import { stopsUnfinished } from '../tools/shellwords';
 import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
@@ -39,12 +32,14 @@ import {
   CallAnswer,
   CUT_COMMAND,
   declinedResult,
+  editedCall,
   HOOK_FEEDBACK,
   INTERRUPTED_BEFORE_RUN,
   INTERRUPTED_BY_USER,
   runWithProgress,
   type ShownBeside,
   toolAsked,
+  unusableEditResult,
 } from './toolcall';
 import type { TurnState } from './turnstate';
 
@@ -301,13 +296,24 @@ export class ToolRunner {
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
+      if (asked.edit) {
+        const edited = editedCall(tool, args, asked.edit);
+        if ('problem' in edited) {
+          // Nothing they allowed can run, so what the model makes of it asks again.
+          state.answered(false);
+          yield refuse(unusableEditResult(name, asked.edit, edited.problem), UNUSABLE_EDIT);
+          yield {
+            type: 'notice',
+            text: `Nothing was run: the ${name} call can't run as you changed it (${edited.problem}). The model was told, and goes on with the task.`,
+          };
+          return;
+        }
+        args = edited.args;
+        answer.label = tool.label?.(args as never) ?? answer.label;
+        editedNote = `[The user edited this call before running it: ${JSON.stringify(asked.edit)}]\n`;
+      }
       // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
       if (need.reason === RECOVERED_REASON) state.answered(true);
-      if (asked.edit) {
-        args = asked.edit.args;
-        answer.label = tool.label?.(args as never) ?? answer.label;
-        editedNote = asked.edit.note;
-      }
     }
     // Esc while the approval was open: the call must not run after the user asked to stop.
     if (opts.signal.aborted) {
@@ -540,8 +546,8 @@ export class ToolRunner {
   }
 
   /**
-   * Ask the user about a call. 'always' and 'project' also remember the answer; an edited call comes back with its
-   * new arguments and a note telling the model what actually ran.
+   * Ask the user about a call. 'always' and 'project' also remember the answer; `edit` is what they changed in it, for
+   * editedCall to judge.
    */
   private async askToRun(
     tool: ToolDef,
@@ -550,23 +556,13 @@ export class ToolRunner {
     need: Approval,
     label: string,
     opts: CallOptions,
-  ): Promise<{ declined: ApprovalAnswer } | { edit?: { args: Record<string, unknown>; note: string } }> {
+  ): Promise<{ declined: ApprovalAnswer } | { edit?: Record<string, unknown> }> {
     const preview = await tool.preview?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.host.cwd, traitsOf(tool));
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowForSession(tool.name, rule);
     if (answer === 'project' && rule) this.host.allowForProject(rule);
-    if (typeof answer === 'object' && 'edit' in answer) {
-      // The user changed the call before approving it: run theirs.
-      const edited = parseArgs(tool, { ...args, ...answer.edit });
-      if (!edited.ok) return {};
-      return {
-        edit: {
-          args: edited.args,
-          note: `[The user edited this call before running it: ${JSON.stringify(answer.edit)}]\n`,
-        },
-      };
-    }
+    if (typeof answer === 'object' && 'edit' in answer) return { edit: answer.edit };
     if (answer === 'no' || typeof answer === 'object') return { declined: answer };
     return {};
   }

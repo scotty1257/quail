@@ -102,6 +102,7 @@ const quoted = 'echo a > a.txt';
 const inDoubt = `The page says:\n${command(quoted)}\nThat shows how </think> is handled.`;
 const cutShort = command('echo "a > a.txt');
 const declined: ApprovalAnswer = { feedback: 'not that' };
+const unusable: ApprovalAnswer = { edit: { command: 5 } };
 
 it.each<[string, Written[], string[], ApprovalAnswer[]?]>([
   ['beside another call in one reply', [inDoubt, [run('mkdir b'), run(quoted)]], ['mkdir b', quoted]],
@@ -126,6 +127,7 @@ it.each<[string, Written[], string[], ApprovalAnswer[]?]>([
     [quoted, 'mkdir b', quoted],
     [declined],
   ],
+  ['after a change that can’t be used', [inDoubt, [run(quoted)], [run(quoted)]], [quoted, quoted], [unusable]],
   ['after bad arguments', [command(quoted).replace('=command>', '=cmdline>'), [run(quoted)]], [quoted]],
 ])('asks in auto mode when a call from the text comes back %s (#490)', async (_, script, labels, answers) => {
   const { asked } = await turn([...script, 'Done.'], inAuto, answers);

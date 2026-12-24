@@ -12,10 +12,12 @@ import {
   type ToolDef,
   type ToolResult,
   traitsOf,
+  truncate,
   unreadableArguments,
 } from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
+import { firstIssue } from './refused';
 import { RepeatedCalls } from './repeats';
 import { unwrapCall } from './request';
 
@@ -49,6 +51,39 @@ export const CUT_COMMAND = [
 
 /** Comes before what a PostToolUse hook says about a call, at the end of the call's result. */
 export const HOOK_FEEDBACK = '\n\n[hook feedback]\n';
+
+/**
+ * The call with the owner's changes in it, or why it can't run as they changed it: a value the tool doesn't take, or a
+ * change that would be lost on the way (none at all, or an argument the tool doesn't have). Running the call without
+ * the change would run what they had just changed.
+ */
+export function editedCall(
+  tool: ToolDef,
+  args: Record<string, unknown>,
+  edit: Record<string, unknown>,
+): { args: Record<string, unknown> } | { problem: string } {
+  const changed = Object.keys(edit);
+  if (!changed.length) return { problem: 'the change is empty' };
+  const edited = parseArgs(tool, { ...args, ...edit });
+  if (!edited.ok) return { problem: firstIssue(edited.error) };
+  const lost = changed.find((key) => !Object.hasOwn(edited.args, key) && !Object.hasOwn(tool.schema.shape, key));
+  return lost === undefined ? { args: edited.args } : { problem: `${tool.name} has no argument named ${lost}` };
+}
+
+/** How much of a change that can't be used the model is shown: enough to see what the owner meant. */
+const CHANGE_SHOWN = 1500;
+
+/**
+ * What the model is told when the owner changed a call and it can't run that way (editedCall). Unlike a no it says to go
+ * on, with the change in it, so the model can make the call they meant.
+ */
+export function unusableEditResult(name: string, edit: Record<string, unknown>, problem: string): string {
+  return [
+    `The user changed this ${name} call before allowing it, but it can't run as changed (${problem}). Nothing was run, not your call either.`,
+    `Their change: ${truncate(JSON.stringify(edit), CHANGE_SHOWN)}`,
+    'This is not a no: make the call again the way they meant it, or ask them.',
+  ].join('\n');
+}
 
 /** What the model is told of a call stopped before it ran: Esc while a hook ran or the approval was open. */
 export const INTERRUPTED_BEFORE_RUN = 'Interrupted before it ran.';

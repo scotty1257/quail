@@ -7,7 +7,7 @@ import { Conversation } from '../src/agent/conversation';
 import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
-import { CUT_COMMAND, declinedResult, INTERRUPTED_BEFORE_RUN } from '../src/agent/toolcall';
+import { CUT_COMMAND, declinedResult, INTERRUPTED_BEFORE_RUN, unusableEditResult } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
 import { readQuestion } from '../src/interaction/question';
 import { replayFrames } from '../src/interaction/replay';
@@ -142,6 +142,12 @@ describe('a reopened call that quail refused', () => {
       { content: '<function=run_command>\n<parameter=command>\necho "a\n</parameter>\n</function>' },
       {},
       'command cut short',
+    ],
+    [
+      'the owner changed it to a call that can’t run',
+      call('run_command', { command: 'echo b > b.txt' }),
+      { over: { autoApprove: false }, answer: { edit: { command: 5 } } },
+      "can't run as you changed it",
     ],
     [
       'the plan was rejected',
@@ -285,6 +291,10 @@ describe('a reopened call that quail refused', () => {
     ],
     ['run_command', declinedResult('run_command', 'not\nthat one')],
     ['run_command', CUT_COMMAND],
+    [
+      'run_command',
+      unusableEditResult('run_command', { command: 'a\nb', x: 1 }, 'run_command has no argument named x'),
+    ],
     ['run_command', INTERRUPTED_BEFORE_RUN],
   ];
 
