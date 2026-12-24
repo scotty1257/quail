@@ -1,4 +1,13 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1125,8 +1134,9 @@ describe('a saved conversation whose messages are damaged', () => {
     writeFileSync(folder, 'not a folder any more');
     const id = save(folder);
     const reply = await client().call('session.attach', { sessionId: id, afterSeq: 0 });
+    // Not the engine's own `notFound`: the conversation is saved, and that would tell a page it was deleted.
     expect(reply.ok === false && reply.error).toEqual({
-      code: 'notFound',
+      code: 'unavailable',
       message: `The folder ${folder} does not exist. Choose an existing folder.`,
     });
     expect(hub.live()).toEqual([]);
@@ -1141,6 +1151,37 @@ describe('a saved conversation whose messages are damaged', () => {
       code: 'notFound',
       message: 'No conversation has that session id. Check the link.',
     });
+  });
+
+  it('names the folder of a conversation whose project was removed, and opens it once the folder is back', async () => {
+    const folder = join(projectDir(), 'app');
+    mkdirSync(folder);
+    const id = save(folder);
+    rmSync(folder, { recursive: true });
+    const a = client();
+    const reply = await a.call('session.attach', { sessionId: id, afterSeq: 0 });
+    // Not `notFound`: that would tell a page the conversation itself is gone.
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'unavailable',
+      message: `This conversation works in ${folder}, which is no longer there. Put the folder back, or add the project again under the same name, then try again.`,
+    });
+    expect((await a.call('turn.submit', { sessionId: id, text: 'hi' })).ok).toBe(false);
+    expect(hub.live()).toEqual([]);
+    mkdirSync(folder);
+    expect((await a.call('session.attach', { sessionId: id, afterSeq: 0 })).ok).toBe(true);
+  });
+
+  it('names the folder of a conversation quail may not use here, and never runs a turn in it', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quail-outside-'));
+    const id = save(outside);
+    const a = client();
+    const reply = await a.call('session.attach', { sessionId: id, afterSeq: 0 });
+    expect(reply.ok === false && reply.error.code).toBe('untrusted');
+    expect(reply.ok === false && reply.error.message).toContain(
+      `This conversation works in ${outside}, which is outside the folders quail may use here`,
+    );
+    expect((await a.call('turn.submit', { sessionId: id, text: 'hi' })).ok).toBe(false);
+    expect(hub.live()).toEqual([]);
   });
 
   it('a prefix of a saved id names no conversation, and starts none', async () => {

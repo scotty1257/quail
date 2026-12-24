@@ -706,20 +706,24 @@ export class SessionHub {
    * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
    * link to it still works. Its folder must still be inside the roots. The id must be whole: a prefix would open a
    * conversation under another id than the one the client follows. Throws the store's DamagedSession for a
-   * conversation whose saved messages cannot be read, before any engine is made for it. When the engine itself
-   * refuses to open it, its refusal is the answer: "no conversation has that id" would be false, and would send the
-   * owner looking for a wrong link.
+   * conversation whose saved messages cannot be read, before any engine is made for it. When its folder can't be used
+   * or the engine itself refuses to open it, that is the answer, never as `notFound`: "no conversation has that id"
+   * would be false, would send the owner looking for a wrong link, and tells a page it was deleted.
    */
   private async reopen(sessionId: string): Promise<Reopened> {
     const saved = store.loadSessionById(sessionId);
-    if (!saved || this.folderRefusal(saved.cwd)) return NO_SUCH_CONVERSATION;
+    if (!saved) return NO_SUCH_CONVERSATION;
+    const folder = this.savedFolderRefusal(sessionId, saved.cwd);
+    if (folder) return { refusal: folder };
     await this.mcp?.ready;
     if (this.stopping) return { refusal: { code: 'unavailable', message: STOPPING } };
     // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then. Only the
     // engine's reply to the open is kept, in case it is a refusal.
     let refusal: Refusal | undefined;
     const keepRefusal = (frame: Frame) => {
-      if (frame.kind === 'reply' && !frame.ok) refusal = frame.error;
+      if (frame.kind !== 'reply' || frame.ok) return;
+      const { code, message } = frame.error;
+      refusal = { code: code === 'notFound' ? 'unavailable' : code, message };
     };
     const nobody: Client = {
       id: 0,
@@ -876,16 +880,46 @@ export class SessionHub {
     for (const client of conversation.clients) client.following.delete(sessionId);
   }
 
-  /** Why a folder may not host a conversation, or undefined when it may. Fails closed on any path it can't resolve. */
-  private folderRefusal(cwd: string): string | undefined {
+  /** What keeps a folder from hosting a conversation, or undefined. Fails closed on any path it can't resolve. */
+  private folderProblem(cwd: string): 'missing' | 'outside' | undefined {
     let real: string;
     try {
       real = realpathSync(cwd);
     } catch {
-      return `The folder ${cwd} does not exist. Choose an existing folder.`;
+      return 'missing';
     }
-    if (this.roots.some((root) => isInside(root, real))) return undefined;
-    return `${cwd} is outside the folders quail may use here (${this.roots.join(', ')}). Choose a folder inside one.`;
+    return this.roots.some((root) => isInside(root, real)) ? undefined : 'outside';
+  }
+
+  /** Why a new conversation may not open in a folder, or undefined when it may. */
+  private folderRefusal(cwd: string): string | undefined {
+    const problem = this.folderProblem(cwd);
+    if (problem === 'missing') return `The folder ${cwd} does not exist. Choose an existing folder.`;
+    if (problem === 'outside') return `${cwd} is ${this.outsideRoots()}. Choose a folder inside one.`;
+    return undefined;
+  }
+
+  /**
+   * Why a saved conversation may not reopen in the folder it works in, or undefined when it may. It can't choose
+   * another. Naming the folder tells a client nothing new: sessions.list sends each conversation's.
+   */
+  private savedFolderRefusal(sessionId: string, cwd: string): Refusal | undefined {
+    const problem = this.folderProblem(cwd);
+    if (problem === 'missing')
+      return {
+        code: 'unavailable',
+        message: `This conversation works in ${cwd}, which is no longer there. Put the folder back, or add the project again under the same name, then try again.`,
+      };
+    if (problem === 'outside')
+      return {
+        code: 'untrusted',
+        message: `This conversation works in ${cwd}, which is ${this.outsideRoots()}. To go on with it, run this in a terminal: quail --resume ${sessionId.slice(0, 8)}`,
+      };
+    return undefined;
+  }
+
+  private outsideRoots(): string {
+    return `outside the folders quail may use here (${this.roots.join(', ')})`;
   }
 }
 
@@ -900,7 +934,7 @@ type Refusal = { code: ErrorCode; message: string };
 /** What reopening a saved conversation came to: the running conversation, or why there is none. */
 type Reopened = { conversation: Conversation } | { refusal: Refusal };
 
-/** The answer for an id no saved conversation has, and for one whose folder quail may no longer use here. */
+/** The answer for an id no saved conversation has. */
 const NO_SUCH_CONVERSATION: Reopened = {
   refusal: { code: 'notFound', message: 'No conversation has that session id. Check the link.' },
 };
