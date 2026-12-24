@@ -647,9 +647,25 @@ function privateTargetReason(url: string): string | undefined {
   }
 }
 
-/** Whether a URL the model wrote is a page of the open web, and not one on this machine or its network. */
-const isPublicPage = (url: unknown) =>
-  typeof url === 'string' && URL.canParse(targetUrl(url)) && !privateTargetReason(url);
+/**
+ * What makes an address a key to its page (a shared document, a private calendar, a signed download): a parameter
+ * named for one, or a long run of letters and digits that nobody would guess.
+ */
+const KEY_IN_ADDRESS = [
+  /[?&][\w-]*(?:auth|key|password|pwd|secret|session|sig|signature|token)=/i,
+  /(?<![a-z\d])(?=\d*[a-z])(?=[a-z]*\d)[a-z\d]{16,}/i,
+  /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i,
+];
+
+/**
+ * Whether a URL the model wrote is a page anyone can open: not one on this machine or its network, and not one that
+ * only its address or a password lets you in to.
+ */
+function isPublicPage(url: unknown): boolean {
+  if (typeof url !== 'string' || !URL.canParse(targetUrl(url)) || privateTargetReason(url)) return false;
+  const { username, password, pathname, search } = new URL(targetUrl(url));
+  return !username && !password && !KEY_IN_ADDRESS.some((key) => key.test(pathname + search));
+}
 
 export const fetchUrlTool = defineTool({
   name: 'fetch_url',
