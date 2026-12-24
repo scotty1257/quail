@@ -5,6 +5,7 @@ import type { SavedStore } from '../saved';
 import type { DeleteOutcome } from '../sessions';
 import { useDeleteQuestion } from './deleteQuestion';
 import type { Request } from './page';
+import { renameLostText, useRenameKeeper } from './renames';
 import { SessionInspect } from './Sessions';
 import type { RecentMenu } from './Shell';
 
@@ -27,13 +28,14 @@ export function useRecentMenu({
   request,
   onError,
 }: {
-  saved: Pick<SavedStore, 'rename' | 'pin' | 'remove'>;
+  saved: Pick<SavedStore, 'rename' | 'pin' | 'remove' | 'view'>;
   request: Request;
   onError: (message: string | undefined) => void;
 }): { menu: RecentMenu; dialogs: ReactNode } {
   const { asking, question, ask, close } = useDeleteQuestion<RecentItem>();
   const [deleting, setDeleting] = useState(false);
   const [previewing, setPreviewing] = useState<RecentItem>();
+  const renames = useRenameKeeper((lost) => onError(renameLostText(lost, saved.view())));
 
   const menu = useMemo<RecentMenu>(
     () => ({
@@ -42,8 +44,9 @@ export function useRecentMenu({
       remove: (item) => void ask([item]),
       preview: setPreviewing,
       deleting,
+      renames,
     }),
-    [saved, onError, deleting, ask],
+    [saved, onError, deleting, ask, renames],
   );
 
   const remove = async (item: RecentItem) => {

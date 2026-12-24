@@ -91,6 +91,7 @@ import {
   useLoad,
   usePending,
 } from './page';
+import { type RenameKeeper, renameLostText, useKeptRename, useRenameKeeper } from './renames';
 
 export interface SessionActions {
   rename: (id: string, title: string) => Promise<void>;
@@ -395,6 +396,7 @@ export const SessionItem = memo(function SessionItem({
   onDelete,
   onInspect,
   onPin = nothing,
+  renames,
   startRenaming = false,
 }: {
   session: ShownSession;
@@ -417,6 +419,8 @@ export const SessionItem = memo(function SessionItem({
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
   onPin?: (session: ShownSession, pinned: boolean) => void;
+  /** Keeps a title being typed when the row moves in the list or leaves it. */
+  renames?: RenameKeeper;
   /** Lets a static render begin with the rename form open. */
   startRenaming?: boolean;
 }) {
@@ -438,6 +442,15 @@ export const SessionItem = memo(function SessionItem({
   const shift = useRef(false);
   const name = sessionName(session);
   const keysId = useId();
+  useKeptRename(
+    renames,
+    { id: session.id, name },
+    () => (renaming && !saving ? title : undefined),
+    (typed) => {
+      setTitle(typed);
+      setRenaming(true);
+    },
+  );
   const save = () => {
     if (!title.trim() || saving) return;
     setRefused(undefined);
@@ -596,6 +609,7 @@ export function SessionList({
   onDelete,
   onInspect,
   onPin = nothing,
+  renames,
   onClearSearch = nothing,
   onClearFilters = nothing,
   previewing,
@@ -615,6 +629,7 @@ export function SessionList({
   onDelete: (session: ShownSession) => void;
   onInspect: (session: ShownSession) => void;
   onPin?: (session: ShownSession, pinned: boolean) => void;
+  renames?: RenameKeeper;
   /** Empties the search box: the way back when a search found nothing. */
   onClearSearch?: () => void;
   /** Releases the chips and the project: the way back when a filter found nothing. */
@@ -657,6 +672,7 @@ export function SessionList({
                 onDelete={onDelete}
                 onInspect={onInspect}
                 onPin={onPin}
+                renames={renames}
               />
             ))}
           </ul>
@@ -997,6 +1013,7 @@ export function SessionsPage({
   }, [view.edits, searchAgain]);
   // The same object from one render to the next, as the row callbacks below are, so a memoised row is not redrawn.
   const actions = useMemo(() => sessionActions(saved, setError), [saved]);
+  const renames = useRenameKeeper((lost) => setError(renameLostText(lost, view)));
 
   const answer = found?.text === text ? found : undefined;
   const hits = answer?.rows;
@@ -1180,6 +1197,7 @@ export function SessionsPage({
               onDelete={askToDelete}
               onInspect={setInspecting}
               onPin={pin}
+              renames={renames}
               onClearSearch={clearSearch}
               onClearFilters={clearFilters}
               previewing={asPanel ? inspecting?.id : undefined}

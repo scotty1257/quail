@@ -38,6 +38,7 @@ import { modeLabel, renameBlurCancels } from '../sessions';
 import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
 import { RisingBanner, saveAndClose, usePending } from './page';
+import { type RenameKeeper, useKeptRename } from './renames';
 import { rowMenu } from './Sessions';
 
 /**
@@ -158,6 +159,8 @@ export interface RecentMenu {
   preview: (item: RecentItem) => void;
   /** A delete is running: Delete waits for it. */
   deleting: boolean;
+  /** Keeps a title being typed when its row moves in the list or leaves it. */
+  renames?: RenameKeeper;
 }
 
 /**
@@ -197,14 +200,20 @@ function recentMenuButton(id: string, rows: ParentNode): HTMLElement | undefined
  */
 export function RecentRename({
   item,
+  start = item.title,
   rename,
+  onTyping = () => {},
   onClose,
 }: {
   item: RecentItem;
+  /** The title the field starts with: what was typed in the row this one took the place of. */
+  start?: string;
   rename: RecentMenu['rename'];
+  /** Told what the field holds, and undefined while it saves. */
+  onTyping?: (title: string | undefined) => void;
   onClose: () => void;
 }): ReactNode {
-  const [title, setTitle] = useState(item.title);
+  const [title, setTitle] = useState(start);
   const [refused, setRefused] = useState<string>();
   const [saving, runSave] = usePending();
   const form = useRef<HTMLFormElement>(null);
@@ -217,11 +226,15 @@ export function RecentRename({
   const save = () => {
     if (!title.trim() || saving) return;
     setRefused(undefined);
+    onTyping(undefined);
     saveAndClose(
       runSave,
       () => rename(item.id, title.trim()),
       () => close(true),
-    ).catch((e: Error) => setRefused(e.message));
+    ).catch((e: Error) => {
+      setRefused(e.message);
+      onTyping(title);
+    });
   };
   return (
     <form
@@ -246,7 +259,10 @@ export function RecentRename({
         isLabelHidden
         size="sm"
         value={title}
-        onChange={setTitle}
+        onChange={(typed) => {
+          setTitle(typed);
+          onTyping(typed);
+        }}
         isReadOnly={saving}
         hasAutoFocus
         // Here, not on the page: on a phone the open drawer covers the page.
@@ -280,8 +296,29 @@ function RecentRow({
   menu?: RecentMenu;
   onPick?: () => void;
 }): ReactNode {
-  const [renaming, setRenaming] = useState(false);
-  if (renaming && menu) return <RecentRename item={item} rename={menu.rename} onClose={() => setRenaming(false)} />;
+  /** The title the open rename form started with; undefined while it is shut. */
+  const [renaming, setRenaming] = useState<string>();
+  const typing = useRef<string>(undefined);
+  const openRename = (title: string) => {
+    typing.current = title;
+    setRenaming(title);
+  };
+  useKeptRename(menu?.renames, { id: item.id, name: item.title }, () => typing.current, openRename);
+  if (renaming !== undefined && menu)
+    return (
+      <RecentRename
+        item={item}
+        start={renaming}
+        rename={menu.rename}
+        onTyping={(title) => {
+          typing.current = title;
+        }}
+        onClose={() => {
+          typing.current = undefined;
+          setRenaming(undefined);
+        }}
+      />
+    );
   const saved = item.updated !== undefined;
   return (
     <SideNavItem
@@ -294,7 +331,9 @@ function RecentRow({
       className="shell-recent-title"
       data-recent={item.id}
       endContent={item.activity && <ActivityMark activity={item.activity} />}
-      actions={menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => setRenaming(true)} /> : undefined}
+      actions={
+        menu && saved ? <RecentRowMenu item={item} menu={menu} onRename={() => openRename(item.title)} /> : undefined
+      }
     />
   );
 }

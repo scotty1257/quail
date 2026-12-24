@@ -19,7 +19,7 @@ function menuFor(saved: Partial<Saved>): { menu: RecentMenu; errors: (string | u
   const errors: (string | undefined)[] = [];
   let menu: RecentMenu | undefined;
   const props = {
-    saved: { rename: async () => {}, pin: async () => {}, remove: async () => NOTHING, ...saved },
+    saved: { ...UNCHANGED, ...saved },
     request: (async () => undefined) as never,
     onError: (e: string | undefined) => errors.push(e),
   };
@@ -29,6 +29,12 @@ function menuFor(saved: Partial<Saved>): { menu: RecentMenu; errors: (string | u
 }
 
 const NOTHING: DeleteOutcome = { deleted: [], gone: [], failed: [] };
+const UNCHANGED: Saved = {
+  rename: async () => {},
+  pin: async () => {},
+  remove: async () => NOTHING,
+  view: () => ({ limit: 0, edits: 0 }),
+};
 
 describe("the sidebar's Recent menu", () => {
   it('renames through the saved store, and rejects when the engine refuses, for the field to say why', async () => {
