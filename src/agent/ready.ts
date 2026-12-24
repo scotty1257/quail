@@ -131,7 +131,10 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     : readImageMentions(value, cwd, rules, refuses, unread);
   const ownWords = att.text + kept + input;
   // An edit can type a name into the piped text it keeps. It isn't read there, and the owner has to know.
-  const inPiped = namedInPiped(kept, cwd, new Set([...unread, ...namedPaths(value)]), sender.barePaths);
+  const inPiped = namedInPiped(kept, cwd, new Set([...unread, ...namedPaths(value)]), {
+    barePaths: sender.barePaths,
+    refuses,
+  });
   const notes = [...att.skipped, ...inPiped].map(skippedNote);
   const text = withAttached(pipedAlone(ownWords) ?? ownWords, [...mentions.blocks, ...notes]);
   const notAttached = notAttachedLine([...mentions.skipped, ...att.skipped, ...inPiped]);

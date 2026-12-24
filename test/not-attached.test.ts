@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Draft, prepareMessage, type Sender } from '../src/agent/ready';
 import { type Config, DEFAULTS } from '../src/config';
+import { untypedBlock } from '../src/interaction/pipedtext';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
@@ -115,6 +116,22 @@ describe('what the owner is told of the files a message names', () => {
     }
     // Inside them it still says what it finds.
     expect(told('read @gone.md').notAttached).toBe('Not attached: gone.md (not found in the project)');
+  });
+
+  it('tells such a sender nothing either about a name it writes into piped text', () => {
+    const cwd = realpathSync(project());
+    const outside = realpathSync(tempDir('outside'));
+    writeFileSync(join(outside, 'here'), 'x'); // without a dot: a name that isn't there is passed over
+    writeFileSync(join(outside, 'here.md'), 'x');
+    const told = (name: string) =>
+      prepareMessage(own(`what is it?${untypedBlock(`see @${name}`)}`), reader(cwd), { mentionRoots: [cwd] });
+    for (const name of [`${outside}/here`, `${outside}/here.md`, `../${basename(outside)}/here`]) {
+      const there = told(name);
+      const missing = told(name.replace('here', 'gone'));
+      expect(there.notAttached).toContain('(it is inside text that was piped in)');
+      expect(missing.notAttached?.replace('gone', 'here')).toBe(there.notAttached);
+      expect(missing.text.replaceAll('gone', 'here')).toBe(there.text);
+    }
   });
 
   it('is decided by name for a path outside the folders, without looking at the disk', () => {

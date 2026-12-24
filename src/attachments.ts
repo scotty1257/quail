@@ -371,13 +371,18 @@ const IN_PIPED = 'it is inside text that was piped in';
  * The files `piped` names, less those in `known`: the names it came with, and the ones the typed words name. What is
  * left is what the owner typed into it in an edit, expecting it to be attached. An `@word` that names no file and
  * doesn't look like one is passed over, as expandMentions does, and a path without an `@` unless it is a picture that
- * `barePaths` would attach.
+ * `barePaths` would attach. A path that `refuses` keeps the sender from is named the same whether or not it is there.
  */
-export function namedInPiped(piped: string, cwd: string, known: ReadonlySet<string>, barePaths = false): NotAttached[] {
+export function namedInPiped(
+  piped: string,
+  cwd: string,
+  known: ReadonlySet<string>,
+  { barePaths = false, refuses }: { barePaths?: boolean; refuses?: Refuses } = {},
+): NotAttached[] {
   const mentioned = new Set([...mentionsIn(piped)].map(({ raw }) => writtenPath(raw)));
   return [...namedPaths(piped)].flatMap((name) => {
     if (known.has(name) || !(mentioned.has(name) || barePaths)) return [];
-    const found = statMention(cwd, name);
+    const found = findMention(cwd, name, refuses);
     if (!found && !(mentioned.has(name) && looksLikePath(name))) return [];
     return [{ path: (found && relative(cwd, found.p)) || name, why: IN_PIPED }];
   });
