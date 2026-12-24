@@ -228,7 +228,6 @@ describe('a problems card never hides why a command failed', () => {
       'error[E0601]: `main` function not found in crate `x`',
       'fatal error: too many errors emitted, stopping now',
       'Undefined symbols for architecture arm64:',
-      'make: *** Waiting for unfinished jobs....',
       'make: *** [a.o] Segmentation fault: 11',
       'make[2]: *** No rule to make target `x`.  Stop.',
     ])
@@ -243,6 +242,11 @@ describe('a problems card never hides why a command failed', () => {
       'error: could not compile `x` (bin "x") due to 1 previous error',
       'error: aborting due to 2 previous errors',
       'ld: warning: ignoring duplicate libraries',
+      'make: *** Waiting for unfinished jobs....',
+      'error: SwiftCompile normal arm64 failed with a nonzero exit code. Command line:     cd /x',
+      'error: Build failed',
+      'error: Recipe `build` failed on line 3 with exit code 1',
+      'error: script "build" exited with code 2',
     ])
       expect(problemsFrom(`a.c:1:2: error: x\n${line}`)?.items, line).toHaveLength(1);
   });
@@ -276,6 +280,12 @@ describe('text that only quotes a compiler error', () => {
       'git show HEAD',
       'git log -p',
       'git -C x diff',
+      'git stash show -p',
+      'cat a | sort | uniq -c | tr a b | wc -l | nl | column -t | tee out',
+      'git log -p | cut -c1-80',
+      'export A=1 && sleep 1 && pwd && true && test -f a && [ -f a ] && cat a',
+      'for f in *; do cat $f; done',
+      'for F in a b\ndo grep error "$F"\ndone',
       'grep -rn "error:" src test',
       'cd x && rg error: | head -5',
       "sed -n 1,9p a.ts | awk '{print}'",
@@ -295,6 +305,8 @@ describe('text that only quotes a compiler error', () => {
       'cd x && swift build',
       'git stash && tsc',
       "sh -c 'tsc | head'",
+      'export A=1 && tsc | sort',
+      'for f in a; do tsc $f; done',
     ])
       expect(outputCard(command, quoted, false)?.kind, command).toBe('problems');
   });
@@ -317,6 +329,57 @@ describe('text that only quotes a compiler error', () => {
       expect(problemsFrom(line), line).toBeUndefined();
     expect(problemsFrom('conf/app.server:12: error: x')).toBeDefined();
     expect(problemsFrom('Main.java:12: error: x')).toBeDefined();
+  });
+});
+
+const SWIFT_BUILD = [
+  'Building for debugging...',
+  'error: SwiftCompile normal arm64 failed with a nonzero exit code. Command line:     cd /x',
+  "/x/Sources/a/main.swift:1:14: \u001b[1;31merror: \u001b[1;39mcannot convert value of type 'String'\u001b[0;0m",
+  '\u001b[0;36m1 |\u001b[0;0m let a: Int = "x"',
+  "  |              `- \u001b[1;31merror: \u001b[1;39mcannot convert value of type 'String'\u001b[0;0m",
+  "/x/Sources/a/main.swift:1:14: error: cannot convert value of type 'String'",
+  'Failed frontend command:',
+  '/usr/bin/swift-frontend -frontend -emit-module /x/Sources/a/main.swift -target arm64-apple-macos12.0',
+  'error: Build failed',
+].join('\n');
+
+describe('an error whose file cannot be listed', () => {
+  it('lists a tsc error in any file', () => {
+    const out = [
+      "a.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "tsconfig.json(2,32): error TS6046: Argument for '--target' option must be 'es5'.",
+      'b.unknown:1:2 - error TS1005: x',
+    ].join('\n');
+    expect(problemsFrom(out)?.items.map((i) => i.file)).toEqual(['a.ts', 'tsconfig.json', 'b.unknown']);
+  });
+
+  it('gives no card rather than one without it', () => {
+    for (const line of [
+      'parser.y:3:1: error: syntax error',
+      'boot.S:3:1: error: unknown directive',
+      'Makefile:3: error: x',
+      'Makefile:3: *** missing separator.  Stop.',
+      'pkg:build: src/a.ts(1,2): error TS1005: x',
+    ])
+      expect(problemsFrom(`a.c:1:2: error: x\n${line}`), line).toBeUndefined();
+    expect(problemsFrom('a.c:1:2: error: x\nparser.y:3:1: warning: y')?.items).toHaveLength(1);
+  });
+});
+
+describe('a swift build that fails', () => {
+  it('shows its error once', () => {
+    const card = outputCard('swift build', SWIFT_BUILD, true);
+    expect(card?.kind === 'problems' && card.items).toEqual([
+      {
+        file: '/x/Sources/a/main.swift',
+        line: 1,
+        column: 14,
+        severity: 'error',
+        message: "cannot convert value of type 'String'",
+      },
+    ]);
+    expect(card).not.toHaveProperty('more');
   });
 });
 

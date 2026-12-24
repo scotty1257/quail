@@ -57,12 +57,17 @@ function isSourceFile(file: string): boolean {
   return file.includes('/') || SOURCE_EXTENSIONS.has(extension.toLowerCase());
 }
 
-/** The problem one line reports. */
-function problemIn(line: string): Problem | undefined {
-  const match = TSC_PLAIN.exec(line) ?? TSC_PRETTY.exec(line) ?? COLON.exec(line);
+/**
+ * The problem one line reports. `unlisted` is an error whose file is refused: a card would leave it out, so there is
+ * none. tsc's `error TSnnnn` proves a compiler wrote the line, so its file may have any extension.
+ */
+function problemIn(line: string): Problem | 'unlisted' | undefined {
+  const tsc = TSC_PLAIN.exec(line) ?? TSC_PRETTY.exec(line);
+  const match = tsc ?? COLON.exec(line);
   if (!match) return undefined;
   const [, file, row, column, severity, code, message] = match;
-  if (!isSourceFile(file)) return undefined;
+  const listed = tsc ? !NOT_A_FILE.test(file) : isSourceFile(file);
+  if (!listed) return severity === 'error' ? 'unlisted' : undefined;
   return {
     file,
     line: Number(row),
@@ -80,15 +85,22 @@ const UNLOCATED = [
   /^error TS\d+: /,
   /^Undefined symbols /,
   /^g?make(?:\[\d+\])?: \*\*\* /,
+  // make's own complaint about a makefile: `Makefile:3: *** missing separator.  Stop.`
+  /^[^:]+:\d+: \*\*\* /,
 ];
 /**
- * Lines that only report errors listed elsewhere: rustc's and cargo's closing ones, and make saying a step failed
- * (`make: *** [a.o] Error 1`; any other `make: ***` line is a cause of its own). ninja's lines for that match nothing
- * above. A failed command still needs a listed error (commandProblems), for when make's line is the only report.
+ * Lines that only report errors listed elsewhere: the closing ones of rustc, cargo, swift build, just and bun, and
+ * make saying a step failed or that it is waiting for the others (`make: *** [a.o] Error 1`; any other `make: ***` line
+ * is a cause of its own). ninja's lines for that match nothing above. A failed command still needs a listed error
+ * (commandProblems), for when one of these is the only report.
  */
 const SUMMARIES = [
   /^error(?:: could not compile .* due to |: aborting due to )/,
-  /^g?make(?:\[\d+\])?: \*\*\* \[.*\] Error \d+$/,
+  /^error: \w+ .* failed with a nonzero exit code\./,
+  /^error: Build failed$/,
+  /^error: Recipe .* failed on line \d+ with exit code \d+$/,
+  /^error: script ".*" exited with code \d+$/,
+  /^g?make(?:\[\d+\])?: \*\*\* (?:\[.*\] Error \d+$|Waiting for unfinished jobs)/,
 ];
 
 const isUnlocatedError = (line: string) =>
@@ -101,8 +113,12 @@ const isUnlocatedError = (line: string) =>
 export function problemsFrom(output: string): ProblemsCard | undefined {
   const lines = output.split('\n').map((line) => line.slice(0, MAX_LINE));
   if (lines.some(isUnlocatedError)) return undefined;
-  const items = lines.flatMap((line) => problemIn(line) ?? []);
-  return items.length ? buildProblemsCard({ items }) : undefined;
+  const found = lines.map(problemIn);
+  if (found.includes('unlisted')) return undefined;
+  const items = found.filter((item): item is Problem => typeof item === 'object');
+  // swift build can print one error twice.
+  const distinct = [...new Map(items.map((item) => [JSON.stringify(item), item])).values()];
+  return distinct.length ? buildProblemsCard({ items: distinct }) : undefined;
 }
 
 /** Problems for a command's output: after a failure, only a card that shows an error says why. */
@@ -114,15 +130,23 @@ function commandProblems(output: string, failed: boolean): ProblemsCard | undefi
 // ── what the command does ───────────────────────────────────────────────────
 
 /** Programs whose output is what they were given to read, so an error in it is a quotation. */
-const READERS = new Set('cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd'.split(' '));
+const READERS = new Set(
+  'cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd sort uniq cut tr wc tee nl column pwd true test [ export sleep'.split(
+    ' ',
+  ),
+);
 const GIT_READERS = new Set(['show', 'diff', 'log', 'grep', 'blame', 'status']);
 
 /** A shell given its script (`sh -c 'cat x'`) counts as a reader: the script's own commands are judged. */
 function isReader(argv: string[]): boolean {
   if (embeddedScripts(argv).length > 0) return true;
   const git = gitSubcommand(argv);
-  return git ? GIT_READERS.has(git.subcommand) : READERS.has(basename(argv[0] ?? ''));
+  if (!git) return READERS.has(basename(argv[0] ?? ''));
+  return GIT_READERS.has(git.subcommand) || (git.subcommand === 'stash' && git.args[0] === 'show');
 }
+
+/** The parser lists `for f in *` as a command named `f`: it runs nothing, the loop's body does. */
+const isLoopHeader = (argv: string[], command: string) => argv[1] === 'in' && command.includes(`for ${argv[0]} in`);
 
 /**
  * Whether every command on the line only reads or searches. A wrapped command (`timeout 5 cat x`) counts by any of
@@ -131,7 +155,9 @@ function isReader(argv: string[]): boolean {
 function onlyReads(command: string): boolean {
   if (command.length > MAX_COMMAND) return true;
   const { commands } = parseShellLine(command);
-  const readers = new Set(commands.filter((c) => isReader(c.argv)).map((c) => c.invocation));
+  const readers = new Set(
+    commands.filter((c) => isReader(c.argv) || isLoopHeader(c.argv, command)).map((c) => c.invocation),
+  );
   return commands.every((c) => readers.has(c.invocation));
 }
 
