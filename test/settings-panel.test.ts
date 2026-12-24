@@ -86,7 +86,8 @@ describe('the settings panel', () => {
       await wait(10);
     }
     stdin.write(ENTER);
-    await wait(80);
+    // The file starts with `true`, so the second enter counts only once the first has turned it off.
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = false/), 4000);
     stdin.write(ENTER);
     await wait(80);
     await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = true/), 4000);
