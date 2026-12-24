@@ -17,7 +17,7 @@ export interface Unsent<Image = Attachment> {
   returned?: Returned[];
 }
 
-/** A failed send back in a box: its place among the sends, its words and how many images came with it. */
+/** A failed send back in a box: its place among the sends, its words and how many of its images are still there. */
 export interface Returned {
   place: number;
   text: string;
@@ -90,6 +90,16 @@ function mergeFailed<Image>(box: Unsent<Image>, failed: Unsent<Image>, place: nu
       (a, b) => a.place - b.place,
     ),
   };
+}
+
+/** The failed sends in a box once the owner removed its image at `index`: the one it came with has one fewer. */
+export function withoutImage(returned: Returned[] | undefined, index: number): Returned[] | undefined {
+  let end = 0;
+  return returned?.map((r) => {
+    const start = end;
+    end += r.images;
+    return start <= index && index < end ? { ...r, images: r.images - 1 } : r;
+  });
 }
 
 /** A box on the page now, as the store reaches it. */

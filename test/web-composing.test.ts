@@ -277,6 +277,21 @@ describe('sending a line', () => {
       expect(p.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
     });
 
+    it.each([
+      ['the first message’s, with the third back', [0, 2], 'ONE', ['TWO', 'THREE', 'MINE']],
+      ['the third message’s, with the first back', [0, 2], 'THREE', ['ONE', 'TWO', 'MINE']],
+      ['one of the owner’s own', [0, 2], 'MINE', ['ONE', 'TWO', 'THREE']],
+      ['the only one that was back', [0], 'ONE', ['TWO', 'MINE']],
+    ])('bring their pictures to the right place after a picture was removed: %s', async (_, back, removed, left) => {
+      const { p, refuse } = three();
+      p.c.fill({ text: 'typed since', images: ['MINE'] });
+      await refuse(...back);
+      const picture = p.snap().attached.find((a) => a.data === removed);
+      p.c.detach(picture?.id ?? '');
+      await refuse(1);
+      expect(p.snap().images).toEqual(left);
+    });
+
     it('keeps what the owner did to the first when the second fails', async () => {
       const { p, refuse } = three();
       await refuse(0);

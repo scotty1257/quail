@@ -15,7 +15,7 @@ import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from
 import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
-import { droppedLine, type Late, mergeLate, type Unsent, type UnsentStore, unsentStore } from './unsent';
+import { droppedLine, type Late, mergeLate, type Unsent, type UnsentStore, unsentStore, withoutImage } from './unsent';
 import { sayArg } from './voice/say';
 
 /*
@@ -867,7 +867,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (ctx.held) return;
       stopSending();
       sawPictures();
-      set({ attached: snap.attached.filter((a) => a.id !== id) });
+      const index = snap.attached.findIndex((a) => a.id === id);
+      set({
+        attached: snap.attached.filter((a) => a.id !== id),
+        returned: withoutImage(snap.returned, index),
+      });
       shareAgain();
       // Its buttons are gone with it; the message box is where the owner was.
       view?.focus();
