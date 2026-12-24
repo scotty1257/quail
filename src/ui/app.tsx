@@ -19,7 +19,7 @@ import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
-import { INSET, Inset, MemoryReview, Select, useTicker } from './components';
+import { answerWidth, INSET, Inset, MemoryReview, Select, useTicker } from './components';
 import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
@@ -96,7 +96,7 @@ export function App({
 }: AppProps) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
-  const width = Math.max(40, (columns || 80) - 4);
+  const width = answerWidth(columns || 80);
   const sessionRef = useRef(initialSession);
   const session = sessionRef.current;
 

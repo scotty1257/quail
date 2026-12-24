@@ -150,6 +150,16 @@ export function Panel({
  */
 export const INSET = { left: 1, right: 2 } as const;
 
+/** The columns before an answer's rows: its ◆, or the blank that lines later blocks up with it. */
+const ANSWER_MARK = { first: '◆ ', later: '  ' } as const;
+
+/**
+ * The columns an answer's rows may take in a terminal `columns` wide, for renderMarkdown: what INSET and the mark
+ * leave. One more, and Ink measures the full rows as two each and draws them as one, with the rest left blank.
+ */
+export const answerWidth = (columns: number) =>
+  Math.max(40, columns - INSET.left - INSET.right - ANSWER_MARK.first.length);
+
 /** Lays its children out inside INSET, so transcript items and the typing box share the header's edges. */
 export function Inset({ children }: { children: ReactNode }) {
   return (
@@ -167,11 +177,17 @@ export function UserMessage({ text }: { text: string }) {
   );
 }
 
-/** `gap`: a blank line above, to part the answer from the compact tool rows (no margin of their own) just before it. */
+/**
+ * `gap`: a blank line above, to part the answer from the compact tool rows (no margin of their own) just before it.
+ * The mark must not shrink: beside rows too wide for a narrow terminal it would give up part of a column, and the rows
+ * are then measured at one width and drawn at another (see answerWidth).
+ */
 export function AssistantBlock({ rendered, first, gap }: { rendered: string; first: boolean; gap?: boolean }) {
   return (
     <Box flexDirection="row" marginTop={gap ? 1 : 0} marginBottom={1}>
-      <Text color={theme.accent}>{first ? '◆ ' : '  '}</Text>
+      <Box flexShrink={0}>
+        <Text color={theme.accent}>{first ? ANSWER_MARK.first : ANSWER_MARK.later}</Text>
+      </Box>
       <Box flexShrink={1} flexDirection="column">
         <Text>{rendered}</Text>
       </Box>

@@ -88,7 +88,7 @@ describe('a long answer in the terminal', () => {
   });
 
   /** The app, sent one message; `frames` are the screens Ink drew, newest last. */
-  function answering() {
+  function answering({ columns = 100, fullscreen = false } = {}) {
     const config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off' as const, checkpoints: false };
     config.models = { ...config.models, chat: 'small', fast: 'small', heavy: 'small' };
     config.memory = { ...config.memory, capture: 'off' };
@@ -96,10 +96,11 @@ describe('a long answer in the terminal', () => {
     const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
     Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
     const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
-    Object.assign(stdout, { columns: 100, rows: 30 });
+    Object.assign(stdout, { columns, rows: 30 });
     const frames: string[] = [];
     stdout.on('data', (chunk) => void frames.push(String(chunk)));
-    const ink = render(createElement(App, { session, version: 'test', initialPrompt: { text: 'go', own: {} } }), {
+    const props = { session, version: 'test', initialPrompt: { text: 'go', own: {} }, fullscreen };
+    const ink = render(createElement(App, props), {
       stdin,
       stdout,
       debug: true,
@@ -145,6 +146,23 @@ describe('a long answer in the terminal', () => {
       await vi.waitFor(() => expect(frames.at(-1)).toContain('line-0.'));
     } finally {
       finish();
+      ink.unmount();
+    }
+  }, 30_000);
+
+  // Rows that fill the width exactly were measured one column too narrow, as two rows each, and drawn as one: the
+  // answer got as many blank rows below it, and the fullscreen view, which stays at the bottom, showed only those.
+  it('shows its end in fullscreen when its rows fill the width', async () => {
+    const words = Array.from({ length: 450 }, (_, i) => `word${100_000 + i}`);
+    fake.script = [{ content: `${words.join(' ')} the-end` }];
+    const { ink, frames, shows } = answering({ columns: 80, fullscreen: true });
+    try {
+      await shows('tok/s');
+      await vi.waitFor(() => expect(frames.at(-1)).toContain('the-end'), { timeout: 5000 });
+      const rows = (frames.at(-1) ?? '').split('\n').filter((row) => /word\d{6}/.test(row));
+      expect(rows.length).toBeGreaterThan(8);
+      for (const row of rows.slice(0, -1)) expect(row.match(/word\d{6}/g)?.length, row).toBeGreaterThan(4);
+    } finally {
       ink.unmount();
     }
   }, 30_000);

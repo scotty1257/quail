@@ -3,6 +3,7 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { answerWidth } from '../src/ui/components';
 import { Header } from '../src/ui/header';
 import { useItemRenderer } from '../src/ui/items';
 import type { Item } from '../src/ui/transcript';
@@ -17,7 +18,7 @@ const session = {
 
 /** Draws one transcript item the way the app does. */
 function One({ item, columns }: { item: Item; columns: number }) {
-  const render = useItemRenderer({ session, version: '0', columns, width: columns - 4, expanded: false });
+  const render = useItemRenderer({ session, version: '0', columns, width: answerWidth(columns), expanded: false });
   return render(item);
 }
 
@@ -42,5 +43,14 @@ describe('transcript inset', () => {
   it('moves notices in by one column', () => {
     const lines = drawn({ kind: 'notice', id: 2, text: 'Saved', tone: 'ok' }, 40).filter((l) => l.trim());
     expect(lines[0].startsWith(' ✓')).toBe(true);
+  });
+
+  it('leaves no blank rows inside or below an answer, however wide its rows are', () => {
+    for (const wide of [34, 35, 36, 37, 38]) {
+      const rendered = Array.from({ length: 6 }, (_, i) => `${i}`.padEnd(wide, 'x')).join('\n');
+      const lines = drawn({ kind: 'md', id: 3, rendered, first: true }, 40);
+      expect(lines.at(-1)?.trim(), `${wide}`).toBe('');
+      expect(lines.slice(0, -1).filter((l) => !l.trim()).length, `${wide}`).toBe(0);
+    }
   });
 });
