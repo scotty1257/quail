@@ -142,6 +142,34 @@ const userTexts = (n: number) =>
   fake.requests[n].messages.filter((m) => m.role === 'user').map((m) => stripContext(m.content));
 
 describe('the terminal, for what the page has to match', { timeout: 30_000 }, () => {
+  it('runs a queued message straight after a stop, so /clear leaves nothing to run, and /output starts empty', async () => {
+    const a = await app();
+    try {
+      fake.script = [
+        { tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] },
+        { content: 'Working. '.repeat(200), delayMs: 20 },
+        { content: 'Answer to the queued one.' },
+        { content: 'New talk.' },
+      ];
+      await a.type('long one');
+      await until(() => fake.requests.length === 2, 'the long answer to start');
+      await a.type('queued one');
+      await a.send(ESC);
+      await until(() => a.plain().includes('Answer to the queued one.'), 'the queued message to run');
+      await a.type('/clear');
+      await until(() => !a.plain().includes('Answer to the queued one.'), '/clear');
+      await a.type('/output');
+      await until(() => a.plain().includes('No tool output yet'), '/output to say there is none');
+      await a.type('new talk');
+      await until(() => a.plain().includes('New talk.'), 'the new answer');
+      await wait(100);
+      expect(fake.requests).toHaveLength(4);
+      expect(userTexts(3)).toEqual(['new talk']);
+    } finally {
+      a.stop();
+    }
+  });
+
   it('takes no command while an approval waits: the card has the keys, so /auto and /plan change nothing', async () => {
     const a = await app();
     try {

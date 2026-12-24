@@ -488,6 +488,40 @@ describe('a queued message when its conversation closes', () => {
       expect(left()).toHaveLength(2);
     });
 
+    /** What the saved conversation has waiting. */
+    const saved = (id: string) => savedQueue(store.loadSessionById(id)?.queued ?? null).map((q) => q.text);
+    /** The conversation /clear set aside. */
+    const setAside = (sessionId: string) => store.listSessions().find((s) => s.id !== sessionId)?.id ?? 'none';
+
+    it('waits with the conversation /clear set aside until the new one is saved', async () => {
+      const { c, sessionId } = await stopped();
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: LEFT, forOwner: [0, 1] });
+      // The engine may die now, with nothing saved under the new conversation's id.
+      expect(saved(setAside(sessionId))).toEqual(LEFT);
+      // A second /clear sets nothing aside, and must not lose them.
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      await c.result('queue.recall', { sessionId, index: 1, text: LEFT[1] });
+      expect(saved(setAside(sessionId))).toEqual([LEFT[0]]);
+
+      await hub.closeAll();
+      hub = newHub();
+      const later = client();
+      await later.result('session.open', { cwd: root, resume: setAside(sessionId) });
+      expect(waiting(later)).toEqual({ kind: 'queue.updated', items: [LEFT[0]], forOwner: [0] });
+    });
+
+    it('goes over to the conversation after /clear with its first turn', async () => {
+      const { c, sessionId } = await stopped();
+      await c.result('command.invoke', { sessionId, line: '/clear' });
+      fake.script = [{ content: 'one' }];
+      await c.result('turn.submit', { sessionId, text: 'What did we do?' });
+      await quiet();
+      expect(saved(sessionId)).toEqual(LEFT);
+      expect(saved(setAside(sessionId))).toEqual([]);
+      expect(left()).toEqual([]);
+    });
+
     it('does not hold back a message queued behind the next turn', async () => {
       const { c, sessionId } = await stopped();
       fake.script = [{ content: 'one', delayMs: 40 }, { content: 'two' }];

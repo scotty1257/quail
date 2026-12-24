@@ -293,10 +293,10 @@ export function saveSession(
 /**
  * Keep the messages queued in a saved conversation (`queued`: queueToSave in src/engine/input.ts; null when none
  * wait). Apart from saveSession, which leaves them as they are: the terminal saves a conversation without knowing
- * that a page left something queued in it. Nothing saved under `id` keeps nothing.
+ * that a page left something queued in it. Returns whether a conversation is saved under `id`: with none, nothing is kept.
  */
-export function saveQueue(id: string, queued: string | null): void {
-  getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
+export function saveQueue(id: string, queued: string | null): boolean {
+  return getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id).changes > 0;
 }
 
 /** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */

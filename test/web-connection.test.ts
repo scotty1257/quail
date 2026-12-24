@@ -1056,6 +1056,9 @@ describe('what a page keeps for commands', () => {
       0,
     );
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
+    // /clear empties the conversation, and /output with it (#413); a rebuild replays its tool results after this.
+    const reset = { kind: 'event', sessionId: 's1', seq: 2, controller: { kind: 'transcript.reset' } } as EventFrame;
+    expect(applyFrame(s, reset, 0).lastOutput).toBeUndefined();
   });
 
   it('keeps what a call with a card in its row printed, by its block, and no other call’s output', () => {

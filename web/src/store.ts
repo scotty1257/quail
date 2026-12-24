@@ -314,7 +314,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
             : s.turnModels,
       };
     case 'transcript.reset':
-      return { ...s, turnModels: {}, cardOutputs: {} };
+      // A rebuild replays its tool results after this; after /clear there are none for /output to show.
+      return { ...s, turnModels: {}, cardOutputs: {}, lastOutput: undefined };
     case 'approval.requested':
       return { ...s, pending: [...s.pending.filter((p) => p.decisionId !== c.decisionId), c] };
     case 'approval.answered':

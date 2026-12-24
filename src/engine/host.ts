@@ -150,6 +150,11 @@ interface Live {
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
    */
   queue: Input[];
+  /**
+   * The conversation /clear set aside, while nothing is saved under this one's id yet: what waits is saved there, or an
+   * engine that stops before anything new is said would lose it (saveQueue).
+   */
+  setAside?: string;
   /** The conversation is closing or closed (retire): what waits is saved with it, and nothing may start in it. */
   closing: boolean;
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -674,7 +679,11 @@ export class SessionHost {
   /** Never throws, as Session.save doesn't: a throw while a conversation closes would end the engine, others and all. */
   private saveQueue(live: Live): void {
     try {
-      store.saveQueue(live.session.id, queueToSave(live.queue));
+      const queued = queueToSave(live.queue);
+      const saved = store.saveQueue(live.session.id, queued);
+      if (live.setAside === undefined) return;
+      store.saveQueue(live.setAside, saved ? null : queued);
+      if (saved) live.setAside = undefined;
     } catch {
       // The database is busy, full or read-only. The queue goes on without it; its next change, or the close, saves it.
     }
@@ -918,9 +927,10 @@ export class SessionHost {
     const archivedId = randomUUID();
     // If this throws, the saved conversation stays where it is and so does the live one: clearing anyway would let
     // the next save overwrite it (cmdClear says so, and clears nothing).
-    store.archiveSession(session.id, archivedId);
+    if (store.archiveSession(session.id, archivedId)) live.setAside = archivedId;
     reassignCapture(session.id, archivedId);
     session.clear({ archiveAs: archivedId });
+    this.saveQueue(live);
     this.statusChanged(live, { title: '' });
   }
 
@@ -1250,6 +1260,8 @@ export class SessionHost {
     scheduleCapture(live.session.config, liveSource(live.session), (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved), tone: 'info' }),
     );
+    // The first turn after /clear is saved now, so what waits is saved with it.
+    if (live.setAside !== undefined) this.saveQueue(live);
     // The next queued message runs once this turn has ended. After a stop the terminal goes on with its queue too; a
     // client can show what waits and offer to send it, so here that is left to the owner.
     if (outcome === 'interrupted') this.holdQueue(live);

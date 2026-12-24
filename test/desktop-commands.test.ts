@@ -756,6 +756,32 @@ describe('/undo, /rewind and /retry while something else happens to the files (#
   });
 });
 
+describe('/clear with a message left in the queue (#413)', { timeout: TIMEOUT_MS }, () => {
+  it('leaves it in the list for the owner to send, and prints nothing about it', async () => {
+    const { sessionId } = await openProject();
+    await turnUnderWay(sessionId, 'long one');
+    await call('turn.submit', { sessionId, text: 'left waiting', queue: true });
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(1);
+    fake.responder = undefined;
+    const said = notices().length;
+    await call('command.invoke', { sessionId, line: '/clear' });
+    expect(notices().slice(said)).toEqual([]);
+    expect(controllers('command.output')).toEqual([]);
+
+    fake.script = [{ content: 'New talk.' }, { content: 'Sent now.' }];
+    await call('turn.submit', { sessionId, text: 'new talk' });
+    await turnsEnded(2);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(controllers('turn.started').map((t) => t.input)).toEqual(['long one', 'new talk']);
+    expect(controllers('queue.updated').at(-1)).toMatchObject({ items: ['left waiting'], forOwner: [0] });
+
+    await call('queue.send', { sessionId, index: 0, text: 'left waiting' });
+    await turnsEnded(3);
+    expect(userTexts()).toEqual(['new talk', 'left waiting']);
+  });
+});
+
 describe('/auto and /plan typed while a decision waits (#414)', () => {
   const modes = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'mode' ? [f.event] : []));
 
