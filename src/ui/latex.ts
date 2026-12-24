@@ -799,7 +799,11 @@ function withArguments(name: string, r: Reader): Piece[] | undefined {
   if (name === 'mathbb') return [other([...argument(r)].map((c) => BLACKBOARD[c] ?? c).join(''))];
   if (TEXT.has(name)) return [{ kind: 'text', text: verbatim(r) }];
   if (UNWRAP.has(name)) return pieces(r);
-  if (name === 'operatorname') return [{ kind: 'function', text: argument(r) }];
+  if (name === 'operatorname') {
+    // The starred form only puts its limits underneath.
+    r.take(/ *\*/y);
+    return [{ kind: 'function', text: argument(r) }];
+  }
   if (ACCENTS[name] !== undefined) return [other(accent(argument(r).trim(), ACCENTS[name]))];
   if (name === 'not') {
     const next = argument(r).trim();

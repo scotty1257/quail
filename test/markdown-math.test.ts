@@ -32,6 +32,11 @@ describe('math in the terminal', () => {
     expect(plain('```sh\necho $a$\n```')).toContain('echo $a$');
   });
 
+  it('draws a formula with bars whole in a table cell', () => {
+    const out = plain('| f | g |\n|---|---|\n| $|x|$ | $a \\mid b$ |\n| $P(A|B)$ | 2 |');
+    expect(out.split('\n').slice(3, 5)).toEqual(['│ |x|    │ a | b │', '│ P(A|B) │ 2     │']);
+  });
+
   it('shows an unclosed delimiter as the text it is, as while streaming', () => {
     expect(plain('So $x^2 +')).toBe('So $x^2 +');
   });

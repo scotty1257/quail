@@ -1,8 +1,8 @@
-import { Marked, type Token } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { isMathToken, MATH_EXTENSIONS, type MathToken } from '../src/util/mathsyntax';
+import { isMathToken, MATH_SYNTAX, type MathToken } from '../src/util/mathsyntax';
 
-const lexer = new Marked({ gfm: true, extensions: MATH_EXTENSIONS });
+const lexer = new Marked({ gfm: true }, MATH_SYNTAX);
 
 /** Every token of the tree, depth first, so a test can find math wherever marked put it. */
 function walk(tokens: Token[]): Token[] {
@@ -124,6 +124,64 @@ describe('math syntax', () => {
     expect(math('# Area $\\pi r^2$').map((m) => m.text)).toEqual(['\\pi r^2']);
     expect(math('- one $a$\n- two $b$').map((m) => m.text)).toEqual(['a', 'b']);
     expect(math('| x | y |\n|---|---|\n| $1$ | $\\alpha$ |').map((m) => m.text)).toEqual(['1', '\\alpha']);
+  });
+
+  describe('with bars in a table', () => {
+    /** The table's cells as written, the header first. */
+    const cells = (text: string): string[][] => {
+      const table = lexer.lexer(text).find((t): t is Tokens.Table => t.type === 'table');
+      return table ? [table.header, ...table.rows].map((row) => row.map((cell) => cell.text)) : [];
+    };
+    const HEAD = '| f | g |\n|---|---|\n';
+
+    it.each([
+      ['$|x|$', '|x|'],
+      ['\\(|x|\\)', '|x|'],
+      ['$$|x|$$', '|x|'],
+      ['\\[|x|\\]', '|x|'],
+      ['$P(A|B)$', 'P(A|B)'],
+      ['$\\left|\\frac{a}{b}\\right|$', '\\left|\\frac{a}{b}\\right|'],
+      ['$a \\\\| b$', 'a \\\\| b'],
+    ])('%s stays in one cell', (formula, tex) => {
+      const text = `${HEAD}| ${formula} | after |\n`;
+      expect(cells(text)[1]).toEqual([formula, 'after']);
+      expect(math(text).map((m) => m.text)).toEqual([tex]);
+    });
+
+    it('in the header too, which made it no table at all', () => {
+      expect(cells('| $|x|$ | b |\n|---|---|\n| 1 | 2 |')).toEqual([
+        ['$|x|$', 'b'],
+        ['1', '2'],
+      ]);
+    });
+
+    it('keeps the source as written, and what follows the table', () => {
+      const text = `${HEAD}| $|x|$ | $|y|$ |\n\nAfter.`;
+      expect(
+        lexer
+          .lexer(text)
+          .map((t) => t.raw)
+          .join(''),
+      ).toBe(text);
+    });
+
+    it('leaves a row alone whose cells already fit, so two prices are never one formula', () => {
+      expect(cells('|From$|To$|\n|---|---|\n|US$5|CA$|\n| $5 | $6 |')).toEqual([
+        ['From$', 'To$'],
+        ['US$5', 'CA$'],
+        ['$5', '$6'],
+      ]);
+    });
+
+    it('leaves code to the table, as everywhere else in Markdown', () => {
+      expect(cells(`${HEAD}| \`$|x|$\` | b |`)[1]).toEqual(['`$', 'x']);
+    });
+
+    it('cells cut at a bar that is not in a formula are cut as before', () => {
+      expect(cells(`${HEAD}| a | b | c |`)[1]).toEqual(['a', 'b']);
+      expect(cells(`${HEAD}| $|x | b |`)[1]).toEqual(['$', 'x']);
+      expect(cells(`${HEAD}| \\$5|x$ | b |`)[1]).toEqual(['\\$5', 'x$']);
+    });
   });
 
   it('keeps emphasis and links working around math', () => {

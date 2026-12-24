@@ -1,13 +1,13 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
-import { isMathToken, MATH_EXTENSIONS, type MathToken } from '../../src/util/mathsyntax';
+import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
 
 /** The client's marked, reading LaTeX math as the terminal does (src/util/mathsyntax.ts). */
-const LEXER = new Marked({ gfm: true, extensions: MATH_EXTENSIONS });
+const LEXER = new Marked({ gfm: true }, MATH_SYNTAX);
 
 /**
  * The link targets a page that can run commands may open: http, https and mailto. Everything else (javascript:,

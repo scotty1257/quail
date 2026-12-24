@@ -125,6 +125,42 @@ describe('filterItems', () => {
   });
 });
 
+describe('lists in the transcript', () => {
+  const rows = (src: string) =>
+    renderMarkdown(src, 40)
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .split('\n')
+      .map((row) => row.trimEnd());
+
+  it('draws every paragraph of an item under the item, not at the left edge', () => {
+    expect(
+      rows('1. Step one.\n\n   A second paragraph, long enough for two rows.\n\n   A third.\n2. Step two.'),
+    ).toEqual([
+      '1. Step one.',
+      '',
+      '   A second paragraph, long enough for',
+      '   two rows.',
+      '',
+      '   A third.',
+      '2. Step two.',
+    ]);
+  });
+
+  it('and so the text after an inner list or a block of code', () => {
+    expect(rows('- Outer\n\n  - Inner\n\n    More inner.\n\n  More outer.')).toEqual([
+      '• Outer',
+      '',
+      '  ◦ Inner',
+      '',
+      '    More inner.',
+      '',
+      '  More outer.',
+    ]);
+    expect(rows('- Run:\n  ```\n  ls\n  ```\n  then look.').at(-1)).toBe('  then look.');
+    expect(rows('- > Quoted.\n\n  Then this.')).toEqual(['• ▎ Quoted.', '', '  Then this.']);
+  });
+});
+
 describe('code blocks in the transcript', () => {
   const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
   const code = (n: number) =>

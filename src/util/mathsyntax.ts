@@ -1,9 +1,9 @@
-import type { Token, TokenizerExtension } from 'marked';
+import { type MarkedExtension, type Token, Tokenizer, type Tokens } from 'marked';
 
 /**
  * LaTeX math in model output, as marked tokens: the terminal draws them as Unicode (src/ui/latex.ts) and the web and
  * desktop client typesets them with KaTeX (web/src/math.tsx). One syntax for every surface, so an answer reads as the
- * same math everywhere. Dependency-free apart from marked's types, so the browser client can import it.
+ * same math everywhere. Dependency-free apart from marked, so the browser client can import it.
  */
 
 /**
@@ -18,7 +18,7 @@ export interface MathToken {
   display: boolean;
 }
 
-/** Whether a marked token is math from MATH_EXTENSIONS. */
+/** Whether a marked token is math from MATH_SYNTAX. */
 export function isMathToken(token: Token | MathToken): token is MathToken {
   return (token.type === 'math' || token.type === 'mathBlock') && typeof token.text === 'string';
 }
@@ -115,22 +115,70 @@ function inlineStart(src: string): number | undefined {
   return undefined;
 }
 
+/** Every backslash with the character it escapes, and every bar that is not escaped. */
+const BARS = /\\[\s\S]|\|/g;
+
+/** How many cells a table cuts a row into: at each bar that is not escaped, apart from one at either end. */
+function cellCount(row: string): number {
+  const text = row.trim();
+  const bars = text.match(BARS)?.filter((found) => found === '|') ?? [];
+  const closed = text.endsWith('|') && !escaped(text, text.length - 1);
+  return bars.length + 1 - Number(text.startsWith('|')) - Number(closed);
+}
+
+/** A code span, a run of backticks that opens none, or an escaped character: where no formula can start. */
+const NOT_MATH = /(`+)(?:[^`]|[^`].*?[^`])\1(?!`)|`+|\\[^([]/y;
+
+/** `row` with the bars inside its formulas escaped, which is how Markdown writes a bar that doesn't end a cell. */
+function escapeBarsInMath(row: string): string {
+  let out = '';
+  for (let at = 0; at < row.length; ) {
+    NOT_MATH.lastIndex = at;
+    const other = NOT_MATH.exec(row)?.[0];
+    const formula = other ? undefined : inlineMath(row.slice(at))?.raw;
+    out += formula?.replace(BARS, (found) => (found === '|' ? '\\|' : found)) ?? other ?? row[at];
+    at += (formula ?? other ?? row[at]).length;
+  }
+  return out;
+}
+
 /**
- * The marked extensions that read math, for `new Marked({ extensions: MATH_EXTENSIONS })`. Extension tokenizers run
- * before marked's own, which matters: its escape rule would otherwise turn `\(` into `(` first. They only lex; each
- * surface draws the tokens itself. An unclosed delimiter (an answer still streaming) is left as the text it is.
+ * A table with a formula that has bars in it, `$|x|$`: Markdown cuts a row at every bar before anything reads the
+ * formula, and drops the cells the header has no column for. Only a row with more cells than columns is read again
+ * with its formulas whole, since that one loses text otherwise; where the cells fit, `|US$5|CA$|` is two prices.
+ * False leaves the table to marked.
  */
-export const MATH_EXTENSIONS: TokenizerExtension[] = [
-  {
-    name: 'mathBlock',
-    level: 'block',
-    start: blockStart,
-    tokenizer: (src) => blockMath(src),
-  },
-  {
-    name: 'math',
-    level: 'inline',
-    start: inlineStart,
-    tokenizer: (src) => inlineMath(src),
-  },
-];
+function tableWithMath(this: Tokenizer, src: string): Tokens.Table | undefined | false {
+  const found = this.rules.block.table.exec(src);
+  if (!found) return false;
+  const source = found[0];
+  const columns = cellCount(found[2]);
+  const rows = source.split('\n').map((row) => (cellCount(row) > columns ? escapeBarsInMath(row) : row));
+  const whole = rows.join('\n');
+  if (whole === source) return false;
+  const table = Tokenizer.prototype.table.call(this, whole);
+  return table && { ...table, raw: source.replace(/\n+$/, '') };
+}
+
+/**
+ * How marked reads math, for `new Marked({ gfm: true }, MATH_SYNTAX)`. Extension tokenizers run before marked's own,
+ * which matters: its escape rule would otherwise turn `\(` into `(` first. They only lex; each surface draws the
+ * tokens itself. An unclosed delimiter (an answer still streaming) is left as the text it is.
+ */
+export const MATH_SYNTAX: MarkedExtension = {
+  extensions: [
+    {
+      name: 'mathBlock',
+      level: 'block',
+      start: blockStart,
+      tokenizer: (src) => blockMath(src),
+    },
+    {
+      name: 'math',
+      level: 'inline',
+      start: inlineStart,
+      tokenizer: (src) => inlineMath(src),
+    },
+  ],
+  tokenizer: { table: tableWithMath },
+};

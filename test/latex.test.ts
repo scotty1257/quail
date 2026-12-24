@@ -67,6 +67,8 @@ describe('latexToUnicode', () => {
       'ℕ ⊂ ℤ ⊂ ℚ ⊂ ℂ',
     );
     expect(latexToUnicode('\\operatorname{rank}(A)')).toBe('rank(A)');
+    expect(latexToUnicode('\\operatorname*{argmax}_x f(x)')).toBe('argmaxₓ f(x)');
+    expect(latexToUnicode('\\operatorname* {argmin}_{x \\in S} f')).toBe('argmin_(x ∈ S) f');
   });
 
   it('drops \\left and \\right, keeping their delimiters', () => {

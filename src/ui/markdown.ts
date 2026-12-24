@@ -6,7 +6,7 @@ import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
-import { isMathToken, MATH_EXTENSIONS } from '../util/mathsyntax';
+import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
@@ -14,7 +14,7 @@ import { latexToUnicode } from './latex';
 import { theme } from './theme';
 
 /** The terminal's own marked, with LaTeX math (src/util/mathsyntax.ts), so nothing else that lexes is changed. */
-const LEXER = new Marked({ gfm: true, extensions: MATH_EXTENSIONS });
+const LEXER = new Marked({ gfm: true }, MATH_SYNTAX);
 
 // cli-highlight registers every highlight.js language when it loads: only pay for that once a code block appears.
 type Highlighter = typeof import('cli-highlight');
@@ -135,11 +135,11 @@ function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: r
     .join('');
 }
 
-function wrap(s: string, width: number, indent = '', firstIndent = indent): string {
+function wrap(s: string, width: number, indent = ''): string {
   const w = Math.max(20, width - stringWidth(indent));
   return wrapAnsi(s, w, { hard: true })
     .split('\n')
-    .map((l, i) => (i === 0 ? firstIndent : indent) + l)
+    .map((l) => indent + l)
     .join('\n');
 }
 
@@ -395,7 +395,7 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
           parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
         else if (child.type === 'text' || child.type === 'paragraph') {
           const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
-          parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad, ''));
+          parts.push(wrap(inline(toks as Token[], undefined, o.sources), width, pad));
         } else if (child.type === 'checkbox') continue;
         else parts.push(blocks([child], width - pad.length, depth + 1, o).replace(/^/gm, pad));
       }

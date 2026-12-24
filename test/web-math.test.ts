@@ -97,6 +97,19 @@ describe('math in the web client', () => {
     expect(byClass(node, 'katex')).toEqual([]);
   });
 
+  it('typesets a formula with bars whole in a table cell, and a starred operator', async () => {
+    const node = await mount('| f | g |\n|---|---|\n| $|x|$ | $\\operatorname*{argmax}_x f$ |');
+    const cells: FakeNode[] = [];
+    const visit = (n: FakeNode) => {
+      if (n.localName === 'td') cells.push(n);
+      for (const child of n.childNodes) visit(child);
+    };
+    visit(node);
+    expect(cells.map((cell) => byClass(cell, 'katex').length)).toEqual([1, 1]);
+    expect(cells[1].textContent).toContain('argmax');
+    expect(byClass(node, 'math-source')).toEqual([]);
+  });
+
   it('refuses commands that would link somewhere', async () => {
     const node = await mount('$\\href{https://evil.example}{x}$ and $\\url{https://evil.example}$');
     const all: FakeNode[] = [];
