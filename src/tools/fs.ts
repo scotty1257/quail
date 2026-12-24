@@ -345,10 +345,8 @@ export const grepTool = defineTool({
     // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
     const folder = info.isDirectory() ? target : dirname(target);
     const root = within(ctx.cwd, folder) ? ctx.cwd : folder;
-    const which = rgGlobs(glob ?? '', root, folder).map((g) => `--glob=${g}`);
-    const inRepo = inGitRepo(target);
-    if (!inRepo) which.push(...outsideGitFlags(target)); // after the model's glob: the last glob that matches wins
-    const nothingNote = inRepo ? HIDDEN_NOTE : OUTSIDE_GIT_NOTE;
+    const { flags: skips, note: nothingNote } = await leftOut(target, root, ctx.signal);
+    const which = [...rgGlobs(glob ?? '', root, folder).map((g) => `--glob=${g}`), ...skips];
     const args = ['--json', '-m', String(PER_FILE_CAP + 1), ...which];
     const search = (flags: string[]) =>
       searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, root, ctx, blocked, nothingNote);
@@ -429,17 +427,25 @@ function inGitRepo(abs: string): boolean {
   return true;
 }
 
+/** rg's flags for leaving out the folders list_dir skips. They go after the model's glob: the last one that matches wins. */
+const SKIP_FOLDERS = [...IGNORED].map((name) => `--glob=!${name}`);
+
 /**
- * How rg searches outside a git repository. There it ignores .gitignore unless told not to, and filled the results
- * with matches in node_modules (#322); the folders list_dir skips are skipped too, since many such projects have no
- * .gitignore. In a repository .gitignore alone decides: a build folder that is tracked is source.
+ * What rg leaves out of a search in `target`, as its flags, and the note that says so when nothing was found.
  *
- * A search in or under one of those folders was asked for by name, so it doesn't follow .gitignore: a `dist/**` there
- * would hide everything in the folder.
+ * In a git repository .gitignore alone decides: a build folder that is tracked is source. Outside one rg ignores
+ * .gitignore unless told not to, and filled the results with matches in node_modules (#322); there the folders
+ * list_dir skips are skipped too, since many such projects have no .gitignore.
+ *
+ * A folder in which that leaves nothing to search is one .gitignore covers (`dist/**`). It was asked for by name, so
+ * it is searched without .gitignore (#445).
  */
-function outsideGitFlags(target: string): string[] {
-  const named = target.split('/').some((name) => IGNORED.has(name));
-  return [...(named ? [] : ['--no-require-git']), ...[...IGNORED].map((name) => `--glob=!${name}`)];
+async function leftOut(target: string, root: string, signal: AbortSignal): Promise<{ flags: string[]; note: string }> {
+  const inRepo = inGitRepo(target);
+  const usual = inRepo ? [] : ['--no-require-git', ...SKIP_FOLDERS];
+  if (await hasFile([...usual, '--', target], root, signal))
+    return { flags: usual, note: inRepo ? HIDDEN_NOTE : SKIPPED_NOTE };
+  return { flags: ['--no-ignore-vcs', ...SKIP_FOLDERS], note: SKIPPED_NOTE };
 }
 
 /** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
@@ -653,8 +659,8 @@ function runRg(
  */
 const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give their path to search them.";
 
-/** HIDDEN_NOTE for a search outside a git repository, which skips more (outsideGitFlags). */
-const OUTSIDE_GIT_NOTE =
+/** HIDDEN_NOTE for a search that skips the folders list_dir does (leftOut). */
+const SKIPPED_NOTE =
   "Hidden folders, .gitignore'd files, and folders like node_modules, dist and build were skipped; give their path to search them.";
 
 /** The files rg passed over: those it could not open, and those where a look-around pattern hit PCRE2's match limit. */

@@ -71,6 +71,14 @@ describe.skipIf(!hasRg)('grep in a folder that is not a git repository (#322)', 
     expect(await found(join(dir, 'dist'))).toEqual(['a.js', 'x/b.js']);
   });
 
+  it('follows the .gitignore of a project that is itself in a folder named build', async () => {
+    const dir = folder(['build/app/a.js', 'build/app/gen/big.js'], undefined);
+    const app = join(dir, 'build/app');
+    writeFileSync(join(app, '.gitignore'), 'gen/**\n');
+    expect(await found(app)).toEqual(['a.js']);
+    expect(await found(app, { path: 'gen' })).toEqual(['gen/big.js']);
+  });
+
   it('says which folders it skipped when nothing matched', async () => {
     const r = await grep(folder(['build/a.js']));
     expect(r.summary).toBe('no matches');
@@ -79,6 +87,21 @@ describe.skipIf(!hasRg)('grep in a folder that is not a git repository (#322)', 
 });
 
 describe.skipIf(!hasRg)('grep in a git repository', () => {
+  it('searches an ignored folder that path names, without the dependencies in it (#445)', async () => {
+    const files = ['src/a.js', 'dist/a.js', 'dist/x/b.js', 'dist/node_modules/c.js', 'out/a.log', 'out/b.log'];
+    const dir = folder(files, 'dist/**\nout/*\n*.log\n');
+    execFileSync('git', ['init', '-q', dir]);
+    expect(await found(dir)).toEqual(['src/a.js']);
+    expect(await found(dir, { path: 'dist' })).toEqual(['dist/a.js', 'dist/x/b.js']);
+    expect(await found(dir, { path: 'dist/x' })).toEqual(['dist/x/b.js']);
+    expect(await found(dir, { path: 'dist', glob: 'x/*.js' })).toEqual(['dist/x/b.js']);
+    expect(await found(dir, { path: 'out' })).toEqual(['out/a.log', 'out/b.log']);
+    expect(await found(join(dir, 'dist'))).toEqual(['a.js', 'x/b.js']);
+    const none = await grep(dir, { path: 'dist', pattern: 'absent' });
+    expect(none.output).toMatch(/^No matches\.\n.*node_modules, dist and build were skipped/);
+    expect((await grep(dir, { path: 'dist', glob: '*.rs' })).output).toMatch(/^No file matches the glob/);
+  });
+
   it('follows .gitignore only, so a tracked build folder is searched, from a folder below the root too', async () => {
     const dir = folder(['pkg/src/a.js', 'pkg/build/release.js', DEPENDENCY], 'node_modules\n');
     execFileSync('git', ['init', '-q', dir]);
