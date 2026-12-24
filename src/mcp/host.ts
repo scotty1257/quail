@@ -29,8 +29,8 @@ export interface McpHost {
   /** Each server's state now. */
   status(): McpStatus[];
   /**
-   * Restart servers: re-reads config.toml and the Extensions state from disk (never the engine's in-memory config,
-   * which goes stale after a save) and brings the running servers in line. Reloads run one after another, each after
+   * Restart servers: re-reads config.toml and the Extensions state from disk (never the engine's in-memory config, as
+   * the file may have been edited by hand) and brings the running servers in line. Reloads run one after another, each after
    * `ready`, and each waits at most the cap: a server still starting then shows as `starting`.
    */
   reload(): Promise<McpStatus[]>;

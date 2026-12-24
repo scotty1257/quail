@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
-import { type Checks, type Config, explainTomlError, type Hook, type HookEvent } from './config';
+import { type Checks, type Config, currentIssues, explainTomlError, type Hook, type HookEvent } from './config';
 import { type ConfigIssue, hookTimeout } from './config/check';
 import { checkCommands, isAboutCommands } from './config/commands';
 import { knownTools } from './config/namedtools';
@@ -611,7 +611,7 @@ export const runProblems = (s: { config: Config; settings: Settings; cliRules?: 
  * client of quail serve and for a page, which has no other place that says a word about config.toml's.
  */
 export function settingsProblems(s: { config: Config; settings: Settings; cliRules?: Partial<Rules> }): string[] {
-  const own = (s.config.configIssues ?? []).filter((i) => i.rule || isAboutCommands(i));
+  const own = currentIssues(s.config).filter((i) => i.rule || isAboutCommands(i));
   return [
     ...(own.length ? [`${issuesIn(tildify(configPath()), own)} Fix it, then restart quail.`] : []),
     ...runProblems(s),

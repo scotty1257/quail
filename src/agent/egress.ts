@@ -128,6 +128,7 @@ export function localServicePorts(config: Config): number[] {
     ...Object.values(config.providers ?? {}).map((p) => p?.baseUrl),
     // Plugin servers count too; turned-off ones stay in, since a service on that port may still be running.
     ...effectiveMcpServers(config).map((s) => s.cfg.url),
+    ...(config.pastServerUrls ?? []),
   ];
   const ports = new Set<number>();
   for (const raw of urls) {

@@ -1,0 +1,158 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localServicePorts } from '../src/agent/egress';
+import { type Config, currentIssues, DEFAULTS, loadConfig } from '../src/config';
+import { SessionHub } from '../src/engine/hub';
+import type { Frame } from '../src/engine/protocol/frames';
+import { createMcpHost, type McpHost } from '../src/mcp/host';
+import { configPath } from '../src/paths';
+import { FakeOllama } from './fake-ollama';
+import { put } from './fake-plugins';
+import { realTempDir } from './helpers';
+
+/*
+ * Rules and hooks for the tools of MCP servers (#523). Which servers there are changes while the app runs, on the
+ * Extensions page, and what a tool takes is known once its server has run.
+ */
+
+const fake = new FakeOllama();
+let mcp: McpHost;
+let hub: SessionHub;
+let config: Config;
+let root = '';
+let n = 0;
+
+beforeAll(() => fake.start());
+afterAll(() => fake.close());
+beforeEach(() => {
+  vi.stubEnv('HOME', realTempDir('server-rules-home'));
+  vi.stubEnv('QUAIL_CONFIG_DIR', realTempDir('server-rules-config'));
+  const data = realTempDir('server-rules-data');
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  vi.stubEnv('OLLAMA_HOST', fake.host);
+  root = realTempDir('server-rules-root');
+});
+afterEach(async () => {
+  await hub?.closeAll();
+  mcp?.stop();
+  vi.unstubAllEnvs();
+});
+
+const FAKE_SERVER = { command: process.execPath, args: [join(import.meta.dirname, 'fixtures', 'fake-mcp.mjs')] };
+
+/** Starts the app's engine on a config.toml with `text` in it. No model but the fake one is in it. */
+function start(...text: string[]) {
+  const models = Object.keys(DEFAULTS.models).map((role) => `${role} = "small"`);
+  const safe = ['[models]', ...models, '[local]', 'start = false', '[memory]', 'capture = "off"'];
+  put(configPath(), `${['grounding = "off"', 'checkpoints = false', ...safe, ...text].join('\n')}\n`);
+  config = loadConfig();
+  mcp = createMcpHost(config);
+  hub = new SessionHub({ config, roots: [root], mcp, voice: false });
+}
+
+/** The fake server's table; its tools are <name>_echo, which takes text, and <name>_boom, which takes nothing. */
+const table = (name: string, ...more: string[]) => [
+  `[mcp.servers.${name}]`,
+  `command = ${JSON.stringify(FAKE_SERVER.command)}`,
+  `args = ${JSON.stringify(FAKE_SERVER.args)}`,
+  ...more,
+];
+
+/** A project folder; its settings.toml has `text`. */
+function project(...text: string[]): string {
+  const cwd = join(root, `p${++n}`);
+  mkdirSync(join(cwd, '.quail'), { recursive: true });
+  writeFileSync(join(cwd, '.quail', 'settings.toml'), `${text.join('\n')}\n`);
+  return cwd;
+}
+
+/** The app's own window: it may change extensions. */
+function appWindow() {
+  const frames: Frame[] = [];
+  const conn = hub.attach({ send: (f) => frames.push(f) }, { operator: true });
+  async function result(method: string, params: Record<string, unknown>) {
+    const requestId = `r${++n}`;
+    await conn.handle({ kind: 'request', requestId, method, params } as Parameters<typeof conn.handle>[0]);
+    const reply = frames.find((f) => f.kind === 'reply' && f.requestId === requestId);
+    if (reply?.kind !== 'reply' || !reply.ok) throw new Error(`${method}: ${JSON.stringify(reply)}`);
+    return reply.result as Record<string, unknown>;
+  }
+  /** What a conversation opened now in `cwd` says of the settings. */
+  async function notices(cwd = project()): Promise<string[]> {
+    const { sessionId } = await result('session.open', { cwd, mode: 'chat' });
+    return frames.flatMap((f) =>
+      f.kind === 'event' && f.sessionId === sessionId && f.event?.type === 'notice' ? [f.event.text] : [],
+    );
+  }
+  const save = (name: string, create = true) => result('extensions.mcp.save', { name, create, ...FAKE_SERVER });
+  return { result, notices, save };
+}
+
+const UNKNOWN = "names a tool quail doesn't have";
+
+describe('a rule for a tool of a server added on the Extensions page', () => {
+  const RULES = ['[permissions]', 'deny = ["gamma_echo"]'];
+  const HOOK = ['[[hooks]]', 'event = "PreToolUse"', 'match = "gamma_.*"', 'command = "true"'];
+
+  it('is no mistake from the save on, in config.toml and in a project, for a hook too', async () => {
+    start(...RULES, ...HOOK);
+    const app = appWindow();
+    const cwd = project(...RULES);
+    const before = await app.notices(cwd);
+    expect(before).toEqual([
+      expect.stringContaining(`permissions.deny ${UNKNOWN}`),
+      expect.stringContaining(`permissions.deny ${UNKNOWN}`),
+    ]);
+    expect(before[0]).toContain('hooks[0].match (line');
+
+    await app.save('gamma');
+    expect(await app.notices(cwd)).toEqual([]);
+    expect(currentIssues(config)).toEqual([]);
+    await app.result('extensions.restart', {});
+    expect(await app.notices(cwd)).toEqual([]);
+
+    await app.result('extensions.enable', { kind: 'server', id: 'gamma', enabled: false });
+    expect(await app.notices(cwd)).toEqual([]);
+  });
+
+  it('is one again once the server is gone or has another name, as the rule guards nothing then', async () => {
+    start(...RULES);
+    const app = appWindow();
+    await app.save('gamma');
+    expect(await app.notices()).toEqual([]);
+    await app.result('extensions.mcp.remove', { name: 'gamma' });
+    await app.save('gamma2');
+    expect(await app.notices()).toEqual([expect.stringContaining(`permissions.deny ${UNKNOWN} (line `)]);
+  });
+
+  it('is right after a server was renamed in the file by hand and restarted', async () => {
+    start(...RULES, ...table('beta'));
+    const app = appWindow();
+    expect(await app.notices()).toHaveLength(1);
+    writeFileSync(configPath(), readFileSync(configPath(), 'utf8').replace('mcp.servers.beta', 'mcp.servers.gamma'));
+    await app.result('extensions.restart', {});
+    expect(await app.notices()).toEqual([]);
+  });
+
+  it('still says what else is wrong in the file as it was read', async () => {
+    start('[permissions]', 'deny = ["gamma_echo", "fake rule"]', '[ui]', 'fake = 1');
+    const app = appWindow();
+    const issues = config.configIssues ?? [];
+    expect(issues).toHaveLength(3);
+    await app.save('gamma');
+    expect(currentIssues(config)).toEqual(issues.filter((i) => !i.message.startsWith(UNKNOWN)));
+    expect(await app.notices()).toEqual([expect.stringContaining("has a rule quail can't use")]);
+  });
+});
+
+it('a server on this machine is out of reach of an offline command once it is saved, and stays so when removed', async () => {
+  start();
+  const app = appWindow();
+  expect(localServicePorts(config)).not.toContain(7431);
+  await app.result('extensions.mcp.save', { name: 'web', create: true, url: 'http://localhost:7431/mcp' });
+  expect(localServicePorts(config)).toContain(7431);
+  await app.result('extensions.mcp.remove', { name: 'web' });
+  expect(localServicePorts(config)).toContain(7431);
+});

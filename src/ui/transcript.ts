@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { isHarnessMessage } from '../agent/kind';
 import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
+import { currentIssues } from '../config';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { replayedStep } from '../interaction/replay';
 import { INTERRUPTED, replyShown } from '../interaction/strip';
@@ -151,7 +152,7 @@ export function startupNotices(
   for (const c of o.mcp)
     if (!c.alive) out.push([`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn']);
   for (const w of o.mcpSkipped ?? []) out.push([w, 'warn']);
-  const issues = s.config.configIssues ?? [];
+  const issues = currentIssues(s.config);
   if (issues.length && !o.oneShot)
     out.push([
       `config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`,

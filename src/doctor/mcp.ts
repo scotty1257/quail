@@ -8,8 +8,8 @@ import type { Check } from './check';
 /**
  * How each MCP server runs: those of [mcp.servers] and of the enabled Claude Code plugins. Where servers are running
  * already this only looks. In the desktop app it never does more, even when none is listed: one that is off may still
- * serve an open conversation, and `config` is the one the app started with. Anywhere else, with none running (`quail
- * doctor`), the servers are started for the check and stopped after it. `at` words the advice.
+ * serve an open conversation. Anywhere else, with none running (`quail doctor`), the servers are started for the check
+ * and stopped after it. `at` words the advice.
  */
 export async function mcpChecks(config: Config, at = surface()): Promise<Check[]> {
   const { mcpClients, mcpStatus, startMcp, stopMcp } = await import('../mcp');

@@ -210,8 +210,10 @@ export interface Config {
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
   configError?: string;
-  /** Problems found in config.toml (unknown keys, wrong types); reported by the CLI and `quail doctor`. */
+  /** Problems found in config.toml as it was read (unknown keys, wrong types). See currentIssues for those there are now. */
   configIssues?: ConfigIssue[];
+  /** The addresses of MCP servers that are no longer in `mcp`: they may still run (followServers). */
+  pastServerUrls?: string[];
   /** Set when the active profile can't be loaded (reported by the CLI). */
   profileError?: string;
   /** Model names that stand for another model. loadConfig adds the active profile's (base → pinned build). */
@@ -434,9 +436,13 @@ const SHELL_LINE = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/;
  * into the wrong file) is skipped with a warning instead of stopping quail; any other syntax error still throws.
  * Only the line the parser stopped at is judged, so what is valid TOML is kept: `KEY="value"` in a server's env
  * table, or a line of a long string that happens to look like one. The servers' variables are checked, and come back
- * as text (checkServerVariables), and so are the permission rules (checkRules) and the tools hooks name.
+ * as text (checkServerVariables), and so are the permission rules (checkRules) and the tools hooks name. Those can be
+ * tools of the MCP servers in `running`, the text's own when left out.
  */
-export function parseConfigText(text: string): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
+export function parseConfigText(
+  text: string,
+  running?: Config,
+): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
   const skipped: ConfigIssue[] = [];
   const lines = text.split('\n');
   for (;;) {
@@ -444,10 +450,8 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
       const kept = lines.join('\n');
       const raw = parse(kept) as Record<string, unknown>;
       const lineOf = lineFinder(kept);
-      const unguarded = [
-        ...checkRules(raw, kept, lineOf),
-        ...checkHookMatches(raw.hooks, knownTools(raw), lineOf, true),
-      ];
+      const tools = knownTools(running ?? raw);
+      const unguarded = [...checkRules(raw, kept, lineOf, tools), ...checkHookMatches(raw.hooks, tools, lineOf, true)];
       return { raw, skipped: [...skipped, ...unguarded, ...checkServerVariables(raw, kept)] };
     } catch (e) {
       if (!(e instanceof TomlError)) throw e;
@@ -508,15 +512,46 @@ export function loadConfig(): Config {
   return config;
 }
 
+/** The text each config was read from, for currentIssues. */
+const textOf = new WeakMap<Config, string>();
+
+/** Config text parsed, without what can't be used, and everything that is wrong with it (parseConfigText for `running`). */
+function checkedConfig(text: string, running?: Config): { raw: Record<string, unknown>; issues: ConfigIssue[] } {
+  const { raw, skipped } = parseConfigText(text, running);
+  return { raw, issues: [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)] };
+}
+
+/**
+ * What is wrong with the config.toml that `config` came from, by the MCP servers there are now. A rule or a hook names
+ * their tools, so whether it is a mistake changes with them, while the rules stay as they were read.
+ */
+export function currentIssues(config: Config): ConfigIssue[] {
+  const text = textOf.get(config);
+  return text === undefined ? (config.configIssues ?? []) : checkedConfig(text, config).issues;
+}
+
+/**
+ * Gives the running `config` the MCP servers config.toml has now, after the Extensions page changed them. Without it a
+ * right rule for a tool of a new server was called a mistake until the app restarted (#523). The address of one that
+ * is gone is kept, as an open conversation may still use it: localServicePorts keeps offline commands from it.
+ */
+export function followServers(config: Config): void {
+  const { mcp } = readConfig(configPath());
+  const urls = Object.values(config.mcp.servers).flatMap((server) => server.url ?? []);
+  config.pastServerUrls = [...new Set([...(config.pastServerUrls ?? []), ...urls])];
+  config.mcp = mcp;
+}
+
 /** The config the file at `path` gives, read without changing what this quail runs with. */
 export function readConfig(path: string): Config {
   let config: Config;
   if (!existsSync(path)) config = defaults();
   else
     try {
-      const { raw, skipped } = parseConfigText(readFileSync(path, 'utf8'));
-      const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
+      const text = readFileSync(path, 'utf8');
+      const { raw, issues } = checkedConfig(text);
       config = merge(defaults(), raw);
+      textOf.set(config, text);
       followCodeModel(config, raw);
       applyLocalProvider(config, raw);
       if (issues.length) config.configIssues = issues;

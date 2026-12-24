@@ -166,8 +166,8 @@ describe('extensions.list', () => {
     expect(skillRow(await list(), 'proj')).toBeUndefined();
   });
 
-  it('reads config.toml fresh, not the engine copy, so a server just saved shows', async () => {
-    await result('extensions.mcp.save', { name: 'fresh', create: true, command: 'node' });
+  it('reads config.toml fresh, not the engine copy, so a server added by hand shows', async () => {
+    writeConfig('[mcp.servers.fresh]\ncommand = "node"\n');
     expect(ctx.config.mcp.servers.fresh).toBeUndefined();
     expect(serverRow(await list(), 'fresh')).toMatchObject({ editable: true, origin: 'config' });
   });

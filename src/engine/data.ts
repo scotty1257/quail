@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { type Config, readConfig, routeModel } from '../config';
+import { type Config, followServers, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
@@ -250,15 +250,23 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
         return ok<'extensions.skill.delete'>({ deleted: true });
       });
     case 'extensions.mcp.save':
-      return extensionsMcpSave(frame.params);
+      return withServersFollowed(ctx, extensionsMcpSave(frame.params));
     case 'extensions.mcp.remove':
-      return extensionsMcpRemove(frame.params.name);
+      return withServersFollowed(ctx, extensionsMcpRemove(frame.params.name));
     case 'extensions.enable':
       return extensionsEnable(ctx, frame.params);
     case 'extensions.restart':
       if (!ctx.mcp) return failure('unavailable', 'MCP servers run in the desktop app.');
+      // First, for a conversation opened while they restart; the file may have been edited by hand, too.
+      followServers(ctx.config);
       return ok<'extensions.restart'>({ servers: await ctx.mcp.reload() });
   }
+}
+
+/** `served`, the reply to a change of the MCP servers in config.toml, once the running config has them too. */
+function withServersFollowed(ctx: DataContext, served: DataResult): DataResult {
+  if (served.ok) followServers(ctx.config);
+  return served;
 }
 
 /**
@@ -638,9 +646,9 @@ function extensionsGetServer(name: string): DataResult {
 type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['params'];
 
 /**
- * Adds or replaces a config.toml server, checked against config.toml as it is now (never the engine's copy, which
- * goes stale after a save). A new server may not take a name a plugin server already runs under: config.toml's
- * would win and the plugin's would silently stop. Nothing starts until Restart servers.
+ * Adds or replaces a config.toml server, checked against config.toml as it is now (never the engine's copy, as the
+ * file may have been edited by hand). A new server may not take a name a plugin server already runs under:
+ * config.toml's would win and the plugin's would silently stop. Nothing starts until Restart servers.
  */
 function extensionsMcpSave(params: McpSaveParams): DataResult {
   const { name, create, ...fields } = params;
@@ -691,7 +699,10 @@ const SKILL_ORIGIN = /^(user|claude|agents|project|plugin:[^\s/]{1,300})$/;
  */
 async function extensionsEnable(ctx: DataContext, params: EnableParams): Promise<DataResult> {
   const saved = saveSwitch(params);
-  if (saved.ok && params.kind !== 'skill') await ctx.applySwitches?.();
+  if (saved.ok && params.kind !== 'skill') {
+    followServers(ctx.config);
+    await ctx.applySwitches?.();
+  }
   return saved;
 }
 

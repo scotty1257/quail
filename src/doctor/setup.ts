@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONFIG_FILE, SERVER_CONFIG_FILE } from '../advice';
-import type { Config } from '../config';
+import { type Config, currentIssues } from '../config';
 import { configPath, dataDir } from '../paths';
 import { loadSettings, projectProblem } from '../settings';
 import { surface } from '../util/surface';
@@ -32,7 +32,7 @@ export function projectSettingsCheck(config: Config, cwd: string): Check | undef
 
 /** Whether the config file parsed and validated, and whether the selected profile loaded. */
 export function configChecks(config: Config, at = surface()): Check[] {
-  const issues = config.configIssues ?? [];
+  const issues = currentIssues(config);
   const out: Check[] = [
     config.configError
       ? {
