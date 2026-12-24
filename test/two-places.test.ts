@@ -52,6 +52,7 @@ const config = (): Config => ({
   grounding: 'off',
   checkpoints: false,
   models: { ...models, embed: '' },
+  compaction: { ...DEFAULTS.compaction, target: 0.01 }, // so /compact has something to take out of a short chat
   memory: { capture: 'off', remote: '' },
 });
 
@@ -693,6 +694,23 @@ describe('changes that shorten a conversation on purpose', () => {
       expect(rows().map((r) => r.title)).not.toContainEqual(expect.stringContaining('copy'));
     },
   );
+
+  it('/compact is saved at once, so the other side takes it in and nothing splits', async () => {
+    const id = await chat();
+    // Long enough that /compact has something to take out.
+    for (const text of ['second', 'third']) await say(terminal(id), `${text} ${'lorem ipsum '.repeat(600)}`);
+    const page = client(newHub());
+    await page.result('session.open', { cwd: root, resume: id });
+    const s = terminal(id);
+    const facts = JSON.stringify({ task: 'two questions', constraints: [], decisions: [], files: [], progress: '' });
+    fake.script = [{ content: facts }];
+    await page.result('command.invoke', { sessionId: id, line: '/compact' });
+    expect(store.loadSessionById(id)?.summary).toContain('two questions');
+    expect(await type(s, 'in the terminal')).toEqual([]);
+    await page.turn(id, 'on the page');
+    expect(rows()).toHaveLength(1);
+    expect(saved(id).slice(-2)).toEqual(['in the terminal', 'on the page']);
+  });
 });
 
 // Each checkpoint is several runs of git, slow on a busy machine.

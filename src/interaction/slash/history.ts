@@ -23,6 +23,11 @@ export async function cmdCompact(ctx: CommandContext) {
       if (signal.aborted && outcome !== 'compacted') return stopped();
       const { text, tone } = compactNotice(outcome);
       host.notice(text, tone);
+      if (outcome !== 'compacted') return;
+      // Now, not with the next message: until then another window would go on from the long one, and the two would split.
+      host.session().save();
+      const unsaved = host.session().saveNotice();
+      if (unsaved) host.notice(unsaved, 'warn');
     } catch (e) {
       if (signal.aborted) stopped();
       else host.notice((e as Error).message, 'error');
