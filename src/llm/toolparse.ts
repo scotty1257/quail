@@ -60,7 +60,7 @@ interface MadeCalls extends Read {
  * Those of a reply's calls that the model didn't only think of: none inside a `<think>` of the reply's own, and, when it
  * `mayReason` elsewhere too, none that a `</think>` follows.
  */
-function notReasoned(made: MadeCalls[], text: string, mayReason = false): MadeCalls[] {
+function notReasoned<T extends { start: number; end: number }>(made: T[], text: string, mayReason = false): T[] {
   if (!made.length) return made;
   const close = mayReason ? lastPossibleClose(text, made) : -1;
   const reasoningAt = finder(taggedReasoning(text, made, !mayReason));
@@ -760,9 +760,7 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
 export function extractEditBlocks(text: string, mayReason = false): { calls: ToolCall[]; rest: string } {
   const lines = text.split('\n');
   const written = (from: number, until: number) => lines.slice(from, until).map((line) => `${line}\n`);
-  const calls: ToolCall[] = [];
-  const blocks: { start: number; end: number }[] = [];
-  const kept: string[] = [];
+  const blocks: { start: number; end: number; first: number; last: number; call: ToolCall }[] = [];
   let next = 0;
   let offset = 0;
   for (;;) {
@@ -775,24 +773,22 @@ export function extractEditBlocks(text: string, mayReason = false): { calls: Too
     const isEdit = path && !/\s/.test(path) && /[./]/.test(path);
     const start = offset + written(next, search).join('').length;
     offset = start + written(search, end + 1).join('').length;
-    for (const line of lines.slice(next, isEdit ? search : end + 1)) kept.push(line);
     next = end + 1;
     if (!isEdit) continue;
-    kept.push('');
     const [old_string, new_string] = [written(search + 1, middle).join(''), written(middle + 1, end).join('')];
-    calls.push({ function: { name: 'edit_file', arguments: { path, old_string, new_string } } });
-    blocks.push({ start, end: offset });
+    const call = { function: { name: 'edit_file', arguments: { path, old_string, new_string } } };
+    blocks.push({ start, end: offset, first: search, last: end, call });
   }
-  if (!calls.length) return { calls, rest: text };
-  const reasoningAt = finder(taggedReasoning(text, blocks, !mayReason));
-  const thoughtOf = blocks.map((b) => reasoningAt(b.start)?.end ?? -1);
-  // When a block was only thought of, nothing before the end of that reasoning is offered.
-  const close = Math.max(mayReason ? lastPossibleClose(text, blocks) : -1, thoughtOf.findLast((end) => end >= 0) ?? -1);
-  if (close > blocks[0].start) {
-    const answer = extractEditBlocks(text.slice(close));
-    return { calls: answer.calls, rest: text.slice(0, close) + answer.rest };
+  const meant = notReasoned(blocks, text, mayReason);
+  if (!meant.length) return { calls: [], rest: text };
+  let rest = '';
+  let from = 0;
+  for (const { first, last } of meant) {
+    rest += `${written(from, first).join('')}\n`;
+    from = last + 1;
   }
-  return { calls, rest: dropEmptyFences([...kept, ...lines.slice(next)].join('\n')).trim() };
+  rest += lines.slice(from).join('\n');
+  return { calls: meant.map((b) => b.call), rest: dropEmptyFences(rest).trim() };
 }
 
 /** The index of the first line from `from` on that `pattern` matches, or -1. */

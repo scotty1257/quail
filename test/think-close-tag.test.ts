@@ -228,6 +228,8 @@ describe('a call written before a </think> that may end reasoning (#490)', () =>
       expect(olds(`${thinksAgain}No.`, mayReason)).toEqual([]);
       expect(olds(`${thinksAgain}${block('meant')}`, mayReason)).toEqual(['meant\n']);
       expect(olds(`I look.\n<think>\nI could.\n</think>\n\n${block('meant')}`, mayReason)).toEqual(['meant\n']);
+      // As for a call, one it made before it thought again still counts.
+      expect(olds(`${block('first')}\n${thinksAgain}${block('meant')}`, mayReason)).toEqual(['first\n', 'meant\n']);
     }
     expect(olds(`I could write:\n${block('thought')}</think>\n\nNo.`, false)).toEqual([]);
     expect(olds(`${block('meant')}</think>\n`, false)).toEqual(['meant\n']);
