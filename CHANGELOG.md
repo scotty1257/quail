@@ -441,6 +441,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail serve` no longer stops when it is sent a request it can't read; it answers with an error and keeps its sessions.
 - `quail serve --port 4541` now listens on that port instead of ignoring it, and `quail serve` and `quail web` refuse a value that isn't a port, or a flag they don't use, instead of starting without it.
 - A dropped connection to the 3D or mockup window no longer quits the terminal.
+- In the page and the app, the first question a slash command asks in a conversation (`/model`, `/rewind`, `/delete`) appears at once. It used to stay hidden until something else on the page changed.
+- Auto mode now asks before deleting a file you renamed by upper or lower case only and then edited, or one whose permission to run changed since the turn began.
+- `/rewind` no longer deletes an ignored file your editor saved during the turn when quail then removes the ignore rule. It keeps the file and names it.
+- Every `quail` command refuses an option or value it can't use and names the ones it takes, instead of ignoring it: `quail stats --days abc` no longer means 7 days, and `quail eval --tasks a,b` runs only those tasks.
+- `quail -p` exits 0 when the model sent an empty reply part way but went on to finish; a run that ends on an empty reply still exits 1.
 
 ## [0.4.0] - 2026-12-11
 
