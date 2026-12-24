@@ -9,7 +9,7 @@ import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
-import { rgGlobs, splitGlobs } from './globs';
+import { rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -47,13 +47,23 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
   return runsLaterReason(relative(root, real)) ?? secretPathReason(abs, cwd);
 }
 
+/** Why a list_dir pattern needs a human: any glob in it does, or any choice in its braces (`{/etc,src}/*`). */
+function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
+  for (const glob of splitGlobs(pattern)) {
+    const choices = writtenOut(glob);
+    if (!choices) return `the pattern ${pattern} stands for too many others to check where they lead`;
+    const reason = [glob, ...choices].map((g) => globAskReason(root, g, cwd)).find(Boolean);
+    if (reason) return reason;
+  }
+}
+
 /**
  * Why a list_dir glob needs a human: it climbs out of the folder being listed (`../../.ssh/*`, `{..,src}/*`, an
  * absolute path), so checking `path` alone says nothing about where it reads; or the folder its fixed part names is a
  * secret one (`.ssh/*` listed from `~`); or that folder holds a secret one a glob could match (`.s*h/*`, `{.ssh,x}/*`
  * or `**` from `~`), which is the check grep makes.
  */
-function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
+function globAskReason(root: string, pattern: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, root);
   if (pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~'))
     return `the pattern ${pattern} reaches outside ${shown}`;
@@ -224,8 +234,7 @@ export const listDirTool = defineTool({
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
   alwaysAsk: (a, ctx) => {
     const root = resolvePath(ctx.cwd, a.path ?? '.');
-    const reasons = splitGlobs(a.pattern ?? '').map((pattern) => patternAskReason(root, pattern, ctx.cwd));
-    return secretPathReason(root, ctx.cwd) ?? reasons.find(Boolean);
+    return secretPathReason(root, ctx.cwd) ?? patternAskReason(root, a.pattern ?? '', ctx.cwd);
   },
   async run({ path = '.', pattern, depth = 2 }, ctx) {
     const root = resolvePath(ctx.cwd, path);
@@ -249,12 +258,13 @@ export const listDirTool = defineTool({
         cwd: root,
         exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name),
       })) {
-        const real = realTarget(join(root, f));
+        const at = resolve(root, f); // not join: a pattern can name a full path, which would be put under root
+        const real = realTarget(at);
         if (!realBase || !real || !within(realBase, real)) {
           outside++;
           continue;
         }
-        if (blocked.test(join(root, f))) continue;
+        if (blocked.test(at)) continue;
         out.add(f);
         // One past the cap, so a listing with exactly 300 matches isn't reported as cut short.
         if (out.size > LIST_MATCH_CAP) break;
@@ -263,7 +273,7 @@ export const listDirTool = defineTool({
       const shown = [...out].slice(0, LIST_MATCH_CAP);
       const note =
         (outside
-          ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
+          ? `\n(${countOf(outside, 'match', 'matches')} left out: outside ${displayPath(ctx.cwd, root)}, or led there by a symlink. Give the folder they are in as path to list it.)`
           : '') +
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();

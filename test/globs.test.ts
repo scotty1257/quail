@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { grepTool, listDirTool } from '../src/tools/fs';
-import { rgGlobs, splitGlobs } from '../src/tools/globs';
+import { rgGlobs, splitGlobs, writtenOut } from '../src/tools/globs';
 import type { ToolResult } from '../src/tools/registry';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -47,6 +47,22 @@ describe('splitGlobs', () => {
     ['', []],
   ])('splits %j', (text, parts) => {
     expect(splitGlobs(text)).toEqual(parts);
+  });
+});
+
+describe('writtenOut', () => {
+  it.each([
+    ['src/*.ts', ['src/*.ts']],
+    ['{a,b}/*', ['a/*', 'b/*']],
+    ['{,x}/etc/*', ['/etc/*', 'x/etc/*']],
+    ['{a,{b,c}}{1,2}', ['a1', 'a2', 'b1', 'b2', 'c1', 'c2']],
+    ['{a/*', ['{a/*']],
+  ])('gives each pattern %j stands for', (pattern, all) => {
+    expect([...new Set(writtenOut(pattern))].sort()).toEqual(all);
+  });
+
+  it('gives up on a pattern that stands for very many', () => {
+    expect(writtenOut('{a,b}'.repeat(40))).toBeUndefined();
   });
 });
 
@@ -148,6 +164,26 @@ describe('list_dir (#366)', () => {
       expect(ask({ pattern }), pattern).toMatch(/reaches outside/);
     expect(ask({ path: '~', pattern: 'notes.txt,.ssh/*' })).toMatch(/SSH keys/);
     expect(ask({ pattern: '*.ts,*.tsx' })).toBeUndefined();
+  });
+
+  it('asks when a choice in braces leads outside', () => {
+    const [dir, other] = [project('src/a.ts'), project('secret/k.ts')];
+    const ask = (pattern: string) => listDirTool.alwaysAsk?.({ pattern } as never, toolCtx(dir) as never);
+    const outside = [`*.py {${other}/secret,src}/*`, `{src,${other}}/*`, '{,x}/etc/*', '{.,x}./*/*', '{~,src}/*'];
+    for (const pattern of outside) expect(ask(pattern), pattern).toMatch(/reaches outside/);
+    expect(ask('{a,b}'.repeat(40))).toMatch(/too many/);
+    expect(ask('{src,lib}/*.{ts,tsx}')).toBeUndefined();
+  });
+
+  it('never lists a file outside the project, or one a deny rule covers, for a full path in braces', async () => {
+    const [dir, other] = [project('src/a.ts', 'secret/k.ts'), project('secret/o.ts')];
+    const readBlocked = (_: string, abs: string) => abs.includes('/secret/');
+    const outside = await list(dir, { pattern: `*.py {${other}/secret,src}/*` });
+    expect(outside.output).toMatch(/^src\/a\.ts\n\(1 match left out: outside/);
+    expect(outside.output).not.toContain('o.ts');
+    const denied = await list(dir, { pattern: `{${dir}/secret,src}/*` }, { readBlocked });
+    expect(denied.output).toMatch(/^src\/a\.ts\n\(1 file left out: the user's deny or ask permission rules/);
+    expect(denied.output).not.toContain('k.ts');
   });
 
   it('says that a folder does not exist, as an error', async () => {

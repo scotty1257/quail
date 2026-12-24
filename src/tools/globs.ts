@@ -31,6 +31,28 @@ export function splitGlobs(text: string): string[] {
   return whole === '' || parts.length === 1 ? parts : [whole, ...parts];
 }
 
+/** The most patterns writtenOut gives. Nobody writes a glob that stands for more, and each one is checked. */
+const WRITTEN_OUT_CAP = 200;
+
+/**
+ * Every pattern that `pattern` stands for once its braces are written out ("{a,b}/*" is "a/*" and "b/*"), for a check
+ * of where each one leads. Undefined when they are too many to check.
+ */
+export function writtenOut(pattern: string): string[] | undefined {
+  const done: string[] = [];
+  const open = [pattern];
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    const braces = /\{([^{}]*)\}/.exec(next); // the innermost pair, so what is left has fewer
+    if (!braces) done.push(next);
+    else {
+      const [before, after] = [next.slice(0, braces.index), next.slice(braces.index + braces[0].length)];
+      open.push(...braces[1].split(',').map((choice) => before + choice + after));
+    }
+    if (done.length + open.length > WRITTEN_OUT_CAP) return undefined;
+  }
+  return done;
+}
+
 /** `path` as a glob that matches only itself: Next.js names folders "[id]". */
 const literal = (path: string) => path.replace(/[*?[\]{}\\!]/g, '\\$&');
 
