@@ -15,7 +15,16 @@ import {
   routeModel,
 } from '../config';
 import { INTERRUPTED_NOTE } from '../interaction/strip';
-import { BackendError, type ContextOverflow, overflowOf, type RequestMetrics, type Think } from '../llm/backend';
+import {
+  BackendError,
+  type ContextOverflow,
+  measuresCache,
+  overflowOf,
+  type ProviderStop,
+  providerStop,
+  type RequestMetrics,
+  type Think,
+} from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import {
   alwaysThinks,
@@ -154,7 +163,16 @@ import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { toolAsked } from './toolcall';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
-import { abortableDelay, hostedBusy, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
+import {
+  abortableDelay,
+  hostedBusy,
+  hostedRetryDelay,
+  hostedRetryNotice,
+  type StepFailure,
+  stepFailure,
+  stoppedAnswerNotice,
+  waitedNotice,
+} from './turn';
 import { type TurnGuard, TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
@@ -1559,8 +1577,11 @@ export class Session {
         if (!calls.length) {
           if ((yield* this.finishStep(assistant, state, opts)) === 'done') {
             // An event, not a history message: the stored answer is what the model wrote, and the prefix stays put.
-            if (answered.hitLimit && assistant?.content.trim())
+            const { hitLimit, stoppedBy } = answered;
+            if (hitLimit && assistant?.content.trim())
               yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
+            if (stoppedBy && assistant?.content.trim())
+              yield this.stopped('cut-off', stoppedAnswerNotice(this.model, stoppedBy));
             return;
           }
           state.refused.reset(); // the model has been told something new: what the owner or a check said
@@ -1688,7 +1709,14 @@ export class Session {
     opts: TurnOptions,
   ): AsyncGenerator<
     AgentEvent,
-    | { reply?: Message; cutOffAt?: LengthStop; salvaged?: Salvaged; hitLimit?: boolean; stop?: LengthStop }
+    | {
+        reply?: Message;
+        cutOffAt?: LengthStop;
+        salvaged?: Salvaged;
+        hitLimit?: boolean;
+        stop?: LengthStop;
+        stoppedBy?: ProviderStop;
+      }
     | 'retry'
     | 'stop'
   > {
@@ -1730,6 +1758,7 @@ export class Session {
     let salvaged: Salvaged | undefined;
     let hitLimit = false;
     let stop: LengthStop | undefined;
+    let stoppedBy: ProviderStop | undefined;
     let failed: StepFailure | undefined;
     let failure: unknown;
     let heard = false;
@@ -1788,6 +1817,7 @@ export class Session {
           }
           reply = m;
           hitLimit = ev.stats.metrics.doneReason === 'length';
+          stoppedBy = providerStop(ev.stats.metrics.doneReason);
           // What the reply ran into: the decode cap, or the context window when the conversation filled it first.
           stop = hitLimit ? lengthStop(ev.stats.metrics, cap, this.numCtx) : undefined;
           // A reply stopped while writing tool calls: only its last call can be cut off (see ToolRunner.cutOff).
@@ -1812,6 +1842,8 @@ export class Session {
           watch.progress('', ev.args);
           const draft = drafts.next(ev.call);
           if (draft) yield draft;
+        } else if (ev.type === 'waiting') {
+          watch.waiting();
         } else {
           if (ev.type === 'text') state.partial += ev.text;
           watch.progress(ev.text);
@@ -1868,6 +1900,14 @@ export class Session {
     const { tripped } = watch;
     if (tripped) {
       if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
+      // Not asked again: the wait would start over at the back of the provider's queue.
+      if (watch.waitedSec) {
+        state.partial = '';
+        if (state.handedOverFrom !== undefined)
+          return yield* this.handBack(state, `for ${watch.waitedSec}s it sent nothing but signals that it is busy`);
+        yield this.stopped('watchdog', waitedNotice(watch.waitedSec));
+        return 'stop';
+      }
       return yield* this.afterTrip(tripped, state, limits.requestSec, cap);
     }
     state.partial = '';
@@ -1877,7 +1917,7 @@ export class Session {
     state.refusedAt = undefined;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
     if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
-    return { reply, cutOffAt, salvaged, hitLimit, stop };
+    return { reply, cutOffAt, salvaged, hitLimit, stop, stoppedBy };
   }
 
   /**
@@ -2019,7 +2059,7 @@ export class Session {
       state.lastThink !== undefined &&
       o.stepThink !== state.lastThink &&
       !stats.metrics.reloaded &&
-      !stats.metrics.promptEstimated &&
+      measuresCache(stats.metrics) &&
       observeThinkToggle(this.model, {
         evaluated: stats.metrics.evaluatedTokens,
         promptTokens: stats.metrics.promptTokens,

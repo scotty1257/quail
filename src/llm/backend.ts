@@ -83,6 +83,8 @@ export interface RequestMetrics {
   cachedTokens: number;
   /** cachedTokens is inferred from prefill time rather than reported by the server. */
   cachedEstimated: boolean;
+  /** The provider said nothing about its cache and nothing else tells: cachedTokens is 0 for want of a number. */
+  cacheUnknown?: true;
   /** Prompt tokens the server had to evaluate (promptTokens − cachedTokens). */
   evaluatedTokens: number;
   prefillMs: number;
@@ -111,6 +113,16 @@ export interface DraftedCall {
   args: string;
 }
 
+/** Why a provider ended a reply it had not finished: an error of its own, or its content filter. */
+export type ProviderStop = 'error' | 'content_filter';
+
+/** What of ProviderStop a finish reason says; undefined for a reply that ended by itself or for length. */
+export const providerStop = (reason?: string): ProviderStop | undefined =>
+  reason === 'error' || reason === 'content_filter' ? reason : undefined;
+
+/** Whether a request's numbers can show that the server read again what it had cached. */
+export const measuresCache = (m: RequestMetrics) => !m.promptEstimated && !m.cacheUnknown;
+
 export type BackendEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
@@ -121,6 +133,11 @@ export type BackendEvent =
    * (`index` counts the reply's calls, `args` is all of its arguments so far), so a client can say what it is.
    */
   | { type: 'progress'; args?: string; call?: DraftedCall }
+  /**
+   * The server says it is alive and has nothing of the reply yet: a hosted provider's keep-alive comment while the
+   * model is busy. The turn watchdog waits longer for it than for silence, but not forever.
+   */
+  | { type: 'waiting' }
   | {
       type: 'done';
       content: string;

@@ -59,6 +59,15 @@ export type Reply = {
    */
   streamError?: string;
   streamErrorValue?: unknown;
+  /** FakeOpenAI: send this many keep-alive comments first, as OpenRouter does while a model is busy. */
+  keepAlive?: { count: number; everyMs: number };
+  /**
+   * FakeOpenAI: send the reply in one piece, as a server that ignores `stream: true` does: a JSON body, or one event
+   * with a `message` in place of deltas.
+   */
+  whole?: 'json' | 'event';
+  /** FakeOpenAI: with `whole`, this object in place of the reply. */
+  body?: object;
 };
 
 export interface FakeRequest {

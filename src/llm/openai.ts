@@ -16,6 +16,8 @@ import {
   isAbort,
   isBadToolCall,
   NO_CAPS,
+  type ProviderStop,
+  providerStop,
   reasoningShare,
   timeoutError,
   timeoutPhase,
@@ -466,16 +468,76 @@ function isRepeat(call: StreamedCall, before: StreamedCall | undefined): boolean
   return !call.args.trim() || (!call.id && call.args.trim() === before?.args.trim());
 }
 
-/** Whether an SSE line that ended with the stream, not with a newline, is all there. */
-function isWholeEvent(line: string): boolean {
-  const data = line.trim().replace(/^data:/, '');
-  if (data.trim() === '[DONE]') return true;
+/** A message, or the piece of one that a streamed chunk adds. */
+interface MessagePart {
+  content?: string | null;
+  reasoning?: string | null;
+  reasoning_content?: string | null;
+  tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+}
+
+interface Usage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number | null } | null;
+  completion_tokens_details?: { reasoning_tokens?: number };
+}
+
+/** One event of the stream; `message` holds the whole reply from a server that doesn't stream. */
+interface Chunk {
+  error?: unknown;
+  usage?: Usage;
+  timings?: LlamaTimings;
+  choices?: { finish_reason?: string | null; delta?: MessagePart; message?: MessagePart }[];
+}
+
+/** Whether an SSE event whose line ended with the stream, not with a newline, was cut in the middle. */
+function isCutEvent(line: string): boolean {
+  const text = line.trim();
+  if (!text.startsWith('data:')) return false;
+  const data = text.slice(5).trim();
+  return data !== '[DONE]' && readChunk(data) === undefined;
+}
+
+function readChunk(json: string): Chunk | undefined {
   try {
-    JSON.parse(data);
-    return true;
+    return JSON.parse(json) as Chunk;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** The reply, or the error, of a server that ignores `stream: true`: its whole `body` is one JSON object. */
+function wholeReply(body: string): Chunk | undefined {
+  const j = body.trimStart().startsWith('{') ? readChunk(body) : undefined;
+  return j?.choices || j?.error ? j : undefined;
+}
+
+/**
+ * The error a server sent inside its stream, in its own words. `code` is the status it would have answered with
+ * before the stream began, so a 400 isn't asked again; without one the server failed (500), which may pass.
+ */
+function streamError(provider: string, error: unknown): BackendError {
+  const msg = errorWords({ error }) ?? JSON.stringify(error).slice(0, 400);
+  const text = `${provider}: ${msg}`;
+  const overflow = contextOverflow(msg);
+  if (overflow) return new RemoteError(text, 400, { overflow });
+  if (isBadToolCall(msg)) return new BackendError(text, 'bad_tool_call', 500);
+  const code = Number((error as { code?: unknown }).code);
+  return new RemoteError(text, code >= 400 && code < 600 ? code : 500);
+}
+
+/**
+ * The error for a reply the provider stopped with nothing to keep: no text, or a tool call that may be half written
+ * and must not run. Its own error may pass, like a 5xx; its content filter would stop the same request again.
+ */
+function stoppedError(provider: string, why: ProviderStop, inCall: boolean): BackendError {
+  const where = inCall ? 'in the middle of a tool call, so the call was not run' : 'before any text came through';
+  if (why === 'error') return new BackendError(`${provider} stopped the reply with an error ${where}.`, 'server', 500);
+  return new BackendError(
+    `${provider}'s content filter stopped the reply ${where}. Word your message differently, or switch to another model with /model.`,
+    'bad_request',
+  );
 }
 
 export class OpenAIBackend implements Backend {
@@ -553,12 +615,7 @@ export class OpenAIBackend implements Backend {
       content = content.slice(start.length + dropped);
       thinking += start;
     };
-    let usage: {
-      prompt_tokens?: number;
-      completion_tokens?: number;
-      prompt_tokens_details?: { cached_tokens?: number };
-      completion_tokens_details?: { reasoning_tokens?: number };
-    } = {};
+    let usage: Usage = {};
     let timings: LlamaTimings | undefined;
     let finish: string | undefined;
     let sawDone = false;
@@ -567,35 +624,21 @@ export class OpenAIBackend implements Backend {
     let ttft = 0;
     const decoder = new TextDecoder();
     let pending = '';
+    // Everything before the first event: the whole reply, when the server doesn't stream.
+    let body = '';
+    let streamed = false;
 
-    const handle = function* (data: string): Generator<BackendEvent> {
-      const j = JSON.parse(data) as {
-        error?: unknown;
-        usage?: typeof usage;
-        timings?: LlamaTimings;
-        choices?: {
-          finish_reason?: string | null;
-          delta?: {
-            content?: string | null;
-            reasoning?: string | null;
-            reasoning_content?: string | null;
-            tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
-          };
-        }[];
-      };
-      if (j.error) {
-        const msg = errorWords({ error: j.error }) ?? JSON.stringify(j.error).slice(0, 400);
-        const overflow = contextOverflow(msg);
-        if (overflow) throw new RemoteError(`${r.provider}: ${msg}`, 400, { overflow });
-        throw new BackendError(`${r.provider}: ${msg}`, isBadToolCall(msg) ? 'bad_tool_call' : 'server', 500);
-      }
+    const handle = function* (j: Chunk): Generator<BackendEvent> {
+      if (j.error) throw streamError(r.provider, j.error);
       if (j.usage) usage = { ...usage, ...j.usage };
       if (j.timings) timings = j.timings;
       const choice = j.choices?.[0];
       if (choice?.finish_reason) finish = choice.finish_reason;
-      const d = choice?.delta;
+      // A server that streams may still end with the whole message: that would be the reply a second time.
+      const d = choice?.delta ?? (content || thinking || calls.length ? undefined : choice?.message);
       if (!d) return;
-      if (!ttft && (d.content || d.reasoning || d.reasoning_content || d.tool_calls)) ttft = Date.now() - started;
+      if (!ttft && choice?.delta && (d.content || d.reasoning || d.reasoning_content || d.tool_calls))
+        ttft = Date.now() - started;
       const reasoning = d.reasoning ?? d.reasoning_content;
       if (reasoning) {
         nativeReasoning = true;
@@ -648,18 +691,29 @@ export class OpenAIBackend implements Backend {
         // a line cut in the middle, which is dropped: the reply is then cut off too, unless it had finished already.
         pending = done ? '' : (lines.pop() ?? '');
         const unfinished = done ? lines.pop() : undefined;
-        if (unfinished && isWholeEvent(unfinished)) lines.push(unfinished);
+        if (unfinished && !isCutEvent(unfinished)) lines.push(unfinished);
         for (const line of lines) {
           const t = line.trim();
-          if (!t.startsWith('data:')) continue; // blank lines and ": keep-alive" comments
+          if (!t.startsWith('data:')) {
+            // Comments keep a queued request alive. A llama-server has no such queue: one that sends no reply hangs.
+            if (t.startsWith(':') && r.kind !== 'llama-server') yield { type: 'waiting' };
+            if (!streamed) body += `${line}\n`;
+            continue;
+          }
+          streamed = true;
           const data = t.slice(5).trim();
           if (data === '[DONE]') {
             sawDone = true;
             continue;
           }
-          yield* handle(data);
+          yield* handle(JSON.parse(data));
         }
         if (done) break;
+      }
+      const whole = streamed ? undefined : wholeReply(body);
+      if (whole) {
+        yield* handle(whole);
+        sawDone = true;
       }
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
@@ -684,6 +738,8 @@ export class OpenAIBackend implements Backend {
     }
 
     const named = calls.filter((c, i) => c.name && !isRepeat(c, calls[i - 1]));
+    const stopped = providerStop(finish);
+    if (stopped && (named.length || !content.trim())) throw stoppedError(r.provider, stopped, named.length > 0);
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.
@@ -734,7 +790,7 @@ export class OpenAIBackend implements Backend {
     }
     // No prompt is 0 tokens long: a 0 is a server that doesn't count, like a missing usage.
     const promptTokens = usage.prompt_tokens || estimatePrompt(known, req);
-    const cached = usage.prompt_tokens_details?.cached_tokens;
+    const cached = usage.prompt_tokens_details?.cached_tokens ?? undefined;
     const decodeMs = ttft ? wallMs - ttft : 0;
     yield {
       type: 'done',
@@ -748,6 +804,7 @@ export class OpenAIBackend implements Backend {
         ...(usage.prompt_tokens ? {} : { promptEstimated: true }),
         cachedTokens: cached ?? 0,
         cachedEstimated: cached === undefined,
+        ...(cached === undefined ? { cacheUnknown: true } : {}),
         evaluatedTokens: promptTokens - (cached ?? 0),
         prefillMs: ttft, // a hosted API only lets us see time to first token
         decodeMs,

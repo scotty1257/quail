@@ -4,6 +4,9 @@ import { isLooping } from './think';
 /** Why the watchdog cut a request short. */
 export type Trip = NonNullable<TelemetryRecord['watchdog']>;
 
+/** How many stall limits in a row a server may spend only signalling that it is alive before quail gives up on it. */
+const WAITING_STALLS = 3;
+
 /**
  * One model request's watchdog. Its stall timer restarts with every streamed chunk, so a long but healthy generation
  * is never cut off while a server that stops answering is; the streamed text and tool-call arguments are also checked
@@ -14,12 +17,15 @@ export class Watchdog {
   readonly signal: AbortSignal;
   /** Why the request was cut short, once it was. The decode cap is set by the caller: the server ends that request. */
   tripped?: Trip;
+  /** Set when it was cut short after this many seconds of nothing but signals that the server is alive (`waiting`). */
+  waitedSec?: number;
   private readonly cancel = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
   private streamed = '';
   private checkedAt = 0;
   private args = '';
   private argsCheckedAt = 0;
+  private lastProgress = Date.now();
 
   /** `stallSec` ≤ 0 turns the stall timer off. */
   constructor(
@@ -37,6 +43,7 @@ export class Watchdog {
    * legitimately say the same thing many times where prose would not. So may a table or a grid in the text.
    */
   progress(text: string, args = '') {
+    this.lastProgress = Date.now();
     this.arm();
     this.streamed += text;
     this.args += args;
@@ -50,6 +57,19 @@ export class Watchdog {
     }
   }
 
+  /**
+   * The server said it is alive and sent nothing of the reply: restart the stall timer, but wait no longer than
+   * WAITING_STALLS stall limits after the last piece of the reply.
+   */
+  waiting() {
+    const limitSec = this.stallSec * WAITING_STALLS;
+    const left = this.lastProgress + limitSec * 1000 - Date.now();
+    if (left > this.stallSec * 1000) return this.arm();
+    this.arm(left, () => {
+      this.waitedSec = Math.round(limitSec * 10) / 10;
+    });
+  }
+
   /** The request ended (answered, failed or cancelled). */
   stop() {
     if (this.timer) clearTimeout(this.timer);
@@ -60,10 +80,13 @@ export class Watchdog {
     this.cancel.abort();
   }
 
-  private arm() {
+  private arm(ms = this.stallSec * 1000, onTimeout?: () => void) {
     if (this.stallSec <= 0) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.trip('timeout'), this.stallSec * 1000);
+    this.timer = setTimeout(() => {
+      onTimeout?.();
+      this.trip('timeout');
+    }, ms);
   }
 }
 

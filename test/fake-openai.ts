@@ -73,6 +73,8 @@ export class FakeOpenAI {
   charsPerToken = 4;
   /** Whether replies end with the usage chunk; a proxy that drops it, or an old server, reports no counts. */
   reportsUsage = true;
+  /** The cached count to report for the tokens that were cached; undefined for a provider that doesn't say. */
+  cachedCount: (cached: number) => number | undefined = (cached) => cached;
   /** Every POST /slots/<id>?action=… in order: the slot, the action, the body and how many chats came before it. */
   slotActions: { slot: string; action: string; body: Record<string, unknown>; chatsBefore: number }[] = [];
   /** Answer every slot action with this status and message (the server's 400 or 501), instead of doing it. */
@@ -96,6 +98,22 @@ export class FakeOpenAI {
       )
       .join('');
     return `${body.tools ? `<tools>${JSON.stringify(body.tools)}</tools>` : ''}${msgs}<|assistant|>`;
+  }
+
+  /** `r` as a server that doesn't stream answers: the message in one piece, with the reason it ended and the usage. */
+  private static wholeReply(r: Reply): object {
+    if (r.body) return r.body;
+    if (r.streamErrorValue !== undefined) return { error: r.streamErrorValue };
+    const tool_calls = r.tool_calls?.map((call, i) => ({
+      id: `c${i}`,
+      type: 'function',
+      function: { name: call.function.name, arguments: JSON.stringify(call.function.arguments) },
+    }));
+    const message = { role: 'assistant', content: r.content ?? null, ...(tool_calls ? { tool_calls } : {}) };
+    return {
+      choices: [{ index: 0, message, finish_reason: r.doneReason ?? (tool_calls ? 'tool_calls' : 'stop') }],
+      usage: { prompt_tokens: r.promptTokens ?? 100, completion_tokens: r.decodeTokens ?? 10 },
+    };
   }
 
   /** Listen on `port` (0: any free one; a test that stops and restarts the server passes its old port). */
@@ -150,9 +168,18 @@ export class FakeOpenAI {
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
         });
+        if (r.whole === 'json') return json(200, FakeOpenAI.wholeReply(r));
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
         if (r.hang) return;
         const send = (j: object) => res.write(`data: ${JSON.stringify(j)}\n\n`);
+        for (let k = 0; k < (r.keepAlive?.count ?? 0) && !res.destroyed; k++) {
+          res.write(': OPENROUTER PROCESSING\n\n');
+          await new Promise((ok) => setTimeout(ok, r.keepAlive?.everyMs));
+        }
+        if (r.whole) {
+          send(FakeOpenAI.wholeReply(r));
+          return res.end('data: [DONE]\n\n');
+        }
         const words = (text: string) => text.split(/(?<= )/).filter(Boolean);
         const pause = () => (r.delayMs ? new Promise((ok) => setTimeout(ok, r.delayMs)) : undefined);
         if (r.thinking) {
@@ -238,7 +265,9 @@ export class FakeOpenAI {
             usage: {
               prompt_tokens: promptTokens,
               completion_tokens: decodeTokens,
-              ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+              ...(this.flavor === 'openai'
+                ? { prompt_tokens_details: { cached_tokens: this.cachedCount(cached) } }
+                : {}),
             },
           });
         if (r.sseEnd === 'no-done') return res.end();
@@ -361,6 +390,7 @@ export class FakeOpenAI {
     this.refused = 0;
     this.charsPerToken = 4;
     this.reportsUsage = true;
+    this.cachedCount = (cached) => cached;
     this.slotActions = [];
     this.slotError = undefined;
     this.requests = [];

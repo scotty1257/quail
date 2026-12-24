@@ -1,5 +1,5 @@
 import type { Config } from '../config';
-import { BackendError, overflowOf } from '../llm/backend';
+import { BackendError, overflowOf, type ProviderStop } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
 import { restartableServer } from './restart';
 import type { TurnState } from './turnstate';
@@ -107,6 +107,20 @@ export function stepFailure(
   if (canHandBack) return 'hand_back';
   throw e;
 }
+
+/** The notice under an answer that the provider stopped before its end (`why`): whose doing it was, and what to do. */
+export function stoppedAnswerNotice(model: string, why: ProviderStop): string {
+  const provider = remoteModel(model)?.provider ?? 'The provider';
+  const what =
+    why === 'content_filter'
+      ? `${provider}'s content filter stopped this answer`
+      : `${provider} stopped this answer because of an error on its side`;
+  return `${what}, so it may be cut off. /retry asks for it again.`;
+}
+
+/** The notice for a request given up after `sec` seconds in which the provider only signalled that it is alive. */
+export const waitedNotice = (sec: number) =>
+  `For ${sec}s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.`;
 
 /** Waits `ms`, or less when `signal` aborts (the step then sees the abort as usual). */
 export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {

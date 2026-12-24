@@ -1,0 +1,305 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { standaloneText } from '../src/agent/continuation';
+import type { AgentEvent } from '../src/agent/session';
+import { Watchdog } from '../src/agent/watchdog';
+import { type Config, DEFAULTS } from '../src/config';
+import { calibration, resetCalibrationCache } from '../src/llm/calibration';
+import { chatStream } from '../src/llm/client';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { onTelemetry, setTelemetry, type TelemetryRecord } from '../src/telemetry';
+import type { Reply } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
+
+/** What hosted providers send besides a plain stream (#467). Every server here is a fake on port 0. */
+
+const hosted = new FakeOpenAI('openai');
+const llama = new FakeOpenAI('llama');
+beforeAll(() => Promise.all([hosted.start(), llama.start()]));
+afterAll(() => {
+  hosted.close();
+  llama.close();
+});
+beforeEach(() => resetCalibrationCache());
+afterEach(() => {
+  setProviders(DEFAULT_PROVIDERS);
+  hosted.reset();
+  llama.reset();
+});
+
+async function session(patch: Partial<Config> = {}, model = 'fake/m') {
+  const { createSession } = await import('../src/modes');
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    grounding: 'off',
+    checkpoints: false,
+    escalateAfter: 0,
+    local: { ...DEFAULTS.local, start: false },
+    models: { ...DEFAULTS.models, chat: model, code: model, heavy: '', fast: model },
+    ...patch,
+  };
+  config.providers = {
+    ...config.providers,
+    fake: { baseUrl: `${hosted.base}/v1`, apiKey: 'k' },
+    llama: { kind: 'llama-server', baseUrl: `${llama.base}/v1` },
+  };
+  setProviders(config.providers);
+  const s = await createSession({ config, mode: 'code', cwd: mkdtempSync(join(tmpdir(), 'quail-hosted-')), model });
+  s.hostedRetryMs = 1;
+  return s;
+}
+type TestSession = Awaited<ReturnType<typeof session>>;
+
+async function run(s: TestSession, input = 'hi') {
+  const evs: AgentEvent[] = [];
+  for await (const e of s.run(input, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+  return evs;
+}
+const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+const stored = (s: TestSession) => s.conversation.view.messages.map((m) => m.content.split('\n').at(-1));
+const writeCall = (path: string): Reply => ({
+  tool_calls: [{ function: { name: 'write_file', arguments: { path, content: 'hello\n' } } }],
+});
+
+describe('a provider that sends keep-alive comments', () => {
+  const comments = (count: number) => ({ keepAlive: { count, everyMs: 1 } });
+  const endless = comments(Number.POSITIVE_INFINITY);
+  /** Move the clock on by `sec` seconds once the server has the request; the stall timer itself keeps real time. */
+  const waitedFor = (sec: number) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    hosted.responder = () => {
+      vi.setSystemTime(Date.now() + sec * 1000);
+      return undefined;
+    };
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('is waited for, and its answer arrives', async () => {
+    const waiting = vi.spyOn(Watchdog.prototype, 'waiting');
+    const s = await session();
+    waitedFor(800); // the stall limit is 300 s
+    hosted.script = [{ ...comments(4), content: 'worth the wait' }];
+    expect(notices(await run(s))).toEqual([]);
+    expect(waiting).toHaveBeenCalledTimes(4);
+    expect(stored(s)).toEqual(['hi', 'worth the wait']);
+  });
+
+  it('ends the turn with what happened when nothing else comes', async () => {
+    const s = await session();
+    waitedFor(901);
+    hosted.script = [endless, { content: 'never asked for' }];
+    const evs = await run(s);
+    expect(hosted.requests).toHaveLength(1);
+    expect(evs.at(-1)).toEqual({
+      type: 'notice',
+      ends: true,
+      text: 'For 900s the provider sent nothing but signals that it is still busy, so quail stopped waiting. /retry asks again. Raise watchdog.requestSec in config.toml to wait longer, or switch to another model with /model.',
+    });
+  });
+
+  it('is waited for by a side request too, as long and no longer', async () => {
+    const s = await session();
+    const recorder = { recordStandalone: vi.fn(), trip: vi.fn() } as never;
+    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 300 };
+    const ask = () => standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 });
+    waitedFor(800);
+    hosted.script = [{ ...comments(4), content: 'advice' }, endless];
+    expect(await ask()).toBe('advice');
+    waitedFor(901);
+    expect(await ask()).toBeUndefined();
+  });
+
+  it.each([
+    ['a hosted provider', hosted, 'fake/m', 3],
+    ['a llama-server, which has no queue: one that sends no reply hangs', llama, 'llama/m', 0],
+  ])('gives a sign of life when it is %s', async (_, server, model, signs) => {
+    await session();
+    server.script = [{ ...comments(3), content: 'ok' }];
+    const types: string[] = [];
+    for await (const ev of chatStream('http://127.0.0.1:1', { model, messages: [{ role: 'user', content: 'x' }] }))
+      types.push(ev.type);
+    expect(types.filter((t) => t === 'waiting')).toHaveLength(signs);
+    expect(types.at(-1)).toBe('done');
+  });
+
+  it('gets three stall limits, starting over with each piece of the reply', () => {
+    vi.useFakeTimers();
+    const watch = new Watchdog(10);
+    const waitOut = (sec: number) => {
+      for (let t = 0; t < sec; t++) {
+        vi.advanceTimersByTime(1000);
+        watch.waiting();
+      }
+    };
+    waitOut(25);
+    watch.progress('a word');
+    waitOut(29);
+    expect(watch.tripped).toBeUndefined();
+    vi.advanceTimersByTime(1000);
+    expect(watch.tripped).toBe('timeout');
+    expect(watch.waitedSec).toBe(30);
+  });
+
+  it('is stalled when even the comments stop', () => {
+    vi.useFakeTimers();
+    const watch = new Watchdog(10);
+    vi.advanceTimersByTime(5000);
+    watch.waiting();
+    vi.advanceTimersByTime(10_000);
+    expect(watch.tripped).toBe('timeout');
+    expect(watch.waitedSec).toBeUndefined();
+  });
+});
+
+describe('a reply the provider stopped', () => {
+  it.each([
+    ['content_filter', "fake's content filter stopped this answer, so it may be cut off."],
+    ['error', 'fake stopped this answer because of an error on its side, so it may be cut off.'],
+  ])('keeps the text that came before %s, says why it ends there, and can be asked for again', async (why, text) => {
+    const s = await session();
+    hosted.script = [{ content: 'Half an ans', doneReason: why }, { content: 'The whole answer.' }];
+    const evs = await run(s);
+    expect(stored(s).at(-1)).toBe('Half an ans');
+    expect(evs.at(-1)).toEqual({ type: 'notice', text: `${text} /retry asks for it again.`, ends: true });
+    s.cutTo(0); // what /retry does before it sends the message again
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'The whole answer.']);
+  });
+
+  it('is asked for again when an error came before any of it', async () => {
+    const s = await session();
+    hosted.script = [{ doneReason: 'error' }, { content: 'hello' }];
+    const evs = await run(s);
+    expect(notices(evs)[0]).toMatch(/busy — trying again/);
+    expect(stored(s)).toEqual(['hi', 'hello']);
+  });
+
+  it('names the content filter, not an empty reply, when nothing came through', async () => {
+    const s = await session();
+    hosted.script = [{ doneReason: 'content_filter' }, { content: 'never asked for' }];
+    await expect(run(s)).rejects.toThrow(/^fake's content filter stopped the reply before any text came through/);
+    expect(hosted.requests).toHaveLength(1);
+  });
+
+  it('never runs a tool call that was being written', async () => {
+    const s = await session();
+    hosted.script = [
+      { ...writeCall('a.txt'), cutArguments: '{"path":"a.txt","content":"half"', doneReason: 'error' },
+      { content: 'done' },
+      { ...writeCall('b.txt'), cutArguments: '{"path":"b.txt","content":"half"', doneReason: 'content_filter' },
+    ];
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'done']);
+    await expect(run(s, 'again')).rejects.toThrow(/content filter stopped the reply in the middle of a tool call/);
+    for (const name of ['a.txt', 'b.txt']) expect(() => readFileSync(join(s.cwd, name))).toThrow();
+  });
+
+  it('is no answer to a side request: half a summary is not stored', async () => {
+    const s = await session();
+    const recorder = { recordStandalone: vi.fn(), trip: vi.fn() } as never;
+    hosted.script = [{ content: 'Half a sum', doneReason: 'content_filter' }];
+    const source = { config: s.config, model: 'fake/m', recorder, stallSec: 30 };
+    expect(await standaloneText(source, [{ role: 'user', content: 'x' }], { maxTokens: 100 })).toBeUndefined();
+  });
+});
+
+describe('an error inside the stream', () => {
+  it.each([400, '400', 402])('with code %j ends the turn at once, in the words of the provider', async (code) => {
+    const s = await session();
+    hosted.script = [{ streamErrorValue: { code, message: 'invalid request: bad schema' } }, { content: 'never' }];
+    await expect(run(s)).rejects.toThrow('fake: invalid request: bad schema');
+    expect(hosted.requests).toHaveLength(1);
+  });
+
+  it.each([429, 502, undefined, 'server_overloaded'])('with code %j is asked again', async (code) => {
+    const s = await session();
+    hosted.script = [{ streamErrorValue: { code, message: 'come back later' } }, { content: 'hello' }];
+    await run(s);
+    expect(stored(s)).toEqual(['hi', 'hello']);
+  });
+});
+
+describe('a server that ignores stream: true', () => {
+  it.each(['json', 'event'] as const)('has its reply read, sent as one %s', async (whole) => {
+    const s = await session();
+    hosted.script = [{ whole, content: 'the whole reply', promptTokens: 1234, decodeTokens: 56 }];
+    const evs = await run(s);
+    expect(evs.flatMap((e) => (e.type === 'text' ? [e.text] : []))).toEqual(['the whole reply']);
+    expect(stored(s)).toEqual(['hi', 'the whole reply']);
+    expect(notices(evs)).toEqual([]);
+    expect(s.lastPromptTokens).toBe(1290);
+  });
+
+  it.each(['json', 'event'] as const)('has its tool calls run, sent as one %s', async (whole) => {
+    const s = await session();
+    const calls = [writeCall('a.txt'), writeCall('b.txt')].flatMap((r) => r.tool_calls!);
+    hosted.script = [
+      { whole, tool_calls: calls },
+      { whole, content: 'done' },
+    ];
+    await run(s);
+    for (const name of ['a.txt', 'b.txt']) expect(readFileSync(join(s.cwd, name), 'utf8')).toBe('hello\n');
+    expect(stored(s).at(-1)).toBe('done');
+  });
+
+  it('has its error read', async () => {
+    const s = await session();
+    hosted.script = [{ whole: 'json', streamErrorValue: { code: 400, message: 'no such model' } }];
+    await expect(run(s)).rejects.toThrow('fake: no such model');
+    expect(hosted.requests).toHaveLength(1);
+  });
+
+  it('is not taken to have answered when its JSON is no reply', async () => {
+    const s = await session();
+    hosted.responder = () => ({ whole: 'json', body: { detail: 'Log in first' } });
+    await expect(run(s)).rejects.toThrow(/stream ended before the reply finished/);
+  });
+
+  it('is cut off when its reply ended for length', async () => {
+    const s = await session();
+    hosted.script = [{ whole: 'json', content: 'and then', doneReason: 'length' }];
+    expect(notices(await run(s))[0]).toMatch(/^The answer stopped at/);
+  });
+});
+
+describe('the notice that a switch of thinking re-read the conversation', () => {
+  const big = Array.from({ length: 300 }, (_, i) => `line ${i}: lorem ipsum dolor sit amet`).join('\n');
+
+  /** A turn in which thinking is switched off after a big file was read, and the telemetry of its last request. */
+  async function switched(cachedCount: FakeOpenAI['cachedCount']) {
+    const records: TelemetryRecord[] = [];
+    setTelemetry(true);
+    const off = onTelemetry((r) => records.push(r));
+    const s = await session({ context: { default: 32768 } });
+    s.think = true;
+    writeFileSync(join(s.cwd, 'big.txt'), big);
+    hosted.cachedCount = cachedCount;
+    const read = (path: string): Reply => ({ tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] });
+    hosted.script = [read('big.txt'), read('missing.txt'), { content: 'done' }];
+    try {
+      const evs = await run(s, 'read big.txt');
+      return { reread: notices(evs).filter((t) => /re-read the whole/.test(t)), last: records.at(-1)! };
+    } finally {
+      off();
+      setTelemetry(false);
+    }
+  }
+
+  it('is not shown when the provider says nothing about its cache', async () => {
+    const { reread, last } = await switched(() => undefined);
+    expect(reread).toEqual([]);
+    expect(last.fullReprocess).toBeUndefined();
+    expect(calibration('fake/m').thinkToggle).toBeUndefined();
+  });
+
+  it('is shown when the provider counts nothing as cached', async () => {
+    const { reread, last } = await switched(() => 0);
+    expect(reread).toHaveLength(1);
+    expect(last.fullReprocess).toBe(true);
+  });
+});

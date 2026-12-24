@@ -703,6 +703,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)
+#                          # a hosted provider that signals it is still busy gets three times as long
 # maxTokens = 32768        # decode cap per request to a local model (0 = off), room for a long file in one reply;
 #                          # the loop detector, not this cap, is what stops a reply that repeats itself. Hosted
 #                          # models have none

@@ -6,6 +6,7 @@ import {
   BackendError,
   type DraftedCall,
   isAbort,
+  providerStop,
   type RequestMetrics,
   type Sampling,
   type Think,
@@ -47,6 +48,8 @@ export type StreamEvent =
    * tripping on a stall, and lets it see a call that repeats itself. `call` is the call being written.
    */
   | { type: 'progress'; args?: string; call?: DraftedCall }
+  /** A hosted provider is alive but has nothing of the reply yet: the watchdog waits longer for it than for silence. */
+  | { type: 'waiting' }
   | { type: 'done'; message: Message; stats: Stats };
 
 export interface ChatOptions {
@@ -155,6 +158,10 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       templateKwargs: o.templateKwargs,
       signal: o.signal,
     })) {
+      if (ev.type === 'waiting') {
+        yield ev;
+        continue;
+      }
       if (ev.type !== 'done') {
         emitted = true;
         if (ev.type !== 'text' || !filter) {
@@ -167,8 +174,8 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         continue;
       }
       const m = ev.metrics;
-      // A reply the length limit cut may lack more of a call than its last bracket.
-      const ended = m.doneReason !== 'length';
+      // A reply the length limit or the provider cut may lack more of a call than its last bracket.
+      const ended = m.doneReason !== 'length' && !providerStop(m.doneReason);
       const { message, recovered, thoughtOf } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, known, ended);
       const tail = filter?.finish(recovered > 0, ended, !ev.thinking);
       if (tail) yield { type: 'text', text: tail };

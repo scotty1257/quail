@@ -1,6 +1,6 @@
 import type { Message, Tool } from 'ollama';
 import { cacheUnknown, measuredPrefill } from '../interaction/turnstats';
-import type { RequestMetrics, Think } from '../llm/backend';
+import { measuresCache, type RequestMetrics, type Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
@@ -170,7 +170,7 @@ export class RequestRecorder {
     const fullReprocess =
       !!extended &&
       !stats.metrics.reloaded &&
-      !stats.metrics.promptEstimated &&
+      measuresCache(stats.metrics) &&
       extended.promptTokens > 1024 &&
       stats.metrics.cachedTokens < extended.promptTokens * 0.5 &&
       !cacheUnseen(stats.metrics);

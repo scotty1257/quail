@@ -1,6 +1,6 @@
 import type { Message, Tool } from 'ollama';
 import { type Config, keepAlive, reasoningReplay, requestCtx } from '../config';
-import { BackendError } from '../llm/backend';
+import { BackendError, providerStop } from '../llm/backend';
 import { chatStream } from '../llm/client';
 import type { RequestRecorder } from './recorder';
 import { buildRequest, type FrozenPrefix } from './request';
@@ -32,8 +32,8 @@ export interface JsonRequestOptions {
  * One more turn of a conversation, answered as JSON in `format` (a compaction summary, a subagent's report). The
  * conversation is resent as it stands, so everything before the instruction is a cache hit and only the answer is
  * decoded. Undefined when the request never finished: the watchdog cut it off, the reply was cut off mid-stream, or
- * it stopped at `maxTokens` (`doneReason` 'length'): JSON cut off there is a fragment, and a caller that stored it
- * as the summary would replace the history with it.
+ * it stopped at `maxTokens` (`doneReason` 'length') or because the provider stopped it: JSON cut off there is a
+ * fragment, and a caller that stored it as the summary would replace the history with it.
  * The instruction itself is not added to the history.
  */
 export async function continuation(
@@ -98,10 +98,12 @@ async function jsonReply(
     })) {
       if (ev.type !== 'done') {
         if (ev.type === 'progress') watch.progress('', ev.args);
+        else if (ev.type === 'waiting') watch.waiting();
         else watch.progress(ev.text);
         continue;
       }
-      raw = ev.stats.metrics.doneReason === 'length' ? undefined : ev.message.content;
+      const { doneReason } = ev.stats.metrics;
+      raw = doneReason === 'length' || providerStop(doneReason) ? undefined : ev.message.content;
       if (req.standalone) s.recorder.recordStandalone(messages, ev.stats, s.model);
       else s.recorder.record(messages, tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
     }

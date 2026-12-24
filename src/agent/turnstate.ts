@@ -15,8 +15,9 @@ export const PLAN_REMINDER_GAP = 4;
 
 /**
  * What can end a turn before the model finishes it: the step limit, steps whose calls were all refused, the watchdog (a
- * reply that stalls, repeats itself or never stops thinking), an empty reply, an answer cut off at a token limit, or a
- * call that needed an approval and got a no (in an eval, where nobody is there to give one, any call that asks).
+ * reply that stalls, repeats itself or never stops thinking), an empty reply, an answer cut off at a token limit or by
+ * the provider, or a call that needed an approval and got a no (in an eval, where nobody is there to give one, any call
+ * that asks).
  */
 export type TurnGuard = 'step-limit' | 'refused-calls' | 'watchdog' | 'empty-reply' | 'cut-off' | 'needs-approval';
 
