@@ -517,6 +517,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Searching conversations finds words in any case in every alphabet, and shows the words it found, also on a phone and in `/sessions <words>` and `quail sessions search`.
 - A conversation name, fact or folder name that is too long says its limit in plain words next to what you typed. A refused copy and removing a project in use say what to do.
 - Dismissing an error puts the keyboard in the message box or the field it was about. Searching Memory also filters the People list, and a person's name in memory is recognised in any case in every alphabet (names already saved twice stay).
+- `code_nav` finds a Go method written as `(*Server).Handle` and code written earlier in the same conversation, and says at once when a file doesn't exist, when it found another type's member and how many matches it left out.
+- `api_docs` says when the docs don't have the name asked for, and finds a name written with type arguments, `::` or `->`.
+- `grep` shows the text around a match far along a long line.
 
 ## [0.4.0] - 2026-12-11
 
