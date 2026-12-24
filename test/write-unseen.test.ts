@@ -42,6 +42,8 @@ describe('write_file over a file that is there', () => {
     prompt?: (cwd: string) => string;
     setup?: (s: Session, cwd: string) => void;
     approve?: (cwd: string) => ApprovalAnswer;
+    /** The most tokens of a tool's answer, 4,000 unless a test needs more. */
+    maxOutputTokens?: number;
     /** The model's next reply after a tool's answer, once `replies` are used up; undefined ends the turn. */
     next?: (answer: string) => ReturnType<typeof reply> | undefined;
   }
@@ -62,6 +64,7 @@ describe('write_file over a file that is there', () => {
       grounding: 'off' as const,
       checkpoints: false,
       context: { default: 32_000 },
+      tools: { ...DEFAULTS.tools, maxOutputTokens: o.maxOutputTokens ?? DEFAULTS.tools.maxOutputTokens },
       checks: { ...DEFAULTS.checks, auto: 'off' as const, lspDiagnostics: false },
       models: { ...DEFAULTS.models, code: 'small', fast: 'small', heavy: '' },
     };
@@ -302,6 +305,50 @@ describe('write_file over a file that is there', () => {
       expect((await turn(code, [reply(write('new\n'))], { setup })).after).toBe('new\n');
     },
   );
+
+  it('sends a long file again when a command since may have changed it, and then lets it be replaced', async () => {
+    const text = Array.from({ length: 35 }, (_, i) => `${i} ${'abc def '.repeat(38)}\n`).join('');
+    const calls = [read(), run('cp data.txt backup-of-data.txt'), write('new\n'), read(), write('new\n')];
+    const { after, answers } = await turn(
+      text,
+      calls.map((c) => reply(c)),
+    );
+    expect(answers[2]).toContain('Read it with read_file first');
+    expect(answers[3]).toContain('34 abc def');
+    expect(after).toBe('new\n');
+  });
+
+  it.each([
+    ['whose answer is cut in the middle', 120, [[read()], [read()]], 12_000],
+    ['read twice in one reply', 35, [[read(), read()]], 4000],
+  ])('points back to the copy above for a long file %s', async (_which, count, replies, maxOutputTokens) => {
+    const text = Array.from({ length: count }, (_, i) => `${i} ${'abc def '.repeat(38)}\n`).join('');
+    const { answers } = await turn(
+      text,
+      replies.map((calls) => reply(...calls)),
+      { maxOutputTokens },
+    );
+    expect(answers[1]).toContain('is unchanged since you last read it');
+    expect(answers[1].length).toBeLessThan(300);
+  });
+
+  const cutOut = { path: 'data.txt', old_string: `t,v\n${zeros(20)}`, new_string: 't,v\n' };
+
+  it.each<[string, Call, Record<string, unknown>]>([
+    ['the text of an edit', edit('t,v', 't,w'), cutOut],
+    ['the file of an edit', ['edit_file', { path: 'other.txt', old_string: 'x', new_string: 'y' }], cutOut],
+    ['a command', run('cp other.txt more.txt'), { command: "sed -i '' 2,21d data.txt" }],
+  ])('goes by what the owner made of %s before it ran', async (_what, call, change) => {
+    const { after } = await turn(
+      `t,v\n${zeros(34)}`,
+      [read({ limit: 21 }), call, write('t,v\n')].map((c) => reply(c)),
+      {
+        setup: (_s, cwd) => writeFileSync(join(cwd, 'other.txt'), 'x\n'),
+        approve: () => ({ edit: change }),
+      },
+    );
+    expect(after).toBe(`t,v\n${zeros(14)}`);
+  });
 
   it('does not take the end of a long output for the start of the file', async () => {
     const text = `${'x'.repeat(500)}\n`.repeat(39);

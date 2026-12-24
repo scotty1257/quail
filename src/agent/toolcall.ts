@@ -100,6 +100,21 @@ export function asAnswered(result: string): string {
   return withoutReminder(result).replace(/^\(ran as \S+\)\n/, '');
 }
 
+/** What leads the answer of a call that the owner changed before it ran: `edit` holds the arguments they changed. */
+export const editedNote = (edit: Record<string, unknown>): string =>
+  `[The user edited this call before running it: ${JSON.stringify(edit)}]\n`;
+
+/** An answer (asAnswered) without its editedNote, and the arguments that note says the owner changed. */
+export function withoutEditedNote(answer: string): { said: string; edit?: Record<string, unknown> } {
+  const [note, edit] = /^\[The user edited this call before running it: (\{[^\n]*\})\]\n/.exec(answer) ?? [];
+  if (!note) return { said: answer };
+  try {
+    return { said: answer.slice(note.length), edit: JSON.parse(edit) };
+  } catch {
+    return { said: answer }; // a command printed something like it
+  }
+}
+
 /** Whether a stored tool result is declinedResult's: the call never ran. */
 export function wasDeclined(result: string): boolean {
   return refusalIn(asAnswered(result))?.summary === 'declined';

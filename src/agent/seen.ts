@@ -7,7 +7,7 @@ import { normalizeText } from '../util/text';
 import { kindOf } from './kind';
 import { canonicalArguments, type StoredMessage, unwrapCall } from './request';
 import { isCompacted, ranTool } from './storedcall';
-import { asAnswered } from './toolcall';
+import { asAnswered, withoutEditedNote } from './toolcall';
 
 /**
  * What the conversation says stands on each line of a file, by line number; a line it says nothing certain about has
@@ -174,12 +174,16 @@ function effectOf(
   };
 }
 
-/** The tool that ran a stored call, going by its answer, and the arguments as that tool was given them. */
-function asItRan(call: ToolCall, answer: string, tools: ReadonlyMap<string, ToolDef>) {
-  const name = ranTool(call, answer);
+/**
+ * A stored call as it ran, going by its `result`: the tool, the arguments it was given, with what the owner changed in
+ * them before they said yes, and what it answered.
+ */
+function asItRan(call: ToolCall, result: string, tools: ReadonlyMap<string, ToolDef>) {
+  const name = ranTool(call, result);
   const tool = tools.get(name) ?? builtinTool(name);
   const args = canonicalArguments(unwrapCall(call.function.name, call.function.arguments).args);
-  return { tool, args: (tool && savedArgs(tool, args).at(-1)) ?? args };
+  const { said, edit } = withoutEditedNote(asAnswered(result));
+  return { tool, args: { ...((tool && savedArgs(tool, args).at(-1)) ?? args), ...edit }, answer: said };
 }
 
 /** The files attached to a user's message (expandMentions), each with its text. */
@@ -209,8 +213,8 @@ export function knownLines(
     else if (m.role === 'tool') {
       const call = owed.shift();
       if (!call) continue;
-      const { tool, args } = asItRan(call, m.content, tools);
-      known = effectOf(tool, args, abs, isIt)?.(known, asAnswered(m.content), i < lastReply) ?? known;
+      const { tool, args, answer } = asItRan(call, m.content, tools);
+      known = effectOf(tool, args, abs, isIt)?.(known, answer, i < lastReply) ?? known;
     } else if (kindOf(m) === 'shell') {
       const run = shellRunOf(m.content);
       if (run) known = commandEffect(run.command, abs, isIt)(known, run.output, true);
@@ -227,4 +231,9 @@ export function knownLines(
 export function firstUnseenLine(text: string, known: KnownLines): number | undefined {
   const at = linesOf(text).findIndex((line, k) => line.trim() !== '' && !isSame(known.get(k + 1) ?? '', line));
   return at < 0 ? undefined : at + 1;
+}
+
+/** Whether `answer`, one of read_file about a file, shows a line of it that isn't known. */
+export function showsMore(answer: string, known: KnownLines): boolean {
+  return [...numberedLines(answer, NUMBERED.read)].some(([n, line]) => !isSame(known.get(n) ?? '', line));
 }

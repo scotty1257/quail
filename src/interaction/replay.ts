@@ -15,7 +15,7 @@ import {
 } from '../agent/request';
 import { RERUN_DECLINED } from '../agent/rerun';
 import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
-import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted } from '../agent/toolcall';
+import { asAnswered, HOOK_FEEDBACK, INTERRUPTED_BY_USER, wasInterrupted, withoutEditedNote } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
@@ -239,8 +239,7 @@ const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
  * gets here (StoredMessage.failed).
  */
 function replayedEdit(content: string): ToolResult {
-  // The note ToolRunner puts first when the owner changed the call before approving it.
-  const said = asAnswered(content).replace(/^\[The user edited this call before running it: .*\]\n/, '');
+  const { said } = withoutEditedNote(asAnswered(content));
   if (/^(?:Edited|Created|Wrote|Appended) /.test(said) || isCompacted(content))
     return { output: '', summary: 'earlier' };
   if (/^This change is already in |^Nothing changed: line |^.+ already has exactly this content, so /.test(said))

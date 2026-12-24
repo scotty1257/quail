@@ -247,7 +247,10 @@ export const readFileTool = defineTool({
     if (ctx.inContext?.('read_file', output)) {
       // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
       // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
-      if (slice.length <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS)
+      // It also comes back when write_file no longer goes by the copy above, since a command or an edit may have changed
+      // the file: it asks for this read then, and pointing to that copy would leave the model no way on (#446).
+      const isShort = slice.length <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS;
+      if (isShort || ctx.showsMore?.(realTarget(abs) ?? abs, output))
         return {
           output: `(unchanged since you last read it)\n${output}`,
           summary: `${countOf(slice.length, 'line')}, unchanged`,

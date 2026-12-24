@@ -34,6 +34,7 @@ import {
   CUT_COMMAND,
   declinedResult,
   editedCall,
+  editedNote,
   HOOK_FEEDBACK,
   INTERRUPTED_BEFORE_RUN,
   INTERRUPTED_BY_USER,
@@ -285,7 +286,7 @@ export class ToolRunner {
       yield* this.turnDown(repeatedCall(name), answer, state, call.function.arguments);
       return;
     }
-    let editedNote = '';
+    let editNote = '';
     if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
@@ -312,7 +313,7 @@ export class ToolRunner {
         }
         args = edited.args;
         answer.label = tool.label?.(args as never) ?? answer.label;
-        editedNote = `[The user edited this call before running it: ${JSON.stringify(asked.edit)}]\n`;
+        editNote = editedNote(asked.edit);
       }
       // A read that asks for a reason of its own (a rule, a secret) says nothing of the call from the text.
       if (need.reason === RECOVERED_REASON) state.answered(true);
@@ -472,7 +473,7 @@ export class ToolRunner {
         card: keptCard(result.card, true),
       };
     if (salvaged) result = { ...result, output: `${result.output}\n\n${salvageNote(salvaged, !result.isError)}` };
-    answer.answer(editedNote + result.output, result.images, {
+    answer.answer(editNote + result.output, result.images, {
       map: result.map,
       sources: result.sources,
       shownImages: result.shownImages,

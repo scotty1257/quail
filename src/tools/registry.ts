@@ -74,6 +74,8 @@ export interface ToolContext {
   inContext?: (tool: string, output: string) => boolean;
   /** The first line of `text`, the content of the file at real path `abs`, the model wasn't shown (src/agent/seen.ts). */
   firstUnseenLine?: (abs: string, text: string) => number | undefined;
+  /** Whether `answer`, one of read_file about that file, shows more of it than firstUnseenLine will go by without it. */
+  showsMore?: (abs: string, answer: string) => boolean;
   /**
    * Whether this much text fits in the answer of one tool call, or in the conversation as well when it is read in
    * parts, before compaction takes the first of them out.

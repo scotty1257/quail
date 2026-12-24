@@ -160,7 +160,7 @@ import {
 import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
-import { firstUnseenLine, knownLines } from './seen';
+import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
 import { withSpokenContext } from './spoken';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
@@ -1429,6 +1429,11 @@ export class Session {
     return this.needsApproval(judged, { action: 'info' }, 'safe').deny !== undefined;
   }
 
+  /** What the conversation, with `next` after it, says stands on each line of the file at real path `abs`. */
+  private knownLines(abs: string, next: StoredMessage[] = []): KnownLines {
+    return knownLines(abs, [...this.conversation.view.messages, ...next], this.cwd, this.callable());
+  }
+
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
   private ctx(signal: AbortSignal, approved?: string): ToolContext {
     return {
@@ -1447,8 +1452,10 @@ export class Session {
       deleteRecoverable: this.history.deleteRecoverable,
       inContext: (tool, output) =>
         heldInContext(this.conversation.view.messages, tool, normalizeText(output), this.model),
-      firstUnseenLine: (abs, text) =>
-        firstUnseenLine(text, knownLines(abs, this.conversation.view.messages, this.cwd, this.callable())),
+      firstUnseenLine: (abs, text) => firstUnseenLine(text, this.knownLines(abs)),
+      // Asked for the model's next reply, before which it has read what the calls of this one answered.
+      showsMore: (abs, answer) =>
+        showsMore(normalizeText(answer), this.knownLines(abs, [{ role: 'assistant', content: '' }])),
       fits: (text, place) => (place === 'answer' ? this.fitsAnswer(text) : this.fitsAfterCompaction(text)),
     };
   }
