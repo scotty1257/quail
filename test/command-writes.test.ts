@@ -83,6 +83,8 @@ describe('the target is found wherever the command names it (#469)', () => {
     // Another user's home, and zsh's name for the program cat: neither is a folder of the project.
     'cp evil ~root/bin/cat',
     'cp evil =cat',
+    'echo x >=node',
+    '((n>=node)); echo x >=node',
     'mv evil ~root/a',
     'rm ~root/bin/cat',
     // The last word belongs to an option.
@@ -159,6 +161,11 @@ describe('the target is found wherever the command names it (#469)', () => {
     'sort /usr/share/dict/words -o words.txt',
     'chmod =r a.txt',
     'chmod u=rw,go= a.txt',
+    // `>=` compares in arithmetic, and a version names no program.
+    'for ((i=10;i>=0;i--)); do echo $i; done',
+    'for ((i=n;i>=max;i--)); do echo $i; done',
+    'until ((tries>=5)); do ((tries++)); done',
+    'pip install requests>=2.0',
   ])('%j does not', (command) => {
     expect(asks(command)).toBeUndefined();
   });

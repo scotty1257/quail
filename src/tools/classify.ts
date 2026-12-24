@@ -1206,6 +1206,12 @@ function isProgramFolder(real: string, searched: string[]): boolean {
   return searched.some((folder) => within(folder, real) || real === dirname(folder));
 }
 
+/** A version, which names no program: `pip install x>=2.0` without its quotes. */
+const VERSION = /^=[\d.,]+$/;
+
+/** Arithmetic with nothing in it that could quote, nest or run: `((i>=max))`. */
+const ARITHMETIC = /\(\([^()'"`\\\n]*\)\)/g;
+
 /**
  * Why a line that writes to a system path, or puts a program where names are looked up, has to ask, or undefined.
  * `echo x > /etc/hosts` asks by its text (DANGEROUS), which quotes and `cp x /etc/hosts` get past, and after
@@ -1223,12 +1229,21 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
     .filter((folder) => folder.startsWith('/'))
     .map((folder) => realTarget(folder) ?? folder)
     .filter((folder) => !inProject(folder));
+  // `((i>=max))` reads as a write to `=max`. It only compares, unless the rest of the line has a `=name` too.
+  const rest = line.texts[0].replace(ARITHMETIC, ' ');
+  const compares = rest !== line.texts[0] && !/[\s>{,|!&]=[^=\s]/.test(rest);
+  const looked = new Set<string>();
   for (const { word, does } of touched) {
     const system = does === 'writes' ? 'writes to a system path' : 'changes a system path';
     const installed = `${does} files where your programs are installed (${word}), so it can change what a name runs`;
-    if (/^=[^=]/.test(word)) return installed; // zsh's `=cat` is the program cat
+    if (/^=[^=]/.test(word) && !compares && !VERSION.test(word)) return installed; // zsh's `=cat` is the program cat
     if (/^~[^/]/.test(word)) return `${does} ${word}, and quail can't tell which folder that is`; // `~root/x`
-    for (const { path, partial, known } of destinations(word, line, cwd)) {
+    // Words that start with a variable all lead to the same places, so they are looked up once for each verb.
+    const paths = wordPaths(word, cwd);
+    const place = paths.length ? `${does} ${word}` : does;
+    if (looked.has(place)) continue;
+    looked.add(place);
+    for (const { path, partial, known } of paths.length ? paths : anyPath(line, cwd)) {
       const named = physicalPath(cwd, known);
       // `rm` takes away a link, not what it leads to: `.venv/bin/python` is the project's, `~/bin/cat` is not.
       const link = join(realTarget(dirname(named)) ?? dirname(named), basename(named));
@@ -1240,12 +1255,10 @@ function installedWriteReason(line: ShellLine, cwd: string, root: string): strin
   }
 }
 
-/** Where a written word leads. When it starts with a variable, that is any path on the line (`d=/etc; cp a $d/x`). */
-function destinations(word: string, line: ShellLine, cwd: string): WordPath[] {
-  const paths = wordPaths(word, cwd);
-  if (paths.length) return paths;
+/** Every path on a line: where a written word that starts with a variable could lead (`d=/etc; cp a $d/x`). */
+function anyPath(line: ShellLine, cwd: string): WordPath[] {
   const words = line.commands.flatMap(({ argv }) => argv.filter((w, i) => i > 0 || SETS.test(w)));
-  return words.flatMap((w) => wordPaths(w, cwd));
+  return [...new Set(words)].flatMap((w) => wordPaths(w, cwd));
 }
 
 /** What classifyCommand needs to know about checkpoints: whether a delete can be undone (see ToolContext). */

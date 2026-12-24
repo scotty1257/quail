@@ -66,6 +66,8 @@ describe('the time to classify a line grows with its length, not with its square
     ['files after such an option', (n) => `npx --x eslint ${files(n)}`, 100],
     ['files', (n) => `touch ${files(n)}`, 100],
     ['files copied', (n) => `cp ${files(n)} dist`, 100],
+    ['files edited in a folder a variable names', (n) => `sed -i s/a/b/ ${'"$D/a" '.repeat(n)}; ls ${files(n)}`, 50],
+    ['files touched there', (n) => `touch ${'"$D/a" '.repeat(n)}; ls ${files(n)}`, 50],
   ])('%s', (_, make, n) => {
     expect(growth(make, n, project)).toBeLessThan(LINEAR);
   });
