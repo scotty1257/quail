@@ -19,7 +19,9 @@ interface OnDisk {
 export function DocumentPage({ path, desktop }: { path: string; desktop: DesktopBridge }): ReactNode {
   const [disk, setDisk] = useState<OnDisk>();
   const [text, setText] = useState('');
-  const [error, setError] = useState<string>();
+  const [loadError, setLoadError] = useState<string>();
+  // Apart from a failed load: its Retry must save what is in the editor, never read the file over it.
+  const [saveError, setSaveError] = useState<string>();
   const [changedOnDisk, setChangedOnDisk] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -29,10 +31,11 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
   const load = useCallback(async () => {
     const read = await desktop.readDocument(path);
     if (!read.ok) {
-      setError(read.error);
+      setLoadError(read.error);
       return;
     }
-    setError(undefined);
+    setLoadError(undefined);
+    setSaveError(undefined);
     setChangedOnDisk(false);
     setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
     setText(read.text);
@@ -51,6 +54,8 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
       const { edited: dirty, disk: known } = latest.current;
       if (dirty || !known) return;
       const read = await desktop.readDocument(path);
+      // What was typed, or saved, while the file was being read stays; a Save finds the change and asks.
+      if (latest.current.edited || latest.current.disk !== known) return;
       if (read.ok && read.mtimeMs !== known.mtimeMs) {
         setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
         setText(read.text);
@@ -71,9 +76,12 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
       if (saved.ok) {
         setDisk({ saved: body, mtimeMs: saved.mtimeMs });
         setChangedOnDisk(false);
-        setError(undefined);
-      } else if (saved.changed) setChangedOnDisk(true);
-      else setError(saved.error);
+        setLoadError(undefined);
+        setSaveError(undefined);
+      } else if (saved.changed) {
+        setChangedOnDisk(true);
+        setSaveError(undefined);
+      } else setSaveError(saved.error);
     },
     [desktop, path, text, saving],
   );
@@ -137,8 +145,18 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           }
         />
       )}
-      {error && <LoadError what="this document" error={error} onRetry={() => void load()} />}
-      {!disk && !error && <Loading text="Opening…" />}
+      {saveError && (
+        <RisingBanner
+          status="error"
+          title={saveError}
+          description="Your changes are still in this window."
+          role="alert"
+          collapsible={false}
+          endContent={<Button variant="ghost" size="sm" label="Retry" onClick={() => void save()} />}
+        />
+      )}
+      <LoadError what="this document" error={loadError} onRetry={() => void load()} />
+      {!disk && !loadError && <Loading text="Opening…" />}
       {disk && (
         <div className={`doc-body doc-${layout}`}>
           {layout !== 'read' && (

@@ -146,16 +146,41 @@ describe('readDocument and saveDocument', () => {
     expect(readFileSync(file, 'utf8')).toBe('# Title\r\n\r\nOne.\r\nTwo.\r\n');
   });
 
-  it('keeps LF files LF and leaves a file that mixes both endings as the page sent it', () => {
+  it('keeps LF files LF', () => {
     const lf = join(dir, 'lf.md');
     writeFileSync(lf, 'a\nb\n');
     saveDocument(lf, 'a\nb\nc\n', undefined, true);
     expect(readFileSync(lf, 'utf8')).toBe('a\nb\nc\n');
-    const mixed = join(dir, 'mixed.md');
-    writeFileSync(mixed, 'a\r\nb\n');
-    expect(readDocument(mixed)).toMatchObject({ text: 'a\r\nb\n' });
-    saveDocument(mixed, 'a\nb\nc\n', undefined, true);
-    expect(readFileSync(mixed, 'utf8')).toBe('a\nb\nc\n');
+  });
+
+  it('shows a file that mixes line endings with LF, and an edit keeps the ending of every other line', () => {
+    const file = join(dir, 'mixed.md');
+    const mixed = 'one\r\ntwo\nthree\r\nfour\rfive\n\r\nlast';
+    writeFileSync(file, mixed);
+    const read = readDocument(file);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.text).toBe('one\ntwo\nthree\nfour\nfive\n\nlast');
+    const saved = (text: string) => {
+      writeFileSync(file, mixed);
+      expect(saveDocument(file, text, undefined, true)).toMatchObject({ ok: true });
+      return readFileSync(file, 'utf8');
+    };
+    expect(saved(read.text)).toBe(mixed);
+    // A letter in one line, in two lines far apart, a line added, a line taken out, and text after the last line.
+    expect(saved(read.text.replace('two', 'two!'))).toBe(mixed.replace('two', 'two!'));
+    expect(saved(read.text.replace('one', 'One').replace('last', 'Last'))).toBe(
+      mixed.replace('one', 'One').replace('last', 'Last'),
+    );
+    expect(saved(read.text.replace('three\n', 'three\nnew\n'))).toBe(mixed.replace('three\r\n', 'three\r\nnew\r\n'));
+    expect(saved(read.text.replace('two\n', ''))).toBe(mixed.replace('two\n', ''));
+    expect(saved(`${read.text}\nmore\n`)).toBe(`${mixed}\r\nmore\r\n`);
+  });
+
+  it('keeps a blank line that would join the ending of the line above', () => {
+    const file = join(dir, 'cr.md');
+    writeFileSync(file, 'a\rb\n\n');
+    expect(saveDocument(file, 'a\n\n\n', undefined, true)).toMatchObject({ ok: true });
+    expect(readDocument(file)).toMatchObject({ text: 'a\n\n\n' });
   });
 
   it.runIf(process.platform === 'darwin')('keeps extended attributes, the mode, and goes through a symlink', () => {

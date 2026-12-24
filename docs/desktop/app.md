@@ -153,7 +153,8 @@ each write a line to engine.log, so a turn that stopped over sleep can be explai
 `.mkd`) file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘O) gets a window of its own, with no
 sidebar and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a
 live preview (the editor alone in a narrow window), and Save or ⌘S writes it back, keeping the file's permissions and
-writing through a symlink to its target. The title bar shows the file's icon (⌘-click it for its folders) and the
+each line's own ending, and writing through a symlink to its target. A save that fails says why and keeps your text;
+Retry saves it again. The title bar shows the file's icon (⌘-click it for its folders) and the
 close button's dot while there are unsaved changes; closing then asks before discarding them. If another app saved
 the file since, Save asks whether to keep your version or reload theirs, and a window with nothing edited picks up
 their changes when you come back to it. Opening a file that is already open brings its window forward, and document

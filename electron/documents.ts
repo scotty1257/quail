@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { DocumentRead, DocumentSaved } from '../web/src/desktop';
 import { routePath } from '../web/src/router';
+import { fileText, pageText } from './textform';
 
 /**
  * Markdown documents opened in the app: Quail is the Mac's default app for .md files, so Finder, `open` and Open With
@@ -60,14 +61,6 @@ export class DocumentGrants {
 }
 
 /**
- * Whether every line ending in `text` is CRLF. Such a file is shown with LF (what a textarea holds anyway, so opening
- * it is not an edit) and saved back as CRLF. A file mixing both is left as it is rather than guessed at.
- */
-function usesCrlf(text: string): boolean {
-  return text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
-}
-
-/**
  * Reads a document as UTF-8, and refuses a file that is not valid UTF-8 (Latin-1, Windows-1252, UTF-16): decoding it
  * would replace every byte it can't read with U+FFFD, and saving would write that over the owner's file, accents in
  * lines they never touched included. A BOM is kept in the text, so a save writes it back.
@@ -80,7 +73,7 @@ export function readDocument(path: string): DocumentRead {
       return { ok: false, error: `${basename(path)} is too big to open (over ${MAX_DOCUMENT_BYTES >> 20} MB).` };
     try {
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
-      return { ok: true, text: usesCrlf(text) ? text.replaceAll('\r\n', '\n') : text, mtimeMs: stat.mtimeMs };
+      return { ok: true, text: pageText(text), mtimeMs: stat.mtimeMs };
     } catch (e) {
       if (e instanceof TypeError)
         return {
@@ -96,14 +89,14 @@ export function readDocument(path: string): DocumentRead {
 
 /**
  * Saves a document. Unless `force`, it refuses when the file's modification time is no longer `mtimeMs` (another app
- * saved it since this window read it), so neither side's changes vanish unseen. The text goes to a temporary file
- * beside the real one (through a symlink, to its target) that is then renamed over it, keeping the old mode, so a
- * crash mid-save leaves the old file whole.
+ * saved it since this window read it), so neither side's changes vanish unseen. The text takes the form the file has on
+ * disk (electron/textform.ts) and goes to a temporary file beside the real one (through a symlink, to its target) that
+ * is then renamed over it, keeping the old mode, so a crash mid-save leaves the old file whole.
  */
 export function saveDocument(path: string, text: string, mtimeMs: number | undefined, force: boolean): DocumentSaved {
   let target = path;
   let mode: number | undefined;
-  let crlf = false;
+  let body = text;
   let copied = false;
   let big = false;
   try {
@@ -115,7 +108,7 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
     if (!force && mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
       return { ok: false, changed: true, error: `${basename(path)} changed on disk since you opened it.` };
     big = stat.size > MAX_DOCUMENT_BYTES;
-    crlf = !big && usesCrlf(readFileSync(target, 'utf8'));
+    if (!big) body = fileText(text, readFileSync(target, 'utf8'));
   } catch {
     // A file deleted since it was read is written afresh.
   }
@@ -127,7 +120,6 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
     if (mode !== undefined && !big) copied = copyWithAttributes(target, temp);
     // The copy has the original's mode, and a read-only file's copy could not be written to.
     if (copied && mode !== undefined) chmodSync(temp, mode | 0o200);
-    const body = crlf ? text.replace(/\r?\n/g, '\r\n') : text;
     writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode });
     if (mode !== undefined) chmodSync(temp, mode);
     renameSync(temp, target);
