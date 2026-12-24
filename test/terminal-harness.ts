@@ -78,7 +78,9 @@ export function inTerminal(script: string): Promise<any> {
     const copies = [];
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => void copies.push(text) } });
     document.execCommand = (command) => void copies.push('execCommand ' + command);
-    const c = { foreground: '#000000', background: '#ffffff', cursor: '#000000', cursorAccent: '#ffffff', selectionBackground: '#cccccc', selectionForeground: '#000000' };
+    const ansi = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+    const named = ansi.flatMap((name) => [name, 'bright' + name[0].toUpperCase() + name.slice(1)]);
+    const c = { ...Object.fromEntries(named.map((name) => [name, '#777777'])), red: '#cc0000', foreground: '#000000', background: '#ffffff', cursor: '#000000', cursorAccent: '#ffffff', selectionBackground: '#cccccc', selectionForeground: '#000000' };
     const box = document.getElementById('t');
     const emu = await T.createEmulator(box, { colors: c, fontFamily: 'Menlo', fontSize: 13 });
     const size = emu.fit();

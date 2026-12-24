@@ -11,8 +11,10 @@
 
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
+import { colorSlots, themed } from './colors';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
+import { addLinks } from './links';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
 import type { TerminalColors } from './theme';
@@ -63,10 +65,38 @@ function loadGhostty(): Promise<Ghostty> {
   return ghostty;
 }
 
+/**
+ * The WASM, making terminals whose cells come in the colours `setColors` was last given (colors.ts). The library has
+ * no way to change a terminal's palette, but lets a page hand it the `Ghostty` that makes one.
+ */
+function themeable(
+  shared: Ghostty,
+  colors: TerminalColors,
+): { ghostty: Ghostty; setColors(colors: TerminalColors): void } {
+  let recolor = themed(colors);
+  const ghostty: Ghostty = Object.create(shared);
+  ghostty.createTerminal = (cols, rows, config) => {
+    const grid = shared.createTerminal(cols, rows, { ...config, ...colorSlots() });
+    const getLine = grid.getLine.bind(grid);
+    const getScrollbackLine = grid.getScrollbackLine.bind(grid);
+    // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
+    grid.getLine = (y) => getLine(y)?.map(recolor) ?? null;
+    grid.getScrollbackLine = (y) => getScrollbackLine(y)?.map(recolor) ?? null;
+    return grid;
+  };
+  return {
+    ghostty,
+    setColors(next) {
+      recolor = themed(next);
+    },
+  };
+}
+
 /** Draws a terminal in `parent`, sized to it. */
 export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): Promise<Emulator> {
+  const palette = themeable(await loadGhostty(), o.colors);
   const term = new Terminal({
-    ghostty: await loadGhostty(),
+    ghostty: palette.ghostty,
     theme: o.colors,
     fontFamily: o.fontFamily,
     fontSize: o.fontSize,
@@ -77,11 +107,14 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   term.loadAddon(fitter);
   withoutOwnScrollbar(term);
   term.open(parent);
+  // The library makes the pane editable to hear the keyboard; the browser's caret in it is not the terminal's cursor.
+  parent.style.caretColor = 'transparent';
   const selection = addSelection(term, parent, (y) => rowCells(term, y));
   const scrollbar = addScrollbar(term, parent);
   takePastes(term, parent);
   takeInsertedText(term, parent);
-  wheelInPrograms(term);
+  takeWheel(term);
+  addLinks(term, parent, { cells: (y) => rowCells(term, y), continues: (y) => continues(term, y) });
   const keys = takeKeys(term, parent);
   const selected = () => {
     const span = selection.span();
@@ -92,14 +125,26 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     });
   };
   giveCopies(parent, selected);
+  let writing = false;
   const write = (data: string) => {
-    const before = { screen: term.buffer.active.type, scrollback: term.getScrollbackLength() };
+    const before = { screen: term.buffer.active.type, scrollback: term.getScrollbackLength(), up: term.getViewportY() };
+    writing = true;
     term.write(data);
+    writing = false;
+    const sameScreen = term.buffer.active.type === before.screen;
+    const added = term.getScrollbackLength() - before.scrollback;
     // A selection counts its rows from the oldest line kept: once some are dropped, or another screen shows, the same
     // rows hold other text.
-    if (term.buffer.active.type !== before.screen || term.getScrollbackLength() < before.scrollback) selection.clear();
+    if (!sameScreen || added < 0) selection.clear();
+    // ghostty-web goes to the bottom on every write. The view counts from there, so the lines that came are added to
+    // stay on the same text. Nothing is drawn in between.
+    if (sameScreen && before.up > 0) term.scrollToLine(before.up + Math.max(0, added));
     scrollbar.update();
   };
+  // What is sent while output is written is the emulator's answer to a program, and not the owner's typing.
+  term.onData(() => {
+    if (!writing) term.scrollToBottom();
+  });
   return {
     write,
     onData(fn) {
@@ -155,8 +200,11 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     },
     focus: () => term.focus(),
     setColors(colors) {
-      // Changing options.theme after open() isn't supported yet; the renderer takes a new palette.
+      palette.setColors(colors);
+      // Changing options.theme after open() isn't supported yet; the renderer takes a new one for the cursor and the
+      // selection, and draws every row again.
       term.renderer?.setTheme(colors);
+      if (term.wasmTerm) term.renderer?.render(term.wasmTerm, true, term.getViewportY(), term);
     },
     onKey(fn) {
       keys.ownerOf = fn;
@@ -209,13 +257,13 @@ function takeInsertedText(term: Terminal, parent: HTMLElement): void {
 }
 
 /**
- * Turns the wheel into arrow keys in a full-screen program, a row of movement to a press, and no more than a screenful
- * for one flick. ghostty-web's own sends arrows most of these programs did not ask for, and none for a slow step.
+ * Scrolls by whole rows with the wheel: the scrollback, or a full-screen program, which gets a press of an arrow key
+ * for each row and no more than a screenful for one flick. ghostty-web's own sends arrows most of these programs did
+ * not ask for, and none for a slow step; in the scrollback it stops between two rows and leaves one of them undrawn.
  */
-function wheelInPrograms(term: Terminal): void {
+function takeWheel(term: Terminal): void {
   const counted = wheelRows();
   term.attachCustomWheelEventHandler((e) => {
-    if (term.buffer.active.type !== 'alternate') return false;
     const rowHeight = term.renderer?.getMetrics().height ?? 1;
     // A mouse may count in lines or pages instead of pixels.
     const units: Record<number, number> = {
@@ -223,8 +271,11 @@ function wheelInPrograms(term: Terminal): void {
       [WheelEvent.DOM_DELTA_PAGE]: rowHeight * term.rows,
     };
     const rows = counted(e.deltaY * (units[e.deltaMode] ?? 1), rowHeight);
-    const sent = Math.max(-term.rows, Math.min(term.rows, rows));
-    if (sent !== 0) term.input(arrowKeys(sent, term.getMode(1)), true);
+    if (term.buffer.active.type === 'normal') term.scrollLines(rows);
+    else {
+      const sent = Math.max(-term.rows, Math.min(term.rows, rows));
+      if (sent !== 0) term.input(arrowKeys(sent, term.getMode(1)), true);
+    }
     return true;
   });
 }

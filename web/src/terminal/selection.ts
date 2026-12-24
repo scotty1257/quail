@@ -17,17 +17,21 @@ export interface Span {
   end: Cell;
 }
 
-/** What the selection reads and moves of the emulator: only emulator.ts imports ghostty-web, whose Terminal fits this. */
-interface SelectableTerminal {
+/** The grid as the emulator draws it: only emulator.ts imports ghostty-web, whose Terminal fits this. */
+export interface GridTerminal {
   readonly cols: number;
   readonly rows: number;
-  readonly renderer?: {
-    getMetrics(): { width: number; height: number };
+  readonly renderer?: { getMetrics(): { width: number; height: number } };
+  getScrollbackLength(): number;
+  getViewportY(): number;
+}
+
+/** What the selection reads and moves of the emulator besides. */
+interface SelectableTerminal extends GridTerminal {
+  readonly renderer?: GridTerminal['renderer'] & {
     /** `never`, because the library's type is its own class; what the renderer calls on it is `drawn` below. */
     setSelectionManager(manager: never): void;
   };
-  getScrollbackLength(): number;
-  getViewportY(): number;
   scrollLines(lines: number): void;
   onResize(fn: (size: { cols: number }) => void): { dispose(): void };
 }
@@ -52,6 +56,34 @@ export function cellAt(
     col: within(point.x / grid.cellWidth, grid.cols),
     row: grid.top + within(point.y / grid.cellHeight, grid.rows),
   };
+}
+
+/** The first row in view. */
+export function topRow(term: GridTerminal): number {
+  return term.getScrollbackLength() - Math.floor(term.getViewportY());
+}
+
+/** The pointer from the corner of the canvas `term` is drawn on in `parent`. */
+function pointIn(parent: HTMLElement, e: MouseEvent): { x: number; y: number } {
+  const grid = parent.querySelector('canvas')?.getBoundingClientRect();
+  return { x: e.clientX - (grid?.left ?? 0), y: e.clientY - (grid?.top ?? 0) };
+}
+
+/** The cell at a point of the canvas (cellAt). */
+function cellOver(term: GridTerminal, point: { x: number; y: number }): Cell {
+  const cell = term.renderer?.getMetrics() ?? { width: 1, height: 1 };
+  return cellAt(point, {
+    cols: term.cols,
+    rows: term.rows,
+    cellWidth: cell.width,
+    cellHeight: cell.height,
+    top: topRow(term),
+  });
+}
+
+/** The cell under the pointer. */
+export function cellUnder(term: GridTerminal, parent: HTMLElement, e: MouseEvent): Cell {
+  return cellOver(term, pointIn(parent, e));
 }
 
 /** The part of a span in view, in the renderer's terms (rows from the top of the view), or undefined for none of it. */
@@ -99,8 +131,7 @@ export function addSelection(
   let span: Span | undefined;
   /** The rows in view whose highlight is out of date; the renderer redraws them and empties this. */
   const stale = new Set<number>();
-  const top = () => term.getScrollbackLength() - Math.floor(term.getViewportY());
-  const inView = () => span && spanInView(span, { top: top(), rows: term.rows, cols: term.cols });
+  const inView = () => span && spanInView(span, { top: topRow(term), rows: term.rows, cols: term.cols });
   const markStale = () => {
     const shown = inView();
     if (shown) for (let row = shown.startRow; row <= shown.endRow; row++) stale.add(row);
@@ -124,20 +155,6 @@ export function addSelection(
   parent.append(layer);
 
   const canvas = parent.querySelector('canvas');
-  const pointOf = (e: MouseEvent) => {
-    const grid = canvas?.getBoundingClientRect();
-    return { x: e.clientX - (grid?.left ?? 0), y: e.clientY - (grid?.top ?? 0) };
-  };
-  const cellUnder = (point: { x: number; y: number }): Cell => {
-    const cell = term.renderer?.getMetrics() ?? { width: 1, height: 1 };
-    return cellAt(point, {
-      cols: term.cols,
-      rows: term.rows,
-      cellWidth: cell.width,
-      cellHeight: cell.height,
-      top: top(),
-    });
-  };
 
   let anchor: Cell | undefined;
   let pointer = { x: 0, y: 0 };
@@ -148,7 +165,7 @@ export function addSelection(
   };
   const extend = () => {
     if (!anchor) return;
-    const head = cellUnder(pointer);
+    const head = cellOver(term, pointer);
     // A press that never left its cell is a click, which selects nothing.
     if (!span && head.col === anchor.col && head.row === anchor.row) return;
     select(inOrder(anchor, head));
@@ -159,7 +176,7 @@ export function addSelection(
     extend();
   };
   const onMove = (e: MouseEvent) => {
-    pointer = pointOf(e);
+    pointer = pointIn(parent, e);
     extend();
     const outside = pointer.y < 0 || pointer.y >= (canvas?.clientHeight ?? 0);
     if (outside) scrolling ??= setInterval(scrollOn, SCROLL_EVERY_MS);
@@ -174,7 +191,7 @@ export function addSelection(
   const stopDragging = () => {
     anchor = undefined;
     stopScrolling();
-    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mousemove', onMove, { capture: true });
     document.removeEventListener('mouseup', onUp);
   };
 
@@ -184,12 +201,13 @@ export function addSelection(
     parent.focus();
     if (e.button !== 0) return;
     select(undefined);
-    anchor = cellUnder(pointOf(e));
-    document.addEventListener('mousemove', onMove);
+    anchor = cellUnder(term, parent, e);
+    // Ahead of the pane's own listeners, which keep the pointer's moves from ghostty-web (links.ts).
+    document.addEventListener('mousemove', onMove, { capture: true });
     document.addEventListener('mouseup', onUp);
   });
   layer.addEventListener('dblclick', (e) => {
-    const { col, row } = cellUnder(pointOf(e));
+    const { col, row } = cellUnder(term, parent, e);
     const word = wordAround(cellsOf(row), col);
     if (word) select({ start: { col: word.from, row }, end: { col: word.to, row } });
   });

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { colorSlots, themed } from '../web/src/terminal/colors';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from '../web/src/terminal/input';
 import { cellText, clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
+import { linkAt } from '../web/src/terminal/links';
 import { cellAt, inOrder, spanInView, wordAround } from '../web/src/terminal/selection';
+import { terminalColors } from '../web/src/terminal/theme';
 import { inTerminal } from './terminal-harness';
 
 describe('joinRows', () => {
@@ -195,6 +198,65 @@ describe('encodeKey', () => {
     expect(key('A', { shiftKey: true })).toBeUndefined();
     expect(key('ArrowUp', { ctrlKey: true })).toBeUndefined();
     expect(key('c', { metaKey: true })).toBeUndefined();
+  });
+});
+
+describe('linkAt', () => {
+  const grid = ['see https://exam', 'ple.com/a?b=1#c.', 'https://x.io/abc', 'https://y.io/def'];
+  const rows = {
+    cells: (y: number) => [...(grid[y] ?? '')],
+    continues: (y: number) => y === 0,
+  };
+  const whole = { url: 'https://example.com/a?b=1#c', start: { col: 4, row: 0 }, end: { col: 14, row: 1 } };
+
+  it('finds a wrapped address whole from either of its rows, without the full stop after it', () => {
+    expect(linkAt({ col: 6, row: 0 }, rows)).toEqual(whole);
+    expect(linkAt({ col: 0, row: 1 }, rows)).toEqual(whole);
+    expect(linkAt({ col: 15, row: 1 }, rows)).toBeUndefined();
+    expect(linkAt({ col: 1, row: 0 }, rows)).toBeUndefined();
+  });
+
+  it('keeps two addresses on rows of their own apart, though each fills the width', () => {
+    expect(linkAt({ col: 3, row: 2 }, rows)?.url).toBe('https://x.io/abc');
+    expect(linkAt({ col: 3, row: 3 }, rows)?.url).toBe('https://y.io/def');
+  });
+
+  it('counts a wide character as the two cells it takes', () => {
+    const wide = { cells: () => ['日', '', ' ', ...'https://x.io/abc'], continues: () => false };
+    expect(linkAt({ col: 3, row: 0 }, wide)).toMatchObject({ url: 'https://x.io/abc', start: { col: 3, row: 0 } });
+  });
+
+  it('takes mail and other addresses, and nothing that only looks like one', () => {
+    const only = (text: string) => ({ cells: () => [...text], continues: () => false });
+    expect(linkAt({ col: 0, row: 0 }, only('mailto:a@b.example'))?.url).toBe('mailto:a@b.example');
+    expect(linkAt({ col: 0, row: 0 }, only('example.com'))).toBeUndefined();
+    expect(linkAt({ col: 0, row: 0 }, only('https://'))).toBeUndefined();
+  });
+});
+
+describe('the colours', () => {
+  const cell = (fg: number, bg: number) => ({
+    fg_r: fg >> 16,
+    fg_g: (fg >> 8) & 255,
+    fg_b: fg & 255,
+    bg_r: bg >> 16,
+    bg_g: (bg >> 8) & 255,
+    bg_b: bg & 255,
+  });
+
+  it("follow the theme where a program used the terminal's own, and stay where it chose one", () => {
+    const slots = colorSlots();
+    const colours = { ...terminalColors('light'), foreground: '#101112', background: '#f0f1f2', red: '#aa0102' };
+    const recolor = themed(colours);
+    expect(recolor(cell(slots.fgColor, slots.bgColor))).toEqual(cell(0x101112, 0xf0f1f2));
+    expect(recolor(cell(slots.palette[1], 0x123456))).toEqual(cell(0xaa0102, 0x123456));
+  });
+
+  it('gives each of the colours a slot of its own, none of them 0, which the library reads as unset', () => {
+    const { fgColor, bgColor, palette } = colorSlots();
+    const all = [fgColor, bgColor, ...palette];
+    expect(new Set(all).size).toBe(18);
+    expect(all.every((c) => c > 0 && c <= 0xffffff)).toBe(true);
   });
 });
 
@@ -578,6 +640,130 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       carriageReturn: '\x1b[200~touch a\ntouch b\x1b[201~',
       word: 'é',
     });
+  }, 60_000);
+
+  it('stays where the owner scrolled to while output arrives, and typing goes back down', async () => {
+    const got = await inTerminal(`
+      const wheel = (rows) => {
+        const height = box.querySelector('canvas').getBoundingClientRect().height / size.rows;
+        box.querySelector('canvas').dispatchEvent(new WheelEvent('wheel', { deltaY: rows * height, bubbles: true, cancelable: true }));
+      };
+      const topRow = () => {
+        drag([0, 0], [10, 0]);
+        return emu.getSelection();
+      };
+      const lines = (from, n) => Array.from({ length: n }, (_, i) => '\\r\\nline ' + (from + i)).join('');
+      emu.write('line 0' + lines(1, 99));
+      await wait();
+      const bottom = topRow();
+      wheel(-20);
+      await wait();
+      const scrolled = topRow();
+      emu.write(lines(100, 1));
+      const oneMore = topRow();
+      emu.write(lines(101, 30));
+      const manyMore = topRow();
+      emu.write('\\x1b[6n');
+      const answered = [sent.length, topRow()];
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true, cancelable: true }));
+      const typed = topRow();
+      emu.write(lines(131, 1));
+      const following = topRow();
+      const n = (row) => Number(row.replace('line ', ''));
+      return { rows: size.rows, bottom: n(bottom), scrolled: n(scrolled), oneMore: n(oneMore), manyMore: n(manyMore),
+        answered: [answered[0], n(answered[1])], typed: n(typed), following: n(following) };
+    `);
+    const { rows } = got;
+    const top = 100 - rows - 20;
+    expect(got).toEqual({
+      rows,
+      bottom: 100 - rows,
+      scrolled: top,
+      oneMore: top,
+      manyMore: top,
+      // The terminal's answer to a program is not typing.
+      answered: [1, top],
+      typed: 131 - rows,
+      following: 132 - rows,
+    });
+  }, 60_000);
+
+  it('opens a wrapped address whole from either row, and underlines both', async () => {
+    const got = await inTerminal(`
+      const opened = [];
+      window.open = (...args) => { opened.push(args[0]); return null; };
+      const url = 'https://example.com/' + 'a'.repeat(size.cols);
+      emu.write('go ' + url + ' ok');
+      await wait();
+      const canvas = box.querySelector('canvas');
+      const underlined = () => {
+        const { data, width, height } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        const rows = new Set();
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i] === 0x4a && data[i + 1] === 0x90 && data[i + 2] === 0xe2) rows.add(Math.floor(((i / 4 / width) | 0) / (height / size.rows)));
+        return [...rows];
+      };
+      const over = async (col, row) => {
+        mouse('mousemove', col, row);
+        await wait();
+        return [box.style.cursor, underlined()];
+      };
+      const hovers = [await over(0, 0), await over(10, 0), await over(3, 1), await over(size.cols - 1, 1)];
+      click(10, 0);
+      const plain = opened.length;
+      click(10, 0, { metaKey: true });
+      click(3, 1, { metaKey: true });
+      click(0, 0, { metaKey: true });
+      await wait();
+      return { plain, whole: opened.map((u) => u === url), hovers };
+    `);
+    expect(got.plain).toBe(0);
+    expect(got.whole).toEqual([true, true]);
+    expect(got.hovers).toEqual([
+      ['text', []],
+      ['pointer', [0, 1]],
+      ['pointer', [0, 1]],
+      ['text', []],
+    ]);
+  }, 60_000);
+
+  it('takes a new theme for the text that is there and the text to come, in the scrollback too', async () => {
+    const got = await inTerminal(`
+      const canvas = box.querySelector('canvas');
+      const cell = { w: canvas.width / size.cols, h: canvas.height / size.rows };
+      // The colour in the middle of a cell that holds a space or a full block.
+      const at = (col, row) => [...canvas.getContext('2d').getImageData((col + 0.5) * cell.w, (row + 0.5) * cell.h, 1, 1).data].slice(0, 3).join();
+      const row = 'x\\x1b[41m  \\x1b[0m\\u2588\\u2588\\x1b[48;2;1;2;3m  \\x1b[0m';
+      const colours = () => [at(10, 0), at(1, 0), at(4, 0), at(6, 0)];
+      emu.write(row + '\\r\\n' + (row + '\\r\\n').repeat(100));
+      await wait();
+      const next = { ...c, foreground: '#00ff00', background: '#202020', red: '#ff8800' };
+      emu.setColors({ ...c, red: '#cc0000' });
+      const light = colours();
+      emu.setColors(next);
+      const dark = colours();
+      emu.write('\\x1b[H' + row);
+      await wait();
+      const written = colours();
+      const height = canvas.getBoundingClientRect().height / size.rows;
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -50 * height, bubbles: true, cancelable: true }));
+      await wait();
+      const scrolledUp = colours();
+      return { light, dark, written, scrolledUp, lines: emu.text().scrollback.length };
+    `);
+    expect(got.light).toEqual(['255,255,255', '204,0,0', '0,0,0', '1,2,3']);
+    expect(got.dark).toEqual(['32,32,32', '255,136,0', '0,255,0', '1,2,3']);
+    expect(got.written).toEqual(got.dark);
+    expect(got.scrolledUp).toEqual(got.dark);
+    expect(got.lines).toBeGreaterThan(50);
+  }, 60_000);
+
+  it("shows no caret of the page's beside the text", async () => {
+    const got = await inTerminal(`
+      emu.focus();
+      return { editable: document.activeElement.isContentEditable, caret: getComputedStyle(document.activeElement).caretColor };
+    `);
+    expect(got).toEqual({ editable: true, caret: 'rgba(0, 0, 0, 0)' });
   }, 60_000);
 
   it('keeps its size, its text and its scrollback while no page shows it', async () => {
