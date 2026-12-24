@@ -8,7 +8,7 @@ import { useTicker } from './components';
 import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
 import { expandTabs, graphemes } from './graphemes';
-import { useKeyInput } from './keyinput';
+import { useHeldSinceBefore, useKeyInput } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -210,6 +210,8 @@ export function TextInput({
     { isActive: active && !search },
   );
 
+  const heldSinceBefore = useHeldSinceBefore(active);
+
   // History search mode takes the keys until it is accepted or cancelled.
   useKeyInput(
     (input, key) => {
@@ -271,7 +273,7 @@ export function TextInput({
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         if (s[c - 1] === '\\') return set(s.slice(0, c - 1) + '\n' + s.slice(c), c);
-        if (!s.trim()) return;
+        if (!s.trim() || heldSinceBefore()) return;
         histIdx.current = -1;
         set('', 0);
         const full = expandPastes(s, pastes.current);

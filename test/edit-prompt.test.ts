@@ -10,6 +10,7 @@ import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { App } from '../src/ui/app';
@@ -62,6 +63,9 @@ async function until(check: () => boolean, what: string, ms = 10_000) {
  * holds a lone Esc for 20 ms in case the rest of a sequence follows.
  */
 const keyRead = () => new Promise((r) => setTimeout(r, 30));
+
+/** The Enter that ran `/edit`, held down, sends nothing: the next one counts once the key has been let go. */
+const letGo = () => new Promise((r) => setTimeout(r, LET_GO_MS));
 
 const TWO_TURNS: Message[] = [
   { role: 'user', content: 'what is a quail' },
@@ -188,6 +192,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     await until(() => last().includes('and a partridge'), 'the resumed conversation');
     await type('/edit');
     await until(() => last().includes('Editing message 2'), 'the edit hint');
+    await letGo();
     stdin.write('\r');
     await until(() => last().includes('A UserPromptSubmit hook blocked this message: not that one'), 'the refusal');
     expect(session.conversation.view.messages).toHaveLength(4);
@@ -242,6 +247,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     fake.script = [{ content: 'Shorter still.' }];
     await second.type('/edit');
     await until(() => second.last().includes('Editing message 2'), 'the edit hint');
+    await letGo();
     second.stdin.write('\r');
     await until(() => fake.requests.length === 1, 'one enter to send');
     // The file is attached again as it is now, as a typed message would attach it.

@@ -1,23 +1,15 @@
 import { type Key, useApp, useInput } from 'ink';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { KeyPresses } from '../interaction/heldkey';
 
-/**
- * How long a key must have been quiet for its next press to be a new one. A terminal sends a held key as the same
- * bytes again and again, with nothing to say so: the first repeat comes about half a second after the press, unless
- * the Mac's keyboard settings say later, and the others many times a second.
- */
-export const LET_GO_MS = 700;
-
-/** The last key, when it went down and when it was last heard, over every box: a held key outlives the box it closed. */
-let lastKey = { name: '', down: 0, heard: Number.NEGATIVE_INFINITY };
+/** The keys over every box, as one held down outlives the box it closed. */
+const presses = new KeyPresses();
 
 /** Notes a key. Each box that listens notes the same one, which changes nothing. */
 function noteKey(input: string, key: Key): void {
-  const now = Date.now();
   // A busy moment joins repeats into one read ("yyy"), so a key is told by its last character.
   const name = input.at(-1) ?? Object.keys(key).find((flag) => key[flag as keyof Key]) ?? '';
-  const held = name === lastKey.name && now - lastKey.heard < LET_GO_MS;
-  lastKey = { name, down: held ? lastKey.down : now, heard: now };
+  presses.note(name, performance.now());
 }
 
 /**
@@ -49,15 +41,16 @@ export function useKeyInput(handler: (input: string, key: Key) => void, o: { isA
 }
 
 /**
- * For a box that asks something: how long, in ms, `what` has been on screen, for canAnswerApproval to tell an answer
- * from a key typed ahead. -Infinity until Ink has written the frame that shows it. Counting from the render or from
- * the commit is too early: a frame waits its turn behind the last one (Ink writes at most 30 a second), and one that
- * took longer than the grace period to write had used it all up, so an Enter typed before the box could be seen
- * approved a command. A new `what` in the same box starts again. The layout effect runs before any useKeyInput of the
- * same frame starts to listen, whichever of them the box calls first.
+ * For a box that asks something: how long, in ms, `what` had been on screen when the last key went down, for
+ * canAnswerApproval to tell an answer from a key typed ahead. -Infinity until Ink has written the frame that shows it.
+ * Counting from the render or from the commit is too early: a frame waits its turn behind the last one (Ink writes at
+ * most 30 a second), and one that took longer than the grace period to write had used it all up, so an Enter typed
+ * before the box could be seen approved a command. A new `what` in the same box starts again. The layout effect runs
+ * before any useKeyInput of the same frame starts to listen, whichever of them the box calls first.
  *
- * Also -Infinity for a key that has been held down since before that frame: the Enter that approved one command went
- * on to approve the next ones as they appeared, unseen. It has to be let go and pressed again (LET_GO_MS).
+ * It counts to when the key went down, not to its latest repeat: the Enter that approved one command, held, went on to
+ * approve the next ones as they appeared, unseen, and so did one pressed just too soon to answer. A key that came too
+ * soon has to be let go and pressed again (LET_GO_MS).
  */
 export function useShownFor(what: unknown): () => number {
   const { waitUntilRenderFlush } = useApp();
@@ -67,10 +60,23 @@ export function useShownFor(what: unknown): () => number {
     shown.current = frame;
     waitUntilRenderFlush().then(
       () => {
-        frame.at = Date.now();
+        frame.at = performance.now();
       },
       () => {}, // the app is closing on an error: nothing is asked any more
     );
   }, [what, waitUntilRenderFlush]);
-  return () => (lastKey.down < shown.current.at ? Number.NEGATIVE_INFINITY : Date.now() - shown.current.at);
+  return () => presses.down - shown.current.at;
+}
+
+/**
+ * For a box that text is typed in: whether the last key has been down since before the box had the keys (`active`). The
+ * Enter that opened the box or closed the one over it, held, must not go on to send what is in it: a command that was
+ * to be edited first ran as it was, and a half-written message went out.
+ */
+export function useHeldSinceBefore(active: boolean): () => boolean {
+  const since = useRef(Number.POSITIVE_INFINITY);
+  useLayoutEffect(() => {
+    since.current = active ? performance.now() : Number.POSITIVE_INFINITY;
+  }, [active]);
+  return () => presses.down < since.current;
 }

@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import type { Question as AskedQuestion } from '../src/interaction/question';
 import { askUserTool } from '../src/tools/ask';
 import { Question } from '../src/ui/question';
@@ -59,8 +60,10 @@ const ESC = '\x1b';
  */
 let now = 0;
 beforeEach(() => {
-  now = 1_000_000;
+  // Never back: the last key of one test must not look like it is still held in the next.
+  now += 1_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -86,6 +89,10 @@ async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 
   const settled = () => {
     now += APPROVAL_GRACE_MS;
   };
+  /** Moves the clock past the time in which the same key again would be the last one held down. */
+  const letGo = () => {
+    now += LET_GO_MS;
+  };
   /** Press keys and give Ink a moment to read them (a lone Esc is held briefly, in case a sequence follows). */
   const press = async (keys: string) => {
     t.stdin.write(keys);
@@ -96,7 +103,7 @@ async function show(question: AskedQuestion = BACKEND, columns = 100, maxRows = 
     app.rerender(box(next));
     await app.waitUntilRenderFlush();
   };
-  return { ...t, answers, app, settled, press, replace };
+  return { ...t, answers, app, settled, letGo, press, replace };
 }
 
 const TYPE_HINT = 'Type your answer, then press enter (esc to go back)';
@@ -230,7 +237,7 @@ describe('the question box', () => {
   });
 
   it('goes back to the list on Esc in the text box, and skips the question on a later Esc there', async () => {
-    const { answers, app, press, settled, last } = await show();
+    const { answers, app, press, settled, letGo, last } = await show();
     settled();
     await press('4');
     await press('half an answer');
@@ -238,7 +245,7 @@ describe('the question box', () => {
     await until(() => last().includes(HINT), 'the list again');
     expect(answers).toEqual([]);
     expect(last()).toContain('❯ 4. Something else');
-    settled();
+    letGo();
     await press(ESC);
     await until(() => answers.length > 0, 'the skip');
     expect(answers).toEqual(['no']);
@@ -337,7 +344,7 @@ describe('the question box', () => {
   });
 
   it('starts again on the first row, with its own grace, when another question replaces it', async () => {
-    const { answers, app, press, settled, last, replace } = await show();
+    const { answers, app, press, settled, letGo, last, replace } = await show();
     settled();
     await press(DOWN);
     await replace({ text: 'Tabs or spaces?', options: ['Tabs', 'Spaces'] });
@@ -345,7 +352,7 @@ describe('the question box', () => {
     expect(last()).toContain('↑↓ or 1–3 to pick · enter · esc to skip');
     await press('\r');
     expect(answers).toEqual([]);
-    settled();
+    letGo();
     await press('\r');
     expect(answers).toEqual([{ pick: 1 }]);
     app.unmount();

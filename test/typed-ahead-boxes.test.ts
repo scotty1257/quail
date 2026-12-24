@@ -1,15 +1,16 @@
 import { PassThrough } from 'node:stream';
-import { type Instance, render, Text } from 'ink';
+import { Box as InkBox, type Instance, render, Text } from 'ink';
 import { createElement, type ReactElement, useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../src/agent/session';
+import { LET_GO_MS } from '../src/interaction/heldkey';
 import { askUserTool } from '../src/tools/ask';
 import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
-import { LET_GO_MS } from '../src/ui/keyinput';
+import { TextInput } from '../src/ui/input';
 import { Question } from '../src/ui/question';
 import { TrustPicker } from '../src/ui/trustdialog';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
@@ -24,12 +25,18 @@ import { watchWrites } from './helpers';
 
 const SLOW_WRITE_MS = 200;
 
-/** The clock is the real one plus what a slow write is said to have taken, so nothing has to wait for it. */
+/** The clocks are the real ones plus what a slow write is said to have taken, so nothing has to wait for it. */
 let extra = 0;
+/** How far the Mac's clock was set back meanwhile, which the time since the start does not follow. */
+let setBack = 0;
 beforeEach(() => {
-  extra = 0;
-  const real = Date.now.bind(Date);
-  vi.spyOn(Date, 'now').mockImplementation(() => real() + extra);
+  // Never back: the last key of one test must not look like it is still held in the next.
+  extra += 10_000;
+  setBack = 0;
+  const date = Date.now.bind(Date);
+  const sinceStart = performance.now.bind(performance);
+  vi.spyOn(Date, 'now').mockImplementation(() => date() + extra - setBack);
+  vi.spyOn(performance, 'now').mockImplementation(() => sinceStart() + extra);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -135,6 +142,21 @@ function Opening({ box }: { box: ReactElement }) {
   return open ? box : createElement(Text, null, 'thinking');
 }
 
+/** An approval over the message box, which gets the keys once it is answered, with what was typed before still in it. */
+function OverMessage({ answer, send }: { answer: (a: unknown) => void; send: (text: string) => void }) {
+  const [answered, setAnswered] = useState(false);
+  const answerIt = (a: unknown) => {
+    answer(a);
+    setAnswered(true);
+  };
+  return createElement(
+    InkBox,
+    { flexDirection: 'column' },
+    answered ? null : approval(commands[0], answerIt),
+    createElement(TextInput, { active: answered, initialValue: 'half a mess', onSubmit: send }),
+  );
+}
+
 /** Ink writes every frame at once in debug mode; as quail runs it, a frame waits its turn behind the last one. */
 const DRAWN = [
   ['at once', { debug: true }],
@@ -198,7 +220,7 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
   );
 
   /** The key goes down and stays down for two seconds: once, again after the delay before repeats, then quickly. */
-  async function hold(t: ReturnType<typeof terminal>, bytes: string, opened: () => Promise<void>) {
+  async function hold(t: ReturnType<typeof terminal>, bytes: string, opened = async () => {}, first = 1500) {
     const press = async (after: number) => {
       extra += after;
       t.stdin.push(bytes);
@@ -206,7 +228,7 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
       // Ink waits a moment after an Escape, which could be the start of another key.
       await wait(bytes === '\x1b' ? 60 : 5);
     };
-    await press(10 * APPROVAL_GRACE_MS);
+    await press(first);
     await opened();
     await press(500);
     for (let k = 0; k < 15; k++) await press(90);
@@ -240,6 +262,75 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     t.stdin.push(bytes);
     await until(() => answers.length > 1, 'the second answer');
     expect(answers).toHaveLength(2);
+  });
+
+  it.each(Object.keys(BOXES))('does not answer %s with a key pressed as it appeared and then held', async (name) => {
+    const box = BOXES[name];
+    const t = terminal();
+    const answers: unknown[] = [];
+    mount(
+      t,
+      box.draw(1, (a) => answers.push(a)),
+    );
+    await until(() => t.shows(box.on(1)), 'the box');
+    await wait(20);
+    await hold(t, '1', undefined, 10);
+    expect(answers).toEqual([]);
+    await answersLater(t, answers);
+  });
+
+  it('still knows a held key when the clock is set back', async () => {
+    const box = BOXES['a command'];
+    const t = terminal();
+    const answers: unknown[] = [];
+    const answer = (a: unknown) => answers.push(a);
+    const { rerender } = mount(t, box.draw(1, answer));
+    await until(() => t.shows(box.on(1)), 'the first box');
+    await wait(20);
+    await hold(t, '\r', async () => {
+      setBack = 3_600_000;
+      rerender(box.draw(2, answer));
+      await until(() => t.shows(box.on(2)), 'the second box');
+      await wait(20);
+    });
+    expect(answers).toHaveLength(1);
+  });
+
+  it('held down on "Edit the command first" opens the editor, and runs nothing until it is let go', async () => {
+    const t = terminal();
+    const answers: unknown[] = [];
+    mount(
+      t,
+      approval(commands[0], (a) => answers.push(a)),
+    );
+    await until(() => t.shows('rm -rf build1'), 'the box');
+    await wait(20);
+    t.stdin.push('\x1b[B');
+    await until(() => t.shows('❯ 2. Edit the command first'), 'the cursor on Edit');
+    await hold(t, '\r', () => until(() => t.shows('enter to run it'), 'the editor'));
+    expect(answers).toEqual([]);
+    // The command is still there to edit, and a new press runs it.
+    t.stdin.push('0');
+    await until(t.read, 'the key to be read');
+    t.stdin.push('\r');
+    await until(() => answers.length === 1, 'the answer');
+    expect(answers).toEqual([{ edit: { command: 'rm -rf build10' } }]);
+  });
+
+  it('held down to answer one does not send what was already in the message box', async () => {
+    const t = terminal();
+    const answers: unknown[] = [];
+    const sent: string[] = [];
+    mount(t, createElement(OverMessage, { answer: (a) => answers.push(a), send: (text) => sent.push(text) }));
+    await until(() => t.shows('rm -rf build1'), 'the box');
+    await wait(20);
+    await hold(t, '\r');
+    expect(answers).toEqual(['yes']);
+    expect(sent).toEqual([]);
+    extra += LET_GO_MS;
+    t.stdin.push('\r');
+    await until(() => sent.length > 0, 'the message');
+    expect(sent).toEqual(['half a mess']);
   });
 
   it('takes another key at once, such as y after an Enter', async () => {
