@@ -70,6 +70,15 @@ describe('what counts as typed of a message a command wrote', () => {
       `${LINE}\nlatest\n, and name the sources`,
     ],
     ['has other line endings', WROTE.replaceAll('\n', '\r\n'), LINE],
+    ['has its lines in another order', WROTE.split('\n').reverse().join('\n'), LINE],
+    ['has a line of it twice', `${WROTE}\n${WROTE.split('\n')[1]}`, LINE],
+    ['has one of its words twice', `${WROTE}\npeanuts`, LINE],
+    ['is put in capitals', WROTE.toUpperCase(), LINE],
+    [
+      'quotes a part of it',
+      `${WROTE}\nWhat does "belongs to my wife Clara" say about cranes?`,
+      `${LINE}\nWhat does "\n" say about cranes?`,
+    ],
   ])('is that line and what an edit adds, when the text %s', (_what, text, typed) => {
     const sent = resent(wrote(), text);
     expect(sent.content).toBe(text);
@@ -99,6 +108,7 @@ describe('what counts as typed of a message a command wrote', () => {
       'и Петра',
     ],
     ['Chinese', '告诉我新闻。\n我妻子对花生过敏', '告诉我新闻。\n我妻子对花生过敏，还有天气', '，还有天气'],
+    ['Turkish', 'Haberler.\nAnne İzmir İli', 'Haberler.\nAnne İzmir İli\nİzmir İli hava', 'hava'],
   ])('is only what an edit adds in %s too', (_language, before, after, added) => {
     expect(typedWords(resent(wrote({ content: before }), after))).toBe(`${LINE}\n${added}`);
   });
@@ -113,7 +123,11 @@ describe('what counts as typed of a message a command wrote', () => {
   it('is nothing of a prompt quail wrote, but what an edit adds', () => {
     const briefing = wrote({ label: "Today's briefing", typedLine: '' });
     expect(typedWords(briefing)).toBe('');
-    expect(typedWords(resent(briefing, `${WROTE}\nIn Dutch, please.`))).toBe('In Dutch, please.');
+    const once = resent(briefing, `${WROTE}\nIn Dutch, please.`);
+    expect(typedWords(once)).toBe('In Dutch, please.');
+    // The first edit's words are no line typed for it, so they go when the next edit takes them out.
+    expect(typedWords(resent(once, `${WROTE}\nAnd the weather?`))).toBe('And the weather?');
+    expect(typedWords(resent(once, WROTE))).toBe('');
   });
 
   // Saved by an older quail, which kept no line: there it stays as it was.

@@ -90,8 +90,9 @@ export function splitInput(text: string): { owned: string; input: string } {
  * piped in, and nothing for a message without stored words, which quail or a repository wrote (a briefing).
  */
 export function typedWords({ ownWords, typedLine }: { ownWords?: unknown; typedLine?: unknown }): string {
-  const words = typeof typedLine === 'string' ? typedLine : ownWords;
-  return typeof words === 'string' ? splitInput(words).owned : '';
+  // The line is empty for a prompt nobody typed anything for, and what an edit added comes after it.
+  if (typeof typedLine === 'string') return splitInput(typedLine).owned.trim();
+  return typeof ownWords === 'string' ? splitInput(ownWords).owned : '';
 }
 
 /** Whether a message with these stored words puts piped text in front of the model in an <input> block. */

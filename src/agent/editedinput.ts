@@ -34,13 +34,21 @@ export function editedText(turn: UserTurn, text: string): string {
  */
 export function typedAfterEdit({ text: before, typedLine }: UserTurn, text: string): string | undefined {
   if (typedLine === undefined || !sharesWords(before, text)) return undefined;
-  const [line, ...earlier] = typedLine.split('\n');
-  const kept = earlier.filter((passage) => text.includes(passage));
-  return [line, ...kept, ...added(before, text)].filter(Boolean).join('\n');
+  // The line keeps its place when it is empty, or the next edit would take this one's words for it.
+  const [line, ...earlier] = splitInput(typedLine).owned.split('\n');
+  const kept = earlier.filter((passage) => passage && text.includes(passage));
+  return [line, ...kept, ...added(before, text)].join('\n');
 }
 
 /** A word, as WORD has it, or one sign: what an edit is compared by. */
 const TOKEN = new RegExp(`${WORD.source}|\\S`, 'gu');
+
+/** A token of the edited text, in small letters, and where it stands. */
+interface Token {
+  token: string;
+  from: number;
+  to: number;
+}
 
 /**
  * How much comparing two texts may cost, in steps of the diff: well under half a second. An edit that needs more is a
@@ -53,23 +61,57 @@ const DIFF_BUDGET = 4_000_000;
  * little counts as typed then, never too much.
  */
 function added(before: string, text: string): string[] {
-  const old = before.match(TOKEN) ?? [];
-  const now = [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], from: m.index, to: m.index + m[0].length }));
+  const old = inSmallLetters(before.match(TOKEN));
+  const now = [...text.matchAll(TOKEN)].map(
+    (m): Token => ({ token: m[0].toLowerCase(), from: m.index, to: m.index + m[0].length }),
+  );
   const shorter = Math.max(1, Math.min(old.length, now.length));
   const parts = diffArrays(
     old,
     now.map((t) => t.token),
     { maxEditLength: Math.max(Math.sqrt(DIFF_BUDGET), DIFF_BUDGET / shorter) },
   );
+  const words = wordsOf(before);
+  const said = { words: new Set(words), pairs: new Set(pairsOf(words)) };
   const passages: string[] = [];
   let at = 0;
   for (const part of parts ?? []) {
     if (part.removed) continue;
     const from = at;
     at += part.value.length;
-    if (part.added) passages.push(text.slice(now[from].from, now[at - 1].to));
+    if (!part.added) continue;
+    for (const run of newRuns(now.slice(from, at), said)) passages.push(text.slice(run[0].from, run.at(-1)?.to));
   }
-  return passages.filter((passage) => /[\p{L}\p{N}]/u.test(passage));
+  return passages.filter((passage) => HAS_WORD.test(passage));
+}
+
+const HAS_WORD = /[\p{L}\p{N}]/u;
+
+/** The words of a text, and each two of them that follow each other. */
+interface Said {
+  words: ReadonlySet<string>;
+  pairs: ReadonlySet<string>;
+}
+
+/**
+ * The runs of an added passage between the words that only repeat the old text. To a diff, a line that was moved or
+ * copied is a new one, so a command's output in another order would count as typed. As in sharesWords, two words that
+ * follow each other in the old text are a repeat, and so is a passage of one word that is there.
+ */
+function newRuns(passage: Token[], before: Said): Token[][] {
+  const words = passage.filter((t) => HAS_WORD.test(t.token));
+  const pairs = pairsOf(words.map((w) => w.token));
+  const isRepeat = (i: number) =>
+    words.length === 1
+      ? before.words.has(words[0].token)
+      : before.pairs.has(pairs[i - 1]) || before.pairs.has(pairs[i]);
+  const repeated = new Set(words.filter((_, i) => isRepeat(i)));
+  const runs: Token[][] = [[]];
+  for (const token of passage) {
+    if (repeated.has(token)) runs.push([]);
+    else runs.at(-1)?.push(token);
+  }
+  return runs.filter((run) => run.length > 0);
 }
 
 /** What was piped into a message, alone or after typed words, as the message holds it; undefined when nothing was. */
@@ -99,11 +141,17 @@ function linesAround(edited: string, input: string): string | undefined {
  * enough that no statement gets through, and a common one ("in the") only means that less counts as typed.
  */
 function sharesWords(piped: string, text: string): boolean {
-  const words = (s: string): string[] => s.toLowerCase().match(WORD) ?? [];
-  const pairs = (all: string[]) => all.slice(1).map((word, i) => `${all[i]} ${word}`);
-  const before = words(piped);
-  const after = words(text);
+  const before = wordsOf(piped);
+  const after = wordsOf(text);
   if (after.length < 2) return before.includes(after[0] ?? '');
-  const held = new Set(pairs(before));
-  return pairs(after).some((pair) => held.has(pair));
+  const held = new Set(pairsOf(before));
+  return pairsOf(after).some((pair) => held.has(pair));
 }
+
+/** What was matched, each in small letters: after the match, because a letter such as İ becomes two when it is small. */
+const inSmallLetters = (found: string[] | null) => (found ?? []).map((token) => token.toLowerCase());
+
+const wordsOf = (text: string) => inSmallLetters(text.match(WORD));
+
+/** Each word with the one after it. */
+const pairsOf = (words: string[]) => words.slice(1).map((word, i) => `${words[i]} ${word}`);
