@@ -192,6 +192,23 @@ describe('quote, one symbol', () => {
     expect(result.output).toContain(`588.25 ${currency} (${words}), up 8.25 (+1.42%)`);
   });
 
+  it("says the time on the market's clock, wherever the engine runs", async () => {
+    vi.stubEnv('TZ', 'UTC');
+    expect((await quote('AAPL')).output).toContain('As of Wed 23 Dec, 4:00 PM EST, market closed.');
+    yahoo.charts['7203.T'] = financeFixture('chart-7203t-1y');
+    expect((await quote('7203.T')).output).toContain('As of Thu 24 Dec, 11:29 AM GMT+9, market open.');
+    yahoo.charts.AAPL = chartReply({ exchangeTimezoneName: undefined });
+    expect((await quote('AAPL')).output).toContain('As of Wed 23 Dec, 9:00 PM UTC, market closed.');
+  });
+
+  it("counts the year on the market's clock too", async () => {
+    // 1 January in Tokyo, and still 2026 in New York.
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-31T16:00:00Z'));
+    yahoo.charts['7203.T'] = financeFixture('chart-7203t-1y');
+    expect((await quote('7203.T')).output).toContain('As of Thu 24 Dec 2026, 11:29 AM GMT+9');
+    expect((await quote('AAPL')).output).toContain('As of Wed 23 Dec, 4:00 PM EST');
+  });
+
   it('gives the year when the last price is from another one, as for a delisted share', async () => {
     yahoo.charts.AAPL = chartReply({ regularMarketTime: Date.parse('2023-05-01T20:00:00Z') / 1000 });
     expect((await quote('AAPL')).output).toContain('As of Mon 1 May 2023, 4:00 PM EDT');
@@ -399,7 +416,7 @@ describe("quote, a company's full name", () => {
     const found = (symbol: string) => ({ quotes: [{ symbol, quoteType: 'EQUITY' }] });
     yahoo.searches['Tesla, Inc.'] = found('TSLA');
     yahoo.searches['Toyota Motor Co., Ltd.'] = found('TM');
-    for (const symbol of ['TSLA', 'TM', 'AMD', 'NVDA', 'SE', 'ASA', 'BV', 'CORP'])
+    for (const symbol of ['TSLA', 'TM', 'AMD', 'NVDA', 'SE', 'ASA', 'BV'])
       yahoo.charts[symbol] = chartReply({ symbol });
   });
 
@@ -425,12 +442,18 @@ describe("quote, a company's full name", () => {
     },
   );
 
-  it.each(['SE', 'ASA', 'BV', 'CORP'])(
+  it.each(['SE', 'ASA', 'BV'])(
     'takes "%s", a suffix that is also a ticker, for one after another ticker',
     async (ticker) => {
       expect(quotesOf(await quote(`NVDA, ${ticker}`)).map((q) => q.symbol)).toEqual(['NVDA', ticker]);
     },
   );
+
+  it('keeps CORP with a name in capitals, since few ask for the ticker', async () => {
+    yahoo.searches['NVIDIA, CORP'] = { quotes: [{ symbol: 'NVDA', quoteType: 'EQUITY' }] };
+    expect(quotesOf(await quote('NVIDIA, CORP')).map((q) => q.symbol)).toEqual(['NVDA']);
+    expect(yahoo.searched).toEqual(['NVIDIA, CORP']);
+  });
 
   it('takes the same letters for a suffix after a name', async () => {
     yahoo.searches['nvidia, SE'] = { quotes: [{ symbol: 'NVDA', quoteType: 'EQUITY' }] };

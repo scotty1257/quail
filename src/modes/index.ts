@@ -275,7 +275,7 @@ const webLine = (c: Config) =>
 
 /** Ask and chat mode's line for the finance tools. Market prices are theirs and shop prices the web's (webLine). */
 const FINANCE_LINE =
-  "For a stock, commodity, currency, crypto or index price, or how one has moved, use quote. For a company's figures (what it does, market cap, P/E, revenue, earnings) use company. Don't answer these from memory.";
+  "For a stock, commodity, currency, crypto or index price, or how one has moved, use quote. For a company's figures (what it does, market cap, P/E, revenue, earnings) use company. Don't answer these from memory. Report the figures; don't advise buying or selling.";
 
 function askPrompt(s: Session): string {
   const c = s.config;

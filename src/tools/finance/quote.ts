@@ -115,7 +115,7 @@ function rangeText(q: Quote, range: FinanceRange): string {
 /** One symbol, fetched at `at`, as the model reads it. It names the symbol chosen, so a wrong match can be seen. */
 function quoteText(q: Quote, range: FinanceRange, at: number): string {
   const price = `${formatPrice(q.price, q.decimals)} ${currencyWords(q.currency)}`;
-  const when = ` As of ${priceTime(q.marketTime)}, ${STATE_WORDS[q.state]}.`;
+  const when = ` As of ${priceTime(q, at)}, ${STATE_WORDS[q.state]}.`;
   return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range, at)}${rangeText(q, range)}${when}`;
 }
 
@@ -160,11 +160,12 @@ async function fetchQuotes(
 const COMPANY_SUFFIX =
   /^(?:inc|incorporated|corp|corporation|co|company|ltd|limited|llc|lp|llp|plc|nv|bv|sa|spa|ag|se|ab|asa|oyj|kgaa|gmbh)$/i;
 /**
- * Suffixes that are tickers too (Seabridge, First Majestic, Sea, AllianceBernstein, ASA Gold, BrightView, a PIMCO bond
- * fund) when written as one after a symbol. After text that is not written as a symbol ("nvidia, SE") the piece is read
- * as a suffix.
+ * Suffixes that are tickers too (Seabridge, First Majestic, Sea, AllianceBernstein, ASA Gold, BrightView) when written
+ * as one after a symbol. After text that is not written as a symbol ("nvidia, SE") the piece is read as a suffix. The
+ * cost is a full name in capitals: "EQUINOR, ASA" reads as two symbols. CORP is a ticker as well, but it is left out
+ * because it follows a name far more often than anyone asks for it.
  */
-const TICKER_SUFFIX = /^(?:SA|AG|SE|AB|ASA|BV|CORP)$/;
+const TICKER_SUFFIX = /^(?:SA|AG|SE|AB|ASA|BV)$/;
 
 /**
  * The names in a comma-separated list. A company's full name has a comma of its own, and the model copies it from this

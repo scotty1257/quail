@@ -57,7 +57,7 @@ describe('groundTurn', () => {
     const line = (start: string) => system.split('\n').find((l) => l.startsWith(start));
     expect(line('search=true')).toContain('prices of things you buy');
     expect(line('search=false')).toContain(
-      "a stock, commodity, currency or crypto price, or a company's figures: the quote and company tools answer those",
+      "a stock, commodity, currency, crypto or index price, or a company's figures: the quote and company tools answer those",
     );
   });
 });

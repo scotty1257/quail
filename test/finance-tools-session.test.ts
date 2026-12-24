@@ -117,6 +117,7 @@ describe('the ask and chat prompts', () => {
     const system = fake.requests[0].messages[0].content;
     expect(system).toContain('current events, prices of things you buy, versions');
     expect(system).toMatch(/quote[\s\S]*company/);
+    expect(system).toContain("Don't answer these from memory. Report the figures; don't advise buying or selling.");
     expect(system).not.toMatch(/\b(buy or sell|recommend)\b/);
   });
 });
