@@ -2,8 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { PIPED_NOTE, withPipedNote } from '../src/agent/contextnote';
 import { prepareMessage } from '../src/agent/ready';
 import type { StoredMessage } from '../src/agent/request';
-import { titleFrom } from '../src/agent/revise';
-import { hasInputBlock, inputBlock, pipedAlone, splitInput, stripContext } from '../src/attachments';
+import { planRevision, titleFrom } from '../src/agent/revise';
+import { hasInputBlock, inputBlock, pipedAlone, splitInput, stripContext, typedWords } from '../src/attachments';
 import { commandLineDraft } from '../src/cli/draft';
 import { type Config, DEFAULTS } from '../src/config';
 import { suggestMemories } from '../src/memory';
@@ -177,5 +177,54 @@ describe('the block piped text is sent in', () => {
     expect(extra).toContain(PIPED_NOTE);
     expect(stripContext(`${extra}\n\nsummarise`)).toBe('summarise');
     expect(stripContext(`${withPipedNote(undefined)}\n\nsummarise`)).toBe('summarise');
+  });
+});
+
+describe('an edit of a message with piped text', () => {
+  const alone = { typed: '', piped: LETTER };
+  const both = { typed: 'summarise this letter', piped: LETTER };
+  const block = inputBlock(LETTER);
+  /** What is sent, and what counts as typed, once the message has been edited to `text`. */
+  function edited(line: { typed: string; piped: string }, text: string) {
+    const plan = planRevision(
+      { messages: [fromCommandLine(line), reply()], numbering: { turns: 0 } },
+      { action: 'edit', text },
+    );
+    if (!plan.ok) throw new Error(plan.message);
+    const draft = { text: plan.text, own: { unread: plan.unread } };
+    const sent = prepareMessage(draft, { cwd: tempDir('project'), rules: { allow: [], deny: [], ask: [] } }, {});
+    return { text: sent.text, typed: typedWords(sent.ownWords) };
+  }
+
+  it.each([
+    ['a word of it is changed', alone, LETTER.replace('peanuts', 'walnuts')],
+    ['only one sentence of it is left', alone, 'I am allergic to peanuts'],
+    ['the tags around it are deleted', both, `summarise this letter\n\n${LETTER.replace('May', 'June')}`],
+  ])('is still nobody’s words when %s', (_what, line, text) => {
+    expect(edited(line, text)).toEqual({ text, typed: '' });
+  });
+
+  it.each([
+    ['words are typed above it', alone, `Is Bob moving?\n\n${LETTER}`, 'Is Bob moving?'],
+    ['words are typed below it', alone, `${LETTER}\n\nIs Bob moving?`, 'Is Bob moving?'],
+    ['the typed words change', both, `translate this letter${block}`, 'translate this letter'],
+    ['only the tags are deleted', both, `translate this\n\n${LETTER}`, 'translate this'],
+  ])('counts what was typed and keeps the rest as input when %s', (_what, line, text, typed) => {
+    expect(edited(line, text)).toEqual({ text: `${typed}${block}`, typed });
+  });
+
+  it('has nothing typed when the typed words are deleted', () => {
+    expect(edited(both, block.trim())).toEqual({ text: LETTER, typed: '' });
+  });
+
+  it('is the owner’s when they wrote something else in its place', () => {
+    const text = 'What is a good name for a cat?';
+    expect(edited(alone, text)).toEqual({ text, typed: text });
+    expect(edited({ typed: '', piped: 'yes' }, 'yesterday was fine')).toMatchObject({ typed: 'yesterday was fine' });
+  });
+
+  it('is still nobody’s in a language written without spaces', () => {
+    const piped = '我对花生过敏，五月搬家';
+    expect(edited({ typed: '', piped }, '我对花生过敏，六月搬家').typed).toBe('');
   });
 });

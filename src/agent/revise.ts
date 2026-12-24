@@ -2,6 +2,7 @@ import type { Message } from 'ollama';
 import { namedPaths, pipedAlone, splitInput, stripContext } from '../attachments';
 import { firstMessageTitle } from '../interaction/text';
 import { traitsByName } from '../tools/registry';
+import { editedText } from './editedinput';
 import { isHarnessMessage, isOwnerMessage } from './kind';
 import { type StoredMessage, shownText } from './request';
 import { ranTool } from './storedcall';
@@ -200,7 +201,7 @@ export function planRevision(
     const own = turn.own === true || turn.piped !== undefined;
     return { ok: true, action: ask.action, turn, later, text: turn.piped ?? turn.text, own, unread };
   }
-  const text = (ask.text ?? '').trim();
+  const text = editedText(turn, (ask.text ?? '').trim());
   return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text) };
 }
 

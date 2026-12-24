@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareMessage } from '../src/agent/ready';
+import type { StoredMessage } from '../src/agent/request';
+import { typedWords } from '../src/attachments';
 import { commandLineDraft } from '../src/cli/draft';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
@@ -317,6 +319,35 @@ describe('session.revise', () => {
     expect(saved?.messages.find((m) => m.role === 'user')).toMatchObject({ ownWords, unread });
     const titles = a.events().flatMap((f) => (f.controller?.kind === 'status.changed' ? [f.controller.title] : []));
     expect(titles.filter(Boolean)).toEqual([]);
+  });
+
+  it('never takes piped text for the owner’s words once it was edited on the page', async () => {
+    const letter = 'I am allergic to peanuts and Clara is moving to Lisbon';
+    const cwd = projectDir();
+    const { text, ownWords, unread } = prepareMessage(
+      commandLineDraft({ typed: '', piped: letter }),
+      { cwd, rules: { allow: [], deny: [], ask: [] } },
+      {},
+    );
+    const stored = { role: 'user', kind: 'owner', content: text, ownWords, unread } as Message;
+    store.saveSession({ id: 'piped-edited', mode: 'chat', model: 'small', title: null, cwd }, [
+      stored,
+      { role: 'assistant', content: 'one' },
+    ]);
+    const a = client();
+    await a.result('session.open', { cwd, mode: 'chat', resume: 'piped-edited' });
+    fake.script = [{ content: 'two' }];
+    const fixed = letter.replace('Lisbon', 'Porto');
+    await a.result('session.revise', { sessionId: 'piped-edited', action: 'edit', turn: 1, text: fixed });
+    await waitFor(() => a.texts().includes('two') && a.ended() > 0, 'the answer to the edited message');
+
+    expect(a.userBlocks()).toEqual([[1, fixed]]);
+    const saved = store.loadSession('piped-edited');
+    const message = saved?.messages.find((m) => m.role === 'user') as StoredMessage | undefined;
+    expect(message?.content.endsWith(`\n\n${fixed}`)).toBe(true);
+    expect(message?.ownWords).toBeDefined();
+    expect(typedWords(message?.ownWords)).toBe('');
+    expect(saved?.title).toBeNull();
   });
 
   it('refuses with a sentence, and changes nothing', async () => {
