@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pastedText } from '../web/src/terminal/input';
-import { clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
+import { cellText, clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
 import { cellAt, inOrder, spanInView, wordAround } from '../web/src/terminal/selection';
 import { inTerminal } from './terminal-harness';
 
@@ -55,6 +55,20 @@ describe('clearSequence', () => {
     expect(clearSequence({ rows: 24, lineStart: 0, lineEnd: 0, cursor: { row: 0, col: 2 } })).toBe(
       '\x1b[3J\x1b[2;1H\x1b[J\x1b[1;3H',
     );
+  });
+});
+
+describe('cellText', () => {
+  const cell = (codepoint: number, width = 1, grapheme_len = 0) => ({ codepoint, width, grapheme_len });
+
+  it('is a space where nothing was written, and nothing for the second half of a wide character', () => {
+    expect(cellText(cell(0x65e5, 2), () => '?')).toBe('日');
+    expect(cellText(cell(0, 0), () => '?')).toBe('');
+    expect(cellText(cell(0), () => '?')).toBe(' ');
+  });
+
+  it('is the whole of a character of several code points', () => {
+    expect(cellText(cell(0x65, 1, 1), () => 'e\u0301')).toBe('e\u0301');
   });
 });
 
@@ -214,6 +228,53 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
       return { words, lines: emu.text().screen.filter(Boolean), cols: size.cols };
     `);
     expect(got.lines).toEqual([got.words, 'y'.repeat(got.cols), 'next']);
+  }, 60_000);
+
+  it('keeps the columns a tab or a cursor move made, in what is copied and what is attached', async () => {
+    const got = await inTerminal(`
+      emu.write('NAME\\tSTATE\\tPORT\\r\\napi\\tup\\t3000\\r\\nalpha.txt\\x1b[20Gepsilon.txt\\r\\n');
+      await wait();
+      drag([0, 0], [size.cols - 1, 2]);
+      const copied = emu.getSelection().split('\\n');
+      const screen = emu.text().screen.filter(Boolean);
+      for (let i = 0; i < 60; i++) emu.write('filler\\r\\n');
+      await wait();
+      return { copied, screen, scrolled: emu.text().scrollback.slice(0, 3) };
+    `);
+    const lines = ['NAME    STATE   PORT', 'api     up      3000', 'alpha.txt          epsilon.txt'];
+    expect(got.copied).toEqual(lines);
+    expect(got.screen).toEqual(lines);
+    expect(got.scrolled).toEqual(lines);
+  }, 60_000);
+
+  it('keeps wide characters and joined emoji whole, with no spaces added, on the screen and in the scrollback', async () => {
+    const got = await inTerminal(`
+      const line = 'naïve 日本語 👩‍👩‍👧 e\\u0301 ｗ ✓';
+      // A wide character that does not fit in the last column goes to the next row and leaves that column empty.
+      const wrapped = 'z'.repeat(size.cols - 1) + '日本';
+      emu.write(line + '\\r\\n' + wrapped + '\\r\\n');
+      await wait();
+      drag([0, 0], [size.cols - 1, 0]);
+      const copied = emu.getSelection();
+      const screen = emu.text().screen.filter(Boolean);
+      for (let i = 0; i < 60; i++) emu.write('filler\\r\\n');
+      await wait();
+      return { want: [line, wrapped], copied, screen, scrolled: emu.text().scrollback.slice(0, 2) };
+    `);
+    expect(got.copied).toBe(got.want[0]);
+    expect(got.screen).toEqual(got.want);
+    expect(got.scrolled).toEqual(got.want);
+  }, 60_000);
+
+  it('selects in a full-screen program', async () => {
+    const got = await inTerminal(`
+      for (let i = 0; i < 60; i++) emu.write('filler\\r\\n');
+      emu.write('\\x1b[?1049h\\x1b[Hone\\ttwo');
+      await wait();
+      drag([0, 0], [10, 0]);
+      return emu.getSelection();
+    `);
+    expect(got).toBe('one     two');
   }, 60_000);
 
   it('selects with the mouse and copies nothing until asked', async () => {

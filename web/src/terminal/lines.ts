@@ -12,6 +12,27 @@ export interface Row {
   continues: boolean;
 }
 
+/** What cellText reads of a cell of ghostty's grid. */
+interface GridCell {
+  /** The character, or its first code point; 0 when nothing was written there. */
+  codepoint: number;
+  /** Columns it takes: 2 for a wide character, 0 for the second of them or a last column one did not fit in. */
+  width: number;
+  /** Code points after the first, for a letter with a combining accent or a joined emoji. */
+  grapheme_len: number;
+}
+
+/**
+ * A cell as text. One that a tab or a cursor move skipped is a space, or the columns of `ls` and of every table run
+ * together; the empty half of a wide character is nothing. `cluster` reads the whole of a character of several code
+ * points, which the cell holds only the first of.
+ */
+export function cellText(cell: GridCell, cluster: () => string): string {
+  if (cell.width === 0) return '';
+  if (cell.codepoint === 0) return ' ';
+  return cell.grapheme_len > 0 ? cluster() : String.fromCodePoint(cell.codepoint);
+}
+
 /** A line and the index of the row it starts on. */
 export interface JoinedLine {
   text: string;

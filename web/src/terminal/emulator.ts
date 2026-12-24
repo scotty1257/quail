@@ -12,7 +12,7 @@
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { pastedText } from './input';
-import { clearSequence, joinRows, type Row, selectedText } from './lines';
+import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
 import type { TerminalColors } from './theme';
@@ -83,9 +83,8 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   const selected = () => {
     const span = selection.span();
     if (!span) return '';
-    const buffer = term.buffer.active;
     return selectedText(span.start, span.end, {
-      cells: (y, from, to) => buffer.getLine(y)?.translateToString(false, from, to) ?? '',
+      cells: (y, from, to) => rowCells(term, y).slice(from, to).join(''),
       continues: (y) => continues(term, y),
     });
   };
@@ -120,8 +119,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       const buffer = term.buffer.active;
       const rows: Row[] = [];
       for (let y = 0; y < buffer.length; y++) {
-        const wraps = continues(term, y);
-        rows.push({ text: buffer.getLine(y)?.translateToString(!wraps) ?? '', continues: wraps });
+        rows.push({ text: rowCells(term, y).join(''), continues: continues(term, y) });
       }
       const top = Math.max(0, rows.length - term.rows);
       const lines = joinRows(rows);
@@ -206,18 +204,25 @@ function giveCopies(parent: HTMLElement, selected: () => string): void {
 /**
  * Whether row y of the active buffer runs on into the next. On the screen ghostty says so (its `isWrapped` is true
  * for a row that continues the one above, as in xterm.js). It keeps no such flag once a row has scrolled into the
- * scrollback, so there a row is taken to continue when its last cell holds something: a line that fills the width
- * exactly and then ends is joined to the next, which is rarer than a long URL wrapped at the pane's edge.
+ * scrollback, so there a row is taken to continue when its last cell holds something, or the empty half (width 0) of a
+ * wide character that ended there or went to the next row: a line that fills the width exactly and then ends is joined
+ * to the next, which is rarer than a long URL wrapped at the pane's edge.
  */
 function continues(term: Terminal, y: number): boolean {
   const buffer = term.buffer.active;
   if (buffer.type !== 'normal' || y >= buffer.length - term.rows) return buffer.getLine(y + 1)?.isWrapped === true;
   const last = buffer.getLine(y)?.getCell(term.cols - 1);
-  return (last?.getCodepoint() ?? 0) !== 0;
+  return last !== undefined && (last.getCodepoint() !== 0 || last.getWidth() === 0);
 }
 
-/** Row y of the active buffer as the text of each of its cells. */
+/**
+ * Row y of the active buffer as the text of each of its cells. It reads the grid itself: a buffer line's own
+ * translateToString skips the cells nothing was written to, and knows only the first code point of a joined emoji.
+ */
 function rowCells(term: Terminal, y: number): string[] {
-  const line = term.buffer.active.getLine(y);
-  return Array.from({ length: line?.length ?? 0 }, (_, x) => line?.getCell(x)?.getChars() ?? '');
+  const grid = term.wasmTerm;
+  if (!grid) return [];
+  const row = y - (term.buffer.active.length - term.rows);
+  if (row >= 0) return (grid.getLine(row) ?? []).map((c, x) => cellText(c, () => grid.getGraphemeString(row, x)));
+  return (grid.getScrollbackLine(y) ?? []).map((c, x) => cellText(c, () => grid.getScrollbackGraphemeString(y, x)));
 }
