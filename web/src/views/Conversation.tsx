@@ -589,7 +589,7 @@ function ConversationView({
                   approvalWaiting={approvalWaiting}
                   escapeTaken={pageTakesEscape({
                     speaking: speaking || talk.phase === 'speaking',
-                    editing: revisions.editing !== undefined,
+                    editing: revisions.escapeLeaves,
                     prompt: question !== undefined,
                     comparing: comparing !== undefined,
                   })}

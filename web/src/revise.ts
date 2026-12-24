@@ -361,9 +361,17 @@ function putBack(editing: Editing, held: Held): Held {
   return { text, images: [...images, ...held.images], ...(returned ? { returned } : {}) };
 }
 
-/** Whether Escape in the composer's dock leaves the edit: one is open and nothing nearer (a menu) used the key. */
+/**
+ * Whether Escape is for the edit: one is open. Not once it is on its way: the engine would send it all the same, so the
+ * key is Stop's then.
+ */
+export function escapeLeavesEdit(state: Revising): boolean {
+  return state.editing !== undefined && !state.pending;
+}
+
+/** Whether this key in the composer's dock leaves the edit: Escape, when nothing nearer (a menu) used it. */
 export function leavesEdit(e: { key: string; defaultPrevented: boolean }, state: Revising): boolean {
-  return e.key === 'Escape' && !e.defaultPrevented && state.editing !== undefined;
+  return e.key === 'Escape' && !e.defaultPrevented && escapeLeavesEdit(state);
 }
 
 /**

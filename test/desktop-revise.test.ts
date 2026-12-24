@@ -672,6 +672,184 @@ describe('session.revise when something else is going on', () => {
   });
 });
 
+describe('a message sent again that waits for the model’s server', () => {
+  const IMAGE = 'iVBORw0KGgo=';
+  const STOPPED = 'Stopped before it was sent, so the conversation is as it was.';
+  let server: ReturnType<typeof held>;
+  beforeEach(() => {
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    server = held();
+    // Only the test ends the question: its own time limit never runs out.
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(new AbortController().signal);
+  });
+  afterEach(() => {
+    server.release();
+    vi.restoreAllMocks();
+  });
+
+  /** A conversation whose last message came with an image, and a server that says no more about images from now on. */
+  async function imageTurn(mode: 'chat' | 'code' = 'chat', cwd = projectDir()) {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode })).sessionId as string;
+    if (mode === 'code') await a.result('session.setAuto', { sessionId, auto: true });
+    await a.result('turn.submit', { sessionId, text: 'what is this?', images: [IMAGE] });
+    await waitFor(() => a.ended() === 1, 'the turn with the image to end');
+    fake.showing = server.until;
+    return { a, sessionId };
+  }
+  const isBusy = async (a: ReturnType<typeof client>, sessionId: string) =>
+    (await a.result('session.snapshot', { sessionId })).busy;
+  /** What the status frames told a page since `from`: whether quail is working. */
+  const told = (a: ReturnType<typeof client>, from: number) =>
+    a.events().flatMap((f) => {
+      const c = f.seq > from && f.controller?.kind === 'status.changed' ? f.controller : undefined;
+      return c?.busy === undefined ? [] : [c.busy];
+    });
+
+  it.each([
+    ['an edit', 'session.revise', { action: 'edit', turn: 1, text: 'and what is this?' }],
+    ['a retry', 'session.revise', { action: 'retry' }],
+  ])('Stop ends the wait of %s, and the conversation is as it was', async (_what, method, params) => {
+    fake.script = [{ content: 'A cat.' }];
+    const { a, sessionId } = await imageTurn();
+    const before = store.loadSession(sessionId)!.messages;
+    const from = a.events().at(-1)!.seq;
+    const revised = a.call(method, { sessionId, ...params });
+    await waitFor(() => told(a, from).at(-1) === true, 'the page to hear that quail is working');
+    expect(await isBusy(a, sessionId)).toBe(true);
+    // The page's Stop: no turn runs, so it is for none.
+    expect(await a.result('turn.interrupt', { sessionId, turnId: null })).toEqual({ interrupted: true });
+    expect(await revised).toMatchObject({ ok: false, error: { code: 'unavailable', message: STOPPED } });
+    expect(told(a, from)).toEqual([true, false]);
+    expect(await isBusy(a, sessionId)).toBe(false);
+    expect(a.userBlocks()).toEqual([[1, 'what is this?']]);
+    expect(a.events().some((f) => f.controller?.kind === 'transcript.reset')).toBe(false);
+    expect(store.loadSession(sessionId)!.messages).toEqual(before);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('Stop ends the wait of a /retry typed in the composer, and the files are as the turn left them', async () => {
+    await hubWith({ checkpoints: true });
+    const cwd = projectDir();
+    fake.script = [
+      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'cat.txt', content: 'cat' } } }] },
+      { content: 'A cat.' },
+    ];
+    const { a, sessionId } = await imageTurn('code', cwd);
+    const retried = a.call('command.invoke', { sessionId, line: '/retry' });
+    await waitFor(() => told(a, 0).at(-1) === true, 'the page to hear that quail is working');
+    await a.result('turn.interrupt', { sessionId, turnId: null });
+    expect((await retried).ok).toBe(true);
+    expect(a.texts().at(-1)).toBe(STOPPED);
+    expect(a.userBlocks()).toEqual([[1, 'what is this?']]);
+    expect(readFileSync(join(cwd, 'cat.txt'), 'utf8')).toBe('cat');
+    expect(savedTexts(sessionId)).toEqual(['what is this?']);
+  });
+
+  it('what is sent meanwhile waits behind it, and /clear is refused', async () => {
+    fake.script = [{ content: 'A cat.' }, { content: 'Still a cat.' }, { content: 'Grey.' }];
+    const { a, sessionId } = await imageTurn();
+    const revised = a.call('session.revise', { sessionId, action: 'retry' });
+    await waitFor(() => told(a, 0).at(-1) === true, 'the page to hear that quail is working');
+    const next = { sessionId, text: 'what colour is it?', queue: true };
+    expect(await a.result('turn.submit', next)).toEqual({ queued: true });
+    expect(await a.call('command.invoke', { sessionId, line: '/clear' })).toMatchObject({
+      ok: false,
+      error: { code: 'busy', message: expect.stringContaining('until quail has got a message ready') },
+    });
+    server.release();
+    expect(await revised).toMatchObject({ ok: true, result: { action: 'retry', turn: 1 } });
+    await waitFor(() => a.texts().includes('Grey.'), 'the message that waited to be answered');
+    expect(a.userBlocks()).toEqual([
+      [1, 'what is this?'],
+      [2, 'what colour is it?'],
+    ]);
+  });
+
+  it('what is sent meanwhile goes once the message is refused, and after Stop it waits for the owner', async () => {
+    fake.script = [{ content: 'A cat.' }, { content: 'Grey.' }];
+    const { a, sessionId } = await imageTurn();
+    const retryWhileSending = async (text: string) => {
+      const from = a.events().at(-1)!.seq;
+      const retried = a.call('session.revise', { sessionId, action: 'retry' });
+      await waitFor(() => told(a, from).at(-1) === true, 'the page to hear that quail is working');
+      expect(await a.result('turn.submit', { sessionId, text, queue: true })).toEqual({ queued: true });
+      return { retried };
+    };
+    const stopped = await retryWhileSending('what colour is it?');
+    await a.result('turn.interrupt', { sessionId, turnId: null });
+    expect((await stopped.retried).ok).toBe(false);
+    expect(await a.result('queue.recall', { sessionId })).toMatchObject({ text: 'what colour is it?' });
+
+    // The server's answer is that the model sees no images, so the retry can't go.
+    const refused = await retryWhileSending('how old is it?');
+    fake.capabilities = ['completion', 'tools'];
+    server.release();
+    expect((await refused.retried).ok).toBe(false);
+    await waitFor(() => a.texts().includes('Grey.'), 'the message that waited to be answered');
+    expect(a.userBlocks().map(([, text]) => text)).toEqual(['what is this?', 'how old is it?']);
+  });
+
+  it('what is sent meanwhile goes too when the retry is refused for its files after all', async () => {
+    await hubWith({ checkpoints: true });
+    const cwd = projectDir();
+    fake.script = [
+      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'cat.txt', content: 'cat' } } }] },
+      { content: 'A cat.' },
+      { content: 'Grey.' },
+    ];
+    const { a, sessionId } = await imageTurn('code', cwd);
+    writeFileSync(join(cwd, 'cat.txt'), 'my own cat');
+    const from = a.events().at(-1)!.seq;
+    const retried = a.call('session.revise', { sessionId, action: 'retry' });
+    await waitFor(() => told(a, from).at(-1) === true, 'the page to hear that quail is working');
+    await a.result('turn.submit', { sessionId, text: 'what colour is it?', queue: true });
+    server.release();
+    expect(await retried).toMatchObject({ ok: false, error: { message: expect.stringContaining('cat.txt') } });
+    await waitFor(() => a.texts().includes('Grey.'), 'the message that waited to be answered');
+    expect(readFileSync(join(cwd, 'cat.txt'), 'utf8')).toBe('my own cat');
+  });
+
+  it('Stop ends the hooks an edit waits for', async () => {
+    const started = join(root, 'hook-started');
+    const command = `grep -q reworded || exit 0; touch ${JSON.stringify(started)}; sleep 20`;
+    await hubWith({ hooks: [{ event: 'UserPromptSubmit', command }] });
+    const { a, sessionId } = await threeTurns();
+    const revised = a.call('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, reworded' });
+    await waitFor(() => existsSync(started), 'the hook to run');
+    expect(await a.result('turn.interrupt', { sessionId, turnId: null })).toEqual({ interrupted: true });
+    expect(await revised).toMatchObject({ ok: false, error: { message: STOPPED } });
+    expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third']);
+  });
+
+  it('closing the conversation ends the wait, and nothing is sent', async () => {
+    fake.script = [{ content: 'A cat.' }];
+    const { a, sessionId } = await imageTurn();
+    const revised = a.call('session.revise', { sessionId, action: 'retry' });
+    await waitFor(() => told(a, 0).at(-1) === true, 'the page to hear that quail is working');
+    await a.result('session.close', { sessionId });
+    expect((await revised).ok).toBe(false);
+    expect(savedTexts(sessionId)).toEqual(['what is this?']);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a message without an image is sent again at once, though the conversation holds one', async () => {
+    fake.script = [{ content: 'A cat.' }, { content: 'Grey.' }, { content: 'Still grey.' }, { content: 'Two.' }];
+    const { a, sessionId } = await imageTurn();
+    // The mocked limit is five seconds, and the answer is on the page long before.
+    const answered = async (text: string) => {
+      await vi.waitFor(() => expect(a.texts()).toContain(text), 3000);
+      await vi.waitFor(async () => expect(await isBusy(a, sessionId)).toBe(false), 3000);
+    };
+    await a.result('turn.submit', { sessionId, text: 'what colour is it?' });
+    await answered('Grey.');
+    await a.result('session.revise', { sessionId, action: 'retry' });
+    await answered('Still grey.');
+    await a.result('session.revise', { sessionId, action: 'edit', turn: 2, text: 'how old is it?' });
+    await answered('Two.');
+  });
+});
+
 describe('a turn that wrote files, in the hub', () => {
   const write = (name: string) => ({
     tool_calls: [{ function: { name: 'write_file', arguments: { path: `${name}.txt`, content: name } } }],

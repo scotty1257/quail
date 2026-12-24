@@ -10,7 +10,7 @@ import { Conversation } from '../web/src/views/Conversation';
  * that keeps its props, and the hook a stand-in whose pieces the test can recognise.
  */
 const seen = vi.hoisted(() => ({ composer: {} as Record<string, unknown>, revisions: {} as Record<string, unknown> }));
-const hook = vi.hoisted(() => ({ onDockKeyDown: () => {} }));
+const hook = vi.hoisted(() => ({ onDockKeyDown: () => {}, escapeLeaves: true }));
 vi.mock('../web/src/views/Composer', () => ({
   Composer: (props: Record<string, unknown>) => {
     seen.composer = props;
@@ -25,6 +25,7 @@ vi.mock('../web/src/views/Revise', () => ({
       onDockKeyDown: hook.onDockKeyDown,
       bar: null,
       editing: 'u1',
+      escapeLeaves: hook.escapeLeaves,
     };
   },
 }));
@@ -43,6 +44,17 @@ describe('the conversation page and its revisions', () => {
     expect(seen.composer.controller).toBeDefined();
     expect(seen.revisions.composer).toBe(seen.composer.controller);
     expect(seen.composer.onSend).toBeUndefined();
+  });
+
+  it.each([
+    ['is the edit’s while it is open', true],
+    ['is Stop’s once the edit is on its way', false],
+  ])('Escape %s', (_whose, escapeLeaves) => {
+    hook.escapeLeaves = escapeLeaves;
+    const state = emptyConversation();
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
+    renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's' }));
+    expect(seen.composer.escapeTaken).toBe(escapeLeaves);
   });
 
   it('marks the message being edited in the transcript', () => {

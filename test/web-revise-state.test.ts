@@ -276,6 +276,11 @@ describe('Escape in the composer', () => {
     expect(leavesEdit({ key: 'Enter', defaultPrevented: false }, editing)).toBe(false);
     expect(leavesEdit({ key: 'Escape', defaultPrevented: false }, revising('s1'))).toBe(false);
   });
+
+  it('leaves the edit alone once it is on its way: it would be sent all the same, so Escape is Stop’s', () => {
+    const sent = run([edit(TWO, 'u1'), { type: 'sending' }, { type: 'pending', on: true }]).state;
+    expect(leavesEdit({ key: 'Escape', defaultPrevented: false }, sent)).toBe(false);
+  });
 });
 
 type Revisions = ReturnType<typeof useRevisions>;
@@ -411,6 +416,16 @@ describe('the revisions hook', () => {
     expect(d.composer.onSend).toBeUndefined();
     // With nothing being edited, Escape is the composer's.
     expect(d.key('Escape')).toBe(false);
+  });
+
+  it('leaves Escape to Stop once the edit is on its way, and keeps the edit open for its words to come back to', () => {
+    const d = drive(TWO, { hold: true });
+    d.press('u1', 'edit');
+    expect(d.revisions.escapeLeaves).toBe(true);
+    void d.composer.onSend?.('Fix the lexer', []);
+    expect(d.revisions.escapeLeaves).toBe(false);
+    expect(d.key('Escape')).toBe(false);
+    expect(d.composer.onSend).toBeTypeOf('function');
   });
 
   it("puts in place of the box's contents, images too, and gives the draft back after the edit", async () => {

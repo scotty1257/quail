@@ -135,6 +135,9 @@ export const refusal = (reason: RefusalReason, message: string, tone?: Refusal['
 /** What a revision gets while a turn is still running. */
 export const STILL_WORKING = 'quail is still working. Stop it with Esc, then try again.';
 
+/** What a retry or an edit gets when it was stopped while its message was got ready: nothing has changed yet. */
+export const STOPPED_BEFORE_SENT = 'Stopped before it was sent, so the conversation is as it was.';
+
 /** `message 3` or `messages 3 to 5`. */
 const span = (first: number, last: number) => (first === last ? `message ${first}` : `messages ${first} to ${last}`);
 

@@ -8,6 +8,7 @@ import {
   type VisionCheck,
   visionRefusal,
 } from '../agent/ready';
+import { STOPPED_BEFORE_SENT } from '../agent/revise';
 import { type ApprovalAnswer, blockedByHook, type PromptHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
@@ -57,9 +58,6 @@ import { abovePrompt, chromeLayout, PROMPT_BESIDE_BOX_MIN_ROWS, promptLines, tra
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
 const TERMINAL: Sender = { barePaths: true };
-
-/** Said when the user stops a message of /retry or /edit that was still being readied. */
-const STOPPED = 'Stopped before it was sent, so the conversation is as it was.';
 
 export interface AppProps {
   session: Session;
@@ -501,10 +499,11 @@ export function App({
     };
     const check = async (): Promise<{ ready: PreparedMessage; hooked: PromptHook } | { refused: string }> => {
       const ready = await readyMessage(s, draft, TERMINAL, (...ask) => waitFor('images', () => visionRefusal(...ask)));
-      if ('refused' in ready || signal.aborted) return { refused: 'refused' in ready ? ready.refused : STOPPED };
+      if ('refused' in ready || signal.aborted)
+        return { refused: 'refused' in ready ? ready.refused : STOPPED_BEFORE_SENT };
       const hasHooks = s.settings.hooks.some((h) => h.event === 'UserPromptSubmit');
       const hooked = hasHooks ? await waitFor('hooks', () => s.promptHook(ready.text, signal)) : { outcome: undefined };
-      if (!hooked || signal.aborted) return { refused: STOPPED };
+      if (!hooked || signal.aborted) return { refused: STOPPED_BEFORE_SENT };
       return hooked.outcome?.block ? { refused: blockedByHook(hooked.outcome.block) } : { ready, hooked };
     };
     const checked = await check().catch((e: unknown) => {

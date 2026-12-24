@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
 import { type Sender as MessageSender, type Readied, readyMessage, visionRefusal } from '../agent/ready';
-import { type RefusalReason, titleFromText, userTurns } from '../agent/revise';
+import { type RefusalReason, STOPPED_BEFORE_SENT, titleFromText, userTurns } from '../agent/revise';
 import {
   type AgentEvent,
   type ApprovalAnswer,
@@ -716,7 +716,11 @@ export class SessionHost {
     // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
     const outcome = findBuiltin(cmd) ? await runCommand(this.commandHost(live, sender, requestId), line) : 'unknown';
     this.contextChanged(live);
-    if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
+    if (outcome === 'ran') {
+      // Sent while /retry or /edit got its message ready, and that one did not go after all.
+      this.runQueued(live);
+      return ok<'command.invoke'>({ ran: true });
+    }
     if (outcome === 'busy') return busy(mustWait(live, cmd));
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
@@ -879,8 +883,18 @@ export class SessionHost {
     return ok<'copy.done'>({ accepted: true });
   }
 
-  /** The front end a slash command sees in a client: everything goes out as frames to whoever is watching. */
+  /**
+   * The front end a slash command sees in a client. It holds the conversation while a message is got ready to be sent
+   * again (`readying`), so that Stop gives the message up before the command has changed anything.
+   */
   private commandHost(live: Live, sender: Sender, requestId: string): CommandHost {
+    const stop = new AbortController();
+    const host = this.clientHost(live, sender, requestId, stop.signal);
+    return { ...host, prepare: (text, o) => this.readying(live, stop, () => host.prepare(text, o)) };
+  }
+
+  /** What commandHost's commands do: everything goes out as frames to whoever is watching. */
+  private clientHost(live: Live, sender: Sender, requestId: string, stop: AbortSignal): ClientHost {
     const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
@@ -932,7 +946,8 @@ export class SessionHost {
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
         const ready = await readyMessage(live.session, draft, messageSender(sender));
         if ('refused' in ready) return ready;
-        const hooked = await live.session.promptHook(ready.text);
+        if (stop.aborted) return { refused: STOPPED_BEFORE_SENT };
+        const hooked = await live.session.promptHook(ready.text, stop);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
         const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread, notAttached };
@@ -977,6 +992,38 @@ export class SessionHost {
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
     };
+  }
+
+  /**
+   * The message of /retry, /edit or session.revise, once `work` has it ready. The model's server can be asked whether
+   * the model sees images, and the UserPromptSubmit hooks run: meanwhile quail is working, what is sent waits, and Stop
+   * ends it. Most messages are ready at once, and hold nothing.
+   */
+  private async readying<T extends object>(
+    live: Live,
+    stop: AbortController,
+    work: () => Promise<T>,
+  ): Promise<T | { refused: string }> {
+    const holding = setImmediate(() => (live.closing ? stop.abort() : this.hold(live, stop, 'resending')));
+    let ready: T | { refused: string } = { refused: STOPPED_BEFORE_SENT };
+    try {
+      ready = (await unlessStopped(stop.signal, work)) ?? ready;
+      return ready;
+    } finally {
+      clearImmediate(holding);
+      if (live.working.has(stop)) {
+        this.release(live, stop);
+        if ('refused' in ready) this.freed(live, stop.signal);
+        else this.idleUnlessSent(live);
+      }
+    }
+  }
+
+  /** Tells the clients that quail is idle, unless a message that is ready is sent at once: then it works on. */
+  private idleUnlessSent(live: Live): void {
+    setImmediate(() => {
+      if (!held(live) && !live.closing) this.statusChanged(live, { busy: false });
+    });
   }
 
   /**
@@ -1040,6 +1087,8 @@ export class SessionHost {
     // A cut changes the count. After a refusal nothing changed and this sends nothing, so it need not ask which.
     this.contextChanged(live);
     if (outcome.ok) return ok<'session.revise'>({ action: outcome.action, turn: outcome.turn, later: outcome.later });
+    // Sent while this message was got ready, to go after it.
+    this.runQueued(live);
     // The engine's sentence names the terminal's key; a page has a Stop button.
     if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
     return failure(REFUSAL_CODES[outcome.reason], outcome.message);
@@ -1545,8 +1594,14 @@ const SAY_HELP = 'read finished answers aloud on this device: /say, /say stop';
 const BRIEFING_STOPPED =
   "You stopped today's briefing while it gathered its data. To try again, choose Today's briefing on the New page.";
 
-/** What a command that holds the conversation can be doing: changing it (CommandHost.working), or writing a message. */
-type WorkingPhase = Parameters<CommandHost['working']>[0] | 'preparing';
+/**
+ * What a command that holds the conversation can be doing: changing it (CommandHost.working), writing a message, or
+ * getting one ready to be sent again (CommandHost.prepare).
+ */
+type WorkingPhase = Parameters<CommandHost['working']>[0] | 'preparing' | 'resending';
+
+/** A client's CommandHost, which always gets a message ready before a command cuts the conversation. */
+type ClientHost = CommandHost & Required<Pick<CommandHost, 'prepare'>>;
 
 /** What a command wrote for the model, with what to tell the owner of it, or why it could not. */
 type Written = { text: string; notice?: string } | { error: string };
@@ -1555,6 +1610,7 @@ type Written = { text: string; notice?: string } | { error: string };
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
   preparing: { command: '', doing: 'preparing a command', done: 'prepared a command' },
+  resending: { command: '', doing: 'getting a message ready', done: 'got a message ready' },
 };
 
 /**

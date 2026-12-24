@@ -171,12 +171,17 @@ describe('the line above the composer while a message is edited', () => {
     const said: string[] = [];
     const line = 'Editing your message. Send replaces it and its answer; Cancel leaves it as it was.';
     const html = renderToStaticMarkup(
-      createElement(EditingBar, { line, onCancel: () => said.push('cancel') }) as ReactNode,
+      createElement(EditingBar, { line, sent: false, onCancel: () => said.push('cancel') }) as ReactNode,
     );
     expect(html).toContain(line);
     expect(seen.buttons.map((b) => b.label)).toEqual(['Cancel edit']);
     press('Cancel edit');
     expect(said).toEqual(['cancel']);
+  });
+
+  it('offers no Cancel once the edit is on its way: only Stop can keep it from the model', () => {
+    renderToStaticMarkup(createElement(EditingBar, { line: '', sent: true, onCancel: () => {} }) as ReactNode);
+    expect(seen.buttons.map((b) => [b.label, b.isDisabled])).toEqual([['Cancel edit', true]]);
   });
 });
 

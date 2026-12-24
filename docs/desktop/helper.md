@@ -445,6 +445,12 @@ that `asked` names as its own.
 A stop for a command (`turnId: null`) can arrive when the command's message has just begun to run. It then stops nothing
 and answers `interrupted: false`. A client that sees by then that the turn running began as that command stops that turn.
 
+A `retry` or an `edit` (`session.revise`, or typed as a command) holds the conversation too while its message is got
+ready, when that takes a moment: the model's server is asked whether the model sees images, or a `UserPromptSubmit`
+hook runs. `turn.interrupt` ends that wait. `session.revise` is then refused as `unavailable`, and the conversation
+and its files are as they were. What was sent meanwhile with `queue: true` goes after the message, or in its place
+when it is refused.
+
 While a command that holds the conversation writes its message, the `status.changed` with `busy: true` names it in
 `command`: its line, as it was typed. A client shows that line as the newest message until `turn.started` brings the
 message, or a `busy` without `command` says that none came. A command that is ready at once is not announced. After a

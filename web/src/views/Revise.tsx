@@ -11,6 +11,7 @@ import {
   deleteQuestion,
   editingLine,
   editPlan,
+  escapeLeavesEdit,
   type Held,
   leavesEdit,
   type Revising,
@@ -88,16 +89,16 @@ export function DeleteConfirm({
  * The line above the composer while it holds a message being edited, as the terminal titles its /edit box: what Send
  * and Cancel do, and that the message's images stay attached when it has any this page knows of. Send is the
  * composer's own (Enter too); Cancel, like Escape, leaves the message as it was. Which message it is shows in the
- * transcript, where its bubble is marked.
+ * transcript, where its bubble is marked. Once it is `sent`, only Stop can keep it from the model.
  */
-export function EditingBar({ onCancel, line }: { onCancel: () => void; line: string }): ReactNode {
+export function EditingBar({ onCancel, line, sent }: { onCancel: () => void; line: string; sent: boolean }): ReactNode {
   return (
     <div className="editing-bar">
       <span className="editing-bar-icon" aria-hidden="true">
         <Icon icon={EditPencil} />
       </span>
       <span className="editing-bar-text">{line}</span>
-      <Button size="sm" variant="ghost" label="Cancel edit" onClick={onCancel}>
+      <Button size="sm" variant="ghost" label="Cancel edit" isDisabled={sent} onClick={onCancel}>
         Cancel
       </Button>
     </div>
@@ -333,11 +334,11 @@ export function useRevisions({
   };
   /** The editing bar, saying the message's images stay attached when this page sent it with some. */
   const editingBar = () => {
-    const { editing, sessionId: id } = store.current;
+    const { editing, pending, sessionId: id } = store.current;
     if (!editing) return undefined;
     const images = sentImages(id, latest.current.blocks).get(editing.id)?.length ?? 0;
     const line = editingLine(editing, latest.current.blocks, images);
-    return <EditingBar line={line} onCancel={() => step({ type: 'cancel' })} />;
+    return <EditingBar line={line} sent={pending} onCancel={() => step({ type: 'cancel' })} />;
   };
   return {
     actionsFor,
@@ -347,6 +348,10 @@ export function useRevisions({
     /** Read when the page draws the dock; a getter, so a test driving the hook sees the state as it is now. */
     get bar() {
       return editingBar();
+    },
+    /** Whether Escape leaves an edit now, so that it stops no turn (pageTakesEscape). */
+    get escapeLeaves() {
+      return escapeLeavesEdit(store.current);
     },
     /** The block of the message being edited, which the transcript marks. */
     editing: state.editing?.id,
