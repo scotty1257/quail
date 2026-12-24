@@ -133,11 +133,14 @@ export function useShownFor(what: unknown): () => number {
  * key that opened the box or closed the one over it, held, must not go on in it. Enter sent what was there: a command
  * that was to be edited first ran as it was, and a half-written message went out. An `e` or a digit was typed into the
  * command (`rm -rf build1eee`).
+ *
+ * With `typing` the key only adds to the text. One typed right after `fg`, before quail has drawn the box again, may do
+ * that: the box shows it. An Enter may not send what nobody could see (whileAway).
  */
-export function useHeldSinceBefore(active: boolean): () => boolean {
+export function useHeldSinceBefore(active: boolean): (key?: { typing?: boolean }) => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
   useLayoutEffect(() => {
     since.current = active ? clock() : Number.POSITIVE_INFINITY;
   }, [active]);
-  return () => presses.down < Math.max(since.current, screenSince);
+  return ({ typing = false } = {}) => presses.down < (typing ? since.current : Math.max(since.current, screenSince));
 }

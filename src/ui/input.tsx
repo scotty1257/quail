@@ -384,7 +384,7 @@ export function TextInput({
         return;
       }
       if (key.escape || key.pageUp || key.pageDown) return;
-      if (input && !heldSinceBefore()) insert(input.replace(/\r\n?/g, '\n'));
+      if (input && !heldSinceBefore({ typing: true })) insert(input.replace(/\r\n?/g, '\n'));
     },
     { isActive: active },
   );
