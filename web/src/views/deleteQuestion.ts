@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { SessionRow } from '../../../src/engine/protocol/results';
 import { confirmText, type DeleteQuestion } from '../sessions';
 import { commandsRunningIn } from '../terminal/live';
+import { draftsIn } from '../unsent';
 
 /**
  * The question before a delete, for a list's dialog: `ask` opens it on some rows, once the app has said what runs in
@@ -17,7 +18,7 @@ export function useDeleteQuestion<Row extends Pick<SessionRow, 'id' | 'title'>>(
   const question = useRef<DeleteQuestion>(undefined);
   const ask = useCallback(async (rows: Row[]) => {
     const running = await commandsRunningIn(rows.map((row) => row.id));
-    question.current = confirmText(rows, running);
+    question.current = confirmText(rows, running, draftsIn(rows.map((row) => row.id)));
     setAsking(rows);
   }, []);
   const close = useCallback(() => setAsking(undefined), []);

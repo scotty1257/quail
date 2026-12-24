@@ -10,12 +10,13 @@ import { createErrorLine } from '../web/src/errorline';
 import { catchDroppedFiles } from '../web/src/filedrop';
 import { leave } from '../web/src/foot';
 import {
+  deletesHere,
   forgetUnsent,
-  forgetUnsentIn,
   forgetUnsentOnSignOut,
   leftIn,
   leftLine,
   MAX_UNSENT_CHARS,
+  moveDeleted,
   movedFrom,
   moveHome,
   unsentStore,
@@ -319,6 +320,41 @@ describe('what is left in a conversation that is gone', () => {
     expect(leftLine(movedFrom('b'))).toBe('An image of a message that was waiting did not go along. Attach it again.');
   });
 
+  it('stands below what New’s box holds, on the page or not', () => {
+    unsentStore.keep(undefined, { text: 'my new idea', attached: [] });
+    moveHome('a', { text: 'one', attached: [] });
+    const home = composer(undefined);
+    expect(home.text()).toBe('my new idea\n\none');
+    moveHome('b', { text: 'two', attached: [] });
+    expect(home.text()).toBe('my new idea\n\none\n\ntwo');
+  });
+
+  it('moves when another device deletes a conversation that is not on the page, and New says so', () => {
+    unsentStore.keep('a', { text: 'half a thought', attached: [] });
+    moveDeleted('a', { queue: ['count the owls'], queueImages: [2] });
+    moveDeleted('b');
+    const errors: string[] = [];
+    const home = composer(undefined, { onError: (m) => errors.push(m) });
+    expect(home.text()).toBe('count the owls\n\nhalf a thought');
+    expect(errors).toEqual([
+      'A conversation you had left something unsent in was deleted. What you had not sent is in the message box on New. 2 images of messages that were waiting did not go along. Attach them again.',
+    ]);
+  });
+
+  it('is said when the question before the delete named only a draft and messages were waiting too', () => {
+    const errors: string[] = [];
+    composer(undefined, { onError: (m) => errors.push(m) });
+    const asked = [deletesHere('a'), deletesHere('b')];
+    unsentStore.keep('a', { text: 'half a thought', attached: [] });
+    moveDeleted('a');
+    expect(errors).toEqual([]);
+    moveDeleted('b', { queue: ['count the owls'] });
+    expect(errors).toEqual([
+      'A conversation you had left something unsent in was deleted. What you had not sent is in the message box on New.',
+    ]);
+    for (const done of asked) done();
+  });
+
   it('is no longer said to be on New once it has left the box there', () => {
     moveHome('a', { text: 'one', attached: [] });
     moveHome('b', { text: 'two', attached: [], dropped: 1 });
@@ -415,14 +451,17 @@ describe('a composer the owner has left', () => {
     ]);
   });
 
-  it('does not say a message is back in a conversation deleted while its send was out', async () => {
+  it('gives New a message whose conversation was deleted while its send was out', async () => {
     const errors: string[] = [];
     const fail = sendingFromA(errors);
     composer('b', { onError: (m) => errors.push(m) });
-    forgetUnsentIn('a');
+    moveDeleted('a');
     await fail();
-    expect(errors).toEqual(['A message was not sent, because its conversation was deleted.']);
+    expect(errors).toEqual([
+      'A message was not sent, because its conversation is gone. It is in the message box on New.',
+    ]);
     expect(unsentStore.get('a')).toBeUndefined();
+    expect(unsentStore.get()?.text).toBe('first try');
   });
 
   it('shows a send that failed between the first draw of the next box and its connecting', async () => {

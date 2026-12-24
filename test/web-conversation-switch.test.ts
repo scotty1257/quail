@@ -34,16 +34,21 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
   useChatLayoutContext: () => null,
 }));
 
-/** The microphone: how many recordings are open. */
-const mic = vi.hoisted(() => ({ open: 0 }));
+/** The microphone: how many recordings are open, what the detector says of the newest, and the words it comes to. */
+const mic = vi.hoisted(() => ({
+  open: 0,
+  speech: (_event: 'start' | 'end') => {},
+  words: async (): Promise<string> => '',
+}));
 vi.mock('../web/src/voice/listen', () => ({
-  listen: async () => {
+  listen: async (_request: unknown, on: { onSpeech?: typeof mic.speech }) => {
     mic.open += 1;
+    mic.speech = on.onSpeech ?? (() => {});
     const close = () => void (mic.open -= 1);
     return {
-      finish: async () => {
+      finish: () => {
         close();
-        return '';
+        return mic.words();
       },
       cancel: close,
     };
@@ -290,6 +295,111 @@ describe('a conversation deleted on another device while it is on screen', () =>
     expect(stopSpeaking).toHaveBeenCalled();
     await p.leave();
     expect(mic.open).toBe(0);
+  });
+
+  const TALK = 'Talk: speak and hear the answers';
+  const NOT_SENT = 'A message was not sent, because its conversation is gone. It is in the message box on New.';
+
+  /** What is said to New's box as it comes on the page. */
+  async function saidOnNew() {
+    const { unsentStore } = await import('../web/src/unsent');
+    const said: string[] = [];
+    unsentStore.live(undefined, { add: () => {}, error: (m) => said.push(m) })();
+    return said;
+  }
+
+  /** Makes the engine write down what is said next, once the returned function gives it the words, or an error. */
+  function writesDown() {
+    let settle: (words: string | Error) => void = () => {};
+    const words = new Promise<string>((resolve, reject) => {
+      settle = (w) => (typeof w === 'string' ? resolve(w) : reject(w));
+    });
+    mic.words = () => words;
+    return (w: string | Error) => act(async () => settle(w));
+  }
+
+  it('takes along what was said in Talk and was still being written down, and sends nothing', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('start'));
+    await act(async () => mic.speech('end'));
+    await p.goes();
+    await written(' count the owls ');
+    expect(p.unsentStore.get()?.text).toBe('count the owls');
+    expect(p.container.textContent).toContain(GOES_ALONG);
+    expect(p.asked).not.toContain('turn.submit');
+    await p.leave();
+    expect(await saidOnNew()).toEqual([NOT_SENT]);
+  });
+
+  it('takes along a sentence it cut off, and nothing when nobody was speaking', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('start'));
+    await p.goes();
+    expect(mic.open).toBe(0);
+    await written('count the');
+    expect(p.unsentStore.get()?.text).toBe('count the');
+    await p.leave();
+
+    const quiet = await shown(undefined, { voice: true });
+    writesDown();
+    mic.words = async () => 'Thank you.';
+    await quiet.click(TALK);
+    await quiet.goes();
+    expect(mic.open).toBe(0);
+    expect(quiet.unsentStore.get()).toBeUndefined();
+    await quiet.leave();
+  });
+
+  it('takes along what was said in Talk and was on its way', async () => {
+    const p = await shown(undefined, { voice: true });
+    mic.words = async () => 'count the owls';
+    await p.click(TALK);
+    await act(async () => mic.speech('end'));
+    expect(p.asked).toContain('turn.submit');
+    await p.goes();
+    await p.refuse();
+    expect(p.unsentStore.get()?.text).toBe('count the owls');
+    await p.leave();
+    expect(await saidOnNew()).toEqual([NOT_SENT]);
+  });
+
+  it('says that what was said could not be written down', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click(TALK);
+    await act(async () => mic.speech('end'));
+    await p.goes();
+    await written(new Error('The speech model stopped.'));
+    expect(p.container.textContent).toContain('What you said last was not written down: The speech model stopped.');
+    await p.leave();
+  });
+
+  it('says on New that dictated words could not be written down once their box had gone', async () => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.click('Record a message');
+    await p.goes();
+    await p.leave();
+    await written(new Error('The speech model stopped.'));
+    expect(await saidOnNew()).toEqual(['What you said last was not written down: The speech model stopped.']);
+  });
+
+  it.each(['recorded', 'written down'])('takes along what was being %s for the message box', async (when) => {
+    const p = await shown(undefined, { voice: true });
+    const written = writesDown();
+    await p.write('half a thought');
+    await p.click('Record a message');
+    expect(mic.open).toBe(1);
+    if (when === 'written down') await p.click('Stop recording and write it down (Enter). Escape cancels.');
+    await p.goes();
+    expect(mic.open).toBe(0);
+    await written('and the owls');
+    expect(p.unsentStore.get()?.text).toBe('half a thought\n\nand the owls');
+    await p.leave();
   });
 
   it('takes along a message that was on its way, and says so as it comes back', async () => {

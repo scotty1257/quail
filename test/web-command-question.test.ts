@@ -3,7 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, EventFrame } from '../web/src/connection';
 import { nextAnswer } from '../web/src/questionfocus';
-import { forgetUnsentIn } from '../web/src/unsent';
+import { unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -70,7 +70,7 @@ afterEach(async () => {
   win.document.activeElement = win.document.body;
   touch = false;
   vi.useRealTimers();
-  forgetUnsentIn('s');
+  unsentStore.keep('s', { text: '', attached: [] });
 });
 afterAll(() => vi.unstubAllGlobals());
 

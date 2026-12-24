@@ -19,9 +19,11 @@ vi.mock('../web/src/voice/listen', () => ({
 const win = installFakeWindow();
 
 const sent: [string, unknown][] = [];
+let refusal: Error | undefined;
 const input: TalkInput = {
   request: (async (method: string, params: unknown) => {
     sent.push([method, params]);
+    if (refusal) throw refusal;
     return { queued: true };
   }) as never,
   sessionId: 's',
@@ -52,4 +54,27 @@ it('asks for what was said to be queued, though the page thinks quail is idle', 
   await act(async () => mic.speech('end'));
   await act(async () => root.unmount());
   expect(sent).toEqual([['turn.submit', { sessionId: 's', text: 'what is next today', spoken: true, queue: true }]]);
+});
+
+it('puts what was said in the message box when it could not be sent, and says why', async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { useTalk } = await import('../web/src/voice/useTalk');
+  const { unsentStore } = await import('../web/src/unsent');
+  const added: string[] = [];
+  const said: string[] = [];
+  const left = unsentStore.live('s', { add: (late) => added.push(late.text), error: (m) => said.push(m) });
+  refusal = new Error('Quail is stopping.');
+  let talk: Talk | undefined;
+  const keep = (t: Talk) => {
+    talk = t;
+  };
+  const root = createRoot(win.document.createElement('div') as unknown as Element);
+  await act(async () => root.render(createElement(Harness, { useTalk, keep })));
+  await act(async () => talk?.toggle());
+  await act(async () => mic.speech('end'));
+  expect(talk?.phase).toBe('off');
+  expect(added).toEqual(['what is next today']);
+  expect(said).toEqual(['Quail is stopping.']);
+  await act(async () => root.unmount());
+  left();
 });

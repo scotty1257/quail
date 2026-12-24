@@ -10,7 +10,7 @@ import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
 import { liveTerminals } from './terminal/live';
 import { setTerminalOpen } from './terminal/pane';
-import { forgetUnsentIn } from './unsent';
+import { deletesHere, moveDeleted } from './unsent';
 
 type Request = Connection['request'];
 
@@ -665,7 +665,7 @@ export interface DeleteOutcome {
 /**
  * Deletes conversations one at a time, each with the request a row's Delete sends. A list is not sent in one
  * request: the engine refuses a whole request when one conversation in it is open, and the rest should still go.
- * A refusal is kept with its reason and the next one is tried. What this window kept for one that is gone goes too.
+ * A refusal is kept with its reason and the next one is tried. What was unsent in one that is gone moves to New.
  */
 export async function deleteEach(
   request: Request,
@@ -674,6 +674,7 @@ export async function deleteEach(
 ): Promise<DeleteOutcome> {
   const outcome: DeleteOutcome = { deleted: [], gone: [], failed: [] };
   for (const [i, id] of ids.entries()) {
+    const asked = deletesHere(id);
     try {
       await request('sessions.delete', { sessionIds: [id] });
       outcome.deleted.push(id);
@@ -687,15 +688,17 @@ export async function deleteEach(
         const reason = e instanceof Error ? e.message : String(e);
         outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
       }
+    } finally {
+      asked();
     }
     onProgress(i + 1);
   }
   return outcome;
 }
 
-/** Forgets what was left unsent in a deleted conversation and ends its terminal, which no page could show again. */
+/** Moves what was left unsent in a deleted conversation to New and ends its terminal, which no page could show again. */
 function forgetPageStateOf(id: string): void {
-  forgetUnsentIn(id);
+  moveDeleted(id);
   liveTerminals.end(id);
   setTerminalOpen(id, false);
 }
@@ -758,18 +761,27 @@ export const quoted = (session: Pick<SessionRow, 'title'>): string => `“${cut(
 /**
  * The question a delete asks, once, before anything is removed. One conversation is named whole; several are named
  * by the first three and a count of the rest, so the owner can see they ticked what they meant to. `running` is what
- * runs in their terminals (commandsRunningIn), which a delete ends.
+ * runs in their terminals (commandsRunningIn), which a delete ends; `drafts` is how many hold an unsent draft
+ * (draftsIn), which is not deleted with them.
  */
-export function confirmText(sessions: Pick<SessionRow, 'title'>[], running: string[] = []): DeleteQuestion {
+export function confirmText(sessions: Pick<SessionRow, 'title'>[], running: string[] = [], drafts = 0): DeleteQuestion {
   const one = sessions.length === 1;
   const names = one ? `“${sessionName(sessions[0])}”` : listed(sessions.map(quoted), NAMES_ASKED);
   const ends = `Deleting ${one ? 'it' : 'them'} also ends what runs in ${one ? 'its terminal' : 'their terminals'}`;
   const commands = running.length > 0 ? ` ${ends}: ${listed(running.map(cut), NAMES_ASKED)}.` : '';
   return {
     title: one ? 'Delete this conversation for good?' : `Delete ${sessions.length} conversations for good?`,
-    description: `${names} cannot be brought back.${commands}`,
+    description: `${names} cannot be brought back.${draftsMove(sessions.length, drafts)}${commands}`,
     cancel: one ? 'Keep it' : 'Keep them',
   };
+}
+
+/** What the question says of the unsent drafts in the conversations, which move to New. Nothing when there is none. */
+function draftsMove(sessions: number, drafts: number): string {
+  if (drafts === 0) return '';
+  if (sessions === 1) return ' Its unsent draft moves to the message box on New.';
+  if (drafts === 1) return ' The unsent draft in one of them moves to the message box on New.';
+  return ` The unsent drafts in ${drafts} of them move to the message box on New.`;
 }
 
 /** The words of a delete's dialog; `cancel` is the button that keeps the conversations. */

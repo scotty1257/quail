@@ -131,8 +131,6 @@ const kept = new Map<string, Unsent>();
 const live = new Map<string, LiveBox>();
 const coming = new Map<string, Set<Promise<boolean>>>();
 const failures = new Map<string, { message: string; refused?: boolean }>();
-/** Conversations deleted here: what is still on its way back to one has no box to return to. */
-const deleted = new Set<string>();
 /** What went to New's box from a conversation that is gone: enough for its page to say so (leftLine). */
 export interface Moved {
   /** Whether any words or images are there. */
@@ -231,7 +229,6 @@ export const unsentStore: UnsentStore = {
   arrive: (sessionId = HOME, late) => {
     if (closed) return;
     if (moved.has(sessionId)) return takeHome(sessionId, late);
-    if (deleted.has(sessionId)) return;
     const box = live.get(sessionId);
     if (box) box.add(late);
     else unsentStore.keep(sessionId, mergeLate(kept.get(sessionId) ?? { text: '', attached: [] }, late));
@@ -241,16 +238,12 @@ export const unsentStore: UnsentStore = {
     if (closed) return;
     const own = live.get(sessionId);
     const other = [...live.values()].at(-1);
-    if (deleted.has(sessionId) && !moved.has(sessionId)) return other?.error(DELETED_UNSENT);
     if (own) own.error(message, refused);
     else if (other) other.error(elsewhere);
     else if (moved.has(sessionId)) failures.set(HOME, { message: elsewhere });
     else failures.set(sessionId, { message, refused });
   },
 };
-
-/** What a send says when its conversation was deleted while it was out. */
-const DELETED_UNSENT = 'A message was not sent, because its conversation was deleted.';
 
 /**
  * What is unsent in a conversation that is gone: the messages queued there, then its draft, then the message being
@@ -302,7 +295,9 @@ export function moveHome(sessionId: string, left: Unsent | undefined, waitingIma
   moved.set(sessionId, { ...NONE_MOVED, waiting: waitingImages });
   // Out first: counted twice, its images would push out another draft's.
   kept.delete(sessionId);
-  if (left && !closed) takeHome(sessionId, left);
+  coming.delete(sessionId);
+  // Below what is there: that was begun as a new conversation.
+  if (left && !closed) takeHome(sessionId, { ...left, after: true });
 }
 
 /** Drops home's unsent `text`: it went with the conversation home opened. Anything typed there since stays. */
@@ -310,17 +305,40 @@ export function forgetHomeUnsent(text: string): void {
   if (kept.get(HOME)?.text === text) kept.delete(HOME);
 }
 
+/** The conversations this page is deleting: the question it asked said where their drafts go. */
+const deletingHere = new Set<string>();
+
+/** Notes that this page asks for the conversation to be deleted, until the returned function is called. */
+export function deletesHere(sessionId: string): () => void {
+  deletingHere.add(sessionId);
+  return () => void deletingHere.delete(sessionId);
+}
+
+/** How many of these conversations hold an unsent draft, for the question before they are deleted. */
+export function draftsIn(sessionIds: readonly string[]): number {
+  const holds = (u: Unsent | undefined) => u !== undefined && (u.text.trim() !== '' || u.attached.length > 0);
+  return sessionIds.filter((id) => holds(kept.get(id))).length;
+}
+
 /**
- * Drops a conversation's unsent message: the conversation was deleted. One that only closed can be opened again, and
- * one whose box is on the page keeps what is in it until that page moves it to New (moveHome).
+ * A conversation was deleted: what was not sent there moves to New's box, and New says so, unless the question asked
+ * here did. One whose box is on the page is left to its page, as only that knows of an edit.
  */
-export function forgetUnsentIn(sessionId: string): void {
-  if (live.has(sessionId)) return;
-  kept.delete(sessionId);
-  coming.delete(sessionId);
+export function moveDeleted(
+  sessionId: string,
+  { queue = [], queueImages = [] }: { queue?: readonly string[]; queueImages?: readonly number[] } = {},
+): void {
+  if (live.has(sessionId) || moved.has(sessionId)) return;
   failures.delete(sessionId);
-  deleted.add(sessionId);
-  changed();
+  const waitingImages = queueImages.reduce((sum, n) => sum + n, 0);
+  moveHome(sessionId, leftIn({ draft: kept.get(sessionId), queue }), waitingImages);
+  const left = moved.get(sessionId);
+  const line = leftLine(left);
+  // The question named the draft only.
+  const known = deletingHere.has(sessionId) && queue.length === 0 && !left?.dropped;
+  if (!line || known) return;
+  const said = `A conversation you had left something unsent in was deleted. ${line}`;
+  unsentStore.fail(sessionId, said, said);
 }
 
 /** Drops every unsent message: the sign-in ended. */
@@ -328,7 +346,6 @@ export function forgetUnsent(): void {
   kept.clear();
   coming.clear();
   failures.clear();
-  deleted.clear();
   moved.clear();
   closed = true;
   changed();

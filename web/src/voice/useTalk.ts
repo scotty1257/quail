@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { giveBackSpoken, unheardLine } from '../composing';
+import { unsentStore } from '../unsent';
 import type { VoiceRequest } from './clip';
 import { voiceErrorText } from './errors';
 import { type Listening, listen } from './listen';
@@ -17,6 +19,8 @@ import {
 /** Silence in Talk mode that ends a clip and starts a fresh one (and counts toward the two minutes). */
 const NO_SPEECH_MS = 8000;
 
+const NOT_SENT = 'What you said was not sent.';
+
 type Blocks = readonly { kind: string; turnId?: string; text?: string }[];
 
 export interface TalkInput {
@@ -24,6 +28,8 @@ export interface TalkInput {
   sessionId: string;
   /** The engine offers voice; Talk turns off if it stops offering it. */
   available: boolean;
+  /** The conversation is gone (deleted): Talk ends, and what was said and not sent goes to New's message box. */
+  gone?: boolean;
   busy: boolean;
   approvalWaiting: boolean;
   /** How the last turn ended (the store's `ended`). */
@@ -48,8 +54,8 @@ export interface Talk {
 /**
  * Talk mode for one conversation: runs the loop talkStep describes (listen, write down, send with spoken: true,
  * speak the final answer, listen again), carrying out its effects on the mic, the engine and the speaker. It turns
- * off when the conversation is left. With Talk off, a finished answer is still read aloud when "Read answers aloud"
- * is on.
+ * off when the conversation is left or is gone; what was said and could not be sent goes to the message box. With
+ * Talk off, a finished answer is still read aloud when "Read answers aloud" is on.
  */
 export function useTalk(input: TalkInput): Talk {
   const [state, setState] = useState<TalkState>(TALK_OFF);
@@ -59,6 +65,12 @@ export function useTalk(input: TalkInput): Talk {
   const latest = useRef(input);
   latest.current = input;
   const listening = useRef<Listening | undefined>(undefined);
+  /** The conversation's page is still drawn. */
+  const here = useRef(true);
+  /** Somebody spoke in the clip being recorded. */
+  const heard = useRef(false);
+  /** The words of the clip that is being written down. */
+  const writing = useRef<Promise<string> | undefined>(undefined);
   /** Counts mic openings, so events from a closed one are ignored. */
   const micRun = useRef(0);
   /** The turn the last spoken message started; undefined when it was queued or Talk began mid-turn. */
@@ -91,21 +103,23 @@ export function useTalk(input: TalkInput): Talk {
       case 'listen': {
         closeMic()?.cancel();
         const mine = micRun.current;
+        heard.current = false;
         const mineOnly = (fn: () => void) => () => mine === micRun.current && fn();
         listen(
           i.request,
           {
             onLevel: (l) => mine === micRun.current && setLevel(l),
             onSpeech: (e) =>
-              mineOnly(() =>
+              mineOnly(() => {
+                if (e === 'start') heard.current = true;
                 dispatch(
                   e === 'start'
                     ? { type: 'speechStart', now: Date.now() }
                     : e === 'end'
                       ? { type: 'speechEnd' }
                       : { type: 'noSpeech', now: Date.now() },
-                ),
-              )(),
+                );
+              })(),
             onFull: mineOnly(() => dispatch({ type: 'speechEnd' })),
           },
           { detector: { noSpeechMs: NO_SPEECH_MS } },
@@ -123,10 +137,16 @@ export function useTalk(input: TalkInput): Talk {
       case 'transcribe': {
         const open = closeMic();
         if (!open) return dispatch({ type: 'transcribed', text: '' });
-        open.finish().then(
-          (text) => dispatch({ type: 'transcribed', text }),
-          (e) => dispatch({ type: 'failed', message: voiceErrorText(e) }),
-        );
+        const words = open.finish();
+        writing.current = words;
+        words
+          .finally(() => {
+            if (writing.current === words) writing.current = undefined;
+          })
+          .then(
+            (text) => dispatch({ type: 'transcribed', text }),
+            (e) => dispatch({ type: 'failed', message: voiceErrorText(e) }),
+          );
         return;
       }
       case 'send':
@@ -141,7 +161,10 @@ export function useTalk(input: TalkInput): Talk {
           (reply) => {
             awaitedTurn.current = typeof reply.turnId === 'string' ? reply.turnId : undefined;
           },
-          (e) => dispatch({ type: 'failed', message: voiceErrorText(e) }),
+          (e) => {
+            giveBackSpoken(i.sessionId, effect.text, e as Error);
+            dispatch({ type: 'failed', message: voiceErrorText(e) });
+          },
         );
         return;
       case 'speak':
@@ -186,6 +209,23 @@ export function useTalk(input: TalkInput): Talk {
     dispatch({ type: 'approval', waiting: input.approvalWaiting });
   }, [input.approvalWaiting, dispatch]);
 
+  // Before the effect after this one closes the mic: a sentence it cuts off is written down too, but not a clip in which
+  // nobody spoke, as a speech model makes words up for silence. One sent already comes back by its refusal ('send').
+  useEffect(() => {
+    if (!input.gone) return;
+    const { sessionId, onError } = latest.current;
+    const words = writing.current ?? (heard.current ? closeMic()?.finish() : undefined);
+    words?.then(
+      (text) => text.trim() && giveBackSpoken(sessionId, text.trim(), new Error(NOT_SENT)),
+      (e) => {
+        const lost = unheardLine(voiceErrorText(e));
+        if (here.current) onError(lost);
+        else unsentStore.fail(sessionId, lost, lost);
+      },
+    );
+    dispatch({ type: 'switch', on: false, now: Date.now() });
+  }, [input.gone, closeMic, dispatch]);
+
   useEffect(() => {
     if (!input.available) dispatch({ type: 'switch', on: false, now: Date.now() });
   }, [input.available, dispatch]);
@@ -193,6 +233,13 @@ export function useTalk(input: TalkInput): Talk {
   // Leaving the conversation turns Talk off, closing the mic and stopping speech.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new conversation is the only thing that ends Talk here.
   useEffect(() => () => dispatch({ type: 'switch', on: false, now: Date.now() }), [input.sessionId]);
+
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   const toggle = useCallback(() => {
     const on = current.current.phase === 'off';

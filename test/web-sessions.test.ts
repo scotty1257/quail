@@ -419,18 +419,23 @@ describe('deleting', () => {
       return { deleted: 1 };
     };
     const box = unsentStore.live('elsewhere', { add: () => {}, error: () => {} });
-    for (const id of ['a', 'gone', 'open']) unsentStore.keep(id, { text: `draft in ${id}`, attached: [] });
-    expect(await deleteEach(request as never, ['a', 'gone', 'open'])).toEqual({
-      deleted: ['a'],
+    for (const id of ['left', 'gone', 'open']) unsentStore.keep(id, { text: `draft in ${id}`, attached: [] });
+    expect(await deleteEach(request as never, ['left', 'gone', 'open'])).toEqual({
+      deleted: ['left'],
       gone: ['gone'],
       failed: [{ id: 'open', reason: BUSY, code: 'busy' }],
     });
-    // What was left unsent goes with its conversation, and stays in one that could not be deleted.
-    expect(['a', 'gone', 'open'].map((id) => unsentStore.get(id)?.text)).toEqual([
+    // What was left unsent goes to New's box, and stays in a conversation that could not be deleted.
+    expect(['left', 'gone', 'open'].map((id) => unsentStore.get(id)?.text)).toEqual([
       undefined,
       undefined,
       'draft in open',
     ]);
+    expect(unsentStore.get()?.text).toBe('draft in left\n\ndraft in gone');
+    // The question said so, so New does not say it again.
+    const said: string[] = [];
+    unsentStore.live(undefined, { add: () => {}, error: (m) => said.push(m) })();
+    expect(said).toEqual([]);
     box();
   });
 
@@ -544,6 +549,17 @@ describe('deleting', () => {
       description: '“Talk 1”, “Talk 2”, “Talk 3” and 37 more cannot be brought back.',
       cancel: 'Keep them',
     });
+    // An unsent draft is not deleted with its conversation, and the question says where it goes.
+    expect(confirmText([row('a', { title: 'Fix the parser' })], [], 1).description).toBe(
+      '“Fix the parser” cannot be brought back. Its unsent draft moves to the message box on New.',
+    );
+    const two = [row('a', { title: 'One' }), row('b', { title: 'Two' })];
+    expect(confirmText(two, [], 1).description).toBe(
+      '“One” and “Two” cannot be brought back. The unsent draft in one of them moves to the message box on New.',
+    );
+    expect(confirmText(two, [], 2).description).toBe(
+      '“One” and “Two” cannot be brought back. The unsent drafts in 2 of them move to the message box on New.',
+    );
     // A title as long as a title can be is cut, so three of them still fit the dialog.
     const long = confirmText([row('a', { title: 'x'.repeat(70) }), row('b')]).description;
     expect(long).toContain(`“${'x'.repeat(39)}…”`);

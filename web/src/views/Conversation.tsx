@@ -219,6 +219,9 @@ function ConversationView({
   useEditedInSight(revisions.editing, follow.show);
 
   const gone = stopped?.gone === true;
+  // Read by the composer as it goes, which is after its last draw.
+  const goneNow = useRef(gone);
+  goneNow.current = gone;
   // A conversation that is gone has no box, so no Talk button either: Talk must not go on listening there.
   const voice = useVoiceAvailable(connection) && !gone;
   const blocksNow = state?.transcript.blocks ?? [];
@@ -226,6 +229,7 @@ function ConversationView({
     request: connection.request.bind(connection),
     sessionId,
     available: voice,
+    gone,
     busy: state?.status.busy ?? false,
     approvalWaiting: blocksNow.some((b) => b.kind === 'approval' && b.answer === undefined),
     ended: state?.ended,
@@ -601,6 +605,7 @@ function ConversationView({
                   queueForOwner={state.queueForOwner}
                   onError={setError}
                   voice={voice}
+                  keepRecording={() => goneNow.current}
                   talk={<TalkButton on={talk.phase !== 'off'} onToggle={talk.toggle} />}
                   beforeSend={
                     <ContextMeter

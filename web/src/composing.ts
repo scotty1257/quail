@@ -202,6 +202,10 @@ export interface ComposerController {
     held: { text: string; images: string[]; suggested?: boolean },
     o?: { replace?: boolean; append?: boolean },
   ) => void;
+  /** Dictated words that came once the box had gone: they follow the draft, wherever that is kept now. */
+  hear: (words: string) => void;
+  /** Dictated words could not be written down: said here, or where the owner is once the box has gone. */
+  unheard: (message: string) => void;
   /**
    * Sends through `send` in place of the page's target, or stops when undefined: Edit's send while it is open. What
    * comes late to the draft meanwhile goes to `aside`, which holds the draft: put in the edit, it would go with it.
@@ -298,6 +302,25 @@ function inTime<T>(reading: Promise<T>): Promise<T | undefined> {
   });
   return Promise.race([reading, late]).finally(() => clearTimeout(timer));
 }
+
+/** What another conversation's box, or New's, says of a send that failed; `what` names it (UnsentStore.fail). */
+function saidElsewhere(unsent: UnsentStore, sessionId: string | undefined, e: unknown, what: string): string {
+  const followed = what !== QUEUED_UNSENT && unsent.moved(sessionId);
+  const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${(e as Error).message}`, UNTOLD[what]];
+  return mayHaveArrived(e) && untold ? untold : said;
+}
+
+/**
+ * What was said in Talk and not sent goes into its conversation's box, or New's when that conversation is gone, and
+ * the page says why: Talk has no box of its own to put it back in.
+ */
+export function giveBackSpoken(sessionId: string, text: string, e: Error): void {
+  unsentStore.arrive(sessionId, { text, attached: [], after: true });
+  unsentStore.fail(sessionId, e.message, saidElsewhere(unsentStore, sessionId, e, MESSAGE_UNSENT));
+}
+
+/** What was said and is lost, for a place that does not show the microphone it was said to. */
+export const unheardLine = (message: string): string => `What you said last was not written down: ${message}`;
 
 /** Counts the lines sent on this page, so messages that fail together come back in the order they were typed. */
 let lines = 0;
@@ -470,9 +493,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   function complain(e: unknown, what: string) {
     const { message } = e as Error;
     if (!disposed || !deps.unsent) return onError(message);
-    const followed = what !== QUEUED_UNSENT && deps.unsent.moved(ctx.sessionId);
-    const [said, untold] = followed ? [MOVED_UNSENT, MOVED_UNTOLD] : [`${what} ${message}`, UNTOLD[what]];
-    deps.unsent.fail(ctx.sessionId, message, mayHaveArrived(e) && untold ? untold : said);
+    deps.unsent.fail(ctx.sessionId, message, saidElsewhere(deps.unsent, ctx.sessionId, e, what));
   }
 
   /** Says that files were not attached. The box that says it, this one or the one drawn since, holds a hasty Enter. */
@@ -786,6 +807,17 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     fill,
+
+    hear(words) {
+      const text = words.trim();
+      if (text) join({ text, attached: [], after: true });
+    },
+
+    unheard(message) {
+      if (!disposed || !deps.unsent) return onError(message);
+      const line = unheardLine(message);
+      deps.unsent.fail(ctx.sessionId, line, line);
+    },
 
     divert(send, holds) {
       // Edit names its send again after each change it hears of: only opening or ending an edit is news.

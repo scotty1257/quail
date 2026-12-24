@@ -20,12 +20,14 @@ export interface Dictation {
 
 /**
  * Push to talk for the composer: tap to record, tap again (or Enter) to stop and get the words, Esc to throw it away.
- * No end-of-speech detection here: the owner says when they are done. Leaving the page cancels a recording.
+ * No end-of-speech detection here: the owner says when they are done. Leaving the page cancels a recording, unless
+ * `keepOnLeave` says that it was the conversation that went: what was said by then is written down.
  */
 export function useDictation(o: {
   request: VoiceRequest;
   onText: (text: string) => void;
   onError: (message: string) => void;
+  keepOnLeave?: () => boolean;
 }): Dictation {
   const [phase, setPhase] = useState<DictationPhase>('idle');
   const [level, setLevel] = useState(0);
@@ -94,7 +96,13 @@ export function useDictation(o: {
     else if (phase === 'starting') cancel();
   }, [phase, start, stop, cancel]);
 
-  useEffect(() => cancel, [cancel]);
+  useEffect(
+    () => () => {
+      if (listening.current && latest.current.keepOnLeave?.()) stop();
+      else cancel();
+    },
+    [stop, cancel],
+  );
 
   return { phase, level, seconds, toggle, stop, cancel };
 }

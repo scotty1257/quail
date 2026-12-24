@@ -2,7 +2,7 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { pageTakesEscape, watchEscape } from '../web/src/escape';
-import { forgetUnsentIn, unsentStore } from '../web/src/unsent';
+import { unsentStore } from '../web/src/unsent';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -189,7 +189,7 @@ describe('Escape on the conversation page', () => {
     mounted?.node.remove();
     page.shown.length = 0;
     page.followed = 0;
-    forgetUnsentIn('s');
+    unsentStore.keep('s', { text: '', attached: [] });
     page.speaking = false;
   });
 

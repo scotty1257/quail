@@ -551,6 +551,7 @@ export function Composer({
   onCycleMode,
   onDraftChange,
   voice = false,
+  keepRecording,
   talk,
   beforeSend,
   stop = sessionId === undefined ? undefined : { sessionId },
@@ -583,6 +584,8 @@ export function Composer({
   onDraftChange?: (text: string, images: string[]) => void;
   /** The engine offers voice: the mic button shows. */
   voice?: boolean;
+  /** Whether a recording is written down when the box goes: its conversation is gone, and the owner did not leave it. */
+  keepRecording?: () => boolean;
   /** The Talk switch, beside the mic, in a conversation. */
   talk?: ReactNode;
   /** What sits just before Send: a conversation's context meter. */
@@ -627,7 +630,12 @@ export function Composer({
   // Bound: a conversation passes the page's Connection, whose request is a method. Handed on bare, the clip called it
   // with the wrong `this` and the mic failed with "Cannot read properties of undefined (reading 'set')".
   const request = useMemo(() => connection.request.bind(connection), [connection]);
-  const dictation = useDictation({ request, onText: insertWords, onError });
+  const dictation = useDictation({
+    request,
+    onText: insertWords,
+    onError: composer.unheard,
+    keepOnLeave: keepRecording,
+  });
 
   // A stopped turn starts nothing after it, so what is queued stays. Between two turns the engine is idle for a moment.
   const queueStopped = useLasting(!busy && queue.length > 0);
@@ -665,13 +673,12 @@ export function Composer({
   /** Dictated words go in at the caret, for editing before they are sent. */
   function insertWords(words: string) {
     const box = area.current;
+    // The box went while they were being written down: they follow the draft, wherever that is now.
+    if (!box) return composer.hear(words);
     const now = composer.getSnapshot().text;
-    const start = box?.selectionStart ?? now.length;
-    const end = box?.selectionEnd ?? now.length;
-    const next = insertSpoken(now, { start, end }, words);
+    const next = insertSpoken(now, { start: box.selectionStart, end: box.selectionEnd }, words);
     composer.type(next.value, next.caret);
     requestAnimationFrame(() => {
-      if (!box) return;
       box.focus();
       box.setSelectionRange(next.caret, next.caret);
       showCaret(box, mirror.current);

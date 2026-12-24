@@ -522,10 +522,12 @@ describe('a connection that drops around a message', () => {
     const said: string[] = [];
     const home = createComposer({ connection, onError: (m) => said.push(m), unsent: unsentStore });
     home.setContext({ held: false, queue: [] });
-    home.connect({ focus() {} });
+    const left = home.connect({ focus() {} });
     await settled();
     expect(unsentStore.get(w.id)).toBeUndefined();
     expect(said).toEqual([]);
+    left();
+    home.dispose();
     stop();
   });
 
@@ -854,6 +856,9 @@ describe('a conversation deleted on another page or device', () => {
     await b.connection.request('sessions.delete', { sessionIds: [sessionId] });
     await waitFor(() => a.conversations.stopped(sessionId)?.gone, 'the page to say so');
     expect(a.conversations.get(sessionId)?.queue).toEqual(['two']);
+    // Its page is not drawn here, so they are in New's box already.
+    expect(unsentStore.get()?.text).toBe('two');
+    unsentStore.keep(undefined, { text: '', attached: [] });
   });
 
   it('is found gone by a page that was offline when it was deleted', async () => {
@@ -865,6 +870,7 @@ describe('a conversation deleted on another page or device', () => {
     await a.conversations.submit(sessionId, 'hi');
     await waitFor(() => a.conversations.get(sessionId)?.ended, 'the turn to end');
     await waitFor(() => store.hasSession(sessionId) || undefined, 'the save');
+    unsentStore.keep(sessionId, { text: 'half a thought', attached: [] });
     a.sockets[0].drop();
     const back = await waitFor(() => waiting[0], 'the retry');
     await b.connection.request('sessions.delete', { sessionIds: [sessionId] });
@@ -873,6 +879,8 @@ describe('a conversation deleted on another page or device', () => {
       message: 'Quail no longer has this conversation. It was deleted, or closed before anything was said in it.',
       gone: true,
     });
+    expect(unsentStore.get()?.text).toBe('half a thought');
+    unsentStore.keep(undefined, { text: '', attached: [] });
   });
 
   it('is opened again, not called deleted, when it was closed for a delete that was then refused', async () => {

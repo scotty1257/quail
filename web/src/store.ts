@@ -20,6 +20,7 @@ import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
 import { isMode, type Mode } from './pickers';
 import { cutSentImages, forgetSentImages, resetSentImages } from './sent';
+import { moveDeleted } from './unsent';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -551,6 +552,7 @@ export class Conversations {
    */
   private savedChanged(deleted: string[]): void {
     for (const id of deleted) {
+      moveDeleted(id, this.states.get(id));
       this.closed.delete(id);
       if (!this.states.has(id)) continue;
       this.connection.unfollow(id);
@@ -644,7 +646,10 @@ export class Conversations {
     // The engine said meanwhile that it was deleted, which says more than there being none.
     if (this.stops.get(sessionId)?.gone) return;
     const gone = why.code === 'notFound';
-    if (gone) this.connection.unfollow(sessionId);
+    if (gone) {
+      this.connection.unfollow(sessionId);
+      moveDeleted(sessionId, this.states.get(sessionId));
+    }
     if (gone && this.states.has(sessionId)) this.stop(sessionId, GONE);
     else this.stop(sessionId, { message: why.message, ...(gone ? { gone } : {}) });
   }
