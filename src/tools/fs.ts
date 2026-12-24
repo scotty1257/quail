@@ -8,6 +8,7 @@ import { countOf } from '../util/count';
 import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind, specialKindAt } from '../util/plainfile';
+import { headText, splitsPair } from '../util/text';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -460,9 +461,13 @@ function cutNote(found: number, overCap: string[], stopped: boolean, dropped = 0
   return `\n(${parts.join(' ')} Narrow it with a more specific pattern, path or glob to see the rest.)`;
 }
 
-/** The most rg output grep keeps, and the longest line it keeps whole; past either, lines are shrunk or the search stops. */
+/**
+ * The most rg output grep keeps, before the search stops. A line longer than RG_LINE_CAP is kept only as the part grep
+ * shows of it, and one longer than RG_READ_CAP is not even read to its end: its head stands in for it.
+ */
 const RG_OUTPUT_CAP = 8_000_000;
 const RG_LINE_CAP = 8_000;
+const RG_READ_CAP = 8_000_000;
 const HEAD_KEEP = 2_000;
 const NUMBER_SCAN = 40;
 
@@ -493,8 +498,8 @@ export function shrinkRgLine(head: string, lineNumber: string | undefined): stri
 }
 
 /**
- * Runs rg and collects its output a line at a time, shrinking any line longer than RG_LINE_CAP and stopping rg when
- * the kept output passes RG_OUTPUT_CAP. exec's maxBuffer failed the whole search when one minified file matched (#251).
+ * Runs rg and collects its output a line at a time, shrinking any line longer than RG_LINE_CAP and stopping rg when the
+ * kept output passes RG_OUTPUT_CAP. exec's maxBuffer failed the whole search when one minified file matched (#251).
  * Rejects like execFile did: with `code` (the exit status, or ENOENT), `stderr` and `stdout`, except exit 1 (no matches).
  */
 function runRg(
@@ -514,8 +519,9 @@ function runRg(
     let dropped = 0;
     let stderr = '';
     const finishLine = () => {
-      const whole = head === undefined ? line : shrinkRgLine(head, lineNumber);
-      if (head !== undefined && !whole) dropped++;
+      const long = head !== undefined || line.length > RG_LINE_CAP;
+      const whole = head !== undefined ? shrinkRgLine(head, lineNumber) : long ? shownRgLine(line) : line;
+      if (long && !whole) dropped++;
       line = '';
       head = undefined;
       scan = '';
@@ -537,7 +543,7 @@ function runRg(
         let added = false;
         if (head === undefined) {
           line += part;
-          if (line.length > RG_LINE_CAP) {
+          if (line.length > RG_READ_CAP) {
             head = line.slice(0, HEAD_KEEP);
             scan = line.slice(HEAD_KEEP - NUMBER_SCAN);
             line = '';
@@ -607,29 +613,65 @@ function unreadableNote(names: string[]): string {
 const rgText = (v: { text?: string; bytes?: string } | undefined) =>
   v?.text ?? (v?.bytes ? Buffer.from(v.bytes, 'base64').toString() : '');
 
-/** The matches in `rg --json` output: file, line number and the line (without its newline, at most 300 columns). */
-function rgMatches(stdout: string): { file: string; line: number | string; text: string }[] {
-  const out: { file: string; line: number | string; text: string }[] = [];
-  for (const raw of stdout.split('\n')) {
-    if (!raw.startsWith('{"type":"match"')) continue;
-    try {
-      const { data } = JSON.parse(raw) as {
-        data: {
-          path?: { text?: string; bytes?: string };
-          lines?: { text?: string; bytes?: string };
-          line_number?: number | string;
-        };
+/** The most characters of a matching line that grep shows. */
+const SHOWN_CHARS = 300;
+
+/** How much of that comes before a match too far along the line for the line's start to show it. */
+const SHOWN_BEFORE = 100;
+
+/**
+ * The part of a matching line that grep shows: its start, or, when the match is further along, the text around it
+ * between `…` (#489). A long match counts as shown once its first characters are.
+ */
+function aroundMatch(line: string, at: number, length: number): string {
+  if (at + Math.min(length, SHOWN_BEFORE) <= SHOWN_CHARS) return headText(line, SHOWN_CHARS);
+  const room = SHOWN_CHARS - 2; // for the marks
+  const from = Math.min(at - SHOWN_BEFORE, line.length - room);
+  const part = headText(line.slice(splitsPair(line, from) ? from + 1 : from), room);
+  return `…${part}${from + room < line.length ? '…' : ''}`;
+}
+
+interface RgMatch {
+  file: string;
+  line: number | string;
+  text: string;
+}
+
+/** One line of `rg --json` output as a match: file, line number and the part of the line to show (aroundMatch). */
+function rgMatch(raw: string): RgMatch | undefined {
+  if (!raw.startsWith('{"type":"match"')) return;
+  try {
+    const { data } = JSON.parse(raw) as {
+      data: {
+        path?: { text?: string; bytes?: string };
+        lines?: { text?: string; bytes?: string };
+        line_number?: number | string;
+        submatches?: { start: number; end: number }[];
       };
-      out.push({
-        file: rgText(data.path),
-        line: data.line_number ?? 0,
-        text: rgText(data.lines)
-          .replace(/\r?\n$/, '')
-          .slice(0, 300),
-      });
-    } catch {}
+    };
+    const text = rgText(data.lines);
+    // rg counts in bytes.
+    const { start, end } = data.submatches?.[0] ?? { start: 0, end: 0 };
+    const bytes = data.lines?.bytes ? Buffer.from(data.lines.bytes, 'base64') : Buffer.from(text);
+    const at = bytes.subarray(0, start).toString().length;
+    return {
+      file: rgText(data.path),
+      line: data.line_number ?? 0,
+      text: aroundMatch(text.replace(/\r?\n$/, ''), at, end - start),
+    };
+  } catch {
+    return;
   }
-  return out;
+}
+
+/** The matches in `rg --json` output. */
+const rgMatches = (stdout: string): RgMatch[] => stdout.split('\n').flatMap((raw) => rgMatch(raw) ?? []);
+
+/** A match line of `rg --json` rebuilt with only the part of the text that is shown. */
+function shownRgLine(raw: string): string | undefined {
+  const m = rgMatch(raw);
+  const data = m && { path: { text: m.file }, lines: { text: m.text }, line_number: m.line };
+  return data && JSON.stringify({ type: 'match', data });
 }
 
 /**
@@ -681,8 +723,10 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
       } else if (s.isFile() && s.size < 2_000_000 && !blocked.test(p)) {
         const text = await readPlainFile(p).then(decodeText, () => '');
-        for (const [i, l] of text.split('\n').entries())
-          if (search.test(l) && hits.length <= TOTAL_CAP) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
+        for (const [i, l] of text.split('\n').entries()) {
+          const m = hits.length <= TOTAL_CAP ? search.exec(l) : null;
+          if (m) hits.push(`${relative(cwd, p)}:${i + 1}:${aroundMatch(l, m.index, m[0].length)}`);
+        }
       }
     }
     await walk(target, true);

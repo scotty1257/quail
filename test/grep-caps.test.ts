@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { grepTool, shrinkRgLine } from '../src/tools/fs';
 import { tempDir, toolCtx } from './helpers';
 
@@ -78,5 +78,31 @@ describe.skipIf(!hasRg)('grep with a huge matching line (#251)', () => {
     expect(line.data.lines.text).toBe('var "q"=1;xxxx');
     expect(JSON.parse(shrinkRgLine(head, undefined) as string).data.line_number).toBe('?');
     expect(shrinkRgLine('garbage', '1')).toBeUndefined();
+  });
+});
+
+describe.each([...(hasRg ? ['rg'] : []), 'the fallback'])('grep on a match far along a long line, with %s', (by) => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const find = async (text: string, pattern: string) => {
+    if (by !== 'rg') vi.stubEnv('PATH', '/nonexistent');
+    const d = tempDir('far-match');
+    writeFileSync(join(d, 'data.json'), text);
+    const { output } = await grep(d, { pattern });
+    return output.split('\n')[0].replace(/^data\.json:/, '');
+  };
+
+  it.each([1000, 400_000])('shows the text around it, %i characters in', async (before) => {
+    const line = `${'é€😀 '.repeat(before / 5)}"port": 8080,${'y'.repeat(before)}`;
+    const shown = await find(`{\n${line}\n}\n`, '"port"');
+    expect(shown).toMatch(/^2:….*😀 "port": 8080,y+…$/);
+    expect(shown.length).toBeLessThanOrEqual(302);
+    expect(line).toContain(shown.slice(3, -1));
+  });
+
+  it('marks no cut where the line ends, and starts at the start for a match the start shows', async () => {
+    expect(await find(`${'x'.repeat(1000)}port`, 'port')).toMatch(/^1:…x+port$/);
+    expect(await find(`port${'x'.repeat(1000)}`, 'port')).toMatch(/^1:portx+$/);
+    expect(await find('x'.repeat(1000), 'x+')).toBe(`1:${'x'.repeat(300)}`);
   });
 });
