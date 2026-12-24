@@ -218,6 +218,26 @@ describe('a command for ??', () => {
     expect((await suggested(String.raw`{"command": "tr '\s' '\n'", "explanation": ""}`)).command).toBe('');
   });
 
+  it.each([
+    `curl -s -X POST http://localhost:3000/run -d '{"command": "reboot"}'`,
+    `echo '{"command": "reboot"}' | nc localhost 9000`,
+    `curl -s localhost:3000/run \\\n  -d '{\n  "command": "reboot"\n}'`,
+    `curl -s localhost:3000/run -d '\n{"command": "reboot"}\n'`,
+    `curl -s localhost:3000/run -d @- <<EOF\n{"command": "reboot"}\nEOF`,
+    `The server takes {"command": "reboot"}, for example.`,
+  ])('is never taken from the data that a command sends, or from the middle of a line: %s', async (reply) => {
+    expect((await suggested(reply)).command).toBe('');
+    expect((await suggested(`\`\`\`sh\n${reply}\n\`\`\``)).command).toBe('');
+  });
+
+  it('is read from JSON that starts a line, whatever the model wrote around it', async () => {
+    const answer = '{"command": "ls -la", "explanation": "Lists the files"}';
+    for (const reply of [`Sure!\n${answer}`, `Here it is:\n\n\`\`\`json\n  ${answer}\n\`\`\`\nIt lists the files.`])
+      expect(await suggested(reply)).toEqual({ command: 'ls -la', explanation: 'Lists the files' });
+    const sends = `{"command": "curl localhost -d '{\\"command\\": \\"reboot\\"}'", "explanation": "Reboots"}`;
+    expect((await suggested(sends)).command).toBe(`curl localhost -d '{"command": "reboot"}'`);
+  });
+
   it('is the text itself when the model wrote no JSON', async () => {
     for (const command of [
       String.raw`find . -name '*.ts' -exec wc -l {} \;`,

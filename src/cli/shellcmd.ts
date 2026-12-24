@@ -46,8 +46,12 @@ Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing ||
   return readSuggestion(raw);
 }
 
-/** A reply with the answer's JSON in it, whole or not: a shell command holds no such thing. */
+/** Where a reply has JSON that looks like the answer, whole or not. */
 const JSON_ANSWER = /^\s*\{\s*["}]|\{\s*["']?(?:command|explanation)["']?\s*:/;
+/** What stands before the answer's JSON: nothing, or whole lines. */
+const WHOLE_LINES = /(?:^|\n)\s*$/;
+/** An open quote or a here-document before it: the JSON is then data that a command sends. */
+const OPENS_DATA = /<<|['"]\s*$/;
 /** The start of a JSON array. The shell's own `[ "$a" = b ]` has a space after the bracket, and no comma. */
 const JSON_ARRAY = /^\s*\[(?:["'{\]\n]|\["|\s*\{|\s*"[^"]*"\s*,)/;
 
@@ -55,12 +59,17 @@ const JSON_ARRAY = /^\s*\[(?:["'{\]\n]|\["|\s*\{|\s*"[^"]*"\s*,)/;
  * The command in the model's reply. A server that ignores `format` can answer with the command itself, perhaps in a
  * code fence; JSON that can't be read gives no command, so that neither it nor half a command lands on the line. The
  * same for JSON whose backslashes can be read in two ways: a command that is nearly the right one is another command.
+ * JSON is the answer only where it starts a line. Elsewhere it may be data, and the "command" in it one that nobody
+ * asked for (`curl … -d '{"command": "reboot"}'`), so such a reply gives none.
  */
 function readSuggestion(raw: string): { command: string; explanation: string } {
   const text = raw.trim().replace(/^```\w*\n?|```$/g, '');
   if (JSON_ARRAY.test(text)) return { command: '', explanation: '' };
-  if (!JSON_ANSWER.test(text)) return { command: text.trim().split('\n')[0], explanation: '' };
-  const read = jsonObjectIn(text);
+  const at = text.search(JSON_ANSWER);
+  if (at < 0) return { command: text.trim().split('\n')[0], explanation: '' };
+  const before = text.slice(0, at);
+  const isAnswer = WHOLE_LINES.test(before) && !OPENS_DATA.test(before);
+  const read = isAnswer ? jsonObjectIn(text.slice(at)) : undefined;
   const j = doubtIn(read) ? undefined : read;
   const field = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
   return { command: field(j?.command), explanation: field(j?.explanation) };
