@@ -248,9 +248,16 @@ export const unsentStore: UnsentStore = {
     const other = [...live.values()].at(-1);
     if (own) return own.error(message, refused);
     other?.error(elsewhere);
-    if (moved.has(sessionId)) {
-      if (!other) failures.set(HOME, { message: elsewhere });
-    } else if (refused || !other) failures.set(sessionId, { message, refused });
+    const gone = moved.has(sessionId);
+    if (other && (gone || !refused)) return;
+    if (gone) return void failures.set(HOME, { message: elsewhere });
+    // Files picked one after the other are refused one after the other: each is said, and beside a send that failed.
+    const before = failures.get(sessionId);
+    const said = before && (refused || before.refused) ? before.message : '';
+    failures.set(sessionId, {
+      message: said.includes(message) ? said : `${said} ${message}`.trim(),
+      refused: refused || before?.refused,
+    });
   },
 };
 

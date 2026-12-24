@@ -688,6 +688,26 @@ describe('a composer the owner has left', () => {
       p.comeBack();
       expect(p.errors).toHaveLength(2);
     });
+
+    it.each([
+      ['since', false],
+      ['before', true],
+    ])('is said with the others refused while the owner was away, though a send failed %s', async (_when, before) => {
+      const errors: string[] = [];
+      const fails: ((e: Error) => void)[] = [];
+      const a = composer('a', { readFile: () => new Promise((_, reject) => fails.push(reject)) });
+      const picks = ['one.png', 'two.png'].map((name) => a.c.attach([new File(['x'], name, { type: 'image/png' })]));
+      a.leave();
+      const lost = () => unsentStore.fail('a', 'The connection was lost.', 'not said: no box is on the page');
+      if (before) lost();
+      for (const fail of fails) fail(new Error('unreadable'));
+      await Promise.all(picks);
+      if (!before) lost();
+      composer('a', { onError: (m) => errors.push(m) });
+      const refusals = '“one\\.png” was not .* “two\\.png” was not .* attach that\\.';
+      const all = before ? `^The connection was lost\\. ${refusals}$` : `^${refusals} The connection was lost\\.$`;
+      expect(errors).toEqual([expect.stringMatching(new RegExp(all))]);
+    });
   });
 
   it('keeps a queued message that was taken back as the owner left', async () => {
