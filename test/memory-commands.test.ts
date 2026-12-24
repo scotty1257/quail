@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import type { Message } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -209,6 +210,62 @@ describe('export and import', () => {
 
   it('skips lines that are not events', () => {
     expect(importJournal('not json\n{"uid": 3}\n\n')).toEqual({ applied: 0, duplicates: 0, skipped: 2 });
+  });
+});
+
+describe('quail memory', () => {
+  /** What the command prints in a shell, on either stream. */
+  async function shell(...words: string[]): Promise<string> {
+    const { memoryCommand } = await import('../src/cli/memory');
+    let said = '';
+    const log = vi.spyOn(console, 'log').mockImplementation((text) => void (said += `${text}\n`));
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation((text) => {
+      said += String(text);
+      return true;
+    });
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    try {
+      await memoryCommand(config(), { rest: words } as never).catch((e: Error) => {
+        if (e.message !== 'exit 1') throw e;
+      });
+    } finally {
+      for (const spy of [log, err, exit]) spy.mockRestore();
+    }
+    // Printed at the width of the terminal, so a command can be broken over two lines.
+    return stripVTControlCharacters(said).replace(/\s+/g, ' ').trim();
+  }
+
+  it.each([
+    ['undo 99', '✗ No memory 99. quail memory list shows them.'],
+    ['forget 99', '✗ No memory 99 to forget. quail memory list shows them.'],
+    ['history 99', '✗ No memory 99. quail memory list shows them.'],
+    ['edit 99 x', '✗ No memory #99. quail memory list shows them.'],
+    ['edit', '✗ Usage: quail memory edit <id> <new text>'],
+    ['search', '✗ Usage: quail memory search <text>'],
+    [
+      'profile',
+      'No profile yet. quail builds one once it knows a few things about you (quail memory profile rebuild).',
+    ],
+  ])('answers %s with a command the shell takes', async (line, answer) => {
+    expect(await shell(...line.split(' '))).toBe(answer);
+  });
+
+  it('lists its own actions for one it does not know', async () => {
+    const said = await shell('frobnicate');
+    expect(said).toMatch(/^✗ Unknown: quail memory frobnicate\. Try quail memory list · add <fact> · search <text> · /);
+    expect(said).toMatch(/export \[path\] · import <path>/);
+  });
+
+  it('names them in its lists too', async () => {
+    journal.addRecord({ text: 'Likes tea.', source: 'user' });
+    expect(await shell()).toContain('What I remember (quail memory forget <id>, quail memory undo)');
+    expect(await shell('forget', '1')).toBe('Forgot #1. quail memory undo brings it back.');
+    for (let i = 0; i < 501; i++) journal.addRecord({ text: `Fact number ${i}.`, source: 'user' });
+    expect(await shell('list')).toContain(
+      'These are the newest 500 of 501. quail memory search <text> looks through all of them.',
+    );
   });
 });
 

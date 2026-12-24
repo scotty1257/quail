@@ -47,8 +47,7 @@ export async function memoryCommand(config: Config, { rest: args }: CliArgs) {
   if ((action === 'rm' || action === 'forget') && !Number.isInteger(Number(rest[0]?.replace('#', '')))) {
     fail('Usage: quail memory rm <id> (quail memory list shows the ids)');
   }
-  // Without the #: a shell takes `#12` for a comment, and the command would then undo another change.
-  const r = await runMemoryCommand(config, [action, ...rest], (id) => `run quail memory undo ${id}`);
+  const r = await runMemoryCommand(config, [action, ...rest], 'shell');
   if (r.markdown) console.log(`\n${renderMarkdown(r.markdown)}\n`);
   if (r.notice) {
     if (r.notice.tone === 'error') fail(r.notice.text);

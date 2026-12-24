@@ -29,8 +29,30 @@ export interface MemoryCommandResult {
   notice?: { text: string; tone: 'ok' | 'info' | 'error' };
 }
 
-const USAGE =
-  '/memory · search <text> · edit <id> <text> · forget <id> · undo [id] · history <id> · profile [rebuild] · people · sync';
+/**
+ * Where an answer is read, which decides how the commands it names are typed: in a conversation, on the page about
+ * memory, which has no place to type them, or in a shell.
+ */
+export type ReadIn = 'conversation' | 'page' | 'shell';
+
+/** A memory command as it is typed there: `/memory undo`, or `quail memory undo`. */
+const typed = (at: ReadIn, words: string) => `${at === 'shell' ? 'quail memory' : '/memory'} ${words}`;
+
+/** Where the ids are, after a sentence about one that isn't. */
+const shown = (at: ReadIn) => (at === 'shell' ? `${typed(at, 'list')} shows them.` : '/memory lists them.');
+
+/** What to do to undo the last change to memory `id`. A shell takes `#12` for a comment, and would undo another change. */
+function undoStep(at: ReadIn, id: number | undefined): string {
+  if (at === 'shell') return `run ${typed(at, `undo ${id}`)}`;
+  return `type ${typed(at, `undo #${id}`)}${at === 'page' ? ' in a conversation' : ''}`;
+}
+
+const ACTIONS =
+  'search <text> · edit <id> <text> · forget <id> · undo [id] · history <id> · profile [rebuild] · people · sync';
+const usage = (at: ReadIn) =>
+  at === 'shell'
+    ? `${typed(at, 'list')} · add <fact> · ${ACTIONS} · export [path] · import <path>`
+    : `/memory · ${ACTIONS}`;
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -59,7 +81,7 @@ function provenance(r: MemoryRecord): string {
 const LISTED = 500;
 const MATCHES = 12;
 
-function list(): MemoryCommandResult {
+function list(at: ReadIn): MemoryCommandResult {
   const all = activeRecords();
   const records = all.slice(0, LISTED);
   if (!records.length) return { markdown: "_No memories yet. Tell me about yourself and I'll remember what matters._" };
@@ -70,15 +92,15 @@ function list(): MemoryCommandResult {
   });
   if (all.length > LISTED)
     groups.push(
-      `_These are the newest ${LISTED} of ${all.length}. \`/memory search <text>\` looks through all of them._`,
+      `_These are the newest ${LISTED} of ${all.length}. \`${typed(at, 'search <text>')}\` looks through all of them._`,
     );
   return {
-    markdown: `**What I remember** _(\`/memory forget <id>\`, \`/memory undo\`)_\n\n${groups.join('\n\n')}`,
+    markdown: `**What I remember** _(\`${typed(at, 'forget <id>')}\`, \`${typed(at, 'undo')}\`)_\n\n${groups.join('\n\n')}`,
   };
 }
 
-async function search(c: Config, q: string): Promise<MemoryCommandResult> {
-  if (!q) return error('Usage: /memory search <text>');
+async function search(c: Config, q: string, at: ReadIn): Promise<MemoryCommandResult> {
+  if (!q) return error(`Usage: ${typed(at, 'search <text>')}`);
   // One more than is shown, to know whether there were more.
   const found = await recall(c, q, MATCHES + 1);
   const facts = found.slice(0, MATCHES);
@@ -102,9 +124,9 @@ const OP_WORDS: Record<MemoryEvent['op'], string> = {
   restore: 'restored',
 };
 
-function history(arg: string | undefined): MemoryCommandResult {
+function history(arg: string | undefined, at: ReadIn): MemoryCommandResult {
   const r = byId(arg);
-  if (!r) return error(`No memory ${arg ?? ''}. /memory lists them.`.replace('  ', ' '));
+  if (!r) return error(`No memory ${arg ?? ''}. ${shown(at)}`.replace('  ', ' '));
   const lines = recordHistory(r.uid).map(
     (e) =>
       `- ${day(e.at)} ${OP_WORDS[e.op]}: ${e.record.text}${e.origin !== deviceName() ? ` _(on ${e.origin})_` : ''}`,
@@ -128,34 +150,30 @@ function undoneWhat(e: MemoryEvent): string {
  */
 const named = new Map<string, string>();
 
-/** What to type to undo the last change to memory `id`, where the answer is read. */
-export type UndoCommand = (id: number | undefined) => string;
-const typeUndo: UndoCommand = (id) => `type /memory undo #${id}`;
-
-/** Names a change, so that `/memory undo #12` undoes that one, and returns the command that does. */
-function commandFor(e: MemoryEvent, command: UndoCommand): string {
+/** Names a change, so that `/memory undo #12` undoes that one, and returns what to type for it. */
+function stepFor(e: MemoryEvent, at: ReadIn): string {
   named.set(e.memoryUid, e.uid);
-  return command(recordByUid(e.memoryUid)?.id);
+  return undoStep(at, recordByUid(e.memoryUid)?.id);
 }
 
 /** How to undo a change made under another name, which `/memory undo` alone leaves as it is. */
-const offerToUndo = (e: MemoryEvent, command: UndoCommand): string =>
-  `was made under the name ${e.origin}. To undo it, ${commandFor(e, command)}.`;
+const offerToUndo = (e: MemoryEvent, at: ReadIn): string =>
+  `was made under the name ${e.origin}. To undo it, ${stepFor(e, at)}.`;
 
 /**
  * Undo the newest change made under this device's name. Changes from before the database kept one name (#380) can carry
  * another hostname of this Mac. They look like another device's, so the answer names the newest of those, and the
  * owner says whether to undo it (#495).
  */
-export function undoOwnChange(command = typeUndo): MemoryCommandResult {
+export function undoOwnChange(at: ReadIn = 'conversation'): MemoryCommandResult {
   const own = undoLastEvent(deviceName());
   const other = newestUndoable();
   if (own && other && other.seq > own.seq)
-    return ok(`Undid ${undoneWhat(own)}. A newer change, ${undoneWhat(other)}, ${offerToUndo(other, command)}`);
+    return ok(`Undid ${undoneWhat(own)}. A newer change, ${undoneWhat(other)}, ${offerToUndo(other, at)}`);
   if (own) return ok(`Undid ${undoneWhat(own)}`);
   if (!other) return info('Nothing to undo.');
   return info(
-    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, ${offerToUndo(other, command)}`,
+    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, ${offerToUndo(other, at)}`,
   );
 }
 
@@ -170,7 +188,7 @@ function laterChange(e: MemoryEvent): MemoryEvent | undefined {
  * Undo the newest change to one memory, whichever device made it. When a replacement has changed since, that goes first:
  * undoing the older one alone would bring "Lives in Porto." back beside "Lives in Madrid.".
  */
-function undoChangeTo(r: MemoryRecord, command: UndoCommand): MemoryCommandResult {
+function undoChangeTo(r: MemoryRecord, at: ReadIn): MemoryCommandResult {
   const only = { memoryUid: r.uid };
   const e = newestUndoable(only);
   if (!e) return info(`Nothing to undo for #${r.id}.`);
@@ -178,19 +196,20 @@ function undoChangeTo(r: MemoryRecord, command: UndoCommand): MemoryCommandResul
   named.set(r.uid, e.uid);
   if (isAnother)
     return info(
-      `Nothing was undone: the last change to #${r.id} is now ${undoneWhat(e)}. To undo that one, ${command(r.id)} again.`,
+      `Nothing was undone: the last change to #${r.id} is now ${undoneWhat(e)}. To undo that one, ${undoStep(at, r.id)} again.`,
     );
   const later = laterChange(e);
   if (later)
     return info(
-      `Nothing was undone: after ${undoneWhat(e)} came ${undoneWhat(later)}. To undo that one first, ${commandFor(later, command)}.`,
+      `Nothing was undone: after ${undoneWhat(e)} came ${undoneWhat(later)}. To undo that one first, ${stepFor(later, at)}.`,
     );
   undoNewest(only);
   return ok(`Undid ${undoneWhat(e)}`);
 }
 
-export function profileMarkdown(p: Profile | undefined): string {
-  if (!p) return '_No profile yet. quail builds one once it knows a few things about you (`/memory profile rebuild`)._';
+export function profileMarkdown(p: Profile | undefined, at: ReadIn = 'conversation'): string {
+  if (!p)
+    return `_No profile yet. quail builds one once it knows a few things about you (\`${typed(at, 'profile rebuild')}\`)._`;
   const lines = PROFILE_SECTIONS.filter((k) => p.sections[k]).map((k) => `- **${title(k)}**: ${p.sections[k]}`);
   return `**About you** _(built ${day(p.builtAt)})_\n\n${lines.join('\n') || '_Empty._'}`;
 }
@@ -204,56 +223,56 @@ function people(): MemoryCommandResult {
 
 /**
  * /memory and its subcommands, shared by the terminal, the CLI and (through the command host) the browser. `args` are
- * the words after /memory, and `undoCommand` is how an undo is typed where the answer is read.
+ * the words after /memory, and `at` is where the answer is read.
  */
 export async function runMemoryCommand(
   c: Config,
   args: string[],
-  undoCommand = typeUndo,
+  at: ReadIn = 'conversation',
 ): Promise<MemoryCommandResult> {
   const [sub = '', ...rest] = args;
   switch (sub) {
     case '':
     case 'list':
-      return list();
+      return list(at);
     case 'search':
-      return search(c, rest.join(' ').trim());
+      return search(c, rest.join(' ').trim(), at);
     case 'edit': {
       const r = byId(rest[0]);
       const text = rest.slice(1).join(' ').trim();
-      if (!rest[0] || !text) return error('Usage: /memory edit <id> <new text>');
-      if (r?.status !== 'active') return error(`No memory #${rest[0].replace(/^#/, '')}. /memory lists them.`);
+      if (!rest[0] || !text) return error(`Usage: ${typed(at, 'edit <id> <new text>')}`);
+      if (r?.status !== 'active') return error(`No memory #${rest[0].replace(/^#/, '')}. ${shown(at)}`);
       editRecord(r.uid, text);
       return ok(`Changed #${r.id}: ${text}`);
     }
     case 'forget':
     case 'rm': {
       const r = byId(rest[0]);
-      if (!r || !forgetRecord(r.uid)) return error(`No memory ${rest[0] ?? ''} to forget. /memory lists them.`);
-      return ok(`Forgot #${r.id}. /memory undo brings it back.`);
+      if (!r || !forgetRecord(r.uid)) return error(`No memory ${rest[0] ?? ''} to forget. ${shown(at)}`);
+      return ok(`Forgot #${r.id}. ${typed(at, 'undo')} brings it back.`);
     }
     case 'undo': {
-      if (!rest[0]) return undoOwnChange(undoCommand);
+      if (!rest[0]) return undoOwnChange(at);
       const r = byId(rest[0]);
-      return r ? undoChangeTo(r, undoCommand) : error(`No memory ${rest[0]}. /memory lists them.`);
+      return r ? undoChangeTo(r, at) : error(`No memory ${rest[0]}. ${shown(at)}`);
     }
     case 'history':
-      return history(rest[0]);
+      return history(rest[0], at);
     case 'profile':
       if (rest[0] === 'rebuild') {
         try {
-          return { markdown: profileMarkdown(await rebuildProfile(c)) };
+          return { markdown: profileMarkdown(await rebuildProfile(c), at) };
         } catch (e) {
           return error((e as Error).message);
         }
       }
-      return { markdown: profileMarkdown(storedProfile()) };
+      return { markdown: profileMarkdown(storedProfile(), at) };
     case 'people':
       return people();
     case 'sync':
       return { notice: syncSummary(await syncMemory(c), c.memory.remote) };
     default:
-      return error(`Unknown: /memory ${sub}. Try ${USAGE}`);
+      return error(`Unknown: ${typed(at, sub)}. Try ${usage(at)}`);
   }
 }
 
