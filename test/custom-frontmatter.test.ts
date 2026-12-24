@@ -73,6 +73,13 @@ describe.each([
     expect(think('')).toBeUndefined();
   });
 
+  it('keeps its settings when the whole frontmatter is indented', () => {
+    expect(loaded('---\n  description: >\n    Reviews\n    a diff\n  model: big\n---\nGo.')).toMatchObject({
+      description: 'Reviews a diff',
+      model: 'big',
+    });
+  });
+
   it('leaves a comment out of the model, and keeps a # in the description', () => {
     const file = '---\ndescription: Closes issue #12 # and more\nmodel: "big:8b" # the large one\n---\nGo.';
     expect(loaded(file)).toMatchObject({ description: 'Closes issue #12 # and more', model: 'big:8b' });
@@ -112,6 +119,26 @@ describe('an agent’s tools', () => {
   it('are the read-only ones when the file names none', () => {
     expect(toolsOf('description: Reviews')).toEqual(readOnly());
     expect(toolsOf('tools:', 'model: big')).toEqual(readOnly());
+    expect(toolsOf('tools:', '# The large one.', 'model: big')).toEqual(readOnly());
+  });
+
+  it('are the listed ones, not the read-only ones, when the whole frontmatter is indented', () => {
+    expect(toolsOf('  description: Reviews', '  tools: read_file, grep')).toEqual(['read_file', 'grep']);
+    expect(toolsOf('  # Mine', '  tools:', '    - read_file', '  disallowedTools: read_file')).toEqual([]);
+    expect(agent('\n  ---\n  tools: grep\n  ---\nReview.')?.tools).toEqual([]);
+  });
+
+  it('are none when every one is commented out', () => {
+    expect(toolsOf('tools:', '  # - read_file', '  # - grep', 'model: big')).toEqual([]);
+    expect(toolsOf('tools:', '# - read_file', 'model: big')).toEqual([]);
+    expect(toolsOf('tools: # read_file, grep')).toEqual([]);
+  });
+
+  it('are none when the list is under another key by mistake', () => {
+    expect(toolsOf('description: Reviews', '  tools: grep')).toEqual([]);
+    // Not a list of tools: another key's own, and words of a description.
+    expect(toolsOf('metadata:', '  tools: grep')).toEqual(readOnly());
+    expect(toolsOf('description: |', '  tools: what it is about')).toEqual(readOnly());
   });
 
   it('are none, never the read-only ones, when the list is empty or can’t be read', () => {
@@ -127,7 +154,10 @@ describe('an agent’s tools', () => {
   it('that came to none are said to be none by /agents', () => {
     agent('---\ndescription: Reviews\ntools:\n  grep: true\n---\nReview.');
     const said: string[] = [];
-    const host = { session: () => ({ cwd: '/nowhere' }), say: (text: string) => said.push(text) };
+    const host = {
+      session: () => ({ cwd: '/nowhere', tools: [{ name: 'mcp_mail_send' }] }),
+      say: (text: string) => said.push(text),
+    };
     cmdAgents({ host } as unknown as Parameters<typeof cmdAgents>[0]);
     expect(said.join('')).toMatch(
       /`mine`.*Reviews.*\n\s+tools: none \(check `tools:` and `disallowedTools:` in its file\)/,
@@ -153,6 +183,9 @@ describe('a plugin agent’s tools', () => {
   it('are none, never the read-only ones, when the list is empty or can’t be read', () => {
     expect(pluginTools('tools: []')).toEqual([]);
     expect(pluginTools('tools:', '  Read: true')).toEqual([]);
+    expect(pluginTools('tools: Read; Grep')).toEqual([]);
+    expect(pluginTools('tools: Rea*')).toEqual([]);
+    expect(pluginTools('tools: Read, Gre*')).toEqual(['read_file']);
   });
 
   it('leave out the ones disallowedTools names, however the list is written', () => {
@@ -194,6 +227,64 @@ describe('a plugin agent’s tools', () => {
   });
 });
 
+describe('disallowedTools that is written another way', () => {
+  const left = (...lines: string[]) => toolsOf('tools: read_file, write_file, edit_file, run_command', ...lines);
+
+  it('counts every line of that name, however the name is spelled', () => {
+    expect(left('disallowedTools: Write', 'disallowedTools: Bash')).toEqual(['read_file', 'edit_file']);
+    expect(left('disallowed-tools: Write', 'disallowed_tools: Bash')).toEqual(['read_file', 'edit_file']);
+    expect(left('disallowedTools: Write', 'disallowedTools:', '  Bash: true')).toEqual([]);
+    expect(left('model: big', '  disallowedTools: Write')).toEqual([]);
+  });
+
+  it.each([
+    ['in backticks', '`Write`, `Bash`'],
+    ['split by semicolons', 'Write; Bash'],
+    ['split by bars', 'Write|Bash'],
+    ['by quail’s names with dashes', 'write-file, run-command'],
+    ['with a star', 'Wri*, *command'],
+  ])('takes the tools it names %s', (_how, names) => {
+    expect(left(`disallowedTools: ${names}`)).toEqual(['read_file', 'edit_file']);
+  });
+
+  it('takes no more than a star covers', () => {
+    expect(left('disallowedTools: Write*, *x*, Bash*foo')).toEqual(['read_file', 'edit_file', 'run_command']);
+    expect(left('disallowedTools: "Write; *"')).toEqual([]);
+    expect(left('disallowedTools: Bash(rm *, Write')).toEqual(['read_file', 'edit_file']);
+  });
+});
+
+describe('what /agents says about a list it could not read', () => {
+  const said = (...lines: string[]) => {
+    agent(['---', 'description: Reviews', ...lines, '---', 'Review.'].join('\n'));
+    const out: string[] = [];
+    const host = {
+      session: () => ({ cwd: '/nowhere', tools: [{ name: 'mcp_mail_send' }] }),
+      say: (text: string) => out.push(text),
+    };
+    cmdAgents({ host } as unknown as Parameters<typeof cmdAgents>[0]);
+    const text = out.join('');
+    return text.slice(text.indexOf('`mine`'), text.indexOf('_Add your own'));
+  };
+
+  it('names the list', () => {
+    expect(said('tools:', '  grep: true')).toContain("`tools:` can't be read as a list, so it gets no tools");
+    expect(said('tools: grep', 'disallowedTools:', '  Write: true')).toContain(
+      "`disallowedTools:` can't be read as a list, so it gets no tools",
+    );
+  });
+
+  it('names what is no tool, and nothing when each name is one', () => {
+    expect(said('tools: grep', 'disallowedTools: Wirte, Bash, NotebookEdit')).toContain(
+      'quail has no tool called `Wirte` or `NotebookEdit`: that part of `disallowedTools:` does nothing.',
+    );
+    expect(said('tools: Rea*; grep')).toContain('quail has no tool called `Rea*; grep`: that part of `tools:` does');
+    expect(said('tools: grep, mcp_mail_send, tasks')).toContain('quail has no tool called `tasks`:');
+    for (const fine of ['disallowedTools: Write, web_search', 'disallowedTools: Bash(git grep *)', 'model: big'])
+      expect(said('tools: grep', fine), fine).toMatch(/tools: grep\n+$/);
+  });
+});
+
 describe('disallowedTools in an agent file of your own', () => {
   it('takes the tools it names, by quail’s names or Claude Code’s', () => {
     expect(toolsOf('tools: read_file, write_file, run_command', 'disallowedTools: run_command, Write')).toEqual([
@@ -204,7 +295,10 @@ describe('disallowedTools in an agent file of your own', () => {
   it('is named by /agents when it leaves the agent without tools', () => {
     agent('---\ndescription: Reviews\ntools: read_file\ndisallowedTools: read_file\n---\nReview.');
     const said: string[] = [];
-    const host = { session: () => ({ cwd: '/nowhere' }), say: (text: string) => said.push(text) };
+    const host = {
+      session: () => ({ cwd: '/nowhere', tools: [{ name: 'mcp_mail_send' }] }),
+      say: (text: string) => said.push(text),
+    };
     cmdAgents({ host } as unknown as Parameters<typeof cmdAgents>[0]);
     expect(said.join('')).toMatch(/`mine`.*\n\s+tools: none \(check `tools:` and `disallowedTools:` in its file\)/);
   });

@@ -308,24 +308,54 @@ export function mapClaudeTools(names: string[]): string[] {
   return [...new Set(out)];
 }
 
+/** A tool's name for comparing: `write-file`, `Write_File` and `write_file` are one. */
+const plainName = (name: string) => name.toLowerCase().replace(/-/g, '_');
+
+/** Whether a word of a ban names this tool (quail's name), by quail's name or a Claude Code one; `*` is any text. */
+function bans(word: string, tool: string): boolean {
+  const names = [tool, ...Object.keys(CLAUDE_TOOLS).filter((claude) => CLAUDE_TOOLS[claude] === tool)].map(plainName);
+  // Matched piece by piece: a pattern made of stars must not become a slow regular expression.
+  const [start, ...rest] = plainName(word).split('*');
+  if (!rest.length) return names.includes(start);
+  const end = rest.pop() ?? '';
+  return names.some((name) => {
+    if (!name.startsWith(start) || !name.endsWith(end) || name.length < start.length + end.length) return false;
+    let at = start.length;
+    for (const piece of rest) {
+      const found = name.indexOf(piece, at);
+      if (found < 0) return false;
+      at = found + piece.length;
+    }
+    return at <= name.length - end.length;
+  });
+}
+
+/** One entry of a ban without the scopes that end: those are no list, as `Bash(git grep *)` says nothing about Grep. */
+const withoutScopes = (entry: string) => entry.replace(/\([^(),]*\)/g, '');
+
+/** The words of one entry of a ban, however they are separated. */
+const banWords = (entry: string) =>
+  withoutScopes(entry)
+    .split(/[\s,;|()"'`]+/)
+    .filter(Boolean);
+
 /**
  * `tools` (quail's names) without the ones an agent file's `disallowedTools` names, by Claude Code's name or quail's, in
- * any case; `*` is all of them. The opposite of mapClaudeTools where a file is unclear, since here a name that is missed
- * gives the agent a tool it must not have: a ban on part of a tool, like `Bash(rm:*)`, takes all of it, and names count
- * however they are separated, also after a bracket that is never closed.
+ * any case; `*` is all of them, `Wri*` those that start so. The opposite of mapClaudeTools where a file is unclear,
+ * since here a name that is missed gives the agent a tool it must not have: a ban on part of a tool, like
+ * `Bash(rm:*)`, takes all of it, and names count however they are separated, also after a bracket that is never closed.
  */
 export function withoutBanned(tools: string[], banned: string[]): string[] {
-  if (banned.includes('*')) return [];
-  // A scope that ends is no list of names: `Bash(git grep *)` says nothing about Grep.
-  const names = banned
-    .join(',')
-    .replace(/\([^(),]*\)/g, '')
-    .toLowerCase()
-    .split(/[\s,()]+/);
-  const mapped = Object.entries(CLAUDE_TOOLS).flatMap(([claude, tool]) =>
-    names.includes(claude.toLowerCase()) ? tool : [],
-  );
-  return tools.filter((t) => !names.includes(t) && !mapped.includes(t));
+  // Only a `*` outside brackets is every tool: in `Bash(rm *, Write` it belongs to the command.
+  if (banned.some((entry) => banWords(withoutScopes(entry).split('(')[0]).includes('*'))) return [];
+  const words = banned.flatMap(banWords).filter((word) => word !== '*');
+  return tools.filter((tool) => !words.some((word) => bans(word, tool)));
+}
+
+/** The words of a ban that name none of `known` (quail's names). One with a bracket is left out: it holds a command. */
+export function bansNothing(banned: string[], known: string[]): string[] {
+  const words = banned.filter((entry) => !entry.includes('(')).flatMap(banWords);
+  return words.filter((word) => !known.some((tool) => bans(word, tool)));
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

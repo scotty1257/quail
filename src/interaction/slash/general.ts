@@ -1,7 +1,7 @@
 import { stripContext } from '../../attachments';
 import { isProjectMode } from '../../config';
 import { saveThinkLevel } from '../../config/edit';
-import { loadAgents } from '../../custom/agents';
+import { type AgentDef, agentNotes, loadAgents } from '../../custom/agents';
 import { doctorMarkdown, runDoctor } from '../../doctor';
 import { ignoredThink, levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
@@ -207,18 +207,24 @@ export function cmdPlan(ctx: CommandContext) {
   setPlanMode(on);
 }
 
+/** One agent in /agents: what it is for, its tools, and what quail couldn't use of its file, each on a line. */
+function agentRow(a: AgentDef, callable: string[]): string {
+  const tools = a.tools.map(codeSpan).join(', ') || 'none (check `tools:` and `disallowedTools:` in its file)';
+  const about = `- \`${a.name}\` _(${a.source}${a.model ? ` · ${codeSpan(a.model)}` : ''})_ — ${a.description}`;
+  const think = a.badThink ? [ignoredThink(a.badThink, 'its file')] : [];
+  return [about, `tools: ${tools}`, ...think, ...agentNotes(a, callable)].join('  \n  ');
+}
+
 export function cmdAgents(ctx: CommandContext) {
   const s = ctx.host.session();
   const md = ctx.host.say;
   const agents = loadAgents(s.cwd);
+  const callable = s.tools.map((t) => t.name);
   md(
     [
       '**Subagents** — the model hands them jobs with the `task` tool; each works in its own context.',
       '',
-      ...agents.map(
-        (a) =>
-          `- \`${a.name}\` _(${a.source}${a.model ? ` · ${codeSpan(a.model)}` : ''})_ — ${a.description}  \n  tools: ${a.tools.map(codeSpan).join(', ') || 'none (check `tools:` and `disallowedTools:` in its file)'}${a.badThink ? `  \n  ${ignoredThink(a.badThink, 'its file')}` : ''}`,
-      ),
+      ...agents.map((a) => agentRow(a, callable)),
       '',
       `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,
     ].join('\n'),

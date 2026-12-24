@@ -87,7 +87,7 @@ function splitFrontmatter(text: string): { entries?: Entry[]; body: string } {
   const fm = t.match(/^---[ \t]*\n(?:([\s\S]*?)\n)?---[ \t]*(?:\n|$)/);
   if (!fm) return { body: t.trim() };
   const entries: Entry[] = [];
-  for (const line of (fm[1] ?? '').split('\n')) {
+  for (const line of atMargin((fm[1] ?? '').split('\n'))) {
     const m = line.match(/^(["']?)([\w-]+)\1[ \t]*:[ \t]*(.*)$/);
     if (m) entries.push({ key: m[2], first: m[3].trim(), rest: [] });
     else entries.at(-1)?.rest.push(line);
@@ -95,11 +95,17 @@ function splitFrontmatter(text: string): { entries?: Entry[]; body: string } {
   return { entries, body: t.slice(fm[0].length).trim() };
 }
 
+/** Frontmatter lines without the indent of the first key, which YAML allows when every key has it. */
+function atMargin(lines: string[]): string[] {
+  const indent = lines.find((l) => /^[ \t]*[^\s#]/.test(l))?.match(/^[ \t]*/)?.[0] ?? '';
+  return indent ? lines.map((l) => (l.startsWith(indent) ? l.slice(indent.length) : l)) : lines;
+}
+
 /**
  * Splits a Markdown file into its frontmatter and body. A small YAML subset, enough for skill, command and agent
  * files: `key: value` lines (keys may hold hyphens), single- or double-quoted values, indented continuation lines,
  * and `>` (folded) or `|` (literal) blocks. Anything else in the frontmatter is ignored rather than rejected. A value
- * is text: frontmatterList reads a list.
+ * is text: readList reads a list.
  */
 export function parseFrontmatter(text: string): { meta: Record<string, string>; body: string } {
   const { entries = [], body } = splitFrontmatter(text);
@@ -144,40 +150,61 @@ function scalarValue(first: string, more: string[]): string {
  */
 export const withoutComment = (text: string) => text.replace(/(^|\s)#.*$/, '').trim();
 
-/**
- * The names a frontmatter key lists: `a, b`, `[a, b]` on one line or several, or one `- a` per line. Undefined when the
- * file doesn't have the key, or has it with no value.
- *
- * Read strictly, because an agent's `tools` is what it may use: a commented-out name isn't listed, `Bash(ls, Write)`
- * is one name, and a value that isn't a plain list (a map such as `write_file: false`, a list in a list, a
- * frontmatter that is never closed) gives no names at all, so the caller never falls back to more than was asked for.
- */
-export function frontmatterList(text: string, key: string): string[] | undefined {
-  const names = readList(text, key);
-  return names === 'unreadable' ? [] : names;
-}
+/** What a list in a file's frontmatter says: its names, or undefined when the file doesn't have it or gives it no value. */
+export type ListRead = string[] | 'unreadable' | undefined;
+
+/** A key as readList takes it: `disallowedTools`, `disallowed-tools` and `disallowed_tools` are one. */
+const plainKey = (key: string) => key.toLowerCase().replace(/[-_]/g, '');
 
 /**
- * frontmatterList for a list of what is not allowed, such as `disallowedtools`, where one that can't be read must not
- * look like one that bans nothing.
+ * The names a frontmatter key lists: `a, b`, `[a, b]` on one line or several, or one `- a` per line. `key` is in small
+ * letters without dashes.
+ *
+ * Read strictly, because an agent's `tools` is what it may use: a commented-out name isn't listed (a list with nothing
+ * else is empty, not missing), `Bash(ls, Write)` is one name, and what isn't a plain list is `unreadable`: a map such
+ * as `write_file: false`, a list in a list, a list indented under another key, a frontmatter that is never closed. The
+ * caller must give no tools for it, never fall back to more than was asked for.
  */
-export function readList(text: string, key: string): string[] | 'unreadable' | undefined {
+export function readList(text: string, key: string): ListRead {
+  const lists = listsNamed(text, key);
+  return lists === 'unreadable' ? lists : lists.at(-1);
+}
+
+/** readList for a list of what is not allowed: the names of every line with this key, since each of them is a ban. */
+export function readEveryList(text: string, key: string): ListRead {
+  const lists = listsNamed(text, key);
+  if (lists === 'unreadable' || lists.includes('unreadable')) return 'unreadable';
+  return lists.length ? lists.flatMap((l) => l ?? []) : undefined;
+}
+
+/** The list of each line with this key, in order. */
+function listsNamed(text: string, key: string): ListRead[] | 'unreadable' {
   const { entries, body } = splitFrontmatter(text);
-  if (!entries)
-    return /^---[ \t]*\n/.test(body) && new RegExp(`^${key}[ \\t]*:`, 'im').test(body) ? 'unreadable' : undefined;
-  const entry = entries.findLast((e) => e.key.toLowerCase() === key);
-  if (!entry) return undefined;
+  const named = (line: string) => plainKey(line.match(/^[ \t]*(["']?)([\w-]+)\1[ \t]*:/)?.[2] ?? '') === key;
+  if (!entries) return /^---[ \t]*\n/.test(body) && body.split('\n').some(named) ? 'unreadable' : [];
+  // Under a key that already has a plain value, an indented `tools:` is a slip, not that key's own.
+  if (entries.some((e) => /^[^"'>|[{#]/.test(e.first) && indented(e.rest).some(named))) return 'unreadable';
+  return entries.filter((e) => plainKey(e.key) === key).map(listOf);
+}
+
+/** The names one key lists. */
+function listOf(entry: Entry): ListRead {
   const first = withoutComment(entry.first);
   // A `- a` line or a closing `]` need not be indented, so a list that is still open takes every line up to the next key.
   const open = !first || /^\[[^\]]*$/.test(first);
   const lines = [first, ...(open ? entry.rest : indented(entry.rest)).map(withoutComment)].filter(Boolean);
-  if (!lines.length) return undefined;
+  if (!lines.length) return commentedOut(entry) ? [] : undefined;
   if (/^[>|][+\-\d]*$/.test(lines[0])) lines.shift();
   const dashed = lines.every((l) => /^-\s/.test(l));
   const value = dashed ? lines.map((l) => l.slice(1)).join(',') : lines.join(' ').replace(/^\[|\]$/g, '');
   const names = value.match(/(?:\([^)]*\)?|[^,(])+/g) ?? [];
   if (names.some((n) => /[[\]{}]|:(\s|$)/.test(n.replace(/\(.*$/, '')))) return 'unreadable';
-  return names.map((n) => n.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+  return names.map((n) => n.trim().replace(/^["'`]|["'`]$/g, '')).filter(Boolean);
+}
+
+/** Whether a key without a value has comments where its list would be; one at the margin may be about the next key. */
+function commentedOut({ first, rest }: Entry): boolean {
+  return first.startsWith('#') || rest.some((l) => /^(?:[ \t]+#|#[ \t]*-[ \t])/.test(l));
 }
 
 /** Text on one line: a description is a row in a menu, and part of a tool's description. */

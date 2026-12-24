@@ -1,15 +1,24 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { enabledPlugins, mapClaudeTools, type Plugin, readPluginFile, withoutBanned } from '../extensions/plugins';
+import {
+  bansNothing,
+  enabledPlugins,
+  mapClaudeTools,
+  type Plugin,
+  readPluginFile,
+  withoutBanned,
+} from '../extensions/plugins';
 import type { Think } from '../llm/backend';
 import { readAskedThink } from '../llm/thinklevels';
 import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
+import { registeredTools } from '../tools/traits';
+import { codeSpan } from '../util/mdtext';
 import { smallFileText } from '../util/smallfile';
 import { nameSlug } from '../util/text';
-import { frontmatterList, onOneLine, parseFrontmatter, readList, withoutComment } from './skills';
+import { type ListRead, onOneLine, parseFrontmatter, readEveryList, readList, withoutComment } from './skills';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -27,6 +36,7 @@ import { frontmatterList, onOneLine, parseFrontmatter, readList, withoutComment 
  *   You are a careful code reviewer. …
  *
  * `disallowedTools` takes tools away, from the ones listed or from the read-only ones an agent without a list gets.
+ * Whatever can't be read in either gives the agent fewer tools, never more, and /agents says so (see agentNotes).
  *
  * A Claude Code plugin turned on in quail adds the agents in its agents/ folder as `<plugin>:<file>`. Those are
  * written for Claude Code: their `tools` are Claude's names (mapped to quail's), and their `model` names a Claude
@@ -46,6 +56,13 @@ export interface AgentDef {
   badThink?: string;
   prompt: string;
   source: 'builtin' | 'user' | 'plugin' | 'project';
+  /** The two lists as its file has them, for agentNotes; a built-in agent has no file. */
+  lists?: AgentLists;
+}
+
+interface AgentLists {
+  tools: ListRead;
+  disallowedTools: ListRead;
 }
 
 const READ_ONLY_TOOLS = [
@@ -113,33 +130,62 @@ function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
   return { ...rest, name: `${nameSlug(plugin.name)}:${a.name}` };
 }
 
-/** The tools an agent file asks for: a plugin's are Claude Code's names (see readPluginAgent). */
-function toolsAskedFor(text: string, source: AgentDef['source']): string[] {
-  const listed = frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS;
+/** A tool's name, perhaps with a scope: `Bash(git:*)`. `Read; Grep` and `Rea*` are none. */
+const TOOL_NAME = /^[\w-]+(\(.*\))?$/;
+
+/** The tools a readable `tools` asks for: a plugin's are Claude Code's names (see readPluginAgent). */
+function toolsAskedFor(listed: string[] | undefined, source: AgentDef['source']): string[] {
+  if (!listed) return READ_ONLY_TOOLS;
   if (source !== 'plugin' || !listed.length) return listed;
   const tools = mapClaudeTools(listed);
-  return tools.length ? tools : READ_ONLY_TOOLS;
+  return tools.length || !listed.every((name) => TOOL_NAME.test(name)) ? tools : READ_ONLY_TOOLS;
 }
 
-/** The tools an agent gets: the ones its file asks for, less its `disallowedTools`; none when that can't be read. */
-function agentTools(text: string, source: AgentDef['source']): string[] {
-  const banned = readList(text, 'disallowedtools');
-  if (banned === 'unreadable') return [];
-  const asked = toolsAskedFor(text, source);
-  return banned?.length ? withoutBanned(asked, banned) : asked;
+/** The tools an agent gets: the ones its file asks for, less its `disallowedTools`; none when either can't be read. */
+function agentTools({ tools, disallowedTools }: AgentLists, source: AgentDef['source']): string[] {
+  if (tools === 'unreadable' || disallowedTools === 'unreadable') return [];
+  return withoutBanned(toolsAskedFor(tools, source), disallowedTools ?? []);
+}
+
+/** `a`, `b` or `c`, as code. */
+const orCode = (names: string[]) => {
+  const code = names.map(codeSpan);
+  return code.length < 2 ? code.join('') : `${code.slice(0, -1).join(', ')} or ${code.at(-1)}`;
+};
+
+/**
+ * What an agent's file says about its tools that quail couldn't use, as sentences for /agents. `callable` are the names
+ * of the conversation's tools, which include those of MCP servers.
+ */
+export function agentNotes(agent: AgentDef, callable: string[]): string[] {
+  const { tools, disallowedTools: banned } = agent.lists ?? {};
+  const known = [...callable, ...registeredTools().keys(), ...BUILTIN_AGENTS.flatMap((a) => a.tools)];
+  const isKnown = (name: string) =>
+    known.includes(name) || (agent.source === 'plugin' && !!mapClaudeTools([name]).length);
+  const note = (key: string, list: ListRead, unknown: (names: string[]) => string[]) => {
+    if (list === 'unreadable') return [`\`${key}:\` can't be read as a list, so it gets no tools.`];
+    const names = unknown(list ?? []);
+    return names.length ? [`quail has no tool called ${orCode(names)}: that part of \`${key}:\` does nothing.`] : [];
+  };
+  return [
+    ...note('tools', tools, (names) => names.filter((name) => !isKnown(name))),
+    ...note('disallowedTools', banned, (names) => bansNothing(names, known)),
+  ];
 }
 
 function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
   const { meta, body: prompt } = parseFrontmatter(text);
   if (!prompt) return;
+  const lists = { tools: readList(text, 'tools'), disallowedTools: readEveryList(text, 'disallowedtools') };
   return {
     name: nameSlug(basename(file, '.md')),
     description: onOneLine(meta.description ?? '') || prompt.split('\n')[0].slice(0, 80),
-    tools: agentTools(text, source),
+    tools: agentTools(lists, source),
     model: withoutComment(meta.model ?? '') || undefined,
     ...readAskedThink(withoutComment(meta.think ?? '')),
     prompt,
     source,
+    lists,
   };
 }
 
