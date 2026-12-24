@@ -1020,7 +1020,7 @@ button.shell-account:focus-visible {
  * The top bar's left says which conversation this is, as a path: the project's folder and a slash in the secondary
  * colour, then the title, on one line at 14px. The heading takes the room the corner's controls leave and gives way
  * inside it rather than pushing Share along. The folder and the title are cut apart, each with its own …: the folder
- * never grows past two fifths of the line, so a long folder name still leaves the title room to show its start, and
+ * never grows past two fifths of that room, so a long folder name still leaves the title room to show its start, and
  * the title takes what is left. The slash is drawn only (aria-hidden); the spaces around it in the markup keep the two
  * words apart for a screen reader, and the gap spaces them on screen.
  * A phone's top bar names the conversation already, so there the corner leaves it out.
@@ -1034,6 +1034,8 @@ button.shell-account:focus-visible {
 
 .chat-title {
   display: flex;
+  /* All the room there is, since the folder's limit is a share of it: a short title doesn't cut the folder short. */
+  flex: 1;
   align-items: baseline;
   gap: var(--spacing-1);
   min-width: 0;

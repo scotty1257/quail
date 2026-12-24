@@ -1774,6 +1774,9 @@ describe('the surfaces and the one column', () => {
 
   it("cuts the top bar's folder and title each with its own …, the folder at two fifths of the line", () => {
     // The folder never grows and stops at two fifths, so a long one leaves the title room to show its start.
+    // The line is the room the heading has: as wide as its words only, "alpha / x" cut the folder to "a…".
+    expect(declared('.chat-heading', 'flex')).toBe('1');
+    expect(declared('.chat-title', 'flex')).toBe('1');
     expect(declared('.chat-title', 'display')).toBe('flex');
     expect(declared('.chat-folder', 'flex')).toBe('none');
     expect(declared('.chat-folder', 'max-inline-size')).toBe('calc(100% * 2 / 5)');
