@@ -29,6 +29,7 @@ import {
   listApps,
   MODIFIER_NAMES,
   normaliseNewlines,
+  onlyMoves,
   parseHelperOutput,
   parseKeyCombo,
   pixelsPerPoint,
@@ -176,6 +177,36 @@ describe('helperArgs', () => {
       '800',
     ]);
   });
+});
+
+describe('onlyMoves', () => {
+  const MOVING = ['tab', 'left', 'right', 'up', 'down', 'pageup', 'pagedown', 'home', 'end'];
+  const farther = [
+    'shift+tab',
+    'option+left',
+    'alt+right',
+    'opt+left',
+    'cmd+right',
+    'command+left',
+    'fn+up',
+    'fn+left',
+  ];
+
+  it.each([...MOVING, ...farther, ' Shift+Tab '])('knows that %s only moves', (combo) => {
+    expect(onlyMoves(combo)).toBe(true);
+  });
+
+  it.each(KEY_NAMES.filter((key) => !MOVING.includes(key)))('takes %s for a key that may do more', (key) => {
+    for (const combo of [key, `shift+${key}`, `cmd+${key}`]) expect(onlyMoves(combo)).toBe(false);
+  });
+
+  // They switch apps, tabs or Spaces, open a file in Finder, or move a line of code.
+  it.each(['cmd+tab', 'ctrl+tab', 'ctrl+left', 'cmd+down', 'option+up', 'cmd+option+left', 'cmd+end'])(
+    'takes %s for one that may do more, though its key moves',
+    (combo) => {
+      expect(onlyMoves(combo)).toBe(false);
+    },
+  );
 });
 
 describe('parseKeyCombo', () => {

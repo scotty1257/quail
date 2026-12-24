@@ -7,6 +7,7 @@ import {
   listApps,
   listWindows,
   normaliseNewlines,
+  onlyMoves,
   parseKeyCombo,
   pressKey,
   readTree,
@@ -505,7 +506,7 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
     alwaysAsk: (a) => commandAppReason(a as Args, state),
     // A look after an action is how the model checks it: what it reads changes whenever an action succeeds.
     rereads: (a) => SCREEN_READS.has(String(a.action)),
-    safeToRepeat: (a) => a.action === 'scroll' || a.action === 'key',
+    safeToRepeat: (a) => a.action === 'scroll' || (a.action === 'key' && onlyMoves(String(a.keys))),
     label: (a) => screenLabel(a as Args, state),
     async run(args, ctx) {
       const a = args as Args;

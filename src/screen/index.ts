@@ -23,7 +23,7 @@ import { parseKeyCombo } from './keys';
 
 export { ScreenError, type ScreenErrorCode } from './errors';
 export { FRAME_TOLERANCE, pixelsPerPoint, sameElement, toScreenPoint } from './geometry';
-export { KEY_NAMES, MODIFIER_NAMES, parseKeyCombo } from './keys';
+export { KEY_NAMES, MODIFIER_NAMES, onlyMoves, parseKeyCombo } from './keys';
 
 /** The app input is meant for: its pid, and its bundle id when known so a reused pid can't take the input. */
 export interface ScreenTarget {

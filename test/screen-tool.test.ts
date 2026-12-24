@@ -771,6 +771,7 @@ describe('screen in a session', () => {
       it.each([
         ['scroll', scroll],
         ['Tab', tab],
+        ['Option+Right', { action: 'key', keys: 'option+right' }],
       ])('goes on with the %s though the list stays the same: the rest may have moved', async (_, step) => {
         expect((await refused(looking(9, step), () => cut(TREE))).at).toEqual([]);
       });
@@ -779,6 +780,10 @@ describe('screen in a session', () => {
       it.each([
         ['click', next],
         ['typing of the same text', { action: 'type', text: 'milk' }],
+        // Each of these can send, delete or paste.
+        ['Return', { action: 'key', keys: 'return' }],
+        ['Delete', { action: 'key', keys: 'delete' }],
+        ['Command+V', { action: 'key', keys: 'cmd+v' }],
       ])('stops the third %s, and says that it may have worked and where to read on', async (_, step) => {
         const { at, told } = await refused(looking(3, step), () => cut(TREE));
         expect(at).toEqual([5]);
@@ -787,6 +792,12 @@ describe('screen in a session', () => {
         );
         // Opened again later, the conversation still knows it for a call that never ran.
         expect(refusalIn(told[0])).toEqual({ summary: 'repeated call' });
+      });
+
+      it('answers a key that does not exist like any mistake', async () => {
+        const { at, events } = await refused([look, { action: 'key', keys: 'cmd+nonsense' }, look], () => cut(TREE));
+        expect(at).toEqual([]);
+        expect(JSON.stringify(events)).toMatch(/unknown key nonsense/i);
       });
 
       it('counts clicks as in a window that is listed whole', async () => {

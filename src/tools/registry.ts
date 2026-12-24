@@ -223,9 +223,9 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   changes?: (args: Record<string, unknown>) => boolean;
   /**
-   * Making the call once too often does little harm (a scroll or a key press on the screen, not a click: "Add" pressed
-   * ten times adds ten). So the repeated-call guard lets it go on when a look can't show what it did
-   * (ToolResult.showsPart).
+   * Making the call once too often does no harm (a scroll or Tab on the screen, not a click or Return: "Add" pressed ten
+   * times adds ten). So the repeated-call guard lets it go on when a look can't show what it did (ToolResult.showsPart).
+   * Asked only of a call that succeeded.
    */
   safeToRepeat?: (args: Record<string, unknown>) => boolean;
   /**

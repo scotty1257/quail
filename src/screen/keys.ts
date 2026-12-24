@@ -59,3 +59,29 @@ export function parseKeyCombo(combo: string): KeyCombo {
     );
   return { modifiers: parts, key };
 }
+
+/** Option moves by a word, Command to the end of the line, fn makes the arrow Home or End. */
+const SIDEWAYS = ['alt', 'option', 'opt', 'cmd', 'command', 'fn'];
+
+/** The keys that only move the cursor, the focus or the page, each with the modifiers it still only moves with. */
+const MOVING_KEYS = new Map<string, readonly string[]>([
+  ['tab', ['shift']],
+  ['left', SIDEWAYS],
+  ['right', SIDEWAYS],
+  ['up', ['fn']], // Page Up and Page Down. With Option some editors move the line, and in Finder Command+Down opens a file.
+  ['down', ['fn']],
+  ['pageup', []],
+  ['pagedown', []],
+  ['home', []],
+  ['end', []],
+]);
+
+/**
+ * Whether a combo only moves (Tab, an arrow, Page Down), so that one press too many does no harm. Any other key may
+ * send, delete or paste. Throws as parseKeyCombo does.
+ */
+export function onlyMoves(combo: string): boolean {
+  const { modifiers, key } = parseKeyCombo(combo);
+  const allowed = MOVING_KEYS.get(key);
+  return !!allowed && modifiers.length <= 1 && modifiers.every((m) => allowed.includes(m));
+}

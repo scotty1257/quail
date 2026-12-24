@@ -352,7 +352,7 @@ export class ToolRunner {
         // Only shell commands feed the same-output streak: different greps finding the same lines is normal reading.
         traits.runsCommand ? result.output : undefined,
       );
-      if (tool.safeToRepeat?.(args)) state.repeats.safeToRepeat(name, admitted.args);
+      if (!result.isError && tool.safeToRepeat?.(args)) state.repeats.safeToRepeat(name, admitted.args);
       if (!result.isError && tool.changes?.(args)) state.repeats.changedOwn(name, admitted.args, result.moved);
       state.repeats.said(name, admitted.args, result.output, {
         moved: result.moved,
