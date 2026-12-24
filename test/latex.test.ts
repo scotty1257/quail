@@ -105,4 +105,107 @@ describe('latexToUnicode', () => {
     expect(latexToUnicode('\\overline{AB}')).toBe('A\u0305B\u0305');
     expect(latexToUnicode('a \\not= b')).toBe('a ≠ b');
   });
+
+  it('keeps a fraction apart from what multiplies it or is done to it', () => {
+    expect(latexToUnicode('\\frac{a}{b}c')).toBe('(a/b)c');
+    expect(latexToUnicode('\\frac{a}{b} c')).toBe('(a/b) c');
+    expect(latexToUnicode('\\frac{dy}{dx}y')).toBe('(dy/dx)y');
+    expect(latexToUnicode('\\frac{1}{2}mv^2')).toBe('(1/2)mv²');
+    expect(latexToUnicode('\\frac{a}{b}^2')).toBe('(a/b)²');
+    expect(latexToUnicode('{\\frac{a}{b}}^2')).toBe('(a/b)²');
+    expect(latexToUnicode('\\frac{a}{b}!')).toBe('(a/b)!');
+    expect(latexToUnicode('\\frac{a}{b}\\frac{c}{d}')).toBe('(a/b)(c/d)');
+    expect(latexToUnicode('x\\frac{a}{b}')).toBe('x(a/b)');
+    expect(latexToUnicode('\\sin\\frac{x}{2}')).toBe('sin(x/2)');
+    expect(latexToUnicode('\\log_2 \\frac{x}{y}')).toBe('log₂ (x/y)');
+    expect(latexToUnicode('a / \\frac{b}{c}')).toBe('a / (b/c)');
+    expect(latexToUnicode('a \\div \\frac{b}{c}')).toBe('a ÷ (b/c)');
+    expect(latexToUnicode('\\frac{1}{n} \\sum_i x_i')).toBe('(1/n) ∑ᵢ xᵢ');
+    expect(latexToUnicode('\\left. \\frac{x^2}{2} \\right|_0^1')).toBe('(x²/2) |₀¹');
+  });
+
+  it('leaves a fraction bare where nothing touches it', () => {
+    expect(latexToUnicode('y = \\frac{a}{b} + c')).toBe('y = a/b + c');
+    expect(latexToUnicode('\\frac{a}{b} \\cdot c')).toBe('a/b · c');
+    expect(latexToUnicode('(\\frac{a}{b}, -\\frac{c}{d})')).toBe('(a/b, -c/d)');
+    expect(latexToUnicode('\\frac{1}{2} \\text{ if } x > 0')).toBe('1/2 if x > 0');
+    expect(latexToUnicode('a = \\frac{1}{2} \\quad b = 3')).toBe('a = 1/2 b = 3');
+    expect(latexToUnicode('\\lim_{x \\to 0}\\frac{x}{2}')).toBe('lim_(x → 0) x/2');
+    expect(latexToUnicode('\\int_1^2\\frac{1}{x}')).toBe('∫₁² 1/x');
+    expect(latexToUnicode('\\sum_n^\\infty\\frac{1}{n}')).toBe('∑ₙ^∞ 1/n');
+  });
+
+  it('writes a mixed number with a space, as it is read', () => {
+    expect(latexToUnicode('2\\frac{1}{2}')).toBe('2 1/2');
+    expect(latexToUnicode('2 \\frac{1}{2}')).toBe('2 1/2');
+  });
+
+  it('shows where a root ends', () => {
+    expect(latexToUnicode('\\sqrt{x}y')).toBe('√(x)y');
+    expect(latexToUnicode('\\sqrt{xy}')).toBe('√(xy)');
+    expect(latexToUnicode('\\sqrt{2\\pi}\\sigma')).toBe('√(2π)σ');
+    expect(latexToUnicode('\\sqrt{2} x')).toBe('√2 x');
+    expect(latexToUnicode('\\sqrt{x_1}')).toBe('√x₁');
+    expect(latexToUnicode('\\sqrt{12}')).toBe('√12');
+    expect(latexToUnicode('\\sqrt{x}^2')).toBe('(√x)²');
+    expect(latexToUnicode('\\sqrt{x^2}')).toBe('√(x²)');
+    expect(latexToUnicode('\\sqrt{a}\\sqrt{b}')).toBe('√a√b');
+    expect(latexToUnicode('2\\sqrt{x}')).toBe('2√x');
+    expect(latexToUnicode('x\\sqrt[3]{y}')).toBe('x(³√y)');
+    expect(latexToUnicode('\\sqrt[q]{y}')).toBe('y^(1/q)');
+    expect(latexToUnicode('\\frac{1}{\\sigma\\sqrt{2\\pi}}')).toBe('1/(σ√(2π))');
+    expect(latexToUnicode('\\frac{1}{\\sqrt{x}}')).toBe('1/√x');
+    expect(latexToUnicode('\\frac{\\sqrt{x}+1}{2}')).toBe('(√x+1)/2');
+    expect(latexToUnicode('\\frac{\\sqrt{x+1}}{2}')).toBe('√(x+1)/2');
+    expect(latexToUnicode('\\sqrt{x}!')).toBe('(√x)!');
+  });
+
+  it('shows where a script written with ^ or _ ends', () => {
+    expect(latexToUnicode('x_b y')).toBe('x_b y');
+    expect(latexToUnicode('x_{b}y')).toBe('x_(b)y');
+    expect(latexToUnicode('x_b^2')).toBe('x_(b)²');
+  });
+
+  it('writes a matrix on one line in its brackets', () => {
+    const matrix = (env: string) => `\\begin{${env}} a & b \\\\ c & d \\end{${env}}`;
+    expect(latexToUnicode(matrix('pmatrix'))).toBe('(a, b; c, d)');
+    expect(latexToUnicode(matrix('bmatrix'))).toBe('[a, b; c, d]');
+    expect(latexToUnicode(matrix('Bmatrix'))).toBe('{a, b; c, d}');
+    expect(latexToUnicode(`\\det${matrix('vmatrix')} = ad - bc`)).toBe('det|a, b; c, d| = ad - bc');
+    expect(latexToUnicode(matrix('Vmatrix'))).toBe('‖a, b; c, d‖');
+    expect(latexToUnicode('A = \\begin{bmatrix}\n1&-1\\\\[4pt]\n0&2\\\\\n\\end{bmatrix}')).toBe('A = [1, -1; 0, 2]');
+    expect(latexToUnicode(`${matrix('bmatrix')} \\begin{bmatrix} x \\\\ y \\end{bmatrix}`)).toBe('[a, b; c, d] [x; y]');
+    expect(latexToUnicode('\\left[ \\begin{array}{cc} 1 & 2 \\\\ 3 & 4 \\end{array} \\right]')).toBe('[1, 2; 3, 4]');
+    expect(latexToUnicode(`\\frac{1}{2}${matrix('pmatrix')}^T`)).toBe('(1/2)(a, b; c, d)ᵀ');
+    expect(latexToUnicode('\\begin{pmatrix} a & b')).toBe('(a, b)');
+  });
+
+  it('keeps the cells of an array and of cases apart', () => {
+    expect(latexToUnicode('\\begin{array}{rcl} a&=&b \\\\ c&=&d \\end{array}')).toBe('a = b\nc = d');
+    expect(latexToUnicode('|x| = \\begin{cases} x & \\text{if } x > 0 \\\\ -x, & x \\le 0 \\end{cases}')).toBe(
+      '|x| = x, if x > 0\n-x, x ≤ 0',
+    );
+  });
+
+  it('keeps a command it cannot draw apart from its argument', () => {
+    expect(latexToUnicode('\\underbrace{a+b}_{n}')).toBe('underbrace(a+b)ₙ');
+    expect(latexToUnicode('\\foo{ab}')).toBe('foo(ab)');
+    expect(latexToUnicode('\\foo{a}{b}')).toBe('foo(a, b)');
+    expect(latexToUnicode('\\foo{}')).toBe('foo');
+    expect(latexToUnicode('\\cancel{x}')).toBe('cancel(x)');
+    expect(latexToUnicode('\\overset{*}{x}')).toBe('overset(*, x)');
+    expect(latexToUnicode('\\ce{H2O}')).toBe('H2O');
+    expect(latexToUnicode('\\sum_{\\substack{i < n \\\\ i \\ne j}} i')).toBe('∑_(i < n, i ≠ j) i');
+  });
+
+  it('keeps a function apart from its argument in braces', () => {
+    expect(latexToUnicode('\\sin{x}')).toBe('sin x');
+    expect(latexToUnicode('\\log{(x)}')).toBe('log(x)');
+    expect(latexToUnicode('\\ln\\theta')).toBe('ln θ');
+  });
+
+  it('never fails on half a formula', () => {
+    const whole = '\\frac{a}{b}^2 \\sqrt[3]{x}y \\begin{pmatrix} 1 & 2 \\\\ 3 & \\foo{4}{5} \\end{pmatrix}_n';
+    for (let at = 0; at <= whole.length; at++) expect(() => latexToUnicode(whole.slice(0, at))).not.toThrow();
+  });
 });
