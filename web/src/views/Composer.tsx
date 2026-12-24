@@ -55,6 +55,7 @@ import { watchEscape } from '../escape';
 import { carriesFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
+import { showCaret } from '../showcaret';
 import {
   type Edges,
   gapBetween,
@@ -634,8 +635,10 @@ export function Composer({
     const next = insertSpoken(now, { start, end }, words);
     composer.type(next.value, next.caret);
     requestAnimationFrame(() => {
-      box?.focus();
-      box?.setSelectionRange(next.caret, next.caret);
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(next.caret, next.caret);
+      showCaret(box, mirror.current);
     });
   }
 
@@ -662,7 +665,10 @@ export function Composer({
       e.preventDefault();
       const next = pastedText(now, selection, words(now));
       const at = { value: next.value, start: next.caret, end: next.caret };
-      return editBox(box, at, () => composer.type(next.value, next.caret));
+      editBox(box, at, () => composer.type(next.value, next.caret));
+      // After the frame editBox may set the caret in, and once React has drawn the copy behind the box.
+      requestAnimationFrame(() => showCaret(box, mirror.current));
+      return;
     }
     e.preventDefault();
     if (from === 'event') return void composer.attach(files);
@@ -673,7 +679,10 @@ export function Composer({
       const now = composer.getSnapshot().text;
       const next = pastedText(now, selection, words(now));
       composer.type(next.value, next.caret);
-      requestAnimationFrame(() => box.setSelectionRange(next.caret, next.caret));
+      requestAnimationFrame(() => {
+        box.setSelectionRange(next.caret, next.caret);
+        showCaret(box, mirror.current);
+      });
     })();
   }
 
