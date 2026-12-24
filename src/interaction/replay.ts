@@ -12,8 +12,10 @@ import {
   shownWeather,
 } from '../agent/request';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
+import { resolveToolName } from '../llm/toolnames';
 import { ASK_USER } from '../tools/ask';
-import type { Risk, ToolDef, ToolResult } from '../tools/registry';
+import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
+import { registeredTools } from '../tools/traits';
 import { type ControllerLine, replayedTurnId } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
@@ -34,21 +36,44 @@ export function replayedRisk(tool: ToolDef | undefined, args: Record<string, unk
   }
 }
 
+/** A stored call as the transcript draws it: the tool it ran, what it was called on, and its risk. */
+export interface ReplayedCall {
+  name: string;
+  label: string;
+  risk: Risk;
+}
+
 /**
- * A stored tool call as the tool it ran: `call_tool(name, arguments)` stands for `name`. The label is '' when the
- * tool is gone or its label function can't read the arguments, so a replay still shows the call.
+ * The calls of the assistant message at `index`, in order, each as the tool it ran and with the arguments that tool
+ * was given (savedArgs): history keeps `bash {"cmd": …}` as the model wrote it, and the live row said run_command and
+ * the command. The label is '' when the tool is gone or its label function can't read the arguments, so a replay still
+ * shows the call.
  */
-export function replayedCall(
-  raw: NonNullable<Message['tool_calls']>[number],
+export function replayedCalls(
+  messages: readonly Message[],
+  index: number,
   byName: Map<string, ToolDef>,
-): { name: string; label: string; risk: Risk; args: Record<string, unknown> } {
-  const unwrapped = unwrappedCall(raw);
-  const tool = byName.get(unwrapped.name);
-  let label = '';
+): ReplayedCall[] {
+  const results = storedResults(messages, index);
+  return (messages[index]?.tool_calls ?? []).map((raw, k) => {
+    const name = ranTool(raw, results[k]?.content);
+    const tool = byName.get(name);
+    const args = givenArguments(tool, unwrappedCall(raw).args);
+    let label = '';
+    try {
+      label = tool?.label?.(args as never) ?? '';
+    } catch {}
+    return { name, label, risk: replayedRisk(tool, args) };
+  });
+}
+
+/** A stored call's arguments as `tool` was given them; as they are stored when it can't read them. */
+function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknown>): Record<string, unknown> {
   try {
-    label = tool?.label?.(unwrapped.args as never) ?? '';
-  } catch {}
-  return { name: unwrapped.name, label, risk: replayedRisk(tool, unwrapped.args), args: unwrapped.args };
+    return (tool && savedArgs(tool, stored).at(-1)) ?? stored;
+  } catch {
+    return stored;
+  }
 }
 
 /** A stored call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
@@ -120,10 +145,15 @@ const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 
 /**
  * The quail tool a stored call ran: the one its result names first ("(ran as edit_file)", for a call made under
- * another harness's name, see asAnswered), else the call's own.
+ * another harness's name, see asAnswered), else the call's own. An MCP tool can have such a name (`open_file`), and
+ * its result says nothing first, so the name alone tells only when no tool answered: the call was interrupted.
  */
-function ranTool(raw: NonNullable<Message['tool_calls']>[number], result: string): string {
-  return /^\(ran as (\S+)\)\n/.exec(result)?.[1] ?? unwrappedCall(raw).name;
+function ranTool(raw: NonNullable<Message['tool_calls']>[number], result: string | undefined): string {
+  const said = /^\(ran as (\S+)\)\n/.exec(result ?? '')?.[1];
+  if (said) return said;
+  const { name } = unwrappedCall(raw);
+  const answered = result !== undefined && !wasInterrupted(result);
+  return answered ? name : resolveToolName(name, registeredTools()).name;
 }
 
 /**
@@ -205,8 +235,8 @@ export function replayFrames(messages: readonly Message[], tools: ToolDef[], tur
       const { text, interrupted } = replyShown(m.content);
       if (text.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text } } });
       const results = replayedResults(messages, index);
-      for (const [k, raw] of (m.tool_calls ?? []).entries()) {
-        out.push(...replayedToolCall(raw, byName, turnId, k, index, results[k]));
+      for (const [k, call] of replayedCalls(messages, index, byName).entries()) {
+        out.push(...replayedToolCall(call, turnId, k, index, results[k]));
       }
       if (interrupted) out.push({ turnId, body: { event: { type: 'notice', text: INTERRUPTED } } });
     }
@@ -232,14 +262,12 @@ function firstLine(text: string, max: number): string {
 }
 
 function replayedToolCall(
-  raw: NonNullable<Message['tool_calls']>[number],
-  byName: Map<string, ToolDef>,
+  call: ReplayedCall,
   turnId: string | undefined,
   k: number,
   index: number,
   result: ToolResult,
 ): ReplayBody[] {
-  const call = replayedCall(raw, byName);
   const id = `${turnId ?? 'saved'}-${k}-${index}`;
   const start: AgentEvent = { type: 'tool_start', id, name: call.name, label: call.label, risk: call.risk };
   const end: AgentEvent = {

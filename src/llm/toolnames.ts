@@ -73,9 +73,9 @@ export interface KnownTools extends ToolNames {
  * model wrote it) is returned only for that case. A name that stands for no known tool comes back as it is.
  *
  * What runs a call uses this, native or written as text, so the two accept the same names; so do telemetry, which must
- * not count a call quail ran as a parse failure, and the egress guard's look at a saved conversation. Other code that
- * reads a stored call by its name (revise.ts, replay.ts, compaction.ts) sees an alias as the model wrote it, since
- * that is how history keeps it (see underDeclaredName in client.ts).
+ * not count a call quail ran as a parse failure, the egress guard's look at a saved conversation, and a reopened
+ * transcript. Other code that reads a stored call by its name (revise.ts, compaction.ts) sees an alias as the model
+ * wrote it, since that is how history keeps it (see underDeclaredName in client.ts).
  */
 export function resolveToolName(name: string, known: ToolNames): { name: string; calledAs?: string } {
   if (known.has(name)) return { name };

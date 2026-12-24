@@ -7,7 +7,9 @@ import { NO_ANSWER, questionResult, readQuestion } from '../src/interaction/ques
 import { reduce, replay } from '../src/interaction/reduce';
 import { type ReplayBody, replayFrames } from '../src/interaction/replay';
 import { askUserTool } from '../src/tools/ask';
+import { readFileTool } from '../src/tools/fs';
 import type { ToolDef } from '../src/tools/registry';
+import { runCommandTool } from '../src/tools/shell';
 
 const HARNESS = '[automatic check] failed\nmore';
 
@@ -211,6 +213,43 @@ describe('a reopened call that never ran: declined, or interrupted', () => {
     expect(tool?.body).toEqual({
       event: { type: 'tool_start', id: 'saved-1-0-1', name: 'read_file', label: 'b.ts', risk: 'safe' },
     });
+  });
+});
+
+describe('a reopened call made under another name, or with its arguments named or shaped another way', () => {
+  /** The row of a call reopened with `result` saved after it, or with none. */
+  function row(name: string, args: Record<string, unknown>, result?: string) {
+    const messages: Message[] = [
+      { role: 'user', content: 'go' },
+      { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] },
+      ...(result === undefined ? [] : [{ role: 'tool', content: result, tool_name: name } as Message]),
+    ];
+    return replayFrames(messages, [readFileTool, runCommandTool]).flatMap((f) =>
+      'event' in f.body && f.body.event.type === 'tool_end' ? [f.body.event] : [],
+    )[0];
+  }
+  const npmTest = { name: 'run_command', label: 'npm test', risk: 'exec' };
+  const readA = { name: 'read_file', label: 'a.ts', risk: 'safe' };
+
+  it('shows as it did live: the tool it ran, its label and its risk', () => {
+    expect(row('bash', { cmd: 'npm test' }, '(ran as run_command)\nok')).toMatchObject(npmTest);
+    expect(row('Bash', { command: ['npm', 'test'] }, '(ran as run_command)\nok')).toMatchObject(npmTest);
+    expect(row('read_file', { file_path: 'a.ts:12' }, '1 | a')).toMatchObject(readA);
+    expect(row('read_file', { arguments: { path: 'a.ts' } }, '1 | a')).toMatchObject(readA);
+    const wrapped = { name: 'functions.cat', arguments: { file_path: 'a.ts' } };
+    expect(row('call_tool', wrapped, '(ran as read_file)\n1 | a')).toMatchObject(readA);
+  });
+
+  it('shows the same when it was interrupted, or has no result', () => {
+    expect(row('bash', { cmd: 'npm test' }, 'Interrupted by the user.')).toMatchObject(npmTest);
+    expect(row('bash', { cmd: 'npm test' })).toMatchObject(npmTest);
+  });
+
+  it("keeps the name of a tool that isn't here now, and the call when its arguments say nothing", () => {
+    const gone = { label: '', risk: 'exec' };
+    expect(row('open_file', { path: 'a.ts' }, 'an MCP server answered')).toMatchObject({ ...gone, name: 'open_file' });
+    expect(row('fly_away', { to: 'b' }, 'gone')).toMatchObject({ ...gone, name: 'fly_away' });
+    expect(row('read_file', {}, 'Invalid arguments')).toMatchObject({ ...readA, label: '' });
   });
 });
 
