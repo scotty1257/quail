@@ -7,6 +7,7 @@ import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { countOf, firstLines } from '../util/count';
+import { isBlank } from '../util/text';
 import { defineTool, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
@@ -77,7 +78,7 @@ export const memoryTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
-      if (!text?.trim()) return blank('memory');
+      if (text === undefined || isBlank(text)) return blank('memory');
       // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
       if (looksSecret(text)) {
         return {
@@ -152,7 +153,7 @@ export const notesTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
   async run({ action, text, id }) {
     if (action === 'add') {
-      if (!text?.trim()) return blank('note');
+      if (text === undefined || isBlank(text)) return blank('note');
       return { output: `Saved note #${store.addNote(text)}.`, summary: 'saved' };
     }
     if (action === 'delete') return removeNote(id, (n) => `Deleted note #${n}.`);
@@ -189,7 +190,7 @@ export const macNotesTool = defineTool({
       return removeNote(id, (n) => `Deleted quail's copy of note #${n}. If it is in the Notes app, it is still there.`);
     }
     if (action === 'search') return findNotes(text);
-    if (!text?.trim()) return blank('note');
+    if (text === undefined || isBlank(text)) return blank('note');
     const note = noteText(text, title);
     try {
       await addAppleNote(note);
@@ -221,7 +222,7 @@ export const todosTool = defineTool({
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, due, id }) {
     if (action === 'add') {
-      if (!text?.trim()) return blank('todo');
+      if (text === undefined || isBlank(text)) return blank('todo');
       const day = due?.trim();
       // Due dates are sorted and compared with today as text, so anything but a real YYYY-MM-DD would sort last and
       // could never be compared ("tomorrow" stays "tomorrow" forever).

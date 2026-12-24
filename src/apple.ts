@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { defineTool, traitsFor } from './tools/registry';
 import { firstLines } from './util/count';
+import { isBlank } from './util/text';
 
 const run = promisify(execFile);
 
@@ -67,10 +68,36 @@ const fullDate = (d: Date) =>
     minute: '2-digit',
   });
 
+const MINUTE_MS = 60_000;
+
+/** The same time on the clock an hour later, when the clocks go back in between, as 1:30 AM comes twice that night. */
+function secondTime(d: Date): Date | undefined {
+  const nextDay = new Date(d.getTime() + 24 * 60 * MINUTE_MS);
+  const back = nextDay.getTimezoneOffset() - d.getTimezoneOffset();
+  const later = new Date(d.getTime() + back * MINUTE_MS);
+  return back > 0 && later.getHours() === d.getHours() && later.getMinutes() === d.getMinutes() ? later : undefined;
+}
+
+/**
+ * Why a reminder for the second 1:30 AM is refused. An Apple event carries a date as the time on the clock, and macOS
+ * reads one that comes twice as the first, which has passed: the reminder would never ring.
+ */
+function repeatedProblem(when: Date): string {
+  const next = new Date(when);
+  next.setHours(when.getHours() + 1);
+  return [
+    `${fullDate(when)} comes twice because the clocks go back, and the Reminders app only takes the first, which has passed. No reminder was added.`,
+    `Give a time after the hour that repeats, such as ${fullDate(next)}, or ask the user.`,
+  ].join(' ');
+}
+
 /** Why a reminder for `when` is refused: its minute is over, so it would never ring. */
 function passedProblem(when: Date): string | undefined {
   const now = new Date();
-  if (when.getTime() > now.getTime() - 60_000) return;
+  const isOver = (d: Date) => d.getTime() <= now.getTime() - MINUTE_MS;
+  if (!isOver(when)) return;
+  const again = secondTime(when);
+  if (again && !isOver(again)) return repeatedProblem(when);
   return [
     `${fullDate(when)} has passed, so no reminder was added. It is now ${fullDate(now)}.`,
     'Give a later time, or ask the user which date they mean.',
@@ -219,7 +246,8 @@ export const remindersTool = defineTool({
     if (process.platform !== 'darwin') return { output: 'Reminders are only available on macOS.', isError: true };
     try {
       if (action === 'add') {
-        if (!title?.trim()) return { output: 'title is required: a blank reminder is not saved.', isError: true };
+        if (title === undefined || isBlank(title))
+          return { output: 'title is required: a blank reminder is not saved.', isError: true };
         const d = when ? parseWhen(when) : undefined;
         if (when && !d) return { output: whenProblem(when), isError: true };
         const passed = d && passedProblem(d);

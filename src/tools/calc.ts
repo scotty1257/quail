@@ -125,7 +125,9 @@ export function evaluate(expr: string): Value {
   };
   const divisor = (v: Value): Value => {
     if (!isZero(v)) return v;
-    return fail(typeof v === 'number' ? 'Division by a number too small to tell from zero' : 'Division by zero');
+    return fail(
+      typeof v === 'number' ? "Can't divide by a number too small to tell from zero" : "Can't divide by zero",
+    );
   };
   /** Whether s comes next, after any whitespace. */
   const ahead = (s: string) => {
@@ -284,7 +286,8 @@ export const calculateTool = defineTool({
       const results = parts.map((p) => `${p} ${showResult(evaluate(p))}`);
       return { output: results.join('\n'), summary: results.length === 1 ? results[0] : `${results.length} results` };
     } catch (e) {
-      return { output: (e as Error).message, isError: true, summary: 'invalid expression' };
+      const { message } = e as Error;
+      return { output: message, isError: true, summary: message.replace(/ at position \d+ in "[\s\S]*$/, '') };
     }
   },
 });

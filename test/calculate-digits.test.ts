@@ -82,10 +82,10 @@ describe('calculate shows the digits it says it has', () => {
 
 describe('calculate on what has no result', () => {
   it.each([
-    ['1/0', 'Division by zero'],
-    ['5 % 0', 'Division by zero'],
-    ['0^-1', 'Division by zero'],
-    ['1/sin(0)', 'Division by zero'],
+    ['1/0', "Can't divide by zero"],
+    ['5 % 0', "Can't divide by zero"],
+    ['0^-1', "Can't divide by zero"],
+    ['1/sin(0)', "Can't divide by zero"],
     ['(-8)^(1/3)', 'no real result'],
     ['sqrt(-1)', 'sqrt has no real result for -1'],
     ['ln(0)', 'ln has no real result for 0'],
@@ -106,5 +106,8 @@ describe('calculate on what has no result', () => {
     expect(r).toMatchObject({ isError: true });
     expect(r.output).toContain(reason);
     expect(r.output).toContain(`in "${expression}"`);
+    // The one line the owner sees says why too, and not that the expression is invalid.
+    expect(r.output).toContain(`${r.summary} at position`);
+    expect(r.summary).toContain(reason);
   });
 });

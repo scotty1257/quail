@@ -126,6 +126,12 @@ describe('a blank note, todo, memory or reminder', () => {
     ['todo', todosTool, { action: 'add', text: '  ' }],
     ['memory', memoryTool, { action: 'save', text: '  ' }],
     ['reminder', remindersTool, { action: 'add', title: '  ' }],
+    // A zero-width space, joiners and a direction mark: nothing that shows
+    ['note', notesTool, { action: 'add', text: '\u200b' }],
+    ['note', macNotesTool, { action: 'add', text: ' \u200b\u2060\n' }],
+    ['todo', todosTool, { action: 'add', text: '\u200d\ufeff' }],
+    ['memory', memoryTool, { action: 'save', text: '\u200e \u00ad' }],
+    ['reminder', remindersTool, { action: 'add', title: '\u200b' }],
   ])('is not saved, and the answer says so (%s)', async (kind, tool, args) => {
     pretendPlatform('darwin');
     const { output, isError } = await run(tool as ToolDef, args);
@@ -162,6 +168,37 @@ describe('reminders', () => {
     expect(output).toMatch(/^Added reminder: Call mum — Sat, Jan 2, 2027, 9:00\sAM$/);
     expect(summary).toContain('2027');
     expect(readFileSync(sent, 'utf8')).toContain('set year of d to 2027');
+  });
+
+  describe('in the night the clocks go back', () => {
+    const zone = process.env.TZ;
+    afterEach(() => vi.stubEnv('TZ', zone));
+    // 1:10 AM comes twice on November 1, 2026 in New York: at 05:10 and at 06:10 UTC.
+    const at = (utc: string) => {
+      vi.stubEnv('TZ', 'America/New_York');
+      vi.setSystemTime(new Date(`2026-11-01T${utc}:00Z`));
+    };
+
+    it('says that 1:30 AM comes twice when the first one has passed, and which time works', async () => {
+      at('06:10');
+      const { output, isError } = await add('2026-11-01 01:30');
+      expect(isError).toBe(true);
+      expect(output).toMatch(
+        /1:30\sAM comes twice because the clocks go back, and the Reminders app only takes the first/,
+      );
+      expect(output).toMatch(/such as Sun, Nov 1, 2026, 2:30\sAM/);
+      expect(existsSync(sent)).toBe(false);
+      expect((await add('2026-11-01 02:30')).isError).toBeFalsy();
+    });
+
+    it('adds one for the first 1:30 AM, and refuses 1:30 AM once both have passed', async () => {
+      at('05:10');
+      expect((await add('2026-11-01 01:30')).isError).toBeFalsy();
+      at('06:40');
+      expect((await add('2026-11-01 01:30')).output).toMatch(/1:30\sAM has passed, so no reminder was added/);
+      at('08:00');
+      expect((await add('2026-11-01 00:30')).output).toMatch(/12:30\sAM has passed/);
+    });
   });
 
   it('lists 50 and says how many more are open', async () => {
