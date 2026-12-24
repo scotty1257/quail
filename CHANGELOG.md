@@ -663,6 +663,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A briefing you stop while it gathers its data says that it was stopped.
 - Pasting code never takes back what you typed before it, and a picture you add while editing a message is still there when you come back.
 - Quitting the terminal lists a command that was still being prepared among what was not sent.
+- `list_dir` names a folder that holds secrets (`~/.ssh`, `~/.aws` and the like) and leaves out what is in it, with a note on how to ask for it. With quail opened in your home folder, the file list the model gets, "Did you mean" and `code_nav` leave it out too.
+- A command that lists your whole home folder (`ls -R ~`, `tree -a ~`, `du -a ~`) asks first, as `find ~` does.
+- On a Mac, the question about a folder that holds secrets, and your own permission rules, hold for every way of writing a file's path.
+- An edit sent again after its line changed is told what the line says now, not that the change is already there.
+- Without ripgrep installed, a search with a pattern such as `**` finds hidden files too.
 
 ## [0.4.0] - 2026-12-11
 
