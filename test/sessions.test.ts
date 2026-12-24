@@ -44,19 +44,21 @@ describe('deleting by a prefix that matches several sessions', () => {
     expect(store.deleteSessions(['abcd'])).toEqual({
       deleted: 0,
       ambiguous: [{ prefix: 'abcd', ids: [first, second] }],
+      missing: [],
     });
     expect(store.loadSession(first)?.id).toBe(first);
     expect(store.loadSession(second)?.id).toBe(second);
   });
 
   it('deletes only the one session a longer prefix matches', () => {
-    expect(store.deleteSessions(['abcd1'])).toEqual({ deleted: 1, ambiguous: [] });
+    expect(store.deleteSessions(['abcd1'])).toEqual({ deleted: 1, ambiguous: [], missing: [] });
     expect(store.loadSession(first)).toBeUndefined();
     expect(store.loadSession(second)?.id).toBe(second);
   });
 
   it('still refuses wildcards and prefixes under four characters', () => {
-    expect(store.deleteSessions(['%%%%', '____', 'abc'])).toEqual({ deleted: 0, ambiguous: [] });
+    const prefixes = ['%%%%', '____', 'abc'];
+    expect(store.deleteSessions(prefixes)).toEqual({ deleted: 0, ambiguous: [], missing: prefixes });
     expect(store.sessionStats().count).toBe(1);
   });
 });

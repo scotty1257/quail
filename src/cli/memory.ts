@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import { exportJournal, importJournal, runMemoryCommand } from '../memory/commands';
 import * as store from '../store/db';
 import { renderMarkdown } from '../ui/markdown';
+import { saveFailure } from '../util/savefailure';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
@@ -21,7 +22,11 @@ export async function memoryCommand(config: Config, { rest: args }: CliArgs) {
   if (action === 'export') {
     const text = exportJournal();
     if (!rest[0]) return void process.stdout.write(text);
-    writeFileSync(rest[0], text, { mode: 0o600 });
+    try {
+      writeFileSync(rest[0], text, { mode: 0o600 });
+    } catch (e) {
+      fail(saveFailure(rest[0], e));
+    }
     console.log(`Wrote ${text ? text.trimEnd().split('\n').length : 0} memory events to ${rest[0]}`);
     return;
   }

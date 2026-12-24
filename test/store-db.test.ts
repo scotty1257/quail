@@ -750,7 +750,7 @@ describe('loading a session whose saved messages are damaged', () => {
     store.getDb(tempDb());
     save('1a2b3c4d-0000-4000-8000-000000000000', { messages: 'not json' });
     expect(command).toBe('quail sessions rm 1a2b3c4d');
-    expect(store.deleteSessions(command.split(' ').slice(3))).toEqual({ deleted: 1, ambiguous: [] });
+    expect(store.deleteSessions(command.split(' ').slice(3))).toEqual({ deleted: 1, ambiguous: [], missing: [] });
   });
 
   it.each(DAMAGED)('loadSession throws DamagedSession for messages that are %s', (_why, messages) => {

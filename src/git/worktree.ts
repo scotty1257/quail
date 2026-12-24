@@ -55,6 +55,25 @@ function existingFolder(path: string, sub: string): string {
   }
 }
 
+/** Throws a sentence, with a name to use instead, when git wouldn't take the branch `safe` makes (`a..b`, `x.lock`). */
+function checkBranchName(root: string, name: string, safe: string): void {
+  try {
+    git(root, ['check-ref-format', `refs/heads/quail/${safe}`]);
+  } catch {
+    const other = safe.replace(/\.+/g, '-').replace(/^-+|-+$/g, '');
+    const advice = other ? `Try --worktree=${other}.` : 'Use letters, digits and dashes.';
+    throw new Error(
+      `--worktree can't use the name “${name}”: it names a git branch, and git doesn't allow that. ${advice}`,
+    );
+  }
+}
+
+/** Git's own reason for a failed command, without the command line and hints Node's error message puts round it. */
+function gitReason(e: unknown): string {
+  const { stderr, message } = e as Error & { stderr?: string };
+  return stderr?.match(/^fatal: (.*)$/m)?.[1] ?? message;
+}
+
 export function createWorktree(cwd: string, name = defaultWorktreeName()): Worktree {
   let root: string;
   try {
@@ -64,6 +83,7 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   }
   const safe = name.replace(/[^\w.-]/g, '-').replace(/^-+|-+$/g, '') || defaultWorktreeName();
   const branch = `quail/${safe}`;
+  checkBranchName(root, name, safe);
   const path = join(root, '.quail', 'worktrees', safe);
   const sub = relative(root, cwd);
 
@@ -100,7 +120,11 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
       return false;
     }
   })();
-  git(root, branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD']);
+  try {
+    git(root, branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD']);
+  } catch (e) {
+    throw new Error(`git couldn't make the worktree: ${gitReason(e)}`);
+  }
   return { cwd: existingFolder(path, sub), path, branch, base, root };
 }
 

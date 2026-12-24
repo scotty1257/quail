@@ -33,6 +33,7 @@ function sessions(args: string[]) {
     const d = (Date.now() - ms) / 86_400_000;
     return d < 1 / 24 ? 'just now' : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`;
   };
+  if (action === 'search' && !rest.length) fail('Usage: quail sessions search <words>');
   store.repairTitles(stripContext);
   if (action === 'list' || action === 'search' || /^\d+$/.test(action)) {
     // `search` always searches, even for a number; `list 5` and `sessions 5` limit the list, `list <words>` searches.
@@ -44,8 +45,9 @@ function sessions(args: string[]) {
     const rows = store.describeSessions(
       words.length ? store.searchSessions(words.join(' '), n) : store.listSessions(undefined, n),
     );
-    if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
+    if (!rows.length)
+      return console.log(dim(count ? `  No sessions mention “${words.join(' ')}”.` : '  No sessions yet.'));
     // A terminal cuts the line under a title at its width, counted in columns (a CJK character or an emoji takes two);
     // piped output keeps the whole sentence.
     const room = process.stdout.columns ? process.stdout.columns - TITLE_COLUMN - 1 : Number.POSITIVE_INFINITY;
@@ -65,13 +67,20 @@ function sessions(args: string[]) {
   }
   if (action === 'rm' || action === 'delete') {
     if (!rest.length) fail('Usage: quail sessions rm <id> [<id>…] (the first 8 characters are enough)');
-    const { deleted, ambiguous } = store.deleteSessions(rest);
+    const { deleted, ambiguous, missing } = store.deleteSessions(rest);
     if (deleted) console.log(`Deleted ${deleted} session${deleted === 1 ? '' : 's'}.`);
-    for (const { prefix, ids } of ambiguous)
-      console.log(
-        `"${prefix}" matches ${ids.length} sessions (${ids.join(', ')}); give more characters of the one to delete.`,
-      );
-    if (!deleted && !ambiguous.length) console.log('No session matched (ids need at least 4 characters).');
+    const kept = [
+      ...ambiguous.map(
+        ({ prefix, ids }) =>
+          `"${prefix}" matches ${ids.length} sessions (${ids.join(', ')}); give more characters of the one to delete.`,
+      ),
+      ...missing.map((prefix) =>
+        prefix.length < store.MIN_ID_PREFIX
+          ? `No session matches ${prefix}. Give at least the first ${store.MIN_ID_PREFIX} characters of the id.`
+          : `No session matches ${prefix}. quail sessions lists them, and quail sessions search <words> finds one.`,
+      ),
+    ];
+    if (kept.length) fail(kept.join('\n'));
     return;
   }
   if (action === 'prune') {
