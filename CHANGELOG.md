@@ -520,6 +520,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `code_nav` finds a Go method written as `(*Server).Handle` and code written earlier in the same conversation, and says at once when a file doesn't exist, when it found another type's member and how many matches it left out.
 - `api_docs` says when the docs don't have the name asked for, and finds a name written with type arguments, `::` or `->`.
 - `grep` shows the text around a match far along a long line.
+- In the app's terminal the wheel scrolls `less`, vim and man, and Shift+Tab, Ctrl+V, Ctrl+[, Option with a letter, dictation and the emoji picker work. It stays where you scrolled, ⌘-click opens a wrapped link whole, and a new theme recolours old text.
+- Dictated, composed or inserted text with several lines waits for Return instead of running at once, in shells and programs that accept pastes as such (zsh, vim).
+- In the app, Reload asks before it ends a command in a terminal, in any conversation of the window. Commands in the background or suspended with ⌃Z count as running, deleting a conversation names the commands it would end, and when a window has 8 terminals open the message says which conversations they are in.
+- The app's terminal keeps at least 10,000 lines, and a command that prints without end no longer freezes it. ⌘-click opens only http and https addresses. Several lines pasted into nano stay several lines, a selection stays on its text while output arrives, and a hidden terminal no longer uses the processor.
 
 ## [0.4.0] - 2026-12-11
 
