@@ -440,6 +440,8 @@ describe('a connection that drops around a message', () => {
     await sending;
     await waitFor(() => (w.words().length === 2 ? 1 : undefined), 'the message');
     expect(w.pictures()).toEqual(['hi []', 'what is this? [iVBORw0KGgo=]']);
+    // Its request must not take the next test's scripted reply.
+    await w.idle();
   });
 
   it('keeps a queued message that was stopped elsewhere, though nobody watches the conversation', async () => {
@@ -478,6 +480,7 @@ describe('a connection that drops around a message', () => {
     // Sent again by the owner, it is a new message.
     await w.composer.submit();
     await waitFor(() => (w.words().length === 1 ? 1 : undefined), 'the message');
+    await w.idle();
   });
 
   it('forgets a message the server signed the page out around', async () => {
@@ -520,6 +523,41 @@ describe('a connection that drops around a message', () => {
     expect(unsentStore.get(w.id)).toBeUndefined();
     expect(said).toEqual([]);
     stop();
+  });
+
+  it('takes an approval the engine heard as given, and says nothing went wrong', async () => {
+    fake.script = [
+      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.txt', content: 'x' } } }] },
+      { content: 'Written.' },
+    ];
+    const p = page();
+    const id = await p.conversations.open({ cwd: project(), mode: 'code' });
+    await p.conversations.submit(id, 'write it');
+    const asked = await waitFor(() => p.conversations.get(id)?.pending[0], 'the approval');
+    p.sockets[0].cutAt = { method: 'decision.answer', heard: true };
+    await p.connection.request('decision.answer', { sessionId: id, decisionId: asked.decisionId, answer: 'yes' });
+    expect(await waitFor(() => p.conversations.get(id)?.ended?.outcome, 'the turn to end')).toBe('done');
+  });
+
+  it('keeps a Stop that arrives late from stopping the next turn', async () => {
+    fake.script = [
+      { content: 'One.', delayMs: 300 },
+      { content: 'Two.', delayMs: 300 },
+    ];
+    const p = page();
+    const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
+    /** How the turn ended, once it has. */
+    const ending = (turnId: string) =>
+      waitFor(() => {
+        const ended = p.conversations.get(id)?.ended;
+        return ended?.turnId === turnId ? ended.outcome : undefined;
+      }, `${turnId} to end`);
+    await p.conversations.submit(id, 'one');
+    p.sockets[0].cutAt = { method: 'turn.interrupt', heard: false, lateMs: 450 };
+    await expect(p.connection.request('turn.interrupt', { sessionId: id })).rejects.toMatchObject({ code: 'offline' });
+    expect(await ending('t1')).toBe('done');
+    await p.conversations.submit(id, 'two');
+    expect(await ending('t2')).toBe('done');
   });
 
   it('says which message it cannot tell about until it can', async () => {
