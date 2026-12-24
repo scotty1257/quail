@@ -45,6 +45,7 @@ import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
+import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
 import { DecisionBroker } from './broker';
@@ -1190,7 +1191,7 @@ export class SessionHost {
     if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
-      const toSend = gather ? await unlessStopped(turn.controller.signal, gather()) : text;
+      const toSend = gather ? await unlessStopped(turn.controller.signal, gather) : text;
       // Stopped while it was gathered: there is nothing to send.
       const ready = toSend === undefined ? undefined : await readied(session, { ...input, text: toSend });
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
@@ -1715,12 +1716,4 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
-}
-
-/** `work`'s result, or undefined once the owner stops the turn: the work may go on, but nobody waits for it. */
-function unlessStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T | undefined> {
-  const stopped = new Promise<undefined>((resolve) => {
-    signal.addEventListener('abort', () => resolve(undefined), { once: true });
-  });
-  return Promise.race([work, stopped]);
 }
