@@ -127,7 +127,8 @@ function withEdit(known: KnownLines, from: string, to: string): KnownLines {
 function withChange(known: KnownLines, args: Record<string, unknown>, answer: string): KnownLines {
   if (isCompacted(answer)) return NOTHING;
   const content = linesOf(String(args.content ?? ''));
-  if (/^(?:Created|Wrote) /.test(answer)) return numbered(content, 1);
+  const isWhole = !args.append && answer.startsWith(`${args.path} already has exactly this content`);
+  if (isWhole || /^(?:Created|Wrote) /.test(answer)) return numbered(content, 1);
   const [, added, total] = /^Appended (\d+) lines? to .* \(now (\d+) lines?\)/s.exec(answer) ?? [];
   if (total)
     return new Map([...known, ...numbered(content.slice(0, Number(added)), Number(total) - Number(added) + 1)]);

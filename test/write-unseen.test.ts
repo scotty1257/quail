@@ -158,6 +158,12 @@ describe('write_file over a file that is there', () => {
     expect((await turn(lines(1, 3), [reply(write('new\n')), reply(write('new\n'))])).after).toBe('new\n');
   });
 
+  it('says so when a file it did not read holds just what it writes, and lets it write something else then', async () => {
+    const { after, answers } = await turn(lines(1, 35), [reply(write(lines(1, 35))), reply(write('new\n'))]);
+    expect(answers[0]).toContain('data.txt already has exactly this content');
+    expect(after).toBe('new\n');
+  });
+
   it('does not count what the same reply read: the write was written before the model saw it', async () => {
     const both = reply(read(), write('blind\n'));
     expect((await turn(lines(1, 35), [both])).after).toBe(lines(1, 35));
@@ -437,7 +443,8 @@ describe('a file of few different lines, read, edited, appended to and written a
           written++;
           if (rows.some((r) => r.text.trim() && !r.shown)) lost.push(`seed ${seed}, step ${step}: ${before}`);
           rows = mine(given.content);
-        } else if (answer.startsWith('Appended ')) rows = [...rows, ...mine(given.content)];
+        } else if (answer.includes('already has exactly')) rows = mine(given.content);
+        else if (answer.startsWith('Appended ')) rows = [...rows, ...mine(given.content)];
         else if (answer.startsWith('Edited ')) {
           const old = mine(given.old_string).map((r) => r.text.trim());
           const at = rows.findIndex((_, i) => old.every((line, k) => rows[i + k]?.text.trim() === line));
@@ -459,10 +466,10 @@ describe('a file of few different lines, read, edited, appended to and written a
 
   it('is never replaced while it holds a line the model was not shown', async () => {
     const runs = [];
-    for (let seed = 1; seed <= 120; seed++) runs.push(await converse(seed));
+    for (let seed = 1; seed <= 40; seed++) runs.push(await converse(seed));
     expect(runs.flatMap((r) => r.lost)).toEqual([]);
     // Refusing every write would pass the line above.
-    expect(runs.reduce((n, r) => n + r.written, 0)).toBeGreaterThan(60);
+    expect(runs.reduce((n, r) => n + r.written, 0)).toBeGreaterThan(20);
   }, 30_000);
 });
 

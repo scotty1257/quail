@@ -1509,6 +1509,9 @@ function mayShow(path: string, ctx: ToolContext): boolean {
   return ctx.readBlocked?.('read_file', abs) === false && !readTaintReason(abs, ctx.cwd);
 }
 
+/** Whether two texts are the same but for their line endings. */
+const isSameText = (a: string, b: string) => a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n');
+
 /**
  * Why write_file may not replace the file at `abs` that holds `text`, with what to do instead: the model has not been
  * shown all of it, so what it writes would drop the rest unnoticed (#446). A short file is shown right there, so the
@@ -1559,8 +1562,11 @@ function writeProblem(
   ctx: ToolContext,
 ): ToolResult | undefined {
   if (file.state === 'text' && !a.append) {
-    const refused = tooLongProblem(a.path, file.text, ctx) ?? unseenProblem(a.path, abs, file.text, ctx);
-    if (refused) return refused;
+    const tooLong = tooLongProblem(a.path, file.text, ctx);
+    if (tooLong) return tooLong;
+    // Writing what is there already loses nothing: the answer says that it is (sameContent).
+    const unseen = isSameText(a.content, file.text) ? undefined : unseenProblem(a.path, abs, file.text, ctx);
+    if (unseen) return unseen;
   }
   const before = file.state === 'text' ? file.text : '';
   // Judged in the file as it would be: a stub at the start of an append can belong to a function further up.
