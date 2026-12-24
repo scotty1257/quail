@@ -121,6 +121,19 @@ export function historyMatch(history: string[], query: string, skip = 0): string
   return undefined;
 }
 
+/**
+ * A line historyMatch found, as the search shows it: what is before the typed words, the words, and what is after. Its
+ * accented letters are shown as one character each, so the marked part never ends between a letter and its mark.
+ */
+export function foundParts(line: string, query: string): [before: string, typed: string, after: string] {
+  const shown = line.normalize('NFC');
+  const typed = folded(query);
+  const at = typed ? folded(shown).indexOf(typed) : -1;
+  if (at < 0) return [shown, '', ''];
+  const end = at + typed.length;
+  return [shown.slice(0, at), shown.slice(at, end), shown.slice(end)];
+}
+
 export function TextInput({
   onSubmit,
   active,
@@ -469,15 +482,11 @@ export function TextInput({
     rendered = rendered.replace(PASTE_CHIP, (m) => chalk.hex(theme.accent2)(m));
   }
   if (search) {
-    const q = search.query;
-    const m = found ?? '';
-    const at = q ? m.toLowerCase().indexOf(q.toLowerCase()) : -1;
-    lead = m.slice(0, Math.max(0, at));
-    rendered = !m
-      ? chalk.hex(theme.faint)(q ? 'no match' : '')
-      : at < 0
-        ? m
-        : m.slice(0, at) + chalk.bold.hex(theme.accent)(m.slice(at, at + q.length)) + m.slice(at + q.length);
+    const [before, typed, after] = foundParts(found ?? '', search.query);
+    lead = typed ? before : '';
+    rendered = found
+      ? before + chalk.bold.hex(theme.accent)(typed) + after
+      : chalk.hex(theme.faint)(search.query ? 'no match' : '');
   }
   const view = inputView(rendered, lead, { width: textWidth, max: maxLines, top: textTop.current });
   textTop.current = view.top;

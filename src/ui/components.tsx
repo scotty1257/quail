@@ -11,6 +11,7 @@ import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLinePa
 import { readWeatherDisplay } from '../interaction/weather';
 import { fileLink, linksEnabled, webLink } from '../links';
 import { colourLevel } from '../nocolor';
+import { folded } from '../store/match';
 import { ASK_USER } from '../tools/ask';
 import { imperial } from '../tools/location/units';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
@@ -761,10 +762,10 @@ export function digitPick(
 
 /** Items whose label, hint or detail contains every word of `filter` (any case), in their original order. */
 export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(filter).split(/\s+/).filter(Boolean);
   if (!words.length) return items;
   return items.filter((it) => {
-    const hay = `${it.label} ${it.hint ?? ''} ${it.detail ?? ''}`.toLowerCase();
+    const hay = folded(`${it.label} ${it.hint ?? ''} ${it.detail ?? ''}`);
     return words.every((w) => hay.includes(w));
   });
 }

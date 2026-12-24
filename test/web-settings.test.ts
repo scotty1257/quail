@@ -136,6 +136,13 @@ describe('searching the settings', () => {
     expect(keys(shown)).toEqual(['maxSteps']);
   });
 
+  it('matches an accented word whichever way it is stored or typed', () => {
+    const [one, two] = ['NFC', 'NFD'].map((form) => 'Café'.normalize(form));
+    const sections = (label: string) => [{ title: 'Places', items: [field('Places', 'x', label, '')] }];
+    expect(sectionsToShow(sections(one), two)).toEqual(sections(one));
+    expect(sectionsToShow(sections(two), one)).toEqual(sections(two));
+  });
+
   it('matches a setting by its config key', () => {
     expect(keys(sectionsToShow(SECTIONS, 'think.code'))).toEqual(['think.code']);
     expect(keys(sectionsToShow(SECTIONS, 'voice.'))).toEqual(['voice.speak']);

@@ -156,6 +156,13 @@ describe('the /model list', () => {
     expect(typed('anthropic')).not.toContain('qwen3-coder');
   });
 
+  it('finds a folder’s accented name, stored as macOS writes it, by the letter a keyboard types', () => {
+    const others = [{ label: 'local/modèle'.normalize('NFD'), value: 'x', hint: 'local' }];
+    const { state } = press(initialState(listEntries(LOCAL, others, '')), ...'modè'.normalize('NFC'));
+    expect(text(state)).toContain('local/modèle'.normalize('NFD'));
+    expect(text(state)).not.toContain('local/tiny');
+  });
+
   it('switches at once to a loaded model, and loads an unloaded one first', () => {
     const loaded = press(start(), ENTER);
     expect(loaded.effect).toMatchObject({ kind: 'switch', value: 'local/ornith-35b-gguf' });

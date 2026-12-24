@@ -4,6 +4,8 @@
  * (which gathers the list in ./modellist.ts).
  */
 
+import { folded } from '../store/match';
+
 /** `local`: on this machine (quail's llama-server, Ollama, a server on localhost). `remote`: a hosted provider. */
 export type ModelLocation = 'local' | 'remote';
 
@@ -166,13 +168,15 @@ export function modelHint(m: ModelChoice, current?: string): string {
 /** The models that pass every part of the filter, in their order. */
 export function filterModels(models: ModelChoice[], filter: ModelFilter): ModelChoice[] {
   const lab = filter.lab?.toLowerCase();
-  const words = (filter.text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(filter.text ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
   return models.filter((m) => {
     if (filter.location && m.location !== filter.location) return false;
     if (lab && m.lab !== lab) return false;
     if (filter.maxCost !== undefined && !costsAtMost(m.cost, filter.maxCost)) return false;
     if (!words.length) return true;
-    const hay = `${m.id} ${m.label} ${modelHint(m)}`.toLowerCase();
+    const hay = folded(`${m.id} ${m.label} ${modelHint(m)}`);
     return words.every((w) => hay.includes(w));
   });
 }

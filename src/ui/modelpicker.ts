@@ -4,6 +4,7 @@ import type { HfModel, HfModelDetails, HfQuant } from '../models/hf';
 import { parseQuantName } from '../models/hf';
 import type { LocalModel } from '../models/local';
 import type { PullSource } from '../models/pull';
+import { folded } from '../store/match';
 import { gb } from '../util/bytes';
 import { ago, tildify } from '../util/format';
 import { displayText } from '../util/text';
@@ -174,11 +175,11 @@ const size = (n: number) => (n >= 1e9 ? gb(n) : `${Math.max(1, Math.round(n / 1e
 
 /** The list rows that match the filter, in order; Find is always last, so a search can start from what was typed. */
 export function shownEntries(entries: ListEntry[], filter: string): ListEntry[] {
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = folded(filter).split(/\s+/).filter(Boolean);
   if (!words.length) return entries;
   return entries.filter((e) => {
     if (e.kind === 'find') return true;
-    const hay = `${e.label} ${e.hint ?? ''}`.toLowerCase();
+    const hay = folded(`${e.label} ${e.hint ?? ''}`);
     return words.every((w) => hay.includes(w));
   });
 }

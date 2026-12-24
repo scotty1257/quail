@@ -32,7 +32,7 @@ describe('duration', () => {
   });
 });
 
-import { historyMatch } from '../src/ui/input';
+import { foundParts, historyMatch } from '../src/ui/input';
 
 describe('historyMatch', () => {
   const h = ['npm test', 'git status', 'fix the parser', 'npm test', 'npm run build'];
@@ -45,6 +45,17 @@ describe('historyMatch', () => {
     const [one, two] = ['NFC', 'NFD'].map((form) => 'find the café'.normalize(form));
     expect(historyMatch([one], 'CAFÉ'.normalize('NFD'))).toBe(one);
     expect(historyMatch([two], 'café'.normalize('NFC'))).toBe(two);
+  });
+  it('marks what was typed in the line it found, whole letters only', () => {
+    expect(foundParts('npm run build', 'RUN')).toEqual(['npm ', 'run', ' build']);
+    for (const [line, typed] of [
+      ['NFC', 'NFD'],
+      ['NFD', 'NFC'],
+    ])
+      expect(foundParts('été au café, e'.normalize(line), 'CAFÉ'.normalize(typed))).toEqual(['été au ', 'café', ', e']);
+    // The first e that stands alone, not the letter under an accent.
+    expect(foundParts('été e'.normalize('NFD'), 'e')).toEqual(['été ', 'e', '']);
+    expect(foundParts('npm test', '')).toEqual(['npm test', '', '']);
   });
   it('steps to older distinct matches', () => {
     expect(historyMatch(h, 'npm', 1)).toBe('npm test');
@@ -122,6 +133,13 @@ describe('filterItems', () => {
     expect(filterItems(items, 'QWEN').map((i) => i.value)).toEqual([2, 3]);
     expect(filterItems(items, 'qwen vision').map((i) => i.value)).toEqual([2]);
     expect(filterItems(items, 'nothing')).toEqual([]);
+  });
+  it.each([
+    ['NFC', 'NFD'],
+    ['NFD', 'NFC'],
+  ])('finds an accented word stored as %s and typed as %s', (stored, typed) => {
+    const named = [{ label: 'Dinner at the café'.normalize(stored), value: 1 }, ...items];
+    expect(filterItems(named, 'CAFÉ'.normalize(typed))).toEqual([named[0]]);
   });
 });
 

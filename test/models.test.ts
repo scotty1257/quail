@@ -195,6 +195,14 @@ describe('filterModels', () => {
     expect(filterModels(MODELS, { text: '   ' })).toEqual(MODELS);
   });
 
+  it.each([
+    ['NFC', 'NFD'],
+    ['NFD', 'NFC'],
+  ])('finds a folder’s accented name stored as %s and typed as %s', (stored, typed) => {
+    const own = model(`local/${'modèle'.normalize(stored)}`);
+    expect(filterModels([...MODELS, own], { text: 'MODÈLE'.normalize(typed) })).toEqual([own]);
+  });
+
   it('combines the filters', () => {
     expect(ids(filterModels(MODELS, { location: 'remote', lab: 'qwen', maxCost: 0, text: 'coder' }))).toEqual([
       'openrouter/qwen/qwen3-coder:free',

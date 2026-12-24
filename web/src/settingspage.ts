@@ -4,6 +4,7 @@
  * is in.
  */
 import type { ModelChoice } from '../../src/interaction/models';
+import { folded } from '../../src/store/match';
 import { modelName } from './modelname';
 import { getCollapsed, type SettingsPart, setCollapsed } from './sidebar';
 
@@ -41,14 +42,14 @@ export function fieldSections<T extends Searchable & { section: string }>(fields
   return titles.map((title) => ({ title, items: fields.filter((f) => f.section === title) }));
 }
 
-/** A search as its words, in lower case. No words means no search is active. */
+/** A search as its words, folded (src/store/match.ts). No words means no search is active. */
 export function searchWords(query: string): string[] {
-  return query.toLowerCase().split(/\s+/).filter(Boolean);
+  return folded(query).split(/\s+/).filter(Boolean);
 }
 
-/** Whether every word is somewhere in `text`, whatever its case. */
+/** Whether every word is somewhere in `text`, whatever its case and however its accents are stored. */
 const hasWords = (text: string, words: string[]): boolean => {
-  const haystack = text.toLowerCase();
+  const haystack = folded(text);
   return words.every((word) => haystack.includes(word));
 };
 

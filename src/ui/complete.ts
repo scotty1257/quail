@@ -1,4 +1,5 @@
 import { mentionRank } from '../interaction/mentionpaths';
+import { folded } from '../store/match';
 
 export interface Suggestion {
   /** Text that replaces the token. */
@@ -19,8 +20,8 @@ export interface Completion {
  * page's menu ranks it (mentionRank), the shorter path before the longer; then its letters in order with gaps.
  */
 export function fuzzyScore(q: string, path: string): number | undefined {
-  const query = q.toLowerCase();
-  const p = path.toLowerCase();
+  const query = folded(q);
+  const p = folded(path);
   if (!query) return path.split('/').length * 10 + path.length / 100;
   const rank = mentionRank(query, p);
   if (rank !== undefined) return rank + p.length / 1000;
@@ -116,7 +117,8 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
     // ASCII whitespace only ends the token: a name may hold U+202F, as a macOS screenshot's does.
     const m = before.match(/(?:^|[ \t\n\r\f\v])@((?:[^ \t\n\r\f\v\\]|\\ )*)$/);
     if (!m) return;
-    const q = m[1].replace(/\\ /g, ' ');
+    // Folded, so that an accent typed after its letter is not looked for among what the letter alone found.
+    const q = folded(m[1].replace(/\\ /g, ' '));
     const start = cursor - m[1].length - 1;
     const ranked = rank(q, paths).slice(0, limit);
     if (!ranked.length) return;
