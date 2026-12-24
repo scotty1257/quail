@@ -46,14 +46,15 @@ function sessions(args: string[]) {
     );
     if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
-    // A terminal cuts the description at its width, counted in columns (a CJK character or an emoji takes two);
+    // A terminal cuts the line under a title at its width, counted in columns (a CJK character or an emoji takes two);
     // piped output keeps the whole sentence.
     const room = process.stdout.columns ? process.stdout.columns - TITLE_COLUMN - 1 : Number.POSITIVE_INFINITY;
     for (const r of rows) {
       console.log(
         `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`,
       );
-      if (r.description) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(r.description, room)}`));
+      const under = store.lineUnder(r);
+      if (under) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(under, room)}`));
     }
     console.log(
       dim(

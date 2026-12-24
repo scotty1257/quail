@@ -16,6 +16,12 @@ type Part = RefObject<HTMLElement | null>;
 /** The conversation's message box, where the owner's next words go: what takes over when there is nothing nearer. */
 export const messageBox: Next = () => document.querySelector<HTMLElement>('.composer-text');
 
+/** The first field of a form, for an error about what was typed in it. */
+export const firstField =
+  (form: Part): Next =>
+  () =>
+    form.current?.querySelector<HTMLElement>('input, textarea');
+
 /**
  * Gives a dropped focus to `next`. Does nothing when something has the focus, unless that is `leaving`, a control that
  * is still drawn but on its way out. On a touch screen a text field is passed over: the on-screen keyboard would rise

@@ -12,7 +12,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '../../../src/engine/protocol/results';
-import { useFocusAfterRow } from '../focus';
+import { firstField, useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
 import { Markdown } from '../markdown';
 import { rowAction } from '../rowname';
@@ -143,10 +143,10 @@ function ProfileSection({ profile, rebuild }: { profile?: Profile | null; rebuil
 }
 
 /** What stands in place of the facts when there are none: whether nothing is remembered, or the search found none. */
-export function noFactsText(o: { searching: boolean; conversations: number }): string {
+export function noFactsText(o: { searching: boolean; others: number }): string {
   if (!o.searching) return 'Nothing remembered yet. Add a fact, or just talk to Quail.';
-  // The conversations it did find are listed right under this line.
-  return o.conversations > 0 ? 'No fact matches that search.' : 'Nothing in memory matches that search.';
+  // The people and conversations it did find are listed right under this line.
+  return o.others > 0 ? 'No fact matches that search.' : 'Nothing in memory matches that search.';
 }
 
 /**
@@ -159,7 +159,7 @@ export function MemoryView({
   actions,
   rebuild,
   searching = false,
-  conversations = 0,
+  others = 0,
   lastFocus,
 }: {
   memories: MemoryRecord[];
@@ -168,15 +168,15 @@ export function MemoryView({
   rebuild: ProfileRebuild;
   /** The list is the matches of a search, so an empty one means nothing matched, not that nothing is remembered. */
   searching?: boolean;
-  /** How many past conversations the page lists under the facts, which a search that matches no fact may still find. */
-  conversations?: number;
+  /** How many people and past conversations are listed under the facts: a search that matches no fact may find some. */
+  others?: number;
   /** What takes the focus when the last fact is forgotten. */
   lastFocus?: RefObject<HTMLElement | null>;
 }): ReactNode {
   return (
     <>
       <ProfileSection profile={profile} rebuild={rebuild} />
-      {memories.length === 0 && <NothingYet text={noFactsText({ searching, conversations })} />}
+      {memories.length === 0 && <NothingYet text={noFactsText({ searching, others })} />}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
         if (!facts.length) return null;
@@ -263,6 +263,7 @@ export function Fact({
   const hasMore = editing || !!history.events || !!error;
   const row = useRef<HTMLLIElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLLIElement>(null);
   useFocusAfterRow(row, () => lastFocus?.current);
   const save = () => {
     if (!text.trim()) return;
@@ -332,7 +333,7 @@ export function Fact({
         }
       />
       {hasMore && (
-        <li className="fact-more">
+        <li className="fact-more" ref={more}>
           {editing && (
             <RowForm opener={editButton} onSave={save} onCancel={() => setEditing(false)}>
               <TextArea label="Fact" value={text} onChange={setText} hasAutoFocus />
@@ -353,7 +354,11 @@ export function Fact({
               </ol>
             </Section>
           )}
-          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+          <ErrorLine
+            text={error}
+            onDismiss={() => setError(undefined)}
+            next={() => firstField(more)() ?? editButton.current}
+          />
         </li>
       )}
     </>
@@ -449,6 +454,12 @@ function addedHidden(added: Added | undefined, now: { query: string; data?: Memo
   return !now.data.memories.some((m) => m.uid === added.uid);
 }
 
+/** The people whose name holds the search's words, in any case, as the engine matches a fact; everyone without one. */
+function peopleNamed(people: MemoryEntity[], query: string): MemoryEntity[] {
+  const words = query.trim().toLowerCase();
+  return people.filter((p) => p.name.toLowerCase().includes(words));
+}
+
 interface MemoryData {
   memories: MemoryRecord[];
   /** How many memories the list leaves out because they did not fit. */
@@ -491,7 +502,7 @@ export function MemoryPage({
       memories: m.memories,
       more: m.more,
       profile: p.profile,
-      people: people.people,
+      people: peopleNamed(people.people, query),
       episodes: episodes.episodes,
     };
   }, [query]);
@@ -586,7 +597,7 @@ export function MemoryPage({
         })}
       </p>
       {notice && <Markdown text={notice} />}
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => addField.current} />
       <form
         className="inline-form"
         onSubmit={(e) => {
@@ -620,7 +631,7 @@ export function MemoryPage({
           actions={actions}
           rebuild={rebuild}
           searching={!!query.trim()}
-          conversations={data.episodes.length}
+          others={data.people.length + data.episodes.length}
           lastFocus={addField}
         />
       ) : (

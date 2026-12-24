@@ -1272,7 +1272,11 @@ export function SettingsPage({
   };
   return (
     <Page title="Settings" width="wide">
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine
+        text={error}
+        onDismiss={() => setError(undefined)}
+        next={() => document.querySelector<HTMLElement>('.settings-tools input')}
+      />
       <SettingsView
         fields={fields.data ?? []}
         onSet={onSet}

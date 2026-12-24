@@ -118,6 +118,9 @@ export function ProjectItem({
 /** The id of the clone form, which the page's egg opens and shuts. A page has one. */
 const CLONE_FORM_ID = 'clone-form';
 
+/** The clone form's address, while the form is open. */
+const cloneAddress = () => document.getElementById(CLONE_FORM_ID)?.querySelector('input');
+
 /**
  * The clone form: a repository's address and, if wanted, a folder name. It opens with the address field focused,
  * since pressing the egg was a request to type one. What was typed stays while a clone runs and after one fails; a
@@ -283,7 +286,7 @@ export function ProjectsPage({
         onRemove={(p) => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
         eggRef={egg}
       >
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => cloneAddress() ?? egg.current} />
         <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
         {!projects.data && !projects.error && <Loading text="Loading projects…" />}
       </ProjectsView>
@@ -459,7 +462,7 @@ export function LocalProjectsPage({
   };
   return (
     <Page title="Projects" page="projects" width="wide">
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => egg.current} />
       <LoadError what="folders" error={folders.error} onRetry={folders.reload} />
       {!folders.data && !folders.error && <Loading text="Loading folders…" />}
       {folders.data && (

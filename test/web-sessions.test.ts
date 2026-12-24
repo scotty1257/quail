@@ -775,6 +775,11 @@ describe('a search’s words, marked', () => {
       expect(out.indexOf('session-snippet')).toBeGreaterThan(out.indexOf('session-meta'));
     });
 
+    it('shows the whole sentence while it holds the words, which a phone’s two lines would cut off', () => {
+      expect(declared('.session-description', '-webkit-line-clamp')).toBe('2');
+      expect(declared('.session-description:has(mark)', '-webkit-line-clamp')).toBe('none');
+    });
+
     it('still says it was found in its messages when the engine sent no line', () => {
       expect(item({ ...row('s1'), inMessages: true }, 'tram')).toContain('Found in its messages.');
     });

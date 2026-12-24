@@ -460,10 +460,10 @@ describe('searching sessions skips what quail added to a message', () => {
       },
       { role: 'assistant', content: 'Noted.' },
     ]);
-    expect(store.searchSessions('lisbon')).toMatchObject([
+    expect(store.searchSessions('cat trip')).toMatchObject([
       { id: 'ran', snippet: '! cat trip.txt Flights to Lisbon on Friday' },
     ]);
-    expect(ids('cat trip')).toEqual(['ran']);
+    expect(ids('lisbon')).toEqual(['ran']);
     expect(ids('exit')).toEqual([]);
     expect(ids('user_shell')).toEqual([]);
   });
@@ -506,6 +506,9 @@ describe('searching sessions skips what quail added to a message', () => {
   });
 });
 
+/** Where the words start at the latest: two lines of a phone hold about 70 letters, or 35 Chinese ones. */
+const SHOWN_WITHIN = 25;
+
 describe('a search hit in the messages carries the text around the words', () => {
   const words = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `w${from + i}`).join(' ');
 
@@ -523,9 +526,8 @@ describe('a search hit in the messages carries the text around the words', () =>
     expect(snippet).toMatch(/^…w\d+ .* the Passkey enrolment link w\d+.*…$/);
     expect(snippet.length).toBeGreaterThan(100);
     expect(snippet.length).toBeLessThanOrEqual(124);
-    // The match sits near the middle.
-    const at = snippet.indexOf('Passkey');
-    expect(Math.abs(at - (snippet.length - at))).toBeLessThan(40);
+    // The words come soon, where a line cut to a narrow screen still shows them.
+    expect(snippet.indexOf('Passkey')).toBeLessThanOrEqual(SHOWN_WITHIN);
   });
 
   it('cuts nothing from a short message, and gives more after the words when they open it', () => {
@@ -603,6 +605,17 @@ describe('the text around a search hit', () => {
     expect(snippet.endsWith('omega…')).toBe(true);
     expect(snippet).toContain('needle');
     expect(snippet.length).toBeLessThanOrEqual(124);
+  });
+
+  it.each([
+    ['at the end of a long message', `${'alpha '.repeat(30)}needle`],
+    ['in the middle of one', `${'alpha '.repeat(30)}needle ${'omega '.repeat(30)}`],
+    ['in one without spaces', `${'字'.repeat(150)}needle${'字'.repeat(150)}`],
+  ])('has the words near its start when they are %s, so a narrow list shows them', (_, text) => {
+    const snippet = store.searchSnippet(text, 'needle') ?? '';
+    expect(snippet).toMatch(/^…[^…]/);
+    expect(snippet.indexOf('needle')).toBeGreaterThan(5);
+    expect(snippet.indexOf('needle')).toBeLessThanOrEqual(SHOWN_WITHIN);
   });
 
   it('finds the words in any case, and keeps the message’s own', () => {

@@ -90,6 +90,36 @@ describe('people and things a memory mentions', () => {
     ).toEqual(['Has a beagle named Pepper.', 'Walks pepper every morning.']);
   });
 
+  /** The people named in a new memory each, in order, and what the list then says. */
+  const named = (...names: string[]) => {
+    for (const name of names) {
+      const { uid } = journal.addRecord({ text: `Called ${name} on Friday.`, source: 'user' });
+      linkEntities(uid, [{ name, kind: 'person' }]);
+    }
+    return entitiesWithCounts().map((p) => [p.name, p.memories]);
+  };
+
+  it.each([
+    ['Ольга', 'ольга', 'ОЛЬГА'],
+    ['Zoë', 'ZOË', 'zoë'],
+    ['ΝΊΚΟΣ', 'Νίκος', 'νίκος'],
+  ])('is one person in any case, in any alphabet: %s, %s, %s', (...names) => {
+    expect(named(...names)).toEqual([[names[0], 3]]);
+  });
+
+  it('is someone else when the name is only part of another, or holds a pattern’s sign', () => {
+    expect(named('Ольга', 'Ольга Петрова', 'Оль', 'Ол*', 'ольг?')).toHaveLength(5);
+  });
+
+  it('leaves two spellings stored before as they are: each goes on under its own, and a third joins the first', () => {
+    const add = store.getDb().prepare('INSERT INTO memory_entities (name, kind) VALUES (?, ?)');
+    for (const name of ['Ольга', 'ольга']) add.run(name, 'person');
+    expect(named('ольга', 'ольга', 'Ольга', 'ОЛЬГА', 'ОЛЬГА')).toEqual([
+      ['Ольга', 3],
+      ['ольга', 2],
+    ]);
+  });
+
   it('counts only active memories', () => {
     const r = journal.addRecord({ text: 'Visits Ana on Fridays.', source: 'user' });
     linkEntities(r.uid, [{ name: 'Ana', kind: 'person' }]);

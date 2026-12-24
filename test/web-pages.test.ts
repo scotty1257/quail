@@ -1201,12 +1201,13 @@ describe('the sessions page', () => {
   });
 
   it('the result of a delete has the count as its title and the reason under it', () => {
+    const next = () => null;
     const outcome = {
       deleted: ['a', 'b'],
       gone: [],
       failed: [{ id: 'c', reason: 'That conversation is open. Close it, then delete it.', code: 'busy' }],
     };
-    const out = html(createElement(DeleteResult, { result: { outcome, stillSelected: true }, onDismiss() {} }));
+    const out = html(createElement(DeleteResult, { result: { outcome, stillSelected: true }, onDismiss() {}, next }));
     expect(out).toContain('Deleted 2. 1 could not be deleted.');
     expect(out).toContain('That conversation is open. Close it, then delete it. It is still selected.');
     // Title and reason are separate elements, so a narrow screen does not set the reason in the title's weight.
@@ -1218,11 +1219,12 @@ describe('the sessions page', () => {
       createElement(DeleteResult, {
         result: { outcome: { deleted: ['a'], gone: ['b'], failed: [] }, stillSelected: false },
         onDismiss() {},
+        next,
       }),
     );
     expect(fine).toContain('Deleted 1. 1 was already gone.');
     expect(fine).toContain('role="status"');
-    expect(html(createElement(DeleteResult, { onDismiss() {} }))).toBe('');
+    expect(html(createElement(DeleteResult, { onDismiss() {}, next }))).toBe('');
   });
 
   it('with nothing saved shows the one empty state, and no box to search nothing with', () => {

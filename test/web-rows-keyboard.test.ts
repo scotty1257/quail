@@ -68,6 +68,21 @@ describe('Remove on the Projects page', () => {
     expect(page.text()).toContain('A conversation is working in one.');
     expect(page.focused()).toBe('Remove #1');
   });
+
+  it('goes to the egg when the refusal is dismissed, or to the address while the clone form is open', async () => {
+    await show(engine(['one', 'two'], 'A conversation is working in one.'));
+    const refused = async () => {
+      await page.press('Remove', 0);
+      await page.press('Remove', 0);
+      await page.press('Keep it');
+      await page.press('Dismiss');
+    };
+    await refused();
+    expect(page.win.document.activeElement?.className).toContain('nest-button');
+    await page.press('Clone a repository');
+    await refused();
+    expect(page.focused()).toBe('Repository address');
+  });
 });
 
 it('Forget on a folder in the app moves the focus to the next folder', async () => {
@@ -83,6 +98,18 @@ it('Forget on a folder in the app moves the focus to the next folder', async () 
   await page.show(createElement(Projects.LocalProjectsPage, { desktop: desktop as never, onOpen: async () => {} }));
   await page.press('Forget', 0);
   expect(page.focused()).toBe('two');
+});
+
+it('Dismiss on the app’s Projects page goes to the egg', async () => {
+  const desktop = {
+    recentFolders: async () => [{ path: '/a/one', mode: 'code', at: 0 }],
+    chooseFolder: async () => Promise.reject(new Error('No access.')),
+  };
+  await page.show(createElement(Projects.LocalProjectsPage, { desktop: desktop as never, onOpen: async () => {} }));
+  await page.press('Open a folder');
+  await page.press('Dismiss');
+  expect(page.text()).not.toContain('No access.');
+  expect(page.focused()).toBe('Open a folder');
 });
 
 /** The row over a Keychain that Remove empties. */
@@ -117,7 +144,8 @@ describe('a key in the app’s Settings', () => {
 });
 
 describe('an editor on the Extensions page', () => {
-  const show = async () => {
+  /** `refusal` is why the engine won't switch an extension on or off. */
+  const show = async (refusal?: string) => {
     let list = extensionsList({
       servers: [serverRow({ name: 'one' }), serverRow({ name: 'two' })],
       skills: [skillRow()],
@@ -126,6 +154,7 @@ describe('an editor on the Extensions page', () => {
       // Answers on a later tick, as an engine does: the editor closes before the list without its server is here.
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (method === 'extensions.list') return list;
+      if (method === 'extensions.enable' && refusal) throw new Error(refusal);
       if (method === 'extensions.get')
         return {
           kind: 'server',
@@ -147,6 +176,23 @@ describe('an editor on the Extensions page', () => {
     await page.press('Cancel');
     // The page's Edits: the pdf skill's, then each server's.
     expect(page.focused()).toBe('Edit #3');
+  });
+
+  it.each(['Add a skill', 'Add a server'])('goes to the first field when an error is dismissed: %s', async (open) => {
+    await show();
+    await page.press(open);
+    await page.submit();
+    await page.press('Dismiss');
+    expect(page.controls('Dismiss')).toHaveLength(0);
+    expect(page.focused()).toBe('Name');
+  });
+
+  it('goes to the search box when the page’s own error is dismissed', async () => {
+    await show('config.toml could not be written.');
+    await page.press('Use the pdf skill');
+    expect(page.text()).toContain('config.toml could not be written.');
+    await page.press('Dismiss');
+    expect(page.focused()).toBe('Search extensions');
   });
 
   it('moves the focus to the next server when one is removed', async () => {

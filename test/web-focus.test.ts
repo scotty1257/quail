@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactNode, useRef } from 'react';
+import { createElement, Fragment, type ReactNode, useRef, useState } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fakePage } from './mounted-page';
 
@@ -6,7 +6,9 @@ import { fakePage } from './mounted-page';
 
 const page = fakePage();
 let focus: typeof import('../web/src/focus');
+let ErrorLine: typeof import('../web/src/views/page').ErrorLine;
 beforeAll(async () => {
+  ({ ErrorLine } = await import('../web/src/views/page'));
   focus = await import('../web/src/focus');
 });
 afterEach(async () => {
@@ -114,4 +116,34 @@ describe('a row that is removed', () => {
 it('neighbours are the rows after, then back up', () => {
   expect(focus.neighbours(2, [0, 1, 2, 3, 4])).toEqual([3, 4, 1, 0]);
   expect(focus.neighbours(9, [0, 1])).toEqual([0, 1]);
+});
+
+/** An error line over a conversation's message box, as Conversation and Home draw them. */
+function Line(): ReactNode {
+  const [text, setText] = useState<string | undefined>('It broke');
+  const box = createElement('textarea', { className: 'composer-text', 'aria-label': 'Message', readOnly: true });
+  return createElement(
+    Fragment,
+    null,
+    createElement(ErrorLine, { text, onDismiss: () => setText(undefined) }),
+    button('Elsewhere'),
+    box,
+  );
+}
+
+describe('Dismiss on an error line', () => {
+  it('gives the focus to the message box', async () => {
+    await show(createElement(Line, { key: 'line' }));
+    await page.press('Dismiss');
+    expect(page.text()).not.toContain('It broke');
+    expect(page.focused()).toBe('Message');
+  });
+
+  it('leaves it where it is when the line goes away by itself', async () => {
+    const line = (text?: string) => createElement(ErrorLine, { key: 'line', text, onDismiss() {} });
+    await show(line('It broke'), button('Elsewhere'));
+    page.controls('Elsewhere')[0].focus();
+    await show(line(), button('Elsewhere'));
+    expect(page.focused()).toBe('Elsewhere');
+  });
 });

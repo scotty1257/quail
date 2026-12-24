@@ -508,6 +508,42 @@ describe('describeSessions', () => {
     });
   });
 
+  describe('a search that finds words in the messages', () => {
+    const said = `${'We went on about other things. '.repeat(8)}Then the tram to Belém came.`;
+    beforeEach(() => {
+      save('aaaa1111', 'Plans', [LONG, said]);
+      episode('aaaa1111', 'The user planned four days away. Flights were booked.');
+    });
+
+    it('quail sessions search shows them under the title, within the width of the terminal', () => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line = '') => void lines.push(String(line)));
+      Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true });
+      sessionsCommand({} as never, { rest: ['search', 'tram'] } as never);
+      delete (process.stdout as { columns?: number }).columns;
+      const under = stripVTControlCharacters(lines[lines.findIndex((l) => l.includes('aaaa1111')) + 1]);
+      expect(under).toContain('Then the tram to');
+      expect(under.length).toBeLessThanOrEqual(60);
+    });
+
+    it('/sessions <words> shows them in the picker, and its list without a search shows the description', async () => {
+      const shown = async (arg: string) => {
+        const pick = vi.fn(async () => undefined);
+        const host = {
+          session: () => ({ id: 'current', mode: 'chat' }),
+          notice: vi.fn(),
+          pick,
+        } as unknown as CommandHost;
+        await cmdResume({ host, cmd: '/sessions', args: arg, arg, rest: arg ? [arg] : [] });
+        const { items } = (pick.mock.calls[0] as unknown as [{ items: PickItem[] }])[0];
+        const picker = createElement(Select<string>, { title: 'Resume', items, onSelect() {}, onCancel() {} });
+        return renderToString(picker, { columns: 60 });
+      };
+      expect(await shown('tram')).toContain('Then the tram to');
+      expect(await shown('')).toContain('The user planned four days away.');
+    });
+  });
+
   describe('/sessions and /resume', () => {
     it("carry each conversation's description to the picker", async () => {
       save('s-episode', 'Lisbon', ['hi']);

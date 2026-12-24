@@ -53,3 +53,6 @@ export function patternsFor(words: string): { operator: string; patterns: string
 
 /** The words of a search as a regular expression that finds them in a text those patterns matched. */
 export const searchedWords = (words: string): RegExp => new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+
+/** Whether two names are the same but for the case of their letters, in any alphabet. */
+export const sameName = (a: string, b: string): boolean => a.length === b.length && searchedWords(a).test(b);

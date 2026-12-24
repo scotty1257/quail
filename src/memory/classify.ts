@@ -1,5 +1,6 @@
 import type { Config } from '../config';
 import { getDb } from '../store/db';
+import { sameName } from '../store/match';
 import { MEMORY_KINDS, type MemoryKind, type MemoryRecord, recordByUid } from '../store/memory';
 import { completeFast } from '../util/llm';
 
@@ -85,19 +86,31 @@ function parseShape(raw: string): FactShape {
 }
 
 /**
- * Link a memory to the entities it names. Names match case-insensitively, so "Pepper" and "pepper" are one entity;
- * the first spelling seen is kept.
+ * The stored entity with this name, in any case and any alphabet. The table's own NOCASE compares English letters
+ * only, so names in other alphabets may be stored in two spellings already: those stay apart, each found by its own
+ * spelling, and any other spelling finds the older.
+ */
+function entityNamed(name: string): number | undefined {
+  const stored = getDb().prepare('SELECT id, name FROM memory_entities ORDER BY id').all() as {
+    id: number;
+    name: string;
+  }[];
+  return (stored.find((e) => e.name === name) ?? stored.find((e) => sameName(e.name, name)))?.id;
+}
+
+/**
+ * Link a memory to the entities it names. Names match in any case, so "Pepper" and "pepper" are one entity; the first
+ * spelling seen is kept.
  */
 export function linkEntities(memoryUid: string, entities: FactShape['entities']): void {
   const db = getDb();
   for (const e of entities) {
-    db.prepare('INSERT OR IGNORE INTO memory_entities (name, kind) VALUES (?, ?)').run(e.name, e.kind);
-    const row = db.prepare('SELECT id FROM memory_entities WHERE name = ? COLLATE NOCASE').get(e.name) as {
-      id: number;
-    };
+    // Ignored when another quail stored the name since it was looked up.
+    if (entityNamed(e.name) === undefined)
+      db.prepare('INSERT OR IGNORE INTO memory_entities (name, kind) VALUES (?, ?)').run(e.name, e.kind);
     db.prepare('INSERT OR IGNORE INTO memory_entity_links (memory_uid, entity_id) VALUES (?, ?)').run(
       memoryUid,
-      row.id,
+      entityNamed(e.name) as number,
     );
   }
 }

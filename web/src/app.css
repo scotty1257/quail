@@ -2493,6 +2493,11 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/* One that holds a search's words is shown whole: on a phone the words may come after the second line. */
+.session-description:has(mark) {
+  -webkit-line-clamp: none;
+}
+
 /*
  * A search's words, marked in a row's title, its sentence and its matching line: in ink and at the medium weight on
  * the accent's tint, so the mark is more than a colour. It holds words, so its corners are round.
@@ -2504,7 +2509,8 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-/* A hit found in its messages: the line that holds the words, under the meta line, two lines at most. */
+/* A hit found in its messages: the line that holds the words, under the meta line, two lines at most. The words
+   come within its first 25 characters (searchSnippet), so two lines show them. */
 .session-snippet {
   display: -webkit-box;
   overflow: hidden;

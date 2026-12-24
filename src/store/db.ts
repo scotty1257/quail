@@ -823,14 +823,20 @@ export function searchSessions(q: string, limit = 20): SearchHit[] {
 /** About how long a search hit's snippet is, ellipses aside. */
 const SNIPPET_CHARS = 120;
 
+/**
+ * How much of a snippet comes before the words at most. Every list cuts the line at its end, a phone's after two lines
+ * of about 35 letters (or 17 Chinese ones) and a terminal's after one, so the words have to come before that.
+ */
+const LEAD_CHARS = 24;
+
 /** How far a snippet's end may move to fall between words rather than in one. */
 const WORD_SLACK = 16;
 
 /**
- * About SNIPPET_CHARS of `text` round the first place it holds `words` (in any case), for a list to show under a
- * search's hit: the words near the middle, or with more after them when they come early, its whitespace run
- * together, cut between words where it can be, with an ellipsis at each end that was cut. None when the words are not
- * in it, since a line without them would say they were there.
+ * Up to SNIPPET_CHARS of `text` round the first place it holds `words` (in any case), for a list to show under a
+ * search's hit: LEAD_CHARS before the words and the rest after them, its whitespace run together, cut between words
+ * where it can be, with an ellipsis at each end that was cut. None when the words are not in it, since a line without
+ * them would say they were there.
  */
 export function searchSnippet(text: string, words: string): string | undefined {
   const line = text.replace(/\s+/g, ' ');
@@ -842,13 +848,8 @@ export function searchSnippet(text: string, words: string): string | undefined {
   if (!found) return undefined;
   const at = found.index;
   const length = found[0].length;
-  const room = Math.max(0, SNIPPET_CHARS - length);
-  let start = Math.max(0, at - Math.floor(room / 2));
-  const end = Math.min(line.length, start + Math.max(SNIPPET_CHARS, length));
-  // Near the end of the text, the room after the words goes before them instead.
-  start = Math.max(0, Math.min(start, end - SNIPPET_CHARS));
-  let from = start;
-  let to = end;
+  let from = Math.max(0, at - LEAD_CHARS);
+  let to = Math.min(line.length, Math.max(from + SNIPPET_CHARS, at + length));
   if (from > 0) {
     const space = line.indexOf(' ', from);
     if (space >= 0 && space < Math.min(at, from + WORD_SLACK)) from = space + 1;
@@ -924,6 +925,14 @@ export function describeSessions<Row extends SessionRow>(rows: Row[]): (Row & { 
     }
     return description ? { ...row, description } : row;
   });
+}
+
+/**
+ * The one line the terminal's lists have under a session (`quail sessions` and the /sessions picker): the words a
+ * search found in its messages, or else its description. A session that cannot be opened says that instead.
+ */
+export function lineUnder(row: SearchHit & { description?: string }): string | undefined {
+  return row.description === DAMAGED_DESCRIPTION ? row.description : (row.snippet ?? row.description);
 }
 
 /**

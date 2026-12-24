@@ -523,6 +523,7 @@ export function ExtensionsView({
   const [statuses, setStatuses] = useState(startStatuses);
   const [editing, setEditing] = useState<Editing>(startEditing);
   const [serverChange, setServerChange] = useState<ServerChange>();
+  const search = useRef<HTMLInputElement>(null);
   const ctx: RowContext = {
     canEdit: list.canEdit,
     actions,
@@ -544,6 +545,7 @@ export function ExtensionsView({
   return (
     <>
       <TextInput
+        ref={search}
         label="Search extensions"
         isLabelHidden
         placeholder="Search skills, servers and plugins"
@@ -555,7 +557,7 @@ export function ExtensionsView({
       {!list.canEdit && <Text type="supporting">{EDIT_IN_APP_TEXT}</Text>}
       {changed && <RisingBanner status="info" title={CHANGES_APPLY_TEXT} collapsible={false} />}
       {list.broken && <RisingBanner status="warning" title={list.broken} collapsible={false} />}
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => search.current} />
       <SkillsSection skills={shown.skills} plugins={list.plugins} ctx={ctx} searching={searching} />
       <ServersSection
         servers={shown.servers}

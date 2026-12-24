@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { Next } from '../focus';
 import { ChatBubble, ChatPlusIn, EditPencil, Eye, MoreHoriz, Pin, PinSlash, Search, Trash, Xmark } from '../icons';
 import { type SavedStore, savedRows, useSaved } from '../saved';
 import {
@@ -78,6 +79,7 @@ import {
 import { browserStorage } from '../theme';
 import { NothingYet } from './Nest';
 import {
+  Dismiss,
   ErrorLine,
   folderName,
   LoadError,
@@ -856,7 +858,16 @@ export interface DeleteDone {
  * all went, an alert when some did not. It takes the focus when it appears: the row or the dialog that had it is
  * gone, and a screen reader or a keyboard would otherwise start again from the top of the page.
  */
-export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDismiss: () => void }): ReactNode {
+export function DeleteResult({
+  result,
+  onDismiss,
+  next,
+}: {
+  result?: DeleteDone;
+  onDismiss: () => void;
+  /** What takes the focus when it is dismissed. */
+  next: Next;
+}): ReactNode {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!result) return;
@@ -882,7 +893,7 @@ export function DeleteResult({ result, onDismiss }: { result?: DeleteDone; onDis
         description={report.description}
         role={failed.length ? 'alert' : 'status'}
         collapsible={false}
-        endContent={<Button variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />}
+        endContent={<Dismiss onDismiss={onDismiss} next={next} />}
       />
     </div>
   );
@@ -1115,6 +1126,8 @@ export function SessionsPage({
   const rows = loadedRows ?? [];
   // At the limit, with no search, the list is the newest of what is saved; a search reaches all of it.
   const newest = onlyNewest(rows, text);
+  // Where the focus goes from a dismissed banner: the search box, or New conversation once nothing is left to search.
+  const afterBanner: Next = () => searchBox.current ?? browse.current?.querySelector('a');
   // What the chips count and the title totals, so All and the title say the same number.
   const pool = conversationPool(rows, hits);
   return (
@@ -1138,10 +1151,10 @@ export function SessionsPage({
             onGroupBy={chooseGroupBy}
           />
         )}
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        <ErrorLine text={error} onDismiss={() => setError(undefined)} next={afterBanner} />
         <LoadError what="conversations" error={view.error} onRetry={saved.refresh} />
         <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
-        <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
+        <DeleteResult result={done} onDismiss={() => setDone(undefined)} next={afterBanner} />
         {state === 'loading' && !view.error && <Loading text="Loading conversations…" />}
         {state === 'empty' && <SessionsEmpty />}
         {state === 'list' && (

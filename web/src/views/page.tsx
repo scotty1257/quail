@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { afterPageLoad } from '../arrive';
 import { type Connection, connectionDropped } from '../connection';
-import { useFocusAfter } from '../focus';
+import { messageBox, type Next, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -136,8 +136,26 @@ export function RisingBanner({ className, ...props }: ComponentProps<typeof Bann
   return <Banner {...props} className={classes || undefined} />;
 }
 
-/** An error line with a way to dismiss it. */
-export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () => void }) {
+/** A banner's Dismiss. It goes with the banner, so it hands the focus on to `next`. */
+export function Dismiss({ onDismiss, next }: { onDismiss: () => void; next: Next }): ReactNode {
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfter(button, next);
+  return <Button ref={button} variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />;
+}
+
+/**
+ * An error line with a way to dismiss it. `next` takes the focus then: the field the error was about, or the message
+ * box where there is one, which is what a line without `next` stands over.
+ */
+export function ErrorLine({
+  text,
+  onDismiss,
+  next = messageBox,
+}: {
+  text?: string;
+  onDismiss?: () => void;
+  next?: Next;
+}) {
   if (!text) return null;
   return (
     <RisingBanner
@@ -145,7 +163,7 @@ export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () =
       title={text}
       role="alert"
       collapsible={false}
-      endContent={onDismiss && <Button variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />}
+      endContent={onDismiss && <Dismiss onDismiss={onDismiss} next={next} />}
     />
   );
 }

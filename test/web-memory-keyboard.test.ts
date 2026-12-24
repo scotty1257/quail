@@ -32,12 +32,16 @@ function engine(facts: MemoryRecord[]) {
   const events = facts.map((f) => event('add', f));
   const calls: [string, Record<string, unknown>][] = [];
   const state = { facts, refuseEdit: undefined as string | undefined };
+  /** What the engine says when it won't do these. */
+  const refusals: Record<string, string> = {};
   const matching = (query: unknown) =>
     state.facts.filter((f) => f.text.toLowerCase().includes(String(query ?? '').toLowerCase()));
   const answers: Record<string, (p: Record<string, unknown>) => unknown> = {
     'memory.list': (p) => ({ memories: matching(p.query) }),
     'memory.profile': () => ({ profile: null }),
-    'memory.people': () => ({ people: [] }),
+    'memory.people': () => ({
+      people: ['Ольга', 'Pepper'].map((name, id) => ({ id, name, kind: 'person', memories: 1 })),
+    }),
     'episodes.list': (p) => ({
       episodes: [
         { sessionId: 's1', title: 'Bleeding the radiators', summary: 'Heating.', at: 0 },
@@ -64,13 +68,25 @@ function engine(facts: MemoryRecord[]) {
   };
   const request = (async (method: string, params: Record<string, unknown>) => {
     calls.push([method, params]);
+    if (refusals[method]) throw new Error(refusals[method]);
     return answers[method](params);
   }) as never;
-  return { request, state, calls };
+  return { request, state, calls, refusals };
 }
 
 const show = (request: never, query = '') =>
   page.show(createElement(MemoryPage, { request, query, onQuery: () => {} }));
+
+/** Types a fact in Add a fact and presses Enter. */
+async function add(text: string) {
+  const box = page.controls('Add a fact')[0];
+  box.focus();
+  Object.assign(box, { value: text });
+  const { FakeEvent } = await import('./fake-dom');
+  const { act } = await import('react');
+  await act(async () => void box.dispatchEvent(new FakeEvent('input')));
+  await page.submit();
+}
 
 const THREE = () => [fact('a', 'Likes tea'), fact('b', 'Lives in Porto'), fact('c', 'Rides a bike')];
 
@@ -168,7 +184,51 @@ describe('History on a fact', () => {
   });
 });
 
+describe('Dismiss on an error', () => {
+  it('goes to Add a fact from the page’s own error', async () => {
+    const { request, refusals } = engine(THREE());
+    refusals['memory.add'] = 'That fact is too long.';
+    await show(request);
+    await add('Likes tea and much more');
+    await page.press('Dismiss');
+    expect(page.text()).not.toContain('That fact is too long.');
+    expect(page.focused()).toBe('Add a fact');
+  });
+
+  it('goes to the text that was refused, or to the fact’s Edit when its form is closed', async () => {
+    const { request, refusals } = engine(THREE());
+    refusals['memory.edit'] = 'That fact is too long.';
+    refusals['memory.history'] = 'The history could not be read.';
+    await show(request);
+    await page.press('Edit', 1);
+    await page.submit();
+    await page.press('Dismiss');
+    expect(page.focused()).toBe('Fact');
+    await page.press('Cancel');
+    await page.press('History', 2);
+    expect(page.text()).toContain('The history could not be read.');
+    await page.press('Dismiss');
+    expect(page.focused()).toBe('Edit #3');
+  });
+});
+
 describe('a search', () => {
+  it('leaves only the people it matches, in any case, and everyone when it is cleared', async () => {
+    const { request } = engine(THREE());
+    await show(request, 'ОЛЬ');
+    expect(page.text()).toContain('Ольга');
+    expect(page.text()).not.toContain('Pepper');
+    // Someone was found, so the line over them does not say nothing was.
+    expect(page.text()).toContain('No fact matches that search.');
+    await show(request, 'bike');
+    expect(page.text()).toContain('Rides a bike');
+    expect(page.text()).not.toContain('People');
+    await show(request, 'nowhere');
+    expect(page.text()).toContain('Nothing in memory matches that search.');
+    await show(request);
+    expect(page.text()).toMatch(/Ольга.*Pepper/);
+  });
+
   it('goes through past conversations as well as facts', async () => {
     const { request } = engine(THREE());
     await show(request, 'radiators');
@@ -181,15 +241,6 @@ describe('a search', () => {
   it('says a fact was saved when the search does not show it, until the search changes', async () => {
     const { request } = engine(THREE());
     await show(request, 'tea');
-    const add = async (text: string) => {
-      const box = page.controls('Add a fact')[0];
-      box.focus();
-      Object.assign(box, { value: text });
-      const { FakeEvent } = await import('./fake-dom');
-      const { act } = await import('react');
-      await act(async () => void box.dispatchEvent(new FakeEvent('input')));
-      await page.submit();
-    };
     const status = () => page.win.document.querySelector('.memory-status')?.textContent;
     await add('Prefers trains');
     expect(status()).toBe('Saved. The fact is not in the list because it does not match your search.');

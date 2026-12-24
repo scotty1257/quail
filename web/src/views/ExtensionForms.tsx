@@ -4,7 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import type { ExtensionSkillRow } from '../../../src/engine/protocol/results';
 import type { EditorActions, ServerChange } from '../extensionsactions';
 import {
@@ -16,6 +16,7 @@ import {
   skillDraftProblem,
   skillSaveParams,
 } from '../extensionspage';
+import { firstField } from '../focus';
 import { Confirm, useConfirmedDelete } from './Confirm';
 import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from './page';
 
@@ -44,6 +45,7 @@ export function SkillForm({
   const [draft, setDraft] = useState(start);
   const [error, setError] = useState<string>();
   const [saving, runSave] = usePending();
+  const form = useRef<HTMLFormElement>(null);
   const trash = useConfirmedDelete(() => actions.deleteSkill(draft.name), onClose, setError);
   const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
   const save = () => {
@@ -56,6 +58,7 @@ export function SkillForm({
   };
   return (
     <form
+      ref={form}
       className="field-block"
       aria-label={create ? 'New skill' : `Edit the ${start.name} skill`}
       onSubmit={(e) => {
@@ -79,7 +82,7 @@ export function SkillForm({
         onChange={(description) => set({ description })}
       />
       <TextArea label="Instructions" rows={12} value={draft.body} onChange={(body) => set({ body })} />
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={firstField(form)} />
       {trash.confirming ? (
         <Confirm question="Move this skill to the trash?" action="Move to trash" doing="Moving…" confirm={trash} />
       ) : (
@@ -240,6 +243,7 @@ export function ServerForm({
   const [draft, setDraft] = useState(start);
   const [error, setError] = useState<string>();
   const [saving, runSave] = usePending();
+  const form = useRef<HTMLFormElement>(null);
   const removal = useConfirmedDelete(
     () => actions.removeServer(start.name),
     () => {
@@ -261,6 +265,7 @@ export function ServerForm({
   };
   return (
     <form
+      ref={form}
       className="field-block"
       aria-label={create ? 'New MCP server' : `Edit the ${start.name} server`}
       onSubmit={(e) => {
@@ -304,7 +309,7 @@ export function ServerForm({
         onChange={(startupTimeout) => set({ startupTimeout })}
         placeholder="30"
       />
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={firstField(form)} />
       {removal.confirming ? (
         <Confirm question="Remove this server from config.toml?" action="Remove" doing="Removing…" confirm={removal} />
       ) : (

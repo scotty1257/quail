@@ -71,7 +71,7 @@ export async function cmdResume(ctx: CommandContext) {
       label: x.title ?? '(untitled)',
       value: x.id,
       hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
-      detail: x.description,
+      detail: store.lineUnder(x),
     })),
   });
   if (id !== undefined) await load(id);
