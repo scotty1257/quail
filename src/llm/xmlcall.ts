@@ -56,23 +56,32 @@ export interface XmlCall {
 /** Reads a parameter's value from `from`: where its text ends, and where to read on. Undefined when it has no end. */
 type ReadValue = (from: number, given: Record<string, unknown>) => { end: number; next: number } | undefined;
 
+/** Where the values of the parameters in a text end. */
+export interface ValueEnds {
+  /** By where the value starts: at its own `</parameter>`, counting the parameters it shows in its text. */
+  ends: Map<number, number>;
+  /** The last `</parameter>` that ends no value, or -1: a value that seems to end before it may go on to there. */
+  lastStray: number;
+}
+
 /**
- * Where the value of each parameter in `s` ends, by where it starts: at its own `</parameter>`, counting the
- * parameters it shows in its text. One without an end is left out. They are found for all blocks at once: in a long
- * run of blocks without end tags, each would look for its own through the rest of the reply.
+ * The ValueEnds of `s`, less the values without an end. They are found for all blocks at once: in a long run of blocks
+ * without end tags, each would look for its own through the rest of the reply.
  */
-export function valueEnds(s: string): Map<number, number> {
+export function valueEnds(s: string): ValueEnds {
   const ends = new Map<number, number>();
+  let lastStray = -1;
   const open: number[] = [];
   for (const { 0: tag, index } of s.matchAll(/<parameter=[^<>\s]+>|<\/parameter>/g)) {
     if (tag !== PARAMETER_END) open.push(index + tag.length);
     else if (open.length) ends.set(open.pop()!, index);
+    else lastStray = index;
   }
-  return ends;
+  return { ends, lastStray };
 }
 
 /** The block at `s[start]` with every end tag in place; undefined for any other. `ends` are the valueEnds of `s`. */
-export function closedXmlCall(s: string, start: number, ends: Map<number, number>): XmlCall | undefined {
+export function closedXmlCall(s: string, start: number, { ends }: ValueEnds): XmlCall | undefined {
   const closedValue: ReadValue = (from) => {
     const end = ends.get(from);
     return end === undefined ? undefined : { end, next: end + PARAMETER_END.length };
@@ -89,7 +98,7 @@ export function closedXmlCall(s: string, start: number, ends: Map<number, number
 export function xmlCall(
   s: string,
   start: number,
-  o: { ends: Map<number, number>; takes?: ToolParameters; ended?: boolean },
+  o: { ends: ValueEnds; takes?: ToolParameters; ended?: boolean },
 ): XmlCall | undefined {
   const closed = closedXmlCall(s, start, o.ends);
   if (closed) return ENDS_AGAIN.test(s.slice(closed.end, nextCall(s, closed.end))) ? undefined : closed;
@@ -97,7 +106,16 @@ export function xmlCall(
   // A tag a value was cut at may be the value's own text, unless the tool can't do without the parameter it starts.
   const whole = call && readBlock(s, start, (from) => wholeValue(s, from), true, o.ended);
   const readsTwoWays = whole && hasRequired(o.takes, whole.args) && !sameArguments(whole, call);
-  return readsTwoWays || (call && endTagsAfter(s, call.end)) ? undefined : call;
+  return readsTwoWays || (call && (endTagsAfter(s, call.end) || mayHoldNext(s, call.end, o.ends))) ? undefined : call;
+}
+
+/**
+ * Whether a block without its `</function>`, which ends at `end` because another call starts there, may hold that call
+ * in its value: on the same line, or with a `</parameter>` left over after it.
+ */
+function mayHoldNext(s: string, end: number, { lastStray }: ValueEnds): boolean {
+  if (!/^<(?:tool_call|function=)/.test(s.slice(end, end + FUNCTION_TAG.length))) return false;
+  return lastStray > end || !/\n\s*$/.test(s.slice(Math.max(0, end - 80), end));
 }
 
 /** The end tags of a value and its block. After a block that has its own, a value may have held the first. */
@@ -201,10 +219,12 @@ function nextCall(s: string, at: number): number {
   return CALL.exec(s)?.index ?? s.length;
 }
 
-/** Whether nothing but another call follows the end tag at `at` on its line. In the middle of one it is a value's text. */
+/** Whether the end tag at `at` ends its line, but for a marker or a fence. In the middle of one it is a value's text. */
 function endsLine(s: string, at: number): boolean {
-  const after = s.slice(at, nextCall(s, at)).replace(/^<\/\w+>/, '');
-  return /^[ \t]*(?:\r?\n|$|<\/?tool_call|`{3})/.test(after);
+  const next = nextCall(s, at);
+  const after = s.slice(at, next).replace(/^<\/\w+>/, '');
+  if (/^[ \t]*$/.test(after)) return next === s.length;
+  return /^[ \t]*(?:\r?\n|<\/?tool_call|`{3})/.test(after);
 }
 
 function objectIn(json: string): Record<string, unknown> | undefined {

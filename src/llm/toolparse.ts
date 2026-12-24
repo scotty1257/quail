@@ -3,7 +3,7 @@ import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
 import { lastPossibleClose } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
-import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, valueEnds, xmlCall } from './xmlcall';
+import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, valueEnds, xmlCall } from './xmlcall';
 
 /**
  * Recover tool calls that a small model wrote as plain text, e.g.
@@ -188,7 +188,7 @@ const nothingFound = (length: number) => ({
   leftOpen: new Map<number, number>(),
   /** Whether words follow the run of calls that goes on at a place, in a code block with some fence. */
   wordsAfter: new Map<string, boolean>(),
-  valueEnds: undefined as Map<number, number> | undefined,
+  valueEnds: undefined as ValueEnds | undefined,
 });
 
 /**
@@ -209,7 +209,7 @@ class ReplyText {
     return this.found;
   }
 
-  get valueEnds(): Map<number, number> {
+  get valueEnds(): ValueEnds {
     const { facts } = this;
     facts.valueEnds ??= valueEnds(this.text);
     return facts.valueEnds;
