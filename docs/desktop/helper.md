@@ -461,6 +461,10 @@ it is for: once the request is answered, a client need not keep showing it.
 chance of rain or snow for it. A client leaves the chance out then, and doesn't show 0%. An app from before 1.25 refuses
 a frame with such a day.
 
+`approval.requested` has a second new field under 1.25: `background: true`, for a command that keeps running after its
+call. Its `label` ends in ` &`, as before, but a command that stops with its call can end so too, so a client says that
+the command goes on from this field.
+
 `memory.edit` takes an optional `was`, the fact's text as the client's form was opened with. When the fact says something
 else by now, because another device or a conversation changed it, the edit is refused as `stale` and nothing is saved; the
 client shows what the fact says now (`memory.history` gives the `memory` as it is, with its `status`, forgotten ones too)

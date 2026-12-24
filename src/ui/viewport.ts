@@ -176,14 +176,17 @@ const PANEL_ROOMY = 20;
 export interface AbovePrompt {
   /** How many of the queued follow-ups have a line of their own: the newest, after a line that counts them all. */
   queued: number;
-  plan: boolean;
+  /** How many of the plan's steps show. Fewer than it has stand under a line that says which one is current. */
+  plan: number;
   rows: number;
 }
 
 /**
  * Fits the queued follow-ups and the turn's plan (`plan` steps) above the prompt box, with `room` rows for them and
- * whatever is over them. A panel that is `open` needs those rows more: the queue folds to one line under it, and the
- * plan shows only where the panel has plenty anyway. `busyLine` is the spinner's line and the blank one after it.
+ * whatever is over them, counted with one line of text in that box. The plan leaves it the rows to grow to the `prompt`
+ * lines it may have, so a long plan and a long follow-up fit together. A panel that is `open` needs the rows more: the
+ * queue folds to one line under it, and the plan shows only where the panel has plenty anyway. `busyLine` is the
+ * spinner's line and the blank one after it.
  */
 export function abovePrompt(o: {
   room: number;
@@ -191,14 +194,16 @@ export function abovePrompt(o: {
   queued: number;
   plan: number;
   busyLine: boolean;
+  prompt: number;
 }): AbovePrompt {
   const most = o.open ? 1 : Math.max(1, Math.floor(o.room / 3));
   const queued = o.queued <= most ? o.queued : most - 1;
   const fixed = Math.min(o.queued, most) + (o.busyLine ? 2 : 0);
-  // The steps and the blank line after them.
-  const steps = o.plan ? o.plan + 1 : 0;
-  const plan = steps > 0 && (!o.open || o.room - fixed - steps >= PANEL_ROOMY);
-  return { queued, plan, rows: fixed + (plan ? steps : 0) };
+  // Less the blank line after the steps, and the line that counts them when some are left out.
+  const room = o.room - fixed - 1 - (o.open ? PANEL_ROOMY : o.prompt - 1);
+  const plan = o.plan <= room ? o.plan : o.open ? 0 : Math.max(0, room - 1);
+  const counted = plan < o.plan ? 1 : 0;
+  return { queued, plan, rows: fixed + (plan ? plan + counted + 1 : 0) };
 }
 
 /** Below this many rows the fullscreen header is left out: the transcript needs the room more. */

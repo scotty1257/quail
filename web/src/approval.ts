@@ -291,11 +291,16 @@ const QUESTION_VERB: Record<string, string> = {
 
 /**
  * The card's heading: what the agent wants to do, asked as a question. A command is asked about in the folder it runs
- * in, named by its last part (`Run this in quail?`); the command itself is in the code block under it. A tool the card
- * has no words for is asked about by name, with its label in the code block (approvalCode).
+ * in, named by its last part (`Run this in quail?`); the command itself is in the code block under it. One that keeps
+ * running in the background is asked about as that, here and not beside the reason, which a phone's keyboard hides. A
+ * tool the card has no words for is asked about by name, with its label in the code block (approvalCode).
  */
-export function approvalQuestion(block: Pick<Approval, 'tool' | 'label'>, folder: string | undefined): string {
-  if (block.tool === 'run_command') return folder ? `Run this in ${folder}?` : 'Run this command?';
+export function approvalQuestion(
+  block: Pick<Approval, 'tool' | 'label' | 'background'>,
+  folder: string | undefined,
+): string {
+  if (block.tool === 'run_command')
+    return `Run this ${folder ? `in ${folder}` : 'command'}${block.background ? ' and keep it running in the background' : ''}?`;
   if (block.tool === 'exit_plan') return 'Ready to implement this plan?';
   const verb = QUESTION_VERB[block.tool];
   return verb ? `${verb} ${block.label}?` : `Allow ${block.tool}?`;

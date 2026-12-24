@@ -10,6 +10,7 @@ import { INTERRUPTED } from '../interaction/strip';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
+import { planWindow } from '../tools/plan';
 import { builtinTool, type PlanStep, type Risk, traitsOf } from '../tools/registry';
 import { countOf } from '../util/count';
 import { prepareSpeech, speak } from '../voice';
@@ -625,13 +626,15 @@ export function TurnStatus({
   busy,
   waiting,
   plan,
+  planRows,
   frame,
   status,
 }: {
   busy: boolean;
   waiting: boolean;
-  /** The plan's steps, or none to leave it out (see abovePrompt). */
   plan: PlanStep[];
+  /** How many of its steps show: none leaves the plan out (see abovePrompt). */
+  planRows: number;
   frame: number;
   status: TurnStatusState;
 }) {
@@ -646,15 +649,20 @@ export function TurnStatus({
         />
       ) : null}
 
-      {plan.length ? <PlanView steps={plan} /> : null}
+      {planRows ? <PlanView plan={plan} rows={planRows} /> : null}
     </>
   );
 }
 
-/** The plan's steps with a tick, an arrow on the one in progress, and a circle for the rest. */
-function PlanView({ steps }: { steps: PlanStep[] }) {
+/**
+ * The plan's steps with a tick, an arrow on the one in progress, and a circle for the rest. When only some fit, they
+ * are the ones around the current step, under a line that says which of how many it is.
+ */
+function PlanView({ plan, rows }: { plan: PlanStep[]; rows: number }) {
+  const { at, steps } = planWindow(plan, rows);
   return (
     <Box flexDirection="column" marginBottom={1} paddingLeft={2}>
+      {steps.length < plan.length ? <Text color={theme.faint}>{`step ${at} of ${plan.length}`}</Text> : null}
       {steps.map((st, i) => (
         <Text key={i} wrap="truncate-end">
           <Text color={st.status === 'done' ? theme.ok : st.status === 'in_progress' ? theme.accent : theme.faint}>

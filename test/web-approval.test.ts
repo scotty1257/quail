@@ -454,6 +454,14 @@ describe('the approval card', () => {
 describe('the approval card’s question', () => {
   const ask = (tool: string, label = 'src/a.ts', folder?: string) => approvalQuestion({ tool, label }, folder);
 
+  it('says when a command keeps running in the background', () => {
+    const dev = { tool: 'run_command', label: 'npm run dev &', background: true as const };
+    expect(approvalQuestion(dev, 'quail')).toBe('Run this in quail and keep it running in the background?');
+    expect(approvalQuestion(dev, undefined)).toBe('Run this command and keep it running in the background?');
+    // A command that ends in & itself is stopped with the call, so the label alone doesn't say it.
+    expect(approvalQuestion({ tool: 'run_command', label: 'sleep 9 &' }, 'quail')).toBe('Run this in quail?');
+  });
+
   it('asks about a command in the folder it runs in, or as a command when the folder is unknown', () => {
     expect(ask('run_command', 'npm test', 'quail')).toBe('Run this in quail?');
     expect(ask('run_command', 'npm test')).toBe('Run this command?');

@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyPath } from '../src/paths';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, hasStatusBar, until, wait } from './fullscreen-app';
 import { tempDir } from './helpers';
 
@@ -85,6 +85,58 @@ describe("a long answer in the user's own words", { timeout: 30_000 }, () => {
       expect(a.screen().some((l) => /↑ \d+ more/.test(l))).toBe(true);
       expect(hasStatusBar(a.screen())).toBe(true);
     } finally {
+      a.stop();
+    }
+  });
+});
+
+describe('a long plan', { timeout: 30_000 }, () => {
+  /** The app while quail works on step 9 of a plan of `total` steps. */
+  async function planning(total: number, columns: number, rows: number, over: Promise<void>) {
+    const steps = Array.from({ length: total }, (_, i) => `do thing ${i + 1}.`);
+    fake.responder = (req) => {
+      if (!req.tools?.some((t) => t.function.name === 'plan')) return { content: 'A plan' };
+      if (req.messages.some((m) => m.role === 'tool')) return { content: 'done', until: over };
+      return { tool_calls: [{ function: { name: 'plan', arguments: { steps, start: Math.min(9, total) } } }] };
+    };
+    const a = await fullscreenApp(fake, { columns, rows, mode: 'code' });
+    await a.run('go');
+    await until(() => a.screen().some((l) => l.includes('▸ do thing')), 'the plan');
+    return a;
+  }
+
+  it.each([
+    [80, 24],
+    [80, 16],
+    [40, 24],
+  ])('shows the steps around the current one, and how many there are, at %i×%i', async (columns, rows) => {
+    const working = held();
+    const a = await planning(18, columns, rows, working.until);
+    try {
+      expect(a.has('step 9 of 18')).toBe(true);
+      expect(a.has('▸ do thing 9.')).toBe(true);
+      expect(a.has('do thing 1.')).toBe(false);
+      expect(a.has('do thing 18.')).toBe(false);
+      expect(hasStatusBar(a.screen())).toBe(true);
+      // A follow-up as tall as the prompt box gets doesn't push the status bar off either.
+      await a.press('a long follow-up '.repeat(80));
+      await until(() => a.screen().some((l) => /↑ \d+ more/.test(l)), 'the follow-up');
+      expect(a.has('▸ do thing 9.')).toBe(true);
+      expect(hasStatusBar(a.screen())).toBe(true);
+    } finally {
+      working.release();
+      a.stop();
+    }
+  });
+
+  it('shows a plan that fits whole, with no count', async () => {
+    const working = held();
+    const a = await planning(6, 80, 24, working.until);
+    try {
+      for (let n = 1; n <= 6; n++) expect(a.has(`do thing ${n}.`), `step ${n}`).toBe(true);
+      expect(a.has('step 6 of 6')).toBe(false);
+    } finally {
+      working.release();
       a.stop();
     }
   });

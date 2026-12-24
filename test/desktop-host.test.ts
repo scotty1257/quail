@@ -486,7 +486,7 @@ describe('session host', () => {
     expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
   });
 
-  it("names a sandbox rerun's remembered prefix on its approval, and only there", async () => {
+  it("names a sandbox rerun's remembered prefix and a background command on their approvals, and only there", async () => {
     // The terminal's "always" for a rerun names the prefix it will remember; the frame carries it so a page can too.
     // Only what the host reads: the tool's name, not a whole ToolDef.
     const ask = (label: string, extra: Partial<ApprovalRequest> = {}) =>
@@ -500,23 +500,27 @@ describe('session host', () => {
     const rerun = (prefix: string | undefined) =>
       ask('npm install -g node-gyp', { reason: 'it would run outside the sandbox', sandboxBlocked: { prefix } });
     const plain = ask('ls');
+    const server = ask('npm run dev &', { args: { command: 'npm run dev', background: true } });
     vi.spyOn(Session.prototype, 'run').mockImplementation(async function* (_text, opts) {
-      for (const req of [rerun('npm install -g'), rerun(undefined), plain]) await opts.approve(req);
+      for (const req of [rerun('npm install -g'), rerun(undefined), plain, server]) await opts.approve(req);
       yield { type: 'notice', text: 'asked' } as AgentEvent;
     });
     try {
       const { sessionId } = await openSession(projectDir(), { mode: 'code' });
       expect((await submit(sessionId, 'install')).ok).toBe(true);
-      for (let n = 1; n <= 3; n++) {
+      for (let n = 1; n <= 4; n++) {
         const asked = await waitForApprovals(n);
         expect((await answer(sessionId, asked[n - 1].decisionId, 'no')).ok).toBe(true);
       }
       await waitForController('turn.ended');
-      const [withPrefix, withoutPrefix, ordinary] = controllers('approval.requested');
+      const [withPrefix, withoutPrefix, ordinary, background] = controllers('approval.requested');
       expect(withPrefix).toMatchObject({ rerunPrefix: 'npm install -g', choices: ['yes', 'always', 'feedback', 'no'] });
       expect(withoutPrefix).not.toHaveProperty('rerunPrefix');
       expect(withoutPrefix.choices).toEqual(['yes', 'feedback', 'no']);
       expect(ordinary).not.toHaveProperty('rerunPrefix');
+      // The label only ends in &, which a command can do itself: the frame says that this one goes on after the call.
+      expect(background).toMatchObject({ command: 'npm run dev', background: true });
+      expect(ordinary).not.toHaveProperty('background');
       for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
     } finally {
       vi.restoreAllMocks();

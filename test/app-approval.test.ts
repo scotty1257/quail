@@ -30,11 +30,17 @@ const PG_UP = '\x1b[5~';
 const PG_DOWN = '\x1b[6~';
 
 /** The app in code mode, its model about to ask to run `command` once `when` is over. */
-async function fullscreenAppAsking(command: string, columns: number, rows: number, when?: Promise<void>) {
+async function fullscreenAppAsking(
+  command: string,
+  columns: number,
+  rows: number,
+  { when, background }: { when?: Promise<void>; background?: boolean } = {},
+) {
   fake.responder = (req) => {
     if (!req.tools?.length) return { content: 'Title' };
     if (req.messages.some((m) => m.role === 'tool')) return { content: 'All done.' };
-    return { content: '', tool_calls: [{ function: { name: 'run_command', arguments: { command } } }], until: when };
+    const args = { command, ...(background ? { background } : {}) };
+    return { content: '', tool_calls: [{ function: { name: 'run_command', arguments: args } }], until: when };
   };
   const a = await fullscreenApp(fake, { columns, rows, mode: 'code' });
   await a.run('go');
@@ -105,9 +111,23 @@ describe('approving a long command in the terminal app', { timeout: 30_000 }, ()
     }
   });
 
+  it('says that a background command keeps running, also over the box it is edited in', async () => {
+    const a = await fullscreenAppAsking(deleting(60), 80, 16, { background: true });
+    try {
+      await until(() => a.has('Run it and keep it running in the background?'), 'the question');
+      expect(hasStatusBar(a.screen())).toBe(true);
+      await wait(APPROVAL_GRACE_MS + 50);
+      await a.press('e');
+      await until(() => a.has('then enter to run it in the background'), 'the editor');
+      expect(hasStatusBar(a.screen())).toBe(true);
+    } finally {
+      a.stop();
+    }
+  });
+
   it('gives the prompt box and what was typed in it back after the answer on a short screen', async () => {
     const typed = held();
-    const a = await fullscreenAppAsking(deleting(60), 80, 16, typed.until);
+    const a = await fullscreenAppAsking(deleting(60), 80, 16, { when: typed.until });
     try {
       await until(() => a.has('Type to queue'), 'the turn');
       await a.press('my draft');

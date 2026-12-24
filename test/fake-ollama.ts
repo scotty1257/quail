@@ -109,6 +109,8 @@ export class FakeOllama {
   psCalls = 0;
   /** What /api/show reports each model can do. */
   capabilities = ['completion', 'tools', 'thinking'];
+  /** Answer /api/show once this settles (see held), as a server that is busy loading a model does. */
+  showing?: Promise<void>;
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -131,7 +133,8 @@ export class FakeOllama {
           );
         if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
         if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
-        if (req.url === '/api/show')
+        if (req.url === '/api/show') {
+          await this.showing;
           return res.end(
             JSON.stringify({
               template: `template for ${j.model}`,
@@ -140,6 +143,7 @@ export class FakeOllama {
               details: {},
             }),
           );
+        }
         if (req.url === '/api/ps') {
           this.psCalls++;
           if (this.ps === 'error') return res.writeHead(500).end('{"error":"boom"}');
@@ -244,6 +248,7 @@ export class FakeOllama {
     this.ps = [];
     this.psCalls = 0;
     this.capabilities = ['completion', 'tools', 'thinking'];
+    this.showing = undefined;
   }
 
   close() {

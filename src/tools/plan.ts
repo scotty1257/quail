@@ -17,6 +17,16 @@ export function planProgress(steps: PlanStep[]): { done: number; total: number; 
 }
 
 /**
+ * The `rows` steps of a plan to show where it doesn't fit whole: those around the current one, which is the one in
+ * progress or else the first not done. `at` is its number, from 1.
+ */
+export function planWindow(steps: PlanStep[], rows: number): { at: number; steps: PlanStep[] } {
+  const at = planProgress(steps).current ?? steps.findIndex((s) => s.status !== 'done') + 1;
+  const from = Math.max(0, Math.min(at - 1 - Math.floor(rows / 2), steps.length - rows));
+  return { at, steps: steps.slice(from, from + rows) };
+}
+
+/**
  * A list line: indent, optional heading hashes and bold markers, then a number ("1.", "1)", "Step 1:") or a bullet,
  * then an optional checkbox. Group 2 is set only for numbered items.
  */

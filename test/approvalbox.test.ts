@@ -38,6 +38,15 @@ const plain = (out: string) =>
     .map((l) => l.replace(/^┃ ?/, '').trimEnd());
 
 describe('text to approve', () => {
+  it('says when a command keeps running in the background', () => {
+    const dev = (background?: boolean) => command('npm run dev', { args: { command: 'npm run dev', background } });
+    const box = drawn(dev(true)).join('\n');
+    expect(box).toContain('$ npm run dev\n');
+    expect(box).toContain('Run it and keep it running in the background?');
+    for (const usual of [dev(), dev(false), other({ background: true })])
+      expect(drawn(usual).join('\n')).toContain('Do you want to proceed?');
+  });
+
   it('says when it cuts the arguments of a call', () => {
     const box = drawn(other({ a: 'x'.repeat(500) })).join(' ');
     expect(box.replace(/\s+/g, ' ')).toContain('… 208 more characters not shown');
@@ -98,6 +107,7 @@ describe('the approval box in the rows it is given', () => {
     'a long command': command(long, { rule: 'run_command(npm run build*)' }),
     'one endless line': command('x'.repeat(5000), { reason: 'it deletes files' }),
     'a short command': command('ls -la'),
+    'a long background command': command(long, { args: { command: long, background: true } }),
     'a blocked command': command(long, {
       reason: 'it would run outside the sandbox',
       sandboxBlocked: { path: '/opt/homebrew/lib/node_modules/node-gyp', prefix: 'npm install -g', network: 'x' },
@@ -121,6 +131,7 @@ describe('the approval box in the rows it is given', () => {
           expect(box.filter((l) => /^(❯| ) \d\. /.test(l))).toHaveLength(answers.length);
           const said = box.join(' ').replace(/\s+/g, ' ');
           if (req.sandboxBlocked) expect(said).toContain('Run it again without the sandbox?');
+          else if (req.args.background) expect(said).toContain('Run it and keep it running in the background?');
           else expect(said).toContain(req.tool.name === 'exit_plan' ? 'Approve this plan?' : 'Do you want to proceed?');
           if (req.reason && !req.sandboxBlocked) expect(said).toContain('Needs your OK: it deletes files');
         }

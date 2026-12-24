@@ -1,6 +1,8 @@
 import { Box, renderToString } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { planWindow } from '../src/tools/plan';
+import type { PlanStep } from '../src/tools/registry';
 import { Select } from '../src/ui/components';
 import { fitPicker, type PickerState } from '../src/ui/modelpicker';
 import { abovePrompt, listFit, promptLines, textRows } from '../src/ui/viewport';
@@ -22,11 +24,11 @@ describe('listFit', () => {
 
 describe('what stands between a panel and the prompt box', () => {
   const above = (over: Partial<Parameters<typeof abovePrompt>[0]>) =>
-    abovePrompt({ room: 17, open: false, queued: 0, plan: 0, busyLine: false, ...over });
+    abovePrompt({ room: 17, open: false, queued: 0, plan: 0, busyLine: false, prompt: 8, ...over });
 
   it('counts the spinner, the plan and the queued follow-ups', () => {
-    expect(above({})).toEqual({ queued: 0, plan: false, rows: 0 });
-    expect(above({ busyLine: true, plan: 3, queued: 2 })).toEqual({ queued: 2, plan: true, rows: 2 + 4 + 2 });
+    expect(above({})).toEqual({ queued: 0, plan: 0, rows: 0 });
+    expect(above({ busyLine: true, plan: 3, queued: 2 })).toEqual({ queued: 2, plan: 3, rows: 2 + 4 + 2 });
   });
 
   it('shows the newest of a long queue after a line that counts it', () => {
@@ -36,8 +38,41 @@ describe('what stands between a panel and the prompt box', () => {
 
   it('makes way for an open panel: one line for the queue, and the plan only where there is plenty', () => {
     expect(above({ open: true, queued: 1 })).toMatchObject({ queued: 1, rows: 1 });
-    expect(above({ open: true, queued: 5, plan: 6 })).toEqual({ queued: 0, plan: false, rows: 1 });
-    expect(above({ open: true, room: 40, plan: 6 })).toEqual({ queued: 0, plan: true, rows: 7 });
+    expect(above({ open: true, queued: 5, plan: 6 })).toEqual({ queued: 0, plan: 0, rows: 1 });
+    expect(above({ open: true, room: 40, plan: 6 })).toEqual({ queued: 0, plan: 6, rows: 7 });
+  });
+
+  it('shows as many steps of a long plan as leave the prompt box room to grow, under a line that counts them', () => {
+    // 17 rows, less the spinner's 2 and the 7 the prompt box may still take: 8, one of them blank.
+    expect(above({ busyLine: true, plan: 7 })).toEqual({ queued: 0, plan: 7, rows: 2 + 7 + 1 });
+    expect(above({ busyLine: true, plan: 8 })).toEqual({ queued: 0, plan: 6, rows: 2 + 1 + 6 + 1 });
+    expect(above({ busyLine: true, plan: 40, queued: 5 })).toEqual({ queued: 5, plan: 1, rows: 5 + 2 + 1 + 1 + 1 });
+    expect(above({ busyLine: true, plan: 40, room: 11 })).toEqual({ queued: 0, plan: 0, rows: 2 });
+  });
+});
+
+describe('the steps of a plan that show', () => {
+  const plan = (current: number, total = 18): PlanStep[] =>
+    Array.from({ length: total }, (_, i) => ({
+      text: `step ${i + 1}`,
+      status: i + 1 < current ? 'done' : i + 1 === current ? 'in_progress' : 'pending',
+    }));
+  const shown = (steps: PlanStep[], rows: number) => {
+    const window = planWindow(steps, rows);
+    return { at: window.at, texts: window.steps.map((s) => s.text) };
+  };
+
+  it('are those around the current one', () => {
+    expect(shown(plan(9), 5)).toEqual({ at: 9, texts: [7, 8, 9, 10, 11].map((n) => `step ${n}`) });
+    expect(shown(plan(9), 1)).toMatchObject({ at: 9, texts: ['step 9'] });
+    expect(shown(plan(1), 3)).toMatchObject({ at: 1, texts: ['step 1', 'step 2', 'step 3'] });
+    expect(shown(plan(18), 3)).toMatchObject({ at: 18, texts: ['step 16', 'step 17', 'step 18'] });
+    expect(shown(plan(2, 3), 3).texts).toHaveLength(3);
+  });
+
+  it('are those around the first one not done while none is in progress', () => {
+    const between = plan(9).map((s) => (s.status === 'in_progress' ? { ...s, status: 'pending' as const } : s));
+    expect(shown(between, 3)).toMatchObject({ at: 9, texts: ['step 8', 'step 9', 'step 10'] });
   });
 });
 

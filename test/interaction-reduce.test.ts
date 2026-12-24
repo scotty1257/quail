@@ -384,9 +384,12 @@ describe('transcript reducer rules', () => {
       { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
       asked(2, { rerunPrefix: 'npm install', choices: ['yes', 'always', 'feedback', 'no'] }),
       asked(3, {}),
+      asked(4, { background: true }),
     ] as Frame[]);
-    expect(state.blocks.at(-2)).toMatchObject({ kind: 'approval', rerunPrefix: 'npm install' });
-    expect(state.blocks.at(-1)).not.toHaveProperty('rerunPrefix');
+    expect(state.blocks.at(-3)).toMatchObject({ kind: 'approval', rerunPrefix: 'npm install' });
+    expect(state.blocks.at(-2)).not.toHaveProperty('rerunPrefix');
+    expect(state.blocks.at(-2)).not.toHaveProperty('background');
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'approval', background: true });
   });
 
   it('marks an approval that timed out as expired, so no tab offers its buttons', () => {

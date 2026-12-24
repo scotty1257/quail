@@ -106,6 +106,8 @@ export function usePromptKeys(o: {
   runBang: (cmd: string) => Promise<void>;
   runSlash: (line: string) => Promise<void>;
   submitMessage: (text: string, typed?: string) => Promise<void>;
+  /** Runs a job once the messages sent before it have started or joined the queue (see submitMessage in app.tsx). */
+  inOrder: (job: () => Promise<void>) => Promise<void>;
   /** Shows a command's failure as an error notice (see guarded). */
   failed: (message: string) => void;
 }) {
@@ -126,10 +128,13 @@ export function usePromptKeys(o: {
     const v = value.trim();
     remember(v);
     if (route.kind === 'shell') {
-      if (!o.isBusy()) return guarded(() => o.runBang(route.cmd), o.failed);
-      // A shell command typed while busy waits its turn and still runs in the shell.
-      if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
-      return;
+      const start = async () => {
+        // Started, not awaited: what is sent while it runs joins the queue.
+        if (!o.isBusy()) guarded(() => o.runBang(route.cmd), o.failed);
+        // A shell command typed while busy waits its turn and still runs in the shell.
+        else if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
+      };
+      return guarded(() => o.inOrder(start), o.failed);
     }
     // A command's arguments arrive as typed, trailing whitespace and all.
     if (route.kind === 'slash') guarded(() => o.runSlash(value.trimStart()), o.failed);

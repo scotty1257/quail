@@ -39,6 +39,10 @@ export const toolVerb: Record<string, string> = {
   ask_user: 'Ask',
 };
 
+/** Whether what the user is asked to allow is a command that goes on after its call, until they stop it (/jobs). */
+export const keepsRunning = (req: { tool: { name: string }; args: Record<string, unknown> }): boolean =>
+  req.tool.name === 'run_command' && !!req.args.background;
+
 /**
  * An answer the approval box lists. 'feedback' and 'edit' open a text box first; 'no' (Esc) is always accepted and is
  * never listed. 'pick' is a question's alone (ask_user): the option the user chose, never a grant.

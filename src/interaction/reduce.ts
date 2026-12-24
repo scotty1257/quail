@@ -104,6 +104,7 @@ function applyController(
         ...(line.agent ? { agent: line.agent } : {}),
         ...(line.args ? { args: line.args } : {}),
         ...(line.command ? { command: line.command } : {}),
+        ...(line.background ? { background: line.background } : {}),
         ...(line.rerunPrefix ? { rerunPrefix: line.rerunPrefix } : {}),
         ...(line.question ? { question: line.question } : {}),
         choices: line.choices,

@@ -15,6 +15,7 @@ import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
+import { oneAtATime } from '../util/oneatatime';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
@@ -211,6 +212,8 @@ export function App({
     setQueued(queue.current.labels());
     return back;
   };
+  // Each message or `!` line starts, or joins the queue, before the next one is looked at.
+  const [inOrder] = useState(oneAtATime);
   const exiting = useRef(false);
   /**
    * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not while
@@ -414,14 +417,16 @@ export function App({
     exit();
   }
 
-  async function submitMessage(v: string, typed?: string) {
-    const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
-    if ('refused' in ready) return notice(ready.refused, 'warn');
-    const { text, display, images, ownWords } = ready;
-    if (isBusy()) enqueue({ text, display, typed: typed ?? v, images, ownWords });
-    else void runTurn(text, { display, images, ownWords });
-    sayNotAttached(ready);
-  }
+  /** Readying a message can wait for the model's server (an image), so the ones after it wait for it here. */
+  const submitMessage = (v: string, typed?: string) =>
+    inOrder(async () => {
+      const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
+      if ('refused' in ready) return notice(ready.refused, 'warn');
+      const { text, display, images, ownWords } = ready;
+      if (isBusy()) enqueue({ text, display, typed: typed ?? v, images, ownWords });
+      else void runTurn(text, { display, images, ownWords });
+      sayNotAttached(ready);
+    });
 
   /**
    * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
@@ -478,6 +483,7 @@ export function App({
     queued: queued.length,
     plan: plan.length,
     busyLine: busy && !approval,
+    prompt: promptLines(rows || 24),
   });
   const boxWidth = (columns || 80) - INSET.left - INSET.right;
   const boxRows = layout.transcript - above.rows;
@@ -530,6 +536,7 @@ export function App({
     runBang,
     runSlash: (line) => runSlash(line, slashHost()),
     submitMessage,
+    inOrder,
     failed: (message) => notice(`That failed: ${message}`, 'error'),
   });
 
@@ -637,7 +644,7 @@ export function App({
           />
         ) : null}
 
-        <TurnStatus busy={busy} waiting={!!approval} plan={above.plan ? plan : []} frame={frame} status={status} />
+        <TurnStatus busy={busy} waiting={!!approval} plan={plan} planRows={above.plan} frame={frame} status={status} />
 
         {queued.length > above.queued ? <Text color={theme.faint}>{`⧗ ${queued.length} queued`}</Text> : null}
         {queued.slice(queued.length - above.queued).map((q, i) => (

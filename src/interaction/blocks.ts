@@ -115,6 +115,8 @@ export type Block =
       args?: string;
       /** The exact command, when the owner may edit it before it runs. */
       command?: string;
+      /** Set when the command keeps running in the background after its call. */
+      background?: true;
       /** A sandbox rerun's prefix, which its 'always' remembers for the session (`npm install -g`). */
       rerunPrefix?: string;
       /**
@@ -177,6 +179,7 @@ export type ControllerLine =
       agent?: string;
       args?: string;
       command?: string;
+      background?: true;
       rerunPrefix?: string;
       question?: Question;
       choices: string[];

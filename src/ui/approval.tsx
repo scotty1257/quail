@@ -2,7 +2,7 @@ import { Box, type Key, Text } from 'ink';
 import { useMemo, useRef, useState } from 'react';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
-import { type ApprovalChoice, approvalChoices } from '../interaction/approvals';
+import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
 import { type ApprovalWords, approvalFit, PREVIEW_PADDING, previewKind, previewRows, scrollLine } from './approvalbox';
 import { TextInput } from './input';
 import { useKeyInput, useShownFor } from './keyinput';
@@ -95,11 +95,11 @@ export function Approval({
       .join(' '),
     preview,
     reasons: reasons(req, auto),
-    question: blocked ? undefined : isPlan ? 'Approve this plan?' : 'Do you want to proceed?',
+    question: blocked ? undefined : question(req),
     options: options.map((o, k) => `❯ ${k + 1}. ${o.label}`),
     hint: autoAvailable && !req.reason && !isPlan ? 'shift+tab to turn on auto mode' : undefined,
     typing: typing && {
-      hint: typingHint(typing, isPlan),
+      hint: typingHint(typing, req),
       // Two boxes' edges, the prompt sign and its space, and a last column for the cursor.
       lines: typing === 'edit' ? textRows([`${command} `], width - PANEL_EDGE * 2 - 2) : 1,
       edits: typing === 'edit',
@@ -202,7 +202,7 @@ export function Approval({
       ) : null}
       {typing ? (
         <Box flexDirection="column">
-          <Text color={theme.muted}>{typingHint(typing, isPlan)}</Text>
+          <Text color={theme.muted}>{typingHint(typing, req)}</Text>
           {typing === 'edit' ? (
             <TextInput
               active
@@ -257,10 +257,17 @@ function reasons(req: ApprovalRequest, auto: boolean): string[] {
   return lines.map((line) => `▲ ${line}`);
 }
 
+/** What the answers answer. It is never cut, so it is where the box says that a command goes on after the turn. */
+function question(req: ApprovalRequest): string {
+  if (req.tool.name === 'exit_plan') return 'Approve this plan?';
+  return keepsRunning(req) ? 'Run it and keep it running in the background?' : 'Do you want to proceed?';
+}
+
 /** The line over the text box that takes the place of the answers. */
-function typingHint(typing: 'feedback' | 'edit', isPlan: boolean): string {
-  if (typing === 'edit') return 'Edit the command, then enter to run it (esc to go back)';
-  return `${isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)`;
+function typingHint(typing: 'feedback' | 'edit', req: ApprovalRequest): string {
+  if (typing === 'edit')
+    return `Edit the command, then enter to run it${keepsRunning(req) ? ' in the background' : ''} (esc to go back)`;
+  return `${req.tool.name === 'exit_plan' ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)`;
 }
 
 /** An answer's words, with the command it names in italic, as the web card sets it. */

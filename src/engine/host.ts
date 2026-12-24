@@ -18,7 +18,7 @@ import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
 import { approvalArgs } from '../interaction/approvalargs';
-import { acceptedAnswers } from '../interaction/approvals';
+import { acceptedAnswers, keepsRunning } from '../interaction/approvals';
 import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { savedConversation } from '../interaction/lifecycle';
@@ -1295,6 +1295,7 @@ export class SessionHost {
       ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
       ...optional({ args: approvalArgs(req) }),
       ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
+      ...(keepsRunning(req) ? { background: true as const } : {}),
       // A sandbox rerun's 'always' remembers a prefix; the terminal names it there, and the frame lets a page do so too.
       ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
       ...optional({ question }),
