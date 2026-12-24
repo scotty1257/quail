@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS, loadConfig } from '../src/config';
+import { saveKey } from '../src/config/credentials';
 import { type DataContext, serveData } from '../src/engine/data';
 import { decodeFrame } from '../src/engine/protocol/frames';
 import type { ExtensionServerRow, ExtensionSkillRow, ExtensionsList } from '../src/engine/protocol/results';
 import { readExtensionState } from '../src/extensions/state';
+import { DEFAULT_PROVIDERS, localBaseUrl, localProvider, remoteModel, setProviders } from '../src/llm/providers';
 import type { McpStatus } from '../src/mcp';
 import type { McpHost } from '../src/mcp/host';
 import { configPath, extensionsStatePath, skillsDir } from '../src/paths';
@@ -464,5 +466,36 @@ describe('extensions.enable', () => {
     expect(refused.code).toBe('invalid');
     expect(refused.message).toMatch(/isn't valid JSON\. Fix or delete it, then try again\./);
     expect(readFileSync(extensionsStatePath(), 'utf8')).toBe('{ not json');
+  });
+});
+
+describe('the providers requests go to', () => {
+  beforeEach(() => {
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    setProviders({ ...DEFAULT_PROVIDERS, local: localProvider(9) });
+    writeConfig(`[local]\nport = 8090\n\n${LOCAL_SERVER}`);
+  });
+  afterEach(() => setProviders(DEFAULT_PROVIDERS));
+
+  it.each([
+    ['extensions.list', {}],
+    ['extensions.get', { kind: 'server', name: 'local' }],
+    ['extensions.mcp.save', { name: 'more', create: true, command: 'node' }],
+    ['extensions.mcp.remove', { name: 'local' }],
+    ['extensions.enable', { kind: 'server', id: 'local', enabled: false }],
+  ])('stay the ones quail started with after %s, though the saved port waits for a restart', async (method, params) => {
+    await result(method, params);
+    expect(remoteModel('local/any')?.baseUrl).toBe(localBaseUrl(9));
+  });
+
+  it('take a key added since the start at once, with no reread of config.toml', async () => {
+    const key = () => remoteModel('openrouter/any')?.apiKey;
+    await list();
+    expect(key()).toBeUndefined();
+    saveKey('openrouter', 'saved-by-connect');
+    expect(key()).toBe('saved-by-connect');
+    // The desktop app's Keys section sets the variable in the running engine.
+    vi.stubEnv('OPENROUTER_API_KEY', 'set-by-the-app');
+    expect(key()).toBe('set-by-the-app');
   });
 });

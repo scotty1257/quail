@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { type Config, loadConfig, routeModel } from '../config';
+import { type Config, readConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
@@ -551,7 +551,7 @@ function extensionsGetSkill(
 
 /** A config.toml server's whole definition, from the file as it is now, for its edit form (operator only). */
 function extensionsGetServer(name: string): DataResult {
-  const servers = loadConfig().mcp?.servers ?? {};
+  const servers = readConfig(configPath()).mcp?.servers ?? {};
   if (!Object.hasOwn(servers, name)) return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
   return ok<'extensions.get'>({ kind: 'server', name, server: servers[name] });
 }
@@ -567,7 +567,7 @@ type McpSaveParams = Extract<DataRequest, { method: 'extensions.mcp.save' }>['pa
 function extensionsMcpSave(params: McpSaveParams): DataResult {
   const { name, create, ...fields } = params;
   const cfg = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as McpServerConfig;
-  const config = loadConfig();
+  const config = readConfig(configPath());
   const exists = Object.hasOwn(config.mcp?.servers ?? {}, name);
   if (create && exists) return failure('invalid', `There is already an MCP server named ${name}; pick another name.`);
   if (!create && !exists) return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
@@ -590,7 +590,7 @@ function extensionsMcpSave(params: McpSaveParams): DataResult {
 
 /** Removes a config.toml server. A running one keeps running until Restart servers. */
 function extensionsMcpRemove(name: string): DataResult {
-  if (!Object.hasOwn(loadConfig().mcp?.servers ?? {}, name)) {
+  if (!Object.hasOwn(readConfig(configPath()).mcp?.servers ?? {}, name)) {
     return failure('notFound', `There is no MCP server named ${name} in config.toml.`);
   }
   return sentenceOnThrow(() => {
@@ -640,10 +640,10 @@ function saveSwitch({ kind, id, enabled }: EnableParams): DataResult {
     }
     // The servers are brought in line from config.toml right after the save. When it can't be read this throws first,
     // so the switch isn't saved by a request that is answered with an error.
-    loadConfig();
+    readConfig(configPath());
     return save(() => setPluginEnabled(id, enabled));
   }
-  const server = effectiveMcpServers(loadConfig()).find((s) => s.name === id);
+  const server = effectiveMcpServers(readConfig(configPath())).find((s) => s.name === id);
   if (!server) return failure('notFound', `There is no MCP server named ${id}.`);
   if (server.origin !== 'config') return save(() => setItemEnabled(mcpItemId(id), enabled));
   if (!MCP_SERVER_NAME.test(id)) {

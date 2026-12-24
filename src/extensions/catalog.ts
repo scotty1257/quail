@@ -1,10 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { type Config, loadConfig } from '../config';
+import { type Config, readConfig } from '../config';
 import { type Skill, type SkillOrigin, scanSkills } from '../custom/skills';
 import type { McpStatus } from '../mcp';
 import type { McpServerConfig } from '../mcp/transport';
-import { extensionsStatePath } from '../paths';
+import { configPath, extensionsStatePath } from '../paths';
 import { skillFolders } from '../settings';
 import { tildify } from '../util/format';
 import { mergeMcpServers } from './mcpservers';
@@ -88,7 +88,11 @@ export interface Catalog {
  * is mcpStatus() from the engine that runs the servers, when there is one. `config` is read fresh by default, so an
  * edit just saved shows.
  */
-export function buildCatalog(cwd: string | undefined, status?: McpStatus[], config: Config = loadConfig()): Catalog {
+export function buildCatalog(
+  cwd: string | undefined,
+  status?: McpStatus[],
+  config: Config = readConfig(configPath()),
+): Catalog {
   const state = readExtensionState();
   const scan = discoverPlugins();
   const on = new Set(state.plugins);

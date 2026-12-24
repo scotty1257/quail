@@ -1,5 +1,6 @@
-import { type Config, loadConfig } from '../config';
+import { type Config, readConfig } from '../config';
 import { effectiveMcpServers, enabledServerRecord } from '../extensions/mcpservers';
+import { configPath } from '../paths';
 import type { ToolDef } from '../tools/registry';
 import { type McpStatus, mcpStatus, reloadMcp, startMcp, stopMcp, stopUnusedMcp, switchMcp } from './index';
 import type { McpServerConfig } from './transport';
@@ -62,7 +63,9 @@ export function createMcpHost(config: Config, capMs = MCP_READY_CAP_MS): McpHost
   let last = withinCap(startMcp(config), capMs);
   /** Runs `change` with the servers that are on now, after every change before it, and waits for it up to the cap. */
   const inTurn = (change: (servers: Record<string, McpServerConfig>) => Promise<unknown>): Promise<void> => {
-    const run = last.then(() => withinCap(change(enabledServerRecord(effectiveMcpServers(loadConfig()))), capMs));
+    const run = last.then(() =>
+      withinCap(change(enabledServerRecord(effectiveMcpServers(readConfig(configPath())))), capMs),
+    );
     last = run.catch(() => undefined);
     return run;
   };

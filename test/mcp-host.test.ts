@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/config';
+import { DEFAULT_PROVIDERS, localBaseUrl, localProvider, remoteModel, setProviders } from '../src/llm/providers';
 import { mcpClients } from '../src/mcp';
 import { createMcpHost, type McpHost } from '../src/mcp/host';
 import { configPath } from '../src/paths';
@@ -32,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   host?.stop();
   host = undefined;
+  setProviders(DEFAULT_PROVIDERS);
   vi.unstubAllEnvs();
 });
 
@@ -68,6 +70,15 @@ describe('createMcpHost', () => {
     });
     // The unchanged server is the same client, so open conversations keep using it.
     expect(mcpClients().find((c) => c.name === 'one')).toBe(one);
+  });
+
+  it('restarts the servers without moving requests to a port that waits for a restart of quail', async () => {
+    host = createMcpHost(loadConfig());
+    setProviders({ local: localProvider(9) });
+    writeServers('one');
+    appendFileSync(configPath(), '\n[local]\nport = 8090\n');
+    expect((await host.reload()).map((s) => s.name)).toEqual(['one']);
+    expect(remoteModel('local/any')?.baseUrl).toBe(localBaseUrl(9));
   });
 
   it('runs two reloads one after the other, after the first start, and both end on the file as it is', async () => {
