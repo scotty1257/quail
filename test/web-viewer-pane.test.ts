@@ -1,21 +1,25 @@
 import { join } from 'node:path';
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPart, type Part } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
 import { newScene } from '../src/model3d/scene';
 import { encodePart } from '../src/model3d/wire';
-import { FakeNode, installFakeWindow } from './fake-dom';
+import { loadPutAway } from '../web/src/putaway';
+import type { ConversationState } from '../web/src/store';
+import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 /*
  * The 3D viewer pane in a running conversation page, its drawing stood in for by a renderer that keeps what it is
  * given (there is no WebGL here): what the page answers when the model opens a part and asks for a snapshot at once,
- * and the colours it draws in when the theme changes.
+ * the colours it draws in when the theme changes, and putting it (and the mockups beside it) away and back.
  */
 const drawing = vi.hoisted(() => ({
   /** What the pane's renderers were given, newest last. */
-  made: [] as { meshId?: string; colors?: object; drawnIn?: object }[],
+  made: [] as { meshId?: string; colors?: object; drawnIn?: object; disposed?: boolean }[],
+  /** How often a renderer was asked for, given or not. */
+  tried: 0,
   /** The browser gives no WebGL. */
   broken: false,
 }));
@@ -25,7 +29,9 @@ vi.mock('../web/src/viewer/renderer', () => ({
     colors?: object;
     /** The colours of the last drawing. */
     drawnIn?: object;
+    disposed?: boolean;
     constructor() {
+      drawing.tried++;
       if (drawing.broken) throw new Error('no WebGL');
       drawing.made.push(this);
     }
@@ -51,11 +57,30 @@ vi.mock('../web/src/viewer/renderer', () => ({
     render() {
       this.drawnIn = this.colors;
     }
-    dispose() {}
+    dispose() {
+      this.disposed = true;
+    }
   },
 }));
 
 const win = installFakeWindow();
+/** The animation frames asked for: the test draws them (`drawFrames`), so none is waited for. */
+const frames = new Map<number, () => void>();
+let lastFrame = 0;
+vi.stubGlobal('requestAnimationFrame', (fn: () => void) => {
+  frames.set(++lastFrame, fn);
+  return lastFrame;
+});
+vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+const drawFrames = () => {
+  const due = [...frames.values()];
+  frames.clear();
+  for (const fn of due) fn();
+};
+/** Lets every promise settle and every timer of no delay run, those that the first ones set included. */
+const settle = async () => {
+  for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0));
+};
 vi.stubGlobal('CSS', { supports: () => false, escape: (s: string) => s });
 class Observer {
   observe() {}
@@ -79,7 +104,9 @@ vi.mock('@astryxdesign/core/Chat', async (original) => ({
     createElement('div', null, p.children as never, p.composer as never),
   useChatLayoutContext: () => null,
 }));
-vi.mock('../web/src/views/Bird', () => ({ ChatCorner: () => null }));
+vi.mock('../web/src/views/Bird', () => ({ ChatCorner: (p: { children: unknown }) => p.children }));
+// Back and Forward read the tab's history, which the fake window has none of.
+vi.mock('../web/src/views/PageNav', () => ({ PageNav: () => null }));
 vi.mock('../web/src/views/Brand', () => ({ EmptyConversation: () => null }));
 
 /** A 2D context that gives back the last '#rrggbb' it was filled with, which is all the pane asks of one. */
@@ -109,17 +136,30 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   drawing.made.length = 0;
+  drawing.tried = 0;
   drawing.broken = false;
+  loadPutAway(undefined);
 });
 afterAll(() => vi.unstubAllGlobals());
 
-/** A page showing one conversation with no part open; its parts arrive when the test lets them. */
-async function page() {
+const kept = new Map<string, string>();
+/** The browser's storage, which outlives a page. */
+const browser = {
+  getItem: (key: string) => kept.get(key) ?? null,
+  setItem: (key: string, value: string) => void kept.set(key, value),
+};
+beforeEach(() => {
+  kept.clear();
+  loadPutAway(browser);
+});
+
+/** A page showing one conversation, with nothing beside it yet; its parts arrive when the test lets them. */
+async function page(start: Partial<ConversationState> = {}) {
   const events = new Set<(f: unknown) => void>();
   const changes = new Set<() => void>();
   const asked: { method: string; params: Record<string, unknown> }[] = [];
   const parts: (() => void)[] = [];
-  let state = emptyConversation();
+  let state: ConversationState = { ...emptyConversation(), ...start };
   const connection = {
     onEvent: (fn: (f: unknown) => void) => {
       events.add(fn);
@@ -154,12 +194,23 @@ async function page() {
   const props = { connection, conversations, sessionId: 's' } as never;
   await act(async () => root?.render(createElement(Conversation, props)));
 
-  /** The engine's scene for a part opened as mesh `meshId`, as the store takes it. */
-  const open = (meshId: string) => {
-    const file = { path: `/p/${meshId}.stl`, format: 'stl', size: 1, mtimeMs: 1 };
-    state = { ...state, viewer: { scene: newScene(file as never, part), meshId } };
+  const change = (next: Partial<ConversationState>) => {
+    state = { ...state, ...next };
     for (const fn of changes) fn();
   };
+  /** The engine's scene for a part opened as mesh `meshId`, as the store takes it. */
+  const open = (meshId: string, openedAt = 1) => {
+    const file = { path: `/p/${meshId}.stl`, size: 1, mtimeMs: 1, openedAt };
+    change({ viewer: { scene: newScene(file, part), meshId } });
+  };
+  /** The engine's summary of one set with one version, changed at `changedAt`. */
+  const showMockup = (changedAt: number) =>
+    change({
+      mockups: {
+        sets: [{ name: 'home', versions: [{ letter: 'A', width: 'phone', changedAt }], pick: null }],
+        open: null,
+      },
+    });
   const askSnapshot = (snapshotId: string) => {
     const controller = { kind: 'viewer.snapshot.requested', snapshotId, numbers: 'faces' };
     for (const fn of events) fn({ kind: 'event', sessionId: 's', seq: 1, controller });
@@ -168,11 +219,40 @@ async function page() {
   const partsArrive = () =>
     act(async () => {
       for (const arrive of parts.splice(0)) arrive();
-      await new Promise((r) => setTimeout(r, 20));
+      await settle();
+      drawFrames();
     });
   const snapshots = () =>
     asked.filter((a) => a.method === 'viewer.snapshot').map(({ params }) => [params.snapshotId, params.png]);
-  return { open, askSnapshot, partsArrive, snapshots };
+  /** The labels of the buttons on the page that name `what`. */
+  const buttons = (what: string) =>
+    [...node.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').filter((l) => l.includes(what));
+  const press = async (label: string) => {
+    const button = [...node.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label);
+    if (!button) throw new Error(`No button "${label}"`);
+    await act(async () => void button.dispatchEvent(new FakeEvent('click')));
+  };
+  /** Whether a pane is on the page. */
+  const shows = (pane: '.view3d' | '.mockups-pane') => node.querySelector(pane) !== null;
+  /** The page gone and loaded again, with what the engine and the browser remember. */
+  const reload = async () => {
+    await act(async () => root?.unmount());
+    root = undefined;
+    loadPutAway(browser);
+    return page(state);
+  };
+  return {
+    open,
+    showMockup,
+    askSnapshot,
+    partsArrive,
+    snapshots,
+    buttons,
+    press,
+    shows,
+    reload,
+    fetches: () => parts.length,
+  };
 }
 
 describe('a snapshot asked for right after opening a part', () => {
@@ -229,11 +309,10 @@ describe('the colours the part is drawn in', () => {
     const [pane] = drawing.made;
     expect(pane.drawnIn).toEqual({ background: '#eeeeee', accent: '#663366' });
 
-    const change = (to: 'light' | 'dark') =>
-      act(async () => {
-        theme?.setTheme(to);
-        await new Promise((r) => setTimeout(r, 20));
-      });
+    const change = async (to: 'light' | 'dark') => {
+      await act(async () => theme?.setTheme(to));
+      drawFrames();
+    };
     await change('dark');
     expect(pane.drawnIn).toEqual({ background: '#111111', accent: '#ddaadd' });
     await change('light');
@@ -242,5 +321,99 @@ describe('the colours the part is drawn in', () => {
     expect(drawing.made).toEqual([pane]);
     expect(pane.meshId).toBe('mesh-1');
     context.mockRestore();
+  });
+});
+
+describe('putting a pane away', () => {
+  const PANES = [
+    { pane: '.view3d', named: '3D viewer', show: (p: Awaited<ReturnType<typeof page>>, at: number) => p.open('m', at) },
+    {
+      pane: '.mockups-pane',
+      named: 'mockups',
+      show: (p: Awaited<ReturnType<typeof page>>, at: number) => p.showMockup(at),
+    },
+  ] as const;
+
+  it.each(PANES)('closes $pane, keeps it closed over a reload, and brings it back', async ({ pane, named, show }) => {
+    const p = await page();
+    // Nothing to show: nothing to close or bring back.
+    expect(p.buttons(named)).toEqual([]);
+    await act(async () => show(p, 5));
+    expect(p.shows(pane)).toBe(true);
+    await p.press(`Close the ${named}`);
+    expect(p.shows(pane)).toBe(false);
+    expect(p.buttons(named)).toEqual([`Show the ${named}`]);
+
+    const again = await p.reload();
+    expect(again.shows(pane)).toBe(false);
+    await again.press(`Show the ${named}`);
+    expect(again.shows(pane)).toBe(true);
+    // The corner's button closes it too, as it does the changes.
+    await again.press(`Hide the ${named}`);
+    expect(again.shows(pane)).toBe(false);
+  });
+
+  it.each(PANES)(
+    'shows $pane again for something new, made with the page open or not',
+    async ({ pane, named, show }) => {
+      const p = await page();
+      await act(async () => show(p, 5));
+      await p.press(`Close the ${named}`);
+      // The same part opened again: only when it was opened differs.
+      await act(async () => show(p, 6));
+      expect(p.shows(pane)).toBe(true);
+      await p.press(`Close the ${named}`);
+      await act(async () => root?.unmount());
+      root = undefined;
+      const later = await page();
+      await act(async () => show(later, 7));
+      expect(later.shows(pane)).toBe(true);
+    },
+  );
+
+  it('answers a snapshot while the viewer is away, without showing it, and keeps no drawing', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.press('Close the 3D viewer');
+    const later = await p.reload();
+    // The part is only fetched when a picture of it is asked for: it can be tens of megabytes.
+    expect(later.fetches()).toBe(0);
+    await act(async () => later.askSnapshot('first'));
+    await later.partsArrive();
+    expect(later.snapshots()).toEqual([['first', 'mesh-1']]);
+    await act(async () => later.askSnapshot('second'));
+    await later.partsArrive();
+    expect(later.snapshots()).toEqual([
+      ['first', 'mesh-1'],
+      ['second', 'mesh-1'],
+    ]);
+    expect(later.shows('.view3d')).toBe(false);
+    expect(drawing.made.every((r) => r.disposed)).toBe(true);
+  });
+
+  it('answers a snapshot asked for in the message that opened a new part, from the pane that opens for it', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.press('Close the 3D viewer');
+    await act(async () => {
+      p.open('mesh-2', 2);
+      p.askSnapshot('new');
+    });
+    await p.partsArrive();
+    expect(p.shows('.view3d')).toBe(true);
+    expect(p.snapshots()).toEqual([['new', 'mesh-2']]);
+  });
+
+  it('tries once and stays silent when the browser cannot draw', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.press('Close the 3D viewer');
+    drawing.broken = true;
+    drawing.tried = 0;
+    await act(async () => p.askSnapshot('first'));
+    await p.partsArrive();
+    await p.partsArrive();
+    expect(p.snapshots()).toEqual([]);
+    expect(drawing.tried).toBe(1);
   });
 });

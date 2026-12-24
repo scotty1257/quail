@@ -1,10 +1,13 @@
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
+import { Xmark } from '../icons';
 import { canKeep, KEEP_PATH_LIMIT, type KeepStep, keepAfter, keepEscape, keepLine } from '../mockup/keep';
 import { paneScale, scaleLabel, shownVersion } from '../mockup/layout';
 import { type MockupSource, sessionMockupSource } from '../mockup/link';
@@ -72,14 +75,17 @@ export function useWidth(): [(el: HTMLElement | null) => void, number] {
  *
  * Choosing a set or a version shows it at once and tells the engine (mockup.open), so the next message's <context>
  * names what the owner is looking at. Use this and Point are the owner's own buttons; what the frame reports while
- * Point is on is sent as the mockup page's words (MockupFrame), and Point turns itself off after one element.
+ * Point is on is sent as the mockup page's words (MockupFrame), and Point turns itself off after one element. `onClose`
+ * puts the pane away; the terminal's viewer window, which the owner closes as a window, gives none.
  */
 export function MockupsPane({
   source,
   onCompare,
+  onClose,
 }: {
   source: MockupSource;
   onCompare: (set: string) => void;
+  onClose?: () => void;
 }): ReactNode {
   const summary = useMockups(source);
   const [chosen, setChosen] = useState<{ set: string; letter: Letter } | null>(null);
@@ -128,6 +134,16 @@ export function MockupsPane({
             </li>
           ))}
         </ul>
+        {onClose && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label="Close the mockups"
+            tooltip="Close"
+            icon={<Icon icon={Xmark} />}
+            onClick={onClose}
+          />
+        )}
       </div>
       <div className="mockups-controls">
         <SegmentedControl

@@ -98,7 +98,7 @@ export class Viewer3d {
     this.pending = undefined;
     this.dropped = false;
     this.droppedPath = undefined;
-    this.set({ part, scene: newScene({ path, size, mtimeMs }, part) });
+    this.set({ part, scene: newScene({ path, size, mtimeMs, openedAt: Date.now() }, part) });
     this.ownerPicked = undefined;
     return part;
   }
@@ -162,7 +162,7 @@ export class Viewer3d {
     }
     if (generation !== this.generation) return [];
     const changed = read.size !== saved.file.size || read.mtimeMs !== saved.file.mtimeMs;
-    const { scene, dropped } = reconcile({ ...saved, file: { path: saved.file.path, ...sizeAndTime(read) } }, part);
+    const { scene, dropped } = reconcile({ ...saved, file: { ...saved.file, ...sizeAndTime(read) } }, part);
     this.set({ part, scene });
     if (!changed && dropped.length === 0) return [];
     const what = changed

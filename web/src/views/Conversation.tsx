@@ -26,9 +26,10 @@ import { sendWaitingFor } from '../draft';
 import { useErrorLine } from '../errorline';
 import { pageTakesEscape } from '../escape';
 import { type FollowHandle, followEnd } from '../follow';
-import { GitCompare, Terminal as TerminalIcon } from '../icons';
+import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import { shownMode, showsProject } from '../pickers';
+import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -252,8 +253,24 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   // A phone's top bar names the open conversation already (ShellHeading), so the corner does not say it twice.
   const { isMobile } = useAppShellMobile();
 
-  const viewerSource = useViewerSource(connection, conversations, sessionId);
-  // The mockups: the pane while the conversation has a set, and Compare over the transcript when the owner asks.
+  // The 3D viewer while the conversation has a part open and the mockups while it has a set, unless the owner put the
+  // pane away: then the corner's button brings it back, and so does a part or a mockup newer than it had.
+  const opened = partOpened(state?.viewer?.scene);
+  const drawn = newestMockup(state?.mockups);
+  const viewerAway = useSyncExternalStore(
+    subscribePutAway,
+    () => isPutAway(sessionId, 'viewer', opened),
+    () => isPutAway(sessionId, 'viewer', opened),
+  );
+  const mockupsAway = useSyncExternalStore(
+    subscribePutAway,
+    () => isPutAway(sessionId, 'mockups', drawn),
+    () => isPutAway(sessionId, 'mockups', drawn),
+  );
+  const closeViewer = useCallback(() => putAway(sessionId, 'viewer', opened), [sessionId, opened]);
+  const closeMockups = useCallback(() => putAway(sessionId, 'mockups', drawn), [sessionId, drawn]);
+  const viewerSource = useViewerSource(connection, conversations, sessionId, viewerAway);
+  // Compare goes over the transcript when the owner asks.
   const mockupSource = useMockupSource(connection, conversations, sessionId);
   usePictureTaker(mockupSource);
   const [comparing, setComparing] = useState<string>();
@@ -358,6 +375,26 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
               <span className="chat-name">{heading.title}</span>
             </h1>
           </div>
+        )}
+        {!!state.viewer?.scene && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={viewerAway ? 'Show the 3D viewer' : 'Hide the 3D viewer'}
+            tooltip={viewerAway ? 'Show the 3D viewer' : 'Hide the 3D viewer'}
+            icon={<Icon icon={Cube} />}
+            onClick={() => (viewerAway ? bringBack(sessionId, 'viewer') : closeViewer())}
+          />
+        )}
+        {!!state.mockups?.sets.length && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={mockupsAway ? 'Show the mockups' : 'Hide the mockups'}
+            tooltip={mockupsAway ? 'Show the mockups' : 'Hide the mockups'}
+            icon={<Icon icon={AppWindow} />}
+            onClick={() => (mockupsAway ? bringBack(sessionId, 'mockups') : closeMockups())}
+          />
         )}
         {offersChanges && (
           <IconButton
@@ -552,21 +589,29 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
       {comparing && mockupSource && <MockupCompare source={mockupSource} set={comparing} onClose={stopComparing} />}
     </div>
   );
-  // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set,
-  // and the changes and the terminal while they are shown; they share one column, the viewer at the top. SideRow keeps the transcript in
-  // place as panes come and go, and gives the column its handle.
+  // The 3D viewer sits beside the transcript while the conversation has a part open, the mockups while it has a set
+  // (both until put away), and the changes and the terminal while they are shown; they share one column, the viewer at
+  // the top. SideRow keeps the transcript in place as panes come and go, and gives the column its handle.
   const cwd = state.status.cwd;
   const panes = sidePanes({
-    viewer: !!state.viewer?.scene && !!viewerSource,
-    mockups: !!state.mockups?.sets.length && !!mockupSource,
+    viewer: !!state.viewer?.scene && !!viewerSource && !viewerAway,
+    mockups: !!state.mockups?.sets.length && !!mockupSource && !mockupsAway,
     diff: offersChanges && diffShown,
     terminal: !!shell && terminalShown && !!cwd,
   });
   const paneFor = (pane: SidePane): ReactNode => {
-    if (pane === 'viewer') return viewerSource && <Viewer key={`viewer:${sessionId}`} source={viewerSource} />;
+    if (pane === 'viewer')
+      return viewerSource && <Viewer key={`viewer:${sessionId}`} source={viewerSource} onClose={closeViewer} />;
     if (pane === 'mockups')
       return (
-        mockupSource && <MockupsPane key={`mockups:${sessionId}`} source={mockupSource} onCompare={setComparing} />
+        mockupSource && (
+          <MockupsPane
+            key={`mockups:${sessionId}`}
+            source={mockupSource}
+            onCompare={setComparing}
+            onClose={closeMockups}
+          />
+        )
       );
     if (pane === 'diff')
       return (

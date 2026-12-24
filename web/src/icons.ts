@@ -1,5 +1,6 @@
 import {
   Activity as ActivityGlyph,
+  AppWindow as AppWindowGlyph,
   Attachment as AttachmentGlyph,
   Brain as BrainGlyph,
   Bug as BugGlyph,
@@ -11,6 +12,7 @@ import {
   Code as CodeGlyph,
   Copy as CopyGlyph,
   Crop as CropGlyph,
+  Cube as CubeGlyph,
   DesignPencil as DesignPencilGlyph,
   Download as DownloadGlyph,
   EditPencil as EditPencilGlyph,
@@ -86,6 +88,7 @@ function iconoir(Glyph: AppIcon, name: string): AppIcon {
 // The app's icons, from Iconoir (https://iconoir.com), named as Iconoir names them. A new icon is added here, not
 // imported from iconoir-react in a view, so every icon carries its class.
 export const Activity = iconoir(ActivityGlyph, 'activity');
+export const AppWindow = iconoir(AppWindowGlyph, 'app-window');
 export const Attachment = iconoir(AttachmentGlyph, 'attachment');
 export const Brain = iconoir(BrainGlyph, 'brain');
 export const Bug = iconoir(BugGlyph, 'bug');
@@ -97,6 +100,7 @@ export const ClockRotateRight = iconoir(ClockRotateRightGlyph, 'clock-rotate-rig
 export const Code = iconoir(CodeGlyph, 'code');
 export const Copy = iconoir(CopyGlyph, 'copy');
 export const Crop = iconoir(CropGlyph, 'crop');
+export const Cube = iconoir(CubeGlyph, 'cube');
 export const DesignPencil = iconoir(DesignPencilGlyph, 'design-pencil');
 export const Download = iconoir(DownloadGlyph, 'download');
 export const EditPencil = iconoir(EditPencilGlyph, 'edit-pencil');

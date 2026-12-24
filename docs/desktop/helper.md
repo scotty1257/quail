@@ -362,6 +362,10 @@ many memories as fit in one frame, newest first, and says in `more` how many old
 them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
 `kind`, `query` and `entity`. A uid no memory has is `notFound`.
 
+The `file` of a `viewer.scene`'s scene (1.4) carries an optional `openedAt`: when the part was opened, in whole
+milliseconds since 1970. Opening the same file again leaves `meshId` as it was and moves `openedAt` on, so a client
+whose owner had put its viewer away can show it again. A scene saved before 1.24 has none.
+
 ## Protocol 1.25
 
 1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go

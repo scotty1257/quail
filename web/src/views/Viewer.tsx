@@ -1,4 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Slider } from '@astryxdesign/core/Slider';
 import { Switch } from '@astryxdesign/core/Switch';
@@ -9,9 +11,11 @@ import { type Camera, fitDistance, PRESETS } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
+import type { WirePart } from '../../../src/model3d/wire';
 import type { Connection } from '../connection';
+import { Xmark } from '../icons';
 import type { Conversations } from '../store';
-import { type Theme, useTheme } from '../theme';
+import { getTheme, type Theme, useTheme } from '../theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
@@ -38,12 +42,14 @@ const VIEWS = [
 /**
  * The viewer source for one conversation of the app's connection, closed when the conversation's view goes. It is made
  * with the view, not with the pane: a model that opens a part and asks for a snapshot in one message asks before there
- * is a pane to hear it, and the source holds the request until the pane has drawn the part (heldSnapshots).
+ * is a pane to hear it, and the source holds the request until the pane has drawn the part (heldSnapshots). While the
+ * owner has the pane `away`, snapshots are drawn without it (answerUnseen), so the model still sees the part.
  */
 export function useViewerSource(
   connection: Connection,
   conversations: Conversations,
   sessionId: string,
+  away: boolean,
 ): ViewerSource | undefined {
   const [source, setSource] = useState<ViewerSource>();
   useEffect(() => {
@@ -51,7 +57,60 @@ export function useViewerSource(
     setSource(made);
     return () => made.close();
   }, [connection, conversations, sessionId]);
+  useEffect(() => (source && away ? answerUnseen(source) : undefined), [source, away]);
   return source;
+}
+
+/**
+ * Answers snapshot requests with no pane on the page, each from a drawing made for it and freed after: a pane put away
+ * holds no part and no graphics memory. The part is fetched when the first picture of it is asked for. As the pane
+ * does, it stays silent when it can't draw, so another viewer can answer. Returns the way to stop.
+ */
+function answerUnseen(source: ViewerSource): () => void {
+  let scene: Scene | undefined;
+  let meshId: string | undefined;
+  let stopped = false;
+  // One try for each: a source with heldSnapshots asks again after every fetch, this one's own included.
+  const tried = new Set<string>();
+  const offScene = source.onScene((next, nextMesh) => {
+    scene = next;
+    meshId = nextMesh;
+  });
+  const offSnapshots = source.onSnapshotRequest((snapshotId, numbers) => {
+    if (tried.has(snapshotId)) return;
+    tried.add(snapshotId);
+    source.fetchPart().then(
+      (part) => {
+        if (stopped || !scene || part.meshId !== meshId) return;
+        const answer = drawnOnce(part, scene, (r) => snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
+        if (answer) source.answerSnapshot(answer);
+      },
+      () => {},
+    );
+  });
+  return () => {
+    stopped = true;
+    offScene();
+    offSnapshots();
+  };
+}
+
+/** What `draw` makes of a part and its scene with a renderer of its own; undefined when the browser gives no WebGL. */
+function drawnOnce<T>(part: WirePart, scene: Scene, draw: (r: PartRenderer) => T): T | undefined {
+  let made: PartRenderer;
+  try {
+    made = new PartRenderer(document.createElement('canvas'));
+  } catch {
+    return undefined;
+  }
+  try {
+    made.setColors(themeColors(document.body, getTheme()));
+    made.setPart(part, part.meshId);
+    made.setScene(scene);
+    return draw(made);
+  } finally {
+    made.dispose();
+  }
 }
 
 /**
@@ -63,9 +122,10 @@ export function useViewerSource(
  * engine's clip with viewer.clip, and the pane draws the scene's clip, so a snapshot shows the cut the owner sees. It
  * answers the engine's snapshot requests only while it can draw (see canDraw): with no WebGL, a lost context, no part
  * or another mesh than the scene's, it stays silent so another viewer can answer. A source with heldSnapshots asks it
- * again once a part has loaded.
+ * again once a part has loaded. `onClose` puts the pane away; the terminal's viewer window, which the owner closes as
+ * a window, gives none.
  */
-export function Viewer({ source }: { source: ViewerSource }): ReactNode {
+export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: () => void }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<HTMLCanvasElement>(null);
@@ -398,6 +458,17 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
           <SegmentedControlItem value="edge" label="Edge" />
           <SegmentedControlItem value="vertex" label="Vertex" />
         </SegmentedControl>
+        {onClose && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="view3d-close"
+            label="Close the 3D viewer"
+            tooltip="Close"
+            icon={<Icon icon={Xmark} />}
+            onClick={onClose}
+          />
+        )}
       </div>
       <div className="view3d-stage">
         <canvas ref={canvas} className="view3d-canvas" />

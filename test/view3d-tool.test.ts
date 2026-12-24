@@ -8,7 +8,7 @@ import { resumeSession, switchMode } from '../src/interaction/lifecycle';
 import { type CommandHost, runCommand } from '../src/interaction/slash';
 import { buildPart } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
-import { newScene } from '../src/model3d/scene';
+import { newScene, resetView, type Scene } from '../src/model3d/scene';
 import { Viewer3d } from '../src/model3d/viewer';
 import { VIEW3D_GUIDE } from '../src/modes';
 import { fixView3dArgs, VIEW3D_TOOL } from '../src/tools/view3d';
@@ -774,6 +774,27 @@ describe('view3d', () => {
     // And a failed open with a part already open leaves it open.
     await expect(viewer.open('/parts/missing.stl')).rejects.toThrow(/gone/);
     expect(viewer.scene).toEqual(saved);
+  });
+
+  it('the scene says when its part was opened: kept by a changed view and a resume, new when it is opened again', async () => {
+    const mesh = await readModel(fixture('cube.stl'));
+    const viewer = new Viewer3d(async () => ({ mesh, size: 1, mtimeMs: 1 }));
+    vi.useFakeTimers({ toFake: ['Date'], now: 1000 });
+    try {
+      const part = await viewer.open('/parts/cube.stl');
+      expect(viewer.scene?.file.openedAt).toBe(1000);
+      vi.setSystemTime(2000);
+      viewer.update(resetView(viewer.scene as Scene, part));
+      expect(viewer.scene?.file.openedAt).toBe(1000);
+      await viewer.restoreSaved(JSON.stringify(viewer.scene));
+      expect(viewer.takeNotices()).toEqual([]);
+      expect(viewer.scene?.file.openedAt).toBe(1000);
+      // The same file, as it was: only the time tells a client that it was opened again.
+      await viewer.open('/parts/cube.stl');
+      expect(viewer.scene?.file.openedAt).toBe(2000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a missing file is reported once: the next save clears the saved scene', async () => {

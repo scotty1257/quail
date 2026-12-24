@@ -28,7 +28,12 @@ export interface Clip {
  * when it was read (size and modified time), so a resumed session can tell when it changed.
  */
 export interface Scene {
-  file: { path: string; size: number; mtimeMs: number };
+  /**
+   * `openedAt` is when the part was opened, in milliseconds since 1970: opening the same file again is otherwise the
+   * same scene, and a page whose owner had put the viewer away could not tell to show it. A scene saved by an earlier
+   * quail has none.
+   */
+  file: { path: string; size: number; mtimeMs: number; openedAt?: number };
   camera: Camera;
   clip?: Clip;
   /** '#rrggbb' for faces without a colour of their own. */
@@ -79,6 +84,7 @@ export const sceneSchema: z.ZodType<Scene> = z.strictObject({
     path: z.string().startsWith('/'),
     size: z.number().int().nonnegative(),
     mtimeMs: finite,
+    openedAt: z.number().int().nonnegative().optional(),
   }),
   camera: cameraSchema,
   clip: clipSchema.optional(),

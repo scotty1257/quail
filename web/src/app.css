@@ -8732,6 +8732,18 @@ button.row-title:disabled {
   gap: var(--spacing-1);
 }
 
+/* Close stays in the pane's top corner when the bar wraps, and the bar keeps its other controls clear of it. */
+.view3d-bar:has(> .view3d-close) {
+  position: relative;
+  padding-inline-end: calc(var(--spacing-3) + var(--size-element-sm));
+}
+
+.view3d-close {
+  position: absolute;
+  inset-block-start: var(--spacing-2);
+  inset-inline-end: var(--spacing-2);
+}
+
 .view3d-slider {
   flex: 1;
   min-width: calc(var(--spacing-8) * 3);
@@ -9000,12 +9012,20 @@ button.talk-speaking:focus-visible {
   color: var(--color-text-secondary);
 }
 
+/* The sets take the row, wrapping within it, so Close stays in the pane's top corner. */
+.mockups-bar {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  padding-inline-end: var(--spacing-2);
+}
+
 .mockups-actions {
   justify-content: space-between;
 }
 
 .mockups-sets {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   gap: var(--spacing-1);
   margin: 0;
@@ -9425,16 +9445,39 @@ button.talk-speaking:focus-visible {
   flex-direction: column;
 }
 
+/*
+ * The conversation gets the larger share: its own part of the height also holds the top bar's row and the message box,
+ * so an even split left a phone a line or two of it. While a phone's keyboard is up there is not room for both, and
+ * the conversation keeps enough for those and a few lines before the panes get any.
+ */
 .conversation-row.stacked > .chat-area {
-  flex: 1 1 0;
+  flex: 1.5 1 0;
   height: auto;
-  min-height: 0;
+  min-height: min(100%, calc(var(--spacing-8) * 8));
 }
 
 .conversation-row.stacked > .conversation-side {
   flex: 1 1 0;
   margin-block: 0 calc(-1 * var(--spacing-4));
   margin-inline: calc(-1 * var(--spacing-4));
+  overflow-y: auto;
+}
+
+/*
+ * A pane there is as tall as its controls and enough of what it shows to be worth having, and the column scrolls when
+ * that is more than its share: shrunk to fit, two panes on a phone were all controls, with nothing of what they show.
+ */
+.conversation-row.stacked > .conversation-side > :is(.view3d, .mockups-pane, .diff-pane) {
+  flex: 1 0 auto;
+}
+
+/* Its emulator is as tall as it was last drawn, so a height from what is in it could only ever grow. */
+.conversation-row.stacked > .conversation-side > .terminal-pane {
+  flex: 1 0 calc(var(--spacing-8) * 5);
+}
+
+.conversation-row.stacked :is(.view3d-stage, .mockups-body, .diff-body) {
+  flex-basis: calc(var(--spacing-8) * 4);
 }
 
 /*

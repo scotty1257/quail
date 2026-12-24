@@ -16,6 +16,7 @@ import {
 } from '../web/src/sidepane';
 import { coalescedResize } from '../web/src/terminal/pane';
 import { SideRow } from '../web/src/views/SideRow';
+import { declaredAtTop, lengthPx } from './css';
 
 describe("the side column's width", () => {
   it('shares the row evenly until the owner chooses a width', () => {
@@ -179,5 +180,27 @@ describe('the handle between the transcript and the side column', () => {
     const out = render();
     expect(out).toBe('<div class="conversation-only"><div class="chat-area">transcript</div></div>');
     expect(out).not.toContain('separator');
+  });
+});
+
+describe('the panes under the transcript, on a phone', () => {
+  const stacked = (rest: string, property: string) =>
+    declaredAtTop(`.conversation-row.stacked ${rest}`, property) ?? '';
+  const growth = (flex: string) => Number(flex.split(' ')[0]);
+
+  it('leaves the conversation the larger share, which also holds the top row and the message box', () => {
+    const conversation = growth(stacked('> .chat-area', 'flex'));
+    const share = conversation / (conversation + growth(stacked('> .conversation-side', 'flex')));
+    expect(share).toBeCloseTo(0.6);
+    // With the keyboard up there is no room for both: the conversation's row, its message box and some lines go first.
+    expect(stacked('> .chat-area', 'min-height')).toMatch(/^min\(100%, /);
+  });
+
+  it('keeps enough of the part, the mockup and the changes to see, and scrolls to what does not fit', () => {
+    expect(stacked('> .conversation-side', 'overflow-y')).toBe('auto');
+    // Not shrunk to the column: two panes there had no height left for what they show.
+    expect(stacked('> .conversation-side > :is(.view3d, .mockups-pane, .diff-pane)', 'flex')).toBe('1 0 auto');
+    const shown = stacked(':is(.view3d-stage, .mockups-body, .diff-body)', 'flex-basis');
+    expect(lengthPx(shown)).toBeGreaterThanOrEqual(120);
   });
 });
