@@ -10,6 +10,7 @@ import { loadProfile, profilePath } from '../models/profile';
 import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { type ConfigIssue, validateConfig } from './check';
+import { exportAdvice, hideSecretValue, serverValuesAsText } from './envvars';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 
@@ -396,15 +397,18 @@ export const SECRETISH =
   /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
 
 /**
- * smol-toml's message quotes the offending line. Hide anything that looks like a key, and explain the two
+ * smol-toml's message quotes the offending line and the ones around it. Keep only the line at fault, as any of them can
+ * hold a key and this text is shown by the doctor and the app, and hide what looks like a key on it. Explain the two
  * mistakes people actually make: shell syntax (`export KEY=value`, `KEY=value`) and unquoted strings.
  */
 export function explainTomlError(message: string): string {
-  let out = message.replace(SECRETISH, (m) => `${m.slice(0, 4)}…(hidden)`);
-  // The quoted line the caret (^) points at.
   const lines = message.split('\n');
+  // The quoted line the caret (^) points at. smol-toml leaves out an empty line, and its caret with it.
   const caret = lines.findIndex((l) => /^\s*\^\s*$/.test(l));
   const line = caret > 0 ? lines[caret - 1] : undefined;
+  const near = lines.map((l) => /^(\d+):/.exec(l)?.[1]).find((n) => n);
+  const where = line ? `\n\n${hideSecretValue(line)}\n${lines[caret]}` : near ? ` (near line ${near})` : '';
+  let out = `${lines[0]}${where}`.replace(SECRETISH, (m) => `${m.slice(0, 4)}…(hidden)`);
   const code = line?.replace(/^\s*\d+:\s*/, '') ?? '';
   if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
     const name = code.replace(/^export\s+/, '').split('=')[0];
@@ -420,20 +424,27 @@ const SHELL_LINE = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/;
  * Parse config text. A shell-style line that isn't TOML (`KEY=value`, `export KEY=value`: usually an API key pasted
  * into the wrong file) is skipped with a warning instead of stopping quail; any other syntax error still throws.
  * Only the line the parser stopped at is judged, so what is valid TOML is kept: `KEY="value"` in a server's env
- * table, or a line of a long string that happens to look like one.
+ * table, or a line of a long string that happens to look like one. That table's values come back as text
+ * (serverValuesAsText).
  */
 export function parseConfigText(text: string): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
   const skipped: ConfigIssue[] = [];
   const lines = text.split('\n');
   for (;;) {
     try {
-      return { raw: parse(lines.join('\n')) as Record<string, unknown>, skipped };
+      const kept = lines.join('\n');
+      const raw = parse(kept) as Record<string, unknown>;
+      return { raw, skipped: [...skipped, ...serverValuesAsText(raw, kept)] };
     } catch (e) {
-      const at = e instanceof TomlError ? e.line - 1 : -1;
+      if (!(e instanceof TomlError)) throw e;
+      const at = e.line - 1;
       const name = SHELL_LINE.exec(lines[at] ?? '')?.[1];
       if (!name) throw e;
       const table = lines.slice(0, at).findLast((l) => /^\s*\[/.test(l)) ?? '';
-      skipped.push({ path: `line ${at + 1}`, message: shellLineMessage(name, table) });
+      const message = e.message.includes('trying to redefine')
+        ? `\`${name}\` is already set above — skipped. Keep one of them.`
+        : shellLineMessage(name, table);
+      skipped.push({ path: `line ${at + 1}`, message });
       // Emptied, not removed, so the parser goes on counting lines as the file does.
       lines[at] = '';
     }
@@ -445,9 +456,7 @@ function shellLineMessage(name: string, table: string): string {
   const skipped = `\`${name}=…\` is shell syntax, not TOML — skipped.`;
   // An MCP server gets a minimal environment, so exporting the variable would not reach it.
   if (/^\s*\[mcp\.servers\..+\.env\s*\]/.test(table)) return `${skipped} Write ${name} = "…" to give it to the server.`;
-  // A key a built-in provider already reads from the environment: exporting it is all that's needed.
-  const provider = Object.entries(DEFAULT_PROVIDERS).find(([, p]) => p.apiKeyEnv === name)?.[0];
-  return `${skipped} Put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc) and remove the line${provider ? `; the ${provider} provider reads it from there` : ''}.`;
+  return `${skipped} ${exportAdvice(name)}`;
 }
 
 /**

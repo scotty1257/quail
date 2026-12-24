@@ -19,16 +19,12 @@ const BASE_VARS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR',
 /** `$NAME` in a configured value: read from quail's environment. */
 export const ENV_REF = /\$([A-Z_][A-Z0-9_]*)/g;
 
-/**
- * `value` with each `$NAME` replaced by that variable from quail's environment (empty when unset). A number or a flag
- * from config.toml (`DEBUG = 1`) becomes its text: a variable and a header hold nothing else.
- */
-export const expandEnvRefs = (value: string | number | boolean) =>
-  String(value).replace(ENV_REF, (_, n: string) => process.env[n] ?? '');
+/** `value` with each `$NAME` replaced by that variable from quail's environment (empty when unset). */
+export const expandEnvRefs = (value: string) => value.replace(ENV_REF, (_, n: string) => process.env[n] ?? '');
 
 /** The variables named by `$NAME` in `values` that are not set (names only: never a value). */
-export function missingEnvRefs(values: Iterable<string | number | boolean>): string[] {
-  const names = new Set([...values].flatMap((v) => [...String(v).matchAll(ENV_REF)].map((m) => m[1])));
+export function missingEnvRefs(values: Iterable<string>): string[] {
+  const names = new Set([...values].flatMap((v) => [...v.matchAll(ENV_REF)].map((m) => m[1])));
   return [...names].filter((n) => !process.env[n]);
 }
 

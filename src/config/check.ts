@@ -1,4 +1,5 @@
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from '../voice/tts';
+import { exportAdvice, isPastedKey, isPastedVariable } from './envvars';
 
 /**
  * Config validation: unknown keys (with a "did you mean"), wrong types and bad enum values. Problems are
@@ -167,6 +168,10 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const path = prefix ? `${prefix}.${key}` : key;
       const v = obj[key];
       if (!(key in def)) {
+        if (isPastedVariable(key, v)) {
+          dropVariable(obj, key, path);
+          continue;
+        }
         const near = nearest(key, Object.keys(def));
         issues.push({
           path,
@@ -184,6 +189,10 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const dropped = Object.hasOwn(DROP_BAD_ENUM, path) ? DROP_BAD_ENUM[path] : undefined;
       for (const [k, x] of Object.entries(v)) {
         const p = `${path}.${k}`;
+        if (isPastedKey(k, x)) {
+          dropVariable(v, k, p);
+          continue;
+        }
         const allowed = ENUMS[`${path}.*`];
         const wrongType = mapType !== 'any' && kind(x) !== mapType;
         if (dropped && (wrongType || (allowed && !allowed.includes(x as string)))) {
@@ -245,6 +254,11 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       message: `should be ${want}, not ${kind(got) === 'string' ? `"${got}"` : kind(got)}; using the default`,
     });
     delete obj[key];
+  };
+  /** Takes out an API key or another variable pasted among the settings, where it would be read (and shown) as one. */
+  const dropVariable = (obj: Record<string, unknown>, name: string, path: string) => {
+    issues.push({ path, message: `is an environment variable, not a setting — skipped. ${exportAdvice(name)}` });
+    delete obj[name];
   };
   walk(raw, defaults, '');
   checkCompactionThresholds(raw, defaults, issues);

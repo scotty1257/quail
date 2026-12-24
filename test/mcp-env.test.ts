@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Config, parseConfigText } from '../src/config';
 import { StdioTransport } from '../src/mcp/stdio';
 import type { McpServerConfig } from '../src/mcp/transport';
 import { languageServerEnv, serverEnv } from '../src/util/childenv';
@@ -52,10 +53,16 @@ describe('a stdio MCP server', () => {
     expect(env).toMatchObject({ HF_TOKEN: 'hf_secret', MODE: 'fast' });
   });
 
-  it('gets a number or a flag of its env table as text', async () => {
-    const env = { DEBUG: 1, VERBOSE: true } as unknown as Record<string, string>;
-    expect((await envSeenBy({ env })).env).toMatchObject({ DEBUG: '1', VERBOSE: 'true' });
-    expect((await envSeenBy({ env, inheritEnv: true })).env).toMatchObject({ DEBUG: '1', VERBOSE: 'true' });
+  it('gets a number or a flag of its env table in config.toml as text, and a date only in quotes', async () => {
+    const { raw } = parseConfigText(
+      '[mcp.servers.a.env]\nDEBUG=1\nVERBOSE = true\nDAY = "2024-06-01"\nSINCE = 2024-06-01\n',
+    );
+    const { env } = (raw as unknown as Config).mcp.servers.a;
+    for (const inheritEnv of [false, true]) {
+      const seen = (await envSeenBy({ env, inheritEnv })).env;
+      expect(seen).toMatchObject({ DEBUG: '1', VERBOSE: 'true', DAY: '2024-06-01' });
+      expect(seen.SINCE).toBeUndefined();
+    }
   });
 
   it('names an env variable it asked for that is not set, without any value', async () => {

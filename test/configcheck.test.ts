@@ -21,6 +21,43 @@ describe('validateConfig', () => {
     expect(issues[0].message).toContain('ui.mouse');
     expect(issues[1].message).toContain('grounding');
   });
+  it('takes out a variable pasted among the settings, and says where it goes without its value', () => {
+    const { issues, cleaned } = check({
+      OPENROUTER_API_KEY: 'sk-fake',
+      models: { code: 'm', OPENROUTER_API_KEY: 'sk-fake', NTFY_TOPIC: 'fake-topic' },
+      permissions: { deny: ['read_file(x)'], DEBUG: 1 },
+    });
+    expect(cleaned).toEqual({ models: { code: 'm' }, permissions: { deny: ['read_file(x)'] } });
+    expect(issues.map((i) => i.path)).toEqual([
+      'OPENROUTER_API_KEY',
+      'models.OPENROUTER_API_KEY',
+      'models.NTFY_TOPIC',
+      'permissions.DEBUG',
+    ]);
+    expect(issues[1].message).toContain('Put `export OPENROUTER_API_KEY=…` in your shell profile');
+    expect(issues[1].message).toContain('the openrouter provider reads it from there');
+    expect(JSON.stringify(issues)).not.toMatch(/sk-fake|fake-topic/);
+  });
+  it('takes a key out of the tables with free names too, and keeps the names that are not one', () => {
+    const kept = {
+      keepAlive: { GPT_5: '10m' },
+      mcp: { servers: { KEY_VAULT: { command: 'x' } } },
+      providers: { MY_KEY: { baseUrl: 'http://x' } },
+    };
+    const { issues, cleaned } = check({
+      ...structuredClone(kept),
+      context: { m: 8192, FAKE_API_KEY: 'sk-fake' },
+      lsp: { FAKE_TOKEN: 'sk-fake' },
+      thinking: { models: { FAKE_SECRET: 'sk-fake' } },
+    });
+    expect(cleaned).toEqual({ ...kept, context: { m: 8192 }, lsp: {}, thinking: { models: {} } });
+    expect(issues.map((i) => i.path)).toEqual([
+      'context.FAKE_API_KEY',
+      'lsp.FAKE_TOKEN',
+      'thinking.models.FAKE_SECRET',
+    ]);
+    expect(JSON.stringify(issues)).not.toContain('sk-fake');
+  });
   it('knows the finish gate, continue and stuck switches', () => {
     expect(check({ checks: { finishGate: true } }).issues).toEqual([]);
     expect(check({ checks: { finishGate: 'yes' } }).issues.map((i) => i.path)).toEqual(['checks.finishGate']);
@@ -105,6 +142,28 @@ describe('explainTomlError', () => {
   it('explains unquoted strings', () => {
     expect(explainTomlError(tomlError('[models]\ncode = qwen3.5:4b\n'))).toContain('need quotes');
   });
+  it('quotes only the line at fault, not the ones around it', () => {
+    const msg = explainTomlError(tomlError('[a]\nGITHUB_TOKEN="fake-one"\nmode = quick\nDB_PASSWORD="fake-two"\n'));
+    expect(msg).toMatch(/^Invalid TOML document: invalid value\n\n3: {2}mode = quick\n +\^\n\nText values need quotes/);
+    expect(msg).not.toContain('fake-');
+  });
+  it('says where to look when the line at fault is empty, so there is nothing to quote', () => {
+    expect(explainTomlError(tomlError('KEYS = ["fake-one",\n'))).toBe(
+      'Invalid TOML document: invalid value (near line 1)',
+    );
+  });
+  it.each([
+    ['DB_PASSWORD = fake-pass'],
+    ['apiKey = fake-pass'],
+    ['"Authorization" = "Bearer" fake-pass'],
+    ['env = { MODE = "x", GITHUB_TOKEN = "fake-pass" y }'],
+    ['GITHUB_TOKEN: fake-pass'],
+    ['args = ["--token", "fake-pass" "x"]'],
+  ])('hides the value of a secret on it: %s', (line) => {
+    const msg = explainTomlError(tomlError(`${line}\n`));
+    expect(msg).not.toContain('fake-pass');
+    expect(msg).toMatch(/^1: .*…\(hidden\)$/m);
+  });
 });
 
 import { parseConfigText } from '../src/config';
@@ -127,7 +186,7 @@ describe('parseConfigText', () => {
       '[mcp.servers.gh]\ncommand = "gh-mcp"\n[mcp.servers.gh.env]\nGITHUB_TOKEN="abc"\nDEBUG=1\nOTHER = "x"\n',
     );
     expect(raw).toEqual({
-      mcp: { servers: { gh: { command: 'gh-mcp', env: { GITHUB_TOKEN: 'abc', DEBUG: 1, OTHER: 'x' } } } },
+      mcp: { servers: { gh: { command: 'gh-mcp', env: { GITHUB_TOKEN: 'abc', DEBUG: '1', OTHER: 'x' } } } },
     });
     expect(skipped).toEqual([]);
   });
@@ -146,6 +205,50 @@ describe('parseConfigText', () => {
       { path: 'line 5', message: expect.stringContaining('Write MODE = "…"') },
     ]);
     expect(JSON.stringify(skipped)).not.toContain('shell profile');
+  });
+  it('gives a server text, flags and whole numbers as they are written', () => {
+    const { raw, skipped } = parseConfigText(
+      '[mcp.servers.a.env]\nT="1.10"\nOFF=false\nN = -40 # note\nZ=0\n[mcp.servers.b]\nheaders = { "X-Api-Version" = 2, W = "w" }\n',
+    );
+    expect(raw).toEqual({
+      mcp: {
+        servers: {
+          a: { env: { T: '1.10', OFF: 'false', N: '-40', Z: '0' } },
+          b: { headers: { 'X-Api-Version': '2', W: 'w' } },
+        },
+      },
+    });
+    expect(skipped).toEqual([]);
+  });
+  it.each([
+    ['DATE', '2024-06-01'],
+    ['AT', '2024-06-01T10:00:00Z'],
+    ['VERSION', '1.10'],
+    ['WHOLE', '3.0'],
+    ['HEX', '0x1F'],
+    ['LONG', '1_000'],
+    ['EXP', '1e3'],
+    ['PLUS', '+5'],
+    ['INF', 'inf'],
+    ['LIST', '["a", "b"]'],
+    ['TABLE', '{ a = "b" }'],
+  ])('asks for quotes around %s = %s, which the server would get written otherwise', (name, value) => {
+    const { raw, skipped } = parseConfigText(`[mcp.servers.a.env]\nMODE = "x"\n${name} = ${value}\n`);
+    expect(raw).toEqual({ mcp: { servers: { a: { env: { MODE: 'x' } } } } });
+    expect(skipped).toEqual([
+      { path: `mcp.servers.a.env.${name}`, message: expect.stringContaining(`in quotes: ${name} = "…"`) },
+    ]);
+    expect(skipped[0].message).not.toContain(value);
+  });
+  it('asks for quotes around a header’s date too', () => {
+    const { raw, skipped } = parseConfigText('[mcp.servers.a]\nurl = "http://x"\nheaders."Api-Version" = 2024-06-01\n');
+    expect(raw).toEqual({ mcp: { servers: { a: { url: 'http://x', headers: {} } } } });
+    expect(skipped.map((s) => s.path)).toEqual(['mcp.servers.a.headers.Api-Version']);
+  });
+  it('says that a name is set twice when that is what is wrong', () => {
+    const { raw, skipped } = parseConfigText('[mcp.servers.a.env]\nMODE="x"\nMODE="y"\n');
+    expect(raw).toEqual({ mcp: { servers: { a: { env: { MODE: 'x' } } } } });
+    expect(skipped).toEqual([{ path: 'line 3', message: '`MODE` is already set above — skipped. Keep one of them.' }]);
   });
   it('still rejects other syntax errors', () => {
     expect(() => parseConfigText('[models]\ncode = qwen3.5:4b\n')).toThrow();
