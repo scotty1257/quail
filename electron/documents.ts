@@ -1,5 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { DocumentRead, DocumentSaved } from '../web/src/desktop';
 import { routePath } from '../web/src/router';
@@ -49,9 +59,14 @@ export class DocumentGrants {
     return isMarkdownFile(path) && this.byWindow.get(windowId)?.has(path) === true;
   }
 
-  /** A window the document was opened in, so opening it again brings that window forward. */
+  /**
+   * The window showing the document, whichever path it was opened by (a symlink, another spelling of a folder), so
+   * opening it again brings that window forward: two windows on one file would let their edits drift apart.
+   */
   windowShowing(path: string): number | undefined {
-    for (const [id, paths] of this.byWindow) if (paths.has(path)) return id;
+    const file = fileIdentity(path);
+    for (const [id, paths] of this.byWindow)
+      for (const granted of paths) if (granted === path || (file && fileIdentity(granted) === file)) return id;
     return undefined;
   }
 
@@ -60,10 +75,21 @@ export class DocumentGrants {
   }
 }
 
+/** What makes a file itself on this Mac, by any path that leads to it; undefined when there is none there. */
+function fileIdentity(path: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Reads a document as UTF-8, and refuses a file that is not valid UTF-8 (Latin-1, Windows-1252, UTF-16): decoding it
  * would replace every byte it can't read with U+FFFD, and saving would write that over the owner's file, accents in
- * lines they never touched included. A BOM is kept in the text, so a save writes it back.
+ * lines they never touched included. The page gets the text in the form it can hold, without a byte-order mark
+ * (electron/textform.ts); a save writes the file's own form back.
  */
 export function readDocument(path: string): DocumentRead {
   try {
@@ -88,12 +114,19 @@ export function readDocument(path: string): DocumentRead {
 }
 
 /**
- * Saves a document. Unless `force`, it refuses when the file's modification time is no longer `mtimeMs` (another app
- * saved it since this window read it), so neither side's changes vanish unseen. The text takes the form the file has on
+ * Saves a document. It refuses, for the page to ask, when the file's modification time is no longer `mtimeMs` (another
+ * app saved it since this window read it), so neither side's changes vanish unseen: the refusal names the time on disk
+ * now, and saving with that one replaces that version and no later one. A read-only file is asked about too, unless
+ * `overReadOnly`, and stays read-only. The text takes the form the file has on
  * disk (electron/textform.ts) and goes to a temporary file beside the real one (through a symlink, to its target) that
  * is then renamed over it, keeping the old mode, so a crash mid-save leaves the old file whole.
  */
-export function saveDocument(path: string, text: string, mtimeMs: number | undefined, force: boolean): DocumentSaved {
+export function saveDocument(
+  path: string,
+  text: string,
+  mtimeMs: number | undefined,
+  overReadOnly = false,
+): DocumentSaved {
   let target = path;
   let mode: number | undefined;
   let body = text;
@@ -105,8 +138,20 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
     // Reading or copying a named pipe waits for a writer, which here would freeze the app.
     if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
     mode = stat.mode & 0o7777;
-    if (!force && mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
-      return { ok: false, changed: true, error: `${basename(path)} changed on disk since you opened it.` };
+    if (mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
+      return {
+        ok: false,
+        ask: { kind: 'changed', mtimeMs: stat.mtimeMs },
+        error: `${basename(path)} changed on disk since you opened it.`,
+      };
+    const guard = writeGuard(target);
+    if (guard === 'locked')
+      return {
+        ok: false,
+        error: `${basename(path)} is locked. In Finder, choose File ▸ Get Info and turn off Locked, then save again.`,
+      };
+    if (guard === 'readOnly' && !overReadOnly)
+      return { ok: false, ask: { kind: 'readOnly', mtimeMs: stat.mtimeMs }, error: `${basename(path)} is read-only.` };
     big = stat.size > MAX_DOCUMENT_BYTES;
     if (!big) body = fileText(text, readFileSync(target, 'utf8'));
   } catch {
@@ -132,6 +177,20 @@ export function saveDocument(path: string, text: string, mtimeMs: number | undef
   }
 }
 
+/**
+ * What keeps a file from being written to: its permissions, which the save can work around because it replaces the
+ * file, or Finder's Locked box, which it can't. A locked file's copy is locked too, so a save that went ahead would
+ * fail and leave that copy behind.
+ */
+function writeGuard(path: string): 'readOnly' | 'locked' | undefined {
+  try {
+    accessSync(path, constants.W_OK);
+    return undefined;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM' ? 'locked' : 'readOnly';
+  }
+}
+
 /** Copies `from` to `to` with its mode, times and extended attributes (`cp -p` on macOS); false when it could not. */
 function copyWithAttributes(from: string, to: string): boolean {
   try {
@@ -145,12 +204,12 @@ function copyWithAttributes(from: string, to: string): boolean {
 /** What a page sent to save, or undefined when it isn't that shape. */
 export function asSaveRequest(
   value: unknown,
-): { path: string; text: string; mtimeMs?: number; force: boolean } | undefined {
+): { path: string; text: string; mtimeMs?: number; overReadOnly: boolean } | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { path, text, mtimeMs, force } = value as Record<string, unknown>;
+  const { path, text, mtimeMs, overReadOnly } = value as Record<string, unknown>;
   if (typeof path !== 'string' || typeof text !== 'string') return undefined;
   if (mtimeMs !== undefined && (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs))) return undefined;
-  return { path, text, ...(mtimeMs === undefined ? {} : { mtimeMs }), force: force === true };
+  return { path, text, ...(mtimeMs === undefined ? {} : { mtimeMs }), overReadOnly: overReadOnly === true };
 }
 
 function reason(e: unknown): string {

@@ -37,6 +37,7 @@ import {
   powerMonitor,
   powerSaveBlocker,
   protocol,
+  type Rectangle,
   safeStorage,
   screen,
   session,
@@ -106,6 +107,7 @@ import {
 import {
   asWindowState,
   CommandInbox,
+  cascadedSpot,
   pagePath,
   restorable,
   settingsOpening,
@@ -493,20 +495,13 @@ function focusedState(): WindowState | undefined {
  * process only through the preload's bridge, and can't navigate anywhere but the app's own pages.
  */
 function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWindow {
-  const placed = bounds
-    ? visibleBounds(
-        bounds,
-        screen.getAllDisplays().map((d) => d.workArea),
-      )
-    : {};
+  const placed = windowPlace(bounds);
   const route = parseRoute(path);
   const titleBar = titleBarFor(route, GLASS !== undefined);
   const win = new BrowserWindow({
-    width: 1100,
-    height: 760,
+    ...placed,
     minWidth: 420,
     minHeight: 320,
-    ...placed,
     // The page's colour until it paints. An app window's title bar options replace it with a clear background, which
     // the vibrancy and the sidebar's glass draw through; an opaque one would hide them.
     backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
@@ -561,6 +556,26 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   });
   void win.loadURL(`${APP_ORIGIN}${path}`);
   return win;
+}
+
+/** A window's size when it has none saved. */
+const WINDOW_SIZE = { width: 1100, height: 760 };
+
+/** Where a window opens and how big: as it was saved, else a step from the window in front, never on top of it. */
+function windowPlace(saved?: WindowRecord['bounds']): Partial<Rectangle> {
+  const workAreas = screen.getAllDisplays().map((d) => d.workArea);
+  const placed = saved ? visibleBounds(saved, workAreas) : WINDOW_SIZE;
+  if (placed === saved) return placed;
+  const front = BrowserWindow.getFocusedWindow() ?? frontWindow();
+  const open = [...(front ? [front] : []), ...BrowserWindow.getAllWindows()].filter((win) => !win.isDestroyed());
+  return {
+    ...placed,
+    ...cascadedSpot(
+      placed,
+      open.map((win) => win.getNormalBounds()),
+      workAreas,
+    ),
+  };
 }
 
 /** Ends a window's terminals and forgets the folders its page reported, which the next page must report again. */
@@ -709,7 +724,7 @@ function listenToPages(): void {
     const save = asSaveRequest(value);
     if (!save || !documents.allows(event.sender.id, save.path))
       return { ok: false, error: 'This window may only save the document it was opened on.' };
-    return saveDocument(save.path, save.text, save.mtimeMs, save.force);
+    return saveDocument(save.path, save.text, save.mtimeMs, save.overReadOnly);
   });
   answer(IPC.chooseFolder, (event) => chooseFolder(event.sender));
   answer(IPC.recentFolders, () => recentFolders().filter((f) => existsSync(f.path)));

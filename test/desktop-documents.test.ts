@@ -68,6 +68,21 @@ describe('DocumentGrants', () => {
     expect(grants.windowShowing('/a/x.md')).toBeUndefined();
   });
 
+  it('finds the window showing a file by any path that leads to it', () => {
+    const real = join(dir, 'real.md');
+    const link = join(dir, 'link.md');
+    writeFileSync(real, 'a');
+    writeFileSync(join(dir, 'other.md'), 'a');
+    symlinkSync(real, link);
+    const grants = new DocumentGrants();
+    grants.grant(1, link);
+    expect(grants.windowShowing(real)).toBe(1);
+    expect(grants.windowShowing(link)).toBe(1);
+    expect(grants.windowShowing(join(dir, 'other.md'))).toBeUndefined();
+    // It may still read and save only by the path it was opened on.
+    expect(grants.allows(1, real)).toBe(false);
+  });
+
   it('never grants a path that is not a Markdown file', () => {
     const grants = new DocumentGrants();
     grants.grant(1, '/etc/passwd');
@@ -97,14 +112,23 @@ describe('readDocument and saveDocument', () => {
     for (const bytes of [
       Buffer.from('café ✓\n'),
       Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('café\n')]),
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('café\r\n')]),
     ]) {
       const file = join(dir, 'u.md');
       writeFileSync(file, bytes);
       const read = readDocument(file);
       if (!read.ok) throw new Error(read.error);
-      expect(saveDocument(file, read.text, read.mtimeMs, false).ok).toBe(true);
+      expect(saveDocument(file, read.text, read.mtimeMs).ok).toBe(true);
       expect(readFileSync(file)).toEqual(bytes);
     }
+  });
+
+  it('shows a file that starts with a BOM without it, so its first heading is a heading', () => {
+    const file = join(dir, 'bom.md');
+    writeFileSync(file, '\ufeff# Links\n');
+    expect(readDocument(file)).toMatchObject({ text: '# Links\n' });
+    expect(saveDocument(file, '# Links!\n', undefined).ok).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('\ufeff# Links!\n');
   });
 
   it('says plainly when the file is missing, a folder or too big', () => {
@@ -118,21 +142,32 @@ describe('readDocument and saveDocument', () => {
     writeFileSync(file, 'old');
     chmodSync(file, 0o640);
     const { mtimeMs } = readDocument(file) as { mtimeMs: number };
-    const saved = saveDocument(file, 'new', mtimeMs, false);
+    const saved = saveDocument(file, 'new', mtimeMs);
     expect(saved).toEqual({ ok: true, mtimeMs: statSync(file).mtimeMs });
     expect(readFileSync(file, 'utf8')).toBe('new');
     expect(statSync(file).mode & 0o777).toBe(0o640);
   });
 
-  it('refuses to overwrite a file changed on disk since it was read, unless told to', () => {
+  it('refuses to overwrite a file changed on disk since it was read, and allows only the version it named', () => {
     const file = join(dir, 'a.md');
+    const theirs = (text: string, at: number) => {
+      writeFileSync(file, text);
+      utimesSync(file, new Date(at), new Date(at));
+    };
     writeFileSync(file, 'one');
     const { mtimeMs } = readDocument(file) as { mtimeMs: number };
-    writeFileSync(file, 'two');
-    utimesSync(file, new Date(), new Date(Date.now() + 5000));
-    expect(saveDocument(file, 'mine', mtimeMs, false)).toEqual({ ok: false, changed: true, error: expect.any(String) });
+    theirs('two', 5_000);
+    expect(saveDocument(file, 'mine', mtimeMs)).toEqual({
+      ok: false,
+      ask: { kind: 'changed', mtimeMs: 5_000 },
+      error: expect.any(String),
+    });
     expect(readFileSync(file, 'utf8')).toBe('two');
-    expect(saveDocument(file, 'mine', mtimeMs, true)).toMatchObject({ ok: true });
+    // Changed again while the owner was reading the question: that version was never asked about.
+    theirs('three', 9_000);
+    expect(saveDocument(file, 'mine', 5_000)).toMatchObject({ ok: false, ask: { kind: 'changed', mtimeMs: 9_000 } });
+    expect(readFileSync(file, 'utf8')).toBe('three');
+    expect(saveDocument(file, 'mine', 9_000)).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('mine');
   });
 
@@ -142,14 +177,14 @@ describe('readDocument and saveDocument', () => {
     const read = readDocument(file);
     if (!read.ok) throw new Error(read.error);
     expect(read.text).toBe('# Title\n\nOne.\n');
-    expect(saveDocument(file, `${read.text}Two.\n`, read.mtimeMs, false).ok).toBe(true);
+    expect(saveDocument(file, `${read.text}Two.\n`, read.mtimeMs).ok).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe('# Title\r\n\r\nOne.\r\nTwo.\r\n');
   });
 
   it('keeps LF files LF', () => {
     const lf = join(dir, 'lf.md');
     writeFileSync(lf, 'a\nb\n');
-    saveDocument(lf, 'a\nb\nc\n', undefined, true);
+    saveDocument(lf, 'a\nb\nc\n', undefined);
     expect(readFileSync(lf, 'utf8')).toBe('a\nb\nc\n');
   });
 
@@ -162,7 +197,7 @@ describe('readDocument and saveDocument', () => {
     expect(read.text).toBe('one\ntwo\nthree\nfour\nfive\n\nlast');
     const saved = (text: string) => {
       writeFileSync(file, mixed);
-      expect(saveDocument(file, text, undefined, true)).toMatchObject({ ok: true });
+      expect(saveDocument(file, text, undefined)).toMatchObject({ ok: true });
       return readFileSync(file, 'utf8');
     };
     expect(saved(read.text)).toBe(mixed);
@@ -179,7 +214,7 @@ describe('readDocument and saveDocument', () => {
   it('keeps a blank line that would join the ending of the line above', () => {
     const file = join(dir, 'cr.md');
     writeFileSync(file, 'a\rb\n\n');
-    expect(saveDocument(file, 'a\n\n\n', undefined, true)).toMatchObject({ ok: true });
+    expect(saveDocument(file, 'a\n\n\n', undefined)).toMatchObject({ ok: true });
     expect(readDocument(file)).toMatchObject({ text: 'a\n\n\n' });
   });
 
@@ -192,21 +227,31 @@ describe('readDocument and saveDocument', () => {
     execFileSync('xattr', ['-w', 'com.apple.metadata:_kMDItemUserTags', 'Important', real]);
     const read = readDocument(link);
     if (!read.ok) throw new Error(read.error);
-    expect(saveDocument(link, 'two\n', read.mtimeMs, false).ok).toBe(true);
+    expect(saveDocument(link, 'two\n', read.mtimeMs).ok).toBe(true);
     expect(readFileSync(real, 'utf8')).toBe('two\n');
     expect(execFileSync('xattr', [real], { encoding: 'utf8' })).toContain('com.apple.metadata:_kMDItemUserTags');
     expect(statSync(real).mode & 0o777).toBe(0o640);
     expect(realpathSync(link)).toBe(real);
   });
 
-  it('saves a read-only file, keeping it read-only, and leaves no temporary file behind', () => {
+  it('asks before saving over a read-only file, then keeps it read-only and leaves no temporary file behind', () => {
     const file = join(dir, 'ro.md');
+    const link = join(dir, 'ro-link.md');
     writeFileSync(file, 'old');
     chmodSync(file, 0o444);
+    symlinkSync(file, link);
     const { mtimeMs } = readDocument(file) as { mtimeMs: number };
-    expect(saveDocument(file, 'new', mtimeMs, false)).toMatchObject({ ok: true });
+    for (const path of [file, link])
+      expect(saveDocument(path, 'new', mtimeMs)).toEqual({
+        ok: false,
+        ask: { kind: 'readOnly', mtimeMs },
+        error: expect.stringContaining('read-only'),
+      });
+    expect(readFileSync(file, 'utf8')).toBe('old');
+    expect(saveDocument(link, 'new', mtimeMs, true)).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('new');
     expect(statSync(file).mode & 0o777).toBe(0o444);
+    expect(realpathSync(link)).toBe(file);
     expect(readdirSync(dir).filter((n) => n.includes('.tmp'))).toEqual([]);
   });
 
@@ -224,13 +269,41 @@ describe('readDocument and saveDocument', () => {
     }
   });
 
+  it('asks about a change on disk even when saving over a read-only file was allowed', () => {
+    const file = join(dir, 'ro.md');
+    writeFileSync(file, 'theirs');
+    chmodSync(file, 0o444);
+    expect(saveDocument(file, 'mine', 1, true)).toMatchObject({ ok: false, ask: { kind: 'changed' } });
+    expect(readFileSync(file, 'utf8')).toBe('theirs');
+  });
+
+  it.runIf(process.platform === 'darwin')(
+    'says how to unlock a file locked in Finder, and leaves nothing behind',
+    () => {
+      const file = join(dir, 'locked.md');
+      writeFileSync(file, 'old');
+      execFileSync('chflags', ['uchg', file]);
+      try {
+        for (const overReadOnly of [false, true])
+          expect(saveDocument(file, 'new', undefined, overReadOnly)).toEqual({
+            ok: false,
+            error: expect.stringContaining('Get Info'),
+          });
+        expect(readFileSync(file, 'utf8')).toBe('old');
+        expect(readdirSync(dir)).toEqual(['locked.md']);
+      } finally {
+        execFileSync('chflags', ['nouchg', file]);
+      }
+    },
+  );
+
   it('writes through a symlink to the real file, leaving the link in place', () => {
     const real = join(dir, 'real.md');
     const link = join(dir, 'link.md');
     writeFileSync(real, 'a');
     symlinkSync(real, link);
     const { mtimeMs } = readDocument(link) as { mtimeMs: number };
-    expect(saveDocument(link, 'b', mtimeMs, false)).toMatchObject({ ok: true });
+    expect(saveDocument(link, 'b', mtimeMs)).toMatchObject({ ok: true });
     expect(readFileSync(real, 'utf8')).toBe('b');
     expect(realpathSync(link)).toBe(real);
   });
@@ -238,13 +311,17 @@ describe('readDocument and saveDocument', () => {
 
 describe('asSaveRequest', () => {
   it('reads a save request field by field', () => {
-    expect(asSaveRequest({ path: '/a.md', text: 'x', mtimeMs: 1, force: false })).toEqual({
+    expect(asSaveRequest({ path: '/a.md', text: 'x', mtimeMs: 1, overReadOnly: true })).toEqual({
       path: '/a.md',
       text: 'x',
       mtimeMs: 1,
-      force: false,
+      overReadOnly: true,
     });
-    expect(asSaveRequest({ path: '/a.md', text: 'x' })).toEqual({ path: '/a.md', text: 'x', force: false });
+    expect(asSaveRequest({ path: '/a.md', text: 'x', overReadOnly: 'yes' })).toEqual({
+      path: '/a.md',
+      text: 'x',
+      overReadOnly: false,
+    });
     for (const bad of [
       null,
       'x',

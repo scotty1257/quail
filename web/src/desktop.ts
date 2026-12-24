@@ -71,8 +71,18 @@ export interface PendingView {
 /** A document's text and when it last changed on disk, or the sentence that says why it couldn't be read. */
 export type DocumentRead = { ok: true; text: string; mtimeMs: number } | { ok: false; error: string };
 
-/** The outcome of a save. `changed` means the file changed on disk since it was read and nothing was written. */
-export type DocumentSaved = { ok: true; mtimeMs: number } | { ok: false; error: string; changed?: true };
+/**
+ * What the owner must say yes to before a save: replacing a file another app changed since it was read, or a read-only
+ * one. `mtimeMs` is the modification time of the version on disk that was asked about: saving with it replaces that
+ * version, and one written since is a new question.
+ */
+export interface SaveQuestion {
+  kind: 'changed' | 'readOnly';
+  mtimeMs: number;
+}
+
+/** The outcome of a save. When it isn't `ok` nothing was written, and `ask` says a yes would let it through. */
+export type DocumentSaved = { ok: true; mtimeMs: number } | { ok: false; error: string; ask?: SaveQuestion };
 
 /** What the main process says about the engine, for Settings and the offline line. */
 export interface EngineInfo {
@@ -106,10 +116,10 @@ export interface DesktopBridge {
   /** A document this window was opened on: its text and modification time, or why it can't be read. */
   readDocument(path: string): Promise<DocumentRead>;
   /**
-   * Saves a document this window was opened on. Refused with `changed` when the file changed on disk since
-   * `mtimeMs`, unless `force`.
+   * Saves a document this window was opened on. Refused with a question when the file on disk is not the version of
+   * `mtimeMs`, or is read-only, unless `overReadOnly`.
    */
-  saveDocument(o: { path: string; text: string; mtimeMs?: number; force?: boolean }): Promise<DocumentSaved>;
+  saveDocument(o: { path: string; text: string; mtimeMs?: number; overReadOnly?: boolean }): Promise<DocumentSaved>;
   /** Tells the window whether its document has unsaved changes: the close button's dot, and a question on close. */
   documentEdited(edited: boolean): void;
   /** Listens for menu commands; the returned function stops listening. */

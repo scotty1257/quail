@@ -118,7 +118,7 @@ describe('a document that could not be saved', () => {
   it('asks about a file that changed on disk by the time Retry saves, instead of repeating the old reason', async () => {
     const answers: DocumentSaved[] = [
       { ok: false, error: 'Quail could not save it.' },
-      { ok: false, changed: true, error: 'changed' },
+      { ok: false, ask: { kind: 'changed', mtimeMs: 5 }, error: 'changed' },
     ];
     const app = fakeApp({ read: async () => onDisk('old'), save: () => answers.shift() as DocumentSaved });
     const page = await openToEdit(app.bridge);
@@ -127,6 +127,56 @@ describe('a document that could not be saved', () => {
     await page.press('Retry');
     expect(page.node.textContent).toContain('changed on disk since you opened it');
     expect(page.node.textContent).not.toContain('Quail could not save it.');
+  });
+});
+
+describe('a save that must ask first', () => {
+  const asks = (kind: 'changed' | 'readOnly', mtimeMs: number): DocumentSaved => ({
+    ok: false,
+    ask: { kind, mtimeMs },
+    error: 'not saved',
+  });
+
+  it('asks before saving over a read-only file, once for the window', async () => {
+    const app = fakeApp({
+      read: async () => onDisk('old'),
+      save: (s) => (s.overReadOnly ? { ok: true, mtimeMs: 2 } : asks('readOnly', 1)),
+    });
+    const page = await openToEdit(app.bridge);
+    await page.type('mine');
+    await app.pressSave();
+    expect(page.node.textContent).toContain('a.md is read-only.');
+    await page.press('Cancel');
+    expect(page.node.textContent).not.toContain('a.md is read-only.');
+    expect(page.preview()).toBe('mine');
+
+    await app.pressSave();
+    await page.press('Save anyway');
+    expect(app.saves.map((s) => s.overReadOnly)).toEqual([false, false, true]);
+    expect(page.node.textContent).not.toContain('Edited');
+    await page.type('mine again');
+    await app.pressSave();
+    expect(app.saves.at(-1)).toMatchObject({ text: 'mine again', mtimeMs: 2, overReadOnly: true });
+  });
+
+  it('saves over the version on disk it asked about, and asks again about a later one', async () => {
+    const answers = [
+      asks('changed', 5),
+      asks('changed', 9),
+      asks('readOnly', 9),
+      { ok: true, mtimeMs: 10 } as DocumentSaved,
+    ];
+    const app = fakeApp({ read: async () => onDisk('old'), save: () => answers.shift() as DocumentSaved });
+    const page = await openToEdit(app.bridge);
+    await page.type('mine');
+    await app.pressSave();
+    await page.press('Save anyway');
+    expect(page.node.textContent).toContain('changed on disk since you opened it');
+    await page.press('Save anyway');
+    expect(page.node.textContent).toContain('a.md is read-only.');
+    await page.press('Save anyway');
+    expect(app.saves.map((s) => s.mtimeMs)).toEqual([1, 5, 9, 9]);
+    expect(page.button('Save anyway')).toBeUndefined();
   });
 });
 
@@ -154,7 +204,7 @@ describe('coming back to the window after another app saved the file', () => {
     let reads = 0;
     const app = fakeApp({
       read: () => (++reads === 1 ? Promise.resolve(onDisk('old')) : new Promise((resolve) => (answer = resolve))),
-      save: () => ({ ok: false, changed: true, error: 'changed' }),
+      save: () => ({ ok: false, ask: { kind: 'changed', mtimeMs: 5 }, error: 'changed' }),
     });
     const comeBack = () => act(async () => void win.dispatchEvent(new FakeEvent('focus')));
     return { ...app, comeBack, answerWith: (r: DocumentRead) => act(async () => answer(r)) };

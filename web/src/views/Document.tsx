@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopBridge } from '../desktop';
+import type { DesktopBridge, SaveQuestion } from '../desktop';
 import { documentTitle, documentView, splitMode } from '../document';
 import { Markdown } from '../markdown';
 import { LoadError, Loading, RisingBanner } from './page';
@@ -8,13 +8,14 @@ import { LoadError, Loading, RisingBanner } from './page';
 /** What the window knows about its file: the text on disk when last read or saved, and that moment's mtime. */
 interface OnDisk {
   saved: string;
-  mtimeMs?: number;
+  mtimeMs: number;
 }
 
 /**
  * A Markdown document in a window of its own, the page Quail shows for a .md file opened from Finder. It reads the
  * file through the app's bridge, shows it rendered, and Edit puts an editor beside a live preview. Save (⌘S) writes
- * it back; a file another app changed since is never overwritten without asking. It needs no engine.
+ * it back; a file another app changed since, or a read-only one, is never overwritten without asking. It needs no
+ * engine.
  */
 export function DocumentPage({ path, desktop }: { path: string; desktop: DesktopBridge }): ReactNode {
   const [disk, setDisk] = useState<OnDisk>();
@@ -22,7 +23,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
   const [loadError, setLoadError] = useState<string>();
   // Apart from a failed load: its Retry must save what is in the editor, never read the file over it.
   const [saveError, setSaveError] = useState<string>();
-  const [changedOnDisk, setChangedOnDisk] = useState(false);
+  const [question, setQuestion] = useState<SaveQuestion>();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const width = useWindowWidth();
@@ -36,7 +37,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
     }
     setLoadError(undefined);
     setSaveError(undefined);
-    setChangedOnDisk(false);
+    setQuestion(undefined);
     setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
     setText(read.text);
   }, [desktop, path]);
@@ -65,26 +66,29 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
     return () => removeEventListener('focus', onFocus);
   }, [desktop, path]);
 
+  // Asked once in a window: having said yes to saving over a read-only file, the owner isn't asked at every ⌘S.
+  const overReadOnly = useRef(false);
   const save = useCallback(
-    async (force = false) => {
-      const { disk: known } = latest.current;
-      if (!known || saving) return;
+    async (mtimeMs = latest.current.disk?.mtimeMs) => {
+      if (mtimeMs === undefined || saving) return;
       setSaving(true);
       const body = text;
-      const saved = await desktop.saveDocument({ path, text: body, mtimeMs: known.mtimeMs, force });
+      const saved = await desktop.saveDocument({ path, text: body, mtimeMs, overReadOnly: overReadOnly.current });
       setSaving(false);
-      if (saved.ok) {
-        setDisk({ saved: body, mtimeMs: saved.mtimeMs });
-        setChangedOnDisk(false);
-        setLoadError(undefined);
-        setSaveError(undefined);
-      } else if (saved.changed) {
-        setChangedOnDisk(true);
-        setSaveError(undefined);
-      } else setSaveError(saved.error);
+      setQuestion(saved.ok ? undefined : saved.ask);
+      setSaveError(saved.ok || saved.ask ? undefined : saved.error);
+      if (!saved.ok) return;
+      setDisk({ saved: body, mtimeMs: saved.mtimeMs });
+      setLoadError(undefined);
     },
     [desktop, path, text, saving],
   );
+
+  /** A yes to the question: it holds for the version on disk that was asked about, not one saved there since. */
+  const saveAnyway = (asked: SaveQuestion) => {
+    if (asked.kind === 'readOnly') overReadOnly.current = true;
+    void save(asked.mtimeMs);
+  };
 
   // A window's menu commands wait until its page says what it shows; a document has no conversation to report.
   useEffect(() => desktop.state({ canStop: false, approvalWaiting: false }), [desktop]);
@@ -131,7 +135,21 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           />
         </div>
       </header>
-      {changedOnDisk && (
+      {question?.kind === 'readOnly' && (
+        <RisingBanner
+          status="warning"
+          title={`${documentTitle(path, false)} is read-only.`}
+          description="Save anyway to replace what it holds. The file stays read-only."
+          collapsible={false}
+          endContent={
+            <>
+              <Button variant="ghost" size="sm" label="Cancel" onClick={() => setQuestion(undefined)} />
+              <Button variant="secondary" size="sm" label="Save anyway" onClick={() => saveAnyway(question)} />
+            </>
+          }
+        />
+      )}
+      {question?.kind === 'changed' && (
         <RisingBanner
           status="warning"
           title={`${documentTitle(path, false)} changed on disk since you opened it.`}
@@ -140,7 +158,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           endContent={
             <>
               <Button variant="ghost" size="sm" label="Reload from disk" onClick={() => void load()} />
-              <Button variant="secondary" size="sm" label="Save anyway" onClick={() => void save(true)} />
+              <Button variant="secondary" size="sm" label="Save anyway" onClick={() => saveAnyway(question)} />
             </>
           }
         />

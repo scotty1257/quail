@@ -30,6 +30,7 @@ import { APP_ORIGIN, APP_SECURITY_HEADERS, schemeTarget, schemeTile } from '../e
 import {
   asWindowState,
   CommandInbox,
+  cascadedSpot,
   MAX_WINDOWS,
   pagePath,
   restorable,
@@ -290,6 +291,38 @@ describe('visibleBounds', () => {
   it('keeps a window on a second screen while that screen is there', () => {
     const bounds = { x: 2000, y: 100, width: 900, height: 700 };
     expect(visibleBounds(bounds, [screen, { x: 1512, y: 0, width: 2560, height: 1415 }])).toEqual(bounds);
+  });
+});
+
+describe('cascadedSpot', () => {
+  const screen = { x: 0, y: 33, width: 1512, height: 911 };
+  const size = { width: 1100, height: 760 };
+  const at = (x: number, y: number) => ({ x, y, ...size });
+
+  it('leaves the first window to the system', () => {
+    expect(cascadedSpot(size, [], [screen])).toBeUndefined();
+  });
+
+  it('opens a window a step down and right of the one in front', () => {
+    expect(cascadedSpot(size, [at(206, 108)], [screen])).toEqual({ x: 230, y: 132 });
+  });
+
+  it('never lands on a window already there, as when several files open at once from one window', () => {
+    const open = [at(100, 50)];
+    for (let i = 0; i < 12; i++)
+      open.push({ ...size, ...(cascadedSpot(size, open, [screen]) as { x: number; y: number }) });
+    expect(new Set(open.map((w) => `${w.x},${w.y}`)).size).toBe(open.length);
+  });
+
+  it('starts again at the top left of the same screen when the next step would leave it', () => {
+    expect(cascadedSpot(size, [at(400, 170)], [screen])).toEqual({ x: 0, y: 33 });
+    const right = { x: 1512, y: 0, width: 1512, height: 944 };
+    expect(cascadedSpot(size, [at(1912, 180)], [screen, right])).toEqual({ x: 1512, y: 0 });
+  });
+
+  it('still steps when the screen is smaller than the window', () => {
+    const small = { x: 0, y: 0, width: 1024, height: 640 };
+    expect(cascadedSpot(size, [at(0, 0)], [small])).toEqual({ x: 24, y: 24 });
   });
 });
 

@@ -2,9 +2,13 @@ import { diffArrays } from 'diff';
 
 /**
  * How a document's text is written on disk, apart from its words. The page's editor is a textarea, which holds every
- * line ending as LF, so the page gets the text in that form (`pageText`) and a save puts the file's own form back
- * (`fileText`): an edit to one line must not rewrite the others.
+ * line ending as LF, and its Markdown takes a byte-order mark for a letter before the first heading, so the page gets
+ * the text with LF and no mark (`pageText`) and a save puts the file's own form back (`fileText`): an edit to one line
+ * must not rewrite the others.
  */
+
+/** The byte-order mark some Windows editors start a UTF-8 file with. */
+const MARK = '\ufeff';
 
 /** Every way a line ends in a file: Windows, old Mac and Unix. */
 const LINE_ENDING = /\r\n|\r|\n/;
@@ -12,16 +16,23 @@ const LINE_ENDING = /\r\n|\r|\n/;
 /** Past this many changed lines the lines are paired by position instead of diffed, which would take seconds. */
 const MAX_CHANGED_LINES = 2_000;
 
-/** A file's text as the page holds it: every line ending is LF. */
+/** A file's text as the page holds it: every line ending is LF, with no byte-order mark. */
 export function pageText(onDisk: string): string {
-  return onDisk.split(LINE_ENDING).join('\n');
+  const text = onDisk.startsWith(MARK) ? onDisk.slice(MARK.length) : onDisk;
+  return text.split(LINE_ENDING).join('\n');
 }
 
 /**
- * The page's text as it goes to disk: each line keeps the ending it has in `onDisk`, the text being replaced. A
- * changed line keeps the ending of the line it replaces, and a new one takes the ending of the line above it.
+ * The page's text as it goes to disk: it starts with a byte-order mark when `onDisk`, the text being replaced, does,
+ * and each line keeps the ending it has there. A changed line keeps the ending of the line it replaces, and a new one
+ * takes the ending of the line above it.
  */
 export function fileText(text: string, onDisk: string): string {
+  if (onDisk.startsWith(MARK)) return MARK + withEndingsOf(text, onDisk.slice(MARK.length));
+  return withEndingsOf(text, onDisk);
+}
+
+function withEndingsOf(text: string, onDisk: string): string {
   const lines = pageText(text).split('\n');
   const old = linesOf(onDisk);
   const kinds = new Set(old.endings);

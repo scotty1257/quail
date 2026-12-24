@@ -126,7 +126,7 @@ Privacy & Security ▸ Screen Recording, then quit and reopen Quail.
 
 **Closing a window never stops work.** The conversation keeps running in the engine and stays under Recent, and an
 approval waits for you however long you take. The app keeps running with no window open; click the Dock icon for a
-new one.
+new one. A new window opens a step down and right of the one in front, never exactly on top of another.
 
 **Telling you when something needs you,** in every conversation, whether or not a window shows it:
 
@@ -149,17 +149,18 @@ so a long reply from the local model finishes with nobody at the keyboard. The d
 lid or choosing Sleep still sleeps the Mac. On battery it is the same. Going to sleep while a turn runs, and waking,
 each write a line to engine.log, so a turn that stopped over sleep can be explained.
 
-**Markdown documents.** Quail is the Mac's Markdown reader and editor too. A `.md` (or `.markdown`, `.mdown`,
-`.mkd`) file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘O) gets a window of its own, with no
-sidebar and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a
-live preview (the editor alone in a narrow window), and Save or ⌘S writes it back, keeping the file's permissions and
-each line's own ending, and writing through a symlink to its target. A save that fails says why and keeps your text;
-Retry saves it again. The title bar shows the file's icon (⌘-click it for its folders) and the
-close button's dot while there are unsaved changes; closing then asks before discarding them. If another app saved
-the file since, Save asks whether to keep your version or reload theirs, and a window with nothing edited picks up
-their changes when you come back to it. Opening a file that is already open brings its window forward, and document
-windows reopen at the next launch. A window may read and save only the files the app opened in it. Relative links and
-images show as text.
+**Markdown documents.** Quail is the Mac's Markdown reader and editor too. A `.md` (or `.markdown`, `.mdown`, `.mkd`)
+file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘O) gets a window of its own, with no sidebar
+and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a live
+preview (the editor alone in a narrow window), and Save or ⌘S writes it back, keeping the file's permissions and each
+line's own ending (and a byte-order mark, which the page doesn't show), and writing through a symlink to its target.
+Saving over a read-only file asks first, once in each window, and the file stays read-only; one locked in Finder has
+to be unlocked there. A save that fails says why and keeps your text; Retry saves it again. The title bar shows the
+file's icon (⌘-click it for its folders) and the close button's dot while there are unsaved changes; closing then asks
+before discarding them. If another app saved the file since, Save asks whether to keep your version or reload theirs,
+and a window with nothing edited picks up their changes when you come back to it. Opening a file that is already open
+brings its window forward, by whichever path or symlink you opened it, and document windows reopen at the next launch.
+A window may read and save only the files the app opened in it. Relative links and images show as text.
 
 To make Quail the default app for Markdown files, run `npm run desktop:default-markdown` once after building. It
 registers the built app with Launch Services and makes it the default for `net.daringfireball.markdown`, the type the

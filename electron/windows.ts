@@ -116,6 +116,47 @@ export function visibleBounds(bounds: Bounds, workAreas: Bounds[]): Bounds | Pic
   return workAreas.some(shows) ? bounds : { width: bounds.width, height: bounds.height };
 }
 
+/** How far down and right of the window in front a new one opens, in points: enough to see and click each one. */
+const CASCADE_STEP = 24;
+
+/**
+ * Where to open a window that has no place of its own: a step down and right of the one in front, as Mac apps do, on
+ * the same screen, starting again at its top left when the next step would run off it. `open` is every open window,
+ * the one in front first; a spot one of them holds is stepped past, since files opened together all start from the
+ * same window. Undefined with no window open, which leaves the place to the system.
+ */
+export function cascadedSpot(
+  size: Pick<Bounds, 'width' | 'height'>,
+  open: Bounds[],
+  workAreas: Bounds[],
+): Pick<Bounds, 'x' | 'y'> | undefined {
+  const [front] = open;
+  if (!front) return undefined;
+  const area = workAreas.find((a) => holdsCentre(a, front)) ?? workAreas[0];
+  const fits = (spot: Pick<Bounds, 'x' | 'y'>) =>
+    !area || (spot.x + size.width <= area.x + area.width && spot.y + size.height <= area.y + area.height);
+  const taken = (spot: Pick<Bounds, 'x' | 'y'>) =>
+    open.some((w) => Math.abs(w.x - spot.x) < CASCADE_STEP / 2 && Math.abs(w.y - spot.y) < CASCADE_STEP / 2);
+  const step = (from: Pick<Bounds, 'x' | 'y'>) => ({ x: from.x + CASCADE_STEP, y: from.y + CASCADE_STEP });
+  let spot = step(front);
+  let restarted = false;
+  while (taken(spot) || (!fits(spot) && !restarted)) {
+    // Once from the corner is enough: past that, running a little off the screen beats covering a window.
+    if (area && !fits(spot) && !restarted) {
+      restarted = true;
+      spot = { x: area.x, y: area.y };
+    } else spot = step(spot);
+  }
+  return spot;
+}
+
+/** Whether a window's middle is on a screen, which is the screen the window belongs to. */
+function holdsCentre(area: Bounds, win: Bounds): boolean {
+  const x = win.x + win.width / 2;
+  const y = win.y + win.height / 2;
+  return x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
+}
+
 /** The path and query of one of the app's own pages, the part a WindowRecord keeps; undefined for any other address. */
 export function pagePath(url: string): string | undefined {
   if (linkAction(url) !== 'internal') return undefined;

@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: the fake Electron stands in for types this test never needs.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +92,7 @@ const fake = await vi.hoisted(async () => {
     isVisible = () => true;
     setRepresentedFilename() {}
     setDocumentEdited() {}
-    getNormalBounds = () => ({ x: 0, y: 0, width: 800, height: 600 });
+    getNormalBounds = () => ({ x: 0, y: 0, ...this.options });
   }
   const app: any = new EventEmitter();
   Object.assign(app, {
@@ -198,7 +198,7 @@ const fake = await vi.hoisted(async () => {
       destroy() {}
     },
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
-    screen: { getAllDisplays: () => [] },
+    screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1512, height: 944 } }] },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
     shell: {},
     systemPreferences: {},
@@ -476,6 +476,49 @@ describe('The global shortcuts', () => {
     await settle();
     const log = readFileSync(join(process.env.HOME as string, 'engine.log'), 'utf8');
     expect(log).toContain('The shortcut Control+Option+Space is taken by another app');
+  });
+});
+
+describe('Where windows open', () => {
+  const place = (win: any) => [win.options.x, win.options.y];
+  const openDocument = (path: string) => {
+    writeFileSync(path, '# hi\n');
+    fake.app.emit('open-file', { preventDefault() {} }, path);
+  };
+
+  it('offsets each new window from the ones already open, and leaves the first to macOS', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'q-'));
+    const home = await launchApp();
+    expect(place(home)).toEqual([undefined, undefined]);
+    openDocument(join(dir, 'one.md'));
+    openDocument(join(dir, 'two.md'));
+    expect(fake.windows.slice(1).map(place)).toEqual([
+      [24, 24],
+      [48, 48],
+    ]);
+  });
+
+  it('puts the windows of the last Quit back where they were', async () => {
+    const saved = [
+      { path: '/', bounds: { x: 300, y: 120, width: 900, height: 700 } },
+      { path: '/settings', bounds: { x: 300, y: 120, width: 900, height: 700 } },
+    ];
+    writeFileSync(join(process.env.HOME as string, 'windows.json'), JSON.stringify(saved));
+    await launchApp();
+    expect(fake.windows.map(place)).toEqual([
+      [300, 120],
+      [300, 120],
+    ]);
+  });
+
+  it('shows a file opened by its symlink and by its real path in one window', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'q-'));
+    await launchApp();
+    openDocument(join(dir, 'real.md'));
+    symlinkSync(join(dir, 'real.md'), join(dir, 'link.md'));
+    const open = fake.windows.length;
+    fake.app.emit('open-file', { preventDefault() {} }, join(dir, 'link.md'));
+    expect(fake.windows).toHaveLength(open);
   });
 });
 
