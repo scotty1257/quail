@@ -524,6 +524,24 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Dictated, composed or inserted text with several lines waits for Return instead of running at once, in shells and programs that accept pastes as such (zsh, vim).
 - In the app, Reload asks before it ends a command in a terminal, in any conversation of the window. Commands in the background or suspended with ⌃Z count as running, deleting a conversation names the commands it would end, and when a window has 8 terminals open the message says which conversations they are in.
 - The app's terminal keeps at least 10,000 lines, and a command that prints without end no longer freezes it. ⌘-click opens only http and https addresses. Several lines pasted into nano stay several lines, a selection stays on its text while output arrives, and a hidden terminal no longer uses the processor.
+- The same test command can be run again after every edit, as long as its output keeps changing. Listing your todos after each change, looking at a third 3D part or mockup, or zooming a 3D part step by step is no longer stopped as a repeated call. Real loops still are, and one step that keeps moving the 3D view is stopped after ten.
+- A turn whose calls keep being refused ends after a few and says what kept failing, instead of using up all its steps.
+- An answer with a blank table, a grid of zeros or True/False, or records full of `null` is no longer cut off as repeating.
+- When the heavy model can't answer, or sends an empty reply, your model finishes the turn, with its own retries, and the terminal stops saying "Calling in the big bird".
+- Screen control: scrolling, pressing Tab or clicking the same button again is no longer stopped as a repeat while each step changes the screen, up to ten times a turn.
+- `quail eval --record` says which guard stopped a run, and `needs-approval` when a run ended because a call needed approval.
+- Large photos can be sent. They are made only as small as the message needs, several fit in one message, and they grow back when you remove others. Enter waits while pictures are read, says so, and stops if you change the message or leave.
+- A picture the model's server refuses no longer makes every later message fail: it is left out for that model, quail says so, and `/retry` sends it again. After a switch to a model that can't see images, earlier pictures are left out for that model.
+- SVG (draw.io's too) and HEIC pictures are converted to a type models read. Photos taken sideways reach the model upright, from the page and from the terminal.
+- Quail says which files named in your message were not attached, and why. If a picture is refused just as you press Enter, the message waits for a second Enter, so you can read the reason. A file that can't be read in 30 seconds no longer blocks your messages.
+- Text dragged into the message box goes in where you drop it, also when it comes with files. A picture can be dropped anywhere on the page beside the box, a file that can't be attached is named, and a dropped link no longer replaces the page.
+- In the app, a picture copied in Finder and pasted just before Enter goes with the message, and Stop in the menu also stops a message that is waiting for its pictures.
+- After you paste a long piece of code, the message box shows the end of it. A command of your own that waited in the queue shows its picture in the conversation.
+- Health in the Quail app gives advice you can follow there: Settings, config.toml or a conversation's terminal. It says that the mic button, Talk and Read answers aloud need the speech engine, instead of calling macOS `say` enough.
+- In the app and on quail web, errors and notices about a missing key, model, search provider or profile name a step you can take there, instead of a `quail` command.
+- Reloading or reconnecting no longer notifies you of replies you already had, and a long reply notifies you also when you opened or reloaded the page while it was running.
+- A second Ctrl-C while the app or `quail web` is still saving also ends the MCP servers and commands quail started. An MCP server that ignores being stopped no longer outlives quail.
+- Saving a document in the Quail app keeps a link whose file was deleted, gives each name of a hard-linked file its own window, and leaves the line endings of lines you didn't touch alone. A document deleted while it was open comes back with its line endings, byte-order mark, permissions and Finder tags. If a file's access list forbids replacing it, quail says so.
 
 ## [0.4.0] - 2026-12-11
 
