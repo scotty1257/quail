@@ -1,4 +1,5 @@
 import { CodeReader } from './markdown';
+import { nextNonSpace } from './nearjson';
 
 export const THINK_OPEN = '<think>';
 /** On its own, it is what a template that opened `<think>` in the prompt leaves in the reply. */
@@ -106,12 +107,18 @@ export function blockGoesOn(fence: string, after: string): boolean {
   return fences % 2 === 0;
 }
 
+/** A part of a text. */
+interface Span {
+  start: number;
+  end: number;
+}
+
 /**
  * Where the last `</think>` starts that may end reasoning, or -1: any that isn't clearly shown, since a call the model
  * only thought of must not run. `skip` are the parts of the text to pass over, in order: a call's own arguments can
  * hold the tag.
  */
-export function lastPossibleClose(text: string, skip: readonly { start: number; end: number }[]): number {
+export function lastPossibleClose(text: string, skip: readonly Span[]): number {
   const before = new TextBefore();
   let last = -1;
   /** The last tag in the code block that is open, which is shown if the block ends. */
@@ -132,4 +139,40 @@ export function lastPossibleClose(text: string, skip: readonly { start: number; 
     if (before.code.open.fence) return inBlock;
   }
   return last;
+}
+
+/**
+ * The parts of a reply that its own tags say are reasoning, in order: from a `<think>` that starts a line to the next
+ * `</think>`, as a model writes that thinks again after its first words. When reasoning was found before (`isSecond`),
+ * also all up to a `</think>` on a line of its own: a small model may close twice. One that nothing follows is a slip
+ * after the answer. `skip` is as for lastPossibleClose.
+ */
+export function taggedReasoning(text: string, skip: readonly Span[], isSecond: boolean): Span[] {
+  const found: Span[] = [];
+  const code = new CodeReader();
+  let open = -1;
+  let read = 0;
+  let skipped = 0;
+  for (const { 0: tag, index } of text.matchAll(/<\/?think>/g)) {
+    while (skip[skipped]?.end <= index) skipped++;
+    if (skip[skipped]?.start <= index) continue;
+    code.read(text.slice(read, index));
+    read = index;
+    if (code.inInlineCode) continue;
+    if (tag === THINK_OPEN) {
+      if (open < 0 && !code.lineHasText) open = index;
+      continue;
+    }
+    if (open >= 0) found.push({ start: open, end: index });
+    else if (isSecond && !code.lineHasText && !code.open.fence && goesOnBelow(text, index + tag.length))
+      found.splice(0, found.length, { start: 0, end: index });
+    open = -1;
+  }
+  return found;
+}
+
+/** Whether nothing else is on the line from `at` on, and more text comes below it. */
+function goesOnBelow(text: string, at: number): boolean {
+  const next = nextNonSpace(text, at);
+  return next < text.length && text.slice(at, next).includes('\n');
 }

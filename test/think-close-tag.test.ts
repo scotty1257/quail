@@ -201,6 +201,24 @@ describe('a call written before a </think> that may end reasoning (#490)', () =>
     expect(await callsIn(`${written}\nIt strips up to </think> in it.`, 'I read a.')).toEqual(['a']);
   });
 
+  it('is never offered from inside a <think> of the reply, nor from before a second </think> (#490)', async () => {
+    for (const reply of [
+      `I look.\n<think>\nI could write ${written} but no.\n</think>\n\nNo.`,
+      `<think>\nI look.\n</think>\n\nI could write ${written} here.\n</think>\n\nNo.`,
+      `I look.\n</think>\n\nI could write ${written} here.\n</think>\n\nNo.`,
+    ])
+      expect(await callsIn(reply), reply).toEqual([]);
+    expect(await callsIn(`I look.\n<think>\n${written}\n</think>\n\nNo.`, 'I read a.')).toEqual([]);
+  });
+
+  it('is offered when it comes after the last of them, or only a stray one ends the reply', async () => {
+    const other = written.replace('"a"', '"b"');
+    expect(await callsIn(`I look.\n<think>\nMaybe ${other}\n</think>\n\n${written}`)).toEqual(['a']);
+    expect(await callsIn(`<think>\nI look.\n</think>\n</think>\n\n${written}`)).toEqual(['a']);
+    expect(await callsIn(`<think>\nI look.\n</think>\n\n${written}\n</think>\n`)).toEqual(['a']);
+    expect(await callsIn(`I look.\n<think>\nI read a.\n${written}`)).toEqual(['a']);
+  });
+
   it('is never offered as an edit block either, though one after the tag is', () => {
     const block = (text: string) => `a.ts\n<<<<<<< SEARCH\n${text}\n=======\nnew\n>>>>>>> REPLACE\n`;
     const olds = (reply: string, mayReason = true) =>

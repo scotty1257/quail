@@ -1,7 +1,7 @@
 import type { ToolCall } from 'ollama';
 import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
-import { lastPossibleClose } from './thinktag';
+import { lastPossibleClose, taggedReasoning } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, type ValueEnds, valueEnds, xmlCall } from './xmlcall';
 
@@ -38,7 +38,7 @@ export function extractToolCalls(
     if (!read.calls.length) continue;
     made.push({ ...read, start: index });
   }
-  if (o.mayReason) made = notReasoned(made, reply.text);
+  made = notReasoned(made, reply.text, o.mayReason);
 
   let rest = '';
   let kept = before.length;
@@ -56,10 +56,19 @@ interface MadeCalls extends Read {
   start: number;
 }
 
-/** Those of a reply's calls that no `</think>` follows: one before it may be a call the model only thought of. */
-function notReasoned(made: MadeCalls[], text: string): MadeCalls[] {
-  const close = made.length ? lastPossibleClose(text, made) : -1;
-  return made.filter((m) => m.start > close);
+/**
+ * Those of a reply's calls that the model didn't only think of: none inside a `<think>` of the reply's own, and, when it
+ * `mayReason` elsewhere too, none that a `</think>` follows.
+ */
+function notReasoned(made: MadeCalls[], text: string, mayReason = false): MadeCalls[] {
+  if (!made.length) return made;
+  const close = mayReason ? lastPossibleClose(text, made) : -1;
+  const reasoning = taggedReasoning(text, made, !mayReason);
+  let passed = 0;
+  return made.filter(({ start }) => {
+    while (reasoning[passed]?.end <= start) passed++;
+    return start > close && !(reasoning[passed]?.start <= start);
+  });
 }
 
 /** Where a call may start: a bracket, or a tag of the XML shape. */
