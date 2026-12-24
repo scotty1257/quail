@@ -8,7 +8,7 @@ import { allowHeld, subscribeAllowHeld } from './approval';
 import { challengeFrom } from './appsignin';
 import './astryx.css';
 import './app.css';
-import { Attention, attentionTitle } from '../../src/interaction/attention';
+import { Attention } from '../../src/interaction/attention';
 import { composerAsks } from './composerask';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import {
@@ -35,6 +35,7 @@ import { RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
 import { Conversations, isWorking } from './store';
+import { pageName, TabTitle } from './tabtitle';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
 import { browserStorage, startTheme } from './theme';
 import { forgetUnsentOnSignOut } from './unsent';
@@ -91,7 +92,9 @@ const FIRST_SAVE_MS = 1500;
 /** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
 const NOTIFY_AFTER_S = 20;
 
-const BASE_TITLE = document.title;
+const tabTitle = new TabTitle((title) => {
+  document.title = title;
+});
 
 /** The app's menu bar, Dock and notifications do this job in the desktop app, so the page does not. */
 if (!bridge) watchAttention();
@@ -103,9 +106,7 @@ function watchAttention(): void {
     notify: ({ title, body }) => {
       if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
     },
-    onCounts: (c) => {
-      document.title = attentionTitle(BASE_TITLE, c.waiting);
-    },
+    onCounts: (c) => tabTitle.waits(c.waiting),
     notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
     wants: (id) => conversations.get(id)?.status.notify !== false,
   });
@@ -160,6 +161,11 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
+  const title = openId ? liveTitle?.trim() || 'Untitled conversation' : undefined;
+  // Until the engine has said what an opened address holds, the tab must not call it untitled.
+  const conversation = liveTitle === undefined ? undefined : title;
+  const name = pageName(route, { conversation, signedOut: state === 'signedOut' });
+  useEffect(() => tabTitle.shows(name), [name]);
   // Its live mode too: `/code` recolours its dot at once, and a new conversation has one before its first save.
   const liveMode = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
@@ -323,7 +329,7 @@ function App() {
       currentId={openId}
       recentMenu={recentMenu.menu}
       working={working}
-      title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
+      title={title}
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
