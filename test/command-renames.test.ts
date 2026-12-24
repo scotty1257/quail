@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { classifyCommand } from '../src/tools/classify';
+import { type ClassifyOptions, classifyCommand } from '../src/tools/classify';
 
 // `hash -p /bin/rm cat; cat -rf src` runs rm, and nothing on the line says so (#210). A line that can change what a
 // name runs asks, whatever else is on it. `cat x` stands for the rest of the line: it is harmless as written.
@@ -22,7 +22,7 @@ afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-const asks = (command: string) => classifyCommand(command, project).danger;
+const asks = (command: string, o?: ClassifyOptions) => classifyCommand(command, project, o).danger;
 
 describe('a line that can change what a name runs asks (#210)', () => {
   it.each([
@@ -376,6 +376,6 @@ const ORDINARY = [
 
 describe('ordinary lines run unasked in auto mode', () => {
   it.each(ORDINARY)('%j', (command) => {
-    expect(asks(command)).toBeUndefined();
+    expect(asks(command, { sandboxed: true })).toBeUndefined(); // as on the Mac: `brew install jq` meets the sandbox
   });
 });

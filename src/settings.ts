@@ -23,7 +23,7 @@ import { configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
-import { parseShellLine } from './tools/shellwords';
+import { parseShellLine, setsVariableFirst } from './tools/shellwords';
 import { type ToolTraits, traitsByName, UNKNOWN_TRAITS } from './tools/traits';
 import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
@@ -984,7 +984,8 @@ function decideCommand(rules: Rules, command: string): Decision {
   if (rules.deny.some(matchesLine)) return 'deny';
   // `c=rm; $c x`: the program is a variable, so no deny or ask rule can be ruled out. The same when the reader gave up.
   const forRunCommand = (rule: string) => ['run_command', '*'].includes(parseRule(rule)?.tool ?? '');
-  const programUnknown = line.tooDeep || line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]));
+  const programUnknown =
+    line.tooDeep || line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]) && !setsVariableFirst(c.argv));
   if (programUnknown && [...rules.deny, ...rules.ask].some(forRunCommand)) return 'ask';
   if (rules.ask.some(matchesLine)) return 'ask';
   // find's -exec family runs any program and -delete deletes, so `find*` (meant as "let it look for files") doesn't

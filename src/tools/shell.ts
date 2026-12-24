@@ -290,7 +290,10 @@ export const runCommandTool = defineTool({
   // A replay has no tool context (src/ui/transcript.ts), so fall back to judging the words alone.
   risk: (a, ctx) => (classifyCommand(a.command, ctx?.cwd).safe ? 'safe' : 'exec'),
   traits: traitsFor({ runsCommand: true }),
-  alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd, { deleteRecoverable: ctx.deleteRecoverable }).danger,
+  alwaysAsk: (a, ctx) => {
+    const sandboxed = !!ctx.config?.sandbox && canSandbox;
+    return classifyCommand(a.command, ctx.cwd, { deleteRecoverable: ctx.deleteRecoverable, sandboxed }).danger;
+  },
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec, background }, ctx) {
     const sandboxed = !!ctx.sandbox && canSandbox;

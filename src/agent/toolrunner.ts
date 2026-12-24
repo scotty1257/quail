@@ -5,6 +5,7 @@ import type { Config, HookEvent, Mode } from '../config';
 import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { UNUSABLE_EDIT } from '../interaction/refusals';
+import { inOneLook } from '../pathutil';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
 import { ASK_USER } from '../tools/ask';
@@ -241,7 +242,16 @@ export class ToolRunner {
     }
     if (name === ASK_USER) return yield* this.askUserCall(tool, args, answer, state, opts);
 
-    const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
+    // One look at the disk for all three: they compare the same paths with the same secret locations.
+    const { risk, taint, usual } = inOneLook(() => {
+      const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.host.ctx(opts.signal)) : tool.risk;
+      const taint = this.host.policy.callEgress(tool, args);
+      return {
+        risk,
+        taint,
+        usual: this.host.approval(tool, args, risk, taint, isText || state.sentBack !== undefined),
+      };
+    });
     answer.risk = risk;
     const label = answer.label;
     if (
@@ -254,8 +264,7 @@ export class ToolRunner {
       );
       return;
     }
-    const taint = this.host.policy.callEgress(tool, args);
-    let need = this.host.approval(tool, args, risk, taint, isText || state.sentBack !== undefined);
+    let need = usual;
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };

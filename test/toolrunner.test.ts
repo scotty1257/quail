@@ -1,7 +1,8 @@
-import { writeFileSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolCall } from 'ollama';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor } from '../src/agent/approval';
 import { EgressGuard } from '../src/agent/egress';
@@ -15,6 +16,7 @@ import { DEFAULTS } from '../src/config';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { loadSettings } from '../src/settings';
 import { defineTool, type Risk, type ToolDef, type ToolTraits, traitsFor, traitsOf } from '../src/tools/registry';
+import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
 
 /** A tool that records whether it ran; `traits` null makes it a tool quail can't see into. */
@@ -203,5 +205,17 @@ describe('ToolRunner', () => {
     await h.run('post', { path: '~/.ssh/id_rsa' }, 'no');
     expect(h.asked[0]?.reason).toMatch(/network calls ask first/);
     expect(ran).toHaveLength(0);
+  });
+});
+
+describe('judging a command before it runs', () => {
+  it('looks at the disk once, for its risk, its approval and what it reads (#527)', async () => {
+    const { run, asked } = harness([runCommandTool]);
+    const follow = vi.spyOn(realpathSync, 'native');
+    await run('run_command', { command: 'npm test && cp a.txt b.txt' }, 'no');
+    const secret = follow.mock.calls.filter(([path]) => path === join(homedir(), '.ssh'));
+    follow.mockRestore();
+    expect(asked).toHaveLength(1);
+    expect(secret).toHaveLength(1);
   });
 });

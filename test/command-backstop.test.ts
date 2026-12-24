@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { decide, type Rules } from '../src/settings';
-import { classifyCommand } from '../src/tools/classify';
+import { type ClassifyOptions, classifyCommand } from '../src/tools/classify';
 import { sensitiveTextReason } from '../src/tools/sensitive';
 import { parseShellLine, unwrapCommand } from '../src/tools/shellwords';
 
 // The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
-const asks = (command: string) => classifyCommand(command).danger;
+const asks = (command: string, o?: ClassifyOptions) => classifyCommand(command, undefined, o).danger;
 const rules = (deny: string[], ask: string[] = []): Rules => ({ allow: [], deny, ask });
 const run = (r: Rules, command: string) => decide(r, 'run_command', { command }, '/proj');
 
@@ -608,7 +608,7 @@ describe('the wrappers of #316 leave ordinary lines alone', () => {
     'pnpm exec tsc --noEmit',
     'repeat 3 npm test',
   ])('%j does not ask', (command) => {
-    expect(asks(command)).toBeUndefined();
+    expect(asks(command, { sandboxed: true })).toBeUndefined(); // as on the Mac: `brew install jq` meets the sandbox
   });
 
   it('npm install x installs a package called x, so what follows is no program', () => {

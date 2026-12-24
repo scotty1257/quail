@@ -535,6 +535,8 @@ describe('git commands that move a branch off its commits (#458)', () => {
     'git update-ref -d refs/heads/main',
     'git checkout -qBperf',
     'git worktree add -B main ../x HEAD~5',
+    'git worktree remove --force ../x',
+    'git worktree remove ../x -f',
     'git -C . update-ref refs/heads/main HEAD~5',
     'git --no-pager switch -C main HEAD~5',
   ])('%s asks', (command) => {
@@ -550,6 +552,7 @@ describe('git commands that move a branch off its commits (#458)', () => {
     'git switch -cC',
     'git switch --create new',
     'git worktree add -b new ../x',
+    'git worktree remove ../x', // git keeps a tree with uncommitted work in it
     'git switch -',
     'git checkout main',
   ])('%s does not', (command) => {

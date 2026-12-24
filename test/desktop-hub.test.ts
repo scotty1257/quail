@@ -215,6 +215,30 @@ describe('the session hub', () => {
     expect(fake.requests.length).toBe(2);
   });
 
+  /** In auto mode `ordinary`, which writes `one` to b.txt, runs unasked, and `line` asks for `reason`. */
+  const autoModeAsks = async (ordinary: string, line: string, reason: unknown, config: Partial<Config> = {}) => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), autoApprove: true, ...config }, roots: [root] });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    writeFileSync(join(cwd, '.env'), 'WORD=one\n');
+    const command = (text: string) => ({
+      tool_calls: [{ function: { name: 'run_command', arguments: { command: text } } }],
+    });
+    fake.script = [command(ordinary), command(line), { content: 'done' }];
+    const a = client();
+    const opened = await a.result('session.open', { cwd, mode: 'code' });
+    expect(opened.auto).toBe(true);
+    const sessionId = opened.sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'tidy up' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+    expect(asked).toMatchObject({ command: line, reason });
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('one\n');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+  };
+
   // quail web and the desktop app hold their conversations here, so this covers both: the hub's run_command is judged
   // by the terminal's own classifier (src/tools/classify.ts), whichever shell $SHELL is.
   it.each([
@@ -234,27 +258,15 @@ describe('the session hub', () => {
       expect.stringContaining('loads a file into the shell'),
     ],
     ['that names its output after -o', 'zig cc a.c -o ~/bin/cat', expect.stringContaining('programs are installed')],
+    ['that replaces your jobs', 'crontab no-such-file.txt', expect.stringContaining('scheduled jobs')],
   ])('auto mode through the hub asks before a command %s, and not before an ordinary one', async (_, line, reason) => {
-    await hub.closeAll();
-    hub = new SessionHub({ config: { ...testConfig(), autoApprove: true }, roots: [root] });
-    const cwd = projectDir();
-    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
-    writeFileSync(join(cwd, '.env'), 'WORD=one\n');
-    const command = (text: string) => ({
-      tool_calls: [{ function: { name: 'run_command', arguments: { command: text } } }],
-    });
-    fake.script = [command('. ./.env; echo $WORD > b.txt'), command(line), { content: 'done' }];
-    const a = client();
-    const opened = await a.result('session.open', { cwd, mode: 'code' });
-    expect(opened.auto).toBe(true);
-    const sessionId = opened.sessionId as string;
-    await a.result('turn.submit', { sessionId, text: 'tidy up' });
-    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
-    expect(asked).toMatchObject({ command: line, reason });
-    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('one\n');
-    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
-    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
-    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+    await autoModeAsks('. ./.env; echo $WORD > b.txt', line, reason);
+  });
+
+  it('auto mode through the hub asks before an install for the whole machine when no sandbox stops it', async () => {
+    // There is no Makefile in the project, so nothing would be installed.
+    const reason = expect.stringContaining('whole machine');
+    await autoModeAsks('OUT=$PWD/b.txt; echo one > b.txt', 'make install', reason, { sandbox: false });
   });
 
   it("passes a spoken message on to its conversation, which asks for a spoken answer in the message's <context>", async () => {

@@ -39,8 +39,10 @@ export interface Command extends Statement {
 /** A function a line defines: `cat() { … }`, `function cat { … }`. It takes its name from any program. */
 export interface FunctionDefinition {
   name: string;
-  /** The invocation of the first command after its name. */
-  at: number;
+  /** The invocation of the first command in its body. */
+  from: number;
+  /** The invocation of the first command after its body, or undefined when where that ends isn't plain. */
+  to?: number;
   /** Its body is a group, and it is not itself defined in one, so where the body ends is plain. */
   plain: boolean;
 }
@@ -70,6 +72,8 @@ export interface ShellLine {
   connectors: string[];
   /** Every command the line could run, nested ones included, in each of its unwrapped forms (see unwrapCommand). */
   commands: Command[];
+  /** The invocation of the second reading's first command, when there are two (see parseShellLine). */
+  secondReading?: number;
   /** Every redirection, nested ones included. */
   redirects: Redirect[];
   /**
@@ -118,7 +122,7 @@ export function parseShellLine(line: string): ShellLine {
   if (!aware.found.diverged) return shellLine(line, literal);
   const { commands, redirects, invocations } = literal.found;
   const seen = new Set(redirects.map((r) => JSON.stringify(r)));
-  return shellLine(line, {
+  const both = shellLine(line, {
     ...literal,
     opaque: literal.opaque || aware.opaque,
     opaqueOther: literal.opaqueOther || aware.opaqueOther,
@@ -129,12 +133,19 @@ export function parseShellLine(line: string): ShellLine {
       redirects: [...redirects, ...aware.found.redirects.filter((r) => !seen.has(JSON.stringify(r)))],
       feedsInput: literal.found.feedsInput || aware.found.feedsInput,
       globRunsCode: literal.found.globRunsCode || aware.found.globRunsCode,
-      functions: [...literal.found.functions, ...aware.found.functions.map((f) => ({ ...f, at: f.at + invocations }))],
+      functions: [...literal.found.functions, ...aware.found.functions.map((f) => functionLater(f, invocations))],
       overlaps: literal.found.overlaps || aware.found.overlaps,
       loopVariables: [...literal.found.loopVariables, ...aware.found.loopVariables],
     },
   });
+  return { ...both, secondReading: invocations };
 }
+
+/** A function whose commands are counted after `invocations` others. */
+const functionLater = ({ name, from, to, plain }: FunctionDefinition, invocations: number): FunctionDefinition => ({
+  ...{ name, from: from + invocations, plain },
+  ...(to !== undefined && { to: to + invocations }),
+});
 
 /**
  * The line without its comments and the bodies of its here-docs, for checks that would take prose or another
@@ -401,6 +412,12 @@ class Reader {
   private parens = 0;
   /** How many `{ … }` groups are open. */
   private braces = 0;
+  /** The functions whose body starts at the bracket at `at`, until it ends. */
+  private body: { functions: FunctionDefinition[]; at: number } | undefined;
+  /** The word before was `case`. */
+  private startsCase = false;
+  /** A bracket in the body so far may not be a group's, as in `echo }` and the patterns of a `case`. */
+  private strayBrackets = false;
   /** What to respell so that this reader sees the script as another shell does (see readAs). */
   private zsh: Respelling[] = [];
   private bash: Respelling[] = [];
@@ -457,6 +474,7 @@ class Reader {
         if (c === '(' && this.redirectTarget !== undefined) this.found.overlaps = true; // `<(…)` runs beside its command
         this.endStatement();
         if (c === '(' && s[this.i - 1] === '(') this.arithmetic ??= this.parens - 1;
+        this.meetGroup(c, this.parens, this.i);
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
         if (this.arithmetic !== undefined && this.parens <= this.arithmetic) this.arithmetic = undefined;
         this.i++;
@@ -471,6 +489,7 @@ class Reader {
           this.opaqueOther = true;
         }
         this.touch(this.i, this.i + redirection.length);
+        this.startsCase = false;
         this.redirectTarget = redirection;
         this.i += redirection.length;
         continue;
@@ -566,8 +585,23 @@ class Reader {
   private defineFunctions(body: number) {
     GROUP_FOLLOWS.lastIndex = body;
     const plain = GROUP_FOLLOWS.test(this.src) && !this.isNested();
-    const at = this.found.invocations;
-    this.found.functions.push(...this.argv.map((name) => ({ name, at, plain })));
+    const functions = this.argv.map((name) => ({ name, from: this.found.invocations, plain }));
+    this.found.functions.push(...functions);
+    if (plain) this.body = { functions, at: GROUP_FOLLOWS.lastIndex - 1 };
+  }
+
+  /** Notes where a function's body starts and ends, at a bracket at `at` with `outer` groups of its kind open. */
+  private meetGroup(bracket: string, outer: number, at: number) {
+    if (!this.body) return;
+    const { functions, at: start } = this.body;
+    const next = this.found.invocations;
+    if (at === start) {
+      this.strayBrackets = false;
+      for (const defined of functions) defined.from = next;
+    } else if (at > start && outer === 1 && bracket === (this.src[start] === '{' ? '}' : ')')) {
+      if (!this.strayBrackets) for (const defined of functions) defined.to = next;
+      this.body = undefined;
+    }
   }
 
   private isNested() {
@@ -660,7 +694,11 @@ class Reader {
     // commands inside are read as commands. Where bash would take it as a plain word, splitting only adds commands.
     if (!w.quoted && (w.text === '{' || w.text === '}')) {
       this.markOpaque();
+      // bash takes it for a word after a command's name (`echo }`), and the group goes on.
+      const opens = w.text === '{' && (this.namesFunction || this.argv.every((word) => word === 'time'));
+      if (this.argv.length && !opens) this.strayBrackets = true;
       this.endStatement();
+      this.meetGroup(w.text, this.braces, w.start);
       this.braces = Math.max(0, this.braces + (w.text === '{' ? 1 : -1));
       return;
     }
@@ -669,12 +707,17 @@ class Reader {
       this.markOpaque();
       if (w.text === 'function') this.namesFunction = true;
       if (LOOPS.has(w.text)) this.found.looped = true;
+      this.startsCase = w.text === 'case';
+      if (this.startsCase) this.strayBrackets = true;
       this.setsVariable = SETS_VARIABLE.has(w.text);
       return;
     }
     // A glob can pick the program, or expand into options when a file is named like `-rf` or `--pre=x`.
     if (w.glob && (commandPosition || w.globAtStart || w.text.startsWith('-'))) this.markOpaque();
     this.touch(w.start, w.end);
+    // `case $MODE in` compares the variable. It is read as the words of a command that does nothing, not as a program.
+    if (this.startsCase && /^[$`]/.test(w.text)) this.argv.push(':');
+    this.startsCase = false;
     this.argv.push(w.text);
     this.atProgram &&= ASSIGNMENT.test(w.text) || w.text === 'time';
     if (w.expands) this.unresolved = true;
@@ -709,7 +752,8 @@ class Reader {
       this.statements.push(statement);
       if (this.pending !== undefined) this.connectors.push(this.pending);
       this.pending = undefined;
-      if (this.namesFunction) this.defineFunctions(this.to);
+      // `function f() {` was noted at its `()`.
+      if (this.namesFunction && !this.body) this.defineFunctions(this.to);
       collect(statement, this.depth, this.found, this.isNested());
       // Read again as a script of its own, so where the shell sees no test this only adds commands.
       const afterTest = this.testEnd === undefined ? '' : this.src.slice(this.testEnd, this.to);
@@ -718,6 +762,7 @@ class Reader {
       if (this.setsVariable) this.found.loopVariables.push(...this.argv.slice(0, values < 0 ? undefined : values));
     }
     this.testEnd = undefined;
+    this.startsCase = false;
     this.setsVariable = false;
     this.namesFunction = false;
     this.atProgram = true;
@@ -1352,6 +1397,13 @@ const WRAPPERS = new Map<string, Wrapper>([
 ]);
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+
+/**
+ * Whether a command's first word gives a variable its value (`OUT=$PWD/out`), and so names no program: the program, if
+ * there is one, is a form of its own (see unwrapCommand). A key with a variable in it doesn't count, since the shell
+ * runs what is in that one (`x[$i]=1`).
+ */
+export const setsVariableFirst = ([word]: string[]): boolean => /^[A-Za-z_]\w*(?:\[[^\]$`]*\])?\+?=/.test(word);
 
 /**
  * GNU tools Homebrew installs with a `g` in front (`grm`, `gfind`), beside macOS's own: those that delete, change or

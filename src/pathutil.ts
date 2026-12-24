@@ -33,19 +33,16 @@ export function realTarget(abs: string): string | undefined {
 let look: Map<string, unknown> | undefined;
 
 /**
- * Runs `judge` with the disk looked at once: what oncePerLook has worked out holds until it returns. For judging many
- * calls that have already run, each of which compares its paths with every secret location. Nothing is kept after it,
- * and a call that is yet to run is never judged this way: that must see a symlink made a moment ago. `judge` can't
- * wait for anything, since the look ends when it returns.
+ * What `judge` returns, with the disk looked at once: what oncePerLook has worked out holds until it does. Every word
+ * of a command is compared with every secret location, and so is every call that has already run. Nothing is kept after
+ * it. A call that is yet to run gets a look of its own that starts when it is judged, since it must see a symlink made
+ * a moment ago. `judge` can't wait for anything (nor return a promise): the look ends when it returns.
  */
-export function inOneLook(judge: () => undefined): void {
-  if (look) {
-    judge();
-    return;
-  }
+export function inOneLook<T>(judge: () => T extends PromiseLike<unknown> ? never : T): T {
+  if (look) return judge();
   look = new Map();
   try {
-    judge();
+    return judge();
   } finally {
     look = undefined;
   }

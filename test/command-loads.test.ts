@@ -42,6 +42,7 @@ const FILES = {
   'home.sh': 'HOME=.\n',
   'split.sh': 'export "NVM_""DIR=./x"\n',
   'linked.sh': 'A=1\n',
+  'long.sh': Array.from({ length: 30 }, (_, i) => `export V${i}="$V/a"\ncheck${i}() { npm run c${i}; }\n`).join(''),
 };
 
 beforeAll(() => {
@@ -169,6 +170,45 @@ describe('a file loaded into the shell is judged by what it holds (#505)', () =>
     expect(commandRunsCode('source ./env.sh')).toBeDefined();
     expect(commandRunsCode('. ./env.sh')).toBeDefined();
     expect(commandReadTaint('source .env; echo "$OPENAI_API_KEY"', project)).toBeDefined();
+  });
+});
+
+describe('a here-doc after the loaded file (#527)', () => {
+  it.each(['source .env && psql <<SQL\nselect 1;\nSQL', '. ./.env\ncat > out.txt <<EOF\nport $PORT\nEOF\nnpm test'])(
+    '%j runs',
+    (command) => {
+      expect(asks(command)).toBeUndefined();
+    },
+  );
+
+  it.each([
+    'cp x .env <<EOF\na\nEOF\nsource .env',
+    'cat > .env <<EOF\nA=1\nEOF\nsource .env',
+    'source .env <<EOF\na\nEOF\ncp x env.sh; . ./env.sh',
+    'source .env && sh <<EOF\n./x\nEOF',
+  ])('but %j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+});
+
+describe('the disk is looked at once for a line (#527)', () => {
+  /** How often each secret location, or a folder around one, is followed while `judge` runs. */
+  const lookups = (judge: () => unknown) => {
+    const follow = vi.spyOn(realpathSync, 'native');
+    judge();
+    const paths = follow.mock.calls.map(([path]) => path);
+    follow.mockRestore();
+    return paths.filter((path) => path === join(home, '.ssh')).length;
+  };
+
+  it('however many words a file it loads holds', () => {
+    expect(lookups(() => expect(asks('. ./long.sh && npm test')).toBeUndefined())).toBe(1);
+  });
+
+  it('but again for the next line, which may follow a link made in between', () => {
+    expect(asks('cat later/x')).toBeUndefined();
+    symlinkSync(join(home, '.ssh'), join(project, 'later'));
+    expect(asks('cat later/x')).toMatch(/SSH keys/);
   });
 });
 
