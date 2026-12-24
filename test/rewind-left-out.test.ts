@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints, RestoreError, rewindReport, type Untouched } from '../src/git/checkpoints';
 import { tempDir } from './helpers';
@@ -294,6 +294,147 @@ describe('a rewind keeps an ignored file the owner saved during the turn, once q
     expect(done.untouched).toEqual(NONE);
     expect(read(cwd, 'notes', 'diary.md')).toBe('monday');
     expect(read(cwd, 'notes', 'made.md')).toBe('MISSING');
+  });
+});
+
+// The names git lists at a checkpoint show only what was on disk then. The checkpoint's own .gitignore files show what
+// it would have left out, whatever was there (#363).
+describe('a rewind keeps a file the owner made while it was ignored, once quail removes the ignore rule', () => {
+  function put(cwd: string, path: string, text: string) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  }
+  const cases = [
+    { rule: 'a rule that matched nothing yet', ignore: 'notes/\n', there: [], made: 'notes/new.md' },
+    { rule: 'a pattern that matched another file', ignore: '*.local\n', there: ['old.local'], made: 'new.local' },
+    { rule: 'a pattern for what is in a folder', ignore: 'notes/*\n', there: ['notes/old.md'], made: 'notes/new.md' },
+    { rule: "one of quail's own rules", ignore: '', there: [], made: 'data.db' },
+  ];
+  for (const { rule, ignore, there, made } of cases)
+    it(rule, async () => {
+      const { cwd, cps, first } = await project('lo-rule', (cwd) => {
+        writeFileSync(join(cwd, '.gitignore'), ignore);
+        for (const path of there) put(cwd, path, 'was there');
+      });
+      put(cwd, made, 'mine');
+      await toolCall(cps, () => {
+        writeFileSync(join(cwd, '.gitignore'), '!data.db\n');
+        put(cwd, 'src/made.ts', 'made by quail');
+      });
+      await cps.settle();
+      const plan = await cps.planRestore(first);
+      expect(plan.conflicts).toEqual([]);
+      expect(plan.untouched.leftOut).toEqual([made]);
+      const done = await cps.restore(first);
+      expect(done.changed.sort()).toEqual(['A\tsrc/made.ts', 'M\t.gitignore']);
+      expect(read(cwd, made)).toBe('mine');
+      for (const path of there) expect(read(cwd, path)).toBe('was there');
+      expect(read(cwd, 'src', 'made.ts')).toBe('MISSING');
+    });
+
+  it("a rule for a folder that holds a file of quail's file tools", async () => {
+    const { cwd, cps } = await project('lo-rule-tool', (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), 'notes/\n');
+      put(cwd, 'notes/diary.md', 'monday');
+    });
+    await cps.adoptIgnored(join(cwd, 'notes', 'made.md'));
+    await toolCall(cps, () => put(cwd, 'notes/made.md', 'made by quail'));
+    await cps.settle();
+    const second = (await cps.snapshot('t2', 1))!;
+    put(cwd, 'notes/new.md', 'mine');
+    await toolCall(cps, () => writeFileSync(join(cwd, '.gitignore'), ''));
+    await cps.settle();
+    const done = await cps.restore(second);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['notes/new.md'], older: ['notes/diary.md'] });
+    expect(read(cwd, 'notes', 'new.md')).toBe('mine');
+    expect(read(cwd, 'notes', 'made.md')).toBe('made by quail');
+  });
+
+  it('a rule in a folder of its own, but not what that rule leaves in', async () => {
+    const { cwd, cps, first } = await project('lo-rule-nested', (cwd) => {
+      put(cwd, 'docs/.gitignore', '*.md\n!readme.md\n');
+    });
+    put(cwd, 'docs/mine.md', 'mine');
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'docs', '.gitignore'));
+      put(cwd, 'docs/readme.md', 'made by quail');
+      put(cwd, 'made.md', 'made by quail');
+    });
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['docs/mine.md'] });
+    expect(done.changed.sort()).toEqual(['A\tdocs/readme.md', 'A\tmade.md', 'D\tdocs/.gitignore']);
+    expect(read(cwd, 'docs', 'mine.md')).toBe('mine');
+  });
+
+  // Fail closed: without an answer from git, no new file is shown to have been visible at the checkpoint.
+  it('every new file when git cannot say what the checkpoint ignored', async () => {
+    const { cwd, cps, first } = await project('lo-rule-fails', (cwd) => put(cwd, '.gitignore', 'notes/\n'));
+    put(cwd, 'notes/new.md', 'mine');
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, '.gitignore'), '');
+      put(cwd, 'made.md', 'made by quail');
+    });
+    await cps.settle();
+    const inner = cps as unknown as { git: (args: string[], ...rest: unknown[]) => Promise<unknown> };
+    const git = inner.git.bind(cps);
+    inner.git = (args, ...rest) =>
+      git(args.some((a) => a.startsWith('--work-tree=')) ? ['no-such-command'] : args, ...rest);
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual({ ...NONE, leftOut: ['made.md', 'notes/new.md'] });
+    expect(read(cwd, 'notes', 'new.md')).toBe('mine');
+  });
+});
+
+// A tool call can bring a file into view that it did not make: by moving it out of an ignored folder, say. It was on
+// disk before the call began, so it is not quail's to delete unasked (#363).
+describe('a rewind asks about a file that was there before the tool call that brought it into view', () => {
+  it('one the owner saved in an ignored folder that quail then moved', async () => {
+    const { cwd, cps, first } = await project('lo-found-moved', (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), 'private/\n');
+      mkdirSync(join(cwd, 'private'));
+      writeFileSync(join(cwd, 'private', 'key.md'), 'v1');
+    });
+    writeFileSync(join(cwd, 'private', 'key~'), 'v2');
+    renameSync(join(cwd, 'private', 'key~'), join(cwd, 'private', 'key.md'));
+    await toolCall(cps, () => renameSync(join(cwd, 'private'), join(cwd, 'open')));
+    // A later edit of quail's does not make it quail's.
+    await toolCall(cps, () => writeFileSync(join(cwd, 'open', 'key.md'), 'v2, and more'));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(first);
+    expect(conflicts).toEqual(['open/key.md']);
+    await cps.restore(first, { keep: conflicts });
+    expect(read(cwd, 'open', 'key.md')).toBe('v2, and more');
+  });
+
+  it("one the owner made in view that quail then renamed, also when a subagent's call did", async () => {
+    const { cwd, cps, first } = await project('lo-found-renamed');
+    const task = await cps.beginTool();
+    writeFileSync(join(cwd, 'mine.md'), 'mine');
+    await toolCall(cps, () => renameSync(join(cwd, 'mine.md'), join(cwd, 'theirs.md')));
+    await cps.endTool(task);
+    await cps.settle();
+    expect((await cps.planRestore(first)).conflicts).toEqual(['theirs.md']);
+  });
+
+  it("but not about quail's own renames, with or without an edit in the same call", async () => {
+    const { cwd, cps, first } = await project('lo-found-own', (cwd) => {
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src', 'x.ts'), 'x');
+      writeFileSync(join(cwd, 'b.txt'), 'b');
+    });
+    await toolCall(cps, () => writeFileSync(join(cwd, 'src', 'made.ts'), 'made by quail'));
+    await toolCall(cps, () => renameSync(join(cwd, 'src'), join(cwd, 'lib')));
+    await toolCall(cps, () => {
+      renameSync(join(cwd, 'b.txt'), join(cwd, 'c.txt'));
+      writeFileSync(join(cwd, 'c.txt'), 'b, edited in place');
+    });
+    await cps.settle();
+    expect((await cps.planRestore(first)).conflicts).toEqual([]);
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual(NONE);
+    expect(readdirSync(cwd).sort()).toEqual(['a.txt', 'b.txt', 'src']);
+    expect(readdirSync(join(cwd, 'src'))).toEqual(['x.ts']);
   });
 });
 

@@ -1,6 +1,15 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -131,6 +140,12 @@ const UNSIGNED = [
  */
 function shadowGitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
+}
+
+/** What beginTool hands to endTool: the work tree as staged before a tool call, and when the call began, in ms. */
+interface ToolMark {
+  tree: string;
+  began: number;
 }
 
 export class Checkpoints {
@@ -524,6 +539,45 @@ export class Checkpoints {
     }
   }
 
+  /**
+   * Of these paths, the ones the project ignored when the checkpoint was taken: git checks them against the
+   * .gitignore files the checkpoint holds, written out into an empty folder. It costs nothing until a rewind, and it
+   * covers names the list of keepIgnored can't have, since nothing stood under them yet (#363). All of the paths
+   * when git can't say.
+   */
+  private async ignoredThen(cp: Checkpoint, paths: string[]): Promise<string[]> {
+    if (!paths.length) return [];
+    let dir: string | undefined;
+    try {
+      const { stdout } = await this.git(['ls-tree', '-r', '--name-only', '-z', cp.sha]);
+      const rules = stdout.split('\0').filter((name) => /(^|\/)\.gitignore$/.test(name));
+      dir = mkdtempSync(join(this.gitDir, 'rules-'));
+      const own = { GIT_INDEX_FILE: join(dir, 'index') };
+      for (const chunk of chunks(rules)) {
+        const checkout = ['-C', dir, `--work-tree=${dir}`, '--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk];
+        await this.git(checkout, 20000, own);
+      }
+      const args = [`--git-dir=${this.gitDir}`, `--work-tree=${dir}`, 'check-ignore', '--no-index', '--stdin', '-z'];
+      const check = spawnSync('git', [...UNSIGNED, ...args], {
+        cwd: dir,
+        // The `./` keeps git from reading a name that starts with `:` as pathspec magic.
+        input: paths.map((path) => `./${path}\0`).join(''),
+        timeout: 20000,
+        encoding: 'utf8',
+        maxBuffer: 50_000_000,
+        env: shadowGitEnv(),
+      });
+      // It exits 1 when none of them is ignored.
+      if (check.error || check.stderr || (check.status !== 0 && check.status !== 1)) return paths;
+      const ignored = check.stdout.split('\0').filter(Boolean);
+      return ignored.map((path) => path.slice(2));
+    } catch {
+      return paths;
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   /** Where the paths quail's file tools replaced are recorded (see readReplaced), shared by every conversation. */
   private get replacedFile(): string {
     return join(this.gitDir, 'replaced.json');
@@ -814,14 +868,16 @@ export class Checkpoints {
    * endTool afterwards: what changed on disk in between is counted as quail's. Undefined when there is no turn to
    * attribute to, and endTool then does nothing.
    */
-  beginTool(): Promise<string | undefined> {
+  beginTool(): Promise<ToolMark | undefined> {
     return this.exclusive(async () => {
       if (!this.ready || !this.turnTree) return;
       try {
         await this.stage();
-        const before = (await this.git(['write-tree'])).stdout.trim();
-        await this.markUserChanges(before);
-        return before;
+        // Read here, not at the end: creation times can lag the clock by a few ms, and git still has work to do.
+        const began = Date.now();
+        const tree = (await this.git(['write-tree'])).stdout.trim();
+        await this.markUserChanges(tree);
+        return { tree, began };
       } catch {
         return; // unattributed: the call's changes look like the user's, so a rewind asks about them
       }
@@ -861,12 +917,47 @@ export class Checkpoints {
     return (await this.git(['hash-object', '-w', '--', file])).stdout.trim();
   }
 
+  /** Whether the file at `path` was made before `time` (ms). One that can't be read reads as made before. */
+  private bornBefore(path: string, time: number): boolean {
+    try {
+      return lstatSync(join(this.cwd, path)).birthtimeMs < time;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Of what changed during a tool call that began at `began`, the new paths whose file the call did not make: it was
+   * on disk before, and the call only brought it into view, by lifting an ignore rule or moving it out of an ignored
+   * folder (#363). It may be the owner's. A file the call renamed is told by what else the call did: a path went
+   * that had the same content, or this turn's checkpoint held this very file (the same inode) and some path went.
+   * When a path that went is one the user changed, its new name is theirs too.
+   */
+  private async foundNotMade(changes: Change[], began: number): Promise<string[]> {
+    const early = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE && this.bornBefore(c.path, began));
+    if (!early.length) return [];
+    const gone = changes.filter((c) => c.status === 'D');
+    const renamed = new Set(gone.filter((c) => !this.userTouched.has(c.path)).map((c) => c.wasId));
+    const found = early.filter((c) => !renamed.has(c.nowId)).map((c) => c.path);
+    const cp = this.list.at(-1);
+    if (!found.length || !cp || !gone.length || gone.some((c) => this.userTouched.has(c.path))) return found;
+    const held = await this.heldInodes(cp);
+    return found.filter((path) => {
+      try {
+        return !held?.has(this.identify(path).inode);
+      } catch {
+        return true;
+      }
+    });
+  }
+
   /**
    * Count the paths that changed since beginTool as quail's, at the content they had when the call finished. A file
-   * the user changes later in the turn then differs from that record and is a conflict. A failure leaves the paths
-   * unattributed, which only means a question at rewind time, never an overwrite.
+   * the user changes later in the turn then differs from that record and is a conflict. So is a file the call only
+   * brought into view (see foundNotMade), which is left out of the record. A failure leaves the paths unattributed,
+   * which only means a question at rewind time, never an overwrite.
    */
-  endTool(before: string | undefined): Promise<void> {
+  endTool(before: ToolMark | undefined): Promise<void> {
     return this.exclusive(async () => {
       const base = this.turnTree;
       if (!before || !base || !this.ready) return;
@@ -874,9 +965,12 @@ export class Checkpoints {
       try {
         await this.stage();
         const after = (await this.git(['write-tree'])).stdout.trim();
-        if (after === before) return;
+        if (after === before.tree) return;
+        const diff = ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', before.tree, after];
+        const changes = rawChanges((await this.git(diff)).stdout);
+        for (const path of await this.foundNotMade(changes, before.began)) this.userTouched.add(path);
         // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
-        const paths = (await this.names(['diff', before, after])).filter((p) => !this.userTouched.has(p));
+        const paths = changes.map((c) => c.path).filter((p) => !this.userTouched.has(p));
         if (!paths.length) return;
         const entries = new Map<string, string>();
         for (const chunk of chunks(paths)) {
@@ -1080,14 +1174,14 @@ export class Checkpoints {
    * replaced since, and its creation time is then new. So is a file one of quail's file tools replaced that was
    * there when the checkpoint was taken (see readReplaced), unless the checkpoint held the file that was replaced
    * under another name (quail renamed it, then edited it); if that record can't be read, every such file is kept.
-   * And so is a new file under a path the project ignored at the checkpoint (see keepIgnored): an editor that saves
-   * by rename gives an old file a new creation time, and nothing tells the two apart (#212). The exception is a file
-   * one of quail's file tools made there (`adopted`, and not replaced); a change to it since is a conflict, which the
-   * owner is asked about.
+   * And so is a new file under a path the project ignored at the checkpoint, by what was on disk then (keepIgnored)
+   * or by the checkpoint's own rules (ignoredThen): an editor that saves by rename gives an old file a new creation
+   * time, and nothing tells the two apart (#212). The exception is a file one of quail's file tools made there
+   * (`adopted`, and not replaced); a change to it since is a conflict, which the owner is asked about.
    *
-   * What this can't see: a file that was ignored at the checkpoint, or a nested repository's, that was replaced with
-   * a new file (as `sed -i` does) and then moved to another name; and a file first made during the turn under an
-   * ignore rule that matched nothing at the checkpoint. Once stageable, both read as made since.
+   * What this can't see: a file that was hidden from the checkpoint and has since been both replaced with a new one
+   * and moved to a name the checkpoint did not ignore. It reads as made since. When a tool call moved it, it is a
+   * conflict (see foundNotMade), unless it was replaced within that same call.
    */
   private async untouchedBy(cp: Checkpoint, changes: Change[]): Promise<Untouched> {
     const nested = new Set<string>();
@@ -1109,6 +1203,7 @@ export class Checkpoints {
     };
     const leftOut = new Set<string>();
     const older: { path: string; inode: number }[] = [];
+    const newer: string[] = [];
     const taken = BigInt(cp.time) * 1_000_000n;
     const replaced = this.readReplaced();
     const ignored = this.readIgnored(cp);
@@ -1131,11 +1226,15 @@ export class Checkpoints {
         const st = lstatSync(join(this.cwd, c.path), { bigint: true });
         // A creation time the file system does not keep reads as 0: older, so the file is kept.
         if (st.birthtimeNs <= taken) older.push({ path: c.path, inode: Number(BigInt.asUintN(32, st.ino)) });
-        else if (!this.adopted.has(c.path) && (!ignored || isUnderAny(c.path, ignored))) leftOut.add(c.path);
+        else if (!this.adopted.has(c.path)) {
+          if (!ignored || isUnderAny(c.path, ignored)) leftOut.add(c.path);
+          else newer.push(c.path);
+        }
       } catch {
         // gone since the staging: nothing to delete, nothing to keep
       }
     }
+    for (const path of await this.ignoredThen(cp, newer)) leftOut.add(path);
     if (older.length) {
       held ??= await this.heldInodes(cp);
       untouched.older = older.filter((f) => !held?.has(f.inode)).map((f) => f.path);
