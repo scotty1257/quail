@@ -1,4 +1,4 @@
-import { type WeatherDisplay, type WeatherKind, weatherKind } from '../../src/interaction/weather';
+import { type WeatherDay, type WeatherDisplay, type WeatherKind, weatherKind } from '../../src/interaction/weather';
 
 /**
  * What the weather card (views/WeatherView.tsx) writes, worked out from a forecast alone so a test can read the card
@@ -266,7 +266,10 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   const code = w.now?.code ?? today.code;
   const condition = conditionWord(code);
   const scene = w.now ? weatherKind(w.now.code, w.now.day) : weatherKind(today.code, true);
-  const chance = (d: { rain: number; code: number }) => `${d.rain}% chance of ${fallsAs(d.code)}`;
+  // Undefined when the forecast doesn't give a chance, which is not the same as 0%.
+  const chance = (d: WeatherDay) => (d.rain === undefined ? undefined : `${d.rain}% chance of ${fallsAs(d.code)}`);
+  const highAndChance = (d: WeatherDay) => [`high ${degrees(d.hi)}`, chance(d)].filter(Boolean).join(', ');
+  const todaysChance = chance(today);
 
   const lowest = Math.min(...w.days.map((d) => d.lo));
   const highest = Math.max(...w.days.map((d) => d.hi));
@@ -282,7 +285,7 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
   const facts: WeatherFact[] = one
     ? [
         ...(w.now ? [{ text: `Feels like ${degrees(w.now.feels)}` }] : []),
-        { text: chance(today), wet: true },
+        ...(todaysChance ? [{ text: todaysChance, wet: true }] : []),
         ...(w.now ? [{ text: `${w.now.wind} ${speed}`, icon: 'wind' as const }] : []),
         ...(today.sunrise ? [{ text: sunTime(today.sunrise, clock.locale), icon: 'sunrise' as const }] : []),
         { text: sunTime(today.sunset, clock.locale), icon: 'sunset' },
@@ -298,7 +301,7 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
         date: d.date,
         name: dayName(d.date, i, clock.locale, stale),
         kind: weatherKind(d.code, true),
-        ...(d.rain >= 20 ? { rain: `${d.rain}%` } : {}),
+        ...(d.rain !== undefined && d.rain >= 20 ? { rain: `${d.rain}%` } : {}),
         low: degrees(d.lo),
         high: degrees(d.hi),
       }));
@@ -306,16 +309,14 @@ export function weatherCard(w: WeatherDisplay, clock: CardClock): WeatherCardVie
 
   const said = [`${w.place}: ${degrees(temp)}, ${condition.toLowerCase()}.`];
   if (w.now) said.push(`Feels like ${degrees(w.now.feels)}.`);
-  if (one) said.push(`Low ${degrees(today.lo)}, high ${degrees(today.hi)}, ${chance(today)}.`);
+  if (one) said.push(`Low ${degrees(today.lo)}, ${highAndChance(today)}.`);
   if (w.now) said.push(`Wind ${w.now.wind} ${speed}.`);
   if (one && today.sunrise) said.push(`Sunrise ${sunTime(today.sunrise, clock.locale)}.`);
   if (one) said.push(`Sunset ${sunTime(today.sunset, clock.locale)}.`);
   w.days.forEach((d, i) => {
     if (one) return;
     const name = days[i].name;
-    said.push(
-      `${name}: ${conditionWord(d.code).toLowerCase()}, low ${degrees(d.lo)}, high ${degrees(d.hi)}, ${chance(d)}.`,
-    );
+    said.push(`${name}: ${conditionWord(d.code).toLowerCase()}, low ${degrees(d.lo)}, ${highAndChance(d)}.`);
   });
   if (age) said.push(`${age}.`);
 

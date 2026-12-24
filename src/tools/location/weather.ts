@@ -134,8 +134,10 @@ export const weatherTool = defineTool({
           month: 'short',
           day: 'numeric',
         });
+        const chance = d.precipitation_probability_max[i];
+        const rain = typeof chance === 'number' ? `, rain chance ${chance}%` : '';
         lines.push(
-          `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}, rain chance ${d.precipitation_probability_max[i] ?? 0}%, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
+          `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}${rain}, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
         );
       }
     const weather = buildWeatherDisplay({ place: p.town ?? p.label, reply: m, imperial: imp, at: Date.now() });

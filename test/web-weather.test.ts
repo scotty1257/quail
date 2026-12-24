@@ -274,6 +274,17 @@ describe('what a screen reader hears', () => {
     expect(summary).toContain('Fri 25 Dec: snow, low 28°, high 36°, 60% chance of snow.');
   });
 
+  it('leaves out a chance of rain the forecast does not give (#374)', () => {
+    const unknown = { ...ONE.days[0], rain: undefined };
+    const view = card({ ...ONE, days: [unknown] });
+    expect(view.facts.some((f) => f.wet)).toBe(false);
+    expect(view.summary).toContain('Low 42°, high 49°. Wind 12 mph.');
+    const days = card({ ...WEEK, days: [unknown, ...WEEK.days.slice(1)] });
+    expect(days.days[0]).not.toHaveProperty('rain');
+    expect(days.summary).toContain('Today, Sun 20 Dec: rain, low 42°, high 49°.');
+    expect(days.summary).not.toContain('undefined');
+  });
+
   it('reads the facts of a one-day card', () => {
     expect(card(ONE).summary).toBe(
       'Portland, Oregon: 46°, rain. Feels like 43°. Low 42°, high 49°, 85% chance of rain. Wind 12 mph. Sunrise 7:49. Sunset 16:30.',

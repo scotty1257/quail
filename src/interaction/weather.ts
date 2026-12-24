@@ -34,14 +34,15 @@ export interface WeatherNow {
 
 /**
  * One day of the forecast. `date` is YYYY-MM-DD, `sunrise` and `sunset` HH:MM, all in the place's own time, as
- * Open-Meteo gives them with `timezone=auto`. A forecast saved before 1.21 has no `sunrise`. `rain` is the day's highest chance of rain or snow, in percent.
+ * Open-Meteo gives them with `timezone=auto`. A forecast saved before 1.21 has no `sunrise`. `rain` is the day's highest
+ * chance of rain or snow, in percent, left out when the forecast doesn't give one.
  */
 export interface WeatherDay {
   date: string;
   code: number;
   hi: number;
   lo: number;
-  rain: number;
+  rain?: number;
   sunrise?: string;
   sunset: string;
 }
@@ -111,9 +112,18 @@ function readNow(v: unknown): WeatherNow | undefined {
 function readDay(v: unknown): WeatherDay | undefined {
   if (!isRecord(v) || !onlyKeys(v, DAY_KEYS)) return undefined;
   const { date, code, hi, lo, rain, sunrise, sunset } = v;
-  if (!isWeatherDate(date) || !isCode(code) || !isTemp(hi) || !isTemp(lo) || !inRange(rain, 0, 100)) return undefined;
+  if (!isWeatherDate(date) || !isCode(code) || !isTemp(hi) || !isTemp(lo)) return undefined;
+  if (rain !== undefined && !inRange(rain, 0, 100)) return undefined;
   if (!isSunTime(sunset) || (sunrise !== undefined && !isSunTime(sunrise))) return undefined;
-  return { date, code, hi, lo, rain, ...(sunrise === undefined ? {} : { sunrise }), sunset };
+  return {
+    date,
+    code,
+    hi,
+    lo,
+    ...(rain === undefined ? {} : { rain }),
+    ...(sunrise === undefined ? {} : { sunrise }),
+    sunset,
+  };
 }
 
 /**
@@ -199,7 +209,7 @@ export function buildWeatherDisplay(input: WeatherInput): WeatherDisplay | undef
     code: d.weather_code[i],
     hi: whole(d.temperature_2m_max[i]),
     lo: whole(d.temperature_2m_min[i]),
-    rain: whole(d.precipitation_probability_max[i] ?? 0),
+    rain: whole(d.precipitation_probability_max[i] ?? undefined),
     sunrise: timeOf(d.sunrise?.[i]),
     sunset: timeOf(d.sunset[i]),
   }));

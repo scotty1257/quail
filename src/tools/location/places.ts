@@ -6,11 +6,14 @@ import { type Nominatim, type Place, resolvePlace, sourceNote } from './geocode'
 import { getJson } from './http';
 import { fmtDistance, haversine } from './units';
 
-/** Everyday words → OpenStreetMap tags. Anything else is searched by name. */
+/** Everyday words → OpenStreetMap tags, without accents (plainWords). Anything else is searched by name. */
 const CATEGORIES: [RegExp, string][] = [
-  [/\b(coffee|cafe|café|coffee shop)s?\b/, 'amenity=cafe'],
+  // Before the words they are made of: a food bank is neither a restaurant nor a bank.
+  [/\bfood (bank|pantry|pantrie)s?\b/, 'social_facility=food_bank'],
+  [/\bfast food\b/, 'amenity=fast_food'],
+  [/\b(coffee|cafe|coffee shop)s?\b/, 'amenity=cafe'],
   [/\b(restaurant|food|dinner|lunch|eat|eats|place to eat)s?\b/, 'amenity=restaurant'],
-  [/\b(fast food|burger|takeaway|take-out|takeout)s?\b/, 'amenity=fast_food'],
+  [/\b(burger|takeaway|take-out|takeout)s?\b/, 'amenity=fast_food'],
   [/\b(bar|cocktail)s?\b/, 'amenity=bar'],
   [/\b(pub|brewery|breweries)s?\b/, 'amenity=pub'],
   [/\b(pharmacy|pharmacies|drugstore|chemist)s?\b/, 'amenity=pharmacy'],
@@ -84,6 +87,9 @@ const FILLER = new Set(
   ).split(' '),
 );
 
+/** A query in small letters without accents, as CATEGORIES has its words: "Café" is "cafe". */
+const plainWords = (what: string) => what.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').trim();
+
 /** What is left of a query once its category words, cuisines and filler are taken out; '' when it was only those. */
 function leftover(w: string): string {
   let rest = w;
@@ -101,7 +107,7 @@ function leftover(w: string): string {
  * business name and is searched whole.
  */
 export function placeFilter(what: string): PlaceFilter {
-  if (leftover(what.toLowerCase().trim())) return { name: what.trim() };
+  if (leftover(plainWords(what))) return { name: what.trim() };
   return categoryFilter(what) ?? { name: what.trim() };
 }
 
@@ -112,7 +118,7 @@ type PlaceFilter = { tag?: [string, string]; cuisine?: string; name?: string };
  * by name finds nothing, since a word of its own may be a description ("wifi cafe") and not part of a name.
  */
 export function categoryFilter(what: string): PlaceFilter | undefined {
-  const w = what.toLowerCase().trim();
+  const w = plainWords(what);
   const cuisine = CUISINES.find((c) => new RegExp(`\\b${c}\\b`).test(w));
   for (const [re, tag] of CATEGORIES) {
     if (re.test(w)) {
@@ -271,30 +277,41 @@ export const placesTool = defineTool({
     const search = async (f: PlaceFilter, text: string) => {
       let r = 0;
       let hits: Hit[] = [];
+      let searched = 0; // the widest radius a service has answered for
       for (const km of radii) {
         r = Math.round(km * 1000);
-        hits = (await nominatimNearby(text, f, center, r, ctx.signal).catch(() => [] as Hit[])).filter(
-          (x) => x.dist <= r * 1.05,
-        );
+        const quick = await nominatimNearby(text, f, center, r, ctx.signal).catch(() => undefined);
+        if (quick) searched = r;
+        hits = quick?.filter((x) => x.dist <= r * 1.05) ?? [];
         if (hits.length) break;
       }
       let unavailable = '';
       if (!hits.length) {
         try {
           hits = await overpassNearby(f, center, r, AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)]));
+          searched = r;
         } catch (e) {
           if (ctx.signal.aborted) throw e;
           unavailable =
             ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
         }
       }
-      return { r, hits, unavailable };
+      return { r: searched, hits, unavailable };
     };
     const first = placeFilter(what);
     let { r, hits, unavailable } = await search(first, what);
     // A name that finds nothing may be a description of a kind of place ("wifi cafe"): try the category it names.
-    const kind = first.name && !hits.length ? categoryFilter(what) : undefined;
+    const kind = first.name && r && !hits.length ? categoryFilter(what) : undefined;
     if (kind) ({ r, hits, unavailable } = await search(kind, what));
+    if (!r)
+      return {
+        output: [
+          `The search for "${what}" could not run: neither of the OpenStreetMap search services is answering right now.`,
+          'That does not mean there is none nearby. Tell the user, and try again in a few minutes.',
+        ].join(' '),
+        summary: 'search failed',
+        isError: true,
+      };
     const found = hits
       .filter((x) => x.dist <= r * 1.05)
       .sort((a, b) => a.dist - b.dist)

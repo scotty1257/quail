@@ -180,7 +180,7 @@ const weatherDisplaySchema = z.strictObject({
         code: weatherCode,
         hi: weatherTemp,
         lo: weatherTemp,
-        rain: z.number().min(0).max(100),
+        rain: z.number().min(0).max(100).optional(),
         sunrise: z.string().regex(SUN_TIME_PATTERN).optional(),
         sunset: z.string().regex(SUN_TIME_PATTERN),
       }),

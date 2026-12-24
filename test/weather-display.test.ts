@@ -40,6 +40,7 @@ describe('reading a weather value', () => {
     'a fraction of a degree and a percent': { ...one, days: [{ ...day, hi: 48.5, rain: 12.5 }] },
     'midnight and the last minute': { ...one, days: [{ ...day, sunset: '23:59' }] },
     'a forecast saved without its sunrise': { ...one, days: [{ ...day, sunrise: undefined }] },
+    'a day without a chance of rain': { ...one, days: [{ ...day, rain: undefined }] },
     'a leap day': { ...one, days: [{ ...day, date: '2028-02-29' }] },
     'an empty place': { ...one, place: '' },
     'a place of 40 emoji': { ...one, place: '😀'.repeat(40) },
@@ -79,6 +80,7 @@ describe('reading a weather value', () => {
     'day or night as a number': { ...one, now: { ...now, day: 1 } },
     'now missing its wind': { ...one, now: { temp: 45, feels: 41, code: 61, day: true } },
     'a high too cold': { ...one, days: [{ ...day, hi: -201 }] },
+    'a chance of rain that is null': { ...one, days: [{ ...day, rain: null }] },
     'a chance of rain over 100': { ...one, days: [{ ...day, rain: 101 }] },
     'a negative chance of rain': { ...one, days: [{ ...day, rain: -5 }] },
     'a day with no date': { ...one, days: [{ ...day, date: undefined }] },
@@ -170,10 +172,11 @@ describe('building a weather value from an Open-Meteo reply', () => {
     expect(built).not.toHaveProperty('now');
   });
 
-  it('reads a missing chance of rain as none, as the text the model reads does', () => {
+  it('leaves out a chance of rain the forecast does not give, as the text the model reads does (#374)', () => {
     const daily = { ...REPLY.daily, precipitation_probability_max: [null, 20] } as WeatherReply['daily'];
     const built = buildWeatherDisplay({ place: 'x', reply: { ...REPLY, daily }, imperial: true, at: AT });
-    expect(built?.days[0].rain).toBe(0);
+    expect(built?.days[0]).not.toHaveProperty('rain');
+    expect(built?.days[1].rain).toBe(20);
   });
 
   const BROKEN: Record<string, WeatherReply> = {

@@ -93,6 +93,15 @@ describe('the card for one day', () => {
     expect(facts[3]).toBe('Wind 12 km/h');
   });
 
+  it('leaves out a chance of rain the forecast does not give (#374)', () => {
+    const unknown = { ...day, rain: undefined };
+    const facts = weatherCard({ ...one, days: [unknown] }, { width: 80, now: AT }).facts.map(text);
+    expect(facts).toEqual(['46° rain', 'High 49°  Low 42°', 'Wind 12 mph']);
+    const rows = weatherCard({ ...week, days: [unknown, ...week.days.slice(1)] }, { width: 80, now: AT }).days;
+    expect(text(rows[0])).not.toMatch(/%|NaN/);
+    expect(text(rows[3])).toContain('60%');
+  });
+
   it('leads with the day when the forecast has no weather now', () => {
     const facts = weatherCard({ ...one, now: undefined }, { width: 80, now: AT }).facts.map(text);
     expect(facts).toEqual(['Rain', 'High 49°  Low 42°', '85% chance of rain']);

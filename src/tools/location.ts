@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { buildMapDisplay } from '../interaction/map';
-import { currentPlace, HERE, resolvePlace, sourceNote } from './location/geocode';
+import { currentPlace, isHere, resolvePlace, sourceNote } from './location/geocode';
 import { placesTool } from './location/places';
 import { routeTool } from './location/route';
 import { fmtDistance, haversine } from './location/units';
@@ -28,7 +28,7 @@ const locationTool = defineTool({
   async run({ place }, ctx) {
     const p = await resolvePlace(ctx.config, place, ctx.signal);
     const m = await meteo(p, 1, ctx.signal).catch(() => undefined);
-    const named = !!place && !HERE.test(place);
+    const named = !!place && !isHere(place);
     const lines = [
       `${named ? 'Place' : 'User location'}: ${p.label}${sourceNote(p)}`,
       `Coordinates: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`,

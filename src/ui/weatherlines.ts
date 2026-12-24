@@ -121,8 +121,10 @@ const BAR_MIN = 8;
 
 const deg = (v: number) => `${Math.round(v)}°`;
 const chanceOf = (day: WeatherDay) => (weatherKind(day.code, true) === 'snow' ? 'snow' : 'rain');
+/** A day's chance of rain as a whole number, 0 when the forecast doesn't give one. */
+const rainOf = (day: WeatherDay) => Math.round(day.rain ?? 0);
 /** A day's chance of rain is shown only from 20%, as on the page. */
-const showsRain = (day: WeatherDay) => Math.round(day.rain) >= 20;
+const showsRain = (day: WeatherDay) => rainOf(day) >= 20;
 
 function factLines(w: WeatherDisplay): WeatherLine[] {
   const today = w.days[0];
@@ -137,18 +139,19 @@ function factLines(w: WeatherDisplay): WeatherLine[] {
       { text: '  Low ', tone: 'muted' },
       { text: deg(today.lo), tone: 'text' },
     ],
-    [
-      { text: `${Math.round(today.rain)}%`, tone: 'accent' },
-      { text: ` chance of ${chanceOf(today)}`, tone: 'muted' },
-    ],
   ];
+  if (today.rain !== undefined)
+    lines.push([
+      { text: `${rainOf(today)}%`, tone: 'accent' },
+      { text: ` chance of ${chanceOf(today)}`, tone: 'muted' },
+    ]);
   if (w.now) lines.push([{ text: `Wind ${Math.round(w.now.wind)} ${w.imperial ? 'mph' : 'km/h'}`, tone: 'muted' }]);
   return lines;
 }
 
 /** A day as one sentence, for a screen reader: no columns or bar to read out. */
 function plainDay(day: WeatherDay, today: boolean): WeatherLine {
-  const rain = showsRain(day) ? `, ${Math.round(day.rain)}% chance of ${chanceOf(day)}` : '';
+  const rain = showsRain(day) ? `, ${rainOf(day)}% chance of ${chanceOf(day)}` : '';
   const word = KIND_WORD[weatherKind(day.code, true)].toLowerCase();
   return [
     { text: `${dayName(day.date, today)}: ${word}${rain}, low ${deg(day.lo)}, high ${deg(day.hi)}`, tone: 'text' },
@@ -184,7 +187,7 @@ function dayRows(days: readonly WeatherDay[], width: number, stale: boolean): We
     const end = Math.min(n, Math.max(at(d.hi), start + 1));
     const line: WeatherLine = [{ text: names[i].padEnd(nameW), tone: 'text' }];
     if (withWords) line.push({ text: words[i].padEnd(wordW), tone: 'text' });
-    const rain = showsRain(d) ? `${Math.round(d.rain)}%` : '';
+    const rain = showsRain(d) ? `${rainOf(d)}%` : '';
     if (rainW) line.push({ text: rain.padStart(4).padEnd(rainW), tone: 'accent' });
     line.push({ text: `${String(Math.round(d.lo)).padStart(loW)}° `, tone: 'muted' });
     if (start) line.push({ text: '─'.repeat(start), tone: 'faint' });

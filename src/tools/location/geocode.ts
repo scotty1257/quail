@@ -80,12 +80,23 @@ export async function currentPlace(c: Config, signal: AbortSignal): Promise<Plac
   return place;
 }
 
-/** What a model writes when it means the user's own location. */
-export const HERE = /^\s*(here|me|my location|current location|near me|nearby|where i am)?\s*$/i;
+/** Whose location a phrase means, the location itself, and the words a model puts in front of either. */
+const WHOSE = "(?:my|your|the user's|user's|the user|user)";
+const LOCATION = '(?:location|position|area|neighbou?rhood|city|town)';
+const AROUND = '(?:near|around|close to|by|at|from) ';
+const HERE = new RegExp(
+  `^(?:nearby|(?:${AROUND})?(?:here|me|where i am|${WHOSE} (?:current )?${LOCATION}|(?:the )?current ${LOCATION}))?$`,
+  'i',
+);
+
+/** Whether a place the model wrote means the user's own location: nothing, "here", "my current location", "around me". */
+export function isHere(place: string): boolean {
+  return HERE.test(place.replace(/’/g, "'").replace(/\s+/g, ' ').trim().replace(/\.$/, ''));
+}
 
 /** A place the model named, or the user's location when it named none ("here"). */
 export async function resolvePlace(c: Config, query: string | undefined, signal: AbortSignal): Promise<Place> {
-  if (!query || HERE.test(query)) return currentPlace(c, signal);
+  if (!query || isHere(query)) return currentPlace(c, signal);
   const near = await currentPlace(c, signal).catch(() => undefined);
   return geocode(query, signal, near);
 }
