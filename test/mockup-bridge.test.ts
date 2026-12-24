@@ -254,7 +254,7 @@ describe('the mockups bridge', () => {
     expect(reply.ok).toBe(true);
     expect(pane.changes().at(-1)?.mockups.open).toEqual({ set: 'login form', letter: 'A' });
     await turn(me, sessionId, 'this one');
-    expect(lastUser(fake.requests.at(-1))).toContain('Mockup open in the Mockups pane: login form A');
+    expect(lastUser(fake.requests.at(-1))).toContain('Current mockup: login form A');
   });
 
   it('mockup.picture with no picture waiting is stale', async () => {

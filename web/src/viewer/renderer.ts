@@ -224,6 +224,11 @@ export class PartRenderer {
     return this.objects !== undefined && this.scene !== undefined && !this.lost;
   }
 
+  /** Whether the browser has taken the WebGL context back and not given another yet. */
+  get contextLost(): boolean {
+    return this.lost;
+  }
+
   /** Whether a snapshot of the scene with mesh `sceneMeshId` can be drawn now (see canDraw). */
   canSnapshot(sceneMeshId: string | undefined): boolean {
     return (

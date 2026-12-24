@@ -17,6 +17,7 @@ import {
   readPortMessage,
   TERMINAL_MODULE,
   terminalKeyAction,
+  terminalOpen,
 } from '../terminal/pane';
 import { TERMINAL_FONT, TERMINAL_FONT_SIZE, type TerminalColors, terminalColors } from '../terminal/theme';
 import { useTheme } from '../theme';
@@ -166,6 +167,7 @@ export function TerminalPane({
   owner,
   draftFor,
   before,
+  onClosed,
 }: {
   terminal: TerminalBridge;
   /** The folder the shell starts in. */
@@ -176,6 +178,8 @@ export function TerminalPane({
   draftFor?: string;
   /** Holds the shell back until the app will open it in its folder (home's, whenReported). */
   before?: (cwd: string) => Promise<void>;
+  /** Called once the pane's Close button has closed it, not when the owner keeps a running command. */
+  onClosed?: () => void;
 }): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<LiveTerminal>();
@@ -239,7 +243,7 @@ export function TerminalPane({
             icon={<Icon icon={Attachment} />}
             onClick={attach}
           />
-          <CloseButton owner={owner} />
+          <CloseButton owner={owner} onClosed={onClosed} />
         </span>
       </div>
       {phase.kind === 'failed' && (
@@ -267,7 +271,11 @@ export function TerminalPane({
   );
 }
 
-function CloseButton({ owner }: { owner: string }): ReactNode {
+function CloseButton({ owner, onClosed }: { owner: string; onClosed?: () => void }): ReactNode {
+  const close = async () => {
+    await closeTerminal(owner);
+    if (!terminalOpen(owner)) onClosed?.();
+  };
   return (
     <IconButton
       size="sm"
@@ -275,7 +283,7 @@ function CloseButton({ owner }: { owner: string }): ReactNode {
       label="Close the terminal"
       tooltip="Close (⌃`)"
       icon={<Icon icon={Xmark} />}
-      onClick={() => void closeTerminal(owner)}
+      onClick={() => void close()}
     />
   );
 }

@@ -9,6 +9,8 @@ import { encodePart } from '../src/model3d/wire';
 import { RequestError } from '../web/src/connection';
 import { loadPutAway } from '../web/src/putaway';
 import type { ConversationState } from '../web/src/store';
+import { type LiveTerminal, liveTerminals } from '../web/src/terminal/live';
+import { LOST_WEBGL, NO_WEBGL } from '../web/src/viewer/snapshot';
 import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
 
 /*
@@ -23,6 +25,8 @@ const drawing = vi.hoisted(() => ({
   tried: 0,
   /** The browser gives no WebGL. */
   broken: false,
+  /** The browser gave WebGL and has taken it back. */
+  lost: false,
 }));
 vi.mock('../web/src/viewer/renderer', () => ({
   PartRenderer: class {
@@ -43,7 +47,10 @@ vi.mock('../web/src/viewer/renderer', () => ({
       this.meshId = undefined;
     }
     canSnapshot(sceneMeshId: string | undefined) {
-      return sceneMeshId !== undefined && sceneMeshId === this.meshId;
+      return !drawing.lost && sceneMeshId !== undefined && sceneMeshId === this.meshId;
+    }
+    get contextLost() {
+      return drawing.lost;
     }
     /** The "picture" is the id of the mesh it was drawn from. */
     capture() {
@@ -139,6 +146,7 @@ afterEach(async () => {
   drawing.made.length = 0;
   drawing.tried = 0;
   drawing.broken = false;
+  drawing.lost = false;
   loadPutAway(undefined);
 });
 afterAll(() => vi.unstubAllGlobals());
@@ -174,7 +182,7 @@ async function page(start: Partial<ConversationState> = {}) {
     capabilities: [],
     request: async (method: string, params: Record<string, unknown>) => {
       asked.push({ method, params });
-      return {};
+      return method === 'session.diff' ? { heading: 'No changes', patch: '' } : {};
     },
     requestBinary: () => {
       const meshId = state.viewer?.meshId as string;
@@ -238,13 +246,24 @@ async function page(start: Partial<ConversationState> = {}) {
   const reconnect = () => act(async () => change({ viewer: state.viewer && { ...state.viewer } }));
   const snapshots = () =>
     asked.filter((a) => a.method === 'viewer.snapshot').map(({ params }) => [params.snapshotId, params.png]);
+  /** The snapshots answered with a reason instead of a picture. */
+  const reasons = () =>
+    asked
+      .filter((a) => a.method === 'viewer.snapshot' && a.params.error !== undefined)
+      .map(({ params }) => [params.snapshotId, params.error]);
+  /** The label of the button that has the focus. */
+  const focused = () => win.document.activeElement?.getAttribute('aria-label');
   /** The labels of the buttons on the page that name `what`. */
   const buttons = (what: string) =>
     [...node.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? '').filter((l) => l.includes(what));
   const press = async (label: string) => {
     const button = [...node.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label);
     if (!button) throw new Error(`No button "${label}"`);
-    await act(async () => void button.dispatchEvent(new FakeEvent('click')));
+    // As a keyboard or a mouse does: the button has the focus when it is pressed.
+    await act(async () => {
+      button.focus();
+      button.dispatchEvent(new FakeEvent('click'));
+    });
   };
   /** Whether a pane is on the page. */
   const shows = (pane: '.view3d' | '.mockups-pane') => node.querySelector(pane) !== null;
@@ -264,6 +283,8 @@ async function page(start: Partial<ConversationState> = {}) {
     drop,
     reconnect,
     snapshots,
+    reasons,
+    focused,
     buttons,
     press,
     shows,
@@ -304,7 +325,7 @@ describe('a snapshot asked for right after opening a part', () => {
     ]);
   });
 
-  it('gets no answer from a page that cannot draw, so another can give one', async () => {
+  it('is answered with the reason by a page whose browser gives no WebGL', async () => {
     drawing.broken = true;
     const p = await page();
     await act(async () => {
@@ -312,7 +333,58 @@ describe('a snapshot asked for right after opening a part', () => {
       p.askSnapshot('first');
     });
     await p.partsArrive();
+    expect(p.reasons()).toEqual([['first', NO_WEBGL]]);
+    await act(async () => p.askSnapshot('second'));
+    expect(p.reasons()).toEqual([
+      ['first', NO_WEBGL],
+      ['second', NO_WEBGL],
+    ]);
+  });
+
+  it('is answered with the reason while the browser has taken WebGL back', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.partsArrive();
+    drawing.lost = true;
+    await act(async () => p.askSnapshot('first'));
+    expect(p.reasons()).toEqual([['first', LOST_WEBGL]]);
+  });
+
+  it('is answered with the reason when the engine refuses the part, and so is the next one', async () => {
+    const p = await page();
+    await act(async () => {
+      p.open('mesh-1');
+      p.askSnapshot('first');
+    });
+    await p.partsFail(new RequestError('tooLarge', "This part's mesh is 80 MB. Open a simpler part."));
+    const why = "the part could not be loaded: This part's mesh is 80 MB. Open a simpler part.";
+    expect(p.reasons()).toEqual([['first', why]]);
+    await act(async () => p.askSnapshot('second'));
+    expect(p.reasons()).toEqual([
+      ['first', why],
+      ['second', why],
+    ]);
+    // Another part is another matter: its snapshot waits for it.
+    await act(async () => {
+      p.open('mesh-2', 2);
+      p.askSnapshot('third');
+    });
+    expect(p.reasons()).toHaveLength(2);
+    await p.partsArrive();
+    expect(p.snapshots().at(-1)).toEqual(['third', 'mesh-2']);
+  });
+
+  it('waits for the part when only the connection dropped, which is no reason to give up', async () => {
+    const p = await page();
+    await act(async () => {
+      p.open('mesh-1');
+      p.askSnapshot('first');
+    });
+    await p.drop();
     expect(p.snapshots()).toEqual([]);
+    await p.reconnect();
+    await p.partsArrive();
+    expect(p.snapshots()).toEqual([['first', 'mesh-1']]);
   });
 });
 
@@ -440,7 +512,50 @@ describe('putting a pane away', () => {
     expect(p.snapshots()).toEqual([['new', 'mesh-2']]);
   });
 
-  it('tries once and stays silent when the browser cannot draw', async () => {
+  it('gives the focus to the button that brings a pane back when its own button closed it', async () => {
+    const p = await page({ status: { ...emptyConversation().status, mode: 'code' } });
+    await act(async () => {
+      p.open('m');
+      p.showMockup(5);
+    });
+    await p.press('Close the 3D viewer');
+    expect(p.focused()).toBe('Show the 3D viewer');
+    await p.press('Close the mockups');
+    expect(p.focused()).toBe('Show the mockups');
+    await p.press('Show the changes');
+    await p.press('Close the changes');
+    expect(p.focused()).toBe('Show the changes');
+  });
+
+  it('gives the focus to the corner once the terminal has closed, and leaves it when a running command is kept', async () => {
+    let may = false;
+    const running = { kind: 'running' as const };
+    const terminal: LiveTerminal = {
+      cwd: '/p',
+      element: win.document.createElement('div') as unknown as HTMLElement,
+      phase: running,
+      onAttach: () => {},
+      emulator: () => undefined,
+      watch: (fn) => {
+        fn(running);
+        return () => {};
+      },
+      mayEnd: async () => may,
+      end: () => {},
+    };
+    liveTerminals.acquire('s', () => terminal);
+    vi.stubGlobal('quailDesktop', { terminal: {}, onCommand: () => () => {} });
+    const p = await page({ status: { ...emptyConversation().status, cwd: '/p' } });
+    await p.press('Show the terminal');
+    await p.press('Close the terminal');
+    expect(p.focused()).toBe('Close the terminal');
+    may = true;
+    await p.press('Close the terminal');
+    expect(p.focused()).toBe('Show the terminal');
+    vi.stubGlobal('quailDesktop', undefined);
+  });
+
+  it('tries once and gives the reason when the browser cannot draw or the engine refuses the part', async () => {
     const p = await page();
     await act(async () => p.open('mesh-1'));
     await p.press('Close the 3D viewer');
@@ -449,7 +564,13 @@ describe('putting a pane away', () => {
     await act(async () => p.askSnapshot('first'));
     await p.partsArrive();
     await p.partsArrive();
-    expect(p.snapshots()).toEqual([]);
+    expect(p.reasons()).toEqual([['first', NO_WEBGL]]);
     expect(drawing.tried).toBe(1);
+    // The part is held by now, so another is opened to have one refused, and put away before it comes.
+    await act(async () => p.open('mesh-2', 2));
+    await p.press('Close the 3D viewer');
+    await act(async () => p.askSnapshot('second'));
+    await p.partsFail(new RequestError('untrusted', 'A deny rule covers it.'));
+    expect(p.reasons().at(-1)).toEqual(['second', 'the part could not be loaded: A deny rule covers it.']);
   });
 });

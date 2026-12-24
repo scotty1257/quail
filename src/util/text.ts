@@ -75,6 +75,18 @@ export function displayText(s: string): string {
 }
 
 /**
+ * Every control character, line breaks and the 8-bit ones (U+0085, U+009B) among them, and every format character:
+ * those nobody sees and those that turn the reading direction round. JSON.stringify leaves most of them as they are.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}]/gu;
+
+/** One line of untrusted text for the model, with a space for each character a reader would not see in it. */
+export const withoutUnseen = (line: string): string => line.replace(UNSEEN, ' ');
+
+/** Untrusted text for the model as one line: withoutUnseen, with runs of white space made one space. */
+export const plainLine = (text: string): string => withoutUnseen(text).replace(/\s+/g, ' ').trim();
+
+/**
  * An OSC or device string runs to its terminator (BEL, ST) or, as VT500-style parsers such as alacritty's end it, to
  * the next ESC or the end of the text: so the terminator is optional, and an OSC cut short by another escape
  * (`ESC ] 52;c;… ESC [ 0 m`) still goes. The escape that ended it is left for the next pattern.

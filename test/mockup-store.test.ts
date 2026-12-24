@@ -279,6 +279,19 @@ describe('mockup store', () => {
     expect(p.path.length).toBe(120);
     expect(p.path).not.toContain('\n');
   });
+
+  it('pointAt keeps no character of the page that is invisible, breaks a line or turns the text round', () => {
+    const s = storeWith({ x: ['A'] });
+    const text = 'Sign\u0085in\u202E \u200Bnow\u009b';
+    const p = pointAt(s, { set: 'x', letter: 'A', tag: 'button', text, path: `form\u2066 > ${text}` }).pointed!;
+    expect(p.text).toBe('Sign in now');
+    expect(p.path).toBe('form > Sign in now');
+  });
+
+  it('describeStore names the current version without saying a pane shows it, which only the page knows', () => {
+    const { store: s } = showVersion(emptyStore(), { name: 'toggle', html: '<p>x</p>', now: 1 });
+    expect(describeStore(s)).toBe('Mockups (1 set):\n- toggle: A (desktop)\nCurrent: toggle A');
+  });
 });
 
 describe('Mockups', () => {

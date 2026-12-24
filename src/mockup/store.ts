@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { plainLine } from '../util/text';
 
 /**
  * One conversation's mockups as plain data, and the pure functions that change them. Shared with the browser client,
@@ -350,8 +351,8 @@ export function pickVersion(s: MockupStore, set: string, letter: Letter): Mockup
   return { ...s, picks: { ...s.picks, [found.name]: letter } };
 }
 
-/** Text on one line, cut to `max` characters. */
-const oneLine = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
+/** Text on one line, with no character a reader would not see, cut to `max` characters. */
+const oneLine = (text: string, max: number) => plainLine(text).slice(0, max);
 
 /**
  * Records the element the owner pointed at. Its tag, text and path come from the mockup page, which the model wrote,
@@ -375,7 +376,10 @@ export function pointAt(s: MockupStore, p: Pointed): MockupStore {
   };
 }
 
-/** The list action's words: each set, its letters and widths, and the owner's pick. */
+/**
+ * The list action's words: each set, its letters and widths, the owner's pick, and the version opened last. Whether a
+ * pane shows that one only the page knows (the owner can put the pane away), so the words don't say it.
+ */
 export function describeStore(s: MockupStore): string {
   if (!s.sets.length) return 'No mockups yet.';
   const lines = s.sets.map((set) => {
@@ -383,6 +387,6 @@ export function describeStore(s: MockupStore): string {
     const pick = pickOf(s, set.name);
     return `- ${set.name}: ${versions}${pick ? `; picked by the user: ${pick}` : ''}`;
   });
-  const open = s.open ? [`Open in the Mockups pane: ${s.open.set} ${s.open.letter}`] : [];
+  const open = s.open ? [`Current: ${s.open.set} ${s.open.letter}`] : [];
   return [`Mockups (${s.sets.length} ${s.sets.length === 1 ? 'set' : 'sets'}):`, ...lines, ...open].join('\n');
 }

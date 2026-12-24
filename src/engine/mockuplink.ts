@@ -11,6 +11,7 @@ import {
   versionOf,
   WIDTHS,
 } from '../mockup/store';
+import { plainLine, withoutUnseen } from '../util/text';
 import { type KeepPlace, keepMockup } from './mockupkeep';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
@@ -94,10 +95,14 @@ const OUTLINE_LINE = new RegExp(
   ].join('|'),
 );
 
-/** The outline as the pane sent it when every line is one outlineOf writes; otherwise UNREADABLE_OUTLINE, whole. */
+/**
+ * The outline as the pane sent it when every line is one outlineOf writes, with a space for each character in a label
+ * that a reader would not see; otherwise UNREADABLE_OUTLINE, whole.
+ */
 export function checkedOutline(text: string): string {
   if (text === '') return text;
-  return text.split('\n').every((line) => OUTLINE_LINE.test(line)) ? text : UNREADABLE_OUTLINE;
+  const lines = text.split('\n');
+  return lines.every((line) => OUTLINE_LINE.test(line)) ? lines.map(withoutUnseen).join('\n') : UNREADABLE_OUTLINE;
 }
 
 interface Waiting {
@@ -333,7 +338,7 @@ function pngSize(text: string, width: number, contentHeight: number | undefined)
 }
 
 /** A pane's error on one line, without its full stop, so it reads as part of the sentence it is put in. */
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+const oneLine = (text: string) => plainLine(text).replace(/ ?\.$/, '');
 
 /** An ok reply to the mockup method named as M, checked against its declared result; every call names M. */
 const ok = <M extends MockupRequest['method'] = never>(result: NoInfer<MethodResult<M>>): MockupServed => ({

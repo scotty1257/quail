@@ -271,7 +271,7 @@ describe('mockup', () => {
     fake.script = [{ content: 'ok' }];
     await collect(s.run('what did I pick?', yes));
     const first = userText(fake.requests.at(-1)!);
-    expect(first).toMatch(/<context>[\s\S]*Mockup open in the Mockups pane: login form B[\s\S]*<\/context>/);
+    expect(first).toMatch(/<context>[\s\S]*Current mockup: login form B[\s\S]*<\/context>/);
     expect(first).toContain('The user picked login form B');
     expect(first).toContain(
       'In login form B the user pointed at: button "Sign in" at "form > button", as the mockup page reports it',
@@ -279,7 +279,9 @@ describe('mockup', () => {
     fake.script = [{ content: 'ok' }];
     await collect(s.run('and now?', yes));
     const second = userText(fake.requests.at(-1)!);
-    expect(second).toContain('Mockup open in the Mockups pane: login form B');
+    expect(second).toContain('Current mockup: login form B');
+    // Whether a pane shows it only the page knows: the owner may have put the pane away, or have none open.
+    expect(second).not.toContain('Mockups pane');
     expect(second).not.toContain('The user picked');
     expect(second).not.toContain('pointed at');
   });
@@ -291,9 +293,7 @@ describe('mockup', () => {
     fake.script = [{ content: 'ok' }];
     await collect(s.run('hi', yes));
     const text = userText(fake.requests.at(-1)!);
-    expect(text).toMatch(
-      /<context>\nMockup open in the Mockups pane: toggle row A\nThe user picked toggle row A\n<\/context>/,
-    );
+    expect(text).toMatch(/<context>\nCurrent mockup: toggle row A\nThe user picked toggle row A\n<\/context>/);
   });
 
   it('a session without mockups gets no mockup lines', async () => {

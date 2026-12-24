@@ -269,6 +269,8 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   );
   const closeViewer = useCallback(() => putAway(sessionId, 'viewer', opened), [sessionId, opened]);
   const closeMockups = useCallback(() => putAway(sessionId, 'mockups', drawn), [sessionId, drawn]);
+  /** The corner's button for each pane there is one for. */
+  const corner = useRef<Partial<Record<SidePane, HTMLElement | null>>>({});
   const viewerSource = useViewerSource(connection, conversations, sessionId, viewerAway);
   // Compare goes over the transcript when the owner asks.
   const mockupSource = useMockupSource(connection, conversations, sessionId);
@@ -378,6 +380,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         )}
         {!!state.viewer?.scene && (
           <IconButton
+            ref={(el: HTMLElement | null) => {
+              corner.current.viewer = el;
+            }}
             size="sm"
             variant="ghost"
             label={viewerAway ? 'Show the 3D viewer' : 'Hide the 3D viewer'}
@@ -388,6 +393,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         )}
         {!!state.mockups?.sets.length && (
           <IconButton
+            ref={(el: HTMLElement | null) => {
+              corner.current.mockups = el;
+            }}
             size="sm"
             variant="ghost"
             label={mockupsAway ? 'Show the mockups' : 'Hide the mockups'}
@@ -398,6 +406,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         )}
         {offersChanges && (
           <IconButton
+            ref={(el: HTMLElement | null) => {
+              corner.current.diff = el;
+            }}
             size="sm"
             variant="ghost"
             label={diffShown ? 'Hide the changes' : 'Show the changes'}
@@ -408,6 +419,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         )}
         {shell && (
           <IconButton
+            ref={(el: HTMLElement | null) => {
+              corner.current.terminal = el;
+            }}
             size="sm"
             variant="ghost"
             label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
@@ -599,9 +613,22 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     diff: offersChanges && diffShown,
     terminal: !!shell && terminalShown && !!cwd,
   });
+  /**
+   * What a pane's own Close button does. The button goes with the pane, which would leave the keyboard at the top of
+   * the page, so the focus goes to the corner's button that brings the pane back. The terminal does the same once it
+   * has closed (onClosed below): it asks first while a command runs, and may stay.
+   */
+  const closing = (pane: SidePane, close: () => void) => () => {
+    close();
+    corner.current[pane]?.focus();
+  };
   const paneFor = (pane: SidePane): ReactNode => {
     if (pane === 'viewer')
-      return viewerSource && <Viewer key={`viewer:${sessionId}`} source={viewerSource} onClose={closeViewer} />;
+      return (
+        viewerSource && (
+          <Viewer key={`viewer:${sessionId}`} source={viewerSource} onClose={closing('viewer', closeViewer)} />
+        )
+      );
     if (pane === 'mockups')
       return (
         mockupSource && (
@@ -609,7 +636,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             key={`mockups:${sessionId}`}
             source={mockupSource}
             onCompare={setComparing}
-            onClose={closeMockups}
+            onClose={closing('mockups', closeMockups)}
           />
         )
       );
@@ -620,13 +647,20 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           connection={connection}
           sessionId={sessionId}
           busy={state.status.busy}
-          onClose={closeDiff}
+          onClose={closing('diff', closeDiff)}
         />
       );
     return (
       shell &&
       cwd && (
-        <TerminalPane key={`terminal:${sessionId}`} terminal={shell} cwd={cwd} owner={sessionId} draftFor={sessionId} />
+        <TerminalPane
+          key={`terminal:${sessionId}`}
+          terminal={shell}
+          cwd={cwd}
+          owner={sessionId}
+          draftFor={sessionId}
+          onClosed={() => corner.current.terminal?.focus()}
+        />
       )
     );
   };

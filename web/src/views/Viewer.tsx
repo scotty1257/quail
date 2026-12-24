@@ -12,14 +12,14 @@ import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
-import type { Connection } from '../connection';
+import { type Connection, connectionDropped } from '../connection';
 import { Xmark } from '../icons';
 import type { Conversations } from '../store';
 import { getTheme, type Theme, useTheme } from '../theme';
 import { heldSnapshots, sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
-import { snapshotAnswer } from '../viewer/snapshot';
+import { LOST_WEBGL, NO_WEBGL, type SnapshotAnswer, snapshotAnswer, snapshotError } from '../viewer/snapshot';
 import { FlagBar, type FlagEditing, flagSave } from './FlagBar';
 
 /** How long the pane waits after the last hand move before telling the engine the camera. */
@@ -63,8 +63,9 @@ export function useViewerSource(
 
 /**
  * Answers snapshot requests with no pane on the page, each from a drawing made for it and freed after: a pane put away
- * holds no part and no graphics memory. The part is fetched when the first picture of it is asked for. As the pane
- * does, it stays silent when it can't draw, so another viewer can answer. Returns the way to stop.
+ * holds no part and no graphics memory. The part is fetched when the first picture of it is asked for. With no WebGL
+ * the answer says so, and one whose part can't be had is answered by the source (heldSnapshots). Returns the way to
+ * stop.
  */
 function answerUnseen(source: ViewerSource): () => void {
   let scene: Scene | undefined;
@@ -72,17 +73,17 @@ function answerUnseen(source: ViewerSource): () => void {
   let stopped = false;
   // One try for each: a source with heldSnapshots asks again after every fetch, this one's own included.
   const tried = new Set<string>();
-  /** The part didn't come, so a snapshot may still be waiting for it. */
-  let failed = false;
+  /** The connection dropped with the part on its way, so a snapshot may still be waiting for it. */
+  let lost = false;
   const offScene = source.onScene((next, nextMesh) => {
     scene = next;
     meshId = nextMesh;
-    if (!failed) return;
+    if (!lost) return;
     // As in the pane, the next scene (the one a reconnect brings) fetches it again. Once it is here the source asks
     // again for each snapshot still waiting (heldSnapshots).
-    failed = false;
-    source.fetchPart().catch(() => {
-      failed = true;
+    lost = false;
+    source.fetchPart().catch((e) => {
+      lost = connectionDropped(e);
     });
   });
   const offSnapshots = source.onSnapshotRequest((snapshotId, numbers) => {
@@ -92,11 +93,11 @@ function answerUnseen(source: ViewerSource): () => void {
       (part) => {
         if (stopped || !scene || part.meshId !== meshId) return;
         const answer = drawnOnce(part, scene, (r) => snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
-        if (answer) source.answerSnapshot(answer);
+        source.answerSnapshot(answer ?? snapshotError(snapshotId, NO_WEBGL));
       },
-      () => {
+      (e) => {
         tried.delete(snapshotId);
-        failed = true;
+        lost = connectionDropped(e);
       },
     );
   });
@@ -105,6 +106,23 @@ function answerUnseen(source: ViewerSource): () => void {
     offScene();
     offSnapshots();
   };
+}
+
+/**
+ * The pane's answer to a snapshot request: the picture while the part drawn is the scene's, or why the browser can't
+ * draw one. Undefined while the scene's part is not here yet.
+ */
+function answerFrom(
+  r: PartRenderer | undefined,
+  sceneMeshId: string | undefined,
+  snapshotId: string,
+  numbers: Scene['numbers'],
+): SnapshotAnswer | undefined {
+  // The renderer is made when the pane is, so with none the browser gave no WebGL.
+  if (!r) return snapshotError(snapshotId, NO_WEBGL);
+  if (r.contextLost) return snapshotError(snapshotId, LOST_WEBGL);
+  if (!r.canSnapshot(sceneMeshId)) return undefined;
+  return snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale));
 }
 
 /** What `draw` makes of a part and its scene with a renderer of its own; undefined when the browser gives no WebGL. */
@@ -132,10 +150,9 @@ function drawnOnce<T>(part: WirePart, scene: Scene, draw: (r: PartRenderer) => T
  * comes back shows the change. Hand moves go to the engine 150 ms after the
  * last one (at once when the pointer comes up), so the next snapshot is the view on screen. The clip controls set the
  * engine's clip with viewer.clip, and the pane draws the scene's clip, so a snapshot shows the cut the owner sees. It
- * answers the engine's snapshot requests only while it can draw (see canDraw): with no WebGL, a lost context, no part
- * or another mesh than the scene's, it stays silent so another viewer can answer. A source with heldSnapshots asks it
- * again once a part has loaded. `onClose` puts the pane away; the terminal's viewer window, which the owner closes as
- * a window, gives none.
+ * answers the engine's snapshot requests as soon as it can (see answerFrom): with a picture, or with why there can be
+ * none. A source with heldSnapshots asks it again once a part has loaded. `onClose` puts the pane away; the terminal's
+ * viewer window, which the owner closes as a window, gives none.
  */
 export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: () => void }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
@@ -339,13 +356,11 @@ export function Viewer({ source, onClose }: { source: ViewerSource; onClose?: ()
     };
   }, [source, redraw]);
 
-  // Snapshots: answered only while the part drawn is the scene's and the context is live; a failed drawing is not.
+  // Snapshots. A part still loading is not answered: the source asks again when it is here, or says why it isn't.
   useEffect(
     () =>
       source.onSnapshotRequest((snapshotId, numbers) => {
-        const r = renderer.current;
-        if (!r?.canSnapshot(sceneMesh.current)) return;
-        const answer = snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale));
+        const answer = answerFrom(renderer.current, sceneMesh.current, snapshotId, numbers);
         if (answer) source.answerSnapshot(answer);
         redraw();
       }),

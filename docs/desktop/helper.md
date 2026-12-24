@@ -179,8 +179,9 @@ this helper does not, and answers its methods `unavailable`.
   part as `encodePart` in `src/model3d/wire.ts` lays it out, read with `decodePart`. A part over 64 MiB, or a client
   that takes no binary, gets an error in words instead. Binary from a client is still an invalid frame.
 - `viewer.snapshot.requested` (event, never replayed) asks every following client to draw; the first `viewer.snapshot`
-  answer under its `snapshotId` wins, and a later or unknown one is answered `stale`. The engine gives up after 15
-  seconds.
+  picture under its `snapshotId` wins, and a later or unknown one is answered `stale`. A client that can't draw it
+  answers with `error`, which counts once every client that followed when it was asked has answered. The engine gives
+  up after 15 seconds, with the first such error if there is one.
 - `viewer.camera`, `viewer.clip` (the scene's clip shape, or null for none), `viewer.select` and `viewer.flag` carry
   the owner's actions, so a snapshot shows what the owner's pane shows. Piece names are checked against the
   open part first; an unknown one is an `invalid` reply and changes nothing.

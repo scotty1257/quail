@@ -237,16 +237,17 @@ const hasImageGen = (s: Session) => s.tools.some((t) => t.name === 'generate_ima
 const hasMockup = (s: Session) => s.tools.some((t) => t.name === MOCKUP_TOOL);
 
 /**
- * The mockups' lines for a message's <context>: the version open in the pane, the owner's picks, points and keeps
+ * The mockups' lines for a message's <context>: the version shown or opened last, the owner's picks, points and keeps
  * since the last message (once), and notices from restoring a saved store. Per message, never in the system prompt,
- * so showing a mockup doesn't change the cached prefix.
+ * so showing a mockup doesn't change the cached prefix. Whether a pane shows that version is not said: only the page
+ * knows, as the owner can put the pane away.
  */
 function mockupContext(s: Session, notices: string[]): string[] {
   const mockups = s.mockups;
   if (!mockups || !hasMockup(s)) return [];
   const lines: string[] = [];
   const open = mockups.store.open;
-  if (open) lines.push(`Mockup open in the Mockups pane: ${open.set} ${open.letter}`);
+  if (open) lines.push(`Current mockup: ${open.set} ${open.letter}`);
   lines.push(...mockups.takeOwnerNews());
   for (const notice of notices) lines.push(`Mockups: ${notice}`);
   return lines;

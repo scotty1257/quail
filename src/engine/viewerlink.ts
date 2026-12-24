@@ -7,6 +7,7 @@ import { addFlag, clipSchema, editFlag, removeFlag, type Scene, setClip } from '
 import type { SnapshotAnswer, Viewer3d, ViewerLink } from '../model3d/viewer';
 import { encodedPartBytes, encodePart } from '../model3d/wire';
 import { NO_VIEWER } from '../tools/view3d';
+import { plainLine } from '../util/text';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 import type { MethodResult } from './protocol/results';
@@ -61,6 +62,11 @@ export interface ViewerBridgeOptions {
 }
 
 interface Waiting {
+  /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
+  asked: number;
+  answers: number;
+  /** The first viewer's error, kept while another may still send a picture. */
+  error?: ModelError;
   resolve(answer: SnapshotAnswer): void;
   reject(error: ModelError): void;
 }
@@ -110,7 +116,8 @@ export class ViewerBridge implements ViewerLink {
   /**
    * Asks every client following the conversation to draw a snapshot; the first valid answer under this request's id
    * wins, and later ones are told it is stale. Rejects with a ModelError (the model reads it) when nobody follows,
-   * nobody answers within SNAPSHOT_TIMEOUT_MS, the turn is stopped, or the viewer reports an error.
+   * nobody answers within SNAPSHOT_TIMEOUT_MS, the turn is stopped, or no viewer could draw it: then with the reason
+   * the first one gave, once every client has answered or at the timeout.
    */
   snapshot(numbers: Scene['numbers'], signal: AbortSignal): Promise<SnapshotAnswer> {
     if (signal.aborted) return Promise.reject(new ModelError('The snapshot was stopped.'));
@@ -123,8 +130,9 @@ export class ViewerBridge implements ViewerLink {
         this.waiting.delete(snapshotId);
       };
       const timer = setTimeout(() => {
+        const held = this.waiting.get(snapshotId)?.error;
         done();
-        reject(new ModelError(NO_ANSWER));
+        reject(held ?? new ModelError(NO_ANSWER));
       }, SNAPSHOT_TIMEOUT_MS);
       const stopped = () => {
         done();
@@ -132,6 +140,8 @@ export class ViewerBridge implements ViewerLink {
       };
       signal.addEventListener('abort', stopped, { once: true });
       this.waiting.set(snapshotId, {
+        asked: this.o.viewers(),
+        answers: 0,
         resolve: (answer) => {
           done();
           resolve(answer);
@@ -234,14 +244,20 @@ export class ViewerBridge implements ViewerLink {
 
   /**
    * A viewer's answer to a snapshot request. One under an id that isn't waiting (unknown, answered, timed out) is
-   * stale and changes nothing. Otherwise it settles the snapshot: with the viewer's error, with an error when the
-   * picture or a piece name doesn't check out, or with the answer.
+   * stale and changes nothing. A picture settles the snapshot: with the answer, or with an error when the picture or a
+   * piece name doesn't check out. A viewer's own error is held, so another viewer's picture can still win; it settles
+   * the snapshot once every client that followed when it was asked has answered, or at the timeout.
    */
   private answer(p: Params<'viewer.snapshot'>): ViewerServed {
     const waiting = this.waiting.get(p.snapshotId);
     if (!waiting) return failure('stale', 'That snapshot was already answered or is no longer wanted.');
+    waiting.answers += 1;
     if (p.error !== undefined) {
-      waiting.reject(new ModelError(`The 3D viewer couldn't take the snapshot: ${oneLine(p.error)}. Try again.`));
+      // Trying again would mostly give the same; the tool puts the view in words under this.
+      waiting.error ??= new ModelError(
+        `The 3D viewer couldn't take the snapshot: ${oneLine(p.error)}. Use the view in words below.`,
+      );
+      if (waiting.answers >= waiting.asked) waiting.reject(waiting.error);
       return ok<'viewer.snapshot'>({ accepted: true });
     }
     let problem: string | undefined;
@@ -335,7 +351,7 @@ function sizeInWords(bytes: number): string {
 }
 
 /** A viewer's error on one line, so it reads as part of the sentence it is put in. */
-const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+const oneLine = (text: string) => plainLine(text).replace(/ ?\.$/, '');
 
 /** An ok reply to the viewer method named as M, checked against its declared result; every call names M. */
 const ok = <M extends ViewerRequest['method'] = never>(result: NoInfer<MethodResult<M>>): ViewerServed => ({

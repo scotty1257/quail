@@ -220,13 +220,53 @@ describe('snapshot through a viewer', () => {
     expect(count((await finished).sent.content, NO_ANSWER)).toBe(1);
   });
 
-  it('an answer with error "too large" is reported in words', async () => {
+  /** The owner's own client, which follows too, answers the request with `error`. */
+  async function ownerAnswers(c: Awaited<ReturnType<typeof conversation>>, error: string) {
+    const { snapshotId } = await waitFor(() => c.viewer.requests[0], 'the snapshot request');
+    await c.me.result('viewer.snapshot', {
+      sessionId: c.sessionId,
+      snapshotId,
+      visible: [],
+      hiddenFlags: [],
+      error,
+    });
+  }
+
+  it("a viewer's own error is reported in words as soon as every follower has answered", async () => {
     const c = await conversation({ behaviour: 'error', error: 'too large' });
-    const { sent, result } = await (await startSnapshot(c)).finished;
+    const started = Date.now();
+    const { finished } = await startSnapshot(c);
+    await waitFor(() => c.viewer.answerReplies[0], 'the error answer');
+    await ownerAnswers(c, 'no WebGL here');
+    const { sent, result } = await finished;
+    expect(Date.now() - started).toBeLessThan(SNAPSHOT_TIMEOUT_MS);
     expect(result.result.isError).toBe(true);
-    expect(sent.content).toMatch(/^The 3D viewer couldn't take the snapshot: too large\. Try again\./);
+    expect(sent.content).toMatch(
+      /^The 3D viewer couldn't take the snapshot: too large\. Use the view in words below\./,
+    );
     expect(sent.content).toMatch(/View: the iso view/);
     expect(sent.images).toBeUndefined();
+  });
+
+  it('a picture from one viewer wins over an error from another', async () => {
+    const c = await conversation({ behaviour: 'never' });
+    const { finished } = await startSnapshot(c);
+    await ownerAnswers(c, 'no WebGL here');
+    await c.viewer.answer(c.viewer.requests[0].snapshotId);
+    const { sent, result } = await finished;
+    expect(result.result.isError).toBeFalsy();
+    expect(sent.content).toMatch(/Visible: f1 30%/);
+  });
+
+  it('an error whose fellow followers never answer is the reason given at the timeout, on one plain line', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    const c = await conversation({ behaviour: 'error', error: 'no\u0085 WebGL\u009b31m\n he\u202Ere\u200B.' });
+    const { finished } = await startSnapshot(c);
+    await waitFor(() => c.viewer.answerReplies[0], 'the error answer');
+    vi.advanceTimersByTime(SNAPSHOT_TIMEOUT_MS);
+    const { sent } = await finished;
+    expect(sent.content).toContain("The 3D viewer couldn't take the snapshot: no WebGL 31m he re. Use the view");
+    expect(count(sent.content, NO_ANSWER)).toBe(0);
   });
 
   it("a picture that isn't a PNG, or a piece the part lacks, is the viewer's error and never reaches the model", async () => {

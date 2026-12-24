@@ -22,6 +22,11 @@ const MAX_HIDDEN_FLAGS = 200;
 /** The longest error an answer may carry. */
 const MAX_ERROR = 300;
 
+/** Why there is no picture, as the model reads it after "The 3D viewer couldn't take the snapshot: ". */
+export const NO_WEBGL = 'the browser could not start WebGL (its hardware acceleration may be off)';
+export const LOST_WEBGL = 'the browser has lost its 3D graphics for now';
+export const NOT_DRAWN = 'the browser could not draw the picture';
+
 /** What the renderer gives back for one capture: the PNG as base64, what it shows, and the flags it could not. */
 export interface Capture {
   png: string;
@@ -40,10 +45,10 @@ export interface SnapshotAnswer {
 
 /**
  * The answer for a snapshot: the capture at full resolution if its PNG fits, else once more at SMALLER_SCALE, else the
- * error 'too large', which is the picture's fault and would be the same from any viewer. A drawing that throws gets no
- * answer (undefined): any answer settles the snapshot, and another viewer may still be able to draw it.
+ * error 'too large'; NOT_DRAWN for a drawing that throws. An error takes no picture from another viewer: the engine
+ * holds it until every page has answered (src/engine/viewerlink.ts).
  */
-export function snapshotAnswer(snapshotId: string, capture: (scale: number) => Capture): SnapshotAnswer | undefined {
+export function snapshotAnswer(snapshotId: string, capture: (scale: number) => Capture): SnapshotAnswer {
   try {
     for (const scale of [1, SMALLER_SCALE]) {
       const c = capture(scale);
@@ -55,9 +60,9 @@ export function snapshotAnswer(snapshotId: string, capture: (scale: number) => C
           hiddenFlags: c.hiddenFlags.slice(0, MAX_HIDDEN_FLAGS),
         };
     }
-    return failed(snapshotId, 'too large');
+    return snapshotError(snapshotId, 'too large');
   } catch {
-    return undefined;
+    return snapshotError(snapshotId, NOT_DRAWN);
   }
 }
 
@@ -70,7 +75,8 @@ export function canDraw(s: { sceneMeshId?: string; partMeshId?: string; contextL
   return !s.contextLost && s.sceneMeshId !== undefined && s.partMeshId === s.sceneMeshId;
 }
 
-function failed(snapshotId: string, error: string): SnapshotAnswer {
+/** The answer that says why there is no picture, cut to what the engine takes. */
+export function snapshotError(snapshotId: string, error: string): SnapshotAnswer {
   return { snapshotId, visible: [], hiddenFlags: [], error: error.slice(0, MAX_ERROR) };
 }
 

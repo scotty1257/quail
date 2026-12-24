@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { canDraw, MAX_PNG_BASE64, pngBase64, SMALLER_SCALE, snapshotAnswer } from '../web/src/viewer/snapshot';
+import {
+  canDraw,
+  MAX_PNG_BASE64,
+  NOT_DRAWN,
+  pngBase64,
+  SMALLER_SCALE,
+  snapshotAnswer,
+  snapshotError,
+} from '../web/src/viewer/snapshot';
 
 const capture = (png: string, visible = [{ name: 'f1', share: 0.4 }]) => ({ png, visible, hiddenFlags: [] });
 
@@ -44,11 +52,15 @@ describe('the snapshot answer', () => {
     expect(snapshotAnswer('s', () => ({ ...capture('AAAA'), hiddenFlags: many }))?.hiddenFlags).toHaveLength(200);
   });
 
-  it('stays silent when drawing fails, so another viewer can answer', () => {
+  it('says so when drawing fails: the engine waits for the other viewers before it gives up', () => {
     const answer = snapshotAnswer('s', () => {
       throw new Error('the GPU went away');
     });
-    expect(answer).toBeUndefined();
+    expect(answer).toEqual({ snapshotId: 's', visible: [], hiddenFlags: [], error: NOT_DRAWN });
+  });
+
+  it('cuts a long reason to the 300 characters the engine takes', () => {
+    expect(snapshotError('s', 'x'.repeat(400)).error).toHaveLength(300);
   });
 
   it('pngBase64 strips the data URL prefix and refuses anything but a PNG', () => {

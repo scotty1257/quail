@@ -2,7 +2,8 @@ import type { ViewerState } from '../../../src/engine/protocol/results';
 import type { Camera } from '../../../src/model3d/camera';
 import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
-import type { Connection } from '../connection';
+import { type Connection, connectionDropped } from '../connection';
+import { snapshotError } from './snapshot';
 
 /**
  * The narrow interface the viewer pane depends on: the scene and the part in, the owner's actions and snapshot answers
@@ -149,17 +150,33 @@ const HELD_SNAPSHOT_MS = 15_000;
 
 /**
  * A source that asks the pane again, once the part has arrived, for each snapshot it was asked for and has not
- * answered. The pane stays silent while it can't draw (no pane yet, or the part still loading), which is right when
- * other viewers may answer, but the only one there is must not leave the snapshot to its timeout: the model often asks
- * in the same message that opened the part, and the terminal's viewer page is told of a waiting one as it connects. A
- * snapshot another viewer answered meanwhile is drawn here for nothing: the engine calls the second answer stale.
+ * answered. The pane stays silent while there is nothing to draw yet (no pane, or the part still loading), but must not
+ * leave the snapshot to its timeout: the model often asks in the same message that opened the part, and the terminal's
+ * viewer page is told of a waiting one as it connects. A snapshot another viewer answered meanwhile is drawn here for
+ * nothing: the engine calls the second answer stale.
+ *
+ * When the part can't be had (the engine refused it, or it can't be read), those snapshots are answered with why, and
+ * so is each one after until a part is fetched again. A dropped connection is no such answer: the next scene brings
+ * the part.
  */
 export function heldSnapshots<S extends ViewerSource>(source: S): S {
   const waiting = new Map<string, { numbers: Scene['numbers']; at: number }>();
   const listeners = new Set<(snapshotId: string, numbers: Scene['numbers']) => void>();
+  /** The part asked for last, and why it can't be had once that is known. */
+  let latest: Promise<WirePart> | undefined;
+  let refused: string | undefined;
+  const answerSnapshot: ViewerSource['answerSnapshot'] = (a) => {
+    waiting.delete(a.snapshotId);
+    source.answerSnapshot(a);
+  };
+  const giveReason = () => {
+    if (refused === undefined) return;
+    for (const snapshotId of [...waiting.keys()]) answerSnapshot(snapshotError(snapshotId, refused));
+  };
   source.onSnapshotRequest((snapshotId, numbers) => {
     waiting.set(snapshotId, { numbers, at: Date.now() });
     for (const fn of listeners) fn(snapshotId, numbers);
+    giveReason();
   });
   const askAgain = () => {
     for (const [snapshotId, w] of waiting) {
@@ -173,16 +190,20 @@ export function heldSnapshots<S extends ViewerSource>(source: S): S {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    answerSnapshot: (a) => {
-      waiting.delete(a.snapshotId);
-      source.answerSnapshot(a);
-    },
+    answerSnapshot,
     fetchPart: () => {
       const part = source.fetchPart();
+      latest = part;
+      refused = undefined;
       // After the pane's own handler has put the part in place, which runs in the same turn as this one.
       part.then(
         () => setTimeout(askAgain, 0),
-        () => {},
+        (e: Error) => {
+          // An older part's failure says nothing of the one now on its way.
+          if (part !== latest || connectionDropped(e)) return;
+          refused = `the part could not be loaded: ${e.message}`;
+          giveReason();
+        },
       );
       return part;
     },
