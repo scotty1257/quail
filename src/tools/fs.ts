@@ -376,7 +376,12 @@ async function searchWithRg(
     }
     const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
     lines.push(`${prefix}${m.line}:${m.text}`);
-    found.push({ path: shown, hit: { line: Number(m.line), text: m.raw, spans: m.spans } });
+    // Positions are converted only for the hits the card can take: the walk along a long line is not free.
+    if (found.length < CARD_MAX_HITS)
+      found.push({
+        path: shown,
+        hit: { line: Number(m.line), text: m.raw, spans: m.byteSpans && utf16Spans(m.raw, m.byteSpans) },
+      });
   }
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
   const skipped = unreadableNote(
@@ -390,7 +395,10 @@ async function searchWithRg(
   return {
     output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
     summary: countOf(lines.length, 'match', 'matches', overCap.length > 0 || !!stopped || !!dropped),
-    card: matchesCard(pattern, found, { partial: overCap.length > 0 || stopped || dropped > 0 }),
+    card: matchesCard(pattern, found, {
+      total: lines.length,
+      partial: overCap.length > 0 || stopped || dropped > 0 || skipped !== '',
+    }),
   };
 }
 
@@ -593,10 +601,12 @@ const rgText = (v: { text?: string; bytes?: string } | undefined) =>
  */
 export function utf16Spans(text: string, byteSpans: [number, number][]): [number, number][] {
   const wanted = new Set(byteSpans.flat());
+  const last = Math.max(0, ...wanted);
   const units = new Map<number, number>();
   let byte = 0;
   let unit = 0;
   for (const char of text) {
+    if (byte >= last) break;
     if (wanted.has(byte)) units.set(byte, unit);
     byte += Buffer.byteLength(char);
     unit += char.length;
@@ -615,12 +625,12 @@ interface RgMatch {
   line: number | string;
   text: string;
   raw: string;
-  spans?: [number, number][];
+  byteSpans?: [number, number][];
 }
 
 /**
  * The matches in `rg --json` output: file, line number and the line without its newline. A line that isn't UTF-8 comes
- * as bytes, whose positions don't fit the decoded string, so it has no spans; nor does one runRg shrank.
+ * as bytes, whose positions don't fit the decoded string, so it has none; nor does one runRg shrank.
  */
 function rgMatches(stdout: string): RgMatch[] {
   const out: RgMatch[] = [];
@@ -643,12 +653,7 @@ function rgMatches(stdout: string): RgMatch[] {
         text: raw.slice(0, 300),
         raw,
         // No line holds more highlights than the card has characters for.
-        spans:
-          byteSpans &&
-          utf16Spans(
-            raw,
-            byteSpans.slice(0, CARD_MAX_DESCRIPTION).map((m) => [m.start, m.end]),
-          ),
+        byteSpans: byteSpans?.slice(0, CARD_MAX_DESCRIPTION).map((m) => [m.start, m.end]),
       });
     } catch {}
   }
@@ -694,6 +699,8 @@ export function literalPattern(pattern: string): { re: RegExp; literal: boolean 
 async function grepFallback(pattern: string, target: string, cwd: string, blocked = blockedFiles({})) {
   const { re, literal } = literalPattern(pattern);
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
+  // Set when a file was not searched: the card stands in for the text, so it must not give its count as complete.
+  let skipped = false;
   async function findHits(search: RegExp) {
     const hits: string[] = [];
     const found: FoundMatch[] = [];
@@ -703,8 +710,13 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (!s || s.isSymbolicLink()) return;
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-      } else if (s.size < 2_000_000 && !blocked.test(p)) {
-        const text = await readFile(p, 'utf8').catch(() => '');
+      } else if (s.size >= 2_000_000) {
+        skipped = true;
+      } else if (!blocked.test(p)) {
+        const text = await readFile(p, 'utf8').catch(() => {
+          skipped = true;
+          return '';
+        });
         for (const [i, l] of text.split('\n').entries())
           if (search.test(l) && hits.length <= TOTAL_CAP) {
             hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
@@ -728,6 +740,6 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
   return {
     output: notes + (shown.join('\n') || 'No matches.') + note + blocked.note(),
     summary: countOf(shown.length, 'match', 'matches', !!cut),
-    card: matchesCard(pattern, found.slice(0, shown.length), { partial: cut }),
+    card: matchesCard(pattern, found.slice(0, shown.length), { partial: cut || skipped }),
   };
 }

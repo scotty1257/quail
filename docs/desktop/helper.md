@@ -367,10 +367,11 @@ A `tool_end` event's `result` may carry a `card`, for a client to draw. It has o
 - `list`: `{ of, items, changed?, more? }`. `of` is `todos`, `notes` or `memories`; `items` is 0 to 50 of
   `{ id, text, due?, done?, created? }`, `text` at most 500, `due` at most 80, `created` in milliseconds since 1970.
   `changed` is the id that was just added or ticked.
-- `matches`: `{ query?, files, total, more? }`. `files` is 1 to 30 of `{ path, hits }`, a `path` at most 1024, and
+- `matches`: `{ query?, files, total, more?, partial? }`. `files` is 1 to 30 of `{ path, hits }`, a `path` at most 1024, and
   `hits` of `{ line, text, spans? }`, at most 200 in all. `query` is at most 200 and `text` at most 300. `spans` are
   `[start, end]` offsets into `text` in UTF-16 units, in order and apart. `total` is every match found, and equals the
-  hits shown plus `more`.
+  hits shown plus `more`. With `partial` the search did not count everything (it stopped at a cap or left a file
+  unsearched), so `total` is only a floor.
 - `problems`: `{ items, more? }`, 1 to 50 of `{ file, line?, column?, severity, message, code? }`. `severity` is
   `error` or `warning`; `file` is at most 1024, `message` at most 300 and `code` at most 80.
 - `json`: `{ text }`, valid JSON of at most 65,536, nested at most 100 deep, whose strings and keys are all one line of
@@ -378,7 +379,7 @@ A `tool_end` event's `result` may carry a `card`, for a client to draw. It has o
 - `clock`: `{ at, zones }`. `at` is a moment in milliseconds since 1970; `zones` is 1 to 3 of `{ label, timeZone }`,
   `label` at most 80 and `timeZone` an IANA name.
 
-`cut` and `done` are only ever `true`, `numeric` likewise, and `more` is one or more. Lengths are in UTF-16 units.
+`cut`, `done` and `partial` are only ever `true`, `numeric` likewise, and `more` is one or more. Lengths are in UTF-16 units.
 Every string is one line with no control character and no mark that turns the reading direction round; only a table
 cell and a matched line may be empty. Like the map it is strict: a frame whose card has an unknown kind or key or a
 value out of range is refused. A failed call's result carries a card only when it is a `problems` card. The model never

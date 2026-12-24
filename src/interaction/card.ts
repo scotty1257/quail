@@ -125,7 +125,8 @@ export interface MatchFile {
 
 /**
  * `total` is every match found, `more` those this card leaves out: `total` less the hits shown. `partial` says the
- * search stopped counting at a cap, so `total` is a floor and there are matches beyond it.
+ * search stopped counting at a cap, or could not read or would not search a file, so `total` is a floor and there may
+ * be matches beyond it.
  */
 export interface MatchesCard {
   kind: 'matches';

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type MatchesCard, readCardDisplay } from '../src/interaction/card';
@@ -34,6 +34,7 @@ const denying = (cwd: string) => ({
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -51,6 +52,12 @@ describe('utf16Spans', () => {
     expect(utf16Spans('x'.repeat(300), [[400, 403]])).toEqual([]);
     expect(utf16Spans('abc', [[2, 9]])).toEqual([]);
     expect(utf16Spans('abc', [[1, 1]])).toEqual([]);
+  });
+
+  it('stops reading the line after the last offset it wants', () => {
+    const measured = vi.spyOn(Buffer, 'byteLength');
+    expect(utf16Spans('x'.repeat(10_000), [[0, 2]])).toEqual([[0, 2]]);
+    expect(measured.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });
 
@@ -130,6 +137,24 @@ describe.skipIf(!hasRg)('grep gives a card of its matches', () => {
     });
   });
 
+  it('converts no positions for the matches the card leaves out', async () => {
+    const files = Object.fromEntries([0, 1, 2, 3, 4, 5].map((f) => [`f${f}.ts`, 'match\n'.repeat(45)]));
+    const covered = `${'x'.repeat(2000)} match\n`.repeat(40);
+    const d = project({ ...files, 'secrets/s.txt': covered });
+    const measured = vi.spyOn(Buffer, 'byteLength');
+    await grep(d, { pattern: 'match' }, denying(d));
+    // Five characters for each of the 200 hits kept.
+    expect(measured.mock.calls.length).toBeLessThan(1100);
+  });
+
+  it('says its total is not complete when a file could not be read', async () => {
+    const d = project({ 'a.ts': 'oldName\n', 'b.ts': 'oldName\n' });
+    chmodSync(join(d, 'b.ts'), 0o000);
+    const r = await grep(d, { pattern: 'oldName' });
+    expect(r.output).toContain("(couldn't read: b.ts)");
+    expect(r.card).toMatchObject({ total: 1, partial: true });
+  });
+
   it('gives no card when nothing matched, or everything that did is covered', async () => {
     const d = project({ 'secrets/s.env': 'TOKEN=abc\n' });
     expect((await grep(d, { pattern: 'nothing' })).card).toBeUndefined();
@@ -172,6 +197,14 @@ describe('grep without rg gives a card too', () => {
       files: [{ path: 'a.ts', hits: [{ line: 1, text: 'oldName' }] }],
       total: 1,
     });
+  });
+
+  it('says its total is not complete when it skipped a file as too large, leaving the text as it was', async () => {
+    const d = project({ 'a.ts': 'oldName\n', 'big.txt': `oldName\n${'x'.repeat(2_000_000)}` });
+    vi.stubEnv('PATH', '');
+    const r = await grep(d, { pattern: 'oldName' });
+    expect(r.output).toBe('a.ts:1:oldName');
+    expect(r.card).toMatchObject({ total: 1, partial: true });
   });
 
   it('says its total is not complete when it stopped at the cap', async () => {

@@ -188,21 +188,27 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
   const every = new RegExp(re.source, 'g');
   const out: string[] = [];
   const found: FoundMatch[] = [];
+  let skipped = false;
   for (const f of projectFiles(ctx.cwd)) {
     const lines = await readLines(resolvePath(ctx.cwd, f));
-    if (!lines || lines.length > 20000) continue;
+    if (!lines) continue;
+    if (lines.length > 20000) {
+      skipped = true;
+      continue;
+    }
     // Checked only for files that match, so the note counts files that had something to show.
     if (lines.some((l) => re.test(l)) && blocked.test(resolvePath(ctx.cwd, f))) continue;
     lines.forEach((l, i) => {
       if (out.length >= TEXT_REFERENCES || !re.test(l)) return;
       out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
-      const spans = [...l.matchAll(every)].map((m): [number, number] => [m.index, m.index + name.length]);
+      const spans = [...l.matchAll(every)].map((m): [number, number] => [m.index, m.index + m[0].length]);
       found.push({ path: f, hit: { line: i + 1, text: l, spans } });
     });
     if (out.length >= TEXT_REFERENCES) break;
   }
-  // The search stops at the cap, so a full list cannot tell whether there was more.
-  return { text: out.join('\n'), card: matchesCard(symbol, found, { partial: out.length >= TEXT_REFERENCES }) };
+  // The search stops at the cap, so a full list cannot tell whether there was more; nor can one that skipped a file.
+  const partial = skipped || out.length >= TEXT_REFERENCES;
+  return { text: out.join('\n'), card: matchesCard(symbol, found, { partial }) };
 }
 
 /** The most errors and warnings diagnostics lists. */

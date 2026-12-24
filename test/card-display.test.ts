@@ -116,6 +116,7 @@ describe('reading a card', () => {
     list,
     'an empty list': { kind: 'list', of: 'notes', items: [] },
     matches,
+    'a partial total': { ...matches, partial: true },
     'a hit on an empty line': hitWith({ text: '', spans: undefined }) as MatchesCard,
     'JSON nested to the limit': { kind: 'json', text: nested(CARD_MAX_JSON_DEPTH) },
     'JSON with brackets inside its strings': { kind: 'json', text: JSON.stringify(['['.repeat(500)]) },

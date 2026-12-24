@@ -9,6 +9,8 @@ import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import { lspFor } from '../src/lsp';
 import type { LspClient } from '../src/lsp/client';
+import { diagnosticCode, formatDiagnostics } from '../src/lsp/diagnostics';
+import type { Diagnostic } from '../src/lsp/protocol';
 import { buildRepoIndex, tagFile } from '../src/repo/repomap';
 import { codeNavTool, locate, withWarmup } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
@@ -404,6 +406,25 @@ describe('code_nav cards', () => {
     });
   });
 
+  it('highlights what the text search matched, not the length of the name it was given', async () => {
+    const d = tempDir('nav-optional');
+    writeFileSync(join(d, 'a.ts'), 'name: string;\n');
+    const config = structuredClone(DEFAULTS);
+    config.lsp = { ts: 'off' };
+    const r = await nav(d, { action: 'references', symbol: 'name?', path: 'a.ts' }, { config });
+    expect(r.card).toMatchObject({ files: [{ hits: [{ text: 'name: string;', spans: [[0, 4]] }] }] });
+  });
+
+  it('says its total is not complete when the text search skipped a file as too long', async () => {
+    const d = project();
+    writeFileSync(join(d, 'long.ts'), 'parseThing();\n'.repeat(20_001));
+    const config = structuredClone(DEFAULTS);
+    config.lsp = { ts: 'off' };
+    const r = await nav(d, { action: 'references', symbol: 'parseThing' }, { config });
+    expect(r.card).toMatchObject({ partial: true });
+    expect(r.output).not.toContain('long.ts');
+  });
+
   it('counts the locations past the sixtieth', async () => {
     const d = project();
     server({ 'textDocument/references': Array.from({ length: 70 }, () => at(join(d, 'a.ts'), 0, 16, 26)) });
@@ -470,5 +491,23 @@ describe('code_nav cards', () => {
     const clean = await nav(d, { action: 'diagnostics', path: 'a.ts' });
     expect(clean.summary).toBe('clean');
     expect(clean.card).toBeUndefined();
+  });
+});
+
+describe('diagnostics text', () => {
+  it.each([
+    ['', 'a.ts:1:1: error ts : m'],
+    [null, 'a.ts:1:1: error ts null: m'],
+    [undefined, 'a.ts:1:1: error ts: m'],
+  ])('keeps the text of a code of %j as it was', (code, line) => {
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+    const diagnostic = { range, message: 'm', source: 'ts', code } as unknown as Diagnostic;
+    expect(formatDiagnostics('a.ts', [diagnostic])).toBe(line);
+  });
+
+  it('leaves an empty or null code out of the card', () => {
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+    for (const code of ['', null])
+      expect(diagnosticCode({ range, message: 'm', source: 'ts', code } as unknown as Diagnostic)).toBe('ts');
   });
 });
