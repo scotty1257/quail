@@ -1591,9 +1591,10 @@ export class Session {
     state: TurnState,
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
+    const empty = !assistant?.content.trim();
     // An empty reply is a failure mode of small models: it is retried once on the heavy model. Otherwise (no heavy
-    // model, or the heavy model also replied empty) the empty message is dropped and the user is told why the turn ended.
-    if (!assistant?.content.trim()) {
+    // model, or the heavy model also replied empty) the empty message is dropped.
+    if (empty) {
       // The reply was never sent: taking it back changes nothing the server has cached.
       this.conversation.apply({ kind: 'dropLast' });
       if (!state.escalated) {
@@ -1606,8 +1607,21 @@ export class Session {
           return 'again';
         }
       }
-      if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice(), ends: true };
     }
+    const outcome = yield* this.finishChecks(assistant, state, opts);
+    // Said last: a failing check or a Stop hook sends an empty reply back to work like any other, and that run may
+    // still finish. `ends` is a headless run's error, so it is only for a turn that is over.
+    if (empty && outcome === 'done' && !opts.signal.aborted)
+      yield { type: 'notice', text: await this.emptyReplyNotice(), ends: true };
+    return outcome;
+  }
+
+  /** What may send a reply without tool calls back for another step: see finishStep. */
+  private async *finishChecks(
+    assistant: Message | undefined,
+    state: TurnState,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
     if (this.ephemeral || opts.signal.aborted) return 'done';
     // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway. Only a
     // numbered list counts: an answer with bullet points is not a plan.
