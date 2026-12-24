@@ -29,6 +29,9 @@ export function contextColour(tone: Span['tone']): string {
   return colours[tone];
 }
 
+/** Fewer rows than this and the panel's lines need the two that its padding takes. */
+const PADDED_LEAST_ROWS = 14;
+
 /**
  * The /context panel: draws what contextScreen says and hands it the keys. The breakdown is the one read as it opened,
  * so a turn running behind it is neither watched nor disturbed.
@@ -42,14 +45,15 @@ export function ContextPanel({
   breakdown: ContextBreakdown;
   /** Columns for the panel's text. */
   width: number;
-  /** Lines the panel may take, its padding excluded. */
+  /** Rows the panel may take, its padding included. */
   rows: number;
   onClose: () => void;
 }) {
   const [state, setState] = useState(() => openContextState(breakdown));
   // Two keys can arrive before the next render; the second acts on what the first left.
   const latest = useRef(state);
-  const o: ContextScreenOptions = { width, rows, grid: !screenReader() };
+  const isPadded = rows >= PADDED_LEAST_ROWS;
+  const o: ContextScreenOptions = { width, rows: isPadded ? rows - 2 : rows, grid: !screenReader() };
   useKeyInput((_input, key) => {
     const next = contextKey(
       latest.current,
@@ -70,7 +74,7 @@ export function ContextPanel({
   const screen = contextScreen(state, o);
   const gap = screen.spaced ? 1 : 0;
   return (
-    <Panel bar={theme.accent} paddingY={1}>
+    <Panel bar={theme.accent} paddingY={isPadded ? 1 : 0}>
       <Text bold color={theme.cream}>
         {screen.title}
       </Text>

@@ -213,11 +213,11 @@ export const STATUS_TWO_ROW_MIN_COLUMNS = 60;
 export const STATUS_TWO_ROW_MIN_ROWS = 10;
 
 /**
- * Below this many rows the prompt box goes while quail asks something (before a call or an overwrite, or a question of
- * the model's): it takes no keys then, and its three rows are worth more to what is being answered. What was typed in
- * it stays.
+ * Below this many rows an open box (a question of quail's or the model's, a panel, a list) has the window to itself,
+ * but for the header and one row of the status bar. The prompt box takes no keys then, and its rows and those of the
+ * plan, the queue and the spinner are worth more to what is being read. What was typed in the prompt stays.
  */
-export const PROMPT_BESIDE_APPROVAL_MIN_ROWS = 20;
+export const PROMPT_BESIDE_BOX_MIN_ROWS = 20;
 
 /** How the fullscreen frame is split: whether the header shows, how many rows the status bar has, and what is left. */
 export interface ChromeLayout {
@@ -228,8 +228,9 @@ export interface ChromeLayout {
 
 /**
  * The rows of a `rows`×`columns` terminal left for the transcript once the fixed parts are placed: the header (one
- * row, fullscreen only, dropped on a short terminal), the input (`inputRows`, its box included), and the status bar
- * (a blank row above it, then one or two rows; the second is dropped when narrow or short).
+ * row, fullscreen only, dropped on a short terminal), the input (`inputRows`, its box included; none while another box
+ * has the window to itself), and the status bar (a blank row above it, then one or two rows; the second is dropped when
+ * narrow or short, or without the input).
  */
 export function chromeLayout(
   rows: number,
@@ -237,7 +238,8 @@ export function chromeLayout(
   o: { inputRows: number; fullscreen?: boolean },
 ): ChromeLayout {
   const header = o.fullscreen !== false && rows >= HEADER_MIN_ROWS;
-  const statusRows = columns >= STATUS_TWO_ROW_MIN_COLUMNS && rows >= STATUS_TWO_ROW_MIN_ROWS ? 2 : 1;
+  const isRoomy = columns >= STATUS_TWO_ROW_MIN_COLUMNS && rows >= STATUS_TWO_ROW_MIN_ROWS;
+  const statusRows = isRoomy && o.inputRows ? 2 : 1;
   const transcript = Math.max(0, rows - (header ? 1 : 0) - o.inputRows - 1 - statusRows);
   return { header, statusRows, transcript };
 }

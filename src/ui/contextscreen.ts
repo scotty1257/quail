@@ -93,7 +93,7 @@ export function contextKey(state: ContextState, key: ContextKey, o: ContextScree
   if (open) {
     if (key.escape || key.left) return { ...state, open: undefined };
     const step = key.up ? -1 : key.down ? 1 : 0;
-    const last = detailLines(state.breakdown, open.id, o.width).length - detailRoom(o);
+    const last = detailLines(state.breakdown, open.id, o.width).length - detailRoom(state.breakdown, open.id, o);
     return { ...state, open: { ...open, scroll: clamp(open.scroll + step, last) } };
   }
   if (key.escape) return 'close';
@@ -113,11 +113,13 @@ export function contextScreen(state: ContextState, o: ContextScreenOptions): Con
 
 function overviewScreen({ breakdown, cursor }: ContextState, o: ContextScreenOptions): ContextScreen {
   const rows = contextRows(breakdown);
-  const notes = contextNotes(breakdown);
   const headline = contextHeadline(breakdown);
   const footer = `↑↓ select${rows[cursor]?.parts.length ? ' · enter details' : ''} · esc close`;
-  // The title, the headline and the footer are always there; in a narrow window they wrap.
-  const room = Math.max(LIST_LEAST_ROWS, o.rows - 1 - textRows([headline, ...notes, footer], o.width));
+  // The title, the headline and the footer are always there; in a narrow window they wrap. The notes need rows to spare.
+  const left = (notes: string[]) => o.rows - 1 - textRows([headline, ...notes, footer], o.width);
+  const all = contextNotes(breakdown);
+  const notes = left(all) >= LIST_LEAST_ROWS ? all : [];
+  const room = Math.max(LIST_LEAST_ROWS, left(notes));
   const spaced = room >= rows.length + 2;
   const body = spaced ? room - 2 : room;
   const { shape, beside } = o.grid === false ? { beside: false } : gridShape(rows.length, o.width, body);
@@ -186,11 +188,31 @@ function numbered(parts: ContextPart[], budget: number, width: number): Span[][]
   });
 }
 
-/** Whether a list of parts has room for blank lines round it: after them it still shows its least rows. */
-const detailSpaced = (o: ContextScreenOptions) => o.rows >= 3 + 2 + LIST_LEAST_ROWS;
+const DETAIL_KEYS = '← or esc back';
+const DETAIL_SCROLL = `↑↓ scroll · ${DETAIL_KEYS}`;
 
-/** Lines a list of parts may take: the title, the headline and the footer are always there. */
-const detailRoom = (o: ContextScreenOptions) => Math.max(LIST_LEAST_ROWS, o.rows - 3 - (detailSpaced(o) ? 2 : 0));
+function detailWords(b: ContextBreakdown, id: ContextRow['id']): { title: string; size: string } {
+  const row = contextRows(b).find((r) => r.id === id);
+  return {
+    title: `Context: ${row?.name ?? ''}`,
+    size: `${shortTokens(row?.tokens ?? 0)} tokens, ${shareOf(row?.tokens ?? 0, b.budget)} of the usable context`,
+  };
+}
+
+/** Lines left for a list of parts: the title, the headline and the footer are always there, at their longest. */
+function detailLeft(b: ContextBreakdown, id: ContextRow['id'], o: ContextScreenOptions): number {
+  const { title, size } = detailWords(b, id);
+  return o.rows - textRows([title, `${size} · 88–88 of 88`, DETAIL_SCROLL], o.width);
+}
+
+/** Whether a list of parts has room for blank lines round it: after them it still shows its least rows. */
+const detailSpaced = (left: number) => left >= 2 + LIST_LEAST_ROWS;
+
+/** Lines a list of parts may take. */
+function detailRoom(b: ContextBreakdown, id: ContextRow['id'], o: ContextScreenOptions): number {
+  const left = detailLeft(b, id, o);
+  return Math.max(LIST_LEAST_ROWS, left - (detailSpaced(left) ? 2 : 0));
+}
 
 /** A row's parts; the messages add the biggest single ones, since "Tool results" alone doesn't say which to blame. */
 function detailLines(b: ContextBreakdown, id: ContextRow['id'], width: number): ContextLine[] {
@@ -209,21 +231,20 @@ function detailScreen(
   open: NonNullable<ContextState['open']>,
   o: ContextScreenOptions,
 ): ContextScreen {
-  const row = contextRows(b).find((r) => r.id === open.id);
+  const { title, size } = detailWords(b, open.id);
   const all = detailLines(b, open.id, o.width);
-  const visible = detailRoom(o);
+  const visible = detailRoom(b, open.id, o);
   const scroll = clamp(open.scroll, all.length - visible);
   const lines = all.slice(scroll, scroll + visible);
   const scrolls = all.length > visible;
-  const size = `${shortTokens(row?.tokens ?? 0)} tokens, ${shareOf(row?.tokens ?? 0, b.budget)} of the usable context`;
   return {
-    title: `Context: ${row?.name ?? ''}`,
+    title,
     headline: scrolls ? `${size} · ${scroll + 1}–${scroll + lines.length} of ${all.length}` : size,
     grid: [],
     beside: false,
     lines,
     notes: [],
-    footer: `${scrolls ? '↑↓ scroll · ' : ''}← or esc back`,
-    spaced: detailSpaced(o),
+    footer: scrolls ? DETAIL_SCROLL : DETAIL_KEYS,
+    spaced: detailSpaced(detailLeft(b, open.id, o)),
   };
 }

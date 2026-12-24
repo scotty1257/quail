@@ -735,6 +735,28 @@ describe('session host', () => {
     expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['iVBORw0KGgo=']);
   });
 
+  it('keeps a message that waits for the server out of a new conversation', async () => {
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const server = held();
+    fake.showing = server.until;
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const clear = async () => {
+      const req = request('command.invoke', { sessionId, line: '/clear' });
+      await host.handle(req);
+      return replyFor(req.requestId);
+    };
+    const sub = request('turn.submit', { sessionId, text: 'what is this?', images: ['iVBORw0KGgo='] });
+    const sent = host.handle(sub);
+    expect(await clear()).toMatchObject({ ok: false, error: { code: 'busy' } });
+    await host.handle(request('turn.interrupt', { sessionId }));
+    server.release();
+    await sent;
+    await waitForController('turn.ended');
+    expect(await clear()).toMatchObject({ ok: true });
+    await fake.idle();
+    expect(JSON.stringify(fake.requests)).not.toContain('what is this?');
+  });
+
   describe('images sent with a custom command (protocol 1.25)', () => {
     const lastImages = (request: unknown) =>
       (request as { messages: { role: string; images?: string[] }[] }).messages.filter((m) => m.role === 'user').at(-1)

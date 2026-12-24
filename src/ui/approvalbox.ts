@@ -121,6 +121,9 @@ export function approvalFit(words: ApprovalWords, o: { width: number; maxRows: n
   };
 }
 
+/** Whether an answer is cut to one line in a `folded` box while it isn't selected, so its number can't answer yet. */
+export const isAnswerCut = (option: string, width: number) => textRows([option], width - PANEL_EDGE) > 1;
+
 /** The box while a text box is open in it. The command being edited is in that box, so its preview may go. */
 function typingFit(
   { title, preview, reasons }: ApprovalWords,

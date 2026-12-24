@@ -36,6 +36,51 @@ describe('follow-up queue', () => {
     expect(shell).toHaveBeenCalledWith('npm test');
     expect(turn).not.toHaveBeenCalled();
   });
+  describe('a message that is still being readied', () => {
+    const run = () => ({ turn: vi.fn(), shell: vi.fn() });
+
+    it('keeps its place: nothing behind it starts first, and it starts as it was readied', () => {
+      const q = new FollowupQueue();
+      const place = { text: 'see @a.png', readying: true };
+      q.push(place);
+      q.push({ text: 'second' });
+      const to = run();
+      expect(drainNext(q, to)).toBe(false);
+      expect(q.isReadying).toBe(true);
+      expect(q.labels()).toEqual(['see @a.png', 'second']);
+      expect(q.settle(place, { text: 'see @a.png', images: ['AAAA'] })).toBe(true);
+      expect(drainNext(q, to)).toBe(true);
+      expect(to.turn).toHaveBeenLastCalledWith('see @a.png', expect.objectContaining({ images: ['AAAA'] }));
+      expect(q.labels()).toEqual(['second']);
+    });
+
+    it('leaves the queue when it is refused', () => {
+      const q = new FollowupQueue();
+      const place = { text: 'see @a.png', readying: true };
+      q.push(place);
+      q.push({ text: 'second' });
+      expect(q.settle(place, undefined)).toBe(true);
+      expect(q.labels()).toEqual(['second']);
+      expect(q.isReadying).toBe(false);
+    });
+
+    it('comes back as it was typed, and is not sent when it is ready after that', () => {
+      const q = new FollowupQueue();
+      const place = { text: 'the pasted text', typed: '[pasted #1 · 9 lines]', readying: true };
+      q.push(place);
+      expect(q.takeBack()).toBe('[pasted #1 · 9 lines]');
+      expect(q.settle(place, { text: 'the pasted text' })).toBe(false);
+      expect(q.length).toBe(0);
+    });
+
+    it('is the only one that comes back this way', () => {
+      const q = new FollowupQueue();
+      q.push({ text: 'ready' });
+      q.push({ text: 'see @a.png', readying: true });
+      expect(q.takeBack()).toBeUndefined();
+      expect(q.length).toBe(2);
+    });
+  });
   it('gives the newest follow-up back to edit', () => {
     const q = new FollowupQueue();
     q.push({ text: 'one' });

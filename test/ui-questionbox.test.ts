@@ -136,29 +136,30 @@ describe('fitting the question box in the rows it has', () => {
         expect(cut(row)).toBe(k < WORST.options.length);
       }
       expect(fit.rows[6]).toEqual([SOMETHING_ELSE]);
-      // Two rows of padding and one for the keys are the box's own.
-      expect(height(fit)).toBeLessThanOrEqual(SCREEN.maxRows - 3);
+      // The blank rows went first; one row is for the keys.
+      expect(fit.spaced).toBe(false);
+      expect(height(fit)).toBeLessThanOrEqual(SCREEN.maxRows - 1);
     }
   });
 
   it('cuts the question too when the option under the cursor would still not fit', () => {
-    const fit = questionLayout(WORST, { sel: 0, ...SCREEN });
+    const fit = questionLayout(WORST, { sel: 0, width: 77, maxRows: 13 });
     expect(cut(fit.title)).toBe(true);
     expect(fit.title.length).toBeGreaterThan(1);
-    const tight = questionLayout(WORST, { sel: 0, width: 77, maxRows: 12 });
+    const tight = questionLayout(WORST, { sel: 0, width: 77, maxRows: 10 });
     expect(cut(tight.title)).toBe(true);
     expect(cut(tight.rows[0])).toBe(true);
     expect(tight.title.length).toBeGreaterThanOrEqual(1);
     expect(tight.rows[0].length).toBeGreaterThanOrEqual(1);
-    expect(height(tight)).toBeLessThanOrEqual(12 - 3);
+    expect(height(tight)).toBeLessThanOrEqual(10 - 1);
   });
 
   it('leaves room for the text box while an answer is typed', () => {
     const fit = questionLayout(WORST, { sel: 6, typing: true, ...SCREEN });
     expect(fit.rows.slice(0, 6).every((row) => row.length === 1 && cut(row))).toBe(true);
     expect(fit.rows[6]).toEqual([SOMETHING_ELSE]);
-    // Two rows of padding, one that says what to do and three for the text box.
-    expect(height(fit)).toBeLessThanOrEqual(SCREEN.maxRows - 6);
+    // One row says what to do and three are for the text box.
+    expect(height(fit)).toBeLessThanOrEqual(SCREEN.maxRows - 4);
   });
 
   it('keeps every row inside the columns it has: the title in the box, an option after its number', () => {

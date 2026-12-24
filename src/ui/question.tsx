@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
 import { useKeyInput, useShownFor } from './keyinput';
-import { questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
+import { isRowCut, questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
 import { theme } from './theme';
 import { canAnswerApproval } from './typeahead';
 import { PANEL_EDGE } from './viewport';
@@ -58,16 +58,23 @@ export function Question({
   const { sel, typing, list } = box.current;
   const shownFor = useShownFor(list);
   const question = req.question;
+  const fit = question && questionLayout(question, { sel, typing, width, maxRows });
 
   useKeyInput(
     (input, key) => {
       const now = box.current;
       // The text box may have opened on a key from this same read; what follows it is not for the list.
-      if (!question || now.typing) return;
+      if (!question || !fit || now.typing) return;
       const action = questionAction(input, key, now.sel, question);
       if (!action) return;
       if ('move' in action) return show({ sel: action.move });
       if (!canAnswerApproval(key, shownFor())) return;
+      // A number picks what has been read. An option that is cut shows whole once it is selected: then its number, or
+      // Enter, picks it, as a new press after the usual moment to read it.
+      if ('pick' in action && action.pick - 1 !== now.sel) {
+        const row = action.pick - 1;
+        if (isRowCut(question, row, fit, width)) return show({ sel: row, list: {} });
+      }
       if ('pick' in action) onAnswer({ pick: action.pick });
       else if ('other' in action) show({ sel: question.options.length, typing: true });
       else onAnswer('no');
@@ -85,14 +92,13 @@ export function Question({
     { isActive: typing },
   );
 
-  if (!question) return null;
-  const fit = questionLayout(question, { sel, typing, width, maxRows });
+  if (!question || !fit) return null;
   return (
     <Box
       flexDirection="column"
       backgroundColor={theme.panel}
       paddingX={1}
-      paddingY={1}
+      paddingY={fit.spaced ? 1 : 0}
       marginBottom={1}
       borderStyle="bold"
       borderTop={false}
@@ -103,16 +109,18 @@ export function Question({
       <Text bold color={theme.accent}>
         {fit.title.join('\n')}
       </Text>
-      {fit.rows.map((lines, k) => (
-        <Box key={k}>
-          {/* The cursor and number keep their width, so a long option wraps under its own first word. */}
-          <Box flexShrink={0}>
-            <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
-            <Text color={k === sel && !typing ? theme.cream : theme.muted}>{k + 1}. </Text>
+      {fit.rows.map((lines, k) =>
+        lines.length ? (
+          <Box key={k}>
+            {/* The cursor and number keep their width, so a long option wraps under its own first word. */}
+            <Box flexShrink={0}>
+              <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
+              <Text color={k === sel && !typing ? theme.cream : theme.muted}>{k + 1}. </Text>
+            </Box>
+            <Text color={k === sel && !typing ? theme.cream : theme.muted}>{lines.join('\n')}</Text>
           </Box>
-          <Text color={k === sel && !typing ? theme.cream : theme.muted}>{lines.join('\n')}</Text>
-        </Box>
-      ))}
+        ) : null,
+      )}
       {typing ? (
         <Box flexDirection="column">
           <Text color={theme.muted}>{TYPE_HINT}</Text>
@@ -125,9 +133,9 @@ export function Question({
             placeholder="your answer"
           />
         </Box>
-      ) : (
+      ) : fit.hint ? (
         <Text color={theme.faint}>{questionHint(question)}</Text>
-      )}
+      ) : null}
     </Box>
   );
 }

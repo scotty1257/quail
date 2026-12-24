@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { Box, type Key, Text, useApp } from 'ink';
-import { useEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import { folded } from '../store/match';
 import { promptText } from '../util/text';
@@ -43,6 +43,8 @@ export interface InputProps {
   onSuggesting?: (on: boolean) => void;
   /** ↑ in an empty input: take back the last queued follow-up (returns its text), if any. */
   recall?: () => string | undefined;
+  /** Filled in by the box: puts a message that was sent, and taken back, in front of the draft. */
+  putBack?: RefObject<((text: string) => void) | null>;
   /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
   pasteImage?: () => string | undefined;
   /** Show • for each character (API keys). */
@@ -86,6 +88,10 @@ const TEXT_EDGE = 2;
 
 export { expandPastes } from '../interaction/input';
 
+/** Why ctrl+g does nothing in a box that hides what is typed. */
+const NO_EDITOR = 'no editor here: it would save your key in a file';
+const NO_IMAGE = 'no image on the clipboard (copy one, or drag a file in)';
+
 /** Pastes kept after a send. */
 const KEPT_PASTES = 20;
 
@@ -128,6 +134,7 @@ export function TextInput({
   initialValue = '',
   mask,
   recall,
+  putBack,
   pasteImage,
   onChange,
   prompt = '›',
@@ -149,12 +156,13 @@ export function TextInput({
   const walk = useRef(HISTORY_START);
   // First esc arms clearing; a second within 800 ms clears (and ↑ brings it back).
   const [escArmed, escArmedNow, setEscArmed] = useKeyState(false);
-  const [noImage, setNoImage] = useState(false);
+  // Shown for a moment: why a key did nothing.
+  const [note, setNote] = useState('');
   useEffect(() => {
-    if (!noImage) return;
-    const t = setTimeout(() => setNoImage(false), 2500);
+    if (!note) return;
+    const t = setTimeout(() => setNote(''), 2500);
     return () => clearTimeout(t);
-  }, [noImage]);
+  }, [note]);
   const escTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(escTimer.current), []);
   // ctrl+r: searching history. `skip` steps to older matches; `before` is restored on esc.
@@ -229,6 +237,13 @@ export function TextInput({
     pastes.current.set(id, text);
     insert(chip);
   };
+
+  // A message taken back goes in front of what was being typed, which stays.
+  useImperativeHandle(putBack, () => (text: string) => {
+    const draft = searchNow()?.before ?? v.current;
+    setSearch(null);
+    set(draft ? `${text}\n${draft}` : text);
+  });
 
   const heldSinceBefore = useHeldSinceBefore(active);
 
@@ -371,6 +386,8 @@ export function TextInput({
           case 'j':
             return insert('\n');
           case 'g': {
+            // The editor works on a file, where a key would be readable, also after a crash.
+            if (mask) return setNote(NO_EDITOR);
             // Write the message in $EDITOR; paste chips are expanded so the editor shows the real text.
             const draft = expandPastes(s, pastes.current);
             void suspendTerminal(async () => {
@@ -382,7 +399,7 @@ export function TextInput({
           case 'v': {
             const path = pasteImage?.();
             if (path) insert(`${s && !/\s$/.test(s.slice(0, c)) ? ' ' : ''}${path} `);
-            else setNoImage(true);
+            else setNote(NO_IMAGE);
             return;
           }
           case 'b':
@@ -464,6 +481,8 @@ export function TextInput({
   }
   const view = inputView(rendered, lead, { width: textWidth, max: maxLines, top: textTop.current });
   textTop.current = view.top;
+  // In the box's last row, so that a note adds none and pushes nothing off a short screen.
+  const under = note || (view.below ? `  ↓ ${view.below} more` : '');
   const count = comp?.items.length ?? 0;
   const selShown = Math.min(sel, Math.max(0, count - 1));
   const listRows = Math.max(1, Math.min(SUGGESTION_ROWS, maxRows - view.rows.length - TEXT_EDGE - SUGGESTION_EDGE));
@@ -480,7 +499,7 @@ export function TextInput({
         backgroundColor={theme.panel}
         paddingX={1}
         paddingTop={view.above ? 0 : 1}
-        paddingBottom={view.below ? 0 : 1}
+        paddingBottom={under ? 0 : 1}
         flexDirection="column"
         borderStyle="bold"
         borderTop={false}
@@ -495,13 +514,12 @@ export function TextInput({
             <Text>{l}</Text>
           </Box>
         ))}
-        {view.below ? <Text color={theme.faint}>{`  ↓ ${view.below} more`}</Text> : null}
+        {under ? (
+          <Text color={theme.faint} wrap="truncate-end">
+            {under}
+          </Text>
+        ) : null}
       </Box>
-      {noImage ? (
-        <Box paddingLeft={2}>
-          <Text color={theme.faint}>no image on the clipboard (copy one, or drag a file in)</Text>
-        </Box>
-      ) : null}
       {dictation.line ? (
         <Box paddingLeft={2}>
           <Text wrap="truncate-end" color={dictation.state.kind === 'recording' ? theme.err : theme.accent}>

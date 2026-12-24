@@ -54,6 +54,7 @@ beforeEach(async () => {
 
 const ESC = '\x1b';
 const CTRL_C = '\x03';
+const CTRL_G = '\x07';
 const CHECKING = 'Checking the key…';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -147,6 +148,20 @@ describe('/connect in the terminal app', { timeout: 30_000 }, () => {
       expect(loadHistory()).toEqual(['/connect openrouter']);
       expect(a.plain()).toContain('› sk-ahead');
       expect(check.asked).toBe(0);
+    } finally {
+      a.stop();
+    }
+  });
+
+  it('opens no editor on a key, which would put it in a file, and says why', async () => {
+    const opened = join(mkdtempSync(join(tmpdir(), 'quail-app-connect-editor-')), 'opened');
+    vi.stubEnv('VISUAL', `touch ${opened} &&  true`);
+    const a = await connecting();
+    try {
+      a.press(CTRL_G);
+      await until(() => a.plain().includes('no editor here: it would save your key in a file'), 'the reason');
+      expect(existsSync(opened)).toBe(false);
+      expect(a.plain()).toContain('key ••••');
     } finally {
       a.stop();
     }

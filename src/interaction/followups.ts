@@ -1,7 +1,8 @@
 /**
- * Follow-ups typed while quail is busy. Each keeps everything it was typed with (images, and a custom command's
- * model and think setting), so it runs the same as it would have run at once. The queue drains one item each
- * time quail goes idle: after a turn, a `/compact` or a `!cmd`.
+ * What was sent and hasn't started: follow-ups typed while quail is busy, and a message that is still being readied,
+ * which can wait for the model's server (an image). Each has its place from the moment it is sent, and keeps everything
+ * it was typed with (images, and a custom command's model and think setting), so it runs the same as it would have run
+ * at once. The queue drains one item each time quail goes idle: after a turn, a `/compact` or a `!cmd`.
  */
 export interface Followup {
   /** What is sent to the model, or the shell command for a `!cmd`. */
@@ -21,6 +22,8 @@ export interface Followup {
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
   shell?: boolean;
+  /** Not ready to be sent yet: it holds its place, and nothing behind it starts, until `settle`. */
+  readying?: boolean;
 }
 
 /** The run options a follow-up carries into `runTurn`. */
@@ -43,9 +46,31 @@ export class FollowupQueue {
     this.items.push(f);
   }
 
-  /** The oldest follow-up, removed: the next to run. */
+  /** The oldest follow-up, removed: the next to run. Undefined while it is being readied. */
   take(): Followup | undefined {
-    return this.items.shift();
+    return this.isReadying ? undefined : this.items.shift();
+  }
+
+  /** Whether the next to run is still being readied, so that nothing can start. */
+  get isReadying(): boolean {
+    return !!this.items[0]?.readying;
+  }
+
+  /**
+   * Ends the readying of `place`: `ready` stands where it stood, or nothing when it can't be sent. False when it had
+   * been taken back to edit meanwhile, and then nothing changes.
+   */
+  settle(place: Followup, ready: Followup | undefined): boolean {
+    const at = this.items.indexOf(place);
+    if (at < 0) return false;
+    this.items.splice(at, 1, ...(ready ? [ready] : []));
+    return true;
+  }
+
+  /** The oldest follow-up if it is still being readied, removed, as the text to put back in the input box. */
+  takeBack(): string | undefined {
+    const f = this.isReadying ? this.items.shift() : undefined;
+    return f && asTyped(f);
   }
 
   /** The newest follow-up, removed, as the text to put back in the input box. */

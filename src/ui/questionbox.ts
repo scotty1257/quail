@@ -62,7 +62,7 @@ export const BOX = {
   edgeColumns: 3,
   /** Columns the cursor and the number take before an option: "❯ 1. ". */
   markerColumns: 5,
-  /** The blank row above the question and the one under the last line. */
+  /** The blank row above the question and the one under the last line, in a box that has the rows for them. */
   paddingRows: 2,
   /** The text box holding one line: its own padding above and below it. */
   textBoxRows: 3,
@@ -82,7 +82,12 @@ export function wrappedLines(text: string, width: number, max = Number.POSITIVE_
 /** The box's words as the screen rows they are drawn on: the question, then each row of the list. */
 export interface QuestionLayout {
   title: string[];
+  /** The rows of the list, each as its lines. One without lines is left out, to make room for the text box. */
   rows: string[][];
+  /** Whether the box has its blank rows. */
+  spaced: boolean;
+  /** Whether the line that names the keys shows. */
+  hint: boolean;
   /** Rows of text the text box may show before it scrolls. */
   lines: number;
 }
@@ -93,10 +98,11 @@ export interface QuestionLayout {
  *
  * A question may hold six options of 200 characters under 300 of its own, about 28 rows at 80 columns, and a
  * fullscreen terminal draws nothing past its last row: the keys, "Something else" and the text box being typed in
- * were the first to go. So when everything does not fit whole, every row but the selected one is cut to one line
- * (moving the cursor shows each option in full), and if the question and the selected row still need more rows than
- * are left they share them, each cut with an ellipsis and neither below one line. Below that (fewer rows than the
- * list has lines) nothing more can be cut, and the box is as short as it gets.
+ * were the first to go. So when everything does not fit whole, the blank rows go first, and then every row but the
+ * selected one is cut to one line (moving the cursor shows each option in full). If the question and the selected row
+ * still need more rows than are left they share them, each cut with an ellipsis and neither below one line. When the
+ * list has more lines than that leaves, the keys go, and under a text box the options that are not being answered.
+ * Then the box is as short as it gets: a question with six options needs eight rows.
  */
 export function questionLayout(
   q: Question,
@@ -110,19 +116,31 @@ export function questionLayout(
   const footer = o.typing
     ? wrappedLines(TYPE_HINT, titleWidth).length + BOX.textBoxRows
     : wrappedLines(questionHint(q), titleWidth).length;
-  const room = o.maxRows - BOX.paddingRows - footer;
+  const room = o.maxRows - footer;
   const spare = room - title.length - rows.reduce((n, lines) => n + lines.length, 0);
-  if (spare >= 0) return { title, rows, lines: 1 + spare };
+  const spaced = spare >= BOX.paddingRows;
+  if (spare >= 0) return { title, rows, spaced, hint: true, lines: 1 + spare - (spaced ? BOX.paddingRows : 0) };
 
-  // One line for every other row leaves this many for the question and the selected row together. The selected row
-  // may take half before the question takes what it needs, and then has whatever the question left.
+  // Each other row takes one line, unless even those don't fit.
+  const others = texts.length - 1;
+  const isTight = room < others + 2;
+  const otherRows = isTight && o.typing ? 0 : 1;
+  const hint = !isTight || !!o.typing;
+  // That leaves this many for the question and the selected row together. The selected row may take half before the
+  // question takes what it needs, and then has whatever the question left.
   const selected = rows[o.sel]?.length ?? 1;
-  const shared = Math.max(2, room - (texts.length - 1));
+  const shared = Math.max(2, (hint ? room : o.maxRows) - others * otherRows);
   const titleRows = Math.min(title.length, shared - Math.min(selected, Math.floor(shared / 2)));
   const selectedRows = Math.min(selected, shared - titleRows);
-  return {
-    title: wrappedLines(q.text, titleWidth, titleRows),
-    rows: texts.map((text, k) => wrappedLines(text, rowWidth, k === o.sel ? selectedRows : 1)),
-    lines: 1,
+  const fitted = (text: string, k: number) => {
+    if (k === o.sel) return wrappedLines(text, rowWidth, selectedRows);
+    return otherRows ? wrappedLines(text, rowWidth, 1) : [];
   };
+  return { title: wrappedLines(q.text, titleWidth, titleRows), rows: texts.map(fitted), spaced: false, hint, lines: 1 };
+}
+
+/** Whether the row `row` is cut in the list as it is drawn in `fit`, so its number can't answer for it yet. */
+export function isRowCut(q: Question, row: number, fit: QuestionLayout, width: number): boolean {
+  const whole = wrappedLines(questionRows(q)[row], Math.max(1, width - BOX.edgeColumns - BOX.markerColumns));
+  return whole.length > fit.rows[row].length;
 }

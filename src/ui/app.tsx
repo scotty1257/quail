@@ -1,6 +1,13 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type Draft, type PreparedMessage, readyMessage, type Sender } from '../agent/ready';
+import {
+  type Draft,
+  type PreparedMessage,
+  readyMessage,
+  type Sender,
+  type VisionCheck,
+  visionRefusal,
+} from '../agent/ready';
 import { type ApprovalAnswer, blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
@@ -15,7 +22,6 @@ import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
 import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
-import { oneAtATime } from '../util/oneatatime';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
@@ -27,7 +33,6 @@ import { ConnectBox } from './connect';
 import { ContextPanel } from './contextpanel';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
-import { truncateEnd } from './graphemes';
 import { Header } from './header';
 import { loadHistory } from './history';
 import { TextInput } from './input';
@@ -38,6 +43,7 @@ import { mentionCandidates } from './mentions';
 import type { ModelBrowser } from './modelbrowser';
 import { ModelPanel } from './modelpanel';
 import { Question } from './question';
+import { type Queued, QueuedRows } from './queuedrows';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
@@ -46,7 +52,7 @@ import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
 import { InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
-import { abovePrompt, chromeLayout, PROMPT_BESIDE_APPROVAL_MIN_ROWS, promptLines, transcriptKey } from './viewport';
+import { abovePrompt, chromeLayout, PROMPT_BESIDE_BOX_MIN_ROWS, promptLines, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
 const TERMINAL: Sender = { barePaths: true };
@@ -200,44 +206,51 @@ export function App({
     () => (editId === undefined ? [] : history.current.filter((line) => routeInput(line).kind === 'message')),
     [editId],
   );
-  // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
+  // What was sent and hasn't started; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(followups ?? new FollowupQueue());
-  const [queued, setQueued] = useState<string[]>([]);
+  const [queued, setQueued] = useState<Queued>({ labels: [], asking: false });
+  const showQueue = () => setQueued({ labels: queue.current.labels(), asking: queue.current.isReadying });
   /**
-   * Whether what is sent now has to wait: for the work that runs, or behind the follow-ups that wait for it. A turn is
-   * over a moment before the next follow-up starts, and a message sent in that moment must not go in front of it.
+   * Whether what is sent now has to wait: for the work that runs, or behind what was sent before it. A turn is over a
+   * moment before the next follow-up starts, and a message sent in that moment must not go in front of it.
    */
   const mustQueue = () => isBusy() || queue.current.length > 0;
   const enqueue = (f: Followup) => {
     queue.current.push(f);
-    setQueued(queue.current.labels());
-    if (!isBusy()) drainQueue();
+    startNext();
   };
   const recallQueued = () => {
     const back = queue.current.recall();
-    setQueued(queue.current.labels());
+    showQueue();
     return back;
   };
-  // Each message or `!` line starts, or joins the queue, before the next one is looked at.
-  const [inOrder] = useState(oneAtATime);
+  const putBack = useRef<(text: string) => void>(null);
+  /** Whether quail would be idle but for a message that waits for the model's server. */
+  const isAsking = () => !oneShot && !isBusy() && queue.current.isReadying;
+  /** Puts that message back in the prompt, to edit or leave. */
+  const takeBack = () => {
+    const text = queue.current.takeBack();
+    if (text !== undefined) putBack.current?.(text);
+    startNext();
+  };
   const exiting = useRef(false);
   /**
-   * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not when
-   * something else has started by then, which drains the queue as it ends: two turns at once would both write to the
-   * conversation. Nor while quail is leaving, which stops the turn too: what still waits is said on the way out
-   * (unsentNote).
+   * Starts the next follow-up, if it is ready. Not while something runs, which drains the queue as it ends: two turns
+   * at once would both write to the conversation. Nor while quail is leaving, which stops the turn too: what still
+   * waits is said on the way out (unsentNote).
    */
-  const drainQueue = () => {
-    if (!queue.current.length) return;
-    setTimeout(() => {
-      if (exiting.current || isBusy()) return;
-      const failed = (message: string) => notice(`That failed: ${message}`, 'error');
+  const startNext = () => {
+    const failed = (message: string) => notice(`That failed: ${message}`, 'error');
+    if (!exiting.current && !isBusy())
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
         shell: (cmd) => guarded(() => runBang(cmd), failed),
       });
-      setQueued(queue.current.labels());
-    }, 0);
+    showQueue();
+  };
+  /** Once quail is idle (after a turn, `/compact` or `!cmd`): the next follow-up, when that work has unwound. */
+  const drainQueue = () => {
+    if (queue.current.length) setTimeout(startNext, 0);
   };
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
   const skills = useMemo(() => loadSkills(session.cwd), [session.cwd]);
@@ -419,22 +432,37 @@ export function App({
   }
 
   /**
-   * Readies a message and starts it, or queues it. False when it is refused, which the user is told. Readying can wait
-   * for the model's server (an image), so the messages after it wait for it here.
+   * Sends a message: it takes its place among those that wait, is readied there, and starts when its turn comes. False
+   * when it is refused, which the user is told. Readying can wait for the model's server, which is asked whether the
+   * model sees images. Until it answers the message is on screen, Esc takes it back, the ones after it wait behind it,
+   * and a command that would put it in another conversation has to wait.
    */
-  const send = (draft: Draft) =>
-    inOrder(async () => {
-      const ready = await readyMessage(sessionRef.current, draft, TERMINAL);
-      if ('refused' in ready) {
-        notice(ready.refused, 'warn');
-        return false;
-      }
-      const { text, display, images, ownWords, unread } = ready;
-      if (mustQueue()) enqueue({ text, display, typed: draft.typed ?? draft.text, images, ownWords, unread });
-      else void runTurn(text, { display, images, ownWords, unread });
-      sayNotAttached(ready);
-      return true;
+  async function send(draft: Draft): Promise<boolean> {
+    const typed = draft.typed ?? draft.text;
+    const place: Followup = { text: draft.text, typed, display: typed, readying: true };
+    queue.current.push(place);
+    const settle = (ready?: Followup) => {
+      const isKept = queue.current.settle(place, ready);
+      startNext();
+      return isKept;
+    };
+    // Only a message that has to wait for the server is shown waiting: any other is on its way before the next frame.
+    const askServer: VisionCheck = (model, config) => {
+      showQueue();
+      return visionRefusal(model, config);
+    };
+    const ready = await readyMessage(sessionRef.current, draft, TERMINAL, askServer).catch((e: unknown) => {
+      settle();
+      throw e;
     });
+    if ('refused' in ready) {
+      if (settle()) notice(ready.refused, 'warn');
+      return false;
+    }
+    const { text, display, images, ownWords, unread } = ready;
+    if (settle({ text, display, typed, images, ownWords, unread })) sayNotAttached(ready);
+    return true;
+  }
   const submitMessage = async (v: string, typed?: string) => void (await send({ text: v, typed, own: {} }));
 
   /**
@@ -479,21 +507,23 @@ export function App({
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
-  const promptHidden = (rows || 24) < PROMPT_BESIDE_APPROVAL_MIN_ROWS && !!(approval || conflict);
+  const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
+  const promptHidden = boxOpen && (rows || 24) < PROMPT_BESIDE_BOX_MIN_ROWS;
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
   const layout = chromeLayout(rows || 24, columns || 80, { inputRows: promptHidden ? 0 : 3, fullscreen });
   // What a panel over the prompt box may take: the columns between the margins, and the rows the transcript would
   // have, less what stands under it. A panel that takes more pushes its own keys and the status bar off.
-  const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
   const plan = openPlan(session, busy);
-  const above = abovePrompt({
-    room: layout.transcript,
-    open: boxOpen,
-    queued: queued.length,
-    plan: plan.length,
-    busyLine: busy && !approval,
-    prompt: promptLines(rows || 24),
-  });
+  const above = promptHidden
+    ? { queued: 0, plan: 0, rows: 0 }
+    : abovePrompt({
+        room: layout.transcript,
+        open: boxOpen,
+        queued: queued.labels.length,
+        plan: plan.length,
+        busyLine: busy && !approval,
+        prompt: promptLines(rows || 24),
+      });
   const boxWidth = (columns || 80) - INSET.left - INSET.right;
   const boxRows = layout.transcript - above.rows;
 
@@ -536,6 +566,9 @@ export function App({
     cancelEdit: () => editing && finishEdit(editing, undefined),
     history,
     enqueue,
+    isAsking,
+    takeBack,
+    suggesting,
     scroll: { at: scroll, toBottom: () => setScroll(0), move, page },
     cycleMode,
     toggleExpanded,
@@ -546,7 +579,6 @@ export function App({
     runBang,
     runSlash: (line) => runSlash(line, slashHost()),
     submitMessage,
-    inOrder,
     failed: (message) => notice(`That failed: ${message}`, 'error'),
   });
 
@@ -570,6 +602,8 @@ export function App({
         {connect ? (
           <ConnectBox
             provider={connect.provider}
+            width={boxWidth}
+            maxRows={boxRows - 1}
             onClose={(saved) => {
               setConnect(null);
               if (saved) notice(saved, 'ok');
@@ -634,12 +668,7 @@ export function App({
 
         {/* It opens mid-turn too: while an approval waits it stands aside, or one Enter would answer both. */}
         {context && !approval ? (
-          <ContextPanel
-            breakdown={context}
-            width={width - 4}
-            rows={Math.max(7, boxRows - 2)}
-            onClose={() => setContext(null)}
-          />
+          <ContextPanel breakdown={context} width={width - 4} rows={boxRows} onClose={() => setContext(null)} />
         ) : null}
 
         {review ? (
@@ -653,17 +682,10 @@ export function App({
             }}
           />
         ) : null}
-
+      </Inset>
+      <Inset hidden={promptHidden}>
         <TurnStatus busy={busy} waiting={!!approval} plan={plan} planRows={above.plan} frame={frame} status={status} />
-
-        {queued.length > above.queued ? <Text color={theme.faint}>{`⧗ ${queued.length} queued`}</Text> : null}
-        {queued.slice(queued.length - above.queued).map((q, i) => (
-          <Box key={i}>
-            <Text color={theme.faint}>{'⧗ queued: '}</Text>
-            <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
-            {i === above.queued - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
-          </Box>
-        ))}
+        <QueuedRows {...queued} asking={queued.asking && !busy} shown={above.queued} width={boxWidth} />
       </Inset>
 
       {!oneShot && !review ? (
@@ -688,8 +710,9 @@ export function App({
               history={editing ? messageHistory : history.current}
               complete={completer}
               onSuggesting={setSuggesting}
-              escClears={!busy && !editing}
-              recall={busy ? recallQueued : undefined}
+              escClears={!busy && !editing && !queued.asking}
+              recall={queued.labels.length ? recallQueued : undefined}
+              putBack={putBack}
               pasteImage={pasteClipboardImage}
               shellPrefix={!editing}
               voice={session.config.voice}

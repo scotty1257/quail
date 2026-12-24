@@ -52,7 +52,8 @@ export function guarded(run: () => Promise<void> | void, report: (message: strin
 
 /**
  * What esc does at the prompt level. The input box's own modes (dictation, ctrl+r history search), an approval and a
- * picker take esc first, so it only interrupts a running turn when none of them is open; idle, it stops reading aloud.
+ * picker take esc first, so it only interrupts a running turn when none of them is open. Before the turn, while the
+ * server is asked about a message's image (`asking`), it takes the message back; idle, it stops reading aloud.
  */
 export function escapeAction(o: {
   busy: boolean;
@@ -60,17 +61,19 @@ export function escapeAction(o: {
   picker: boolean;
   dictating: boolean;
   searching: boolean;
-}): 'abort' | 'stop-speaking' | 'none' {
+  asking?: boolean;
+  suggesting?: boolean;
+}): 'abort' | 'take-back' | 'stop-speaking' | 'none' {
   if (o.dictating || o.searching) return 'none';
-  if (!o.busy) return 'stop-speaking';
-  return o.approval || o.picker ? 'none' : 'abort';
+  if (o.busy) return o.approval || o.picker ? 'none' : 'abort';
+  if (o.asking) return o.picker || o.suggesting ? 'none' : 'take-back';
+  return 'stop-speaking';
 }
 
 /**
  * The prompt's submit handler and the global keys. `submit` records the line in history and routes it; the keys are
- * shift+tab (modes), ctrl+o (fold), ctrl+z (suspend), ctrl+l (redraw), the fullscreen scroll keys, esc (interrupt,
- * or stop reading aloud; while dictating it is the input box's) and ctrl+c (cancel, close, or twice to quit). `exitArmed` is true for two seconds after
- * the first ctrl+c.
+ * shift+tab (modes), ctrl+o (fold), ctrl+z (suspend), ctrl+l (redraw), the fullscreen scroll keys, esc (escapeAction)
+ * and ctrl+c (cancel, close, take back, or twice to quit). `exitArmed` is true for two seconds after the first ctrl+c.
  */
 export function usePromptKeys(o: {
   oneShot?: boolean;
@@ -98,6 +101,12 @@ export function usePromptKeys(o: {
   cancelEdit?: () => void;
   history: RefObject<string[]>;
   enqueue: (f: Followup) => void;
+  /** Whether a message waits, with nothing running, for the server to say whether the model sees images. */
+  isAsking: () => boolean;
+  /** Takes that message back into the prompt box. */
+  takeBack: () => void;
+  /** The prompt's suggestion list is open: esc closes it first. */
+  suggesting?: boolean;
   scroll: { at: number; toBottom: () => void; move: (m: ScrollMove) => void; page: () => number };
   cycleMode: () => void;
   toggleExpanded: () => void;
@@ -108,8 +117,6 @@ export function usePromptKeys(o: {
   runBang: (cmd: string) => Promise<void>;
   runSlash: (line: string) => Promise<void>;
   submitMessage: (text: string, typed?: string) => Promise<void>;
-  /** Runs a job once the messages sent before it have started or joined the queue (see submitMessage in app.tsx). */
-  inOrder: (job: () => Promise<void>) => Promise<void>;
   /** Shows a command's failure as an error notice (see guarded). */
   failed: (message: string) => void;
 }) {
@@ -130,13 +137,10 @@ export function usePromptKeys(o: {
     const v = value.trim();
     remember(v);
     if (route.kind === 'shell') {
-      const start = async () => {
-        // Started, not awaited: what is sent while it runs joins the queue.
-        if (!o.mustQueue()) guarded(() => o.runBang(route.cmd), o.failed);
-        // A shell command typed while busy waits its turn and still runs in the shell.
-        else if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
-      };
-      return guarded(() => o.inOrder(start), o.failed);
+      if (!o.mustQueue()) return guarded(() => o.runBang(route.cmd), o.failed);
+      // A shell command typed while busy waits its turn and still runs in the shell.
+      if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
+      return;
     }
     // A command's arguments arrive as typed, trailing whitespace and all.
     if (route.kind === 'slash') guarded(() => o.runSlash(value.trimStart()), o.failed);
@@ -168,7 +172,10 @@ export function usePromptKeys(o: {
           picker: o.picker,
           dictating: !!o.dictating,
           searching: !!o.searching,
+          asking: o.isAsking(),
+          suggesting: o.suggesting,
         });
+        if (act === 'take-back') return o.takeBack();
         if (act === 'stop-speaking') stopSpeaking();
         if (act === 'abort') return void o.abortRef.current?.abort();
         if (act === 'none' && (o.dictating || o.searching)) return;
@@ -182,6 +189,7 @@ export function usePromptKeys(o: {
           return;
         }
         if (o.picker) return o.closePicker();
+        if (o.isAsking()) return o.takeBack();
         if (armed()) {
           // The hint goes first, in a frame of its own: inline, the last frame drawn stays in the terminal.
           setExitArmed(false);

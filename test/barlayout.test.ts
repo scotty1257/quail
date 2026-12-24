@@ -20,6 +20,9 @@ describe('chromeLayout', () => {
     expect(chromeLayout(30, 60, { inputRows: 3 }).statusRows).toBe(2);
     expect(chromeLayout(9, 100, { inputRows: 3 }).statusRows).toBe(1);
   });
+  it('drops it too while a box has the window to itself', () => {
+    expect(chromeLayout(12, 80, { inputRows: 0 })).toEqual({ header: true, statusRows: 1, transcript: 9 });
+  });
   it('never goes below zero', () => {
     expect(chromeLayout(3, 30, { inputRows: 3 }).transcript).toBe(0);
   });

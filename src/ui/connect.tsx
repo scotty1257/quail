@@ -5,6 +5,7 @@ import { KEY_PAGES } from '../llm/providers';
 import { tildify } from '../util/format';
 import { TextInput } from './input';
 import { theme } from './theme';
+import { PANEL_EDGE, textRows } from './viewport';
 
 /**
  * What came of a pasted key: nothing typed or the box closed meanwhile (nothing to do), a problem to show, or saved
@@ -48,12 +49,47 @@ export async function submitApiKey(
   };
 }
 
+/** The text box's rows round its text. */
+const TEXT_BOX_EDGE = 2;
+
+/**
+ * Fits the box into `maxRows` rows of `width` columns: its blank rows go first, and then where to get a key, once there
+ * is an error to read instead. The text box gets the rows that are left, which show its hint whole.
+ */
+export function connectFit(
+  words: { title: string; page?: string; error?: string },
+  o: { width: number; maxRows: number },
+): { spaced: boolean; page?: string; lines: number } {
+  const rows = (texts: (string | undefined)[]) =>
+    textRows(
+      texts.filter((text) => text !== undefined),
+      o.width - PANEL_EDGE,
+    );
+  const { title, page, error } = words;
+  const spare = o.maxRows - TEXT_BOX_EDGE - 1 - rows([title, page, error]);
+  const spaced = spare >= 2;
+  if (spare >= 0) return { spaced, page, lines: 1 + spare - (spaced ? 2 : 0) };
+  return { spaced, page: error === undefined ? page : undefined, lines: 1 };
+}
+
 /**
  * /connect <provider>: a masked input for an API key, with where to get one. Enter checks the key and saves it;
  * esc (handled by the App's keys) cancels, also while the key is being checked. `onClose` gets the notice to post when
  * a key was saved; it isn't called once the box is gone, when it would close whichever box came next.
  */
-export function ConnectBox({ provider, onClose }: { provider: string; onClose: (saved?: string) => void }) {
+export function ConnectBox({
+  provider,
+  onClose,
+  width = 80,
+  maxRows = Number.POSITIVE_INFINITY,
+}: {
+  provider: string;
+  onClose: (saved?: string) => void;
+  /** The columns the box has, its bar and padding included. */
+  width?: number;
+  /** The rows it may take. */
+  maxRows?: number;
+}) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string>();
   const [closed] = useState(() => new AbortController());
@@ -66,11 +102,14 @@ export function ConnectBox({ provider, onClose }: { provider: string; onClose: (
     if (r.kind === 'error') return setError(r.error);
     onClose(r.kind === 'saved' ? r.message : undefined);
   };
+  const title = `Connect ${provider}`;
+  const page = KEY_PAGES[provider] ? `Create a key at ${KEY_PAGES[provider]}, then paste it here.` : undefined;
+  const fit = connectFit({ title, page, error }, { width, maxRows });
   return (
     <Box
       backgroundColor={theme.panel}
       paddingX={1}
-      paddingY={1}
+      paddingY={fit.spaced ? 1 : 0}
       flexDirection="column"
       marginBottom={1}
       borderStyle="bold"
@@ -80,11 +119,9 @@ export function ConnectBox({ provider, onClose }: { provider: string; onClose: (
       borderLeftColor={theme.accent}
     >
       <Text bold color={theme.cream}>
-        Connect {provider}
+        {title}
       </Text>
-      {KEY_PAGES[provider] ? (
-        <Text color={theme.faint}>Create a key at {KEY_PAGES[provider]}, then paste it here.</Text>
-      ) : null}
+      {fit.page ? <Text color={theme.faint}>{fit.page}</Text> : null}
       {error && !checking ? <Text color={theme.err}>{error}</Text> : null}
       {checking ? (
         <Text color={theme.muted}>Checking the key…</Text>
@@ -93,6 +130,8 @@ export function ConnectBox({ provider, onClose }: { provider: string; onClose: (
           key={error ?? 'first'}
           active
           mask
+          width={width - PANEL_EDGE}
+          maxLines={fit.lines}
           prompt="key"
           placeholder="paste your API key (enter to check and save · esc to cancel)"
           onSubmit={(k) => void submit(k)}

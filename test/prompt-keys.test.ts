@@ -76,6 +76,14 @@ describe('escapeAction', () => {
     expect(escapeAction({ ...busy, approval: true })).toBe('none');
     expect(escapeAction({ ...busy, picker: true })).toBe('none');
   });
+  it('takes back a message that waits for the server, unless something else is open to close', () => {
+    const asking = { ...busy, busy: false, asking: true };
+    expect(escapeAction(asking)).toBe('take-back');
+    // A turn that runs is stopped first.
+    expect(escapeAction({ ...asking, busy: true })).toBe('abort');
+    for (const open of ['picker', 'suggesting', 'searching', 'dictating'])
+      expect(escapeAction({ ...asking, [open]: true }), open).toBe('none');
+  });
   it('stops reading aloud when idle', () => {
     expect(escapeAction({ ...busy, busy: false })).toBe('stop-speaking');
   });

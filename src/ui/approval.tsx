@@ -3,7 +3,15 @@ import { useMemo, useRef, useState } from 'react';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
-import { type ApprovalWords, approvalFit, PREVIEW_PADDING, previewKind, previewRows, scrollLine } from './approvalbox';
+import {
+  type ApprovalWords,
+  approvalFit,
+  isAnswerCut,
+  PREVIEW_PADDING,
+  previewKind,
+  previewRows,
+  scrollLine,
+} from './approvalbox';
 import { TextInput } from './input';
 import { useKeyInput, useShownFor } from './keyinput';
 import { riskColor, theme, toolVerb } from './theme';
@@ -85,6 +93,15 @@ export function Approval({
     else onAnswer(a);
   };
 
+  /**
+   * An answer's number. It answers for what has been read: an answer that is cut to one line shows whole once it is
+   * selected, and then its number, or Enter, takes it, as a new press after the usual moment to read it.
+   */
+  const press = (k: number, selected: number) => {
+    if (fit.folded && k !== selected && isAnswerCut(words.options[k], width)) show({ sel: k, list: {} });
+    else choose(k);
+  };
+
   const command = String(req.args.command);
   // Wrapped once per request: the box is drawn again with every frame of the busy animation.
   const preview = useMemo(() => previewRows(req, width), [req, width]);
@@ -136,7 +153,7 @@ export function Approval({
       if (!canAnswerApproval(key, shownFor())) return;
       if (key.return) choose(now.sel);
       else if (key.escape) onAnswer('no');
-      else if (/^[1-9]$/.test(input) && Number(input) <= options.length) choose(Number(input) - 1);
+      else if (/^[1-9]$/.test(input) && Number(input) <= options.length) press(Number(input) - 1, now.sel);
       else if (input === 'y') onAnswer('yes');
       else if (input === 'e' && canEdit) show({ typing: 'edit' });
       else if (input === 'n') onAnswer('no');
