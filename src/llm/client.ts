@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { within } from '../util/within';
 import {
   abortError,
   type Backend,
@@ -326,11 +327,37 @@ export async function modelSeesImages(host: string, model: string): Promise<bool
 
 /** Whether `model` can see images, or undefined when only trying can tell: a hosted model, or a server that can't say. */
 export async function modelVision(host: string, model: string): Promise<boolean | undefined> {
+  const sees = await askVision(host, model);
+  if (sees === undefined) unsaid.add(visionKey(host, model));
+  else unsaid.delete(visionKey(host, model));
+  return sees;
+}
+
+async function askVision(host: string, model: string): Promise<boolean | undefined> {
   const { backend, id, remote } = backendFor(host, model);
   if (backend instanceof LlamaServerBackend) return backend.hasVision(id);
   if (remote) return undefined;
   const caps = await modelCapabilities(host, model);
   return caps.length ? caps.includes('vision') : undefined;
+}
+
+/** The models whose server had no answer the last time it was asked about images. */
+const unsaid = new Set<string>();
+const visionKey = (host: string, model: string) => `${host} ${model}`;
+
+/** How long a message without an image gives the server to say whether the model sees images, in ms. */
+const VISION_MOMENT_MS = 500;
+
+/**
+ * modelVision for a message that has no image of its own but follows some: what the server says at once, as a working
+ * one does, else undefined. The question goes on, and once it has had no answer the next message doesn't wait at all.
+ */
+export function visionAtOnce(host: string, model: string): Promise<boolean | undefined> {
+  const moment = unsaid.has(visionKey(host, model)) ? 0 : VISION_MOMENT_MS;
+  const asked = modelVision(host, model);
+  // Nobody hears it fail once the moment has passed.
+  asked.catch(() => {});
+  return within(moment, asked);
 }
 
 /** Ask Ollama to unload a model now (frees memory before loading a big one). */

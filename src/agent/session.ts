@@ -24,8 +24,8 @@ import {
   loadedModelsWithin,
   makeRoomFor,
   modelSeesImages,
-  modelVision,
   type Stats,
+  visionAtOnce,
 } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { hostedModel, isHosted, missingKey, remoteModel } from '../llm/providers';
@@ -77,6 +77,7 @@ import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
+import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
@@ -908,7 +909,7 @@ export class Session {
   async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
-    await this.leaveOutUnseenPictures();
+    await this.leaveOutUnseenPictures(signal);
     const asked = this.conversation.view;
     if (!asked.messages.some((m) => m.role === 'user') || asked.messages.length < 3) return 'nothing';
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
@@ -1241,7 +1242,7 @@ export class Session {
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, this.model)) yield { type: 'notice', text };
-    if (await this.leaveOutUnseenPictures()) yield { type: 'notice', text: unseenNotice(this.model) };
+    if (await this.leaveOutUnseenPictures(opts.signal)) yield { type: 'notice', text: unseenNotice(this.model) };
     this.turns++;
     this.nextStep = 'user';
     // beforeTurn notes here what its `extra` tells (the git status); it is recorded with the message that carries it.
@@ -1419,14 +1420,16 @@ export class Session {
 
   /**
    * Leaves the conversation's pictures out for a model that can't see them, and gives them back to one that can: a
-   * request with one fails, and each carries them all. Asks the model's server, but only when there are any. Changes
-   * sent bytes only after a switch, which has to read the conversation again anyway. True when it left some out.
+   * request with one fails, and each carries them all. Asks the model's server, but only when there are any, and takes
+   * no answer that isn't there at once: a message without an image never waits long for it, and `signal` ends the wait.
+   * Changes sent bytes only after a switch, which has to read the conversation again anyway. True when it left some out.
    */
-  private async leaveOutUnseenPictures(): Promise<boolean> {
+  private async leaveOutUnseenPictures(signal: AbortSignal = new AbortController().signal): Promise<boolean> {
     const { messages, generation } = this.conversation.view;
     if (!messages.some((m) => m.images?.length)) return false;
     const { model } = this;
-    const seen = leaveOutUnseen(messages, model, await modelVision(this.config.host, model));
+    const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
+    const seen = leaveOutUnseen(messages, model, sees);
     const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });
     return applied.ok && leftOut(seen) > leftOut(messages);

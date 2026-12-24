@@ -117,6 +117,27 @@ describe('messages sent one right after the other', { timeout: 30_000 }, () => {
     }
   });
 
+  it('sends a message without an image at once, though the server never says and an image went before', async () => {
+    const a = await waitingForServer();
+    const server = held();
+    a.release();
+    try {
+      await until(() => !!said('first'), 'the image');
+      await fake.idle();
+      limits();
+      fake.showing = server.until;
+      for (const text of ['second', 'third']) {
+        await a.press(`${text}\r`);
+        await until(() => !!said(text), text);
+        await fake.idle();
+      }
+      expect(said('third')).toEqual(['first', 'second', 'third']);
+    } finally {
+      server.release();
+      a.stop();
+    }
+  });
+
   it('sends an image when the server never says whether the model takes one, and holds nothing for long', async () => {
     const asked = limits();
     const a = await waitingForServer();
