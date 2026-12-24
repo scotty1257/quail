@@ -558,3 +558,6 @@ answered. A `turnId` of `null` is for a command such as `/compact`, which is no 
 
 Each row of `episodes.list` also says `saved`: whether the conversation it sums up is saved here. Memory keeps the
 summary of one that was deleted, and of one from another machine, so a client links only the saved ones.
+
+A client has one search at a time: a `sessions.list` with a `query` ends the one it sent before, if that is still
+looking, and the earlier request is answered as `stale`.

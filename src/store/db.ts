@@ -10,7 +10,7 @@ import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import { displayText, splitsPair } from '../util/text';
-import { literally, matchedPart, patternsFor, searchedWords, writtenForms } from './match';
+import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -821,23 +821,25 @@ const SEARCHED_AT_ONCE = 10;
  *
  * A few sessions are searched at a time, from the newest, until `limit` are found, and the process does its other work
  * in between: SQLite runs on the thread that streams a turn, and one query over 5,000 long conversations held it for up
- * to a second.
+ * to a second. `signal` ends a search nobody waits for any more, which then rejects with the signal's reason.
  */
-export async function searchSessions(q: string, limit = 20): Promise<SearchHit[]> {
+export async function searchSessions(q: string, limit = 20, signal?: AbortSignal): Promise<SearchHit[]> {
   const words = matchedPart(q);
-  const { operator, patterns } = patternsFor(words);
+  const { operator, forms } = patternsFor(words);
+  const { sql, values } = sessionSearch(operator, forms);
   // The handle this search began with: should the database be closed meanwhile, it fails, and does not open another.
   const handle = getDb();
-  const search = handle.prepare(sessionSearch(operator, patterns.length));
+  const search = handle.prepare(sql);
   const newest = handle.prepare('SELECT id FROM sessions ORDER BY updated DESC').all() as { id: string }[];
   const hits: SearchHit[] = [];
   let since = performance.now();
   for (let next = 0; next < newest.length && hits.length < limit; next += SEARCHED_AT_ONCE) {
     const ids = JSON.stringify(newest.slice(next, next + SEARCHED_AT_ONCE).map(({ id }) => id));
-    const searched = search.all(words, ids, ...patterns) as unknown as Searched[];
+    const searched = search.all(words, ids, ...values) as unknown as Searched[];
     hits.push(...searched.flatMap((s) => searchHit(s, words) ?? []));
     if (performance.now() - since < SEARCH_SLICE_MS) continue;
     await nextTurn();
+    signal?.throwIfAborted();
     since = performance.now();
   }
   lastSearched = undefined;
@@ -854,10 +856,21 @@ function searchHit({ byTitle, around, ...row }: Searched, words: string): Search
   return snippet === undefined ? row : { ...row, snippet };
 }
 
-/** The query that searches some sessions: ?1 is the words, ?2 their ids as JSON, and the patterns are ?3 and on. */
-function sessionSearch(operator: string, patterns: number): string {
+/** The query that searches some sessions: ?1 is the words, ?2 their ids as JSON, and `values` are ?3 and on. */
+function sessionSearch(operator: string, forms: SoughtForm[]): { sql: string; values: string[] } {
+  const values: string[] = [];
+  const bound = (value: string) => `?${values.push(value) + 2}`;
+  const tests = forms.map(({ patterns, mark }) => {
+    const matches = patterns.map((pattern) => operator.replace('?', bound(pattern)));
+    return { matches, mark: mark && bound(mark) };
+  });
   const holds = (text: string) =>
-    `(${Array.from({ length: patterns }, (_, i) => `${text} ${operator.replace('?', `?${i + 3}`)}`).join(' OR ')})`;
+    `(${tests
+      .map(({ matches, mark }) => {
+        const any = matches.map((match) => `${text} ${match}`).join(' OR ');
+        return mark ? `CASE WHEN instr(${text}, ${mark}) THEN ${any} ELSE 0 END` : any;
+      })
+      .join(' OR ')})`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
   // One session's damaged messages must not fail the search for all the others: json_each throws "malformed JSON"
@@ -879,10 +892,9 @@ function sessionSearch(operator: string, patterns: number): string {
   // searchableText alone takes 7 ms for them. A crafted 1 MB message that holds the words and 83,000 reminder
   // openings with no closing tag is searched in 7 to 10 ms (cutTrailing in src/interaction/strip.ts), where the
   // regular expressions stripContext used before took 28 s to strip it.
-  // Words in another alphabet take up to three patterns, one for each case of the first letter, and accented ones
-  // twice that, one set for each form they may be written in (patternsFor). A LIMIT of -1 limits nothing, but keeps
-  // SQLite from merging a subquery into the query around it, where each pattern would read the message out of the
-  // JSON again.
+  // Words in another alphabet take up to three patterns, one for each case of the first letter, and accented ones as
+  // many again in a text that has their mark (patternsFor). A LIMIT of -1 limits nothing, but keeps SQLite from merging
+  // a subquery into the query around it, where each pattern would read the message out of the JSON again.
   // Measured with 5,000 saved conversations of 31,000 characters, half of them in Russian, on a busy Mac, before and
   // after: 710 and 604 ms for English words deep in each, 494 and 548 ms for English words in none, 647 and 872 ms
   // for Russian words deep in each (1,646 ms with the subqueries merged), and 562 and 885 ms for ones in none.
@@ -894,7 +906,7 @@ function sessionSearch(operator: string, patterns: number): string {
   const said = `CASE WHEN ${holds('text')} THEN
                   CASE WHEN role IN ('user', 'tool') THEN ${SEARCHABLE}(role, text) ELSE text END
                 END`;
-  return `SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
+  const sql = `SELECT id, mode, model, title, cwd, created, updated, ${holds('title')} AS byTitle,
       CASE WHEN ${holds('title')} THEN NULL WHEN json_valid(sessions.messages) THEN (
         SELECT ${AROUND}(said, ?1)
         FROM (
@@ -905,6 +917,7 @@ function sessionSearch(operator: string, patterns: number): string {
         WHERE ${holds('said')} LIMIT 1
       ) END AS around
     FROM sessions WHERE id IN (SELECT value FROM json_each(?2)) ORDER BY updated DESC`;
+  return { sql, values };
 }
 
 /** About how long a search hit's snippet is, ellipses aside. */

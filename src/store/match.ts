@@ -49,16 +49,35 @@ function globLetter(letter: string): string {
   return cases.length > 1 || '*?['.includes(letter) ? `[${cases.join('')}]` : letter;
 }
 
+/** One of the forms a search's words may be stored in, as SQLite looks for it. */
+export interface SoughtForm {
+  /** A text holds this form when one of these patterns matches it. */
+  patterns: string[];
+  /**
+   * For words written with their marks after the letters: a mark every text that holds them has. Few texts have one, and
+   * SQLite finds a single character far sooner than it tries a pattern, so the patterns are kept for those that do.
+   */
+  mark?: string;
+}
+
 /**
- * The patterns that find `words` anywhere in a text, and the operator they go with: a text matches when one of them
- * does. GLOB has a pattern for each case of the first letter: SQLite skips straight to a letter written out, but tries
- * a set at every character of the text (measured: 1.5 s against 0.8 s for two patterns, over 155 million characters).
+ * What finds `words` anywhere in a text: the forms they may be stored in, and the operator their patterns go with.
+ * GLOB has a pattern for each case of the first letter: SQLite skips straight to a letter written out, but tries a set
+ * at every character of the text (measured: 1.5 s against 0.8 s for two patterns, over 155 million characters).
  */
-export function patternsFor(words: string): { operator: string; patterns: string[] } {
+export function patternsFor(words: string): { operator: string; forms: SoughtForm[] } {
   const forms = writtenForms(words);
+  const sought = (patterns: (form: string) => string[]) =>
+    forms.map((form) => ({ patterns: patterns(form), mark: markIn(form) }));
   if (![...forms.join('')].some((letter) => !isEnglish(letter) && casesOf(letter).length > 1))
-    return { operator: "LIKE ? ESCAPE '\\'", patterns: forms.map((form) => `%${form.replace(/[\\%_]/g, '\\$&')}%`) };
-  return { operator: 'GLOB ?', patterns: forms.flatMap(globPatterns) };
+    return { operator: "LIKE ? ESCAPE '\\'", forms: sought((form) => [`%${form.replace(/[\\%_]/g, '\\$&')}%`]) };
+  return { operator: 'GLOB ?', forms: sought(globPatterns) };
+}
+
+/** A character `form` has only because its letters are written in parts: a mark, or a part of a Korean syllable. */
+function markIn(form: string): string | undefined {
+  const whole = form.normalize('NFC');
+  return [...form].find((letter) => !whole.includes(letter) && casesOf(letter).length === 1);
 }
 
 /** The GLOB patterns that find `words` as they are written, in any case. */

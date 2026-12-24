@@ -327,6 +327,51 @@ describe('searching sessions finds the words in any case, in any alphabet', () =
     }
   });
 
+  it.each([
+    ['English letters', 'café', 'The café is open', 'The cafe by the door'],
+    ['other letters', 'йога', 'Йога по утрам', 'иога'],
+    ['Hangul', '서울', '서울 여행', '서점'],
+  ])('looks for a mark after its letter only in a text that has that mark (%s)', async (_name, word, text, other) => {
+    const db = store.getDb(tempDb());
+    const [composed, marked] = ['NFC', 'NFD'].map((form) => text.normalize(form));
+    save('composed', 'Chat', composed);
+    save('marked', 'Chat', marked);
+    save('neither', 'Chat', other.normalize('NFC'));
+    // SQLite's own LIKE and GLOB, replaced to hear what is compared with what.
+    const compared: [pattern: string, text: string][] = [];
+    const compare = (pattern: unknown, said: unknown) => {
+      compared.push([String(pattern), String(said)]);
+      // As the patterns are written: %café% and *[йЙ][оО]…*, each set starting with the letter typed.
+      const words = String(pattern).toLowerCase();
+      const plain = words.replace(/\[(.)[^\]]*\]/gu, '$1').replace(/^[%*]|[%*]$/g, '');
+      return String(said).toLowerCase().includes(plain) ? 1 : 0;
+    };
+    db.function('like', (pattern, said, _escape) => compare(pattern, said));
+    db.function('glob', (pattern, said) => compare(pattern, said));
+    expect(await ids(word)).toEqual(['composed', 'marked']);
+    const isMarked = (pattern: string) => /\p{M}|[\u1100-\u11ff]/u.test(pattern);
+    expect(compared.some(([pattern]) => !isMarked(pattern))).toBe(true);
+    expect([...new Set(compared.flatMap(([pattern, said]) => (isMarked(pattern) ? [said] : [])))]).toEqual([marked]);
+  });
+
+  it('ends when it is no longer wanted', async () => {
+    store.getDb(tempDb());
+    for (let i = 0; i < 40; i++) save(`s-${i}`, 'Chat', 'a table');
+    // The test's clock: every query takes a second, so the search makes way after each.
+    let clock = 0;
+    const timed = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 1000;
+      return clock;
+    });
+    const typedOver = new AbortController();
+    const search = store.searchSessions('table', 50, typedOver.signal);
+    typedOver.abort(new Error('Typed over.'));
+    await expect(search.finally(() => timed.mockRestore())).rejects.toThrow('Typed over.');
+    // One look at the clock as it starts, and one after its only query.
+    expect(clock).toBe(2000);
+    expect(await store.searchSessions('table', 50)).toHaveLength(40);
+  });
+
   it('shows the words found, as they were written', async () => {
     store.getDb(tempDb());
     save('far', 'Chat', `${'раз два три '.repeat(80)}Большой ПРИВЕТ всем ${'раз два три '.repeat(80)}`);

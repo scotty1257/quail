@@ -137,6 +137,35 @@ describe('the session hub', () => {
     expect(r.ok === false && r.error.code).toBe('unavailable');
   });
 
+  it('ends a search its client typed over, and no other client’s', async () => {
+    for (let i = 0; i < 40; i++)
+      store.saveSession({ id: `trip-${i}`, mode: 'chat', model: 'small', title: 'Trip', cwd: root }, [
+        { role: 'user', content: 'two nights in Lisbon' },
+      ]);
+    // The test's clock: every query takes a second, so each search makes way after each.
+    let clock = 0;
+    const timed = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 1000;
+      return clock;
+    });
+    const [a, b] = [client(), client()];
+    const search = (c: typeof a, query: string) => c.call('sessions.list', { query });
+    const [typedOver, others, listed, last] = await Promise.all([
+      search(a, 'nights in'),
+      search(b, 'nights in'),
+      a.call('sessions.list', { limit: 5 }),
+      search(a, 'nights in lisbon'),
+    ]);
+    timed.mockRestore();
+    expect(typedOver).toMatchObject({ ok: false, error: { code: 'stale' } });
+    for (const [reply, rows] of [
+      [others, 40],
+      [listed, 5],
+      [last, 40],
+    ] as const)
+      expect(reply.ok && (reply.result as { sessions: unknown[] }).sessions).toHaveLength(rows);
+  });
+
   it('a turn survives its client leaving', async () => {
     // An uninterrupted run, for comparison.
     fake.script = [slowReply()];

@@ -156,6 +156,8 @@ interface Client {
   following: Set<string>;
   /** Set when the transport detached it: a request still waiting on a host must not add it to a conversation. */
   detached: boolean;
+  /** Ends the search the client asked for last. */
+  search?: AbortController;
 }
 
 /**
@@ -540,6 +542,11 @@ export class SessionHub {
       closeIdle: (sessionId) => this.closeIdle(sessionId, held),
       closeIdleIn: (folder) => this.closeIdleIn(folder, held),
       liveCwds: () => this.live().map((c) => c.cwd),
+      searching: () => {
+        client.search?.abort();
+        client.search = new AbortController();
+        return client.search.signal;
+      },
       operator: client.operator,
       mcp: this.mcp,
       applySwitches: async () => this.mcp?.applySwitches(() => this.toolsInUse()),

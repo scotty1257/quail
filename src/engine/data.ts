@@ -116,6 +116,8 @@ export interface DataContext {
   closeIdleIn?(folder: string): Promise<void>;
   /** The real folders of the running conversations: a project one of them uses can't be removed. */
   liveCwds?: () => string[];
+  /** Ends the client's search before this one, which it typed over, and gives the signal that will end this one. */
+  searching?: () => AbortSignal;
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
   doctor?: () => Promise<Check[]>;
   /**
@@ -163,7 +165,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
   if (refusal) return refusal;
   switch (frame.method) {
     case 'sessions.list':
-      return sessionsList(frame.params);
+      return sessionsList(ctx, frame.params);
     case 'sessions.inspect':
       return sessionsInspect(frame.params.sessionId);
     case 'sessions.rename':
@@ -312,21 +314,26 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
  * one named by `include` is among them however old it is, if it is saved. A search's hits stay in their own order,
  * and one found in its messages carries `snippet`, the text round the words. A pinned row carries `pinnedAt`, when it
  * was pinned, and one with messages waiting unsent says how many. Only the rows that are sent are described, after
- * the limit and the mode filter (see describeSessions for what a description costs).
+ * the limit and the mode filter (see describeSessions for what a description costs). A search its client typed over
+ * ends, and is answered as `stale`.
  */
-async function sessionsList(params: {
-  mode?: string;
-  query?: string;
-  limit?: number;
-  include?: string;
-}): Promise<DataResult> {
+async function sessionsList(
+  ctx: DataContext,
+  params: { mode?: string; query?: string; limit?: number; include?: string },
+): Promise<DataResult> {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const pinned = store.pinnedSessions(params.mode);
   const pinnedAt = new Map(pinned.map((p) => [p.id, p.pinnedAt]));
   let rows: store.SearchHit[];
   if (query) {
-    rows = await store.searchSessions(query, limit);
+    const typedOver = ctx.searching?.();
+    try {
+      rows = await store.searchSessions(query, limit, typedOver);
+    } catch (e) {
+      if (typedOver?.aborted) return failure('stale', 'A newer search took the place of this one.');
+      throw e;
+    }
     if (params.mode) rows = rows.filter((r) => r.mode === params.mode);
   } else {
     // Asked for as many more as are pinned, so the rest still fill the limit once the pinned ones are taken out.
