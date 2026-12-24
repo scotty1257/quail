@@ -223,6 +223,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    */
   changes?: (args: Record<string, unknown>) => boolean;
   /**
+   * Making the call once too often does little harm (a scroll or a key press on the screen, not a click: "Add" pressed
+   * ten times adds ten). So the repeated-call guard lets it go on when a look can't show what it did
+   * (ToolResult.showsPart).
+   */
+  safeToRepeat?: (args: Record<string, unknown>) => boolean;
+  /**
    * The file a call reads when its arguments name none (view3d's actions on the open part): the permission rules
    * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
    */

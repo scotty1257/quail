@@ -7,6 +7,7 @@ import { approvalFor } from '../src/agent/approval';
 import { callTaint } from '../src/agent/egress';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { refusalIn } from '../src/interaction/refusals';
 import { modelCapabilities, modelSeesImages } from '../src/llm/client';
 import { toOpenAIMessages } from '../src/llm/openai';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
@@ -704,7 +705,8 @@ describe('screen in a session', () => {
 
     /**
      * Runs a turn of these calls, in which TextEdit's window is `shownAfter(n)` once n steps have run (a look needs no
-     * approval, so it is none). Which calls, by position, were refused as repeats, and the turn's events.
+     * approval, so it is none). Which calls, by position, were refused as repeats, what the model was told of each, and
+     * the turn's events.
      */
     async function refused(calls: Record<string, unknown>[], shownAfter: (n: number) => Tree) {
       const h = fakeHelper({ tree: shownAfter(0) });
@@ -723,7 +725,7 @@ describe('screen in a session', () => {
       const events = await collect(s.run('work through it', { signal: sig(), approve }));
       const results = s.conversation.view.messages.filter((m) => m.role === 'tool');
       const at = results.flatMap((m, i) => (/already made this exact call/.test(m.content) ? [i] : []));
-      return { at, events };
+      return { at, told: at.map((i) => results[i].content), events };
     }
 
     it.each([
@@ -769,9 +771,45 @@ describe('screen in a session', () => {
       it.each([
         ['scroll', scroll],
         ['Tab', tab],
-        ['click on Next', next],
       ])('goes on with the %s though the list stays the same: the rest may have moved', async (_, step) => {
         expect((await refused(looking(9, step), () => cut(TREE))).at).toEqual([]);
+      });
+
+      // "Add" pressed ten times adds ten: what a look can't show is no reason to press it again.
+      it.each([
+        ['click', next],
+        ['typing of the same text', { action: 'type', text: 'milk' }],
+      ])('stops the third %s, and says that it may have worked and where to read on', async (_, step) => {
+        const { at, told } = await refused(looking(3, step), () => cut(TREE));
+        expect(at).toEqual([5]);
+        expect(told[0]).toBe(
+          'You already made this exact call several times. The last look lists only the first part of its window, so this call may have worked without showing there. Look at the window again, read further down the list (take a screenshot, or scroll and look), or answer the user.',
+        );
+        // Opened again later, the conversation still knows it for a call that never ran.
+        expect(refusalIn(told[0])).toEqual({ summary: 'repeated call' });
+      });
+
+      it('counts clicks as in a window that is listed whole', async () => {
+        const list = (n: number) => cut(clock(n));
+        expect((await refused(looking(7, next), list)).at).toEqual([13]);
+        expect((await refused([look, next, next, next, look], () => cut(TREE))).at).toEqual([3]);
+        expect((await refused(looking(8, next), (n) => cut(page(n)))).at).toEqual([]);
+      });
+
+      it('says so only of a call that may have done something out of sight', async () => {
+        const unseen = /may have worked without showing there\. Look at the window again/;
+        expect((await refused([look, tab, tab, tab], () => cut(TREE))).told[0]).toMatch(unseen);
+        const usual = /^You already made this exact call several times\. Use the earlier results, /;
+        expect((await refused(looking(3, next), still)).told[0]).toMatch(usual);
+        expect((await refused(looking(11, scroll), () => cut(TREE))).told[0]).toMatch(usual);
+        // Only the first look was cut: the later ones would have shown it.
+        expect((await refused(looking(3, next), (n) => (n ? TREE : cut(TREE)))).told[0]).toMatch(usual);
+        // Each of these clicks showed in the list.
+        expect((await refused(looking(11, next), (n) => cut(page(n)))).told[0]).toMatch(usual);
+        expect((await refused([look, look, look], () => cut(TREE))).told[0]).toMatch(usual);
+        // No screenshot was taken, so a click on a point fails: it can't have worked.
+        const point = { action: 'click', x: 5, y: 5 };
+        expect((await refused([look, point, point, point], () => cut(TREE))).told[0]).toMatch(usual);
       });
 
       it('stops the eleventh, and the third in a row made without a look', async () => {

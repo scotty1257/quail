@@ -38,6 +38,10 @@ export class RepeatedCalls {
   private rereaders = new Set<string>();
   /** Per exact look (see `looked`): hashes of what it showed last, and of all it showed this turn without timings. */
   private shown = new Map<string, { last: string; seen: string; all: Set<string> }>();
+  /** The exact steps that do little harm when made once too often (ToolDef.safeToRepeat). */
+  private safe = new Set<string>();
+  /** The tools whose last look showed only the first part of what there is (ToolResult.showsPart). */
+  private cutLooks = new Set<string>();
   /** Per exact step: its runs since a look last showed something else, whatever other calls changed in between. */
   private sinceLook = new Map<string, number>();
 
@@ -170,8 +174,8 @@ export class RepeatedCalls {
    * last time they did, so none of them is a repeat and they start counting again, up to MAX_MOVES of each. Their
    * per-turn totals do only when this turn has not shown it before: steps that undo each other are still stopped, and
    * so is one without effect while a clock ticks beside it. The first look of a turn has nothing to compare with, so
-   * the steps before it get the benefit of the doubt. So do those before a look that shows only the first `part` of the
-   * window, the same as last time: a scroll may have moved what comes after it (#514).
+   * the steps before it get the benefit of the doubt. So do those that are `safeToRepeat` before a look that shows only
+   * the first `part` of the window, the same as last time: a scroll may have moved what comes after it (#514).
    */
   looked(name: string, args: unknown, shows: string, part = false) {
     const k = key(name, args);
@@ -180,16 +184,32 @@ export class RepeatedCalls {
     const seen = digest(withoutTimings(shows));
     const isNew = !before?.all.has(seen);
     this.shown.set(k, { last, seen, all: (before?.all ?? new Set()).add(seen) });
-    const cannotTell = part && before?.seen === seen;
-    if (before?.last === last && !cannotTell) return;
+    if (part) this.cutLooks.add(name);
+    else this.cutLooks.delete(name);
     const isStep = (call: string) => call.startsWith(`${name}:`) && !this.rereaders.has(call);
+    const mayHaveWorked = (call: string) => part && before?.seen === seen && this.safe.has(call);
     for (const [call, runs] of this.sinceLook) {
-      if (!isStep(call)) continue;
+      if (!isStep(call) || (before?.last === last && !mayHaveWorked(call))) continue;
       this.moves.set(call, (this.moves.get(call) ?? 0) + runs);
       this.runs.delete(call);
       this.sinceLook.delete(call);
     }
-    if (isNew || cannotTell) for (const call of this.totals.keys()) if (isStep(call)) this.totals.delete(call);
+    for (const call of this.totals.keys()) if (isStep(call) && (isNew || mayHaveWorked(call))) this.totals.delete(call);
+  }
+
+  /** This exact step does little harm when made once too often (ToolDef.safeToRepeat); see `looked`. */
+  safeToRepeat(name: string, args: unknown) {
+    this.safe.add(key(name, args));
+  }
+
+  /**
+   * Whether a call that is `stuck` may have worked where no look has shown it, so that its refusal can say so: a click
+   * in a window that the last look listed only in part. Not one that failed each time, nor one that went on up to
+   * MAX_MOVES: what stops that one is their number.
+   */
+  mayHaveWorkedUnseen(name: string, args: unknown): boolean {
+    const k = key(name, args);
+    return this.cutLooks.has(name) && this.changers.has(k) && (this.moves.get(k) ?? 0) < RepeatedCalls.MAX_MOVES;
   }
 
   /**

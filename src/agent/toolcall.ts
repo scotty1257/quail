@@ -112,6 +112,20 @@ function repairList(name: string, calledAs: string | undefined, parsed: string[]
   return out;
 }
 
+/**
+ * What the model is told of a call that is `stuck`. src/interaction/refusals.ts knows both, by how they begin and end,
+ * when a conversation is opened again.
+ */
+const REPEATED =
+  'You already made this exact call several times. Use the earlier results, try something different, or answer the user.';
+
+/** The same for a click that may have worked out of sight (RepeatedCalls.mayHaveWorkedUnseen). */
+const REPEATED_UNSEEN = [
+  'You already made this exact call several times.',
+  'The last look lists only the first part of its window, so this call may have worked without showing there.',
+  'Look at the window again, read further down the list (take a screenshot, or scroll and look), or answer the user.',
+].join(' ');
+
 /** The refusal of a call whose arguments don't parse; `error` says what is wrong and what the tool expects. */
 const badArguments = (error: string): Refusal => ({
   history: error,
@@ -188,8 +202,7 @@ export function admitCall(
     return {
       name,
       refusal: {
-        history:
-          'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
+        history: repeats.mayHaveWorkedUnseen(name, args) ? REPEATED_UNSEEN : REPEATED,
         shown: { notice: `Stopped a repeated ${name} call`, summary: 'the same call again and again' },
         refused: 'repeated',
         strike: 'kept repeating the same call',
