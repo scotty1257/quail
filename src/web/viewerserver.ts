@@ -126,7 +126,13 @@ export class ViewerServer {
     server.on('connection', (socket) => socket.unref());
     await new Promise<void>((ok, fail) => {
       server.once('error', fail);
-      server.listen(0, '127.0.0.1', () => ok());
+      server.listen(0, '127.0.0.1', () => {
+        // A later error costs one connection, which could not be accepted (no file descriptors left). Unheard, it
+        // would quit the terminal; printed, it would land on top of the conversation.
+        server.off('error', fail);
+        server.on('error', () => {});
+        ok();
+      });
     });
     server.unref();
     const address = server.address();

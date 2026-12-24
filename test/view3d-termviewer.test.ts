@@ -1,5 +1,5 @@
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { request as httpRequest, type Server } from 'node:http';
 import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -16,7 +16,7 @@ import type { Viewer3d } from '../src/model3d/viewer';
 import { decodePart } from '../src/model3d/wire';
 import { NO_VIEWER, VIEW3D_TOOL } from '../src/tools/view3d';
 import { startTermViewer, TERMINAL_VIEWER_SESSION, TermViewer, type TermViewerOptions } from '../src/web/termviewer';
-import { VIEWER_FONT_PATHS } from '../src/web/viewerserver';
+import { VIEWER_FONT_PATHS, ViewerServer } from '../src/web/viewerserver';
 import { FakeOllama } from './fake-ollama';
 import { SNAPSHOT_PNG } from './fake-viewer';
 
@@ -698,6 +698,18 @@ describe('the terminal viewer server', () => {
       if (!dropped) socket.write('x');
       return dropped;
     }, 'the server to let go of the connection');
+  });
+
+  it('keeps serving after the listening server reports an error', async () => {
+    const viewer = await ViewerServer.start({ staticDir, onPage: () => {} });
+    cleanups.push(() => viewer.close());
+    const { server } = viewer as unknown as { server: Server };
+    const failed = () => server.emit('error', new Error('accept EMFILE'));
+    // Twice: the listener that reports a failed start must not be the only one, and it runs once.
+    expect(failed).not.toThrow();
+    expect(failed).not.toThrow();
+    const res = await raw(viewer.port, { path: '/viewer.html', headers: { host: hostOf(viewer.port) } });
+    expect(res.status).toBe(200);
   });
 
   it('tells the page nothing before its hello: ready comes first, then the scene', async () => {
