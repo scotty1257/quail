@@ -42,6 +42,7 @@ import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolResult } from '../tools/registry';
+import { within } from '../util/within';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import { MockupBridge, type MockupRequest } from './mockuplink';
@@ -1547,14 +1548,4 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
-}
-
-/** `work`'s result, or undefined when it has not settled within `ms`. The timer never keeps the process alive. */
-function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-    timer.unref();
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

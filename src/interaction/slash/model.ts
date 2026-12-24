@@ -6,6 +6,7 @@ import { startingLevel, thinkOf } from '../../llm/thinklevels';
 import { managedLocal } from '../../models/llamastart';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
+import { within } from '../../util/within';
 import { listModelChoices, type OfferedModels, offeredModels, PICKER_CATALOGUE_MAX_AGE_MS } from '../modellist';
 import { type ModelChoice, modelHint } from '../models';
 import { type CommandContext, type PickItem, wantedOn } from './host';
@@ -68,16 +69,6 @@ function candidateIds(config: Parameters<typeof routeModel>[0], name: string): s
     else ids.push(id.replace(/:[^:/]+$/, ''));
   }
   return [...new Set(ids)];
-}
-
-/** `work`'s result, or undefined when it has not settled within `ms`. */
-function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), ms);
-    timer.unref();
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 /** How many model names a refusal lists before it points to `/model` for the rest. */

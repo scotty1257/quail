@@ -200,6 +200,54 @@ describe('scheduleCapture', () => {
   });
 });
 
+describe('flushAllCaptures, as quail stops', () => {
+  it('runs every waiting capture now, and waits for one that is already reading', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    replies({ facts: ['Likes jazz.'] });
+    const saved: string[] = [];
+    const note = (id: string) => () => void saved.push(id);
+    capture.scheduleCapture(config(), chat('reading', 'I like jazz.'), note('reading'));
+    await vi.advanceTimersByTimeAsync(20_000);
+    replies({ facts: ['Keeps bees.'] });
+    capture.scheduleCapture(config(), chat('waiting', 'I keep bees.'), note('waiting'));
+    await capture.flushAllCaptures();
+    expect(saved.sort()).toEqual(['reading', 'waiting']);
+    expect(
+      journal
+        .activeRecords()
+        .map((r) => r.text)
+        .sort(),
+    ).toEqual(['Keeps bees.', 'Likes jazz.']);
+  });
+
+  it('gives up after its limit when the model does not answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    client.complete.mockImplementation(() => new Promise(() => {}));
+    capture.scheduleCapture(config(), chat('stuck', 'I like jazz.'), () => {});
+    let done = false;
+    const flushed = capture.flushAllCaptures().then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(capture.CAPTURE_EXIT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushed;
+    // Nothing waits: there is nothing to give up on.
+    capture.cancelCapture('stuck');
+  });
+
+  it('saves the facts before it writes what the conversation was about, which can take the rest of the limit', async () => {
+    client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
+      const system = String(req.messages[0].content);
+      if (/Summarise this conversation/.test(system)) return new Promise(() => {});
+      if (/what a personal assistant should remember/.test(system)) return JSON.stringify({ facts: ['Likes jazz.'] });
+      return '';
+    });
+    void capture.captureFromSession(config(), chat('long', 'Hello.', 'And you?', 'I like jazz.'));
+    await vi.waitFor(() => expect(journal.activeRecords().map((r) => r.text)).toEqual(['Likes jazz.']));
+  });
+});
+
 describe('scheduleCapture across /clear', () => {
   /** A session whose clear() empties its messages and gives it a new id, as Session.clear does. */
   const clearable = () => {

@@ -13,6 +13,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
 import type { McpHost } from '../mcp/host';
+import { flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
@@ -270,7 +271,10 @@ export class SessionHub {
     return 'service' in this.voiceState ? this.voiceState.service : undefined;
   }
 
-  /** Interrupt every turn, save every conversation and close them all (the server is stopping). */
+  /**
+   * Interrupt every turn, save every conversation and close them all, then remember what was just said in them (the
+   * process is stopping).
+   */
   async closeAll(): Promise<void> {
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
@@ -279,6 +283,9 @@ export class SessionHub {
     this.opening.clear();
     for (const c of all) clearTimeout(c.idleTimer);
     await Promise.all(all.map((c) => c.host.closeAll()));
+    // Here and not in the host's closeAll: only a process that is ending has to run these early. After an idle close
+    // they keep their own time.
+    await flushAllCaptures();
   }
 
   /** The conversations running now, for session.live and the server's home page. */
