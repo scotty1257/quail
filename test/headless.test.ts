@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: a plain .mjs build script without type declarations.
 import { launcher } from '../scripts/launcher.mjs';
 import { PIPED_NOTE } from '../src/agent/contextnote';
+import { MAX_PIPED_CHARS } from '../src/cli/stdin';
 import { canSandbox } from '../src/sandbox';
 import { wellFormed } from '../src/util/text';
 import { FakeOllama } from './fake-ollama';
@@ -481,6 +482,27 @@ describe('quail subcommands', () => {
   }, 60_000);
 });
 
+describe('more piped text than any model takes', () => {
+  // `yes | quail -p …` read without end. This input ends just past the limit, so a quail that reads on still stops.
+  it.each(["quail -m small -p 'what is this'", "quail ask 'what is this'"])(
+    'is refused: %s',
+    async (line) => {
+      const { home, cwd } = dirs();
+      const before = fake.requests.length;
+      const huge = `head -c ${MAX_PIPED_CHARS + 1000} /dev/zero | tr '\\0' a`;
+      const failed = await shell(home, cwd, `(${huge}) | ${line}`).then(
+        ({ stdout }) => ({ code: 0, stdout, stderr: '' }),
+        (e) => e as { code: number; stdout: string; stderr: string },
+      );
+      expect(failed.stderr).toContain('More than 10 million characters were piped in');
+      expect(failed.code).not.toBe(0);
+      expect(failed.stdout).toBe('');
+      expect(fake.requests.length).toBe(before);
+    },
+    60_000,
+  );
+});
+
 describe('quail cmd with piped text', () => {
   it('sends it after the request, marked as input', async () => {
     const { home, cwd } = dirs();
@@ -500,10 +522,12 @@ describe('quail cmd with piped text', () => {
   it('takes the start of an input that never ends', async () => {
     const { home, cwd } = dirs();
     fake.script = [{ content: '{"command":"wc -l","explanation":"counts"}' }];
-    const { stdout, stderr } = await shell(home, cwd, 'yes 🐦 | quail cmd --raw count these || true');
+    // A thousand characters at a time, with a pause: endless, but it can't fill the memory should quail read on.
+    const birds = "while printf '🐦%.0s' {1..500}; do echo; sleep 0.02; done";
+    const { stdout, stderr } = await shell(home, cwd, `(${birds}) | quail cmd --raw count these || true`);
     expect(stdout).toBe('wc -l');
     expect(stderr).toContain('quail: only the first 8,000 characters of what was piped in went with the request.');
-    expect(lastUserMessage()).toContain('🐦\n🐦');
+    expect(lastUserMessage()).toContain('🐦🐦');
     expect(wellFormed(lastUserMessage())).toBe(lastUserMessage());
   }, 60_000);
 

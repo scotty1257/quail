@@ -12,6 +12,9 @@ import { fail } from './fail';
  */
 export const PIPE_WAIT_MS = 5000;
 
+/** The most piped text a message may carry: more than fits in the context window of any model quail can use. */
+export const MAX_PIPED_CHARS = 10_000_000;
+
 /** How much blank space is read past `maxChars` in search of text: an input of nothing but blank lines may not end. */
 const BLANK_CHARS = 64_000;
 
@@ -93,4 +96,17 @@ export async function pipedText(limits: PipeLimits = {}): Promise<Piped> {
       ),
     );
   return piped ?? none;
+}
+
+/**
+ * The piped text that goes with a message, all of it. More than any model takes stops quail with a sentence, as soon
+ * as that much has come: `yes | quail -p …` never ends, and half a text sent as if it were whole gets a wrong answer.
+ */
+export async function pipedMessage(waitMs?: number): Promise<string> {
+  const { text, cut } = await pipedText({ waitMs, maxChars: MAX_PIPED_CHARS });
+  if (cut)
+    fail(
+      `More than ${MAX_PIPED_CHARS / 1e6} million characters were piped in. No model takes that much, so nothing was sent. Pipe in a part of it, such as the first 100 KB with head -c 100000.`,
+    );
+  return text;
 }

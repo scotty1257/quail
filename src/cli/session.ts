@@ -25,7 +25,7 @@ import { fail } from './fail';
 import { type OutputFormat, runHeadless } from './headless';
 import { offerTrust, runInteractive } from './interactive';
 import { startMcpServers } from './mcp';
-import { PIPE_WAIT_MS, pipedText } from './stdin';
+import { PIPE_WAIT_MS, pipedMessage } from './stdin';
 
 /**
  * The saved session `--resume <id>` names, by its id or the start of it. Stops quail with a sentence when none
@@ -104,9 +104,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     fail(`--output-format is for headless runs: ${today ? 'send the output to a file or a pipe' : 'add -p "…"'}`);
   // Kept apart from what the owner typed: only the typed words are read for @mentions. `quail today` takes neither.
   const piped =
-    mode === 'ask' || (headlessRun && !today)
-      ? (await pipedText(mode === 'ask' ? {} : { waitMs: PIPE_WAIT_MS })).text
-      : '';
+    mode === 'ask' || (headlessRun && !today) ? await pipedMessage(mode === 'ask' ? undefined : PIPE_WAIT_MS) : '';
   if (mode === 'ask' && !typed && !piped) fail('Nothing to ask. Usage: quail ask "your question"');
 
   // From here on every way out (quitting, a signal, a crash) runs the same steps once; see src/shutdown.ts.
