@@ -35,20 +35,45 @@ function hasCode(lines: string[], start: number): boolean {
   return !NO_CODE.test(body.replace(DOCSTRING, ''));
 }
 
-/**
- * How many defs, or classes, called `name` have code in their body. Only the kind and the name count: a function that
- * is given another parameter, a return type or `async` is still the same one.
- */
-const realBodies = (lines: string[], kind: string, name: string) =>
-  lines.filter((l, i) => {
-    const header = HEADER.exec(l);
-    return header?.[1] === kind && header[2] === name && hasCode(lines, i);
-  }).length;
+/** A def or class in some Python: the line it starts on, what it is, its name, and the name of the one it is in. */
+type Header = { at: number; kind: string; name: string; inside: string | undefined };
+
+/** The defs and classes in `lines`, in order. */
+function headersIn(lines: string[]): Header[] {
+  const headers: Header[] = [];
+  const open: { width: number; name: string }[] = [];
+  for (const [at, line] of lines.entries()) {
+    const [, kind, name] = HEADER.exec(line) ?? [];
+    if (!name) continue;
+    const width = indentWidth(line);
+    while (open.length && open.at(-1)!.width >= width) open.pop();
+    headers.push({ at, kind, name, inside: open.at(-1)?.name });
+    open.push({ width, name });
+  }
+  return headers;
+}
 
 /**
- * Whether the `...` on line `at` of some Python is the whole body of a def or class, a docstring aside. Not when
- * `oldText`, which `lines` replace, has code in a def or class of that name that `lines` don't: then the dots stand for
- * that code.
+ * Whether the def or class `stub` of `lines`, whose body is `...`, had code in `oldLines`. Only the kind and the name
+ * count: a function that is given another parameter, a return type or `async` is still the same one. A new name is
+ * taken for a new name of an old one when more of them with code are gone from the same class, or from outside any,
+ * than there are new ones with code.
+ */
+function hadCode(stub: Header, lines: string[], oldLines: string[]): boolean {
+  const [old, now] = [headersIn(oldLines), headersIn(lines)];
+  const isSame = (a: Header) => (b: Header) => a.kind === b.kind && a.name === b.name;
+  const withCode = (headers: Header[], text: string[]) => headers.filter((h) => hasCode(text, h.at));
+  const [oldCode, nowCode] = [withCode(old, oldLines), withCode(now, lines)];
+  if (old.some(isSame(stub))) return oldCode.filter(isSame(stub)).length > nowCode.filter(isSame(stub)).length;
+  const isBeside = (h: Header) => h.kind === stub.kind && h.inside === stub.inside;
+  const gone = oldCode.filter((h) => isBeside(h) && !now.some(isSame(h)));
+  const added = nowCode.filter((h) => isBeside(h) && !old.some(isSame(h)));
+  return gone.length > added.length;
+}
+
+/**
+ * Whether the `...` on line `at` of some Python is the whole body of a def or class, a docstring aside. Not when that
+ * def or class has code in `oldText`, which `lines` replace: then the dots stand for that code.
  */
 export function isStubBody(lines: string[], at: number, oldText: string): boolean {
   const width = indentWidth(lines[at]);
@@ -60,6 +85,6 @@ export function isStubBody(lines: string[], at: number, oldText: string): boolea
   if (!end || end.rest) return false;
   const above = lines.slice(end.line + 1, at).join('\n');
   if (above.replace(DOCSTRING, '').trim()) return false;
-  const [, kind, name] = HEADER.exec(lines[start])!;
-  return realBodies(oldText.split(/\r?\n/), kind, name) <= realBodies(lines, kind, name);
+  const stub = headersIn(lines).find((h) => h.at === start);
+  return stub !== undefined && !hadCode(stub, lines, oldText.split(/\r?\n/));
 }

@@ -139,14 +139,16 @@ function tryEdit(random: Random, mistake: Mistake) {
   file[from + odd] += '  '; // which the model can't see, so old_string is seldom in the file as it is
   const text = `${file.join('\n')}\n`;
   const m = applyEdit(text, oldLines.join('\n'), newLines.join('\n'), false, 'a.py');
-  if (m.ok && !m.fuzzy) return; // an exact match: nothing is moved
   const inFile = (block: string[]) => [...file.slice(0, from), ...block, ...file.slice(from + old.length)].join('\n');
   const want = inFile(written(now, unit));
   if (breaksBlocks(text, want)) return; // a block left without its only line, say
   const isRight = (result: string) => !breaksBlocks(text, result) && code(result) === code(want);
-  const wasRight = isRight(inFile(firstLineRule(file[from], oldLines, newLines)));
+  const isExact = text.includes(oldLines.join('\n'));
+  const before = isExact
+    ? text.replace(oldLines.join('\n'), () => newLines.join('\n'))
+    : inFile(firstLineRule(file[from], oldLines, newLines));
   const is = !m.ok ? 'refused' : isRight(m.result) ? 'right' : 'wrong';
-  return { is, wasRight, shown: { text, oldLines, newLines, result: m.ok ? m.result : m.error } };
+  return { is, wasRight: isRight(before), shown: { text, oldLines, newLines, result: m.ok ? m.result : m.error } };
 }
 
 describe('edit_file with random blocks and the indents models get wrong (#364)', () => {

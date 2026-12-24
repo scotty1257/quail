@@ -639,13 +639,7 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const copies = copiesOf(text, oldStr);
   const count = copies.length;
   if (count === 1 || (count > 1 && replaceAll))
-    return {
-      ok: true,
-      result: replaceCopies(text, copies, linesOf(oldStr), linesOf(newStr)),
-      fuzzy: false,
-      count,
-      written: newStr,
-    };
+    return { ok: true, result: replaceExact(text, copies, oldStr, newStr, path), fuzzy: false, count, written: newStr };
   if (count > 1)
     return {
       ok: false,
@@ -682,6 +676,56 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
       recopy: true,
     };
   return { ok: true, result, fuzzy: true, count: 1, written: indented.join('\n') };
+}
+
+/**
+ * `text` with `newStr` in place of the exact `copies` of `oldStr`. A copy can start after its line's indent, which a
+ * model leaves out of the text it looks for and writes in the text it wants: that indent is then replaced too, or the
+ * line would have it twice. It stays when the lines are meant to go deeper, and in Python when that alone gives whole
+ * blocks.
+ */
+function replaceExact(text: string, copies: Span[], oldStr: string, newStr: string, path: string): string {
+  const [oldLines, newLines] = [linesOf(oldStr), linesOf(newStr)];
+  const added = replaceCopies(text, copies, oldLines, newLines);
+  const places = copies.map((at, n) => {
+    const whole = fromLineStart(text, at);
+    // Copies can touch, as a line end and an indent do on blank lines: the indent is then part of the copy before.
+    const isFree = n === 0 || whole.from >= copies[n - 1].to;
+    return isFree && hasOwnIndent(text, at, oldLines, newLines) ? whole : at;
+  });
+  if (places.every((at, n) => at === copies[n])) return added;
+  const once = replaceCopies(text, places, oldLines, newLines);
+  const [meant, other] = goesDeeper(oldLines, newLines) ? [added, once] : [once, added];
+  return isPython(path) && other !== text && breaksBlocks(other, meant) ? other : meant;
+}
+
+/** `at`, and what is before it on its line. */
+const fromLineStart = (text: string, at: Span): Span => ({
+  from: text.slice(0, at.from).lastIndexOf('\n') + 1,
+  to: at.to,
+});
+
+/** Whether `newLines` start with the indent the file has there, though `oldLines` match `at` after some of it. */
+function hasOwnIndent(text: string, at: Span, oldLines: string[], newLines: string[]): boolean {
+  const leftOut = text.slice(fromLineStart(text, at).from, at.from);
+  if (!/^[ \t]+$/.test(leftOut)) return false;
+  // Only the first old line can lack some of its indent. The new ones may start with another, when that one is removed.
+  const k = counterparts(oldLines, newLines)[0] ?? 0;
+  return indentOf(newLines[0]) === (k === 0 ? leftOut : '') + indentOf(oldLines[k]);
+}
+
+/**
+ * Whether `newLines` are `oldLines` with more indent: every line has at least what the first one gained, and each that
+ * is in both gained just that.
+ */
+function goesDeeper(oldLines: string[], newLines: string[]): boolean {
+  const standsFor = counterparts(oldLines, newLines);
+  if (standsFor[0]) return false;
+  const more = indentOf(newLines[0]).slice(indentOf(oldLines[0]).length);
+  if (newLines.some((l) => l.trim() && !l.startsWith(more))) return false;
+  const others = standsFor.flatMap((k, j) => (k && j ? [indentOf(newLines[j]) === more + indentOf(oldLines[k])] : []));
+  if (others.length) return others.every(Boolean);
+  return newLines.length === oldLines.length && newLines.every((l, j) => l.trim() === oldLines[j].trim());
 }
 
 /** The whole lines of `text` that are `oldStr` when spaces around a line are ignored, without the last one's line end. */

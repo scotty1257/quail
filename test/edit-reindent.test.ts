@@ -229,6 +229,56 @@ describe('edit_file indentation when old_string lost some of its own (#364)', ()
     expect(r.text).toBe(text);
   });
 
+  // old_string is in the file as it was sent, but only from the first word of a line on.
+  it.each([
+    ['one line', 'a = 8', '    a = 9', '    a = 9\n    b = 2\n'],
+    ['a line and one more', 'a = 8', '    a = 8\n    c = 1', '    a = 8\n    c = 1\n    b = 2\n'],
+    ['the first of two lines', 'a = 8\n    b = 2', '    a = 9\n    b = 2', '    a = 9\n    b = 2\n'],
+    ['part of the indent', '  a = 8', '    a = 9', '    a = 9\n    b = 2\n'],
+    ['the first line removed', 'a = 8\n    b = 2', '    b = 2', '    b = 2\n'],
+    ['a line put in a block', 'a = 8', '    if x:\n        a = 8', '    if x:\n        a = 8\n    b = 2\n'],
+  ])('does not add the indent a second time when old_string left it out: %s', async (_, old, now, want) => {
+    for (const end of ['\n', '\r\n']) {
+      const r = await change(`def f(x):\n    a = 8\n    b = 2\n`.replaceAll('\n', end), old, now);
+      expect(r.output).toMatch(/^Edited a\.py\.\nLines 1-/);
+      expect(r.text).toBe(`def f(x):\n${want}`.replaceAll('\n', end));
+    }
+  });
+
+  it('does not move the next line into the block of a first line that it removes', async () => {
+    const r = await change('if x:\n    a = 8\n    b = 1\nc = 2\n', 'b = 1\nc = 2', 'c = 2');
+    expect(r.text).toBe('if x:\n    a = 8\nc = 2\n');
+  });
+
+  it.each([
+    ['the same line deeper', '    a()\n', 'a()', '    a()', '        a()\n'],
+    ['both lines deeper', '    a()\n    b()\n', 'a()\n    b()', '    c()\n        b()', '        c()\n        b()\n'],
+    [
+      'a line a new block needs',
+      'if x:\n    if y:\n    a = 8\n',
+      'a = 8',
+      '    a = 9',
+      'if x:\n    if y:\n        a = 9\n',
+    ],
+    ['text in the middle of a line', 'x = a\n', 'a', '    b', 'x =     b\n'],
+  ])('still moves lines that are meant to go deeper: %s', async (_, text, old, now, want) => {
+    expect((await change(text, old, now)).text).toBe(want);
+  });
+
+  it('leaves out the second indent at each copy that has it, with replace_all', async () => {
+    const d = tempDir('all');
+    writeFileSync(join(d, 'a.py'), 'if x:\n    a = 8\nelse:\n    a = 8\n');
+    await edit(d, { path: 'a.py', old_string: 'a = 8', new_string: '    a = 9', replace_all: true } as never);
+    expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('if x:\n    a = 9\nelse:\n    a = 9\n');
+  });
+
+  it('leaves an indent that is part of the copy before with that copy, with replace_all', async () => {
+    const d = tempDir('touching');
+    writeFileSync(join(d, 'a.txt'), 'a\n    \n    b\n');
+    await edit(d, { path: 'a.txt', old_string: '\n    ', new_string: '    c\n    ', replace_all: true } as never);
+    expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a    c\n        c\n    b\n');
+  });
+
   it('shows the lines as they are in the file after moving them to its indents', async () => {
     const r = await change(
       'class A:\n    def f(self):\n        a()\n',

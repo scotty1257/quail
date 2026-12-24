@@ -68,6 +68,37 @@ describe('"..." as the body of a Python function or class (#369)', () => {
     expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(text);
   });
 
+  it.each([
+    ['a function', 'def f(x):\n    y = 2\n    return y\n', 'def g(x):\n    ...\n'],
+    ['a class', 'class F:\n    def f(self):\n        return 1\n', 'class G:\n    ...\n'],
+    [
+      'a method among others',
+      'class F:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n',
+      'class F:\n    def a(self):\n        return 1\n\n    def c(self):\n        ...\n',
+    ],
+  ])('is a placeholder in %s that gets another name in the same edit', async (_, before, after) => {
+    const dir = tempDir('stub-renamed');
+    writeFileSync(join(dir, 'a.py'), before);
+    const ctx = toolCtx(dir) as never;
+    const edited = await editFileTool.run({ path: 'a.py', old_string: before, new_string: after } as never, ctx);
+    const wrote = await writeFileTool.run({ path: 'a.py', content: after } as never, ctx);
+    for (const r of [edited, wrote] as ToolResult[]) expect(r.summary).toBe('placeholder rejected');
+    expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(before);
+  });
+
+  it.each([
+    ['beside a function that stays', 'def f(x):\n    return x\n', 'def f(x):\n    return x\n\ndef g(x):\n    ...\n'],
+    ['in a new class, where a function outside it goes', 'def f(x):\n    return x\n', PROTOCOL],
+    [
+      'beside one that is renamed and keeps its code',
+      'def f(x):\n    return x\n',
+      'def h(x):\n    return x\n\ndef g(x):\n    ...\n',
+    ],
+    ['where a function without code goes', 'def f(x):\n    pass\n', 'def g(x):\n    ...\n'],
+  ])('is code in a function with a new name %s', (_, before, after) => {
+    expect(lazyPlaceholder(after, before, 'a.py')).toBeUndefined();
+  });
+
   it('is a placeholder where the real body was on the line of the header', () => {
     expect(lazyPlaceholder('def f(x):\n    ...\n', 'def f(x): return x * 2\n', 'a.py')).toBe('...');
     expect(lazyPlaceholder('def f(x):\n    ...\n', 'def f(x) -> int: ...\n', 'a.py')).toBeUndefined();

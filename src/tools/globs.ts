@@ -80,6 +80,21 @@ export function rgGlobs(glob: string, root: string, folder: string): string[] {
   return [...globs.filter((g) => !leavesOut(g)), ...globs.filter(leavesOut)];
 }
 
+/** Whether a bracket or brace in `glob` has no partner, which ripgrep refuses. One after a backslash is plain text. */
+export function isUnclosed(glob: string): boolean {
+  // In "[]a]" and "[!]a]" the first closing bracket is one of the characters.
+  const rest = glob.replace(/\\.|\[[!^]?(?:\][^\]]*|[^\]]+)\]/gs, '');
+  let depth = 0;
+  for (const c of rest) {
+    if (c === '{') depth++;
+    if (c === '}' && --depth < 0) return true;
+  }
+  return depth > 0 || rest.includes('[');
+}
+
+/** `glob` for Node, which takes a backslash for a slash: a character after one, plain text to ripgrep, as "[*]". */
+const forNode = (glob: string) => glob.replace(/\\(.)/gs, (_, c: string) => ('*?[]{}'.includes(c) ? `[${c}]` : c));
+
 /**
  * Whether ripgrep would search the file at `path`, from where it runs, with these --glob values: the last one that
  * matches decides, and a file that none matches is searched only when all of them say what to leave out. For the search
@@ -90,7 +105,7 @@ export function matchesGlobs(globs: string[], path: string): boolean {
   const parts = path.split('/');
   const folders = parts.slice(1).map((_, i) => parts.slice(0, i + 1).join('/'));
   const isAt = (glob: string, at: string) =>
-    glob.includes('/') ? matchesGlob(at, glob.replace(/^\//, '')) : matchesGlob(basename(at), glob);
+    matchesGlob(glob.includes('/') ? at : basename(at), forNode(glob).replace(/^\//, ''));
   const decides = globs.findLast((g) => {
     if (!g.startsWith('!')) return isAt(g, path);
     const glob = g.slice(1).replace(/\/$/, '');

@@ -100,6 +100,29 @@ describe.each([
     expect(r.output).not.toContain('as it is written');
   });
 
+  it.skipIf(skip).each(['{*.ts', '*.{ts,tsx', '*.ts,{*.py', 'src/[ab.ts', '*.ts}'])(
+    'says what to write for the glob %s, which is not a whole one (#366)',
+    async (glob) => {
+      const r = await run(project({ 'a.ts': 'needle\n' }), { pattern: 'needle', glob });
+      expect(r).toEqual({
+        output: `The glob "${glob}" isn't valid, so nothing was searched. Close every { and [ in it, as in "*.{ts,tsx}", or give a simple one like "*.ts".`,
+        isError: true,
+        summary: 'invalid glob',
+      });
+    },
+  );
+
+  it.skipIf(skip)('takes a glob whose brackets are closed or escaped', async () => {
+    const dir = project({ 'app/[id]/a.ts': 'needle\n', 'b{.ts': 'needle\n' });
+    for (const [glob, name] of [
+      ['app/\\[id\\]/*.{ts,tsx}', 'app/[id]/a.ts'],
+      ['[a-c][{].ts', 'b{.ts'],
+      ['b\\{.ts', 'b{.ts'],
+      ['*[]{].ts', 'b{.ts'],
+    ])
+      expect((await run(dir, { pattern: 'needle', glob })).output, glob).toBe(`${name}:1:needle`);
+  });
+
   it.skipIf(skip)('searches only the files the glob matches', async () => {
     const files = { 'src/utils/a.ts': 'needle\n', 'src/a.test.ts': 'needle\n', 'c.py': 'needle\n' };
     const dir = project(files);

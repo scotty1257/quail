@@ -9,7 +9,7 @@ import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
-import { matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
+import { isUnclosed, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -342,6 +342,7 @@ export const grepTool = defineTool({
         isError: true,
         summary: "can't be read",
       };
+    if (glob && isUnclosed(glob)) return invalidGlob(glob);
     const blocked = blockedFiles(ctx);
     // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
     const folder = info.isDirectory() ? target : dirname(target);
@@ -362,7 +363,7 @@ export const grepTool = defineTool({
         return loose.summary === 'no matches' ? r : { ...loose, output: `${CASE_NOTE}\n${loose.output}` };
       };
       const found = await searchAsMeant(withCaseRetry);
-      if (found !== 'no rg') return found;
+      if (found !== 'no rg') return glob && isGlobError(found) ? invalidGlob(glob) : found;
       return (await grepFallback(regex, { target, root, globs, cwd: ctx.cwd, blocked })) ?? noFileMatches(glob);
     };
     const found = await searchFor(pattern);
@@ -393,6 +394,16 @@ const noFileMatches = (glob = '', note = ''): GrepResult => ({
   output: `No file matches the glob "${glob}", so nothing was searched. Write it like "*.ts" or "src/**/*.ts"; to search one folder, give it as path.${note}`,
   summary: 'no file matches the glob',
 });
+
+/** The answer to a glob that can't be read, in place of ripgrep's error, which doesn't say what to write. */
+const invalidGlob = (glob: string): GrepResult => ({
+  output: `The glob "${glob}" isn't valid, so nothing was searched. Close every { and [ in it, as in "*.{ts,tsx}", or give a simple one like "*.ts".`,
+  isError: true,
+  summary: 'invalid glob',
+});
+
+/** Whether a search failed on a glob that isUnclosed let through ("[z-a]"). */
+const isGlobError = (r: GrepResult) => !!r.isError && /error parsing glob/.test(r.output);
 
 type GrepResult = { output: string; summary?: string; isError?: boolean };
 
