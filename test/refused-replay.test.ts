@@ -7,10 +7,12 @@ import { Conversation } from '../src/agent/conversation';
 import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { isCompacted } from '../src/agent/storedcall';
+import { declinedResult, INTERRUPTED_BEFORE_RUN } from '../src/agent/toolcall';
 import { type Config, DEFAULTS } from '../src/config';
+import { readQuestion } from '../src/interaction/question';
 import { replayFrames } from '../src/interaction/replay';
 import { readFileTool } from '../src/tools/fs';
-import { type ToolDef, type ToolResult, unreadableArguments } from '../src/tools/registry';
+import { parseArgs, type ToolDef, type ToolResult, unreadableArguments } from '../src/tools/registry';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { realTempDir, stubHome } from './helpers';
@@ -80,6 +82,18 @@ const reopened = (messages: readonly Message[], tools: ToolDef[]): ToolResult[] 
 /** The same in the terminal. */
 const reopenedInTerminal = (s: Pick<Session, 'conversation' | 'tools'>): ToolResult[] =>
   replayItems(s, 80).flatMap((i) => (i.kind === 'tool' ? [i.result] : []));
+
+/** What the model is told when it leaves out what `tool` needs. */
+function parseError(tool: ToolDef): string {
+  const parsed = parseArgs(tool, { offset: 3 });
+  return parsed.ok ? '' : parsed.error;
+}
+
+/** What the model is told about a question quail can't ask. */
+function questionError(args: Record<string, unknown>): string {
+  const read = readQuestion(args);
+  return 'error' in read ? read.error : '';
+}
 
 const PLAN = '1. Change a.txt\n2. Check it';
 
@@ -220,5 +234,76 @@ describe('a reopened call that quail refused', () => {
   it('leaves a call that ran as it was, though its output holds the words further down', () => {
     const printed = 'exit 1\nInvalid arguments for read_file — nothing was run.\n';
     expect(reopened(saved(printed, 'run_command'), [])).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+
+  /** One of each refusal as quail words it, with the tool that got it (the tests above make them in a session). */
+  const REFUSED: [tool: string, said: string][] = [
+    ['read_file', parseError(readFileTool as unknown as ToolDef)],
+    ['read_file', unreadableArguments(readFileTool as unknown as ToolDef, '{"path": "a.txt"')],
+    ['ask_user', questionError({ question: 'Which?', options: ['This'] })],
+    ['launch', 'Unknown tool "launch". Available: read_file, grep.'],
+    ['grep', "grep isn't available to this agent. Use: read_file, list_dir."],
+    [
+      'run_command',
+      'Plan mode is read-only: run_command ls\nls was not run. Investigate with read-only tools, then call exit_plan with your plan.',
+    ],
+    [
+      'run_command',
+      "Blocked: run_command ls is not allowed by the deny rule run_command(ls*). Don't retry it; find another way or ask the user.",
+    ],
+    ['run_command', 'A hook blocked this run_command call: not that\none'],
+    ['exit_plan', 'The user rejected the plan. Wait for their instructions.'],
+    [
+      'exit_plan',
+      'The user wants changes to the plan: Test it.\nTwice.\nKeep investigating if needed, then call exit_plan again with the revised plan.',
+    ],
+    ['run_command', declinedResult('run_command', 'not\nthat one')],
+    ['run_command', INTERRUPTED_BEFORE_RUN],
+  ];
+
+  it('knows each refusal, and none in a command that printed the same words', () => {
+    for (const [tool, said] of REFUSED) {
+      expect(reopened(saved(said, tool), [])[0], said).toMatchObject({ isError: true });
+      for (const printed of [`${said}\n[exit 0]`, `${said}\nand more\n[exit 1]`, `${said}\n[timed out after 5s]`])
+        expect(reopened(saved(printed, 'run_command'), []), printed).toEqual([{ output: '', summary: 'earlier' }]);
+    }
+  });
+
+  it('knows none that names another tool than the one that ran (a log an MCP tool read)', () => {
+    const named = REFUSED.filter(([tool, said]) => said.includes(tool));
+    expect(named.length).toBeGreaterThan(6);
+    for (const [tool, said] of named)
+      if (tool !== 'launch')
+        expect(reopened(saved(said, 'logs_show'), []), said).toEqual([{ output: '', summary: 'earlier' }]);
+  });
+
+  it('knows a refusal of a tool the model spelled another way', () => {
+    const why = "srv_look isn't available to this agent. Use: read_file.";
+    for (const name of ['srv_look', 'SRV_Look', 'srv.look', 'functions.srv_look'])
+      expect(reopened(saved(why, name), []), name).toEqual([
+        { output: why, isError: true, summary: 'not available here' },
+      ]);
+  });
+
+  it('knows a refusal and an answer with a reminder written after them, and shows neither with it', async () => {
+    const s = await session();
+    s.planMode = true;
+    const refused = (n: number) => call('write_file', { path: `b${n}.txt`, content: 'b' });
+    const question = call('ask_user', { question: 'Which one?', options: ['This', 'That'] });
+    const live = await turn(s, [refused(1), refused(2), refused(3), refused(4), question, question, refused(5)], {
+      feedback: 'The other one',
+    });
+    const { messages } = s.conversation.view;
+    expect(messages.filter((m) => m.role === 'tool' && m.content.includes('<reminder>'))).not.toEqual([]);
+    const again = reopened(messages, s.tools);
+    expect(again.map((r) => r.summary)).toEqual(live.map((r) => r.summary));
+    for (const r of again) expect(r.output).not.toContain('<reminder>');
+    // The same behind an answer, wherever the reminder came.
+    const answered = messages.findIndex((m) => m.role === 'tool' && m.content.startsWith('The user answered'));
+    const reminded = messages.with(answered, {
+      ...messages[answered],
+      content: `${messages[answered].content}\n\n<reminder>\nPLAN MODE\n</reminder>`,
+    });
+    expect(reopened(reminded, s.tools)).toEqual(again);
   });
 });

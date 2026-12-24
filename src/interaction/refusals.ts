@@ -2,41 +2,65 @@
  * How a call that quail turned down before it ran reads afterwards. Free of imports, so the page can use it too.
  */
 
+/** One refusal's words from beginning to end; the group is the tool they name. `of` is the only tool that gets one. */
+type RefusalText = readonly [whole: RegExp, summary: string, of?: string];
+
 /**
- * How quail's refusals of a call begin (admitCall, ToolRunner.run and cutOff, readQuestion), each with the summary its
- * row has. test/refused-replay.test.ts makes them in a live session, so a refusal whose words change fails there. The
- * last two are only a notice while the turn runs (Refusal.shown).
+ * Quail's refusals of a call (admitCall, ToolRunner.run and cutOff, readQuestion) and the owner's (declinedResult,
+ * exitPlanCall), each with the summary its row has.
+ * test/refused-replay.test.ts makes them in a live session, so a refusal whose words change fails there. They are
+ * matched whole, since a command can print the same words, and its result always ends with how it exited. A hook's
+ * words can end in any way, so of that one only a command's exit line rules it out. The last two are only a notice
+ * while the turn runs (Refusal.shown).
  */
-const REFUSALS: readonly (readonly [begins: RegExp, summary: string])[] = [
-  [/^Invalid arguments for \S+ — nothing was run\.\n/, 'bad arguments'],
-  [/^The arguments of this \S+ call are not (?:a JSON object|valid JSON)\b/, 'bad arguments'],
+const REFUSALS: readonly RefusalText[] = [
   [
-    /^ask_user (?:needs a question: |needs at least \d|takes at most \d)[^\n]* your recommendation first\./,
+    /^Invalid arguments for (\S+) — nothing was run\.\n[\s\S]*\nCall it again with corrected arguments\.$/,
     'bad arguments',
   ],
-  [/^Unknown tool "[^"\n]*"\. Available: /, 'unknown tool'],
-  [/^\S+ isn't available to this agent\. Use: /, 'not available here'],
-  [/^Plan mode is read-only: \S+ /, 'plan mode: read-only'],
-  [/^Blocked: \S+ [\s\S]* is not allowed by [^\n]*\. Don't retry it; /, 'blocked by permissions'],
-  [/^A hook blocked this \S+ call: /, 'blocked by hook'],
-  [/^The user rejected the plan\. /, 'plan rejected'],
-  [/^The user wants changes to the plan: /, 'changes requested'],
-  [/^This call was cut off: /, 'cut off at the token limit'],
-  [/^You already made this exact call several times\. /, 'repeated call'],
-  [/^Your last \d+ \S+ calls all returned the same output, /, 'same output again'],
+  [
+    /^The arguments of this (\S+) call are not (?:a JSON object|valid JSON)\b[\s\S]* and a line break as \\n\.$/,
+    'bad arguments',
+  ],
+  [
+    /^ask_user (?:needs a question: |needs at least \d|takes at most \d)[^\n]* your recommendation first\.(?: Leave out "Other": [^\n]*\.)?$/,
+    'bad arguments',
+    'ask_user',
+  ],
+  [/^Unknown tool "[\s\S]*"\. Available: [\w-]*(?:, [\w-]+)*\.$/, 'unknown tool'],
+  [/^(\S+) isn't available to this agent\. Use: [\w-]*(?:, [\w-]+)*\.$/, 'not available here'],
+  [/^Plan mode is read-only: (\S+) [\s\S]* was not run\. [^\n]* with your plan\.$/, 'plan mode: read-only'],
+  [
+    /^Blocked: (\S+) [\s\S]* is not allowed by [^\n]*\. Don't retry it; find another way or ask the user\.$/,
+    'blocked by permissions',
+  ],
+  [
+    /^A hook blocked this (\S+) call: (?![\s\S]*\n\[(?:exit -?\d+|timed out after \d+s|interrupted)\](?:\n|$))/,
+    'blocked by hook',
+  ],
+  [/^The user declined this (\S+) call\.(?: The user said: [\s\S]*)? Do not retry it unchanged\.$/, 'declined'],
+  [/^The user rejected the plan\. Wait for their instructions\.$/, 'plan rejected', 'exit_plan'],
+  [
+    /^The user wants changes to the plan: [\s\S]*\nKeep investigating [^\n]* with the revised plan\.$/,
+    'changes requested',
+    'exit_plan',
+  ],
+  [/^This call was cut off: [^\n]*, so it didn't run\. [^\n]*\.$/, 'cut off at the token limit'],
+  [/^You already made this exact call several times\. [^\n]*, or answer the user\.$/, 'repeated call'],
+  [/^Your last \d+ (\S+) calls all returned the same output, [^\n]*\.$/, 'same output again'],
 ];
 
 /**
- * The summary of the refusal a stored tool result is, or undefined for a call that ran. `said` is the result as the
- * call was answered (asAnswered). A declined or interrupted call has its own test (wasDeclined, wasInterrupted).
+ * The refusal that `said` is, from beginning to end: the summary of its row, and the tool it names if it names one.
+ * Undefined for anything else. `said` is a stored result as the call was answered; refusedAs (storedcall.ts) also
+ * checks that the named tool is the one that was called.
  */
-export function refusedAs(said: string): string | undefined {
-  return REFUSALS.find(([begins]) => begins.test(said))?.[1];
+export function refusalIn(said: string): { summary: string; tool?: string } | undefined {
+  for (const [whole, summary, of] of REFUSALS) {
+    const match = whole.exec(said);
+    if (match) return { summary, tool: match[1] ?? of };
+  }
 }
 
-/** The summaries of the calls that never ran: the refusals', and those of a call the owner declined or stopped. */
-export const UNRUN_SUMMARIES: ReadonlySet<string> = new Set([
-  'declined',
-  'interrupted',
-  ...REFUSALS.map(([, summary]) => summary),
-]);
+/** The summaries of the calls that never ran: the refusals', and that of a call the owner stopped. */
+export const UNRUN_SUMMARIES: ReadonlySet<string> = new Set(['interrupted', ...REFUSALS.map(([, summary]) => summary)]);

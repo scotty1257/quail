@@ -21,8 +21,13 @@ export function searchableText(content: string): string {
  * conversations for words such as "read-only" or "card".
  */
 export function searchableToolText(content: string): string {
-  const text = cutTrailing(cutTrailing(content, ...REMINDER), ...API_REFERENCE);
+  const text = cutTrailing(withoutReminder(content), ...API_REFERENCE);
   return text.endsWith(`\n${LIST_CARD_LINE}`) ? text.slice(0, -LIST_CARD_LINE.length - 1) : text;
+}
+
+/** A stored message without the reminder quail wrote at its end (src/agent/session.ts, writeReminder). */
+export function withoutReminder(content: string): string {
+  return cutTrailing(content, ...REMINDER);
 }
 
 /**

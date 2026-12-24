@@ -1,4 +1,6 @@
 import type { ToolCall } from 'ollama';
+import { refusalIn } from '../interaction/refusals';
+import { withoutReminder } from '../interaction/strip';
 import { resolveToolName } from '../llm/toolnames';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
@@ -39,16 +41,17 @@ export const INTERRUPTED_BEFORE_RUN = 'Interrupted before it ran.';
 export const INTERRUPTED_BY_USER = 'Interrupted by the user.';
 
 /**
- * A stored tool result as the call's answer wrote it: a call made under another harness's name (bash for
- * run_command) has its result led by a line saying which quail tool it was, "(ran as run_command)".
+ * A stored tool result as the call's answer wrote it. A call made under another harness's name (bash for run_command)
+ * has its result led by a line saying which quail tool it was, "(ran as run_command)", and the newest result may have
+ * a reminder written after it.
  */
 export function asAnswered(result: string): string {
-  return result.replace(/^\(ran as \S+\)\n/, '');
+  return withoutReminder(result).replace(/^\(ran as \S+\)\n/, '');
 }
 
 /** Whether a stored tool result is declinedResult's: the call never ran. */
 export function wasDeclined(result: string): boolean {
-  return /^The user declined this \S+ call\./.test(asAnswered(result));
+  return refusalIn(asAnswered(result))?.summary === 'declined';
 }
 
 /**

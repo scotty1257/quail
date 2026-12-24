@@ -1,4 +1,5 @@
 import type { Message, ToolCall } from 'ollama';
+import { refusalIn } from '../interaction/refusals';
 import { resolveToolName } from '../llm/toolnames';
 import { registeredTools } from '../tools/traits';
 import { canonicalArguments, unwrapCall } from './request';
@@ -53,6 +54,18 @@ export function ranTool(call: ToolCall, result: string | undefined): string {
   const spelled = resolveToolName(name, registeredTools());
   const toolAnswered = result !== undefined && !wasInterrupted(result) && !isCompacted(result);
   return spelled.calledAs && toolAnswered ? name : spelled.name;
+}
+
+/**
+ * The summary of the refusal a stored call's result is, or undefined for a call that quail didn't refuse. The tool the
+ * refusal names must be the one that was called, however the model spelled it: an MCP tool that reads a log may answer
+ * with the refusal of another call. An interrupted call has its own test (wasInterrupted).
+ */
+export function refusedAs(call: ToolCall, result: string): string | undefined {
+  const refusal = refusalIn(asAnswered(result));
+  if (!refusal?.tool) return refusal?.summary;
+  const written = unwrapCall(call.function.name, call.function.arguments).name || call.function.name;
+  return resolveToolName(written, new Set([refusal.tool])).name === refusal.tool ? refusal.summary : undefined;
 }
 
 /**

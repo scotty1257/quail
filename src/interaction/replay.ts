@@ -12,14 +12,13 @@ import {
   shownText,
   shownWeather,
 } from '../agent/request';
-import { isCompacted, ranTool, storedResults } from '../agent/storedcall';
-import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
+import { isCompacted, ranTool, refusedAs, storedResults } from '../agent/storedcall';
+import { asAnswered, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
-import { refusedAs } from './refusals';
 import { INTERRUPTED, replyShown } from './strip';
 
 /**
@@ -80,7 +79,7 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
 /**
  * How a reopened transcript ends each call of the assistant message at `index`, in the order of its calls. A call that
  * never ran ends as it did live (ToolRunner.run's refusals: a failed call that says "declined" or "interrupted"), since
- * its saved result says so (wasDeclined, wasInterrupted); a call cut off mid-run, which the session gave a result when
+ * its saved result says so (refusedAs, wasInterrupted); a call cut off mid-run, which the session gave a result when
  * it was repaired, reads as interrupted too. A call quail refused (its arguments, a rule, a hook) ends failed, with the
  * reason the model was given (refusedAs). An edit or a write ends as its saved result says it did (replayedEdit), so a
  * reopened transcript names only the files its turns changed. A question the user answered ends with the answer, as it
@@ -95,14 +94,16 @@ export function replayedResults(messages: readonly Message[], index: number): To
     const card = result && shownCard(result);
     const failedCard = keptCard(card, true);
     const whenFailed = failedCard ? { card: failedCard } : {};
-    if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
     // Compaction took the words that would say so, and left what the session noted beside them.
     if (result && isCompacted(result.content) && (result as StoredMessage).failed)
       return { output: '', isError: true, summary: 'earlier', ...whenFailed };
-    const refused = result && refusedAs(asAnswered(result.content));
-    if (refused) return { output: asAnswered(result.content), isError: true, summary: refused, ...whenFailed };
+    const refused = result && refusedAs(calls[k], result.content);
+    if (refused) {
+      const output = refused === 'declined' ? refused : asAnswered(result.content);
+      return { output, isError: true, summary: refused, ...whenFailed };
+    }
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
     if (answered) return answered;
