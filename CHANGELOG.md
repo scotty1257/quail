@@ -494,6 +494,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A conversation's heading shows the whole project name when there is room for it.
 - After you press Stop, a message left waiting is sent only when you send it, not after your next message.
 - Pressing Send or Remove twice on a queued message no longer takes an older one with the same words.
+- Several quails started at once on a new database no longer fail with "database is locked", and `/memory undo` still works after the Mac's host name changes.
+- The daily briefing says which sources it could not check, and shows temperatures in your region's units.
+- Notes, todos, memory and reminders say when nothing matched and how many more there are, and refuse blank entries and reminders for a time that has passed.
+- `places` finds food banks, fast food and cafés, understands "my current location", and says when a search could not run. An unknown chance of rain is no longer shown as 0%.
 
 ## [0.4.0] - 2026-12-11
 
