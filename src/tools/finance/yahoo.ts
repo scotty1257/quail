@@ -118,7 +118,10 @@ const ASSETS = new Map<unknown, AssetKind>([
   ['CRYPTOCURRENCY', 'crypto'],
 ]);
 
-/** What stands in for an exchange Yahoo does not name: a card must say something there, and this is true. */
+/**
+ * What stands in for an exchange: for one Yahoo does not name, since a card must say something there, and for every
+ * asset that has none (NO_EXCHANGE).
+ */
 const ASSET_WORDS: Record<AssetKind, string> = {
   stock: 'Stock',
   etf: 'ETF',
@@ -221,6 +224,16 @@ function previousClose(meta: unknown, range: FinanceRange, isPrice: (v: unknown)
 /** What can be bought and sold in whole yen when it is priced in yen. */
 const IN_WHOLE_UNITS: ReadonlySet<AssetKind> = new Set(['stock', 'etf', 'fund']);
 
+/** What trades on no one exchange. Yahoo names its own code for a data feed there: CCY, CCC, SNP. */
+const NO_EXCHANGE: ReadonlySet<AssetKind> = new Set(['currency', 'crypto', 'index']);
+
+/** The exchange a chart's asset trades on, or its kind when there is none to name. */
+function exchangeName(meta: unknown, asset: AssetKind): string {
+  if (NO_EXCHANGE.has(asset)) return ASSET_WORDS[asset];
+  const named = (key: string) => label(at(meta, key), FINANCE_MAX_EXCHANGE);
+  return named('fullExchangeName') ?? named('exchangeName') ?? ASSET_WORDS[asset];
+}
+
 type Meta = Omit<Quote, 'series'>;
 
 /**
@@ -247,10 +260,7 @@ function readMeta(meta: unknown, range: FinanceRange): Meta {
   const quote = {
     symbol,
     name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
-    exchange:
-      label(at(meta, 'fullExchangeName'), FINANCE_MAX_EXCHANGE) ??
-      label(at(meta, 'exchangeName'), FINANCE_MAX_EXCHANGE) ??
-      ASSET_WORDS[asset],
+    exchange: exchangeName(meta, asset),
     asset,
     currency,
     price,

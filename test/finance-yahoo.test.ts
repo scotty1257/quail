@@ -439,6 +439,20 @@ describe('a card without an exchange name', () => {
     expect(display?.quotes[0].exchange).toBe(word);
   });
 
+  it.each([
+    ['CURRENCY', 'CCY', 'Currency'],
+    ['CRYPTOCURRENCY', 'CCC', 'Crypto'],
+    ['INDEX', 'SNP', 'Index'],
+  ])("says what a %s is, not Yahoo's code for it (%s)", async (instrumentType, code, word) => {
+    chartWith({ instrumentType, fullExchangeName: code, exchangeName: code });
+    expect((await fetchChart('ANY', '1d', signal)).meta.exchange).toBe(word);
+  });
+
+  it.each(['EQUITY', 'ETF', 'MUTUALFUND', 'FUTURE'])('keeps the exchange of a %s', async (instrumentType) => {
+    chartWith({ instrumentType, fullExchangeName: 'COMEX' });
+    expect((await fetchChart('ANY', '1d', signal)).meta.exchange).toBe('COMEX');
+  });
+
   it("takes the exchange's short name before the kind", async () => {
     chartWith({ fullExchangeName: '\n', exchangeName: 'NMS' });
     expect((await fetchChart('AAPL', '1d', signal)).meta.exchange).toBe('NMS');

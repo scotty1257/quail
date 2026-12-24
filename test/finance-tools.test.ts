@@ -187,7 +187,7 @@ describe('quote, one symbol', () => {
     const result = await quote('EUR/USD', '1mo');
     expect(quotesOf(result)[0]).not.toHaveProperty('volume');
     expect(result.output).toContain(
-      'EUR/USD (EURUSD=X), CCY: 1.0692 USD, down 0.0216 (-1.98%) over 1 month. Range low 1.0692, high 1.0970.',
+      'EUR/USD (EURUSD=X), Currency: 1.0692 USD, down 0.0216 (-1.98%) over 1 month. Range low 1.0692, high 1.0970.',
     );
   });
 
