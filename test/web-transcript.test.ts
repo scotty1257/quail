@@ -1433,6 +1433,22 @@ describe('row markup', () => {
     }
   });
 
+  it('draws a card row as its own list item, in chat and under the tool row in code', () => {
+    const card = { kind: 'table', title: 'Birds', columns: [{ label: 'Name' }], rows: [['Quail']] };
+    const draw = (mode: string, name: string) =>
+      renderToStaticMarkup(
+        createElement(Transcript, {
+          blocks: [FIXTURES.user, tool({ name, card }), FIXTURES.assistant],
+          onAnswer: async () => true,
+          mode,
+        }),
+      );
+    expect(draw('chat', 'mcp_db_query')).toMatch(/<li class="row-card" data-kind="card"><section class="tool-card"/);
+    expect(draw('code', 'mcp_db_query')).toMatch(/<li class="tools">.*<section class="tool-card"/);
+    // A command's card waits inside its row, and is first drawn when that opens.
+    for (const mode of ['chat', 'work']) expect(draw(mode, 'run_command')).not.toContain('tool-card');
+  });
+
   describe('tool images', () => {
     const shown = (n: number) =>
       Array.from({ length: n }, (_, i) => ({

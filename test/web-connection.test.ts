@@ -878,6 +878,22 @@ describe('what a page keeps for commands', () => {
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
   });
 
+  it('keeps what a call with a card in its row printed, by its block, and no other call’s output', () => {
+    const matches = { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 };
+    const table = { kind: 'table', columns: [{ label: 'A' }], rows: [['x']] };
+    const events = (id: string, name: string, card?: object) => [
+      { type: 'tool_start', id, name, label: id },
+      { type: 'tool_end', id, name, label: id, ms: 1, result: { output: `out ${id}`, summary: '', card } },
+    ];
+    let s = emptyConversation();
+    const run = [...events('c1', 'grep', matches), ...events('c2', 'mcp_q', table), ...events('c3', 'run_command')];
+    for (const [i, event] of run.entries()) {
+      s = applyFrame(s, { kind: 'event', sessionId: 's1', seq: i + 1, event } as unknown as EventFrame, 0);
+    }
+    const grep = s.transcript.blocks.find((b) => b.kind === 'tool' && b.callId === 'c1');
+    expect(s.cardOutputs).toEqual({ [grep?.id ?? '']: 'out c1' });
+  });
+
   it("keeps a work conversation's mode from the open reply, so the page does not draw it as a chat", async () => {
     const conversations = new Conversations(connect().connection);
     const id = await conversations.open({ cwd: project(), mode: 'work' });

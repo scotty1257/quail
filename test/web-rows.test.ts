@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
+import type { CardDisplay } from '../src/interaction/card';
 import type { FinanceDisplay } from '../src/interaction/finance';
 import type { MapDisplay } from '../src/interaction/map';
 import type { RequestStat, TurnStats, TurnStatsState } from '../src/interaction/turnstats';
@@ -867,6 +868,96 @@ describe('the prices a turn fetched', () => {
     const blocks = [user, company('q1', { state: 'error' }), company('q2', { state: 'running' }), reply];
     expect(ofKind(chat(blocks), 'finance')).toEqual([]);
     expect(ofKind(rows(blocks), 'tools')[0].pieces.flatMap((p) => p.finances)).toEqual([]);
+  });
+});
+
+describe('the cards of a turn', () => {
+  const TABLE: CardDisplay = { kind: 'table', columns: [{ label: 'A' }], rows: [['x']] };
+  const page = (n: number): CardDisplay => ({
+    kind: 'page',
+    url: `https://example.org/${n}`,
+    site: 'example.org',
+    title: `Page ${n}`,
+    words: 10,
+    minutes: 1,
+  });
+  const line = (n: number) => ({ expression: `${n}+0`, result: `${n}` });
+  const sum = (n: number): CardDisplay => ({ kind: 'calc', lines: [line(n)] });
+  const MATCHES: CardDisplay = {
+    kind: 'matches',
+    query: 'x',
+    files: [{ path: 'src/parser.ts', hits: [{ line: 1, text: 'x' }] }],
+    total: 1,
+  };
+  const call = (id: string, name: string, card: CardDisplay, over: Record<string, unknown> = {}) =>
+    tool({ id, callId: id, name, label: id, card, ...over });
+  const reply = words('w', 'Here.');
+  const detail = (list: TranscriptRow[]) =>
+    ofKind(list, 'tools').flatMap((row) => row.pieces.flatMap((p) => (p.kind === 'call' ? [p.call.detailCard] : [])));
+
+  it('is under its tool row where every step is a row, and a row of its own in chat, never in the fold', () => {
+    const blocks = [user, call('m1', 'mcp_db_query', TABLE), reply];
+    expect(ofKind(rows(blocks), 'tools')[0].pieces[0].cards).toEqual([{ id: 'm1', card: TABLE }]);
+    const list = chat(blocks);
+    expect(kinds(list)).toEqual(['user', 'activity', 'card', 'assistant']);
+    expect(ofKind(list, 'card')[0]).toEqual({ kind: 'card', id: 'card-m1', turnId: t, toolId: 'm1', card: TABLE });
+    expect(ofKind(activity(list).steps, 'tools')[0].pieces.flatMap((p) => p.cards)).toEqual([]);
+  });
+
+  it('is one card for all the pages read and one for sums in a row, where the first was', () => {
+    const blocks = [
+      user,
+      call('f1', 'web_fetch', page(1)),
+      call('c1', 'calculate', sum(1)),
+      call('c2', 'calculate', sum(2)),
+      call('f2', 'web_fetch', page(2)),
+      reply,
+    ];
+    expect(ofKind(chat(blocks), 'card').map(({ toolId, card }) => [toolId, card])).toEqual([
+      ['f1', { kind: 'pages', pages: [page(1), page(2)] }],
+      ['c1', { kind: 'calc', lines: [line(1), line(2)] }],
+    ]);
+  });
+
+  it('is one card for a turn’s pages even where something said between them parts its steps', () => {
+    const blocks = [user, call('f1', 'web_fetch', page(1)), words('w1', 'One more.'), call('f2', 'web_fetch', page(2))];
+    const cards = ofKind(rows([...blocks, reply]), 'tools').flatMap((row) => row.pieces.flatMap((p) => p.cards));
+    expect(cards).toEqual([{ id: 'f1', card: { kind: 'pages', pages: [page(1), page(2)] } }]);
+  });
+
+  it('is in the opened tool row and not lifted out when it belongs to the work', () => {
+    const blocks = [user, call('g1', 'grep', MATCHES), reply];
+    expect(ofKind(chat(blocks), 'card')).toEqual([]);
+    expect(ofKind(rows(blocks), 'tools')[0].pieces[0].cards).toEqual([]);
+    expect(detail(rows(blocks))).toEqual([{ card: MATCHES }]);
+    // A command's table is the work's too, though a table from another tool is the answer's.
+    expect(detail(rows([user, call('r1', 'run_command', TABLE), reply]))).toEqual([{ card: TABLE }]);
+    expect(detail(rows([user, call('m1', 'mcp_db_query', TABLE), reply]))).toEqual([undefined]);
+  });
+
+  it('has the output it stands in for, where the page still holds it', () => {
+    const blocks = [user, call('g1', 'grep', MATCHES), reply];
+    expect(detail(rows(blocks, { cardOutputs: { g1: 'src/parser.ts:1:x' } }))).toEqual([
+      { card: MATCHES, output: 'src/parser.ts:1:x' },
+    ]);
+  });
+
+  it('knows the files its turn changed, in a mode with a Changes pane', () => {
+    const edit = tool({ id: 'e1', callId: 'e1', name: 'edit_file', label: 'src/parser.ts', summary: '+2 -1' });
+    const blocks = [user, call('g1', 'grep', MATCHES), edit, reply];
+    const [first] = detail(rows(blocks));
+    expect(first?.changes).toMatchObject({ files: [{ path: 'src/parser.ts' }], scope: 'turn' });
+    const [table] = detail(rows([user, call('r1', 'run_command', TABLE), edit, reply]));
+    expect(table).toEqual({ card: TABLE });
+  });
+
+  it('draws a failed compile’s problems, and no card of the answer from a failed or running call', () => {
+    const problems: CardDisplay = { kind: 'problems', items: [{ file: 'a.ts', severity: 'error', message: 'No' }] };
+    expect(detail(rows([user, call('r1', 'run_command', problems, { state: 'error' }), reply]))).toEqual([
+      { card: problems },
+    ]);
+    const failed = [call('m1', 'q', TABLE, { state: 'error' }), call('m2', 'q', TABLE, { state: 'running' })];
+    expect(ofKind(chat([user, ...failed, reply]), 'card')).toEqual([]);
   });
 });
 

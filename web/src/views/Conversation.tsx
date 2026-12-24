@@ -515,6 +515,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                 onAnswer={answer}
                 folder={state.status.cwd}
                 lastOutput={state.lastOutput}
+                cardOutputs={state.cardOutputs}
                 mode={state.status.mode}
                 live={state.status.busy}
                 draft={state.draft}

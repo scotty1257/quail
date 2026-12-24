@@ -1,6 +1,7 @@
 import type { ViewerState } from '../../src/engine/protocol/results';
 import type { Block, ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
+import { cardPlacement } from '../../src/interaction/card';
 import { reduce } from '../../src/interaction/reduce';
 import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../../src/interaction/turnstats';
 import type { MockupSummary } from '../../src/mockup/limits';
@@ -72,6 +73,12 @@ export interface ConversationState {
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
   /**
+   * What each tool call with a card in its row printed (a search's matches, a compiler's problems), by its block's id,
+   * so the opened row can show the text its card stands in for. Only those: an answer's card shows no output, and
+   * keeping what every tool printed would hold a long conversation twice. A saved conversation keeps none.
+   */
+  cardOutputs: Readonly<Record<string, string>>;
+  /**
    * A model request has gone out and none of its output has come back: the wait for the first token. The busy line
    * shows through it, whatever the transcript ends with.
    */
@@ -117,6 +124,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     status: { mode: 'chat', model: '', auto: false, planMode: false, busy: false, ...status },
     pending: [],
     queue: [],
+    cardOutputs: {},
     awaiting: false,
     phase: { kind: 'idle' },
     lastSeq: 0,
@@ -207,13 +215,26 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     lastSeq: f.seq,
   };
   if (f.event?.type === 'tool_end') {
-    const { name, label, result } = f.event;
-    return { ...next, lastOutput: { name, label, text: result.output } };
+    const { id, name, label, result } = f.event;
+    return {
+      ...next,
+      lastOutput: { name, label, text: result.output },
+      cardOutputs: withCardOutput(next, id, result.output),
+    };
   }
   if (f.event?.type === 'mode') {
     return { ...next, status: { ...next.status, auto: f.event.auto, planMode: f.event.planMode } };
   }
   return f.controller ? applyController(next, f.controller) : next;
+}
+
+/** The kept outputs after a call has ended with `output`, once the transcript says whether its row has a card. */
+function withCardOutput(s: ConversationState, callId: string, output: string): ConversationState['cardOutputs'] {
+  // The last block of that id, as the reducer finds it: a model can use an id again in a later turn.
+  const block = s.transcript.blocks.findLast((b) => b.kind === 'tool' && b.callId === callId);
+  if (output === '' || block?.kind !== 'tool' || !block.card) return s.cardOutputs;
+  if (cardPlacement(block.card, block.name) !== 'detail') return s.cardOutputs;
+  return { ...s.cardOutputs, [block.id]: output };
 }
 
 /**
@@ -272,7 +293,7 @@ function applyController(s: ConversationState, c: Controller): ConversationState
             : s.turnModels,
       };
     case 'transcript.reset':
-      return { ...s, turnModels: {} };
+      return { ...s, turnModels: {}, cardOutputs: {} };
     case 'approval.requested':
       return { ...s, pending: [...s.pending.filter((p) => p.decisionId !== c.decisionId), c] };
     case 'approval.answered':

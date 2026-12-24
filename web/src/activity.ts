@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
@@ -540,6 +541,21 @@ export function turnFinances(steps: Step[]): TurnFinance[] {
   return steps.flatMap((step) =>
     step.kind === 'tool' && step.state === 'done' && step.finance ? [{ id: step.id, finance: step.finance }] : [],
   );
+}
+
+/**
+ * The display cards a turn shows, from every one of its finished calls: those that are part of the answer
+ * (cardPlacement), with its pages in one card and calculations that follow one another in one (mergeCards). A card
+ * that belongs to the work (a search's matches, a command's output) stays in its tool row. Given the whole turn, since
+ * an aside or an approval can part it into groups; the caller draws each card after the call whose id it has.
+ */
+export function turnCards(steps: Step[]): MergedCard[] {
+  const cards = steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.card && cardPlacement(step.card, step.name) === 'answer'
+      ? [{ id: step.id, card: step.card }]
+      : [],
+  );
+  return mergeCards(cards);
 }
 
 /** A picture a tool showed: where it was saved and its type. Taken from the block, as the page imports no tool code. */

@@ -6651,6 +6651,897 @@ button.row-title:disabled {
   fill: var(--color-accent);
 }
 
+/*
+ * The tool cards (views/CardView.tsx): a table, a calculation, the pages read, a list, a search's matches, a
+ * compiler's problems, JSON and clocks. One in the answer stands as a forecast does; one in an opened tool row
+ * ([data-place="detail"]) takes the place, the fill and the text size of the row's output. The view marks a card in a
+ * phone's column [data-narrow].
+ */
+.tool-card {
+  --card-line: 1px solid var(--color-border);
+  --card-row-line: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  --card-fill: var(--color-background-surface);
+  --card-inset: var(--spacing-5);
+
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: var(--card-line);
+  border-radius: var(--radius-container);
+  background-color: var(--card-fill);
+  color: var(--color-text-primary);
+  font-size: var(--quail-weather-size);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.tool-card[data-place="detail"] {
+  --card-fill: var(--quail-code-fill);
+  --card-inset: var(--spacing-3);
+
+  margin-block-end: var(--spacing-2);
+  border-radius: var(--radius-element);
+}
+
+/* Under a tool row (code and work) the card stands a little clear of the rows above and below it, as a map does. */
+.tools > .tool-card {
+  margin-block: var(--spacing-2);
+}
+
+.row-card {
+  min-width: 0;
+}
+
+.tool-card :is(ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The theme sizes every <p> as body text; a card's are the card's size. */
+.tool-card :where(p) {
+  margin: 0;
+  font: inherit;
+}
+
+.tool-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--spacing-3);
+  padding: var(--spacing-3) var(--card-inset) var(--spacing-1);
+}
+
+.tool-card-title {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.tool-card-quiet {
+  color: var(--color-text-secondary);
+}
+
+/* A button's own padding stands in the inset, so its words line up with the card's. */
+.tool-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--spacing-1);
+  padding: var(--spacing-1) calc(var(--card-inset) - var(--spacing-3));
+  border-block-start: var(--card-line);
+}
+
+.tool-card-left,
+.tool-card-refused {
+  padding: var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.tool-card-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-0-5);
+  margin-inline-start: auto;
+}
+
+.tool-card-swap {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.tool-card-swap:hover {
+  color: var(--color-text-primary);
+}
+
+.tool-card-copy {
+  color: var(--color-text-primary);
+}
+
+/* The text the card stands in for, set as an opened row's is (.tool-more). */
+.tool-card-output {
+  max-block-size: calc(var(--spacing-8) * 14);
+  padding: var(--spacing-2) var(--card-inset);
+  overflow-y: auto;
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The box holds the hidden words of its gaps too, which would else widen the page by as much as the table scrolls. */
+.card-table {
+  position: relative;
+  overflow-x: auto;
+}
+
+/* Past 20 rows an opened table would push the answer off the screen, so it scrolls under its header. */
+.card-table[data-scrolls] {
+  max-block-size: calc(var(--spacing-8) * 14);
+  overflow-y: auto;
+}
+
+.card-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.card-table th {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  padding: 0;
+  border-block-end: var(--card-line);
+  background-color: var(--card-fill);
+  font-weight: var(--font-weight-medium);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.card-sort-button {
+  --card-arrow: 0;
+  --card-arrow-turn: 0deg;
+
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  width: 100%;
+  min-block-size: var(--spacing-8);
+  padding: 0 var(--spacing-3);
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.card-sort-button:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+/* The arrow shows on the column in use, and on one the pointer or the keyboard is at; it points down for largest first. */
+.card-sort-button:is(:hover, :focus-visible),
+.card-table [aria-sort] .card-sort-button {
+  --card-arrow: 1;
+
+  color: var(--color-text-primary);
+}
+
+.card-table [aria-sort="descending"] .card-sort-button {
+  --card-arrow-turn: 180deg;
+}
+
+.card-sort-button > svg {
+  flex: none;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  opacity: var(--card-arrow);
+  transform: rotate(var(--card-arrow-turn));
+}
+
+.card-table td {
+  max-width: calc(var(--spacing-8) * 8);
+  padding: var(--spacing-1-5) var(--spacing-3);
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+.card-table tr + tr > td {
+  border-block-start: var(--card-row-line);
+}
+
+.card-table [data-look="number"] {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.card-table [data-look="number"] > .card-sort-button {
+  flex-direction: row-reverse;
+}
+
+.card-table :is([data-look="short"], [data-look="code"]) {
+  white-space: nowrap;
+}
+
+/* Prose keeps room to read in, and the table scrolls sideways when that is too much for the card. */
+.card-table td[data-look="long"] {
+  min-width: calc(var(--spacing-8) * 4);
+}
+
+.card-table td[data-look="code"] {
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+}
+
+.card-table td:first-child,
+.card-table th:first-child > .card-sort-button {
+  padding-inline-start: var(--card-inset);
+}
+
+.card-table td:last-child,
+.card-table th:last-child > .card-sort-button {
+  padding-inline-end: var(--card-inset);
+}
+
+/* Each expression, then what it came to, in columns the lines share. A long expression scrolls in its own. */
+.card-calc {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(max-content, 1fr);
+  column-gap: var(--spacing-2);
+}
+
+.tool-card .card-calc {
+  padding-block: var(--spacing-1-5);
+}
+
+.card-calc-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  padding: var(--spacing-1-5) var(--card-inset);
+}
+
+.card-calc-line + .card-calc-line {
+  border-block-start: var(--card-row-line);
+}
+
+.card-calc-expression {
+  padding-block: var(--spacing-0-5);
+  overflow: auto hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-lg);
+  white-space: nowrap;
+}
+
+.card-calc-result {
+  font-size: var(--font-size-lg);
+  white-space: nowrap;
+}
+
+/* The whole row opens the page: its link's ::after covers it, and the row draws the link's ring. */
+.card-page {
+  position: relative;
+  display: grid;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-3) var(--card-inset);
+}
+
+.card-page-title {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.card-page-title > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.card-page-title > a:focus-visible {
+  outline: none;
+}
+
+.card-page-title > a:focus-visible::after {
+  border-radius: var(--radius-container);
+  box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
+}
+
+.card-page-about {
+  max-width: calc(var(--spacing-8) * 15);
+  overflow-wrap: anywhere;
+}
+
+.card-page-facts {
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.card-page-facts > span:not(:last-child)::after {
+  content: "·";
+  margin-inline: var(--spacing-1-5);
+}
+
+.card-pages > .card-page {
+  padding-block: var(--spacing-2);
+}
+
+.card-page:has(a):hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.tool-card .card-pages {
+  padding-block-end: var(--spacing-1);
+}
+
+.card-pages > .card-page + .card-page {
+  border-block-start: var(--card-row-line);
+}
+
+.card-pages .card-page-about {
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-card .card-list {
+  padding-block-end: var(--spacing-2);
+}
+
+.tool-card .card-list-none {
+  padding: 0 var(--card-inset);
+  color: var(--color-text-secondary);
+}
+
+.card-todo {
+  display: grid;
+  grid-template-columns: var(--spacing-4) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 var(--spacing-2);
+  padding: var(--spacing-1-5) var(--card-inset);
+}
+
+.card-list > [data-changed] {
+  background-color: var(--color-accent-muted);
+}
+
+.card-todo-text {
+  overflow-wrap: anywhere;
+}
+
+.card-todo-due {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.card-todo-due > svg {
+  flex: none;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+}
+
+.card-todo-due[data-late] {
+  color: var(--color-text-error);
+}
+
+.card-todo[data-done] .card-todo-text {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+}
+
+.card-todo[data-changed] :is(.card-todo-text, .card-todo-due) {
+  color: var(--color-text-primary);
+}
+
+.card-todo[data-gone] .card-todo-text {
+  color: var(--color-text-secondary);
+}
+
+.card-todo-gone {
+  grid-column: 2 / -1;
+}
+
+.card-tick-slot {
+  position: relative;
+  display: block;
+}
+
+/* The tick box as .astryx-checkbox-indicator draws it, for a box that only shows a todo's state. */
+.card-tick {
+  position: relative;
+  display: block;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  margin-block-start: var(--spacing-0-5);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-icon-secondary);
+}
+
+.card-tick::before {
+  content: "";
+  position: absolute;
+  inset: var(--spacing-0-5);
+  border-radius: calc(var(--radius-inner) - var(--spacing-0-5));
+  background-color: var(--color-background-surface);
+}
+
+.card-tick[data-done],
+.card-tick[data-done]::before {
+  background-color: var(--color-accent);
+}
+
+.card-tick > svg {
+  position: absolute;
+  inset: var(--spacing-0-5);
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  color: var(--color-on-accent);
+}
+
+/* The box is small and its press area is not: the button reaches past it on every side. */
+.card-tick-button {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  cursor: pointer;
+}
+
+.card-tick-button[aria-disabled] {
+  cursor: default;
+}
+
+.card-tick-button:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.card-tick-button::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--spacing-1) * -1);
+}
+
+.card-saved {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--spacing-5);
+  padding: var(--spacing-1-5) var(--card-inset);
+  overflow-wrap: anywhere;
+}
+
+.card-saved + .card-saved {
+  border-block-start: var(--card-row-line);
+}
+
+.card-saved-text {
+  max-width: calc(var(--spacing-8) * 15);
+}
+
+.card-saved[data-changed] > .tool-card-quiet {
+  color: var(--color-text-primary);
+}
+
+.card-path,
+.card-path-button {
+  min-width: 0;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.card-path-button {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: none;
+  color: var(--color-text-accent);
+  text-align: start;
+  cursor: pointer;
+}
+
+.card-path-button:hover {
+  text-decoration: underline;
+}
+
+.card-match-file + .card-match-file {
+  border-block-start: var(--card-line);
+}
+
+.tool-card .card-match-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-1-5) var(--card-inset) 0;
+  font-size: var(--font-size-sm);
+}
+
+.card-match-head > :first-child {
+  font-weight: var(--font-weight-medium);
+}
+
+.card-match-head > :last-child {
+  flex: none;
+}
+
+.card-match-lines {
+  display: grid;
+  grid-template-columns: minmax(var(--spacing-6), auto) minmax(0, 1fr);
+  column-gap: var(--spacing-3);
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
+}
+
+.tool-card .card-match-lines {
+  padding: var(--spacing-0-5) var(--card-inset) var(--spacing-1-5);
+}
+
+.card-match-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.card-match-number {
+  color: var(--color-text-secondary);
+  text-align: end;
+  user-select: none;
+}
+
+.card-match-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What matched is underlined and heavier as well as tinted. */
+.card-match-text > mark {
+  background-color: color-mix(in srgb, var(--color-accent) var(--quail-mode-tint), transparent);
+  box-shadow: inset 0 calc(var(--border-width) * -1.5) var(--color-accent);
+  color: inherit;
+  font-weight: var(--font-weight-medium);
+}
+
+.tool-card .card-problems-count {
+  padding: var(--spacing-1-5) var(--card-inset);
+  border-block-end: var(--card-line);
+  font-weight: var(--font-weight-medium);
+}
+
+.card-problem {
+  --card-severity: var(--color-text-error);
+
+  display: grid;
+  grid-template-columns: var(--spacing-4) minmax(0, 1fr);
+  gap: 0 var(--spacing-2);
+  padding: var(--spacing-2) var(--card-inset);
+  overflow-wrap: anywhere;
+}
+
+.card-problem + .card-problem {
+  border-block-start: var(--card-line);
+}
+
+.card-problem[data-severity="warning"] {
+  --card-severity: var(--color-text-warning);
+}
+
+.card-problem > svg {
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  margin-block-start: var(--spacing-0-5);
+  color: var(--card-severity);
+}
+
+.card-problem-word {
+  color: var(--card-severity);
+  font-weight: var(--font-weight-medium);
+}
+
+.card-problem-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+}
+
+/* Deep JSON is wider than the card, so the tree scrolls sideways rather than squeezing its words to a letter a line. */
+.card-json {
+  --card-branch-pad: var(--spacing-0);
+
+  padding: var(--spacing-2) var(--card-inset);
+  overflow-x: auto;
+  font-family: var(--font-family-code);
+  font-size: var(--quail-code-size);
+  line-height: var(--quail-code-leading);
+  overflow-wrap: anywhere;
+}
+
+.card-json details {
+  --card-json-turn: 0deg;
+}
+
+.card-json details[open] {
+  --card-json-turn: 90deg;
+}
+
+.card-json-branch {
+  position: relative;
+  width: fit-content;
+  margin-inline-start: calc(var(--spacing-1) * -1);
+  padding: var(--card-branch-pad) var(--spacing-1) var(--card-branch-pad) calc(var(--spacing-4) + var(--spacing-0-5));
+  border-radius: var(--radius-inner);
+  list-style: none;
+  cursor: pointer;
+}
+
+.card-json-branch::-webkit-details-marker {
+  display: none;
+}
+
+.card-json-branch:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.card-json-chevron {
+  position: absolute;
+  inset-block-start: calc(var(--spacing-1) + var(--card-branch-pad));
+  inset-inline-start: var(--spacing-0-5);
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  color: var(--color-text-secondary);
+  transform: rotate(var(--card-json-turn));
+  transition: transform var(--quail-snap) var(--quail-ease-soft);
+}
+
+.card-json-inside {
+  min-width: calc(var(--spacing-8) * 5);
+  margin-inline-start: var(--spacing-1);
+  padding-inline-start: var(--spacing-4);
+  border-inline-start: var(--card-line);
+}
+
+/* A value that wraps goes on under its own text, not under its key. */
+.card-json-leaf {
+  margin-inline-start: calc(var(--spacing-3) + var(--spacing-0-5));
+  padding-inline-start: var(--spacing-3);
+  text-indent: calc(var(--spacing-3) * -1);
+}
+
+.card-json-key {
+  color: var(--color-syntax-property);
+}
+
+.card-json-mark,
+.card-json-size {
+  color: var(--color-syntax-punctuation);
+  white-space: nowrap;
+}
+
+.card-json-size {
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-sm);
+}
+
+.card-json-value {
+  color: var(--color-syntax-punctuation);
+}
+
+.card-json-value[data-type="string"] {
+  color: var(--color-syntax-string);
+}
+
+.card-json-value[data-type="number"] {
+  color: var(--color-syntax-number);
+}
+
+.card-json-value[data-type="word"] {
+  color: var(--color-syntax-keyword);
+}
+
+.card-clock {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--spacing-8) * 4.5)), 1fr));
+}
+
+.card-clock-zone {
+  padding: var(--spacing-3) var(--card-inset) var(--spacing-4);
+}
+
+.card-clock-zone + .card-clock-zone {
+  border-inline-start: var(--card-line);
+}
+
+.card-clock-place {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.card-clock-time {
+  display: block;
+  margin-block: var(--spacing-1) var(--spacing-2);
+  font-family: var(--font-family-display);
+  font-size: var(--quail-weather-temp-narrow);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--quail-tracking-display);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.card-clock-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-0-5) var(--spacing-2);
+}
+
+.card-clock-tag {
+  padding: 0 var(--spacing-1-5);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-accent-muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+/* As the weather card's age line (.weather-age). */
+.tool-card .card-clock-age {
+  padding: var(--spacing-2) var(--card-inset);
+  border-block-start: var(--card-line);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+/* The card clips what leaves it, so the rings of what fills it to the edge are drawn inside. */
+.tool-card-output:focus-visible,
+.card-table:focus-visible,
+.card-path-button:focus-visible,
+.card-json-branch:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+.tool-card[data-narrow] {
+  --card-inset: var(--spacing-3);
+}
+
+/* Wider than a phone, a table scrolls sideways and its first column stays, so a figure keeps its row's name. */
+.tool-card[data-narrow] .card-table :is(th, td):first-child {
+  position: sticky;
+  z-index: 1;
+  inset-inline-start: 0;
+  border-inline-end: var(--card-line);
+  background-color: var(--card-fill);
+}
+
+.tool-card[data-narrow] .card-table th:first-child {
+  z-index: 2;
+}
+
+.tool-card[data-narrow] .card-table td {
+  min-width: calc(var(--spacing-8) * 2);
+}
+
+.tool-card[data-narrow] .card-table td[data-look="long"] {
+  min-width: calc(var(--spacing-8) * 6);
+}
+
+.tool-card[data-narrow] .card-table td:first-child {
+  min-width: 0;
+  white-space: normal;
+}
+
+.tool-card[data-narrow] .card-table-first {
+  display: inline-block;
+  width: max-content;
+  max-width: calc(var(--spacing-8) * 4);
+}
+
+/* On a phone a lone result goes under its expression when the two don't fit; those of several are always there. */
+.tool-card[data-narrow] .card-calc {
+  display: block;
+}
+
+.tool-card[data-narrow] .card-calc-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-2);
+}
+
+.tool-card[data-narrow] .card-calc-expression {
+  max-width: 100%;
+}
+
+.tool-card[data-narrow] .card-calc[data-many] :is(.card-calc-expression, .card-calc-result) {
+  flex-basis: 100%;
+}
+
+.tool-card[data-narrow] .card-calc[data-many] .card-calc-result {
+  margin-block-start: var(--spacing-1);
+  text-align: end;
+}
+
+.tool-card[data-narrow] .card-pages .card-page-about {
+  display: none;
+}
+
+.tool-card[data-narrow] .card-todo-due {
+  grid-column: 2 / -1;
+}
+
+.tool-card[data-narrow] .card-saved {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tool-card[data-narrow] .card-json-inside {
+  padding-inline-start: var(--spacing-2);
+}
+
+.tool-card[data-narrow] .card-clock-time {
+  font-size: var(--quail-title-size);
+}
+
+/* With no pointer to hover, a column says that it sorts by an arrow that is always there, fainter than the one in use. */
+@media (hover: none) {
+  .card-table th:not([aria-sort]) .card-sort-button {
+    --card-arrow: 0.75;
+  }
+}
+
+/* Under a finger every control is a whole target tall. A box's press area grows into its row's padding. */
+@media (pointer: coarse) {
+  .tool-card {
+    --size-element-sm: var(--spacing-11);
+  }
+
+  .card-sort-button {
+    min-block-size: var(--spacing-11);
+  }
+
+  .card-path-button {
+    min-block-size: var(--spacing-8);
+  }
+
+  .card-json {
+    --card-branch-pad: var(--spacing-1-5);
+  }
+
+  .card-tick-button::after {
+    inset: calc(var(--spacing-3) * -1);
+  }
+
+  .card-todo {
+    padding-block: var(--spacing-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-json-chevron {
+    transition: none;
+  }
+}
+
 /* A loss is hatched as well as red and under the line. */
 .finance-hatch-ground {
   fill: var(--quail-down);

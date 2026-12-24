@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import { type CardDisplay, cardPlacement, type MergedCard } from '../../src/interaction/card';
 import { type Source, sourcesForAnswer } from '../../src/interaction/citations';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay } from '../../src/interaction/map';
@@ -21,12 +22,14 @@ import {
   foldsActivity,
   type RunStep,
   type ShownImage,
+  type Step,
   type TurnFinance,
   type TurnImage,
   type TurnMap,
   type TurnWeather,
   thoughtWords,
   toolRowVerb,
+  turnCards,
   turnFinances,
   turnImages,
   turnMap,
@@ -144,6 +147,17 @@ export interface OutputRow {
   markdown: string;
 }
 
+/**
+ * The card a tool row opens to in place of its text: a search's matches, a compiler's problems, a command's table or
+ * JSON. `output` is the text it stands in for, while the page holds it (RowsInput.cardOutputs). `changes` are the files
+ * the turn changed, on a card that names files: a path among them opens in the Changes pane.
+ */
+export interface DetailCard {
+  card: CardDisplay;
+  output?: string;
+  changes?: TurnChanges;
+}
+
 /** One tool call's line, worded and timed. */
 export interface ToolCallRow {
   id: string;
@@ -168,6 +182,8 @@ export interface ToolCallRow {
   time: string;
   /** What opening the row shows; undefined for a row with nothing more, which does not open (toolHasMore). */
   more?: string;
+  /** The card opening the row shows instead of `more`. */
+  detailCard?: DetailCard;
 }
 
 /** A step inside a folded run, in its order: a tool call's row, or an aside drawn as one (with no row under it). */
@@ -177,7 +193,7 @@ export type RunStepRow = { kind: 'call'; call: ToolCallRow } | { kind: 'aside'; 
  * A piece of a run of tool calls: one call, or (work) a run folded into one line (foldRun), whose words and
  * time are its calls' and which opens to its steps, the asides among them included. A run's `stepKind` is its calls'
  * when they are all one kind (three reads draw a file in the line's ring), else `other`. Each carries the map of its
- * calls, their weather and finance cards and the pictures they showed, drawn after it.
+ * calls, their weather, finance and display cards and the pictures they showed, drawn after it.
  */
 export type ToolPiece =
   | {
@@ -186,6 +202,7 @@ export type ToolPiece =
       map?: TurnMap;
       weathers: TurnWeather[];
       finances: TurnFinance[];
+      cards: MergedCard[];
       images: TurnImage[];
     }
   | {
@@ -198,6 +215,7 @@ export type ToolPiece =
       map?: TurnMap;
       weathers: TurnWeather[];
       finances: TurnFinance[];
+      cards: MergedCard[];
       images: TurnImage[];
     };
 
@@ -272,6 +290,16 @@ export interface FinanceRow {
   finance: FinanceDisplay;
 }
 
+/** A display card of a folded turn (turnCards), on a row of its own after its finance cards and so above the answer. */
+export interface CardRow {
+  kind: 'card';
+  id: string;
+  turnId: string;
+  /** The first call it came from, whose block says whether the card arrived live. */
+  toolId: string;
+  card: MergedCard['card'];
+}
+
 /** The pictures a folded turn's tools showed, on a row of their own after its activity line and so above the answer. */
 export interface ImagesRow {
   kind: 'images';
@@ -302,6 +330,7 @@ export type TranscriptRow =
   | MapRow
   | WeatherRow
   | FinanceRow
+  | CardRow
   | ImagesRow
   | TurnStatsRow;
 
@@ -346,6 +375,8 @@ export interface RowsInput {
   models?: readonly Pick<ModelChoice, 'id' | 'name'>[];
   /** The newest tool result in full: the newest tool row it belongs to opens to it. */
   lastOutput?: LastOutput;
+  /** What each call with a card in its row printed, by its block's id (ConversationState.cardOutputs). */
+  cardOutputs?: Readonly<Record<string, string>>;
   /** The images this page sent with a message, by the message's id. */
   sentImages?: ReadonlyMap<string, string[]>;
 }
@@ -365,6 +396,10 @@ interface Context {
   declined: ReadonlySet<string>;
   /** The one map each turn shows (turnMap), by the turn's id; a turn that found no place is absent. */
   maps: ReadonlyMap<string, TurnMap>;
+  /** The display cards each turn shows (turnCards), by the turn's id; a turn with none is absent. */
+  cards: ReadonlyMap<string, MergedCard[]>;
+  /** The files each turn changed (changesOf), in a mode with a Changes pane; a turn that changed none is absent. */
+  changes: ReadonlyMap<string, TurnChanges>;
   firstTurn?: string;
   input: RowsInput;
 }
@@ -379,6 +414,8 @@ interface Context {
 export function transcriptRows(input: RowsInput): TranscriptRow[] {
   const { blocks, live } = input;
   const asides = asideIds(blocks, live);
+  const calls = callsByTurn(blocks);
+  const changes = isMode(input.mode) && showsProject(input.mode) ? changesOf(calls, blocks.at(-1)?.turnId) : new Map();
   const ctx: Context = {
     live,
     asides,
@@ -389,13 +426,18 @@ export function transcriptRows(input: RowsInput): TranscriptRow[] {
     statsAnswers: statsAnswers(blocks, asides),
     sources: answerSources(blocks),
     declined: declinedTurns(blocks),
-    maps: turnMapsOf(blocks),
+    maps: byTurn(calls, turnMap),
+    cards: byTurn(calls, (steps) => {
+      const cards = turnCards(steps);
+      return cards.length > 0 ? cards : undefined;
+    }),
+    changes,
     // The first message's turn: a notice can come before it, on a turn of its own.
     firstTurn: blocks.find((b) => b.kind === 'user')?.turnId,
     input,
   };
   const rows = rowsOf(foldsActivity(input.mode) ? foldActivity(blocks, live) : blocks, ctx, true);
-  return isMode(input.mode) && showsProject(input.mode) ? withChanges(rows, blocks) : rows;
+  return withChanges(rows, changes);
 }
 
 /**
@@ -413,31 +455,44 @@ export function withoutDocked(rows: TranscriptRow[], docked: ReadonlySet<string>
 }
 
 /**
- * The rows with each turn's last group of tool steps carrying the files the turn changed (turnChanges), so its chips
- * sit under the turn's steps however many groups its asides split them into. The newest turn's open the Changes
- * pane's last turn, which is the changes since that turn started; an earlier turn's change is in the session's.
+ * The files each turn changed (turnChanges), by the turn's id. The newest turn's open the Changes pane's last turn,
+ * which is the changes since that turn started; an earlier turn's change is in the session's.
  */
-function withChanges(rows: TranscriptRow[], blocks: readonly Block[]): TranscriptRow[] {
-  const newest = blocks.at(-1)?.turnId;
+const changesOf = (calls: ReadonlyMap<string, ToolBlock[]>, newest: string | undefined): Map<string, TurnChanges> =>
+  byTurn(calls, (steps, turnId) => {
+    const files = turnChanges(steps);
+    return files.length > 0 ? { files, scope: turnId === newest ? 'turn' : 'session' } : undefined;
+  });
+
+/**
+ * The rows with each turn's last group of tool steps carrying the files the turn changed, so its chips sit under the
+ * turn's steps however many groups its asides split them into.
+ */
+function withChanges(rows: TranscriptRow[], changes: ReadonlyMap<string, TurnChanges>): TranscriptRow[] {
+  if (changes.size === 0) return rows;
   const last = new Map<string, number>();
   rows.forEach((row, i) => {
     if (row.kind === 'tools' || row.kind === 'activity') last.set(row.turnId, i);
   });
-  const calls = callsByTurn(blocks);
   return rows.map((row, i) => {
     if ((row.kind !== 'tools' && row.kind !== 'activity') || last.get(row.turnId) !== i) return row;
-    const files = turnChanges(calls.get(row.turnId) ?? []);
-    if (files.length === 0) return row;
-    return { ...row, changes: { files, scope: row.turnId === newest ? 'turn' : 'session' } };
+    const changed = changes.get(row.turnId);
+    return changed ? { ...row, changes: changed } : row;
   });
 }
 
-/** The map each turn shows. It is picked from the whole turn, which an approval or a notice can part into groups. */
-function turnMapsOf(blocks: readonly Block[]): Map<string, TurnMap> {
-  const out = new Map<string, TurnMap>();
-  for (const [turnId, calls] of callsByTurn(blocks)) {
-    const map = turnMap(calls);
-    if (map) out.set(turnId, map);
+/**
+ * What `read` finds in each turn's calls, by the turn's id; a turn it finds nothing in is absent. It is read from the
+ * whole turn, which an approval or a notice can part into groups.
+ */
+function byTurn<T>(
+  calls: ReadonlyMap<string, ToolBlock[]>,
+  read: (steps: ToolBlock[], turnId: string) => T | undefined,
+): Map<string, T> {
+  const out = new Map<string, T>();
+  for (const [turnId, steps] of calls) {
+    const found = read(steps, turnId);
+    if (found !== undefined) out.set(turnId, found);
   }
   return out;
 }
@@ -650,11 +705,18 @@ function heldRun(groups: readonly Group[], ctx: Context): number {
   return turnOf(groups[i]) === turnNow && !asideAfter ? i : -1;
 }
 
-/** The rows one group becomes: a run's rows, an activity line with its map, weather, finance cards and pictures, or a block. */
+/** The rows one group becomes: a run's rows, an activity line with its map, its cards and its pictures, or a block. */
 function groupRowsFor(g: Group, ctx: Context, top: boolean, held: boolean): TranscriptRow[] {
   if (Array.isArray(g)) return runRows(g, ctx, top, held);
   if (g.kind === 'activity')
-    return [activityRow(g, ctx), ...mapRows(g, ctx), ...weatherRows(g), ...financeRows(g), ...imageRows(g)];
+    return [
+      activityRow(g, ctx),
+      ...mapRows(g, ctx),
+      ...weatherRows(g),
+      ...financeRows(g),
+      ...cardRows(g, ctx),
+      ...imageRows(g),
+    ];
   // groupBlocks gathers every tool call into a group; a lone one here would be a group of one.
   if (g.kind === 'tool') return runRows([g], ctx, top, false);
   return [blockRow(g, ctx)];
@@ -675,6 +737,7 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
   const weathersOf = (of: readonly RunStep[]) => of.flatMap((b) => forecasts.get(b.id) ?? []);
   const prices = new Map(top ? turnFinances(calls).map((f) => [f.id, f]) : []);
   const financesOf = (of: readonly RunStep[]) => of.flatMap((b) => prices.get(b.id) ?? []);
+  const cardsOf = (of: readonly RunStep[]) => (top ? cardsFrom(of, turnOf(run), ctx) : []);
   const pictures = new Map(top ? turnImages(calls).map((m) => [m.id, m]) : []);
   const imagesOf = (of: readonly RunStep[]) => of.flatMap((b) => pictures.get(b.id) ?? []);
   const out: TranscriptRow[] = [];
@@ -690,6 +753,7 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
     map: mapOf([call]),
     weathers: weathersOf([call]),
     finances: financesOf([call]),
+    cards: cardsOf([call]),
     images: imagesOf([call]),
   });
   for (const p of all) {
@@ -699,6 +763,7 @@ function runRows(run: Run, ctx: Context, top: boolean, held: boolean): Transcrip
           map: mapOf(p.steps),
           weathers: weathersOf(p.steps),
           finances: financesOf(p.steps),
+          cards: cardsOf(p.steps),
           images: imagesOf(p.steps),
         }),
       );
@@ -728,7 +793,7 @@ function toolsRow(pieces: ToolPiece[], turnId: string): ToolsRow {
 function foldPiece(
   steps: RunStep[],
   ctx: Context,
-  shown: { map?: TurnMap; weathers: TurnWeather[]; finances: TurnFinance[]; images: TurnImage[] },
+  shown: Pick<ToolPiece, 'map' | 'weathers' | 'finances' | 'cards' | 'images'>,
 ): ToolPiece {
   const calls = steps.filter((s) => s.kind === 'tool');
   return {
@@ -778,7 +843,22 @@ function toolCallRow(block: ToolBlock, ctx: Context): ToolCallRow {
     detail,
     time: toolTime(block.ms),
     more: toolHasMore(block, detail, output) ? toolMore(block, detail, output) : undefined,
+    ...detailCard(block, ctx),
   };
+}
+
+/**
+ * The card a call's row opens to (DetailCard), for one that belongs to the work and not the answer (cardPlacement).
+ * With no `output` (the call printed nothing, or the conversation was reopened, whose save keeps no output) the row
+ * has the card alone: a button to show what the page does not have would open to nothing.
+ */
+function detailCard(block: ToolBlock, ctx: Context): { detailCard?: DetailCard } {
+  const { card } = block;
+  if (!card || cardPlacement(card, block.name) !== 'detail') return {};
+  const output = ctx.input.cardOutputs?.[block.id];
+  const namesFiles = card.kind === 'matches' || card.kind === 'problems';
+  const changes = namesFiles ? ctx.changes.get(block.turnId) : undefined;
+  return { detailCard: { card, ...(output ? { output } : {}), ...(changes ? { changes } : {}) } };
 }
 
 /**
@@ -835,6 +915,21 @@ function financeRows(activity: Activity): FinanceRow[] {
     turnId: activity.turnId,
     toolId: id,
     finance,
+  }));
+}
+
+/** The turn's display cards that belong after some of its steps: those whose first call is among them. */
+const cardsFrom = (steps: readonly (Step | RunStep)[], turnId: string, ctx: Context): MergedCard[] =>
+  (ctx.cards.get(turnId) ?? []).filter(({ id }) => steps.some((step) => step.id === id));
+
+/** The display cards of a folded turn, after its finance cards and so above the answer. */
+function cardRows(activity: Activity, ctx: Context): CardRow[] {
+  return cardsFrom(activity.steps, activity.turnId, ctx).map(({ id, card }) => ({
+    kind: 'card',
+    id: `card-${id}`,
+    turnId: activity.turnId,
+    toolId: id,
+    card,
   }));
 }
 
