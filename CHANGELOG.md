@@ -473,6 +473,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Files dragged into the terminal attach whatever characters are in their names, an image named twice is attached once, and HEIC and BMP pictures are converted on a Mac.
 - When the model opens a 3D part and takes a snapshot of it straight away, it gets the picture instead of "The 3D viewer did not answer".
 - The 3D viewer's background and selection colours follow a change between light and dark while a part is open.
+- A message still queued when a conversation closes, the server restarts or you quit the app is offered again when you open the conversation, and is never sent by itself. Quitting the terminal prints any follow-up that was not sent.
+- The buttons in Memory, Projects and Settings rows tell a screen reader which fact, project, key or device they act on.
+- Browser tabs are named for the page or conversation they show, with the number of waiting approvals in front.
 
 ## [0.4.0] - 2026-12-11
 
