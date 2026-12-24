@@ -763,6 +763,8 @@ describe('session host', () => {
         { kind: 'turn.started', turnId: 't2', input: '/describe', line: '/describe' },
       ]);
       expect(lastImages(fake.requests.at(-1))).toEqual(['iVBORw0KGgo=']);
+      // The line is for the page alone: the model gets what the command wrote.
+      expect(fake.requests.at(-1)?.messages.at(-1)?.content).toContain('Describe what');
     });
   });
 

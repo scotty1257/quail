@@ -514,7 +514,7 @@ describe('files that go back while something else happens (#456)', { timeout: TI
     });
     afterEach(() => vi.unstubAllEnvs());
 
-    /** Types /fix after a message and closes the conversation while its shell part runs; `finish` lets that part end. */
+    /** Types /fix after a message and closes the conversation while its shell part runs, which `finish` lets end. */
     async function closedMeanwhile() {
       const opened = await openProject();
       fake.script = [{ content: 'Hi.' }];
@@ -983,6 +983,20 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(told.slice(ended + 1).at(-1)).toBe('small');
     // Reopened, the conversation comes up on the model its row names.
     expect(loadSessionById(sessionId)?.model).toBe('small');
+  });
+
+  it('saves the conversation on its own model while the command still runs, as quail may stop before it ends', async () => {
+    const sessionId = await openQuiet();
+    fake.responder = () =>
+      fake.requests.length === 1
+        ? toolCall('read_file', { path: 'a.txt' })
+        : { content: 'So. '.repeat(99), delayMs: 20 };
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await waitFor(() => fake.requests.length === 2, 'the second step');
+    expect(asked().map((r) => r.model)).toEqual(['big', 'big']);
+    expect(loadSessionById(sessionId)?.model).toBe('small');
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(1);
   });
 
   it.each([
