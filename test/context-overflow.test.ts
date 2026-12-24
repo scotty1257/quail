@@ -185,6 +185,23 @@ describe('one text longer than the window by itself', () => {
     expect(requests().at(-1)!.messages.slice(0, whole.length)).toEqual(whole);
   });
 
+  it('stays shortened after a switch to a model whose window is no larger, and in the conversation', async () => {
+    server.window = 32768;
+    const s = await session();
+    const huge = `what went wrong? ${prose(60000)}`;
+    await run(s, huge);
+    await run(s, 'and then?');
+    const before = requests().at(-1)!.messages;
+    s.model = 'fake/other';
+    // Making room for all of it would sum the message up, and take it out of the conversation.
+    expect(notices(await run(s, 'and now?'))).toEqual([]);
+    expect(requests().at(-1)!.messages.slice(0, before.length)).toEqual(before);
+    expect(kept(s)[0]).toContain(huge);
+    const asked = requests().at(-1)!.messages;
+    await run(s, 'thanks');
+    expect(requests().at(-1)!.messages.slice(0, asked.length)).toEqual(asked);
+  });
+
   it('shortens a tool result, and says so', async () => {
     server.window = 8192;
     const tools = { ...DEFAULTS.tools, maxOutputTokens: 200_000 };
