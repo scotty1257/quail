@@ -12,6 +12,7 @@ const DOCS = [
   ['IDoc2.Save', 'Saves the drawing.'],
   ['Cad.Views.IView.Zoom', 'Zooms the view.'],
   ['Cad.Panes.IPane.Zoom', 'Zooms the pane.'],
+  ['List.Add', 'Adds an item.'],
 ];
 
 const cwd = tempDir('api-docs');
@@ -60,11 +61,28 @@ describe('api_docs on what the docs have', () => {
     ['IPane.Zoom', ['IPane.Zoom']],
     ['Cad.Panes.IPane.Zoom', ['IPane.Zoom']],
     ['opens a part', ['IDoc1.OpenPart']],
+    ['List<string>.Add', ['List.Add']],
+    ['List<Dictionary<string, int>>.Add(x)', ['List.Add']],
+    ['IDoc1::OpenPart', ['IDoc1.OpenPart']],
+    ['IDoc1->OpenPart', ['IDoc1.OpenPart']],
+    ['IDoc1.OpenPart.', ['IDoc1.OpenPart']],
+    ['zooms', ['IView.Zoom', 'IPane.Zoom']],
   ])('%s gets the entries alone', async (query, names) => {
     const { output, summary } = await ask(query);
     expect(output).toMatch(/^### /);
     for (const name of names) expect(output).toContain(`${name}\n`);
-    if (!query.includes(' ')) expect(output.match(/^### /gm)).toHaveLength(names.length);
+    if (query !== 'opens a part') expect(output.match(/^### /gm)).toHaveLength(names.length);
     expect(summary).toMatch(/result/);
+  });
+
+  it.each(['IDoc1', 'Cad.Interop.IDoc1', 'IDoc1<T>', 'IDoc1;'])('%s lists the members of the type', async (query) => {
+    const { output } = await ask(query);
+    expect(output).toMatch(/^Members of IDoc1 \(3\):\n- IDoc1\.Save — Saves the document\./);
+  });
+
+  it('names the closest members of a type written with its arguments', async () => {
+    expect((await ask('List<string>.Ad')).output).toMatch(
+      /^The API docs have no "List\.Ad"\. Closest documented members of List:\n- List\.Add/,
+    );
   });
 });

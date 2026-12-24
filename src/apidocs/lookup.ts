@@ -1,3 +1,4 @@
+import { withoutBrackets } from '../util/symbol';
 import { type ApiIndex, formatEntry } from './apiindex';
 import type { ApiEntry } from './parse';
 
@@ -58,31 +59,59 @@ function closestMembers(idx: ApiIndex, type: string, member: string): string {
     .join('\n');
 }
 
+/** `asked` as the docs write a name: without type arguments and end punctuation, and with `.` for `::` and `->`. */
+const plainName = (asked: string) =>
+  withoutBrackets(asked)
+    .replace(/::|->/g, '.')
+    .replace(/[^\p{L}\p{N}_$]+$/u, '');
+
+/** The entries the docs have by the name `asked`, on the type it names when it names one. */
+function namedEntries(idx: ApiIndex, asked: string): ApiEntry[] {
+  const [name, type] = asked.toLowerCase().split('.').reverse();
+  const own = type ? idx.members(type).filter((e) => e.name.toLowerCase() === name) : [];
+  if (own.length) return own;
+  const named = idx.exact(asked);
+  return !type || named[0]?.kind === 'type' ? named : [];
+}
+
+/** A plain word (`saves`, `Fillet`), as opposed to a name made of several (`SaveAs3`, `IDoc`). */
+const PLAIN_WORD = /^\p{Lu}?\p{Ll}+$/u;
+
 /**
- * What the docs have for `query`. When it is a name they don't have, `note` says so and what the entries are instead:
- * without it the model takes the Save of another type for the one it asked about (#379). A type can inherit a member
- * the docs list only on its base, so the note speaks of the docs, not of the type.
+ * What the docs have for `query`: `type` when it names a type whose members they list, else the entries. When it is a
+ * name they don't have, `note` says so and what the entries are instead: without it the model takes the Save of
+ * another type for the one it asked about (#379). A type can inherit a member the docs list only on its base, so the
+ * note speaks of the docs, not of the type.
  */
-export function lookUp(idx: ApiIndex, query: string, limit: number): { note?: string; entries: ApiEntry[] } {
+export function lookUp(
+  idx: ApiIndex,
+  query: string,
+  limit: number,
+): { type?: string; note?: string; entries: ApiEntry[] } {
+  const given = query.replace(/\(.*$/s, '').trim();
+  const asked = plainName(given);
   const entries = idx.search(query, limit);
-  const asked = query.replace(/\(.*$/s, '').trim();
   if (!asked || /\s/.test(asked)) return { entries }; // keywords, not a name
   const [name, type] = asked.split('.').reverse();
-  const isNamed = (e: ApiEntry) => e.name.toLowerCase() === name.toLowerCase();
-  const onType = type ? idx.members(type).filter(isNamed) : [];
-  if (onType.length) return { entries: onType.slice(0, limit) };
-  const found = entries.some(isNamed);
-  if (found && (!type || entries[0].kind === 'type')) return { entries };
-  if (found) return { note: `The API docs have no "${asked}". Other types have a member named "${name}":`, entries };
+  if (!type && idx.hasType(name)) return { type: name, entries: [] };
+  for (const written of [given, asked]) {
+    const found = namedEntries(idx, written);
+    if (found.length) return { entries: found.slice(0, limit) };
+  }
+  if (idx.hasType(name)) return { type: name, entries: [] };
+  const elsewhere = type ? idx.exact(name) : [];
+  if (elsewhere.length)
+    return {
+      note: `The API docs have no "${asked}". Other types have a member named "${name}":`,
+      entries: elsewhere.slice(0, limit),
+    };
   if (type && idx.hasType(type))
     return {
       note: `The API docs have no "${asked}". Closest documented members of ${type}:\n${closestMembers(idx, type, name)}`,
       entries: [],
     };
-  return {
-    note: entries.length ? `Nothing in the API docs is named "${asked}". Closest entries:` : undefined,
-    entries,
-  };
+  if (!entries.length || PLAIN_WORD.test(asked)) return { entries };
+  return { note: `Nothing in the API docs is named "${asked}". Closest entries:`, entries };
 }
 
 const MISSING_MEMBER = [

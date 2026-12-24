@@ -12,6 +12,7 @@ import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
+import { withoutBrackets } from '../util/symbol';
 import { blockedFiles, rel, secretPathReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
@@ -29,12 +30,6 @@ const readLines = async (abs: string): Promise<string[] | undefined> => (await r
 
 /** Go's method receiver in front of the name: `(*Server).Handle`, `func (s *Server) Handle`. */
 const RECEIVER = /^(?:func\s+)?\(\s*(?:\w+\s+)?\*?([\w.]+)(?:\[[^\]]*\])?\s*\)/;
-
-/** `symbol` without type arguments and indexes, however deep they nest: `Map<string, List<T>>.get` is `Map.get`. */
-function withoutBrackets(symbol: string): string {
-  const shorter = symbol.replace(/<[^<>]*>|\[[^[\]]*\]/g, '');
-  return shorter === symbol ? symbol : withoutBrackets(shorter);
-}
 
 /** What follows the name in a declaration: `class Box extends Shape`, `type Alias = Box`, `makeBox: string`. */
 const AFTER_NAME = /(?:\s+(?:extends|implements)\b|\s*(?:[={,;|]|:\s)).*$/s;
@@ -409,19 +404,19 @@ export const apiDocsTool = defineTool({
     if (!idx)
       return { output: 'No API docs are configured ([apiDocs] paths, or files in .quail/apidocs/).', isError: true };
     const q = a.query.trim();
-    if (idx.hasType(q) && !q.includes('.')) {
-      const members = idx.members(q);
-      const type = idx.exact(q).find((e) => e.kind === 'type');
+    const { type: name, note, entries } = lookUp(idx, q, Math.min(givenNumber(a.limit) ?? 5, 15));
+    if (name) {
+      const members = idx.members(name);
+      const type = idx.exact(name).find((e) => e.kind === 'type');
       const list = members
         .slice(0, 120)
         .map((e) => `- ${e.signature}${e.summary ? ` — ${e.summary.split('\n')[0].slice(0, 100)}` : ''}`)
         .join('\n');
       return {
-        output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${q} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`,
+        output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${name} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`,
         summary: countOf(members.length, 'member'),
       };
     }
-    const { note, entries } = lookUp(idx, q, Math.min(givenNumber(a.limit) ?? 5, 15));
     if (!note && !entries.length)
       return {
         output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,
