@@ -474,6 +474,7 @@ describe('the providers requests go to', () => {
     vi.stubEnv('OPENROUTER_API_KEY', '');
     setProviders({ ...DEFAULT_PROVIDERS, local: localProvider(9) });
     writeConfig(`[local]\nport = 8090\n\n${LOCAL_SERVER}`);
+    installPlugins({ sp: { mcp: { db: { command: 'node' } } } });
   });
   afterEach(() => setProviders(DEFAULT_PROVIDERS));
 
@@ -483,7 +484,8 @@ describe('the providers requests go to', () => {
     ['extensions.mcp.save', { name: 'more', create: true, command: 'node' }],
     ['extensions.mcp.remove', { name: 'local' }],
     ['extensions.enable', { kind: 'server', id: 'local', enabled: false }],
-  ])('stay the ones quail started with after %s, though the saved port waits for a restart', async (method, params) => {
+    ['extensions.enable', { kind: 'plugin', id: 'sp@market', enabled: true }],
+  ])('stay the ones quail started with after %s %j: a saved port waits', async (method, params) => {
     await result(method, params);
     expect(remoteModel('local/any')?.baseUrl).toBe(localBaseUrl(9));
   });

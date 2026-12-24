@@ -608,8 +608,8 @@ function ModelSetting({
 /**
  * The one-line control for a field's kind; every change goes to `change`. A switch, a dropdown and a model setting
  * show `value`, so a refused change goes back by itself. A text or number field saves on Enter or when it is left, so
- * what is in it meanwhile is its own and goes to `onDraft`, and a number field's unreadable text to `onEntryError`. A
- * machine-only field is disabled.
+ * what is in it meanwhile is its own and goes to `onDraft` (null for a number's text until it is read), and whether a
+ * number field refused its text to `onEntryError`. A machine-only field is disabled.
  */
 function FieldControl({
   field,
@@ -632,6 +632,8 @@ function FieldControl({
   // The latest value the number field reports, read by the commit that follows it in the same event.
   const numberRef = useRef(number);
   const [entryError, setEntryError] = useState<string>();
+  // Whether the number field holds text it refused, also once a key has cleared `entryError`.
+  const isRefused = useRef(false);
   const hasEntryError = entryError !== undefined;
   useEffect(() => onEntryError(hasEntryError), [hasEntryError, onEntryError]);
   if (isModelField(field)) {
@@ -664,6 +666,12 @@ function FieldControl({
     );
   }
   if (field.kind === 'number') {
+    /** Saves the number the field has read. Text it refused stays in it, unsaved. */
+    const commitNumber = () => {
+      if (isRefused.current) return;
+      onDraft(numberRef.current);
+      change(numberRef.current);
+    };
     return (
       <NumberInput
         label={field.label}
@@ -675,7 +683,11 @@ function FieldControl({
         isDisabled={disabled}
         entryErrorBehavior="blur-or-enter"
         status={entryError ? { type: 'error', message: entryError } : undefined}
-        onEntryErrorChange={(error) => setEntryError(numberEntryMessage(error))}
+        onEntryErrorChange={(error) => {
+          isRefused.current = error !== null;
+          setEntryError(numberEntryMessage(error));
+        }}
+        onInput={() => onDraft(null)}
         onKeyDown={(e) => setEntryError((current) => entryErrorAfterKey(current, e.key))}
         // Astryx calls onChange for every arrow-key, wheel or stepper step, but main saved on commit (blur or Enter), so
         // a run of steps is one save and one "Saved." rather than a write per step.
@@ -685,8 +697,8 @@ function FieldControl({
           numberRef.current = next;
           onDraft(next);
         }}
-        onBlur={() => change(numberRef.current)}
-        onEnter={() => change(numberRef.current)}
+        onBlur={commitNumber}
+        onEnter={commitNumber}
       />
     );
   }
@@ -736,22 +748,17 @@ function Field({
   // The value on its way to the engine. The control shows it until the answer: then it is the saved value, or gone.
   const [sending, setSending] = useState<Value>();
   const lastSend = useRef(0);
+  // What a text or number field holds once it is edited; null is a number's text that is not read yet.
   const [draft, setDraft] = useState<Value | null>();
   const [entryError, setEntryError] = useState(false);
   const failed = result?.failed ?? false;
   const holds = fieldHolds(field, { draft, saved, saving: sending !== undefined, failed, entryError });
   useEffect(() => onHeld?.(field.key, holds), [field.key, holds, onHeld]);
 
-  /** What was typed is not saved yet, so "Saved." no longer holds; a refusal stays while it is being corrected. */
-  const edit = (next: Value | null) => {
-    setDraft(next);
-    setResult((last) => (last?.failed ? last : undefined));
-  };
-  const onEntryError = useCallback((hasError: boolean) => {
-    setEntryError(hasError);
-    // The line under the control was about an earlier value; the entry error now says what is wrong with this one.
-    if (hasError) setResult(undefined);
-  }, []);
+  // The line under the control is about the last answer. It gives way to an entry error, and "Saved." to a value that
+  // is not saved, also when that was typed while the answer was on its way. A refusal stays while it is corrected.
+  const isUnsaved = draft === null || (draft !== undefined && valueToSave(field, draft, saved) !== undefined);
+  const line = entryError || (!failed && isUnsaved) ? undefined : result?.text;
 
   const change = async (next: Value | null) => {
     const value = valueToSave(field, next, sending ?? saved);
@@ -776,14 +783,14 @@ function Field({
         field={field}
         value={sending ?? saved}
         change={(next) => void change(next)}
-        onDraft={edit}
-        onEntryError={onEntryError}
+        onDraft={setDraft}
+        onEntryError={setEntryError}
         models={models}
       />
       {!field.editable && <Badge variant="neutral" label={READ_ONLY_TEXT} />}
-      {result && (
+      {line && (
         <Text type="supporting" role="status">
-          {result.text}
+          {line}
         </Text>
       )}
     </div>

@@ -99,8 +99,10 @@ async function type(input: FakeNode, text: string) {
   await act(async () => void input.dispatchEvent(new FakeEvent('input')));
 }
 
-const pressEnter = (input: FakeNode, over: Partial<FakeEvent> = {}) =>
-  act(async () => void input.dispatchEvent(new FakeEvent('keydown', { key: 'Enter', ...over })));
+const press = (input: FakeNode, key: string, over: Partial<FakeEvent> = {}) =>
+  act(async () => void input.dispatchEvent(new FakeEvent('keydown', { key, ...over })));
+
+const pressEnter = (input: FakeNode, over: Partial<FakeEvent> = {}) => press(input, 'Enter', over);
 
 const leave = (input: FakeNode) => act(async () => void input.dispatchEvent(new FakeEvent('focusout')));
 
@@ -172,6 +174,18 @@ describe('a text setting', () => {
     await type(s.input(), 'Anna');
     expect(s.says()).not.toContain('Saved.');
   });
+
+  it('does not say "Saved." of a value typed on before the engine has answered, until that is undone', async () => {
+    const s = await show(setting({}));
+    await type(s.input(), 'Ann');
+    await pressEnter(s.input());
+    await type(s.input(), 'Anna');
+    await s.answer();
+    expect(s.input().value).toBe('Anna');
+    expect(s.says()).not.toContain('Saved.');
+    await type(s.input(), 'Ann');
+    expect(s.says()).toContain('Saved.');
+  });
 });
 
 describe('a refused change', () => {
@@ -241,6 +255,42 @@ describe('a number setting', () => {
     await pressEnter(s.input());
     expect(s.says()).toContain('Enter a number.');
     expect(s.says()).not.toContain('Saved.');
+  });
+
+  it('does not say "Saved." beside text that is not a number, typed before the engine has answered', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await type(s.input(), 'abc');
+    await pressEnter(s.input());
+    await s.answer();
+    expect(s.says()).toContain('Enter a number.');
+    expect(s.says()).not.toContain('Saved.');
+    // A key ends "Enter a number."; the text is still no saved number, moved through or corrected.
+    await press(s.input(), 'ArrowLeft');
+    expect(s.says()).not.toContain('Saved.');
+    await press(s.input(), 'Backspace');
+    await type(s.input(), 'ab');
+    expect(s.says()).not.toContain('Saved.');
+  });
+
+  it('no longer says "Saved." while another number is typed, and saves nothing for text that is no number', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await s.answer();
+    await type(s.input(), '4');
+    expect(s.says()).not.toContain('Saved.');
+    await press(s.input(), 'ArrowUp');
+    await type(s.input(), 'abc');
+    await pressEnter(s.input());
+    await leave(s.input());
+    expect(s.sent).toEqual([40]);
+    // Back at the saved number, the line holds again.
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    expect(s.sent).toEqual([40]);
+    expect(s.says()).toContain('Saved.');
   });
 
   it('saves once when Enter is followed by leaving the field before the engine has answered', async () => {
