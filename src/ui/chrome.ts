@@ -5,7 +5,7 @@ import type { ApprovalRequest } from '../agent/session';
 import type { Config } from '../config';
 import { shutdown } from '../shutdown';
 import { duration, tildify } from '../util/format';
-import { withoutReversal } from '../util/text';
+import { inOneLine, withoutReversal } from '../util/text';
 import { notify, speakable } from '../voice';
 import { noteShellEnter, whileAway } from './keyinput';
 import { withoutMouse } from './mouse';
@@ -20,6 +20,10 @@ export function terminalTitle(cwd: string, state: { busy: boolean; waiting: bool
   const [mark, tail] = state.waiting ? ['⏸ ', ' — waiting for you'] : state.busy ? ['◐ ', ' — working'] : ['', ''];
   return `${mark}quail · ${project}${tail}`;
 }
+
+/** What a notification says quail waits to do: the call as the approval box writes it, on one line. */
+export const waitingWords = (req: { tool: { name: string }; label: string }): string =>
+  `${toolVerb[req.tool.name] ?? req.tool.name} ${inOneLine(req.label)}`.trim();
 
 /**
  * Where an alert goes for `ui.notifyStyle`: the terminal bell, a macOS notification, or both. Notifications exist
@@ -163,11 +167,7 @@ export function useTerminalChrome({
   useEffect(() => {
     if (!approval || !titled || !turnStart) return;
     if ((Date.now() - turnStart) / 1000 < ui.notifyAfter) return;
-    alert(
-      'quail needs your OK',
-      `${tildify(cwd)}`,
-      `${toolVerb[approval.tool.name] ?? approval.tool.name} ${approval.label}`.trim(),
-    );
+    alert('quail needs your OK', `${tildify(cwd)}`, waitingWords(approval));
   }, [approval]);
 
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */

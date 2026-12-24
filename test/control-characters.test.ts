@@ -25,7 +25,7 @@ import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
-import { terminalTitle } from '../src/ui/chrome';
+import { terminalTitle, waitingWords } from '../src/ui/chrome';
 import { Notice, Select, ToolLine, UserMessage } from '../src/ui/components';
 import { Header } from '../src/ui/header';
 import { renderMarkdown } from '../src/ui/markdown';
@@ -139,6 +139,12 @@ describe('titles, notices, tool rows and /output', () => {
     expect(acts(terminalTitle('/tmp/a\x9c\x1b]b\x07', { busy: false, waiting: false }))).toEqual([]);
   });
 
+  it('the notification that quail waits for an answer', () => {
+    const words = (tool: string, label: string) => waitingWords({ tool: { name: tool }, label });
+    expect(words('run_command', 'echo \u202egpj.exe\nrm b')).toBe('Run echo \\u202egpj.exe\\nrm b');
+    expect(words('exit_plan', '')).not.toMatch(/\s$/);
+  });
+
   it('a message, a notice and a tool row', () => {
     expect(acts(drawn(createElement(UserMessage, { text: raw })))).toEqual([]);
     expect(acts(drawn(createElement(Notice, { text: raw, tone: 'warn' })))).toEqual([]);
@@ -214,6 +220,13 @@ describe('outside the app', () => {
   const pieces = ['one\x1b', ']0;name\x07two', '\x1b[2', 'Jthree\x9b2J'];
   const events = pieces.map((text) => ({ type: 'text', text }) as AgentEvent);
   const notice = { type: 'notice', text: 'why \x1b]0;name\x07' } as AgentEvent;
+
+  it('quail -p names a tool that doesn’t exist on the line of its call', async () => {
+    const result = { output: 'unknown tool', summary: 'unknown tool', isError: true };
+    const call = { type: 'tool_end', id: '1', name: 'a\u2067\n● b', label: '', result, ms: 1 } as unknown as AgentEvent;
+    const shown = await printed(true, 'text', [call]);
+    expect(plain(shown)).toContain('● a ● b  → unknown tool');
+  });
 
   it('quail -p writes a terminal nothing it would act on, though a sequence comes in pieces', async () => {
     const shown = await printed(true, 'text', [...events, notice]);
@@ -377,6 +390,8 @@ describe('the row of a call that ran', () => {
     const name = `note${REVERSED}txt.sh`;
     expect(callLabel('edit_file', name)).toBe('note\\u202etxt.sh');
     expect(callLabel('write_file', name)).toBe('note\\u202etxt.sh');
+    // On the line the card that asked had it on.
+    expect(callLabel('write_file', 'a\nb\tc.ts')).toBe('a\\nb\\tc.ts');
     const [change] = turnChanges([row('edit_file', name, { summary: '+1 −1' })] as never);
     // The name is written out; the path stays the file's own, since the chip opens its changes by it.
     expect(change.name).toBe('note\\u202etxt.sh');

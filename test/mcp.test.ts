@@ -636,6 +636,13 @@ describe('MCP tool names do not clash', () => {
     ]);
   });
 
+  it('names a tool it skipped on one line, what can’t be seen in the name written out', () => {
+    const { warnings } = collectMcpTools([server('fs', ['a_b', 'a\nb', 'a\u202eb'])], noTrust, new Set());
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('skipped its tool "a\\nb" because');
+    expect(warnings[1]).toContain('skipped its tool "a\\u202eb" because');
+  });
+
   it('registers every tool and warns about nothing when no names clash', () => {
     const { defs, warnings } = collectMcpTools(
       [server('web', ['search']), server('fs', ['read'])],

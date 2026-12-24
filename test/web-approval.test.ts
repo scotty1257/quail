@@ -497,6 +497,7 @@ describe('the approval card’s question', () => {
   it('says what was asked, once answered, in the words of a row that has yet to run', () => {
     expect(answeredAsk({ tool: 'now', label: 'Tokyo' })).toBe('Check the time in Tokyo');
     expect(answeredAsk({ tool: 'web_search', label: 'quail' })).toBe('Search the web for quail');
+    expect(answeredAsk({ tool: 'write_file', label: 'a\nb.ts' })).toMatch(/ a\\nb\.ts$/);
   });
 
   it('shows a command in the code block, as it would run, with no prompt before it', () => {

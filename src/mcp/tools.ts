@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CALL_TOOL, TOOL_SEARCH } from '../tools/meta';
 import { defineExternalTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../tools/registry';
-import { headText } from '../util/text';
+import { headText, inOneLine } from '../util/text';
 import { aboutLine } from './about';
 import type { McpClient, McpTool } from './client';
 
@@ -212,7 +212,7 @@ export function collectMcpTools(
         warnings.push(takenWarning(client.name, tool, def.name));
       } else if (owner?.server === client.name) {
         warnings.push(
-          `MCP server "${client.name}": skipped its tool "${tool}" because it has the same name as its tool "${owner.tool}".`,
+          `MCP server "${client.name}": skipped its tool "${inOneLine(tool)}" because it has the same name as its tool "${inOneLine(owner.tool)}".`,
         );
       } else if (owner) {
         warnings.push(takenWarning(client.name, tool, def.name));
@@ -229,5 +229,5 @@ export function collectMcpTools(
 }
 
 function takenWarning(server: string, tool: string, name: string): string {
-  return `MCP server "${server}": skipped its tool "${tool}" because the name ${name} is taken; rename the server in [mcp.servers.${server}] to use it.`;
+  return `MCP server "${server}": skipped its tool "${inOneLine(tool)}" because the name ${name} is taken; rename the server in [mcp.servers.${server}] to use it.`;
 }
