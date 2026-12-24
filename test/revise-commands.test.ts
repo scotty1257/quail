@@ -601,6 +601,7 @@ describe('/edit and /delete in the terminal', () => {
       send,
       s,
       busy: () => false,
+      isWorking: () => false,
       commands: helpList([]),
       notice: vi.fn(),
       md: vi.fn(),

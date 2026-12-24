@@ -45,7 +45,11 @@ export function commandHostFor(
   onBlock: () => void = () => {},
 ): { host: CommandHost; settle: () => void } {
   let waiters: (() => void)[] = [];
+  /** Gives up the place of the message this command got ready. Nothing starts before that message until then. */
+  let giveUp: (() => void) | undefined;
   const settle = () => {
+    giveUp?.();
+    giveUp = undefined;
     onBlock();
     const w = waiters;
     waiters = [];
@@ -55,7 +59,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     session: () => session,
-    busy: h.busy,
+    busy: () => (giveUp ? h.isWorking() : h.busy()),
     commands: () => h.commands,
     say: (md) => h.md(md),
     notice: (text, tone) => h.notice(text, tone),
@@ -84,7 +88,11 @@ export function commandHostFor(
           },
         });
       }),
-    prepare: (text, o) => h.prepareSend(text, o),
+    prepare: async (text, o) => {
+      const ready = await h.prepareSend(text, o);
+      if ('send' in ready) giveUp = ready.giveUp;
+      return ready;
+    },
     compose: (p) =>
       new Promise((resolve) => {
         settle();

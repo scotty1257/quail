@@ -8,7 +8,7 @@ import {
   type VisionCheck,
   visionRefusal,
 } from '../agent/ready';
-import { type ApprovalAnswer, blockedByHook, type Session } from '../agent/session';
+import { type ApprovalAnswer, blockedByHook, type PromptHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
 import { type CustomCommand, loadCommands } from '../custom/commands';
@@ -32,7 +32,7 @@ import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
 import { ContextPanel } from './contextpanel';
-import { drainNext, type Followup, FollowupQueue } from './followups';
+import { drainNext, type Followup, FollowupQueue, type Readying } from './followups';
 import { pulse } from './gradient';
 import { Header } from './header';
 import { loadHistory } from './history';
@@ -57,6 +57,9 @@ import { abovePrompt, chromeLayout, PROMPT_BESIDE_BOX_MIN_ROWS, promptLines, tra
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
 const TERMINAL: Sender = { barePaths: true };
+
+/** Said when the user stops a message of /retry or /edit that was still being readied. */
+const STOPPED = 'Stopped before it was sent, so the conversation is as it was.';
 
 export interface AppProps {
   session: Session;
@@ -213,7 +216,10 @@ export function App({
   // What was sent and hasn't started; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(followups ?? new FollowupQueue());
   const [queued, setQueued] = useState<Queued>({ labels: [] });
-  const showQueue = () => setQueued({ labels: queue.current.labels(), waitsFor: queue.current.waitsFor });
+  const showQueue = () => {
+    const { waitsFor, again } = queue.current.readying ?? {};
+    setQueued({ labels: queue.current.labels(), waitsFor, again });
+  };
   /**
    * Whether what is sent now has to wait: for the work that runs, or behind what was sent before it. A turn is over a
    * moment before the next follow-up starts, and a message sent in that moment must not go in front of it.
@@ -230,7 +236,7 @@ export function App({
   };
   const putBack = useRef<(text: string) => void>(null);
   /** Whether quail would be idle but for a message or command that is still being readied. */
-  const isReadying = () => !oneShot && !isBusy() && !!queue.current.waitsFor;
+  const isReadying = () => !oneShot && !isBusy() && !!queue.current.readying?.waitsFor;
   /** Puts that message or command back in the prompt, to edit or leave. */
   const takeBack = () => {
     const text = queue.current.takeBack();
@@ -353,6 +359,7 @@ export function App({
     s: sessionRef.current,
     showViewer,
     busy: mustQueue,
+    isWorking: isBusy,
     commands,
     notice,
     md,
@@ -476,21 +483,48 @@ export function App({
 
   /**
    * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
-   * the conversation is cut: a message that would not be sent is refused while nothing has changed.
+   * the conversation is cut: a message that would not be sent is refused while nothing has changed. It has a place
+   * among those that wait, as `send` gives one, until it is sent or given up: the command still has the files to put
+   * back and the conversation to cut.
    */
   async function prepareSend(v: string, o: { images?: string[]; own?: boolean; unread?: string[] } = {}) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
-    const ready = await readyMessage(s, draft, TERMINAL);
-    if ('refused' in ready) return ready;
-    const hooked = await s.promptHook(ready.text);
-    if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-    const { text, display, images, ownWords } = ready;
+    const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
+    const { signal } = readying.stop;
+    const place: Followup = { text: v, readying };
+    queue.current.push(place);
+    const waitFor = <T,>(waitsFor: Readying['waitsFor'], work: () => Promise<T>) => {
+      readying.waitsFor = waitsFor;
+      showQueue();
+      return unlessStopped(signal, work);
+    };
+    const check = async (): Promise<{ ready: PreparedMessage; hooked: PromptHook } | { refused: string }> => {
+      const ready = await readyMessage(s, draft, TERMINAL, (...ask) => waitFor('images', () => visionRefusal(...ask)));
+      if ('refused' in ready || signal.aborted) return { refused: 'refused' in ready ? ready.refused : STOPPED };
+      const hasHooks = s.settings.hooks.some((h) => h.event === 'UserPromptSubmit');
+      const hooked = hasHooks ? await waitFor('hooks', () => s.promptHook(ready.text, signal)) : { outcome: undefined };
+      if (!hooked || signal.aborted) return { refused: STOPPED };
+      return hooked.outcome?.block ? { refused: blockedByHook(hooked.outcome.block) } : { ready, hooked };
+    };
+    const checked = await check().catch((e: unknown) => {
+      settle(place);
+      throw e;
+    });
+    if ('refused' in checked) {
+      settle(place);
+      return checked;
+    }
+    readying.waitsFor = undefined;
+    showQueue();
+    const { ready, hooked } = checked;
     const send = () => {
+      queue.current.settle(place, undefined);
+      const { text, display, images, ownWords } = ready;
       void runTurn(text, { display, images, hooked, ownWords, unread: o.unread });
       sayNotAttached(ready);
     };
-    return { send };
+    return { send, giveUp: () => void settle(place) };
   }
 
   function toggleExpanded() {
@@ -698,12 +732,7 @@ export function App({
       </Inset>
       <Inset hidden={promptHidden}>
         <TurnStatus busy={busy} waiting={!!approval} plan={plan} planRows={above.plan} frame={frame} status={status} />
-        <QueuedRows
-          labels={queued.labels}
-          waitsFor={busy ? undefined : queued.waitsFor}
-          shown={above.queued}
-          width={boxWidth}
-        />
+        <QueuedRows {...queued} waitsFor={busy ? undefined : queued.waitsFor} shown={above.queued} width={boxWidth} />
       </Inset>
 
       {!oneShot && !review ? (

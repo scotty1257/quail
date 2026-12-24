@@ -47,7 +47,7 @@ describe('follow-up queue', () => {
       q.push({ text: 'second' });
       const to = run();
       expect(drainNext(q, to)).toBe(false);
-      expect(q.waitsFor).toBe('images');
+      expect(q.readying?.waitsFor).toBe('images');
       expect(q.labels()).toEqual(['see @a.png', 'second']);
       expect(q.settle(place, { text: 'see @a.png', images: ['AAAA'] })).toBe(true);
       expect(drainNext(q, to)).toBe(true);
@@ -62,14 +62,14 @@ describe('follow-up queue', () => {
       q.push({ text: 'second' });
       expect(q.settle(place, undefined)).toBe(true);
       expect(q.labels()).toEqual(['second']);
-      expect(q.waitsFor).toBeUndefined();
+      expect(q.readying?.waitsFor).toBeUndefined();
     });
 
     it('can be ready before its turn, and then goes from its place', () => {
       const q = new FollowupQueue();
       const place = { text: '', display: '/diff', readying: readying('command') };
       for (const f of [{ text: 'first' }, place, { text: 'last' }]) q.push(f);
-      expect(q.waitsFor).toBeUndefined();
+      expect(q.readying?.waitsFor).toBeUndefined();
       q.settle(place, { text: 'the diff', display: '/diff' });
       expect(q.labels()).toEqual(['first', '/diff', 'last']);
       const to = run();

@@ -41,6 +41,8 @@ export interface SlashContext {
    * a hook, the model's server), and a turn may have started since it was typed.
    */
   busy: () => boolean;
+  /** Whether quail is working, whatever waits: for a command whose own message waits (prepareSend). */
+  isWorking: () => boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   notice: Transcript['notice'];
@@ -57,12 +59,13 @@ export interface SlashContext {
   /**
    * Get a message ready as a typed one is (attach what it mentions, check the model can see its images, run the
    * UserPromptSubmit hooks) without sending it: /retry and /edit ask before they cut the conversation. `images` are
-   * the ones the message already carried.
+   * the ones the message already carried. The message has a place among the follow-ups from here until `send` or
+   * `giveUp`, so nothing sent meanwhile starts before it.
    */
   prepareSend: (
     text: string,
     opts?: { images?: string[]; own?: boolean; unread?: string[] },
-  ) => Promise<{ send: () => void } | { refused: string }>;
+  ) => Promise<{ send: () => void; giveUp?: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
   /** Open the /context panel on where the context goes now. */

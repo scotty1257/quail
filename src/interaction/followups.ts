@@ -2,11 +2,14 @@
 export interface Readying {
   /**
    * `images`: the model's server is asked whether the model sees images. `command`: a command's shell part runs, or an
-   * MCP server is asked for a prompt, and that writes the message.
+   * MCP server is asked for a prompt, and that writes the message. `hooks`: the UserPromptSubmit hooks run ahead of
+   * the turn. Undefined once nothing is left to wait for and only the place is kept, for the command that sends it.
    */
-  waitsFor: 'images' | 'command';
+  waitsFor: 'images' | 'command' | 'hooks' | undefined;
   /** Ends the wait: aborted when the follow-up is taken back, or as quail leaves. */
   stop: AbortController;
+  /** A message sent again (/retry, /edit): the command has its text, so taken back it leaves none for the input box. */
+  again?: boolean;
 }
 
 /**
@@ -45,10 +48,10 @@ function turnOptions(f: Followup) {
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
 
-/** The text to edit of a follow-up that left the queue. What it waited for ends: it won't be sent like this. */
+/** The text to edit of a follow-up that left the queue, if any. What it waited for ends: it won't be sent like this. */
 function toEdit(f: Followup | undefined): string | undefined {
   f?.readying?.stop.abort();
-  return f && asTyped(f);
+  return f && !f.readying?.again ? asTyped(f) : undefined;
 }
 
 /** A FIFO of follow-ups with the views the prompt needs. */
@@ -65,12 +68,12 @@ export class FollowupQueue {
 
   /** The oldest follow-up, removed: the next to run. Undefined while it is being readied. */
   take(): Followup | undefined {
-    return this.waitsFor ? undefined : this.items.shift();
+    return this.readying ? undefined : this.items.shift();
   }
 
-  /** What the next to run still waits for, so that nothing can start; undefined when it is ready. */
-  get waitsFor(): Readying['waitsFor'] | undefined {
-    return this.items[0]?.readying?.waitsFor;
+  /** The next to run while it is being readied, so that nothing can start: what it still waits for. */
+  get readying(): Readying | undefined {
+    return this.items[0]?.readying;
   }
 
   /**
@@ -84,19 +87,22 @@ export class FollowupQueue {
     return true;
   }
 
-  /** The oldest follow-up if it is still being readied, removed, as the text to put back in the input box. */
+  /** The oldest follow-up if it still waits for something, removed, as the text to put back in the input box, if any. */
   takeBack(): string | undefined {
-    return this.waitsFor && toEdit(this.items.shift());
+    return this.readying?.waitsFor && toEdit(this.items.shift());
   }
 
-  /** The newest follow-up, removed, as the text to put back in the input box. */
+  /** The newest follow-up, removed, as the text to put back in the input box. Not one whose text a command has. */
   recall(): string | undefined {
-    return toEdit(this.items.pop());
+    return this.items.at(-1)?.readying?.again ? undefined : toEdit(this.items.pop());
   }
 
-  /** Quail is leaving: ends what the follow-ups wait for. They keep their places, to be said as not sent (`waiting`). */
+  /**
+   * Quail is leaving: ends what the follow-ups wait for. They keep their places, to be said as not sent (`waiting`).
+   * One that is sent again is left alone: its command would take the stop for the user's, and ask again.
+   */
   stop(): void {
-    for (const f of this.items) f.readying?.stop.abort();
+    for (const f of this.items) if (!f.readying?.again) f.readying?.stop.abort();
   }
 
   /** What was not sent, as it was typed, oldest first. */
@@ -104,9 +110,10 @@ export class FollowupQueue {
     return this.items.map(asTyped);
   }
 
-  /** One line per waiting follow-up, oldest first. */
+  /** One line per waiting follow-up, oldest first; none for one that only keeps its place (Readying). */
   labels(): string[] {
-    return this.items.map((f) => f.display ?? (f.shell ? `! ${f.text}` : f.text));
+    const shown = this.items.filter((f) => !f.readying || f.readying.waitsFor);
+    return shown.map((f) => f.display ?? (f.shell ? `! ${f.text}` : f.text));
   }
 }
 

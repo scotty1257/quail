@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, until, wait } from './fullscreen-app';
 import { tempDir } from './helpers';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * A message with an image, sent in the terminal app while the server hasn't said whether the model sees images: it is
@@ -27,6 +28,7 @@ beforeEach(async () => {
 
 const [ESC, CTRL_C, UP] = ['\x1b', '\x03', '\x1b[A'];
 const ASKING = 'asking if the model sees images: ';
+const NOT_SENT = 'Stopped before it was sent, so the conversation is as it was.';
 
 /** Whether a request to the model holds `text`. */
 const isSent = (text: string) => fake.requests.some((r) => r.messages.some((m) => m.content.includes(text)));
@@ -164,6 +166,126 @@ describe('a message that waits for the server to say whether the model sees imag
     } finally {
       answer.release();
       a.stop();
+    }
+  });
+});
+
+describe('a message with an image that is sent again', { timeout: 30_000 }, () => {
+  /** The app with `zebra`, which names an image, answered; from now on the server says nothing about images. */
+  async function answered() {
+    writeFileSync(`${dir}/p.png`, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    const a = await fullscreenApp(fake, { columns: 160, rows: 30 });
+    await a.press(`zebra @${dir}/p.png \r`);
+    await until(() => isSent('zebra'), 'the message');
+    await fake.idle();
+    const server = held();
+    fake.showing = server.until;
+    return {
+      ...a,
+      release: server.release,
+      end: () => {
+        server.release();
+        a.stop();
+      },
+    };
+  }
+
+  it('with /retry is on screen while the server is asked, and esc leaves the conversation as it was', async () => {
+    const a = await answered();
+    try {
+      const before = JSON.stringify(a.session.conversation.view.messages);
+      await a.run('/retry');
+      await until(() => a.has(`${ASKING}zebra`), 'the retry to wait on screen');
+      expect(a.screen().find((l) => l.includes(ASKING))).toContain('esc to cancel');
+      await a.press(ESC);
+      await until(() => a.has(NOT_SENT), 'the notice');
+      expect(a.has(ASKING)).toBe(false);
+      a.release();
+      await wait(150);
+      expect(fake.requests).toHaveLength(1);
+      expect(JSON.stringify(a.session.conversation.view.messages)).toBe(before);
+      await a.run('/retry');
+      await until(() => fake.requests.length === 2, 'the retry');
+    } finally {
+      a.end();
+    }
+  });
+
+  it('with /retry goes before what is typed after it, and /clear has to wait for it', async () => {
+    const a = await answered();
+    const before = a.session.id;
+    try {
+      await a.run('/retry');
+      await until(() => a.has(ASKING), 'the retry to wait on screen');
+      await a.run('/clear');
+      await until(() => a.has('/clear has to wait until quail is done'), 'the refusal');
+      await a.press('second\r');
+      await until(() => a.has('queued: second'), 'the second message to wait');
+      a.release();
+      await until(() => isSent('second'), 'the second message');
+      expect(fake.requests).toHaveLength(3);
+      const last = fake.requests.map((r) => r.messages.findLast((m) => m.role === 'user')?.content);
+      expect(last.map((text) => text?.includes('zebra'))).toEqual([true, true, false]);
+      expect(a.session.id).toBe(before);
+    } finally {
+      a.end();
+    }
+  });
+
+  it('with /edit goes back to the edit box with esc, as it was changed', async () => {
+    const a = await answered();
+    try {
+      await a.run('/edit');
+      await until(() => a.has('Editing message 1'), 'the edit box');
+      await a.press('striped');
+      await a.press('\r');
+      await until(() => a.has(`${ASKING}zebra`), 'the edit to wait on screen');
+      expect(a.has('Editing message 1')).toBe(false);
+      await a.press(ESC);
+      await until(() => a.has('Editing message 1'), 'the edit box again');
+      expect(a.has('striped')).toBe(true);
+      a.release();
+      await wait(150);
+      expect(fake.requests).toHaveLength(1);
+      await a.press('\r');
+      await until(() => isSent('striped'), 'the edited message');
+      expect(fake.requests).toHaveLength(2);
+    } finally {
+      a.end();
+    }
+  });
+
+  it('says that a hook is running, and esc ends that too', async () => {
+    const a = await answered();
+    a.release();
+    try {
+      const command = `cd ${dir}; ${WAITS_FOR_GATE}`;
+      a.session.settings = { ...a.session.settings, hooks: [{ event: 'UserPromptSubmit', command }] };
+      await a.run('/retry');
+      await until(() => a.has('running your hooks: zebra'), 'the retry to wait on screen');
+      await until(() => existsSync(`${dir}/started`), 'the hook');
+      await a.press(ESC);
+      await until(() => a.has(NOT_SENT), 'the notice');
+      writeFileSync(`${dir}/gate`, '');
+      await wait(150);
+      expect(fake.requests).toHaveLength(1);
+    } finally {
+      writeFileSync(`${dir}/gate`, '');
+      a.end();
+    }
+  });
+
+  it('gives its place up when the retry is refused after that', async () => {
+    const a = await answered();
+    a.release();
+    try {
+      vi.spyOn(a.session.history, 'checkpoints').mockRejectedValueOnce(new Error('no checkpoints today'));
+      await a.run('/retry');
+      await until(() => a.has('no checkpoints today'), 'the refusal');
+      await a.press('second\r');
+      await until(() => isSent('second'), 'the next message');
+    } finally {
+      a.end();
     }
   });
 });
