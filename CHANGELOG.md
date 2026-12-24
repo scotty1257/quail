@@ -508,6 +508,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - You can close the 3D viewer and the mockups and bring them back from the conversation's corner. Quail remembers the choice after a reload and shows them again for a new part or mockup, and hiding one in a window no longer undoes what you hid in another. On a phone, an open pane leaves more room.
 - A 3D snapshot or mockup picture taken just after a reconnect shows the part or version that is open now. When a snapshot can't be drawn, the model is told why right away, and one taken while the viewer is hidden survives a dropped connection.
 - The 3D viewer no longer goes blank when the browser can't start WebGL or loses it: it says what happened and what to do, in the browser and in the app.
+- Auto mode asks before a risky command hidden behind zsh's `&!`, `repeat`, a glob that runs code, or a wrapper such as `npx`, `xcrun` or `script`, and your deny and ask rules match it there too. `git branch --delete --force` asks like `-D`.
+- Auto mode asks before a line that changes what a command's name runs, such as `hash -p`, an alias, a function, `source`, or a new `PATH`. Adding Homebrew's or cargo's folder to `PATH`, or activating a Python environment, still runs without asking.
+- Auto mode asks before the same risky things written another way: `grm`, `gfind`, `git branch -f` or `-M`, `git checkout -B`, `git update-ref`, a command hidden in a git option, and writing to, changing or removing files in a system folder or a folder on your PATH with `cp`, `mv`, `ln`, `curl -o`, `rsync`, `sed -i`, `tar`, `gcc -o`, `>|` or quotes.
+- A very long or oddly quoted command no longer freezes quail while auto mode checks it.
 
 ## [0.4.0] - 2026-12-11
 
