@@ -1,20 +1,41 @@
 import chalk from 'chalk';
+import { inputBlock } from '../attachments';
 import type { Config } from '../config';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 import { suggestCommand } from './shellcmd';
+import { PIPE_WAIT_MS, pipedText } from './stdin';
 
-/** `quail cmd <what you want>`: suggest one shell command; `--raw` prints only the command (for the shell widget). */
+/** How much piped text goes with a request: enough to show what the data looks like, and a second or two to read. */
+const PIPED_CHARS = 8000;
+
+/**
+ * `quail cmd <what you want>`: suggest one shell command; `--raw` prints only the command (for the shell widget).
+ * Piped text goes with the request, as it does for `quail -p`.
+ */
 export async function cmdCommand(config: Config, { rest, values }: CliArgs) {
   const request = rest.join(' ');
   if (!request.trim()) fail('Usage: quail cmd <what you want to do>');
   try {
-    const { command, explanation } = await suggestCommand(config, request, process.cwd());
+    const { command, explanation } = await suggestCommand(config, request + (await pipedInput()), process.cwd());
     if (!command) fail('No command suggested.');
     if (values.raw) return process.stdout.write(command);
     console.log(`\n  ${chalk.hex(theme.cream)(command)}\n  ${chalk.hex(theme.faint)(explanation)}\n`);
   } catch (e) {
     fail((e as Error).message);
   }
+}
+
+/** The piped text as the block that follows the request, cut to PIPED_CHARS; empty when there is none. */
+async function pipedInput(): Promise<string> {
+  const text = await pipedText(PIPE_WAIT_MS);
+  if (!text) return '';
+  if (text.length > PIPED_CHARS)
+    process.stderr.write(
+      chalk.hex(theme.warn)(
+        `quail: only the first ${PIPED_CHARS.toLocaleString('en-US')} characters of what was piped in went with the request.\n`,
+      ),
+    );
+  return inputBlock(text.slice(0, PIPED_CHARS));
 }

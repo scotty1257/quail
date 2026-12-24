@@ -13,7 +13,7 @@ ${chalk.bold('Usage')}
   quail work [prompt]            documents and research in the current directory (edits files, runs commands)
   quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
   quail today                    morning briefing: calendar, reminders, todos, weather
-  quail cmd <what you want>      suggest a shell command (see: quail shell-init)
+  quail cmd <what you want>      suggest a shell command (see: quail shell-init); piped text goes with it
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live,v06,v06-small,v07-real)
   quail eval --tasks a,b         run only these tasks of the suites picked
   quail eval --runs 10           run each task 10 times (seeds 0–9) and report pass@1 and pass^10

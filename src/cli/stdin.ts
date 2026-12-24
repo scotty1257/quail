@@ -1,4 +1,7 @@
 import type { Readable } from 'node:stream';
+import chalk from 'chalk';
+import { theme } from '../style';
+import { fail } from './fail';
 
 /**
  * How long `quail -p` waits for the first piped text. A stdin that is open but silent looks the same whether a slow
@@ -34,4 +37,22 @@ export function readPiped(input: Readable, waitMs?: number): Promise<string | un
       reject(e);
     });
   });
+}
+
+/**
+ * What was piped in to go with the prompt; empty at a terminal. Without `waitMs` it waits for as long as it takes, as
+ * `quail ask` does; with it, quail goes on without the text when none has come by then, and says so.
+ */
+export async function pipedText(waitMs?: number): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  const text = await readPiped(process.stdin, waitMs).catch((e: Error) =>
+    fail(`Couldn't read what was piped in: ${e.message}`),
+  );
+  if (text === undefined)
+    process.stderr.write(
+      chalk.hex(theme.warn)(
+        `quail: nothing was piped in within ${(waitMs ?? 0) / 1000} seconds, so the prompt was sent alone. For a slow command, save its output to a file and add < file. To skip this wait, add < /dev/null.\n`,
+      ),
+    );
+  return text?.trim() ?? '';
 }

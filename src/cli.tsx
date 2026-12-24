@@ -10,12 +10,15 @@ import { gatherPrompt } from './cli/prompt';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
 import { setLinks } from './links';
+import { dropColours } from './nocolor';
 import { theme } from './style';
 
 /** quail's entry point: parse the arguments once, load the config, then run a subcommand or a session. */
 async function main() {
   // A command whose reader has gone (`quail memory export | head -1`) finishes quietly; headless also stops its turn.
-  for (const stream of [process.stdout, process.stderr]) onClosedPipe(stream, () => {});
+  const output = [process.stdout, process.stderr];
+  for (const stream of output) onClosedPipe(stream, () => {});
+  dropColours(output);
   const argv = process.argv.slice(2);
   const typed = parseCliArgs(argv);
   if (typed.values.version) return console.log(pkg.version);

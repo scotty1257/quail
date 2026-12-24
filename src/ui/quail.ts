@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { EGG_W, eggAngle, eggPixels } from '../art/egg';
 import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE, SPRITE_W, WORDMARK, WORDMARK_W } from '../art/sprite';
+import { colourLevel } from '../nocolor';
 import { colorAt, ramp } from './gradient';
 import { displayWidth, truncateEnd as fit, truncateStart as fitStart, graphemes } from './graphemes';
 import { look, theme } from './theme';
@@ -43,7 +44,7 @@ export function bannerRows(o: BannerInfo): string[] {
   const W = Math.max(0, Math.floor(o.width));
   if (W < 30) return plainRows(o);
   // A gradient background needs at least 256 colours; without them the card is left out and only the art drawn.
-  const filled = chalk.level >= 2;
+  const filled = colourLevel() >= 2;
   const withSprite = W >= PAD + SPRITE_W + GAP + WORDMARK_W + 2;
   const textCol = withSprite ? PAD + SPRITE_W + GAP : PAD;
   const H = ROWS * 2;
@@ -52,7 +53,7 @@ export function bannerRows(o: BannerInfo): string[] {
   // The egg sits at the right edge, inside the same two-column margin as the text, and only when the wordmark and
   // version still fit beside it. Without colour it would be a still blob, so it is left out.
   const eggCol = W - 2 - EGG_W;
-  const withEgg = chalk.level > 0 && besideMark + stringWidth(version) <= eggCol;
+  const withEgg = colourLevel() > 0 && besideMark + stringWidth(version) <= eggCol;
   // Text stops before the egg: its grid's first column is always empty, which leaves a column of gap.
   const right = withEgg ? eggCol : W - 2;
 
@@ -97,6 +98,8 @@ export function bannerRows(o: BannerInfo): string[] {
       if (!top && !bottom) return { ch: ' ' };
       if (!top) return { ch: '▄', fg: bottom };
       if (!bottom) return { ch: '▀', fg: top };
+      // The two halves differ only by colour, so without one the cell is simply filled.
+      if (colourLevel() === 0) return { ch: '█' };
       return top === bottom ? { ch: ' ', bg: top } : { ch: '▀', fg: top, bg: bottom };
     }),
   );

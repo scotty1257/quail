@@ -408,6 +408,33 @@ describe('quail subcommands', () => {
   }, 60_000);
 });
 
+describe('quail cmd with piped text', () => {
+  it('sends it after the request, marked as input', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: '{"command":"sort -u","explanation":"sorts"}' }];
+    const { stdout } = await quail(home, cwd, ['cmd', '--raw', 'sort', 'these'], 'pear\napple\n');
+    expect(stdout).toBe('sort -u');
+    expect(lastUserMessage()).toMatch(/^sort these\s+<input>\s*pear\napple\s*<\/input>\s*$/);
+  });
+
+  it('sends the request as it is when nothing is piped', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: '{"command":"ls","explanation":"lists"}' }];
+    await quail(home, cwd, ['cmd', 'list', 'files']);
+    expect(lastUserMessage()).toBe('list files');
+  });
+
+  it('sends only the start of a long one, and says so', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: '{"command":"ls","explanation":"lists"}' }];
+    const { stderr } = await quail(home, cwd, ['cmd', 'count', 'these'], `first\n${'x'.repeat(50_000)}last`);
+    expect(stderr).toContain('quail: only the first 8,000 characters of what was piped in went with the request.');
+    expect(lastUserMessage()).toContain('first');
+    expect(lastUserMessage()).not.toContain('last');
+    expect(lastUserMessage().length).toBeLessThan(8200);
+  });
+});
+
 describe('quail with a mistyped subcommand', () => {
   it('says the command is unknown, suggests the nearest one and starts no chat', async () => {
     const { home, cwd } = dirs();
@@ -500,6 +527,18 @@ describe('quail -p --auto with a command the sandbox refuses', () => {
 });
 
 describe('quail started by its launcher', () => {
+  it('says so in a sentence when the folder it was started in has been deleted', async () => {
+    const { home, cwd } = dirs();
+    const quail = `${JSON.stringify(process.execPath)} ${JSON.stringify(launcherFile)}`;
+    const line = `mkdir gone && cd gone && rmdir ../gone && ${quail} --version`;
+    const run = await shell(home, cwd, line).catch((e) => e);
+    expect(run).toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: '✗ The folder you are in has been deleted. Go to another one with cd, then run quail again.\n',
+    });
+  });
+
   it("runs commands without the launcher's NODE_ENV=production, so npm install keeps devDependencies", async () => {
     const { home, cwd } = dirs();
     fake.script = [

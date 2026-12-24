@@ -487,6 +487,14 @@ describe('the session hub', () => {
     expect(b.events().some((f) => f.event?.type === 'notice')).toBe(true);
   });
 
+  it('/jobs kill says so when no such job is running', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'code' })).sessionId as string;
+    await a.result('command.invoke', { sessionId, line: '/jobs kill 900' });
+    const notice = a.events().find((f) => f.event?.type === 'notice')?.event;
+    expect(notice).toMatchObject({ text: 'No job #900 is running. /jobs lists them.' });
+  });
+
   it('command.invoke runs /perf and emits command.output', async () => {
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;

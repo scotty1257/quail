@@ -231,8 +231,9 @@ export function cmdJobs(ctx: CommandContext) {
   // This conversation's folder only: the engine may be running other conversations' jobs (see listJobs).
   const { cwd } = host.session();
   if (sub === 'kill') {
-    const id = Number(n?.replace('#', ''));
-    return notice(killJob(id, cwd) ? `Stopped job #${id}` : `Job ${n ?? ''} is not running`, 'ok');
+    const id = n?.replace('#', '');
+    if (id && killJob(Number(id), cwd)) return notice(`Stopped job #${id}`, 'ok');
+    if (id) return notice(`No job #${id} is running. /jobs lists them.`, 'warn');
   }
   const all = listJobs(cwd);
   if (sub && /^#?\d+$/.test(sub)) {

@@ -24,7 +24,7 @@ import { fail } from './fail';
 import { type OutputFormat, runHeadless } from './headless';
 import { offerTrust, runInteractive } from './interactive';
 import { startMcpServers } from './mcp';
-import { PIPE_WAIT_MS, readPiped } from './stdin';
+import { PIPE_WAIT_MS, pipedText } from './stdin';
 
 /**
  * The saved session `--resume <id>` names, by its id or the start of it. Stops quail with a sentence when none
@@ -99,7 +99,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (values['output-format'] && !headlessRun)
     fail(`--output-format is for headless runs: ${today ? 'send the output to a file or a pipe' : 'add -p "…"'}`);
   // Kept apart from what the owner typed: only the typed words are read for @mentions. `quail today` takes neither.
-  const piped = mode === 'ask' || (headlessRun && !today) ? await pipedText(mode) : '';
+  const piped =
+    mode === 'ask' || (headlessRun && !today) ? await pipedText(mode === 'ask' ? undefined : PIPE_WAIT_MS) : '';
   if (mode === 'ask' && !typed && !piped) fail('Nothing to ask. Usage: quail ask "your question"');
 
   // From here on every way out (quitting, a signal, a crash) runs the same steps once; see src/shutdown.ts.
@@ -175,24 +176,6 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
       current = s;
     },
   });
-}
-
-/**
- * What was piped in to go with the prompt; empty at a terminal. `quail ask` waits for it as long as it takes. Any
- * other run goes on without it when nothing comes, and says so.
- */
-async function pipedText(mode: Mode): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const text = await readPiped(process.stdin, mode === 'ask' ? undefined : PIPE_WAIT_MS).catch((e: Error) =>
-    fail(`Couldn't read what was piped in: ${e.message}`),
-  );
-  if (text === undefined)
-    process.stderr.write(
-      chalk.hex(theme.warn)(
-        `quail: nothing was piped in within ${PIPE_WAIT_MS / 1000} seconds, so the prompt was sent alone. For a slow command, save its output to a file and add < file. To skip this wait, add < /dev/null.\n`,
-      ),
-    );
-  return text?.trim() ?? '';
 }
 
 /**

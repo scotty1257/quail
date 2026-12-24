@@ -29,6 +29,40 @@ describe('parseCliArgs', () => {
     expect(() => parseCliArgs(['sessions', '--limit', '5'])).toThrow('Unknown option --limit. Run quail --help');
   });
 
+  it.each([
+    [['-p', '-5 + 3'], '-5 + 3'],
+    [['--print', '-5'], '-5'],
+    [['-p', '- one\n- two'], '- one\n- two'],
+    [['-p', '-x = 5, solve it'], '-x = 5, solve it'],
+    [['-p=-5 + 3'], '-5 + 3'],
+    [['-p=hi'], 'hi'],
+    [['-p', '-m=5 is odd'], undefined],
+  ])('reads a prompt that starts with a dash: %j', (argv, prompt) => {
+    if (prompt === undefined) expect(() => parseCliArgs(argv)).toThrow('write --print="…"');
+    else
+      expect(parseCliArgs(argv)).toMatchObject({ values: { print: prompt }, words: [{ text: prompt, print: true }] });
+  });
+
+  it('still reads the flags round such a prompt, and an = after any short flag', () => {
+    const a = parseCliArgs(['code', '-m=local/x', '-p', '-5 + 3', '--auto', '-w=try']);
+    expect(a.values).toMatchObject({ model: 'local/x', print: '-5 + 3', auto: true, worktree: true });
+    expect(a.worktreeName).toBe('try');
+  });
+
+  it('does not take a flag for the prompt: it says how to write one that starts with a dash', () => {
+    for (const flag of ['--auto', '-c', '--model=a b'])
+      expect(() => parseCliArgs(['-p', flag, 'fix'])).toThrow(
+        'The option -p needs a value. For one that starts with a dash, write --print="…". Run quail --help',
+      );
+  });
+
+  it('says how to send words that start with a dash without -p, and leaves what follows -- alone', () => {
+    const hint = 'To send text that starts with a dash, put -- before it. Run quail --help';
+    expect(() => parseCliArgs(['chat', '-5 + 3'])).toThrow(`Unknown option -5. ${hint}`);
+    expect(() => parseCliArgs(['chat', '- one'])).toThrow(hint);
+    expect(parseCliArgs(['chat', '--', '-5 + 3', '-p=x']).rest).toEqual(['-5 + 3', '-p=x']);
+  });
+
   it('rejects a flag missing its value, naming the flag', () => {
     expect(() => parseCliArgs(['-m'])).toThrow(UsageError);
     expect(() => parseCliArgs(['-m'])).toThrow(/needs a value.*--help/);

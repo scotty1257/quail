@@ -9,6 +9,7 @@ import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { readWeatherDisplay } from '../interaction/weather';
 import { fileLink, webLink } from '../links';
+import { colourLevel } from '../nocolor';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
@@ -65,7 +66,7 @@ export function Banner({
   const modeLabel = bannerMode(mode);
   const plain = screenReader();
   // Without colour the egg isn't drawn, so there is nothing to animate.
-  const frame = useTicker(EGG_TICK_MS, animate && chalk.level > 0 && !plain);
+  const frame = useTicker(EGG_TICK_MS, animate && colourLevel() > 0 && !plain);
   // Two columns of margin each side so the card floats clear of the edges.
   const rows = useMemo(
     () =>
@@ -486,7 +487,7 @@ function WeatherCard({ result, width }: { result: ToolResult; width: number }) {
   const weather = result.isError ? undefined : readWeatherDisplay(result.weather);
   if (!weather) return null;
   const plain = screenReader();
-  const card = weatherCard(weather, { width, now: Date.now(), plain, art: chalk.level > 0, light: look.light });
+  const card = weatherCard(weather, { width, now: Date.now(), plain, art: colourLevel() > 0, light: look.light });
   return (
     <Box flexDirection="column">
       <Box alignItems="center">

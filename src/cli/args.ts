@@ -70,6 +70,32 @@ export interface CliArgs {
   worktreeName: string | undefined;
 }
 
+/** The long name of each one-letter flag. */
+const LONG = new Map(Object.entries(OPTIONS).flatMap(([name, o]) => ('short' in o ? [[o.short as string, name]] : [])));
+
+/**
+ * Text after `-p` that starts with a dash and can only be a prompt: a number, or words with no `=` before the first
+ * space (`-5 + 3`, `- one`). Anything else there may be a flag, so parseArgs refuses it.
+ */
+const DASH_PROMPT = /^-(?:[\d.]|[^=]*\s)/;
+
+/** The arguments with what parseArgs misreads written out in full: `-p "-5 + 3"`, and `-p=hi`, which it takes as "=hi". */
+function writtenOut(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--') return [...out, ...argv.slice(i)];
+    if ((arg === '-p' || arg === '--print') && DASH_PROMPT.test(argv[i + 1] ?? '')) {
+      out.push(`--print=${argv[++i]}`);
+      continue;
+    }
+    const [, short, value] = /^-(\w)=(.*)$/s.exec(arg) ?? [];
+    const long = LONG.get(short);
+    out.push(long ? `--${long}=${value}` : arg);
+  }
+  return out;
+}
+
 const HINT = 'Run quail --help for the options.';
 const missingValue = (flag: string) => `The option ${flag} needs a value. ${HINT}`;
 
@@ -86,7 +112,13 @@ function emptyFlag(values: CliValues): string | undefined {
 /** The sentence for a parseArgs failure, naming the flag it was about. */
 function usageMessage(e: { code: string; message: string }): string {
   const flag = e.message.match(/'(-[^']*)'/)?.[1];
-  if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') return `Unknown option ${flag ?? ''}. ${HINT}`.replace('  ', ' ');
+  if (e.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+    const words = flag && /^-[^a-z-]/i.test(flag) ? 'To send text that starts with a dash, put -- before it. ' : '';
+    return `Unknown option ${flag?.trim() ?? ''}. ${words}${HINT}`.replace('  ', ' ');
+  }
+  const long = e.message.match(/use '(--[\w-]+)=/)?.[1];
+  if (flag && long)
+    return `The option ${flag} needs a value. For one that starts with a dash, write ${long}="…". ${HINT}`;
   if (flag && /missing/.test(e.message)) return missingValue(flag);
   return `${e.message.split('.')[0]}. ${HINT}`;
 }
@@ -98,7 +130,7 @@ function usageMessage(e: { code: string; message: string }): string {
 export function parseCliArgs(argv: string[]): CliArgs {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
   let worktreeName: string | undefined;
-  const args = argv.map((a) => {
+  const args = writtenOut(argv).map((a) => {
     const m = a.match(/^--worktree=(.+)$/);
     if (!m) return a;
     worktreeName = m[1];

@@ -222,6 +222,9 @@ describe('commands without the terminal UI', () => {
     ['/copy nope', 'Usage: /copy [code|<n>|list|html]'],
     ['/diff nope', 'Usage: /diff [turn|git]'],
     ['/jobs foo', 'Usage: /jobs [<n>|kill <n>]'],
+    ['/jobs kill', 'Usage: /jobs [<n>|kill <n>]'],
+    ['/jobs kill 900', 'No job #900 is running. /jobs lists them.'],
+    ['/jobs kill #900', 'No job #900 is running. /jobs lists them.'],
   ])('%s says what it takes, and does nothing', async (line, usage) => {
     const messages = [
       { role: 'user', content: 'hi' },
