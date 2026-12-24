@@ -629,6 +629,21 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Holding the key that opens a text box, such as `e` for "Edit the command first", no longer types into it. On the page, Enter held on "Edit first" no longer adds empty lines.
 - "Edit first" on an approval card opens with the cursor at the end of the command, scrolled into view when the command is long.
 - In the Mac app, holding Command+Return while the page is slow to respond no longer allows a second call.
+- Two flags that contradict each other, such as `--think` with `--no-think` or `--continue` with `--resume`, are refused by name instead of one being dropped silently.
+- `quail web --port 0` prints the port it listens on instead of `:0`.
+- A key typed right after `fg` shows up at once instead of waiting for the next key. It can't answer a question or send a message before quail is back on screen.
+- Answers in the terminal no longer have blank rows under them, and a long one no longer shows as an empty screen.
+- `quail -p` and `quail ask` refuse more than 10 million characters of piped text instead of reading without end.
+- Editing a message made of piped text no longer turns that text into something you said, and quail says when a file you name inside it is not attached.
+- With `grounding = "always"`, searches are planned from what you typed, never from piped text, an attached file, a briefing or the text of a custom command.
+- Stopping a turn before it has begun gathering its text now starts nothing.
+- Piped text can no longer pass for your own words by closing its block with an unusually written tag, and the model is told how such tags are shown.
+- The line under a conversation's title shows what you typed, or "Piped text", never the piped text itself.
+- On a Mac, `quail -p … | head` stops a running command when the reader goes away, even if the command prints nothing.
+- `fetch_url` returns the whole article before long comments, with its headline, reads short plain pages, opens `localhost:3000` over http, and says what it left out. A page with broken tags no longer freezes quail.
+- `calculate` is exact for large numbers and cents, and says when it can't tell a number from zero.
+- `/memory undo #12` undoes the last change to one memory, also one made under another name of this Mac. When a newer change stands in the way, it names that one and undoes nothing. In a shell, type `quail memory undo 12` without the `#`.
+- `quail -p` prints the names and results of tool calls as safely as the other commands.
 
 ## [0.4.0] - 2026-12-11
 
