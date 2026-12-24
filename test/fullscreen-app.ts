@@ -79,6 +79,8 @@ export async function fullscreenApp(fake: FakeOllama, o: { columns: number; rows
       stdout.emit('resize');
     },
     stop: () => ink.unmount(),
+    /** Settles once quail was left, with /exit or Ctrl+C. */
+    exited: ink.waitUntilExit(),
   };
 }
 

@@ -103,7 +103,8 @@ async function planSearch(
 
 /**
  * Search, read the top pages, and build a numbered source block for the prompt. Yields UI events. `input` is what the
- * owner typed; with nothing typed there is nothing to search for.
+ * owner typed; with nothing typed there is nothing to search for. After a stop it gives nothing instead of throwing: the
+ * message is not in the conversation yet, so the turn takes it first, and then ends before the model has it (#538).
  */
 export async function* groundTurn(
   c: Config,
@@ -118,11 +119,10 @@ export async function* groundTurn(
   let plan: SearchPlan;
   try {
     plan = await planSearch(c, input, history, mode, signal);
-  } catch (e) {
-    if (signal.aborted) throw e;
+  } catch {
     plan = { search: false, query: '' };
   }
-  if (!plan.search) return;
+  if (!plan.search || signal.aborted) return;
   yield { type: 'tool_start', id, name: 'web_search', label: plan.query };
   const started = Date.now();
 
@@ -131,7 +131,7 @@ export async function* groundTurn(
     // search() filters too; this keeps one unparseable URL from failing the turn whatever the provider returned.
     hits = webHits(await search(c, plan.query, 5, signal));
   } catch (e) {
-    if (signal.aborted) throw e;
+    if (signal.aborted) return;
     yield {
       type: 'tool_end',
       id,
@@ -170,6 +170,7 @@ export async function* groundTurn(
       ),
     ),
   );
+  if (signal.aborted) return;
   yield {
     type: 'tool_end',
     id: 'ground-fetch',
