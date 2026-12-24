@@ -1,6 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import type { TestProject } from 'vitest/node';
 import { changedPaths, realQuailDirs, snapshotTrees } from './home-guard';
 
@@ -15,10 +14,13 @@ declare module 'vitest' {
  * Gives the run a temp folder of its own, which every test's own folders then land in, and returns what removes it.
  * A run makes a few thousand folders and nothing removed them: with 200,000 of them in the Mac's temp folder, making
  * one took 40 ms and tests timed out. What can't be removed is left: that is no reason to fail a run.
+ *
+ * The folder is in /tmp, not in the Mac's own temp folder: quail clears scratch files unasked in /tmp and right in the
+ * Mac's folder, but not in a folder below that one, so the tests of that rule would fail there.
  */
 export function ownTempFolder(env: NodeJS.ProcessEnv = process.env): () => void {
   const before = env.TMPDIR;
-  const own = mkdtempSync(join(tmpdir(), 'quail-run-'));
+  const own = mkdtempSync(join(insideTmp(before) ?? '/tmp', 'quail-run-'));
   env.TMPDIR = own;
   return () => {
     if (before === undefined) delete env.TMPDIR;
@@ -27,6 +29,15 @@ export function ownTempFolder(env: NodeJS.ProcessEnv = process.env): () => void 
       rmSync(own, { recursive: true, force: true, maxRetries: 3 });
     } catch {}
   };
+}
+
+/** `folder` when it exists and is in /tmp, where whoever started the run may have made a place for it. */
+function insideTmp(folder: string | undefined): string | undefined {
+  try {
+    return folder && realpathSync(folder).startsWith(realpathSync('/tmp') + sep) ? folder : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

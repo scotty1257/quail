@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { describe, expect, inject, it } from 'vitest';
 import { configDir, configPath, credentialsPath, dataDir, dbPath, historyPath, profilesDir } from '../src/paths';
 import { ownTempFolder } from './global-setup';
@@ -26,6 +26,25 @@ describe('test isolation', () => {
 describe("the run's temp folder", () => {
   it('is its own, so that a run leaves nothing in the shared one', () => {
     expect(basename(tmpdir())).toMatch(/^quail-run-/);
+  });
+
+  it('is in /tmp, also when TMPDIR names the temp folder a Mac gives each user, or one that is gone', () => {
+    for (const TMPDIR of [undefined, '/var/folders/ab/cd/T/', '/tmp/quail-no-such-folder', process.cwd()]) {
+      const env: NodeJS.ProcessEnv = { TMPDIR };
+      const remove = ownTempFolder(env);
+      expect(dirname(env.TMPDIR ?? ''), `${TMPDIR}`).toBe('/tmp');
+      remove();
+      expect(env.TMPDIR).toBe(TMPDIR);
+    }
+  });
+
+  it('is in the folder TMPDIR names when that is in /tmp', () => {
+    const mine = mkdtempSync('/tmp/quail-own-');
+    const env: NodeJS.ProcessEnv = { TMPDIR: mine };
+    const remove = ownTempFolder(env);
+    expect(realpathSync(dirname(env.TMPDIR ?? ''))).toBe(realpathSync(mine));
+    remove();
+    rmSync(mine, { recursive: true, force: true });
   });
 
   it('goes with everything in it, and the environment is as it was', () => {
