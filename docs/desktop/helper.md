@@ -46,11 +46,11 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 
 - `turn.submit` takes `queue: true`: while a turn runs, the message waits and runs when the turn ends, as in the
   terminal. `queue.recall` gives the newest waiting message back, or the one at `index` with the words `text` (both
-  or neither), to edit or drop. A `queue.updated` event lists what waits. A turn the owner stops leaves the queue waiting
-  (see `queue.send`, protocol 1.20). What waits is saved with the conversation: when it is opened again, a
-  `queue.updated` event follows its replay, and none of it is sent until the client sends one (`queue.send`), whatever
-  else runs; the rest then follow it. A message queued after that is not held back by them: it runs when its turn ends,
-  and sending it leaves them waiting.
+  or neither), to edit or drop. A `queue.updated` event lists what waits. What waits when the owner stops a
+  turn or a command is held back: none of it is sent, whatever else runs, until the client sends one (`queue.send`,
+  protocol 1.20), and the ones held back with it then follow it. A message queued after that is not held back by them:
+  it runs when its turn ends, and sending it leaves them waiting. What waits is saved with the conversation: when it is
+  opened again, a `queue.updated` event follows its replay, and all of it is held back in the same way.
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
@@ -311,8 +311,8 @@ replayed.
 ## Protocol 1.20
 
 1.20 adds one method and changes no earlier shape. `queue.send` runs a queued message now, named as `queue.recall`
-names one: its place (`index`) and its words (`text`), both required. A turn the owner stops leaves the queue waiting
-and starts nothing, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or `{ "turnId": null }`
+names one: its place (`index`) and its words (`text`), both required. What waits when the owner stops a turn never starts
+on its own, so this is how a client sends what is left. The reply is `{ "turnId": … }`, or `{ "turnId": null }`
 when that message is no longer queued and nothing starts. While a turn runs it is refused as `busy`.
 
 ## Protocol 1.21
@@ -369,8 +369,8 @@ commands take none, so a client keeps them for the message after one of those. W
 names it in `turnId`; without one, the command waits in the queue.
 
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
-(`queue.send`), whatever turn ends: those that were waiting when the conversation was last closed. It is left out when
-there are none.
+(`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
+left out when there are none.
 
 1.25 also adds one method, `copy.done`, and an optional `copyId` on the `client.effect` that copies. A browser can refuse
 its clipboard, so the engine no longer says "Copied answer" as it sends the text: the client copies it and answers

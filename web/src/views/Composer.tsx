@@ -172,7 +172,7 @@ export function Attachments({
 export const queuedLabel = (stopped: boolean): string =>
   stopped ? 'Not sent: Quail was stopped.' : 'Queued, sends when Quail is done';
 
-/** The label, while Quail works, over the ones it does not send when it is done: from before the engine last stopped. */
+/** The label, while Quail works, over the ones it does not send when done: Stop left them, or the engine closed. */
 const FOR_OWNER_LABEL = 'Not sent: press Send once Quail is done.';
 
 /**

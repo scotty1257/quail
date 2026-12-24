@@ -214,6 +214,9 @@ describe('a queued message when its conversation closes', () => {
   }
   const waiting = (c: ReturnType<typeof client>) => c.events('queue.updated').at(-1);
   const texts = () => fake.requests.map((r) => String(r.messages.at(-1)?.content));
+  const sent = (text: string) => waitFor(() => (texts().at(-1)?.includes(text) ? true : undefined), text);
+  /** Every turn and command has ended. */
+  const quiet = () => waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the last turn');
 
   it('is offered back when an idle conversation is opened again, and goes only when the owner sends it', async () => {
     hub = newHub({ idleCloseMs: 30 });
@@ -310,9 +313,9 @@ describe('a queued message when its conversation closes', () => {
   describe('from before a restart, with others queued since', () => {
     const OLD = 'then delete the old branch';
     /** A page on a conversation reopened with this message waiting, and a turn of its own under way: `text`. */
-    async function reopened(text: string, reply: Record<string, unknown>) {
+    async function reopened(text: string, reply: Record<string, unknown>, ...more: Record<string, unknown>[]) {
       hub = newHub();
-      const sessionId = await queuedBehind(client(), { text: OLD });
+      const sessionId = await queuedBehind(client(), { text: OLD }, ...more);
       await hub.closeAll();
       hub = newHub();
       const c = client();
@@ -325,10 +328,9 @@ describe('a queued message when its conversation closes', () => {
       };
       return { c, sessionId, start };
     }
-    const sent = (text: string) => waitFor(() => (texts().at(-1)?.includes(text) ? true : undefined), text);
     /** Nothing runs any more, and the old message is still the owner's to send. */
     async function oldStays(c: ReturnType<typeof client>) {
-      await waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the last turn');
+      await quiet();
       await new Promise((r) => setTimeout(r, 60));
       expect(texts().filter((t) => t.includes(OLD))).toEqual([]);
       expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [OLD], forOwner: [0] });
@@ -358,9 +360,21 @@ describe('a queued message when its conversation closes', () => {
       await start();
       await c.result('turn.submit', { sessionId, text: 'new two', queue: true });
       await c.result('turn.interrupt', { sessionId });
-      await waitFor(() => (hub.live().every((l) => !l.busy) ? true : undefined), 'the stopped turn');
+      await quiet();
       await c.result('queue.send', { sessionId, index: 1, text: 'new two' });
       await sent('new two');
+      await oldStays(c);
+    });
+
+    it('stays when the owner sends one of the others, stops it, and says something else', async () => {
+      const { c, sessionId } = await reopened('new one', { content: 'one' }, { text: 'and the tag' });
+      fake.script = [{ hang: true }, { content: 'one' }];
+      await c.result('queue.send', { sessionId, index: 1, text: 'and the tag' });
+      await sent('and the tag');
+      await c.result('turn.interrupt', { sessionId });
+      await quiet();
+      await c.result('turn.submit', { sessionId, text: 'new one' });
+      await sent('new one');
       await oldStays(c);
     });
 
@@ -406,6 +420,66 @@ describe('a queued message when its conversation closes', () => {
     expect(savedQueue(store.loadSessionById(sessionId)?.queued ?? null).map((q) => q.text)).toEqual([
       'and then book the train',
     ]);
+  });
+
+  describe('left by Stop (#459)', () => {
+    const LEFT = ['and then book the train', 'and a hotel'];
+    async function stopped() {
+      hub = newHub();
+      const c = client();
+      const sessionId = await queuedBehind(c, ...LEFT.map((text) => ({ text })));
+      await stop(c, sessionId);
+      return { c, sessionId };
+    }
+    const left = () => texts().filter((t) => LEFT.some((text) => t.includes(text)));
+
+    it.each([
+      ['another message', 'turn.submit', { text: 'What did we do?' }],
+      ['a command', 'command.invoke', { line: '/compact' }],
+    ])('is not sent behind %s, and once the owner sends one the rest follows', async (_what, method, params) => {
+      const { c, sessionId } = await stopped();
+      fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+      await c.result(method, { sessionId, ...params });
+      await quiet();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(left()).toEqual([]);
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: LEFT, forOwner: [0, 1] });
+
+      await c.result('queue.send', { sessionId, index: 0, text: LEFT[0] });
+      await sent(LEFT[1]);
+      expect(left()).toHaveLength(2);
+    });
+
+    it('does not hold back a message queued behind the next turn', async () => {
+      const { c, sessionId } = await stopped();
+      fake.script = [{ content: 'one', delayMs: 40 }, { content: 'two' }];
+      await c.result('turn.submit', { sessionId, text: 'What did we do?' });
+      await c.result('turn.submit', { sessionId, text: 'And before that?', queue: true });
+      await sent('And before that?');
+      await quiet();
+      expect(left()).toEqual([]);
+    });
+
+    it('by stopping a command, waits for the owner too', async () => {
+      hub = newHub();
+      const c = client();
+      const sessionId = await open(c);
+      fake.script = [{ content: 'Hello.' }, { content: 'Fine.' }, { hang: true }, { content: 'one' }];
+      for (const text of ['Hi.', 'How are you?']) {
+        await c.result('turn.submit', { sessionId, text });
+        await quiet();
+      }
+      const summary = c.result('command.invoke', { sessionId, line: '/compact' });
+      await waitFor(() => (fake.requests.length === 3 ? true : undefined), 'the summary');
+      await c.result('turn.submit', { sessionId, text: LEFT[0], queue: true });
+      await c.result('turn.interrupt', { sessionId });
+      await summary;
+      await c.result('turn.submit', { sessionId, text: 'What did we do?' });
+      await quiet();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(left()).toEqual([]);
+      expect(waiting(c)).toEqual({ kind: 'queue.updated', items: [LEFT[0]], forOwner: [0] });
+    });
   });
 
   /** Who holds a message and what they may attach: the desktop app anything, a page what its server's folders hold. */

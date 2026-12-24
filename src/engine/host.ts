@@ -438,7 +438,7 @@ export class SessionHost {
       ...savedConversation(resumed),
     });
     // Messages that were waiting when it closed wait again, and only the owner sends them.
-    const queue = savedQueue(resumed?.queued ?? null).map((input): Input => ({ ...input, forOwner: true }));
+    const queue = heldBack(savedQueue(resumed?.queued ?? null));
     const live: Live = {
       session,
       seq: 0,
@@ -623,17 +623,19 @@ export class SessionHost {
 
   /**
    * Runs the queued message the client names now, whole as it was queued: a message a stopped turn left waiting goes
-   * only when the owner says so. The rest follows as after any turn, those kept for the owner too when this was one of
-   * them; so all of it may go on this client's word, and attaches no more than this client may.
+   * only when the owner says so. Those held back together with it follow it, as after any turn. They go on this client's
+   * word too, so each attaches no more than this client may.
    */
   private sendQueued(live: Live, at: QueuedName, sender: Sender): Served {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     const index = queuedAt(live.queue.map(queueLabel), at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
-    live.queue = live.queue.map((queued) => sentBy(queued, sender));
+    const { heldWith } = live.queue[index];
+    // Sending one says nothing about the ones held back at another time, so those still wait.
+    live.queue = live.queue.map((queued) =>
+      queued.heldWith === heldWith ? { ...sentBy(queued, sender), heldWith: undefined } : queued,
+    );
     const [input] = live.queue.splice(index, 1);
-    // Sending one that was queued since says nothing about the ones from before.
-    if (input.forOwner) for (const waiting of live.queue) waiting.forOwner = undefined;
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
       this.queueChanged(live);
@@ -861,8 +863,9 @@ export class SessionHost {
           live.working.delete(stop);
           ended();
           this.statusChanged(live, { busy: held(live) });
-          // As after a turn: what was queued runs next, unless the owner stopped the command (Stop keeps the queue).
-          if (!stop.signal.aborted) this.runQueued(live);
+          // As after a turn: what was queued runs next, unless the owner stopped the command.
+          if (stop.signal.aborted) this.holdQueue(live);
+          else this.runQueued(live);
         }
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
@@ -1178,14 +1181,23 @@ export class SessionHost {
     scheduleCapture(live.session.config, liveSource(live.session), (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved), tone: 'info' }),
     );
-    // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
-    if (outcome !== 'interrupted') this.runQueued(live);
+    // The next queued message runs once this turn has ended. After a stop the terminal goes on with its queue too; a
+    // client can show what waits and offer to send it, so here that is left to the owner.
+    if (outcome === 'interrupted') this.holdQueue(live);
+    else this.runQueued(live);
+  }
+
+  /** The owner stopped what ran: the messages left waiting go only when they send one (sendQueued). */
+  private holdQueue(live: Live): void {
+    if (live.queue.every((input) => input.heldWith)) return;
+    live.queue = heldBack(live.queue);
+    this.queueChanged(live);
   }
 
   /** Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. */
   private runQueued(live: Live): void {
     if (held(live) || this.live !== live || live.closing) return;
-    const index = live.queue.findIndex((input) => !input.forOwner);
+    const index = live.queue.findIndex((input) => !input.heldWith);
     if (index < 0) return;
     const [next] = live.queue.splice(index, 1);
     this.queueChanged(live);
@@ -1333,9 +1345,15 @@ async function readied(session: Session, input: Input): Promise<Readied> {
   return readyMessage(session, draft, messageSender(input.mentions ?? {}));
 }
 
+/** Holds back the messages that aren't yet, all of them together (Input.heldWith). */
+function heldBack(queue: Input[]): Input[] {
+  const heldWith = Symbol('held back');
+  return queue.map((input) => ({ ...input, heldWith: input.heldWith ?? heldWith }));
+}
+
 /** The frame that lists the messages waiting in a conversation. */
 const queueFrame = ({ queue }: Live) => {
-  const forOwner = queue.flatMap((input, i) => (input.forOwner ? [i] : []));
+  const forOwner = queue.flatMap((input, i) => (input.heldWith ? [i] : []));
   return { kind: 'queue.updated' as const, items: queue.map(queueLabel), ...(forOwner.length ? { forOwner } : {}) };
 };
 

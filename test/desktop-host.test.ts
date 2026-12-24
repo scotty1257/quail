@@ -446,10 +446,10 @@ describe('session host', () => {
     await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
     await host.handle(request('turn.interrupt', { sessionId }));
     expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
-    // As in the terminal, a stopped turn leaves what was queued where it is: nothing runs on its own.
+    // A stopped turn leaves what was queued for the owner to send. (The terminal, which has no Send, runs it at once.)
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(controllers('turn.started')).toHaveLength(1);
-    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['next'] });
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['next'], forOwner: [0] });
     expect(fake.requests).toHaveLength(1);
   });
 
