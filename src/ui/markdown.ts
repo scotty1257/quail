@@ -16,7 +16,7 @@ import {
   labelOf,
   listedDefinitions,
 } from '../util/mdtext';
-import { displaySafe, withoutReversal } from '../util/text';
+import { displaySafe, plainBreaks, withoutReversal } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
 import { latexToUnicode } from './latex';
@@ -494,8 +494,8 @@ const blocks = (tokens: Token[], width: number, depth: number, o: RenderOptions)
   stack(tokens.map((t) => block(t, width, depth, o)));
 
 export function renderMarkdown(src: string, width = process.stdout.columns || 80, o: RenderOptions = {}): string {
-  // A lone carriage return is a line break in Markdown; detab would take it out as a control character.
-  src = detab(src.replace(/\r\n?/g, '\n'));
+  // Line breaks first: detab would take a lone carriage return out as a control character.
+  src = detab(plainBreaks(src));
   const w = Math.max(30, width);
   try {
     const tokens = lex(src, o.links);

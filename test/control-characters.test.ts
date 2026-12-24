@@ -528,12 +528,14 @@ describe('the card of a change, from the tool’s own preview', () => {
   });
 });
 
+/** An answer as each surface draws it. */
+const surfaces: [string, (text: string) => string][] = [
+  ['in the terminal', (text) => renderMarkdown(text, 200).replace(OWN, '')],
+  ['on the page', (text) => renderToStaticMarkup(createElement(Markdown, { text }))],
+  ['in a shared file', markdownToHtml],
+];
+
 describe('the characters an answer names by number', () => {
-  const surfaces: [string, (text: string) => string][] = [
-    ['in the terminal', (text) => renderMarkdown(text, 200).replace(OWN, '')],
-    ['on the page', (text) => renderToStaticMarkup(createElement(Markdown, { text }))],
-    ['in a shared file', markdownToHtml],
-  ];
   /** A control character, or one of the two marks that force an order on what follows. */
   const unfit = (text: string) => /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202D\u202E]/.test(text);
 
@@ -555,6 +557,13 @@ describe('the characters an answer names by number', () => {
 
   it.each(surfaces)('are kept when Arabic and Hebrew use them, %s', (_, draw) => {
     expect(draw('مرحبا&#8207; (1) \u2067אב\u2069')).toContain('مرحبا\u200F (1) \u2067אב\u2069');
+  });
+});
+
+describe('a line break written as a carriage return alone', () => {
+  it.each(surfaces)('keeps the words around it apart, %s', (_, draw) => {
+    expect(draw('one\rtwo')).toMatch(/one\s+two/);
+    expect(draw('one\r\rtwo')).not.toMatch(/onetwo/);
   });
 });
 

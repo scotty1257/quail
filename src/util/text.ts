@@ -196,6 +196,9 @@ function colourOnly(sequence: string): string {
 const UNFIT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202D\u202E]/;
 const EVERY_UNFIT = new RegExp(UNFIT, 'g');
 
+/** Markdown's line breaks, each as one character: it reads a carriage return as one, alone or before a line feed. */
+export const plainBreaks = (markdown: string): string => markdown.replace(/\r\n?/g, '\n');
+
 /**
  * The words of an answer fit for a web page: what displaySafe takes out for a terminal, without its colours. Markdown
  * turns `&#8238;` into the character it names, so this comes after the parser as well as before it.
