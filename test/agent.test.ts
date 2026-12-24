@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { trustProject } from '../src/settings';
@@ -695,16 +695,22 @@ describe('checks and hooks', () => {
   });
 
   it('esc while a PreToolUse hook runs stops the call before it writes', async () => {
-    const s = await session('code', { hooks: [{ event: 'PreToolUse', command: 'sleep 5' }] });
+    // The hook says that it runs: esc after a fixed time can come before the model has even asked for the call.
+    const s = await session('code', {
+      hooks: [{ event: 'PreToolUse', command: 'touch hook-started; sleep 5; touch hook-finished' }],
+    });
     s.auto = true;
     fake.script = [call('write_file', { path: 'late.txt', content: 'x' }), { content: 'ok' }];
+    const wrote = (name: string) => existsSync(join(s.cwd, name));
     const ac = new AbortController();
-    setTimeout(() => ac.abort(), 300);
-    const started = Date.now();
-    await collect(s.run('go', { signal: ac.signal, approve: yes }));
-    expect(existsSync(join(s.cwd, 'late.txt'))).toBe(false);
-    expect(Date.now() - started).toBeLessThan(4000);
-  }, 15000);
+    const turn = collect(s.run('go', { signal: ac.signal, approve: yes }));
+    await vi.waitFor(() => expect(wrote('hook-started')).toBe(true), { timeout: 10_000 });
+    ac.abort();
+    await turn;
+    expect(wrote('late.txt')).toBe(false);
+    expect(wrote('hook-finished')).toBe(false); // stopped, not waited for
+    expect(fake.requests).toHaveLength(1);
+  }, 15_000);
 
   it('a PreToolUse hook that finishes normally still lets the call run', async () => {
     const s = await session('code', { hooks: [{ event: 'PreToolUse', command: 'true' }] });
