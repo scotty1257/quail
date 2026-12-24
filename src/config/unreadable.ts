@@ -10,10 +10,8 @@ import { parseConfigText } from './index';
 export function whyUnreadable(text: string): string | undefined {
   if (isToml(text)) return undefined;
   try {
-    const { skipped } = parseConfigText(text);
-    const lines = text.split('\n');
-    // Some lines of that shape are TOML (`EDITOR="vim"`), and those are not in the way.
-    const inTheWay = skipped.find((s) => !isToml(lines[Number(s.path.replace('line ', '')) - 1])) ?? skipped[0];
+    // The lines left out come first, each one the parser stopped at; what is wrong in the rest is not in the way.
+    const [inTheWay] = parseConfigText(text).skipped;
     const why = inTheWay.message.replace(' — skipped', '');
     return `config.toml can't be changed because of ${inTheWay.path}: ${why} Then try again.`;
   } catch (e) {

@@ -110,6 +110,12 @@ describe('a config.toml that cannot be read', () => {
     expect(refused(`EDITOR="vim"\nMY_TOKEN=${KEY}\n`)).toContain('because of line 2: `MY_TOKEN=…`');
   });
 
+  it('is left alone, and the line in the way is named, not a rule that is wrong as well', () => {
+    expect(refused(`EDITOR="vim"\nEDITOR="${KEY}"\n[permissions]\ndeny = ["Bash(fake *)"]\n`)).toBe(
+      "config.toml can't be changed because of line 2: `EDITOR` is already set above. Keep one of them. Then try again.",
+    );
+  });
+
   it('is left alone, and a line with another mistake is named, without its value', () => {
     expect(refused(`maxSteps = 30\nuserName = ${KEY}\n`)).toMatch(
       /^config\.toml can't be changed because line 2 can't be read \([a-z -]+\)\. Correct that line, then try again\.$/,

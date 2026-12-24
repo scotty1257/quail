@@ -469,6 +469,19 @@ describe('extensions.enable', () => {
   });
 });
 
+describe("a config.toml that can't be read", () => {
+  it.each([
+    ['extensions.list', {}],
+    ['extensions.enable', { kind: 'server', id: 'local', enabled: false }],
+    ['extensions.mcp.save', { name: 'more', create: true, command: 'node' }],
+  ])('is said by %s with the line and the setting, never the value', async (method, params) => {
+    writeConfig('maxSteps = 30\nuserName = fake-pass\n');
+    const { message } = await refusal(method, params);
+    expect(message).toContain('(line 2, `userName = …`)');
+    expect(message).not.toContain('fake-pass');
+  });
+});
+
 describe('the providers requests go to', () => {
   beforeEach(() => {
     vi.stubEnv('OPENROUTER_API_KEY', '');

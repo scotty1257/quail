@@ -11,7 +11,8 @@ const INSTEAD = /; using ([^;]*)$/;
  * Why the next start would drop `value` for a setting and use another in its place, or undefined when it would use it.
  * It is the start's own check on the file at `path` with the value in it, so it goes by the rest of the file: which
  * names and rates suit the voice depends on the speech engine that is saved. The sentence is the check's too, without
- * its end ("; using "af_heart""), which is about a value already in the file.
+ * its end ("; using "af_heart""), which is about a value already in the file. The check never repeats a value, as any in
+ * the file may be a key; this one was given just now, so it is put in front.
  */
 export function droppedAtStart(
   path: string,
@@ -23,7 +24,7 @@ export function droppedAtStart(
   if (!raw) return undefined;
   const key = dotted(table, name);
   const issue = startIssues(withValue(raw, table, name, value)).find((i) => i.path === key);
-  return issue && `${issue.message.replace(INSTEAD, '')}.`;
+  return issue && `${JSON.stringify(value)} ${issue.message.replace(INSTEAD, '')}.`;
 }
 
 /** A setting in the file that the start can't use, by its dotted key, and what it uses `instead`, in words. */
