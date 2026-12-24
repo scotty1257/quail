@@ -20,7 +20,7 @@ import {
 } from './backend';
 import { explainRouterError } from './llamalog';
 import { endsInInlineCode, openBlock } from './markdown';
-import { readArguments } from './nearjson';
+import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
@@ -329,29 +329,39 @@ interface StreamedCall {
   id?: string;
   name: string;
   args: string;
+  /** How far isWhole has read `args`. */
+  scan: JsonScan;
+  whole?: boolean;
+  /** Started by a piece that repeats the name of the call before it, under the same index. */
+  again?: boolean;
+}
+
+/**
+ * Whether a call's arguments so far are a whole object. It reads on from where the last look stopped, since a server
+ * can make it look at every piece.
+ */
+function isWhole(call: StreamedCall): boolean {
+  call.whole ||= scanJson(call.args, call.scan) >= 0 && !call.scan.open.length;
+  return call.whole;
 }
 
 /**
  * The place in `calls` of the call a streamed delta belongs to; `calls.length` when it starts a new one. OpenAI sends
- * `index` on every delta, but some servers give every parallel call the same one, so there a new id with a name starts
- * a call too (a new id alone doesn't: other servers make one up for each piece). Some omit `index`, sending `id` and
- * `name` once and then bare argument pieces, which continue the last call.
+ * `index` on every delta, but some servers give every parallel call the same one, and some omit it, sending `id` and
+ * `name` once and then bare argument pieces. So a piece with a name and a new id starts a call too, unless it repeats
+ * the name of one whose arguments aren't whole yet: some servers make up an id for every piece and name the tool again.
  */
 function deltaSlot(
   tc: { index?: number; id?: string; function?: { name?: string } },
   calls: readonly StreamedCall[],
 ): number {
-  const startsNamed = !!tc.function?.name;
-  if (tc.index !== undefined) {
-    const at = calls.findLastIndex((c) => c.index === tc.index);
-    const isAnother = startsNamed && !!tc.id && !!calls[at]?.id && calls[at].id !== tc.id;
-    return at < 0 || isAnother ? calls.length : at;
-  }
-  const last = calls.length - 1;
-  if (last < 0) return 0;
-  if (tc.id && tc.id !== calls[last].id) return calls.length;
-  if (!tc.id && startsNamed) return calls.length;
-  return last;
+  const at = tc.index === undefined ? calls.length - 1 : calls.findLastIndex((c) => c.index === tc.index);
+  const call = calls[at];
+  if (!call) return calls.length;
+  const name = tc.function?.name;
+  const isSame = tc.index === undefined ? !!tc.id && tc.id === call.id : !tc.id || !call.id || tc.id === call.id;
+  if (!name || isSame || (name === call.name && !isWhole(call))) return at;
+  return calls.length;
 }
 
 export class OpenAIBackend implements Backend {
@@ -494,7 +504,9 @@ export class OpenAIBackend implements Backend {
       let drafted: DraftedCall | undefined;
       for (const tc of d.tool_calls ?? []) {
         const i = deltaSlot(tc, calls);
-        calls[i] ??= { index: tc.index, name: '', args: '' };
+        const before = calls[i - 1];
+        const again = !!tc.function?.name && before?.name === tc.function.name && before.index === tc.index;
+        calls[i] ??= { index: tc.index, name: '', args: '', scan: scanFrom(0), again };
         if (tc.id) calls[i].id = tc.id;
         // Some servers repeat the whole name on every delta, so only append a name that isn't already the call's name.
         if (tc.function?.name && calls[i].name !== tc.function.name) calls[i].name += tc.function.name;
@@ -554,7 +566,8 @@ export class OpenAIBackend implements Backend {
       yield { type: 'text', text: tail.text };
     }
 
-    const named = calls.filter((c) => c.name);
+    // A last piece with nothing in it, from a server that names the tool on every one, started no call.
+    const named = calls.filter((c) => c.name && !(c.again && !c.args));
     const read = named.map((c) => readArguments(c.args));
     const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.

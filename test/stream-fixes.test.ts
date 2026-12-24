@@ -547,6 +547,35 @@ describe('#45: streamed tool calls keep their arguments', () => {
     }
   });
 
+  it.each([
+    ['with an index', 0],
+    ['without one', undefined],
+  ])('keeps a call whole when every piece brings a new id and the full name, %s (#490)', async (_how, index) => {
+    let id = 0;
+    const piece = (args: string, name = 'read_file') => ({
+      tool_calls: [{ index, id: `id-${id++}`, function: { name, arguments: args } }],
+    });
+    const readA = ['', '{"path":', '"a}', '.ts"', '}'].map((args) => piece(args));
+    const a = { function: { name: 'read_file', arguments: { path: 'a}.ts' } } };
+    expect(await toolCallsFrom(readA)).toMatchObject({ toolCalls: [a] });
+    // One more piece with nothing in it is no second call.
+    expect(await toolCallsFrom([...readA, piece('')])).toMatchObject({ toolCalls: [a] });
+    // Once the arguments are whole, the next piece starts another call, of the same tool or not.
+    const readB = ['', '{"path":"b', '.ts"}'].map((args) => piece(args));
+    const b = { function: { name: 'read_file', arguments: { path: 'b.ts' } } };
+    const list = ['{"path":', '"src"}'].map((args) => piece(args, 'list_dir'));
+    const src = { function: { name: 'list_dir', arguments: { path: 'src' } } };
+    expect(await toolCallsFrom([...readA, ...readB, ...list])).toMatchObject({ toolCalls: [a, b, src] });
+  });
+
+  it('keeps two calls of one tool with no arguments apart, each under its own index (#490)', async () => {
+    const now = (index: number) => ({
+      tool_calls: [{ index, id: `c${index}`, function: { name: 'now', arguments: '' } }],
+    });
+    const call = { function: { name: 'now', arguments: {} } };
+    expect(await toolCallsFrom([now(0), now(1)])).toMatchObject({ toolCalls: [call, call] });
+  });
+
   it('reads arguments whose string holds a raw newline or tab, in any split (#317)', async () => {
     const done = await toolCallsFrom([
       {
