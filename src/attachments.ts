@@ -86,6 +86,21 @@ function lookAt(p: string, refuses?: Refuses): { info: Stats } | { why: string }
 }
 
 /**
+ * What `read` finds at `p`, or why it isn't attached. `refuses` is asked again once it is read, since the path may lead
+ * elsewhere by then than when `lookAt` asked. Its answer goes before what was read, and before an error.
+ */
+function readStill<T>(p: string, refuses: Refuses | undefined, read: () => T): T | { why: string } {
+  let found: T | { why: string };
+  try {
+    found = read();
+  } catch (e) {
+    found = { why: unreadable(e) };
+  }
+  const refused = refuses?.(p);
+  return refused ? { why: refused } : found;
+}
+
+/**
  * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
  * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can, and a photo that lies on its side
  * is turned upright.
@@ -136,22 +151,18 @@ export function extractImages(
       skipped.set(rel, { path: rel, why: DENIED });
       continue;
     }
-    try {
-      if (!attached.has(p)) {
-        const image = readImage(p);
-        if ('why' in image) {
-          skipped.set(rel, { path: rel, why: image.why });
-          continue;
-        }
-        attached.add(p);
-        images.push(image.data);
-        names.push(basename(p));
+    if (!attached.has(p)) {
+      const image = readStill(p, refuses, () => readImage(p));
+      if ('why' in image) {
+        skipped.set(rel, { path: rel, why: image.why });
+        continue;
       }
-      const punctuation = raw.slice(withoutPunctuation(raw).length);
-      markers.push({ start, end, text: `[image: ${rel}]${punctuation}` });
-    } catch (e) {
-      skipped.set(rel, { path: rel, why: unreadable(e) });
+      attached.add(p);
+      images.push(image.data);
+      names.push(basename(p));
     }
+    const punctuation = raw.slice(withoutPunctuation(raw).length);
+    markers.push({ start, end, text: `[image: ${rel}]${punctuation}` });
   }
   return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
 }
@@ -283,22 +294,18 @@ export function readImageMentions(
       skipped.set(rel, { path: rel, why: DENIED });
       continue;
     }
-    try {
-      if (!attached.has(p)) {
-        const image = found.info.isFile() ? readImage(p) : { why: 'not a regular file' };
-        if ('why' in image) {
-          skipped.set(rel, { path: rel, why: image.why });
-          continue;
-        }
-        attached.add(p);
-        images.push(image.data);
-        names.push(basename(p));
+    if (!attached.has(p)) {
+      const image = found.info.isFile() ? readStill(p, refuses, () => readImage(p)) : { why: 'not a regular file' };
+      if ('why' in image) {
+        skipped.set(rel, { path: rel, why: image.why });
+        continue;
       }
-      const end = start + 1 + withoutPunctuation(raw).length;
-      markers.push({ start, end, text: `[image: ${path}]` });
-    } catch (e) {
-      skipped.set(rel, { path: rel, why: unreadable(e) });
+      attached.add(p);
+      images.push(image.data);
+      names.push(basename(p));
     }
+    const end = start + 1 + withoutPunctuation(raw).length;
+    markers.push({ start, end, text: `[image: ${path}]` });
   }
   return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
 }
@@ -391,15 +398,11 @@ export function expandMentions(
       skip(p, rel, `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`);
       continue;
     }
-    let block: { text: string; chars: number } | undefined;
-    try {
-      block = info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap);
-    } catch (e) {
-      skip(p, rel, unreadable(e));
-      continue;
-    }
-    if (!block) {
-      skip(p, rel, 'it is a binary file, not text');
+    const block = readStill(p, refuses, () =>
+      info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap),
+    );
+    if ('why' in block) {
+      skip(p, rel, block.why);
       continue;
     }
     budget -= block.chars;
@@ -482,10 +485,10 @@ function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): stri
   return `<directory path="${rel}">\n${shown.join('\n')}\n</directory>`;
 }
 
-/** A text file cut to `cap` characters and the characters it used, or undefined for a binary file (a NUL byte). */
-function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | undefined {
+/** A text file cut to `cap` characters and the characters it used, or why not for a binary file (a NUL byte). */
+function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | { why: string } {
   let body = decodeText(readFileSync(p));
-  if (body.includes('\u0000')) return undefined;
+  if (body.includes('\u0000')) return { why: 'it is a binary file, not text' };
   if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };
 }

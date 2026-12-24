@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -115,6 +115,40 @@ describe('what the owner is told of the files a message names', () => {
     }
     // Inside them it still says what it finds.
     expect(told('read @gone.md').notAttached).toBe('Not attached: gone.md (not found in the project)');
+  });
+
+  it('is that a path is outside the folders, also when it comes to lead there before it is read', () => {
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const outside = realpathSync(tempDir('outside'));
+    writeFileSync(join(outside, 'notes.md'), 'SECRET');
+    writeFileSync(join(outside, 'shot.png'), Buffer.from(PNG, 'base64'));
+    writeFileSync(join(outside, 'secret-name.md'), 'x');
+    for (const sender of [{}, TERMINAL]) {
+      for (const [name, to] of [
+        ['notes.md', 'notes.md'],
+        ['notes.md', 'gone.md'],
+        ['shot.png', 'shot.png'],
+        ['shot.png', 'gone.png'],
+        ['folder', '.'],
+      ]) {
+        const cwd = realpathSync(project());
+        mkdirSync(join(cwd, 'folder'));
+        const rules = {
+          allow: [],
+          ask: [],
+          // Read after the look and before the file is, so the link is put there at that moment.
+          get deny() {
+            rmSync(join(cwd, name), { recursive: true, force: true });
+            symlinkSync(join(outside, to), join(cwd, name));
+            return [];
+          },
+        };
+        const r = prepareMessage(own(`see @${name}`), { cwd, rules }, { ...sender, mentionRoots: [cwd] });
+        expect(r.text).not.toMatch(/SECRET|secret-name/);
+        expect(r.images).toBeUndefined();
+        expect(r.notAttached).toBe(`Not attached: ${name} (it is outside the folders quail may use here)`);
+      }
+    }
   });
 
   it('names five and counts the rest, since pasted code is full of what looks like a missing file', () => {
