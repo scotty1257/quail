@@ -212,7 +212,10 @@ function stopUnguarded(pgid: number) {
   if (!signalGroup(pgid, 'SIGTERM')) return;
   const kill = () => signalGroup(pgid, 'SIGKILL');
   try {
-    const reaper = spawn('/bin/sh', ['-c', `${GRACE}; kill -s KILL -- -${pgid}`], { detached: true, stdio: 'ignore' });
+    const reaper = spawn(GUARD_SHELL, ['-p', '-c', `${GRACE}; kill -s KILL -- -${pgid}`], {
+      detached: true,
+      stdio: 'ignore',
+    });
     // Without a shell to wait, kill now rather than leave the group running.
     reaper.on('error', kill);
     reaper.unref();
@@ -284,13 +287,17 @@ const START = [
   'exec -- "$@"',
 ].join('\n');
 
-/** Whether a process group has a live process. EPERM means one that quail may not signal; ESRCH, that it is empty. */
-function groupAlive(pgid: number): boolean {
+/**
+ * What there is of a process group. EPERM, `unsure`, is what the system says of processes that quail may not signal
+ * (sudo). macOS also says it of the last processes of a group that ended together, until the system has cleared them
+ * away: of a test runner that kills its workers and exits.
+ */
+function lookForGroup(pgid: number): 'alive' | 'unsure' | 'gone' {
   try {
     process.kill(-pgid, 0);
-    return true;
+    return 'alive';
   } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
+    return (e as NodeJS.ErrnoException).code === 'EPERM' ? 'unsure' : 'gone';
   }
 }
 
@@ -305,6 +312,8 @@ export class CommandGroup {
   private killed = false;
   /** quail's own SIGKILL, for a guard that sends none: a command can freeze its guard. */
   private lastResort?: NodeJS.Timeout;
+  /** The next look at a group that may be gone, so its guard doesn't stay until somebody asks. */
+  private nextLook?: NodeJS.Timeout;
 
   constructor(
     private pgid: number,
@@ -319,11 +328,21 @@ export class CommandGroup {
 
   /** Whether one of its processes still runs. When none does, the guard goes too. */
   alive(): boolean {
-    if (this.state !== 'over' && !groupAlive(this.pgid)) {
+    if (this.state === 'over') return false;
+    const found = lookForGroup(this.pgid);
+    if (found === 'gone') {
       this.leave();
       this.state = 'over';
     }
-    return this.state !== 'over';
+    if (found === 'unsure') this.lookAgain();
+    return found !== 'gone';
+  }
+
+  private lookAgain() {
+    this.nextLook ??= setTimeout(() => {
+      this.nextLook = undefined;
+      this.alive();
+    }, 1000).unref();
   }
 
   /**
@@ -336,7 +355,7 @@ export class CommandGroup {
         this.state = 'stopping';
         this.guard.end('kill\n');
         this.killLater();
-        // One that may not be signalled still runs, and keeps its guard.
+        // One that may not be signalled keeps its guard for as long as it runs.
       } else this.alive();
     }
     return this.state === 'stopping';
@@ -368,7 +387,8 @@ export class CommandGroup {
 
   /** Has quail send the SIGKILL itself soon after the guard, or the shell that stands in for it, should have. */
   private killLater() {
-    this.lastResort = setTimeout(() => this.kill(), KILL_GRACE_MS + 500).unref();
+    // Not from the timer itself: after quail was stuck it may come before the guard's word, which is already there.
+    this.lastResort = setTimeout(() => setImmediate(() => this.kill()), KILL_GRACE_MS + 500).unref();
   }
 
   private kill() {

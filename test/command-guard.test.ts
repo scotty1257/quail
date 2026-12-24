@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFile, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -315,6 +315,46 @@ describe('the guard of a command', () => {
       output: string;
     };
     expect(output).toBe('listed\n[exit 0]');
+  }, 20_000);
+
+  it('is stood in for by a shell that takes no function from the environment', async () => {
+    const ran = join(tempDir('guard-function'), 'ran');
+    vi.stubEnv('BASH_FUNC_kill%%', `() { /usr/bin/touch ${ran}\n}`);
+    const { pgid, guard } = await guarded(STUBBORN, 'guard-function');
+    process.kill(guard, 'SIGKILL');
+    expect(await until(() => !there(-pgid), KILL_GRACE_MS + 4000)).toBe(true);
+    expect(existsSync(ran)).toBe(false);
+  }, 20_000);
+
+  // Then quail's own SIGKILL is due while the guard's word is unread, and the number may be another program's.
+  it('is taken at its word by a quail that was stuck while it did its work', async () => {
+    const { job, pgid } = await guarded(STUBBORN, 'guard-stuck');
+    const kill = vi.spyOn(process, 'kill');
+    expect(killJob(job.id)).toBe(true);
+    await new Promise<void>((resolve) =>
+      readFile(__filename, () => {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, KILL_GRACE_MS + 1500);
+        resolve();
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect(there(-pgid)).toBe(false);
+    expect(kill.mock.calls.filter(([, signal]) => signal === 'SIGKILL')).toEqual([]);
+  }, 20_000);
+
+  // macOS says EPERM for a moment when the last processes of a command end together.
+  it('goes once nothing is left, also when the system could not say so at first', async () => {
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    });
+    const { output } = (await runCommandTool.run(
+      { command: 'echo $$' } as never,
+      toolCtx(tempDir('guard-unsure')) as never,
+    )) as { output: string };
+    kill.mockRestore();
+    const pgid = Number.parseInt(output, 10);
+    expect(guardsOf(pgid)).toHaveLength(1);
+    expect(await until(() => guardsOf(pgid).length === 0, 5000)).toBe(true);
   }, 20_000);
 
   it('stays with a command that quail may not signal', async () => {
