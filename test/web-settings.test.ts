@@ -323,7 +323,7 @@ describe("a text setting's width", () => {
   it('is a middle width for a short value: a name', () => {
     expect(width('voice.name', 'Voice name')).toBe('middle');
     expect(width('userName', 'Your name')).toBe('middle');
-    expect(width('location', 'Weather location')).toBe('middle');
+    expect(width('location', 'Your location')).toBe('middle');
   });
 
   it('is the whole row for a path, an address or a command', () => {

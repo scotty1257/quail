@@ -661,7 +661,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # profile = ""            # performance profile pinning model build, template, num_ctx, KV cache (quail profile)
 # telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)
 # telemetryDays = 90       # days of telemetry to keep (0 = forever)
-# location = ""            # city for weather in "quail today"
+# location = ""            # your town or address: weather, places near you, directions, "quail today" (empty = by IP address)
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 
 [models]                      # "local/…" runs on the llama-server in [local]; a bare name like "qwen3.5:4b" on Ollama

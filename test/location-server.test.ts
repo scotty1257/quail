@@ -56,6 +56,14 @@ const HERE: [string, Record<string, unknown>][] = [
   ['route', { from: 'here', to: 'Portland' }],
 ];
 
+/** The setting the refusal sends the user to. */
+const LOCATION = CONFIG_FIELDS.find((f) => f.key === 'location')!;
+
+it('the setting is named for what uses it, not for the weather alone', () => {
+  expect(LOCATION.label).toBe('Your location');
+  expect(LOCATION.help).toMatch(/weather, places near you, directions and quail today/);
+});
+
 describe('quail web, with no location set', () => {
   beforeEach(() => {
     at.surface = 'web';
@@ -63,7 +71,7 @@ describe('quail web, with no location set', () => {
 
   it.each(HERE)('%s %o does not take the server for the user, and says what to do', async (name, args) => {
     await expect(run(name, args)).rejects.toThrow(
-      "quail runs on a server, so it can't tell where the user is. Ask the user which town they mean, then name that town in the call. They can also set Weather location in Settings.",
+      `quail runs on a server, so it can't tell where the user is. Ask the user which town they mean, then name that town in the call. They can also fill in "${LOCATION.label}" in Settings.`,
     );
     expect(asked.filter((u) => u.host === 'ipwho.is')).toEqual([]);
   });
@@ -78,8 +86,7 @@ describe('quail web, with no location set', () => {
 
   it('uses a location saved in Settings from the next call on, as the refusal tells the user to do', async () => {
     const running = config();
-    const field = CONFIG_FIELDS.find((f) => f.label === 'Weather location')!;
-    saveField(join(tempDir('location-server'), 'config.toml'), running, field, 'Portland, OR');
+    saveField(join(tempDir('location-server'), 'config.toml'), running, LOCATION, 'Portland, OR');
     expect((await run('location', {}, running.location)).output).toMatch(/^User location: Portland, OR/);
   });
 

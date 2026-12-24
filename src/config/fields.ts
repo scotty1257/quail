@@ -437,8 +437,8 @@ export const CONFIG_FIELDS: ConfigField[] = [
   {
     key: 'location',
     section: 'You',
-    label: 'Weather location',
-    help: 'The city quail uses for the weather in quail today. Empty skips it.',
+    label: 'Your location',
+    help: 'The town or address you are in, for the weather, places near you, directions and quail today. If empty, quail goes by your IP address (on quail web it asks you), and quail today skips the weather.',
     kind: 'text',
     applies: 'now',
   },

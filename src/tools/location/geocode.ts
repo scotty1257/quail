@@ -59,7 +59,7 @@ let cached: { at: number; key: string; place: Place } | undefined;
 
 /** What the location tools answer on quail web while `location` isn't set. */
 const SERVER_SIDE =
-  "quail runs on a server, so it can't tell where the user is. Ask the user which town they mean, then name that town in the call. They can also set Weather location in Settings.";
+  'quail runs on a server, so it can\'t tell where the user is. Ask the user which town they mean, then name that town in the call. They can also fill in "Your location" in Settings.';
 
 /**
  * The user's location: the configured one, else an approximate IP lookup. Cached for 10 minutes. Quail web never looks
