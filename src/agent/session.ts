@@ -1521,7 +1521,7 @@ export class Session {
         if (ev.type === 'done') {
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
-          state.thoughtOf = ev.stats.thoughtOf;
+          state.thoughtOf = ev.stats.thoughtOf ?? [];
           for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
             if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
@@ -1833,14 +1833,16 @@ export class Session {
       return 'again';
     }
     // Nothing else says that the call didn't run: the model would wait for a result, and the owner see only markup.
-    if (state.thoughtOf) {
-      const notRun = `Not run: the ${state.thoughtOf} call in this reply may only be part of its reasoning`;
+    if (state.thoughtOf.length) {
+      const tool = state.thoughtOf[0].function.name;
+      const notRun = `Not run: the ${tool} call in this reply may only be part of its reasoning`;
+      // Also when it isn't told: a check or a Stop hook can still send it back to work.
+      for (const call of state.thoughtOf) state.textNotRun(toolAsked(call, state.byName));
       if (state.toldThoughtOf) yield { type: 'notice', text: notRun, tone: 'info' };
       else {
         state.toldThoughtOf = true;
-        state.sentBack = state.thoughtOf;
         yield { type: 'notice', text: `${notRun} — asked the model whether it meant it`, tone: 'info' };
-        this.add({ role: 'user', kind: 'harness', content: thoughtCallMessage(state.thoughtOf) });
+        this.add({ role: 'user', kind: 'harness', content: thoughtCallMessage(tool) });
         this.nextStep = 'continue';
         return 'again';
       }

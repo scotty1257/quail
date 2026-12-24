@@ -30,8 +30,8 @@ export interface Stats {
   metrics: RequestMetrics;
   /** Tool calls that had to be recovered from the reply text (the model didn't use the native field). */
   recoveredCalls: number;
-  /** The tool of a call that wasn't offered, since a `</think>` after it says the model may only have thought of it. */
-  thoughtOf?: string;
+  /** The calls that weren't offered, since a `</think>` after them says the model may only have thought of them. */
+  thoughtOf?: ToolCall[];
   /** The last tool call's raw, unfinished arguments, when the reply ended for length (see BackendEvent 'done'). */
   cutOffArguments?: string;
   /** The raw argument text of each call that could not be read, by its place in the message (see BackendEvent 'done'). */
@@ -182,7 +182,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
           seconds: m.wallMs / 1000,
           metrics: m,
           recoveredCalls: recovered,
-          ...(thoughtOf ? { thoughtOf } : {}),
+          ...(thoughtOf?.length ? { thoughtOf } : {}),
           ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
           ...(ev.unreadArguments ? { unreadArguments: ev.unreadArguments } : {}),
         },
@@ -236,19 +236,18 @@ function assistantMessage(
   toolCalls: ToolCall[],
   known: Map<string, ToolParameters | undefined>,
   ended: boolean,
-): { message: Message; recovered: number; thoughtOf?: string } {
+): { message: Message; recovered: number; thoughtOf?: ToolCall[] } {
   toolCalls = toolCalls.map((call) => underDeclaredName(call, known));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
-  let thoughtOf: string | undefined;
+  let thoughtOf: ToolCall[] | undefined;
   if (!toolCalls.length && known.size) {
     const found = writtenCalls(content, known, { ended, mayReason: !thinking });
     if (found.calls.length) {
       toolCalls = found.calls;
       content = found.rest;
       recovered = found.calls.length;
-    } else if (!thinking && content.includes(THINK_CLOSE))
-      thoughtOf = writtenCalls(content, known, { ended }).calls[0]?.function.name;
+    } else if (!thinking && content.includes(THINK_CLOSE)) thoughtOf = writtenCalls(content, known, { ended }).calls;
   }
   const message: Message = { role: 'assistant', content };
   if (thinking) message.thinking = thinking;

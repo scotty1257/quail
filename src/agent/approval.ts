@@ -12,7 +12,10 @@ export type Approval = { ask: boolean; reason?: string; deny?: string };
  * mode don't cover it; a native call of the same tool would run as usual.
  */
 export const RECOVERED_REASON =
-  'the model wrote this call as text instead of a real tool call, so it may come from something it read';
+  'the model wrote this call, or one shortly before it, as text instead of a real tool call, so it may come from something it read';
+
+/** Whether a call of the tool asks when the model wrote it as text: all but a plain read. */
+export const asksAsText = (t: ToolDef, risk: ToolDef['risk'] = t.risk): boolean => risk !== 'safe';
 
 /** What approvalFor reads from the session. */
 export interface ApprovalState {
@@ -30,7 +33,7 @@ export interface ApprovalState {
    * lets a script run unasked after a taint; without it every exec command counts as sending data out.
    */
   egressOffline?: boolean;
-  /** The model wrote this call as text and the parser recovered it: anything beyond a safe read asks. */
+  /** The model wrote this call as text, or one that didn't run (TurnState.sentBack): anything beyond a read asks. */
   recovered?: boolean;
 }
 
@@ -59,7 +62,7 @@ export function approvalFor(t: ToolDef, args: Record<string, unknown>, risk: Ris
           ? 'a deny rule in your permissions'
           : `a deny rule in your permissions, which covers ${displayPath(s.cwd, target)}, the file it reads`,
     };
-  if (s.recovered && risk !== 'safe') return { ask: true, reason: RECOVERED_REASON };
+  if (s.recovered && asksAsText(t, risk)) return { ask: true, reason: RECOVERED_REASON };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.

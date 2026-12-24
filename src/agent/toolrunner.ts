@@ -202,9 +202,11 @@ export class ToolRunner {
       if (images?.length) this.host.pruneImages();
     };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
+    const isText = this.host.recovered(call);
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
     if ('refusal' in admitted) {
       const { refusal } = admitted;
+      if (isText) state.textNotRun(admitted.name);
       answer.label = 'label' in refusal.shown ? refusal.shown.label : '';
       if ('notice' in refusal.shown) {
         answer.answer(refusal.history, undefined, { failed: true });
@@ -229,6 +231,7 @@ export class ToolRunner {
     answer.label = admitted.label;
     const refuse = (output: string, summary: string) => {
       state.stepFailed = true;
+      if (isText) state.textNotRun(name);
       return answer.refuse(output, summary);
     };
     /** Refused by quail or the project's rules, not by the owner: such steps in a row end the turn. */
@@ -257,8 +260,7 @@ export class ToolRunner {
       return;
     }
     const taint = this.host.policy.callEgress(tool, args);
-    const isText = this.host.recovered(call);
-    let need = this.host.approval(tool, args, risk, taint, isText || state.sentBack === name);
+    let need = this.host.approval(tool, args, risk, taint, isText || state.sentBack !== undefined);
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
@@ -270,7 +272,6 @@ export class ToolRunner {
       return;
     }
     if (isText && name === 'run_command' && stopsUnfinished(String(args.command))) {
-      state.sentBack = name;
       yield block(CUT_COMMAND, 'command cut short');
       return;
     }
@@ -289,16 +290,18 @@ export class ToolRunner {
     }
     let editedNote = '';
     if (need.ask) {
-      if (state.sentBack === name) state.sentBack = undefined;
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
         const feedback =
           typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
         state.stepFailed = true;
+        if (isText) state.textNotRun(name);
         yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
+      // Not for a yes to a call written as text: an earlier one in the same text can still come back.
+      if (state.sentBack && !isText) state.sentBack = 'approved';
       if (asked.edit) {
         args = asked.edit.args;
         answer.label = tool.label?.(args as never) ?? answer.label;

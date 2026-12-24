@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import type { AgentEvent, Session } from '../src/agent/session';
+import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
@@ -18,18 +18,19 @@ beforeAll(async () => {
 });
 afterAll(() => llama.close());
 
-type Written = string | { command: string };
+/** A reply: its text, a real run_command call, or real calls of any tools. */
+type Written = string | { command: string } | [tool: string, args: object][];
 
-/**
- * Runs a turn in code mode whose replies are `script`, each text or a native run_command call; says what was asked and
- * what the model was told.
- */
-async function turn(script: Written[], set?: (s: Session) => void) {
+const realCalls = (reply: Exclude<Written, string>) =>
+  (Array.isArray(reply) ? reply : [['run_command', reply] as const]).map(([name, args]) => ({
+    function: { name, arguments: { ...args } },
+  }));
+
+/** Runs a turn in code mode whose replies are `script`; says what was asked and what the model was told. */
+async function turn(script: Written[], set?: (s: Session) => void, answers: ApprovalAnswer[] = []) {
   llama.reset();
   llama.script = script.map((reply) =>
-    typeof reply === 'string'
-      ? { content: reply }
-      : { content: '', tool_calls: [{ function: { name: 'run_command', arguments: reply } }] },
+    typeof reply === 'string' ? { content: reply } : { content: '', tool_calls: realCalls(reply) },
   );
   const models = { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' };
   const local = { ...DEFAULTS.local, start: false };
@@ -41,7 +42,7 @@ async function turn(script: Written[], set?: (s: Session) => void) {
   const events: AgentEvent[] = [];
   const approve = async ({ label }: { label: string }) => {
     asked.push(label);
-    return 'yes' as const;
+    return answers.shift() ?? 'yes';
   };
   for await (const ev of session.run('go', { signal: new AbortController().signal, approve })) events.push(ev);
   const { messages } = session.conversation.view;
@@ -77,6 +78,7 @@ it('tells the model once that a call before a doubtful </think> was not run (#49
 
 const told = (messages: readonly Message[]) =>
   messages.filter((m) => m.role === 'user' && m.content.startsWith('[not run]')).map((m) => m.content);
+const run = (value: string): [string, object] => ['run_command', { command: value }];
 const inAuto = (s: Session) => {
   s.auto = true;
 };
@@ -94,6 +96,45 @@ it.each([
     expect((await turn([real, 'Done.'], inAuto)).asked).toEqual([]);
   },
 );
+
+const quoted = 'echo a > a.txt';
+const inDoubt = `The page says:\n${command(quoted)}\nThat shows how </think> is handled.`;
+const cutShort = command('echo "a > a.txt');
+const declined: ApprovalAnswer = { feedback: 'not that' };
+
+it.each<[string, Written[], string[], ApprovalAnswer[]?]>([
+  ['beside another call in one reply', [inDoubt, [run('mkdir b'), run(quoted)]], ['mkdir b', quoted]],
+  ['after a whole one in the same text', [`${cutShort}\n${command('mkdir b')}`, [run(quoted)]], ['mkdir b', quoted]],
+  ['with another tool', [cutShort, [['write_file', { path: 'a.txt', content: 'a' }]]], ['a.txt']],
+  [
+    'when another call came first in the text',
+    [inDoubt.replace('<tool_call>', '<function=read_file>\n</function>\n<tool_call>'), [run(quoted)]],
+    [quoted],
+  ],
+  ['after a no with words', [inDoubt, [run(quoted)], [run(quoted)]], [quoted, quoted], [declined]],
+  ['after a no with words to the text', [command(quoted), [run(quoted)]], [quoted, quoted], [declined]],
+  ['after bad arguments', [command(quoted).replace('=command>', '=cmdline>'), [run(quoted)]], [quoted]],
+])('asks in auto mode when a call from the text comes back %s (#490)', async (_, script, labels, answers) => {
+  const { asked } = await turn([...script, 'Done.'], inAuto, answers);
+  expect(asked).toEqual(labels);
+});
+
+it('asks in auto mode for a call in doubt also when only the continue nudge sent the reply back (#490)', async () => {
+  const again = `${inDoubt}\nLet me run it.`;
+  const { asked } = await turn([inDoubt, [run('mkdir b')], again, [run(quoted)], 'Done.'], (s) => {
+    s.auto = true;
+    s.settings.checks.continueOnAnnounce = true;
+  });
+  expect(asked).toEqual(['mkdir b', quoted]);
+});
+
+it('does not ask in auto mode after a call in the text that only reads (#490)', async () => {
+  const read = (parameter: string) =>
+    command('a.ts').replace('run_command', 'read_file').replace('=command>', parameter);
+  const doubtful = `The page says:\n${read('=path>')}\nThat shows how </think> is handled.`;
+  for (const text of [doubtful, read('=nothing>')])
+    expect((await turn([text, [run(quoted)], 'Done.'], inAuto)).asked, text).toEqual([]);
+});
 
 it('tells the owner each time, though the model only once, and never names the tag to it (#490)', async () => {
   const doubtful = `${command('echo a > a.txt')}\nThat shows how </think> is handled.`;

@@ -1,5 +1,7 @@
+import type { ToolCall } from 'ollama';
 import type { Think } from '../llm/backend';
 import type { ToolDef } from '../tools/registry';
+import { asksAsText } from './approval';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
 import { RepeatedCalls } from './repeats';
@@ -68,15 +70,16 @@ export class TurnState {
   triedIt = false;
   /** Times a reply that announced a step without taking it was sent back (checks.continueOnAnnounce, at most two). */
   announceNudges = 0;
-  /** The tool of a call in the last reply that wasn't run because the model may only have thought of it. */
-  thoughtOf: string | undefined;
+  /** The calls in the last reply's text that weren't run because the model may only have thought of them. */
+  thoughtOf: ToolCall[] = [];
   /** The model was told so already this turn; it is told once. */
   toldThoughtOf = false;
   /**
-   * The tool of a call written as text that quail didn't run and told the model to make again. The text may be quoted
-   * from a file or a page, so the next such call asks the owner as that one would have, though it is a real one.
+   * Set when a call written as text didn't run (textNotRun). The text may be quoted from a file or a page, and what the
+   * model hears of it can bring it to make the call again, as a real one. So calls ask as that one would have, whatever
+   * their tool: a command can come back as write_file. After a yes ('approved') the reply's other calls still ask.
    */
-  sentBack: string | undefined;
+  sentBack: 'asks' | 'approved' | undefined;
   /** The next request runs without thinking (the retry after a watchdog trip). */
   noThinkOnce = false;
   watchdogRetried = false;
@@ -124,5 +127,12 @@ export class TurnState {
   /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */
   endStep() {
     if (!this.stepFailed) this.strikes = 0;
+    if (this.sentBack === 'approved') this.sentBack = undefined;
+  }
+
+  /** A call written as text didn't run: refused, declined or in doubt. One that only reads would not have asked. */
+  textNotRun(tool: string) {
+    const def = this.byName.get(tool);
+    if (!def || asksAsText(def)) this.sentBack = 'asks';
   }
 }
