@@ -1,6 +1,7 @@
 import type { ToolCall } from 'ollama';
 import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
+import { lastPossibleClose } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, valueEnds, xmlCall } from './xmlcall';
 
@@ -14,17 +15,16 @@ import { closedXmlCall, FUNCTION_TAG, functionTag, valueEnds, xmlCall } from './
  * that tool's name. An answer can hold JSON with such a name that is no call (a package.json, an example): see
  * `isMade`. `before` is the reply up to `text`, when `text` is only its end. `ended` says the model ended the reply
  * itself: a call at its very end that lacks a last bracket or end tag is then whole, and otherwise it was cut short.
+ * `mayReason` says that `text` may hold the model's reasoning, since none was found apart from it (see notReasoned).
  */
 export function extractToolCalls(
   text: string,
   known: KnownTools,
-  o: { before?: string; ended?: boolean } = {},
+  o: { before?: string; ended?: boolean; mayReason?: boolean } = {},
 ): { calls: ToolCall[]; rest: string } {
   const before = o.before ?? '';
   const reply = new ReplyText(before + text);
-  const calls: ToolCall[] = [];
-  let rest = '';
-  let kept = before.length;
+  let made: MadeCalls[] = [];
   let from = before.length;
   // One pass over both shapes, so what one holds in a string or a parameter is never taken for a call in the other.
   for (const { index } of reply.text.matchAll(CALL_START)) {
@@ -36,14 +36,30 @@ export function extractToolCalls(
         : readJson(reply, index, known, { ended: o.ended });
     from = read.end;
     if (!read.calls.length) continue;
-    calls.push(...read.calls);
-    rest += reply.text.slice(kept, index);
-    kept = read.end;
+    made.push({ ...read, start: index });
+  }
+  if (o.mayReason) made = notReasoned(made, reply.text);
+
+  let rest = '';
+  let kept = before.length;
+  for (const { start, end } of made) {
+    rest += reply.text.slice(kept, start);
+    kept = end;
   }
   rest += reply.text.slice(kept);
+  const calls = made.flatMap((m) => m.calls);
+  return { calls, rest: calls.length ? stripWrappers(rest) : rest };
+}
 
-  if (calls.length) rest = stripWrappers(rest);
-  return { calls, rest };
+/** Calls and where in the reply they are written. */
+interface MadeCalls extends Read {
+  start: number;
+}
+
+/** Those of a reply's calls that no `</think>` follows: one before it may be a call the model only thought of. */
+function notReasoned(made: MadeCalls[], text: string): MadeCalls[] {
+  const close = made.length ? lastPossibleClose(text, made) : -1;
+  return made.filter((m) => m.start > close);
 }
 
 /** Where a call may start: a bracket, or a tag of the XML shape. */
@@ -575,11 +591,11 @@ export class ToolCallFilter {
   }
 
   /**
-   * The reply ended; `recovered` says whether calls were recovered from its text, and `ended` whether the model ended
-   * it (see extractToolCalls). Returns what is left to show: the held text as it was, or, after a recovered call, the
-   * held part's text without the call and its wrapper.
+   * The reply ended; `recovered` says whether calls were recovered from its text, and `ended` and `mayReason` are as for
+   * extractToolCalls. Returns what is left to show: the held text as it was, or, after a recovered call, the held
+   * part's text without the call and its wrapper.
    */
-  finish(recovered: boolean, ended = false): string {
+  finish(recovered: boolean, ended = false, mayReason = false): string {
     this.lookAgainAt = 0;
     const last = this.push('');
     const { text } = this.reply;
@@ -587,7 +603,7 @@ export class ToolCallFilter {
     const unshown = text.slice(this.shown);
     this.shown = text.length;
     if (!recovered) return last + unshown;
-    const r = extractToolCalls(unshown, this.known, { before, ended });
+    const r = extractToolCalls(unshown, this.known, { before, ended, mayReason });
     return last + (r.calls.length ? r.rest : unshown);
   }
 
@@ -727,13 +743,17 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
  *   =======
  *   new
  *   >>>>>>> REPLACE
+ *
+ * `mayReason` is as for extractToolCalls.
  */
-export function extractEditBlocks(text: string): { calls: ToolCall[]; rest: string } {
+export function extractEditBlocks(text: string, mayReason = false): { calls: ToolCall[]; rest: string } {
   const lines = text.split('\n');
   const written = (from: number, until: number) => lines.slice(from, until).map((line) => `${line}\n`);
   const calls: ToolCall[] = [];
+  const blocks: { start: number; end: number }[] = [];
   const kept: string[] = [];
   let next = 0;
+  let offset = 0;
   for (;;) {
     const search = findLine(lines, next, /^[ \t]*<{5,9} ?SEARCH/);
     const middle = findLine(lines, search + 1, /^[ \t]*={5,9}[ \t]*$/);
@@ -742,14 +762,22 @@ export function extractEditBlocks(text: string): { calls: ToolCall[]; rest: stri
     if (search < 0 || middle < 0 || end < 0) break;
     const path = pathAbove(lines, search);
     const isEdit = path && !/\s/.test(path) && /[./]/.test(path);
+    const start = offset + written(next, search).join('').length;
+    offset = start + written(search, end + 1).join('').length;
     for (const line of lines.slice(next, isEdit ? search : end + 1)) kept.push(line);
     next = end + 1;
     if (!isEdit) continue;
     kept.push('');
     const [old_string, new_string] = [written(search + 1, middle).join(''), written(middle + 1, end).join('')];
     calls.push({ function: { name: 'edit_file', arguments: { path, old_string, new_string } } });
+    blocks.push({ start, end: offset });
   }
   if (!calls.length) return { calls, rest: text };
+  const close = mayReason ? lastPossibleClose(text, blocks) : -1;
+  if (close > blocks[0].start) {
+    const answer = extractEditBlocks(text.slice(close));
+    return { calls: answer.calls, rest: text.slice(0, close) + answer.rest };
+  }
   return { calls, rest: dropEmptyFences([...kept, ...lines.slice(next)].join('\n')).trim() };
 }
 

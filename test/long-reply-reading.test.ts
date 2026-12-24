@@ -68,7 +68,7 @@ const BEFORE = {
 
 /** Every way a reply is read, whole or as it streams in. */
 const READERS: Record<string, (reply: string) => unknown> = {
-  extractToolCalls: (reply) => extractToolCalls(reply, tools, { ended: true }),
+  extractToolCalls: (reply) => extractToolCalls(reply, tools, { ended: true, mayReason: true }),
   extractEditBlocks: (reply) => extractEditBlocks(reply),
   ToolCallFilter: (reply) => new ToolCallFilter(tools).push(reply),
   'ToolCallFilter in pieces': (reply) => {

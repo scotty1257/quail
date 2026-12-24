@@ -28,14 +28,20 @@ export class CodeReader {
   private marks = 0;
   /** Whether the line has anything but blanks. */
   lineHasText = false;
-  /** The end of the line. */
+  /** The end of the line, and of the line before it. */
   lineEnd = '';
+  lineBefore = '';
 
   read(piece: string): void {
     for (const c of piece)
       if (c === '\n') this.startLine();
       else this.readInLine(c);
     const line = piece.lastIndexOf('\n') + 1;
+    if (line) {
+      const above = piece.slice(0, line - 1);
+      const start = above.lastIndexOf('\n') + 1;
+      this.lineBefore = ((start ? '' : this.lineEnd) + above.slice(start)).slice(-KEPT);
+    }
     this.lineEnd = ((line ? '' : this.lineEnd) + piece.slice(line)).slice(-KEPT);
   }
 

@@ -1,0 +1,135 @@
+import { CodeReader } from './markdown';
+
+export const THINK_OPEN = '<think>';
+/** On its own, it is what a template that opened `<think>` in the prompt leaves in the reply. */
+export const THINK_CLOSE = '</think>';
+
+/** How much of the text after a `</think>` says what the tag is, so that nothing waits long for it. */
+const LOOK_AHEAD = 200;
+
+/** The text before a `</think>`, read a piece at a time: every one in a long reply asks about it. */
+export class TextBefore {
+  readonly code = new CodeReader();
+  private lineHasOpen = false;
+  /** What follows a `<think>` at the start of this line, and whether one stood alone at the start of an earlier line. */
+  private afterOpen: string | undefined;
+  private hasOpenAbove = false;
+
+  /**
+   * Whether the text shows a `<think>` that a `</think>` here belongs to: on the line, or at the start of an earlier
+   * one. There, one followed by a word is a word itself ("<think> tags are …").
+   */
+  get showsOpen(): boolean {
+    return this.lineHasOpen || this.hasOpenAbove;
+  }
+
+  read(piece: string): void {
+    for (const part of piece.split(/(?=<think>|\n)/)) {
+      if (part.startsWith('\n')) {
+        if (this.afterOpen !== undefined && !/^[ \t]+\S/.test(this.afterOpen)) this.hasOpenAbove = true;
+        this.afterOpen = undefined;
+        this.lineHasOpen = false;
+      }
+      const opens = part.startsWith(THINK_OPEN);
+      if (opens) this.lineHasOpen = true;
+      if (opens && !this.code.lineHasText) this.afterOpen = part.slice(THINK_OPEN.length);
+      else if (this.afterOpen !== undefined) this.afterOpen = (this.afterOpen + part).slice(0, LOOK_AHEAD);
+      this.code.read(part);
+    }
+  }
+}
+
+/**
+ * Whether an orphan `</think>` between `before` and `after` ends reasoning the template opened in the prompt, rather
+ * than being a word of the answer; undefined until enough of `after` has come to tell. `ended` says no more will come.
+ * What is decided never depends on how much more of `after` there is, so that a reply reads the same however its
+ * stream is cut.
+ *
+ * Reasoning ends on a line of its own or right after its last sentence. An answer about the tag shows it in code, in
+ * quotes, after the `<think>` it belongs to, or as a word of a sentence or a list.
+ *
+ * In an open code block it is only a "yes" if the block never ends (see blockGoesOn).
+ */
+export function endsReasoning(before: TextBefore, after: string, ended: boolean): boolean | undefined {
+  const isShown = isShownTag(before, after, ended);
+  if (isShown !== false) return isShown === undefined ? undefined : false;
+  const next = after.slice(0, LOOK_AHEAD);
+  if (!/\S/.test(next) && !ended && after.length < LOOK_AHEAD) return;
+  if (/^[,.;:!?)\]}|]/.test(next)) return false;
+
+  const { lineHasText, lineEnd, lineBefore } = before.code;
+  const gap = /^\s*/.exec(next)![0];
+  const lineBreaks = gap.split('\n').length - 1;
+  const goesOnLower = isLowerCase(next[gap.length]);
+  if (gap && !lineBreaks && goesOnLower) return false;
+  if (lineHasText && /[ \t]$/.test(lineEnd)) return endsSentence(lineEnd);
+  const said = lineHasText ? lineEnd : lineBefore;
+  return !(lineBreaks === 1 && goesOnLower && said.trim() && !endsSentence(said));
+}
+
+/** Whether a `</think>` is only shown: after the `<think>` it belongs to, in inline or indented code, or in quotes. */
+function isShownTag(before: TextBefore, after: string, ended: boolean): boolean | undefined {
+  if (before.showsOpen) return true;
+  const { inInlineCode, lineEnd } = before.code;
+  const next = after.slice(0, LOOK_AHEAD);
+  if (inInlineCode) {
+    // Inline code that the line never closes is a stray backtick.
+    const [rest] = next.split('\n', 1);
+    if (/`|<\/code>/i.test(rest)) return true;
+    if (rest === next && !ended && after.length < LOOK_AHEAD) return;
+  }
+  if (/^(?: {4,}|\t)\s*$/.test(lineEnd)) return true;
+  // An opening mark: `("</think>` or `**</think>`, and not the closing one of `He said "no"</think>`.
+  if (/(?:^|[\s([{=:,|])["'“‘«*_]+$|[([{“‘«]$/.test(lineEnd)) return true;
+  const quote = /["']$/.exec(lineEnd)?.[0];
+  return !!quote && next.startsWith(quote) && lineEnd.split(quote).length % 2 === 0;
+}
+
+/** Whether the text ends with the end of a sentence; the number of a list item ("2. ") is none. */
+const endsSentence = (text: string) =>
+  /[.!?…][)\]"'”’»*_`]*\s*$/.test(text) && !/^\s*(?:\d+|[a-z])[.)]\s*$/i.test(text);
+
+const isLowerCase = (c: string | undefined) => c !== undefined && c !== c.toUpperCase();
+
+/**
+ * Whether the code block that a `</think>` stands in goes on to the end of the reply, `after` being what follows the
+ * tag. An answer that shows the tag ends its block, so an odd number of fences follows, the first without a label.
+ * After reasoning that broke off in a block, the fences are the answer's own, in pairs.
+ */
+export function blockGoesOn(fence: string, after: string): boolean {
+  let fences = 0;
+  for (const [, run, label] of after.matchAll(/\n[ \t]*(`{3,}|~{3,})([^\n]*)/g)) {
+    if (!run.startsWith(fence) || label.includes('`')) continue;
+    if (!fences && label.trim()) return true;
+    fences++;
+  }
+  return fences % 2 === 0;
+}
+
+/**
+ * Where the last `</think>` starts that may end reasoning, or -1: any that isn't clearly shown, since a call the model
+ * only thought of must not run. `skip` are the parts of the text to pass over, in order: a call's own arguments can
+ * hold the tag.
+ */
+export function lastPossibleClose(text: string, skip: readonly { start: number; end: number }[]): number {
+  const before = new TextBefore();
+  let last = -1;
+  /** The last tag in the code block that is open, which is shown if the block ends. */
+  let inBlock = -1;
+  let read = 0;
+  let skipped = 0;
+  for (const { index } of text.matchAll(/<\/think>/g)) {
+    while (skip[skipped]?.end <= index) skipped++;
+    if (skip[skipped]?.start <= index) continue;
+    before.read(text.slice(read, index));
+    read = index;
+    if (isShownTag(before, text.slice(index + THINK_CLOSE.length), true)) continue;
+    if (before.code.open.fence) inBlock = index;
+    else last = index;
+  }
+  if (inBlock > last) {
+    before.read(text.slice(read));
+    if (before.code.open.fence) return inBlock;
+  }
+  return last;
+}

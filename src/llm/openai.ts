@@ -19,9 +19,9 @@ import {
   truncatedError,
 } from './backend';
 import { explainRouterError } from './llamalog';
-import { CodeReader } from './markdown';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
+import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from './thinktag';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
 
@@ -125,10 +125,6 @@ export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {
   return out;
 }
 
-const THINK_OPEN = '<think>';
-/** On its own, it is what a template that opened `<think>` in the prompt leaves in the reply. */
-const THINK_CLOSE = '</think>';
-
 /**
  * Inline reasoning delimiters, as [open, close]. `<think>` is Hermes, Qwen and most open models; `<|channel>thought`
  * is Gemma-style, which NVIDIA NIM passes through in `content` for some models (nemotron-3.5-bolt-e4b).
@@ -146,35 +142,15 @@ function partialTagTail(s: string, tags: string[]): number {
   return 0;
 }
 
-/** The text before a `</think>`, read a piece at a time: every one in a long reply asks about it. */
-class TextBefore {
-  readonly code = new CodeReader();
-  private lineHasOpen = false;
-  private lineStartedWithOpen = false;
-
-  /** Whether the text shows a `<think>` that a `</think>` here belongs to: on the line, or at the start of an earlier one. */
-  get showsOpen(): boolean {
-    return this.lineHasOpen || this.lineStartedWithOpen;
-  }
-
-  read(piece: string): void {
-    for (const part of piece.split(/(?=<think>)/)) {
-      const opens = part.startsWith(THINK_OPEN);
-      if (opens && !this.code.lineHasText) this.lineStartedWithOpen = true;
-      this.lineHasOpen = (opens || this.lineHasOpen) && !part.includes('\n');
-      this.code.read(part);
-    }
-  }
-}
-
 /**
- * Whether an orphan `</think>` between `before` and `after` ends reasoning the template opened in the prompt, rather
- * than being words of the answer. Reasoning ends on a line of its own or right after its last word. An answer about the
- * tag shows it in code, after the `<think>` it belongs to, in quotes, or as a word of a sentence.
+ * What a piece of the stream adds to the answer and to the reasoning. When earlier text turns out to be reasoning,
+ * `retract` is the start of the answer so far that moves there, and `dropped` how much after it goes too: the tag.
  */
-function endsReasoning(before: TextBefore, after: string): boolean {
-  if (before.showsOpen || before.code.inInlineCode || before.code.open.fence) return false;
-  return !/["'([]$|\S[ \t]+$/.test(before.code.lineEnd) || /^[ \t]*\r?\n/.test(after);
+interface SplitText {
+  text: string;
+  thinking: string;
+  retract?: string;
+  dropped?: number;
 }
 
 /**
@@ -197,10 +173,15 @@ export class ThinkSplitter {
   /** That text, and as much of the buffer as was looked through for an orphan `</think>`. */
   private readonly before = new TextBefore();
   private lookedThrough = 0;
+  /**
+   * An orphan `</think>` in an open code block, by where it starts in the text since the start of the reply. It ends
+   * reasoning if the block never ends, which only the end of the reply can tell.
+   */
+  private closeInBlock: { at: number; fence: string } | undefined;
   /** Whether a word of the answer has been streamed out. */
   private answering = false;
 
-  push(chunk: string, flush = false): { text: string; thinking: string; retract?: string } {
+  push(chunk: string, flush = false): SplitText {
     this.buf += chunk;
     let text = '';
     let thinking = '';
@@ -208,7 +189,7 @@ export class ThinkSplitter {
     let undecided = -1;
     for (;;) {
       if (this.skipNewlines && this.buf) {
-        this.buf = this.buf.replace(/^\n+/, '');
+        this.buf = this.buf.replace(/^[\r\n]+/, '');
         if (this.buf) this.skipNewlines = false;
       }
       if (this.close) {
@@ -237,7 +218,9 @@ export class ThinkSplitter {
             continue;
           }
         } else if (next) {
-          text += this.buf.slice(0, next.at);
+          const said = this.buf.slice(0, next.at);
+          text += said;
+          this.answering ||= /\S/.test(said);
           this.buf = this.buf.slice(next.at + next.open.length);
           this.close = next.close;
           this.seenTag = true;
@@ -263,8 +246,28 @@ export class ThinkSplitter {
           this.lookedThrough = 0;
         }
       }
-      return { text, thinking, retract };
+      return (flush && this.reasoningToOpenBlock(text)) || { text, thinking, retract };
     }
+  }
+
+  /**
+   * At the end of the reply, the split at the `</think>` in a code block that never ended; undefined for none. `last`
+   * is the text that wasn't streamed out yet.
+   */
+  private reasoningToOpenBlock(last: string): SplitText | undefined {
+    if (this.seenTag || !this.closeInBlock) return;
+    const { at, fence } = this.closeInBlock;
+    const all = this.emittedBeforeTag;
+    const after = all.slice(at + THINK_CLOSE.length);
+    if (!blockGoesOn(fence, after)) return;
+    const answer = all.length - after.replace(/^[\r\n]+/, '').length;
+    const streamed = all.length - last.length;
+    return {
+      retract: all.slice(0, Math.min(at, streamed)),
+      dropped: Math.max(0, Math.min(answer, streamed) - at),
+      thinking: all.slice(streamed, Math.max(at, streamed)),
+      text: all.slice(Math.max(answer, streamed)),
+    };
   }
 
   /** The first tag in the buffer that opens reasoning. */
@@ -275,15 +278,19 @@ export class ThinkSplitter {
     }
   }
 
-  /** The `</think>` in the buffer that ends reasoning the template opened; not decided until something follows it. */
+  /** The `</think>` in the buffer that ends reasoning the template opened; not decided until enough follows it. */
   private orphanClose(flush: boolean): { at: number; decided: boolean } | undefined {
     let at = this.buf.indexOf(THINK_CLOSE, this.lookedThrough);
     for (; at >= 0; at = this.buf.indexOf(THINK_CLOSE, at + 1)) {
       this.before.read(this.buf.slice(this.lookedThrough, at));
       this.lookedThrough = at;
       const after = this.buf.slice(at + THINK_CLOSE.length);
-      if (!after && !flush) return { at, decided: false };
-      if (endsReasoning(this.before, after)) return { at, decided: true };
+      const ends = endsReasoning(this.before, after, flush);
+      if (ends === undefined) return { at, decided: false };
+      if (!ends) continue;
+      const { fence } = this.before.code.open;
+      if (!fence) return { at, decided: true };
+      this.closeInBlock = { at: this.emittedBeforeTag.length + at, fence };
     }
   }
 }
@@ -465,6 +472,10 @@ export class OpenAIBackend implements Backend {
     const calls: StreamedCall[] = [];
     let content = '';
     let thinking = '';
+    const retract = (start: string, dropped = 0) => {
+      content = content.slice(start.length + dropped);
+      thinking += start;
+    };
     let usage: {
       prompt_tokens?: number;
       completion_tokens?: number;
@@ -517,10 +528,7 @@ export class OpenAIBackend implements Backend {
         yield { type: 'text', text: d.content };
       } else if (d.content) {
         const s = split.push(d.content);
-        if (s.retract) {
-          content = content.slice(s.retract.length);
-          thinking += s.retract;
-        }
+        if (s.retract) retract(s.retract, s.dropped);
         if (s.thinking) {
           thinking += s.thinking;
           yield { type: 'thinking', text: s.thinking };
@@ -586,10 +594,7 @@ export class OpenAIBackend implements Backend {
     // Servers end a reply with a finish_reason, [DONE] or both; a stream with neither was cut off.
     if (!finish && !sawDone) throw truncatedError(r.provider);
     const tail = split.push('', true);
-    if (tail.retract) {
-      content = content.slice(tail.retract.length);
-      thinking += tail.retract;
-    }
+    if (tail.retract) retract(tail.retract, tail.dropped);
     if (tail.thinking) thinking += tail.thinking;
     if (tail.text) {
       content += tail.text;
