@@ -68,6 +68,9 @@ class FakeSocket implements WebSocketLike {
   onerror: (() => void) | null = null;
   private conn = hub.attach({ send: (f) => this.deliver(f) });
   private open = true;
+  private events = 0;
+  /** How many event frames reach the page before the network goes away. */
+  cutAfter = Number.POSITIVE_INFINITY;
   constructor() {
     setTimeout(() => this.onopen?.(), 0);
   }
@@ -96,6 +99,12 @@ class FakeSocket implements WebSocketLike {
   }
   private deliver(frame: Frame): void {
     if (!this.open) return;
+    if (frame.kind === 'event') this.events += 1;
+    // What was sent before the cut still arrives; the close is heard after it.
+    if (this.events > this.cutAfter) {
+      setTimeout(() => this.drop(), 0);
+      return;
+    }
     const data = JSON.stringify(frame);
     setTimeout(() => this.open && this.onmessage?.({ data }), 0);
   }
@@ -179,6 +188,69 @@ describe('reconnecting to the same engine', () => {
     phone.sockets[0].drop();
     await waitFor(() => (phone.sockets.length > 1 && phone.states.at(-1) === 'ready' ? 1 : undefined), 'reconnect');
     await new Promise((r) => setTimeout(r, 50));
+    expect(phone.conversations.resets(id)).toBe(resets);
+  });
+});
+
+describe('a connection that drops while a conversation is rebuilt', () => {
+  /** Eight finished turns in a hub that kept only the last forty frames, so a new page is sent a rebuilt replay. */
+  async function eightTurns() {
+    await newHub({ eventBuffer: 40 });
+    fake.script = Array.from({ length: 8 }, (_, i) => ({ content: `Answer ${i} ${'word '.repeat(30)}` }));
+    const laptop = page();
+    const id = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+    for (let i = 0; i < 8; i++) {
+      await laptop.conversations.submit(id, `question ${i}`);
+      await waitFor(() => (said(laptop, id).length === 2 * (i + 1) ? 1 : undefined), `turn ${i}`);
+      await waitFor(() => (hub.live()[0]?.busy === false ? 1 : undefined), `turn ${i} to end`);
+    }
+    return { laptop, id };
+  }
+  const said = (p: ReturnType<typeof page>, id: string) =>
+    (p.conversations.get(id)?.transcript.blocks ?? []).flatMap((b) =>
+      b.kind === 'user' || b.kind === 'assistant' ? [`${b.kind}: ${b.text.trim().split(' ', 2).join(' ')}`] : [],
+    );
+  const whole = Array.from({ length: 8 }, (_, i) => [`user: question ${i}`, `assistant: Answer ${i}`]).flat();
+
+  it('ends with the whole transcript, once each and in order, wherever the replay is cut', async () => {
+    const { id } = await eightTurns();
+    const results: Record<number, string[]> = {};
+    // A replay of eight turns is 24 frames, and a new page is sent it twice (its attach, and the connection's own).
+    for (const cut of [0, 1, 2, 3, 6, 11, 17, 22, 23, 24, 30, 47]) {
+      const phone = page();
+      phone.sockets[0].cutAfter = cut;
+      await phone.conversations.attach(id);
+      await waitFor(() => (phone.conversations.caughtUp(id) && phone.states.at(-1) === 'ready' ? 1 : undefined), 'it');
+      await new Promise((r) => setTimeout(r, 30));
+      results[cut] = said(phone, id);
+      phone.connection.close();
+    }
+    for (const [cut, shown] of Object.entries(results)) expect(shown, `cut after ${cut} frames`).toEqual(whole);
+  });
+
+  it('is whole too when the page opened the running conversation by its saved id', async () => {
+    const { id } = await eightTurns();
+    const phone = page();
+    phone.sockets[0].cutAfter = 6;
+    await phone.conversations.open({ cwd: join(root, `p${n}`), mode: 'chat', resume: id });
+    await waitFor(
+      () => (phone.sockets.length === 2 && phone.conversations.caughtUp(id) ? 1 : undefined),
+      'the rebuild',
+    );
+    expect(said(phone, id)).toEqual(whole);
+  });
+
+  it('sends only what was missed once the rebuild was all in', async () => {
+    const { laptop, id } = await eightTurns();
+    const phone = page();
+    await phone.conversations.attach(id);
+    await waitFor(() => (phone.conversations.caughtUp(id) ? 1 : undefined), 'the rebuild');
+    const resets = phone.conversations.resets(id);
+    phone.sockets[0].drop();
+    fake.script = [{ content: 'Answer 8 while away.' }];
+    await laptop.conversations.submit(id, 'question 8');
+    await waitFor(() => (said(phone, id).length === 18 ? 1 : undefined), 'the turn it missed');
+    expect(said(phone, id)).toEqual([...whole, 'user: question 8', 'assistant: Answer 8']);
     expect(phone.conversations.resets(id)).toBe(resets);
   });
 });

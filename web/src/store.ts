@@ -416,6 +416,12 @@ export class Conversations {
    * transcript after each one made the page visibly scroll through it all.
    */
   private readonly replaying = new Set<string>();
+  /**
+   * The conversations being started over from a reset reply whose replay is not all in yet. The replay's frames are
+   * the saved conversation under borrowed seqs, the newest ones the engine has used, so the last seq of one cut short
+   * says nothing about which frames were missed: the next attach must start it over (see generationOf).
+   */
+  private readonly rebuilding = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private readonly telling = oncePerFrame(() => {
     for (const fn of this.listeners) fn();
@@ -476,6 +482,8 @@ export class Conversations {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       resetSentImages(sessionId, 'missed');
     }
+    // Joining a running conversation can bring a rebuilt replay, as an attach can.
+    if ('reset' in result && result.reset === true) this.rebuilding.add(sessionId);
     const known = otherEngine ? undefined : this.states.get(sessionId);
     const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result), ...mockupsFrom(result) };
     this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
@@ -508,7 +516,7 @@ export class Conversations {
   private follow(sessionId: string): void {
     this.connection.follow(sessionId, {
       lastSeq: () => this.lastSeq(sessionId),
-      generation: () => this.generations.get(sessionId),
+      generation: () => this.generationOf(sessionId).generation,
       attached: (result) => this.attached(sessionId, result),
     });
   }
@@ -517,8 +525,12 @@ export class Conversations {
     return this.states.get(sessionId)?.lastSeq ?? 0;
   }
 
+  /**
+   * The engine generation to send beside `lastSeq`. None while a rebuild is unfinished: the hub resets a client that
+   * has a seq and names no generation, and one that has none yet is sent everything anyway.
+   */
   private generationOf(sessionId: string): { generation?: string } {
-    const generation = this.generations.get(sessionId);
+    const generation = this.rebuilding.has(sessionId) ? undefined : this.generations.get(sessionId);
     return generation === undefined ? {} : { generation };
   }
 
@@ -535,6 +547,7 @@ export class Conversations {
     this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {
+      this.rebuilding.add(sessionId);
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
@@ -571,6 +584,7 @@ export class Conversations {
       () => {
         if (!newest()) return;
         this.replaying.delete(sessionId);
+        this.rebuilding.delete(sessionId);
         const state = this.states.get(sessionId);
         if (state) this.set(sessionId, withPhase({ ...state, caughtUp: true }, sessionId));
       },
