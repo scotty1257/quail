@@ -99,6 +99,8 @@ function applyController(
         preview: line.preview,
         ...(line.reason ? { reason: line.reason } : {}),
         ...(line.rule ? { rule: line.rule } : {}),
+        ...(line.agent ? { agent: line.agent } : {}),
+        ...(line.args ? { args: line.args } : {}),
         ...(line.command ? { command: line.command } : {}),
         ...(line.rerunPrefix ? { rerunPrefix: line.rerunPrefix } : {}),
         ...(line.question ? { question: line.question } : {}),

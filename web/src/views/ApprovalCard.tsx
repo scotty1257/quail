@@ -16,6 +16,7 @@ import {
   approvalKey,
   approvalPreview,
   approvalQuestion,
+  askedBy,
   type ButtonAnswer,
   diffLineKind,
   dockedApprovals,
@@ -230,6 +231,7 @@ export function ApprovalCard({
       <p className="approval-question">
         {question ? question.text : approvalQuestion(block, folder && folderName(folder))}
       </p>
+      {block.agent && <p className="approval-agent">{askedBy(block)}</p>}
       {preview && <Preview {...preview} />}
       {/* Answered, it says nothing of auto mode: the block doesn't keep whether it was on when quail asked. */}
       {block.reason && <p className="approval-reason">{reasonSentence(block.reason, auto && !settled)}</p>}

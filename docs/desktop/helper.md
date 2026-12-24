@@ -389,3 +389,10 @@ left out when there are none.
 its clipboard, so the engine no longer says "Copied answer" as it sends the text: the client copies it and answers
 `copy.done` with the `copyId`, and the engine then sends that notice to every client, once (`accepted: false` when it
 already has). A client whose clipboard refused sends nothing and says so itself.
+
+Last, 1.25 adds one optional field to `approval.requested`: a request for a call with no `preview` carries `args`: every argument the call would send, one to a line as `name: value`, in plain text. Its `label` often names only
+the first, so a client shows `args` with the question, as text and never as HTML or Markdown. The later lines of a value
+are indented by two spaces, so a line at the margin always starts an argument. When the arguments are too long for one
+frame, the long values are cut and a line in the text says how many characters are not shown. It is not sent for a
+command, a plan or a question, or for a call with no arguments. The decision is what it is for: once the request is
+answered, a client need not keep showing it.

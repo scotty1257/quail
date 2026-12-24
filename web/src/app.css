@@ -5035,7 +5035,12 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
-/* The command, the diff or the plan: the code fill on the card, a step off it in both themes. */
+/* Which subagent asks, under the question. */
+.approval-agent {
+  color: var(--color-text-secondary);
+}
+
+/* The command, the diff, the plan or the call's arguments: the code fill on the card, a step off it in both themes. */
 .approval-preview {
   max-height: calc(var(--spacing-8) * 8);
   margin: 0;
@@ -5409,6 +5414,7 @@ button.row-title:disabled {
 }
 
 /* The keyboard's tighter card (above), from its preview down: the reason, the grant line, the fold and the preview. */
+:root[data-keyboard-up] .approval-dock .approval-agent,
 :root[data-keyboard-up] .approval-dock .approval-reason,
 :root[data-keyboard-up] .approval-dock .approval-grant {
   display: none;

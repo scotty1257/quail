@@ -105,6 +105,10 @@ export type Block =
       reason?: string;
       /** The project rule "always allow in this project" would add. */
       rule?: string;
+      /** The subagent that asks; left out for the conversation's own calls. */
+      agent?: string;
+      /** Every argument of a call with no preview, one to a line, as plain text (approvalArgs). */
+      args?: string;
       /** The exact command, when the owner may edit it before it runs. */
       command?: string;
       /** A sandbox rerun's prefix, which its 'always' remembers for the session (`npm install -g`). */
@@ -152,6 +156,8 @@ export type ControllerLine =
       preview?: string;
       reason?: string;
       rule?: string;
+      agent?: string;
+      args?: string;
       command?: string;
       rerunPrefix?: string;
       question?: Question;

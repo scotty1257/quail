@@ -6,6 +6,7 @@
 // FAKE_MCP_NO_TEMPLATES=1: resources/templates/list answers method-not-found, as many servers do.
 // FAKE_MCP_TOOLS=hang: tools/list is never answered, so the start never finishes. FAKE_MCP_TOOLS=endless: every
 // tools/list page is empty and names a fresh next page.
+// FAKE_MCP_ASKS=1: echo no longer says it only reads, so a call to it asks the user first.
 // FAKE_MCP_CALL=hang: tools/call is never answered. FAKE_MCP_CALL=exit: tools/call makes the server exit.
 // FAKE_MCP_CALL=null: tools/call answers with a null result.
 // FAKE_MCP_STUBBORN=<file>: ignores SIGTERM and its input closing for 30 s, and writes its pid to the file.
@@ -68,7 +69,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                 properties: { text: { type: 'string' }, times: { type: 'integer' } },
                 required: ['text'],
               },
-              annotations: { readOnlyHint: true },
+              annotations: { readOnlyHint: !process.env.FAKE_MCP_ASKS },
             },
           ],
         },

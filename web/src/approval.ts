@@ -241,16 +241,25 @@ export function approvalQuestion(block: Pick<Approval, 'tool' | 'label'>, folder
 }
 
 /**
- * What the card's code block shows: a command as it would run, or else the preview (a diff, a plan). A tool the
- * question doesn't name the target of shows its label there when it has no preview. Undefined when there is nothing
- * to show beyond the question.
+ * What the card's code block shows: a command as it would run, or else the preview (a diff, a plan), or else every
+ * argument the call would send, unless the question already names the only one. Without any of those (an engine older
+ * than protocol 1.24 sends no arguments), a tool the question doesn't name the target of shows its label. Undefined
+ * when there is nothing to show beyond the question.
  */
-export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview'>): string | undefined {
+export function approvalCode(block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args'>): string | undefined {
   if (block.tool === 'run_command') return block.label;
   if (block.preview) return block.preview;
   const named = block.tool === 'exit_plan' || block.tool in QUESTION_VERB;
-  return named ? undefined : block.label;
+  if (block.args && !(named && isOnlyArgument(block.args, block.label))) return block.args;
+  return named ? undefined : block.label || undefined;
 }
+
+/** Whether the arguments (one to a line, `name: value`) are a single one, whose value is the label. */
+const isOnlyArgument = (args: string, label: string): boolean => args.slice(args.indexOf(': ') + 2) === label;
+
+/** Which subagent asks, as a sentence under the question; undefined for the conversation's own call. */
+export const askedBy = (block: Pick<Approval, 'agent'>): string | undefined =>
+  block.agent && `Asked by the ${block.agent} agent`;
 
 /** A line of a change, by its sign: added or removed. Undefined for any other line. */
 export type DiffLineKind = 'add' | 'del';
@@ -276,11 +285,13 @@ export interface ApprovalPreview {
 }
 
 /** The card's preview (approvalCode), with how to draw it. Undefined when there is nothing to show. */
-export function approvalPreview(block: Pick<Approval, 'tool' | 'label' | 'preview'>): ApprovalPreview | undefined {
+export function approvalPreview(
+  block: Pick<Approval, 'tool' | 'label' | 'preview' | 'args'>,
+): ApprovalPreview | undefined {
   const text = approvalCode(block);
   if (text === undefined) return undefined;
   if (block.tool === 'exit_plan') return { kind: 'plan', text };
-  return { kind: DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };
+  return { kind: block.preview && DIFF_TOOLS.has(block.tool) ? 'diff' : 'code', text };
 }
 
 /**

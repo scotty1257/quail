@@ -21,6 +21,7 @@ import {
 } from '../web/src/approval';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
+import { AnsweredCard } from '../web/src/views/AnsweredCard';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
 import { filterPickItems, PromptDialog } from '../web/src/views/PromptDialog';
 import { StatusBar } from '../web/src/views/StatusBar';
@@ -462,6 +463,64 @@ describe('the approval card’s question', () => {
     expect(approvalCode({ tool: 'fetch_url', label: 'https://example.com' })).toBeUndefined();
     expect(approvalCode({ tool: 'reminders', label: 'add "milk"' })).toBe('add "milk"');
     expect(card(approval({ tool: 'edit_file', label: 'a.ts', preview: undefined }))).not.toContain('<pre');
+  });
+});
+
+describe('a tool the card has no preview for', () => {
+  const ARGS = 'repo: acme/site\ntitle: Drop the users table\nclose_others: true';
+  const issue = (over: Partial<Approval> = {}) =>
+    approval({
+      tool: 'tracker_create_issue',
+      label: 'acme/site',
+      risk: 'network',
+      command: undefined,
+      preview: undefined,
+      args: ARGS,
+      ...over,
+    });
+
+  it('shows every argument it would send, not only the first', () => {
+    const html = card(issue());
+    expect(html).toContain('Allow tracker_create_issue?');
+    expect(html).toContain(`<pre class="approval-preview">${ARGS}</pre>`);
+  });
+
+  it('shows them as text, never as HTML, Markdown or a change', () => {
+    const html = card(issue({ args: 'body: <img src=x onerror=alert(1)>\n  14 + **x**' }));
+    expect(html).not.toContain('<img');
+    expect(html).toContain('body: &lt;img src=x onerror=alert(1)&gt;\n  14 + **x**</pre>');
+    // An edit whose preview could not be made: its arguments are not a diff either.
+    expect(card(issue({ tool: 'edit_file', label: 'a.ts', args: 'new:\n  14 + x' }))).not.toContain('diff-add');
+  });
+
+  it('shows them under a question that names only the first, and not when the question says it all', () => {
+    const fetching = (args: string) => approvalCode(issue({ tool: 'fetch_url', label: 'https://a.test', args }));
+    expect(fetching('url: https://a.test\nprompt: the price')).toBe('url: https://a.test\nprompt: the price');
+    expect(fetching('url: https://a.test')).toBeUndefined();
+  });
+
+  it('draws no empty box for a call with no arguments', () => {
+    expect(card(issue({ label: '', args: undefined }))).not.toContain('<pre');
+  });
+
+  it('keeps them for the owner’s decision only: the answered line opens to what it always did', () => {
+    const answered = renderToStaticMarkup(createElement(AnsweredCard, { block: issue({ answer: 'yes' }) }));
+    expect(answered).toContain('acme/site');
+    expect(answered).not.toContain('Drop the users table');
+  });
+});
+
+describe('a request from a subagent', () => {
+  it('names the subagent on every kind of card, and says nothing for the conversation’s own', () => {
+    const asks = '<p class="approval-agent">Asked by the explore agent</p>';
+    expect(card(approval({ agent: 'explore' }))).toContain(asks);
+    expect(card(approval({ agent: 'explore', tool: 'edit_file', command: undefined }))).toContain(asks);
+    expect(card(approval({ agent: 'explore', answer: 'yes' }))).toContain(asks);
+    expect(card(approval())).not.toContain('approval-agent');
+    const answered = renderToStaticMarkup(
+      createElement(AnsweredCard, { block: approval({ agent: 'explore', answer: 'yes' }) }),
+    );
+    expect(answered).toContain('Asked by the explore agent');
   });
 });
 

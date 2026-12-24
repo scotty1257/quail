@@ -102,6 +102,8 @@ let controllerFields: [String: [Field]] = [
         opt("rule", .string), opt("agent", .string), opt("command", .string),
         // 1.8: a sandbox rerun's prefix, which its "always" remembers for the session.
         opt("rerunPrefix", .string),
+        // 1.24: every argument of a call with no preview, one to a line, as plain text.
+        opt("args", .string),
         req("choices", .array(.oneOf(["yes", "always", "project", "no", "feedback", "edit"]))),
     ],
     "approval.answered": [

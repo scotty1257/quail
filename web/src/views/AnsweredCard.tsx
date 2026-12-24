@@ -7,6 +7,7 @@ import {
   answeredText,
   approvalPreview,
   approvalQuestion,
+  askedBy,
   reasonSentence,
 } from '../approval';
 import { Preview } from './ApprovalCard';
@@ -27,7 +28,8 @@ export function AnsweredCard({
 }): ReactNode {
   const mark = answeredMark(block);
   const asked = answeredAsk(block);
-  const preview = block.question ? undefined : approvalPreview(block);
+  // The arguments are for the decision only, as in the terminal: they may hold what should not stay in a transcript.
+  const preview = block.question ? undefined : approvalPreview({ ...block, args: undefined });
   return (
     <div className="answered" data-answered={block.answer}>
       <Collapsible
@@ -48,6 +50,7 @@ export function AnsweredCard({
       >
         <div className="answered-card">
           <p>{block.question ? block.question.text : approvalQuestion(block, folder && folderName(folder))}</p>
+          {block.agent && <p>{askedBy(block)}</p>}
           {preview && <Preview {...preview} />}
           {block.reason && <p>{reasonSentence(block.reason, false)}</p>}
         </div>
