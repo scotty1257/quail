@@ -67,6 +67,8 @@ const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.ve
  */
 function ignoredFromAbove(cwd: string): boolean {
   if (!sh(cwd, 'git', ['rev-parse', '--show-prefix'])) return false;
+  // Asked first: below a folder that is ignored by name, `ls-files --directory` ends with an internal error (git 2.56).
+  if (sh(cwd, 'git', ['check-ignore', '.'])) return true;
   return sh(cwd, 'git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']) !== '';
 }
 

@@ -96,6 +96,11 @@ describe("a folder that a parent folder's .gitignore covers", () => {
     expect(lastRequest().split('(git ignores')).toHaveLength(2);
   });
 
+  it('is listed too when the .gitignore names a folder further up than the project', () => {
+    const app = join(inRepo('proj/\n', { 'app/src/app.js': 'x\n' }), 'app');
+    expect(listProjectFiles(app)).toMatchObject({ paths: ['src', 'src/app.js'], ignored: true });
+  });
+
   it('an empty folder is empty, and a repository of its own keeps its own .gitignore', () => {
     const empty = inRepo('*.log\n', {});
     expect(listProjectFiles(empty)).toMatchObject({ paths: [] });
