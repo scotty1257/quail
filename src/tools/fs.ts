@@ -7,8 +7,9 @@ import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
 import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
-import { readPlainFile, specialFileNote, specialKind, specialKindAt } from '../util/plainfile';
+import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
+import { rgGlobs, splitGlobs } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -223,24 +224,28 @@ export const listDirTool = defineTool({
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
   alwaysAsk: (a, ctx) => {
     const root = resolvePath(ctx.cwd, a.path ?? '.');
-    return secretPathReason(root, ctx.cwd) ?? (a.pattern ? patternAskReason(root, a.pattern, ctx.cwd) : undefined);
+    const reasons = splitGlobs(a.pattern ?? '').map((pattern) => patternAskReason(root, pattern, ctx.cwd));
+    return secretPathReason(root, ctx.cwd) ?? reasons.find(Boolean);
   },
   async run({ path = '.', pattern, depth = 2 }, ctx) {
     const root = resolvePath(ctx.cwd, path);
     const blocked = blockedFiles(ctx, 'list_dir');
+    const info = await stat(root).catch(() => undefined);
+    if (!info) {
+      const hint = hasWildcard(path) ? ' Give the folder as path and the glob as pattern.' : notFoundHint(path, ctx);
+      return { output: `Folder not found: ${path}.${hint}`, isError: true, summary: 'not found' };
+    }
+    if (!info.isDirectory())
+      return { output: `${path} is a file — use read_file.`, isError: true, summary: 'is a file' };
     if (pattern) {
-      const info = await stat(root).catch(() => undefined);
-      if (!info)
-        return { output: `Folder not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
-      if (!info.isDirectory())
-        return { output: `${path} is a file — use read_file.`, isError: true, summary: 'is a file' };
       const { glob } = await import('node:fs/promises');
-      const out: string[] = [];
+      const out = new Set<string>();
+      const patterns = splitGlobs(pattern);
       // Node's glob follows a symlink that a segment names literally (`{docs,x}/*`, `doc[s]/*`), so a link inside
       // the folder can lead the listing anywhere. Matches that really live outside the folder are left out.
       const realBase = realTarget(root);
       let outside = 0;
-      for await (const f of glob(pattern, {
+      for await (const f of glob(patterns, {
         cwd: root,
         exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name),
       })) {
@@ -250,22 +255,22 @@ export const listDirTool = defineTool({
           continue;
         }
         if (blocked.test(join(root, f))) continue;
-        out.push(f);
+        out.add(f);
         // One past the cap, so a listing with exactly 300 matches isn't reported as cut short.
-        if (out.length > LIST_MATCH_CAP) break;
+        if (out.size > LIST_MATCH_CAP) break;
       }
-      const capped = out.length > LIST_MATCH_CAP;
-      if (capped) out.length = LIST_MATCH_CAP;
+      const capped = out.size > LIST_MATCH_CAP;
+      const shown = [...out].slice(0, LIST_MATCH_CAP);
       const note =
         (outside
           ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
           : '') +
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();
-      const skipped = out.length ? '' : skippedFolderNote(pattern);
+      const skipped = shown.length ? '' : (patterns.map(skippedFolderNote).find(Boolean) ?? '');
       return {
-        output: (out.sort().join('\n') || `No matches.${skipped}`) + note,
-        summary: countOf(out.length, 'match', 'matches'),
+        output: (shown.sort().join('\n') || `No matches.${skipped}`) + note,
+        summary: countOf(shown.length, 'match', 'matches'),
       };
     }
     const lines: string[] = [];
@@ -310,17 +315,27 @@ export const grepTool = defineTool({
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
+    const info = await stat(target).catch(() => undefined);
+    if (!info) {
+      const hint = hasWildcard(path)
+        ? ' Give a folder or file as path, and the pattern for file names as glob.'
+        : notFoundHint(path, ctx);
+      return { output: `Not found: ${path}.${hint}`, isError: true, summary: 'not found' };
+    }
     // rg passes over a pipe or device it meets in a folder, but reads one it is given, and never comes back.
-    const special = await specialKindAt(target);
+    const special = specialKind(info);
     if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
     const blocked = blockedFiles(ctx);
-    const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
-    if (glob) args.push(`--glob=${glob}`);
+    // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
+    const folder = info.isDirectory() ? target : dirname(target);
+    const root = within(ctx.cwd, folder) ? ctx.cwd : folder;
+    const which = rgGlobs(glob ?? '', root, folder).map((g) => `--glob=${g}`);
     const inRepo = inGitRepo(target);
-    if (!inRepo) args.push(...outsideGitFlags(target)); // after the model's glob: the last glob that matches wins
+    if (!inRepo) which.push(...outsideGitFlags(target)); // after the model's glob: the last glob that matches wins
     const nothingNote = inRepo ? HIDDEN_NOTE : OUTSIDE_GIT_NOTE;
+    const args = ['--json', '-m', String(PER_FILE_CAP + 1), ...which];
     const search = (flags: string[]) =>
-      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked, nothingNote);
+      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, root, ctx, blocked, nothingNote);
     // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
     // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
     const withCaseRetry = async (flags: string[]) => {
@@ -329,20 +344,54 @@ export const grepTool = defineTool({
       const loose = await search([...flags, '--ignore-case']);
       return loose.summary === 'no matches' ? r : { ...loose, output: `${CASE_NOTE}\n${loose.output}` };
     };
-    try {
-      return await withCaseRetry([]);
-    } catch (e) {
-      const err = e as RgError;
-      if (err.code === 'ENOENT') return grepFallback(pattern, target, ctx.cwd, blocked);
-      if (!isRegexParseError(err)) return rgFailure(err);
-      // "foo(" isn't a regex, but the model most likely meant the text. Search it as plain text and say so.
-      return withCaseRetry(['--fixed-strings']).then(
-        (r) => ({ ...r, output: `${PLAIN_TEXT_NOTE}\n${r.output}` }),
-        rgFailure,
-      );
-    }
+    const found = await searchAsMeant(withCaseRetry);
+    if (found === 'no rg') return grepFallback(pattern, target, ctx.cwd, blocked);
+    if (!glob || found.summary !== 'no matches' || (await hasFile([...which, '--', target], root, ctx.signal)))
+      return found;
+    return {
+      output: `No file matches the glob "${glob}", so nothing was searched. Write it like "*.ts" or "src/**/*.ts"; to search one folder, give it as path.\n${nothingNote}`,
+      summary: 'no file matches the glob',
+    };
   },
 });
+
+/** Whether a path the model gave is really a glob. "[" is left out: it is in ordinary folder names ("[id]"). */
+const hasWildcard = (path: string) => /[*?{]/.test(path);
+
+type GrepResult = { output: string; summary?: string; isError?: boolean };
+
+/**
+ * Runs `search` (which takes rg's extra flags) with the pattern read as a regex, then in the ways it may have been
+ * meant when rg can't compile it. 'no rg' when rg isn't installed.
+ */
+async function searchAsMeant(search: (flags: string[]) => Promise<GrepResult>): Promise<GrepResult | 'no rg'> {
+  let failed: RgError;
+  try {
+    return await search([]);
+  } catch (e) {
+    failed = e as RgError;
+  }
+  if (failed.code === 'ENOENT') return 'no rg';
+  if (!isRegexParseError(failed)) return rgFailure(failed);
+  // rg names its other engine for a pattern only that one runs: "needle(?!Bar)", which as plain text finds nothing.
+  if (/--pcre2 flag/.test(failed.stderr ?? '')) {
+    try {
+      return await search(['--pcre2']);
+    } catch (e) {
+      // A build of rg without that engine, or a pattern that isn't valid for it either, goes on as plain text.
+      if (!/regex parse error|PCRE2/.test((e as RgError).stderr ?? '')) return rgFailure(e);
+    }
+  }
+  // "foo(" isn't a regex, but the model most likely meant the text. Search it as plain text and say so.
+  return search(['--fixed-strings']).then((r) => ({ ...r, output: `${PLAIN_TEXT_NOTE}\n${r.output}` }), rgFailure);
+}
+
+/** Whether rg has any file to search with `args`. True when rg can't say, so the glob isn't blamed for that. */
+const hasFile = (args: string[], root: string, signal: AbortSignal): Promise<boolean> =>
+  runRg(['--files', '--quiet', ...args], root, signal).then(
+    () => true,
+    (e: RgError) => e.code !== 1,
+  );
 
 /**
  * Whether `abs` is in a git repository, told as rg tells it: by a .git in the folder or one above it (a file, not a
@@ -387,13 +436,14 @@ const isRegexParseError = (err: RgError) => err.code === 2 && /regex parse error
 const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e), isError: true });
 
 /**
- * Runs rg with `args` and formats its matches as file:line:text, leaving out files the deny or ask rules cover. The
- * first search and the plain-text retry both come through here, so their filtering can't differ. Rejects when rg fails
- * (exit 1 means no matches, not a failure). `nothingNote` follows "No matches.": it says what wasn't searched.
+ * Runs rg in `root` with `args` and formats its matches as file:line:text, leaving out files the deny or ask rules
+ * cover. The first search and its retries all come through here, so their filtering can't differ. Rejects when rg
+ * fails (exit 1 means no matches, not a failure). `nothingNote` follows "No matches.": it says what wasn't searched.
  */
 async function searchWithRg(
   args: string[],
   target: string,
+  root: string,
   ctx: { cwd: string; signal: AbortSignal },
   blocked: ReturnType<typeof blockedFiles>,
   nothingNote: string,
@@ -401,7 +451,7 @@ async function searchWithRg(
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
   // (--max-columns doesn't apply to --json, so runRg shrinks long lines while reading and rgMatches cuts to 300.)
-  const { stdout, unreadable, stopped, dropped } = await runRg(args, ctx.cwd, ctx.signal).then(
+  const { stdout, unreadable, stopped, dropped } = await runRg(args, root, ctx.signal).then(
     (r) => ({ stdout: r.stdout, unreadable: [] as string[], stopped: r.stopped, dropped: r.dropped }),
     (e: RgError & { stdout?: string }) => {
       if (e.code === 1) return { stdout: '', unreadable: [] as string[], stopped: false, dropped: 0 };
@@ -415,7 +465,7 @@ async function searchWithRg(
   const perFile = new Map<string, number>();
   const overCap: string[] = [];
   for (const m of rgMatches(stdout)) {
-    if (blocked.test(resolve(ctx.cwd, m.file))) continue;
+    if (blocked.test(resolve(root, m.file))) continue;
     // One file searched on its own: show only line numbers, as rg does.
     const shown = m.file.startsWith(`${ctx.cwd}/`) ? m.file.slice(ctx.cwd.length + 1) : m.file;
     const seen = (perFile.get(m.file) ?? 0) + 1;
@@ -430,7 +480,7 @@ async function searchWithRg(
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
   const skipped = unreadableNote(
     unreadable
-      .map((p) => resolve(ctx.cwd, p)) // rg prints paths as it reached them; the rules need absolute ones
+      .map((p) => resolve(root, p)) // rg prints paths as it reached them; the rules need absolute ones
       .filter((p) => !blocked.test(p))
       .map((p) => shownPath(ctx.cwd, p)),
   );

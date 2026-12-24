@@ -1,0 +1,165 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { grepTool, listDirTool } from '../src/tools/fs';
+import { rgGlobs, splitGlobs } from '../src/tools/globs';
+import type { ToolResult } from '../src/tools/registry';
+import { realTempDir, toolCtx } from './helpers';
+
+/** These cases are about ripgrep's behaviour; without rg, grep uses its own walk (CI's ubuntu image has no rg). */
+const hasRg = spawnSync('rg', ['--version']).status === 0;
+
+/** A git project with "needle" in each of `files`. */
+function project(...files: string[]) {
+  const dir = realTempDir('globs');
+  mkdirSync(join(dir, '.git'));
+  for (const f of files) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), 'needle\n');
+  }
+  return dir;
+}
+
+type Ctx = Record<string, unknown>;
+const grep = async (dir: string, args: Record<string, unknown>, ctx: Ctx = {}) =>
+  (await grepTool.run({ pattern: 'needle', ...args } as never, { ...toolCtx(dir), ...ctx } as never)) as ToolResult;
+const list = async (dir: string, args: Record<string, unknown>, ctx: Ctx = {}) =>
+  (await listDirTool.run(args as never, { ...toolCtx(dir), ...ctx } as never)) as ToolResult;
+
+/** The files with a match, sorted. */
+const found = async (dir: string, args: Record<string, unknown>) =>
+  (await grep(dir, args)).output
+    .split('\n')
+    .map((l) => l.replace(/:\d+:needle$/, ''))
+    .sort();
+
+describe('splitGlobs', () => {
+  it.each([
+    ['*.ts', ['*.ts']],
+    ['*.{ts,tsx}', ['*.{ts,tsx}']],
+    ['*.@(ts|tsx)', ['*.@(ts|tsx)']],
+    ['*.ts,*.tsx', ['*.ts,*.tsx', '*.ts', '*.tsx']],
+    ['*.ts, *.{js,jsx}', ['*.ts, *.{js,jsx}', '*.ts', '*.{js,jsx}']],
+    ['*.ts|*.tsx', ['*.ts|*.tsx', '*.ts', '*.tsx']],
+    ['*.ts  !*.test.ts', ['*.ts  !*.test.ts', '*.ts', '!*.test.ts']],
+    ['My Notes/*.md', ['My Notes/*.md']],
+    ['', []],
+  ])('splits %j', (text, parts) => {
+    expect(splitGlobs(text)).toEqual(parts);
+  });
+});
+
+describe('rgGlobs', () => {
+  it('reads a glob with a folder in it from the searched folder too, whose name can hold brackets', () => {
+    expect(rgGlobs('utils/*.ts', '/p', '/p/src')).toEqual(['utils/*.ts', 'src/utils/*.ts']);
+    expect(rgGlobs('!a/*.ts', '/p', '/p/app/[id]')).toEqual(['!a/*.ts', '!app/\\[id\\]/a/*.ts']);
+    expect(rgGlobs('utils/*.ts', '/p', '/p')).toEqual(['utils/*.ts']);
+    expect(rgGlobs('*.ts', '/p', '/p/src')).toEqual(['*.ts']);
+    expect(rgGlobs('**/a/*.ts', '/p', '/p/src')).toEqual(['**/a/*.ts']);
+  });
+});
+
+describe.skipIf(!hasRg)('grep with a glob as models write it (#366)', () => {
+  const files = ['src/utils/a.ts', 'src/b.tsx', 'c.py'];
+
+  it.each([
+    ['*.ts,*.tsx', ['src/b.tsx', 'src/utils/a.ts']],
+    ['*.ts, *.tsx', ['src/b.tsx', 'src/utils/a.ts']],
+    ['*.ts *.tsx', ['src/b.tsx', 'src/utils/a.ts']],
+    ['*.ts|*.tsx', ['src/b.tsx', 'src/utils/a.ts']],
+    ['*.{ts,tsx}', ['src/b.tsx', 'src/utils/a.ts']],
+    ['*.{ts,tsx},!a.*', ['src/b.tsx']],
+    ['.ts', ['src/utils/a.ts']],
+    ['./src/**/*.ts', ['src/utils/a.ts']],
+    ['DIR/src/**/*.ts', ['src/utils/a.ts']],
+  ])('searches the files it means: %s', async (glob, expected) => {
+    const dir = project(...files);
+    expect(await found(dir, { glob: glob.replace('DIR', dir) })).toEqual(expected);
+  });
+
+  it('reads it from path as well as from the project', async () => {
+    const dir = project(...files, 'app/[id]/x/p.ts');
+    for (const glob of ['utils/*.ts', './utils/*.ts', 'src/utils/*.ts', 'src/**/*.ts'])
+      expect(await found(dir, { path: 'src', glob })).toEqual(['src/utils/a.ts']);
+    expect(await found(dir, { path: 'app/[id]', glob: 'x/*.ts' })).toEqual(['app/[id]/x/p.ts']);
+  });
+
+  it('reads it from a path outside the project', async () => {
+    const [dir, other] = [project('c.py'), project(...files)];
+    const at = join(other, 'src/utils/a.ts');
+    expect(await found(dir, { path: other, glob: 'src/utils/*.ts' })).toEqual([at]);
+    expect(await found(dir, { path: join(other, 'src'), glob: 'utils/*.ts' })).toEqual([at]);
+  });
+
+  it.each(['src/', 'src', '*.rs', 'lib/**/*.ts'])('says that no file matches %s', async (glob) => {
+    const r = await grep(project(...files), { glob });
+    expect(r.output).toMatch(`No file matches the glob "${glob}", so nothing was searched.`);
+    expect(r.output).toContain('give it as path');
+    expect(r.isError).toBeFalsy();
+  });
+
+  it('says "No matches" when files matched the glob and the text is not in them', async () => {
+    const r = await grep(project(...files), { pattern: 'absent', glob: '*.ts' });
+    expect(r.output).toMatch(/^No matches\.\n/);
+  });
+
+  it('still leaves out files the deny rules cover', async () => {
+    const dir = project(...files);
+    const r = await grep(
+      dir,
+      { glob: '*.ts,*.tsx' },
+      { readBlocked: (_: string, abs: string) => abs.endsWith('.tsx') },
+    );
+    expect(r.output).toContain('src/utils/a.ts:1');
+    expect(r.output).not.toContain('b.tsx');
+  });
+
+  it('runs a pattern with look-around as a regex', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'a.ts'), 'const needle = 1;\nneedleBar\n');
+    expect((await grep(dir, { pattern: 'needle(?!Bar)' })).output).toBe('a.ts:1:const needle = 1;');
+    expect((await grep(dir, { pattern: '(?<=const )needle' })).output).toBe('a.ts:1:const needle = 1;');
+    expect((await grep(dir, { pattern: 'const needle = (' })).output).toMatch(/^Searched as plain text/);
+  });
+
+  it('says that a path does not exist', async () => {
+    const dir = project(...files);
+    const r = await grep(dir, { path: 'src/**/*.ts' });
+    expect(r).toMatchObject({ isError: true, summary: 'not found' });
+    expect(r.output).toBe(
+      'Not found: src/**/*.ts. Give a folder or file as path, and the pattern for file names as glob.',
+    );
+    expect((await grep(dir, { path: 'lib/a.ts' })).output).toBe('Not found: lib/a.ts. Did you mean: src/utils/a.ts?');
+  });
+});
+
+describe('list_dir (#366)', () => {
+  it('lists the files of every pattern in a list, each once', async () => {
+    const dir = project('src/a.ts', 'src/b.tsx', 'c.py');
+    expect((await list(dir, { pattern: '**/*.ts,**/*.tsx' })).output).toBe('src/a.ts\nsrc/b.tsx');
+    expect((await list(dir, { pattern: '**/*.ts, src/*' })).output).toBe('src/a.ts\nsrc/b.tsx');
+  });
+
+  it('asks when any pattern in a list leads outside or to a secret folder', () => {
+    const dir = project('a.ts');
+    const ask = (args: Record<string, unknown>) => listDirTool.alwaysAsk?.(args as never, toolCtx(dir) as never);
+    for (const pattern of ['*.ts,/etc/*', '*.ts|~/x/*', '*.ts *.js ../*'])
+      expect(ask({ pattern }), pattern).toMatch(/reaches outside/);
+    expect(ask({ path: '~', pattern: 'notes.txt,.ssh/*' })).toMatch(/SSH keys/);
+    expect(ask({ pattern: '*.ts,*.tsx' })).toBeUndefined();
+  });
+
+  it('says that a folder does not exist, as an error', async () => {
+    const dir = project('src/a.ts');
+    expect(await list(dir, { path: 'lib' })).toMatchObject({
+      output: 'Folder not found: lib.',
+      isError: true,
+      summary: 'not found',
+    });
+    expect((await list(dir, { path: 'src/**/*.ts' })).output).toBe(
+      'Folder not found: src/**/*.ts. Give the folder as path and the glob as pattern.',
+    );
+    expect(await list(dir, { path: 'src/a.ts' })).toMatchObject({ isError: true, summary: 'is a file' });
+  });
+});
