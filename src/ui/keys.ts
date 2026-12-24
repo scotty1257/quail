@@ -52,8 +52,8 @@ export function guarded(run: () => Promise<void> | void, report: (message: strin
 
 /**
  * What esc does at the prompt level. The input box's own modes (dictation, ctrl+r history search), an approval and a
- * picker take esc first, so it only interrupts a running turn when none of them is open. Before the turn, while the
- * server is asked about a message's image (`asking`), it takes the message back; idle, it stops reading aloud.
+ * picker take esc first, so it only interrupts a running turn when none of them is open. Before the turn, while a
+ * message or command is still being readied (`readying`), it takes that back; idle, it stops reading aloud.
  */
 export function escapeAction(o: {
   busy: boolean;
@@ -61,12 +61,12 @@ export function escapeAction(o: {
   picker: boolean;
   dictating: boolean;
   searching: boolean;
-  asking?: boolean;
+  readying?: boolean;
   suggesting?: boolean;
 }): 'abort' | 'take-back' | 'stop-speaking' | 'none' {
   if (o.dictating || o.searching) return 'none';
   if (o.busy) return o.approval || o.picker ? 'none' : 'abort';
-  if (o.asking) return o.picker || o.suggesting ? 'none' : 'take-back';
+  if (o.readying) return o.picker || o.suggesting ? 'none' : 'take-back';
   return 'stop-speaking';
 }
 
@@ -101,9 +101,9 @@ export function usePromptKeys(o: {
   cancelEdit?: () => void;
   history: RefObject<string[]>;
   enqueue: (f: Followup) => void;
-  /** Whether a message waits, with nothing running, for the server to say whether the model sees images. */
-  isAsking: () => boolean;
-  /** Takes that message back into the prompt box. */
+  /** Whether a message or command waits, with nothing running, until it is ready to send (see Readying). */
+  isReadying: () => boolean;
+  /** Takes it back into the prompt box. */
   takeBack: () => void;
   /** The prompt's suggestion list is open: esc closes it first. */
   suggesting?: boolean;
@@ -172,7 +172,7 @@ export function usePromptKeys(o: {
           picker: o.picker,
           dictating: !!o.dictating,
           searching: !!o.searching,
-          asking: o.isAsking(),
+          readying: o.isReadying(),
           suggesting: o.suggesting,
         });
         if (act === 'take-back') return o.takeBack();
@@ -189,7 +189,7 @@ export function usePromptKeys(o: {
           return;
         }
         if (o.picker) return o.closePicker();
-        if (o.isAsking()) return o.takeBack();
+        if (o.isReadying()) return o.takeBack();
         if (armed()) {
           // The hint goes first, in a frame of its own: inline, the last frame drawn stays in the terminal.
           setExitArmed(false);

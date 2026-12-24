@@ -408,8 +408,7 @@ describe('typing an MCP prompt command', () => {
       notice: vi.fn(),
       md: vi.fn(),
       enqueue: vi.fn(),
-      prepare: vi.fn(),
-      written: vi.fn(),
+      settle: vi.fn(() => true),
       abortRef: { current: null },
       setBusy: vi.fn(),
       setPhase: vi.fn(),
@@ -418,21 +417,21 @@ describe('typing an MCP prompt command', () => {
     } as unknown as SlashHost;
   }
 
-  it('sends the fetched prompt as a turn that shows what was typed', async () => {
+  it('keeps a place for the prompt as it was typed, and sends what the server gives from there', async () => {
     expect(mcpPromptCommands().map((c) => c.name)).toEqual(['/fake:greet', '/fake:review']);
     const host = fakeHost();
     await runSlash('/fake:greet bob', host);
-    expect(host.runTurn).toHaveBeenCalledWith(
-      'Say hello to bob.',
-      expect.objectContaining({ display: '/fake:greet bob', typed: '/fake:greet bob' }),
-    );
+    const typed = { display: '/fake:greet bob', typed: '/fake:greet bob', line: '/fake:greet bob' };
+    const [place] = vi.mocked(host.enqueue).mock.calls[0];
+    expect(place).toMatchObject({ ...typed, readying: { waitsFor: 'command' } });
+    expect(host.settle).toHaveBeenCalledWith(place, { ...typed, text: 'Say hello to bob.' });
     expect(host.notice).not.toHaveBeenCalled();
   });
 
   it('warns with the usage line and starts no turn when an argument is missing', async () => {
     const host = fakeHost();
     await runSlash('/fake:greet', host);
-    expect(host.runTurn).not.toHaveBeenCalled();
+    expect(host.settle).toHaveBeenCalledWith(expect.objectContaining({ typed: '/fake:greet' }), undefined);
     expect(host.notice).toHaveBeenCalledWith(expect.stringContaining('Usage: /fake:greet <name> [style]'), 'warn');
   });
 

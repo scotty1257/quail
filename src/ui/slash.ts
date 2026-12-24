@@ -4,7 +4,6 @@ import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
-import { INTERRUPTED } from '../interaction/strip';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, type PromptCommand, promptCommandNamed } from '../mcp/prompts';
 import { flushCapture } from '../memory/capture';
@@ -21,7 +20,6 @@ import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
-import type { Phase } from './turn';
 
 export {
   type EditPrompt,
@@ -158,11 +156,14 @@ export function commandHostFor(
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
     working: async (phase, run) => {
       const stop = new AbortController();
-      holdFor(h, stop, phase);
+      h.abortRef.current = stop;
+      h.setBusy(true);
+      h.setPhase(phase);
       try {
         return await run(stop.signal);
       } finally {
-        release(h, stop);
+        if (h.abortRef.current === stop) h.abortRef.current = null;
+        h.setBusy(false);
         h.drainQueue();
       }
     },
@@ -264,20 +265,6 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   await command.run({ ...host, cmd, args, arg, rest });
 }
 
-type Held = Pick<SlashHost, 'abortRef' | 'setBusy' | 'setPhase'>;
-
-/** A command holds the conversation while it works, until `release`: quail is busy, and Esc aborts `stop`. */
-export function holdFor(host: Held, stop: AbortController, phase: Phase): void {
-  host.abortRef.current = stop;
-  host.setBusy(true);
-  host.setPhase(phase);
-}
-
-function release(host: Held, stop: AbortController): void {
-  if (host.abortRef.current === stop) host.abortRef.current = null;
-  host.setBusy(false);
-}
-
 /** Runs a command's message as a turn, after whatever runs now. */
 function send(host: SlashHost, f: Followup): void {
   if (host.busy()) host.enqueue(f);
@@ -285,36 +272,24 @@ function send(host: SlashHost, f: Followup): void {
 }
 
 /**
- * Writes the message of a command that takes a moment, and runs it in the place the command was typed: what is typed
- * meanwhile waits behind it. With nothing running the command holds the conversation, so Esc stops it; else its line
- * waits among the follow-ups, and holds the conversation once its turn comes (drainNext). A command that fails or is
- * stopped gives its place up, and what waits goes on, as after a turn.
+ * Writes the message of a command that takes a moment, and runs it in the place the command was typed (Followup): until
+ * then the command is on screen, Esc takes it back, and what is typed meanwhile waits behind it. One that fails gives
+ * its place up.
  */
 async function write(
   host: SlashHost,
   typed: Omit<Followup, 'text'>,
   work: (signal: AbortSignal) => Promise<{ text: string; notice?: string } | { error: string }>,
 ): Promise<void> {
-  const writing = new AbortController();
-  const place = { ...typed, text: '', writing };
-  if (host.busy()) host.enqueue(place);
-  else {
-    host.prepare(place);
-    holdFor(host, writing, 'preparing');
-  }
-  const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e: Error) => ({
-    error: e.message,
-  }));
-  const f = written && 'text' in written ? { ...typed, text: written.text } : undefined;
-  const next = host.abortRef.current === writing;
-  if (written && 'error' in written) host.notice(written.error, 'warn');
-  else if (written?.notice) host.notice(written.notice, 'warn');
-  else if (!written && next) host.notice(INTERRUPTED, 'warn');
-  host.written(writing, f);
-  if (!next) return;
-  release(host, writing);
-  if (f) void host.runTurn(f.text, f);
-  else host.drainQueue();
+  const stop = new AbortController();
+  const place: Followup = { ...typed, text: '', readying: { waitsFor: 'command', stop } };
+  host.enqueue(place);
+  const written = await unlessStopped(stop.signal, () => work(stop.signal)).catch((e: Error) => ({ error: e.message }));
+  // Taken back to edit, or quail is leaving, which says that it was not sent.
+  if (!written || stop.signal.aborted) return;
+  const wrong = 'error' in written ? written.error : written.notice;
+  if (wrong) host.notice(wrong, 'warn');
+  host.settle(place, 'text' in written ? { ...typed, text: written.text } : undefined);
 }
 
 /** The skill a typed word runs, unless a built-in or custom command takes its name. */

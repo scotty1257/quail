@@ -83,10 +83,11 @@ export interface SlashContext {
   abortRef: RefObject<AbortController | null>;
   drainQueue: () => void;
   enqueue: (f: Followup) => void;
-  /** A command holds the conversation while its message is written (FollowupQueue.prepare). */
-  prepare: (f: Followup) => void;
-  /** The message of a command is written, or won't be (FollowupQueue.written). */
-  written: (writing: AbortController, f?: Followup) => void;
+  /**
+   * The follow-up in `place` is ready to go as `ready`, or won't be sent: the next one starts, when it can. False when
+   * it had been taken back meanwhile (FollowupQueue.settle).
+   */
+  settle: (place: Followup, ready?: Followup) => boolean;
   runTurn: (text: string, opts?: TurnOptions) => Promise<void>;
   submitMessage: (text: string) => Promise<void>;
   stdout: NodeJS.WriteStream;

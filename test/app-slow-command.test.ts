@@ -7,15 +7,33 @@ import { createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { FollowupQueue } from '../src/interaction/followups';
+import type * as Mcp from '../src/mcp';
+import { promptCommands } from '../src/mcp/prompts';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, held } from './fake-ollama';
 import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * A custom command whose shell part takes a moment, in the terminal app: what is typed after it runs after it. /slow
- * waits until the test opens its gate.
+ * waits until the test opens its gate, and the MCP prompt /files:summary until `serverAnswers`.
  */
+let serverAnswers = Promise.resolve();
+vi.mock('../src/mcp', async (original) => ({
+  ...(await original<typeof Mcp>()),
+  mcpPromptCommands: () =>
+    promptCommands([
+      {
+        name: 'files',
+        prompts: [{ name: 'summary' }],
+        getPrompt: async () => {
+          await serverAnswers;
+          return 'Sum up the files.';
+        },
+      },
+    ]),
+}));
+
 const fake = new FakeOllama();
 let cwd = '';
 let quit: (() => Promise<void>) | undefined;
@@ -36,6 +54,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   fake.reset();
+  serverAnswers = Promise.resolve();
   cwd = mkdtempSync(join(tmpdir(), 'quail-app-slow-cwd-'));
 });
 afterEach(async () => {
@@ -56,6 +75,9 @@ const until = (check: () => boolean, what: string) =>
     { timeout: 10_000, interval: 20 },
   );
 const started = () => until(() => existsSync(join(cwd, 'started')), 'the shell part');
+
+/** What the row of a command says while its message is being written. */
+const PREPARING = 'preparing the command: ';
 
 /** What each request asked last, oldest first. */
 const asked = () =>
@@ -96,6 +118,7 @@ async function openApp() {
   };
   await wait(200);
   return {
+    session,
     followups,
     screen: () => screen,
     press: (key: string) => stdin.push(key),
@@ -116,7 +139,8 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     await app.type('/slow ');
     await started();
     await app.type('after');
-    await until(() => app.followups.length === 1, 'the message to wait');
+    await until(() => app.followups.length === 2, 'the message to wait');
+    expect(app.screen()).toContain('queued: after');
     expect(fake.requests).toHaveLength(0);
     openGate();
     await until(() => fake.requests.length === 2, 'both turns');
@@ -136,7 +160,8 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     await app.type('/slow ');
     await app.type('after');
     expect(app.followups.waiting()).toEqual(['/slow ', 'after']);
-    await until(() => app.followups.length === 1, 'the command’s turn to come');
+    expect(app.screen()).toContain('queued: /slow');
+    await until(() => app.screen().includes(`${PREPARING}/slow`), 'the command’s turn to come');
     await wait(100);
     expect(asked()).toEqual(['first']);
     openGate();
@@ -156,7 +181,7 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     }
     await app.type('/slow ');
     await started();
-    if (before.length) await until(() => app.followups.length === 0, 'the command’s turn to come');
+    await until(() => app.screen().includes(`${PREPARING}/slow`), 'the command’s turn to come');
     await app.type('after');
     await app.type('/exit');
     await app.closed();
@@ -164,7 +189,7 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     expect(asked()).toEqual(before);
   });
 
-  it('stops with Escape, and what is typed after it goes', { timeout: 20_000 }, async () => {
+  it('comes back to the prompt with Escape, and what is typed after it goes', { timeout: 20_000 }, async () => {
     const app = await openApp();
     fake.script = [{ content: 'Yes.' }];
     await app.type('/slow ');
@@ -175,6 +200,38 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     openGate();
     await wait(100);
     expect(asked()).toEqual(['after']);
-    expect(app.screen()).toContain('Interrupted');
+    expect(app.screen()).toContain('› /slow');
+    expect(app.screen()).not.toContain(PREPARING);
+  });
+
+  it('stays out of a new conversation, which has to wait for it', { timeout: 20_000 }, async () => {
+    const app = await openApp();
+    const before = app.session.id;
+    await app.type('/slow ');
+    await started();
+    await app.type('/clear');
+    await until(() => app.screen().includes('/clear has to wait until quail is done'), 'the refusal');
+    openGate();
+    await until(() => fake.requests.length === 1, 'the command’s turn');
+    expect(app.session.id).toBe(before);
+  });
+});
+
+describe('an MCP prompt whose server takes a moment, in the terminal', () => {
+  it('is on screen with why it waits, and Escape brings it back', { timeout: 20_000 }, async () => {
+    const app = await openApp();
+    const server = held();
+    serverAnswers = server.until;
+    await app.type('/files:summary ');
+    await until(() => app.screen().includes(`${PREPARING}/files:summary`), 'the command on screen');
+    expect(app.screen()).toContain('esc to edit');
+    app.press('\x1b');
+    await until(() => app.screen().includes('› /files:summary'), 'the command in the prompt');
+    server.release();
+    await wait(100);
+    expect(fake.requests).toHaveLength(0);
+    app.press('\r');
+    await until(() => fake.requests.length === 1, 'the prompt, sent again');
+    expect(JSON.stringify(fake.requests[0])).toContain('Sum up the files.');
   });
 });

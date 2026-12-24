@@ -8,15 +8,14 @@ describe('follow-up queue', () => {
     q.push({ text: 'review body', display: '/review', line: '/review', model: 'big:9b', think: true });
     const turn = vi.fn();
     const shell = vi.fn();
-    const hold = vi.fn();
-    expect(drainNext(q, { turn, shell, hold })).toBe(true);
+    expect(drainNext(q, { turn, shell })).toBe(true);
     expect(turn).toHaveBeenLastCalledWith('what is this?', {
       display: 'what is this?  📎 a.png',
       images: ['/tmp/a.png'],
       model: undefined,
       think: undefined,
     });
-    expect(drainNext(q, { turn, shell, hold })).toBe(true);
+    expect(drainNext(q, { turn, shell })).toBe(true);
     expect(turn).toHaveBeenLastCalledWith('review body', {
       display: '/review',
       images: undefined,
@@ -24,7 +23,7 @@ describe('follow-up queue', () => {
       model: 'big:9b',
       think: true,
     });
-    expect(drainNext(q, { turn, shell, hold })).toBe(false);
+    expect(drainNext(q, { turn, shell })).toBe(false);
     expect(shell).not.toHaveBeenCalled();
   });
   it('runs a queued !cmd in the shell instead of sending it to the model', () => {
@@ -33,22 +32,22 @@ describe('follow-up queue', () => {
     expect(q.labels()).toEqual(['! npm test']);
     const turn = vi.fn();
     const shell = vi.fn();
-    const hold = vi.fn();
-    drainNext(q, { turn, shell, hold });
+    drainNext(q, { turn, shell });
     expect(shell).toHaveBeenCalledWith('npm test');
     expect(turn).not.toHaveBeenCalled();
   });
   describe('a message that is still being readied', () => {
-    const run = () => ({ turn: vi.fn(), shell: vi.fn(), hold: vi.fn() });
+    const run = () => ({ turn: vi.fn(), shell: vi.fn() });
+    const readying = (waitsFor: 'images' | 'command' = 'images') => ({ waitsFor, stop: new AbortController() });
 
     it('keeps its place: nothing behind it starts first, and it starts as it was readied', () => {
       const q = new FollowupQueue();
-      const place = { text: 'see @a.png', readying: true };
+      const place = { text: 'see @a.png', readying: readying() };
       q.push(place);
       q.push({ text: 'second' });
       const to = run();
       expect(drainNext(q, to)).toBe(false);
-      expect(q.isReadying).toBe(true);
+      expect(q.waitsFor).toBe('images');
       expect(q.labels()).toEqual(['see @a.png', 'second']);
       expect(q.settle(place, { text: 'see @a.png', images: ['AAAA'] })).toBe(true);
       expect(drainNext(q, to)).toBe(true);
@@ -58,17 +57,29 @@ describe('follow-up queue', () => {
 
     it('leaves the queue when it is refused', () => {
       const q = new FollowupQueue();
-      const place = { text: 'see @a.png', readying: true };
+      const place = { text: 'see @a.png', readying: readying() };
       q.push(place);
       q.push({ text: 'second' });
       expect(q.settle(place, undefined)).toBe(true);
       expect(q.labels()).toEqual(['second']);
-      expect(q.isReadying).toBe(false);
+      expect(q.waitsFor).toBeUndefined();
+    });
+
+    it('can be ready before its turn, and then goes from its place', () => {
+      const q = new FollowupQueue();
+      const place = { text: '', display: '/diff', readying: readying('command') };
+      for (const f of [{ text: 'first' }, place, { text: 'last' }]) q.push(f);
+      expect(q.waitsFor).toBeUndefined();
+      q.settle(place, { text: 'the diff', display: '/diff' });
+      expect(q.labels()).toEqual(['first', '/diff', 'last']);
+      const to = run();
+      while (drainNext(q, to));
+      expect(to.turn.mock.calls.map(([text]) => text)).toEqual(['first', 'the diff', 'last']);
     });
 
     it('comes back as it was typed, and is not sent when it is ready after that', () => {
       const q = new FollowupQueue();
-      const place = { text: 'the pasted text', typed: '[pasted #1 · 9 lines]', readying: true };
+      const place = { text: 'the pasted text', typed: '[pasted #1 · 9 lines]', readying: readying() };
       q.push(place);
       expect(q.takeBack()).toBe('[pasted #1 · 9 lines]');
       expect(q.settle(place, { text: 'the pasted text' })).toBe(false);
@@ -78,45 +89,26 @@ describe('follow-up queue', () => {
     it('is the only one that comes back this way', () => {
       const q = new FollowupQueue();
       q.push({ text: 'ready' });
-      q.push({ text: 'see @a.png', readying: true });
+      q.push({ text: 'see @a.png', readying: readying() });
       expect(q.takeBack()).toBeUndefined();
       expect(q.length).toBe(2);
     });
+
+    it('stops waiting when it is taken back, or when quail leaves, which still lists it as not sent', () => {
+      const q = new FollowupQueue();
+      const [first, second] = [readying('command'), readying('command')];
+      q.push({ text: '', display: '/diff', typed: '/diff ', readying: first });
+      q.push({ text: 'between' });
+      q.push({ text: '', display: '/log', typed: '/log ', readying: second });
+      expect(q.recall()).toBe('/log ');
+      expect(second.stop.signal.aborted).toBe(true);
+      expect(first.stop.signal.aborted).toBe(false);
+      q.stop();
+      expect(first.stop.signal.aborted).toBe(true);
+      expect(q.waiting()).toEqual(['/diff ', 'between']);
+    });
   });
 
-  it('keeps the place of a command still being written, and lets nothing go before it', () => {
-    const q = new FollowupQueue();
-    const writing = new AbortController();
-    q.push({ text: '', display: '/diff', typed: '/diff', writing });
-    q.push({ text: 'after' });
-    expect(q.labels()).toEqual(['/diff', 'after']);
-    const run = { turn: vi.fn(), shell: vi.fn(), hold: vi.fn() };
-    drainNext(q, run);
-    expect(run.hold).toHaveBeenCalledWith(writing);
-    expect(run.turn).not.toHaveBeenCalled();
-    // On its turn it no longer waits behind anything, but it was not sent either.
-    expect(q.labels()).toEqual(['after']);
-    expect(q.waiting()).toEqual(['/diff', 'after']);
-    q.written(writing);
-    expect(q.waiting()).toEqual(['after']);
-    // Written before its turn came, it runs from its place; one that failed gives the place up.
-    const next = new AbortController();
-    q.push({ text: '', display: '/fails', writing: next });
-    q.written(next);
-    expect(q.labels()).toEqual(['after']);
-  });
-  it('fills the place with what was written, and ends the writing when it is taken back', () => {
-    const q = new FollowupQueue();
-    const [one, two] = [new AbortController(), new AbortController()];
-    q.push({ text: '', display: '/diff', writing: one });
-    q.push({ text: '', display: '/log', typed: '/log', writing: two });
-    q.written(one, { text: 'the diff', display: '/diff' });
-    expect(q.recall()).toBe('/log');
-    expect(two.signal.aborted).toBe(true);
-    const run = { turn: vi.fn(), shell: vi.fn(), hold: vi.fn() };
-    drainNext(q, run);
-    expect(run.turn).toHaveBeenCalledWith('the diff', expect.objectContaining({ display: '/diff' }));
-  });
   it('gives the newest follow-up back to edit', () => {
     const q = new FollowupQueue();
     q.push({ text: 'one' });
