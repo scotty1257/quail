@@ -154,6 +154,21 @@ function whySecret(abs: string, cwd: string): string | undefined {
 }
 
 /**
+ * Tells for a real path whether secretPathReason would ask about it, for a listing of `root` that meets many paths: the
+ * locations are worked out once and nothing is read from the disk. A location that `root` itself is in doesn't count:
+ * its listing was asked about, or the owner opened quail there.
+ */
+export function secretsIn(root: string, cwd: string): (real: string) => boolean {
+  const [base, project] = [foldCase(realRoot(root)), realRoot(cwd)];
+  const locations = secretLocations().filter((l) => !within(l.real, base));
+  return (real) => {
+    const key = foldCase(real);
+    if (locations.some((l) => key === l.real || key.startsWith(l.real + sep))) return true;
+    return ENV_FILE.test(basename(real)) && !within(project, real);
+  };
+}
+
+/**
  * Whether the last path segment of a shell word (`.env*`, `.e[n]v`, `.en?`, or a plain `.env`) could name an
  * environment file once the shell has expanded it. `*` and `?` never match a leading dot, so `*` and `?*.ts` can't;
  * `.`, a `[` class or a longer literal start can. Fails toward asking: any name that starts `.env.` counts.

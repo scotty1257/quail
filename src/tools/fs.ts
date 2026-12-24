@@ -19,7 +19,7 @@ import { headText, splitsPair } from '../util/text';
 import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
-import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
+import { displayPath, runsLaterReason, searchSecretReason, secretPathReason, secretsIn } from './sensitive';
 
 export { displayPath, secretPathReason };
 
@@ -87,11 +87,15 @@ function isUnaskedSecret(root: string, pattern: string, cwd: string): (at: strin
   const asked = looks.filter((l) => l.secret).map((l) => l.folder);
   if (secretPathReason(root, cwd)) asked.push(root);
   const folders = asked.flatMap((f) => [f, realTarget(f) ?? f]);
-  const isSecret = new Map<string, boolean>(); // by folder: the check reads many paths, and a folder can hold thousands
+  const isSecret = secretsIn('/', cwd); // from the top, so that every secret location counts
+  const known = new Map<string, boolean>(); // by folder, since one can hold thousands of matches
   return (at, real) => {
     const folder = dirname(at);
-    if (!isSecret.has(folder)) isSecret.set(folder, secretPathReason(folder, cwd) !== undefined);
-    return isSecret.get(folder)! && !folders.some((f) => within(f, at) || within(f, real));
+    if (!known.has(folder)) {
+      const leadsTo = realTarget(folder);
+      known.set(folder, leadsTo === undefined || isSecret(leadsTo));
+    }
+    return known.get(folder)! && !folders.some((f) => within(f, at) || within(f, real));
   };
 }
 
@@ -114,6 +118,12 @@ function lookOf(root: string, glob: string, cwd: string): { folder: string; secr
     outside: isOutside ? `the pattern ${pattern} reaches outside ${displayPath(cwd, root)}` : undefined,
   };
 }
+
+/** Says that a listing leaves out `n` names because the folder they are in is a secret one, or '' for none. */
+const secretNote = (n: number, one: string, many: string) =>
+  n
+    ? `\n(${countOf(n, one, many)} left out: in a folder that holds secrets. Give that folder as path to ask for it.)`
+    : '';
 
 /** How many matches a list_dir pattern shows before it says it stopped. */
 const LIST_MATCH_CAP = 300;
@@ -322,9 +332,7 @@ export const listDirTool = defineTool({
         (outside
           ? `\n(${countOf(outside, 'match', 'matches')} left out: outside ${displayPath(ctx.cwd, root)}, or led there by a symlink. Give the folder they are in as path to list it.)`
           : '') +
-        (secret
-          ? `\n(${countOf(secret, 'match', 'matches')} left out: in a folder that holds secrets. Give that folder as path to ask for it.)`
-          : '') +
+        secretNote(secret, 'match', 'matches') +
         (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
         blocked.note();
       const skipped = shown.length ? '' : (patterns.map(skippedFolderNote).find(Boolean) ?? '');
@@ -335,7 +343,10 @@ export const listDirTool = defineTool({
     }
     const lines: string[] = [];
     let count = 0;
-    async function walk(dir: string, d: number, indent: string) {
+    // A listing never follows a link below its root, so a folder's real path is its parent's and its name.
+    const isSecret = secretsIn(root, ctx.cwd);
+    let secret = 0;
+    async function walk(dir: string, real: string, d: number, indent: string) {
       let entries;
       try {
         entries = await readdir(dir, { withFileTypes: true });
@@ -350,12 +361,16 @@ export const listDirTool = defineTool({
         if (!e.isDirectory() && blocked.test(join(dir, e.name))) continue;
         count++;
         lines.push(`${indent}${e.name}${e.isDirectory() ? '/' : ''}`);
-        if (e.isDirectory() && d > 1) await walk(join(dir, e.name), d - 1, indent + '  ');
+        if (!e.isDirectory() || d <= 1) continue;
+        const at = join(real, e.name);
+        if (isSecret(at)) secret += (await readdir(at).catch(() => [])).length;
+        else await walk(join(dir, e.name), at, d - 1, indent + '  ');
       }
     }
-    await walk(root, depth, '');
+    await walk(root, realRoot(root), depth, '');
     if (count >= 400) lines.push('… (truncated)');
-    return { output: (lines.join('\n') || '(empty)') + blocked.note(), summary: countOf(count, 'entry', 'entries') };
+    const note = secretNote(secret, 'entry', 'entries') + blocked.note();
+    return { output: (lines.join('\n') || '(empty)') + note, summary: countOf(count, 'entry', 'entries') };
   },
 });
 
