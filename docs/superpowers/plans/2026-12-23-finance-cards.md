@@ -54,7 +54,7 @@ Each line has its test in the task named.
 Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 waits for the mockup's approval).
 **D** = 8.
 
-- [ ] **1. The payload.** Create `src/interaction/finance.ts` (dependency-light: the page imports it). Test:
+- [x] **1. The payload.** Create `src/interaction/finance.ts` (dependency-light: the page imports it). Test:
   `test/finance-display.test.ts`.
   - Types exactly as the spec's Data section: `FinanceRange`, `AssetKind`, `Quote`, `QuoteDisplay`, `CompanyDisplay`,
     and `type FinanceDisplay = QuoteDisplay | CompanyDisplay`. `Quote.series` holds 0 to 5 entries.
@@ -73,7 +73,7 @@ Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 wa
     `thinSeries` on 1,000 points gives 300 ending on the last; `rangeChange` on a flat and an empty series;
     `formatPrice(3565, 0)`, `(1.0689, 4)`, `(-37.63, 2)`.
 
-- [ ] **2. Yahoo and symbols.** Create `src/tools/finance/yahoo.ts`, `src/tools/finance/symbols.ts` and trimmed live
+- [x] **2. Yahoo and symbols.** Create `src/tools/finance/yahoo.ts`, `src/tools/finance/symbols.ts` and trimmed live
   captures in `test/fixtures/finance/` (`chart-aapl-1d.json`, `chart-gcf-1y.json`, `chart-7203t-1y.json`,
   `chart-eurusd-1mo.json`, `search-apple.json`, `search-gold.json`, `summary-aapl.json`). Tests:
   `test/finance-yahoo.test.ts`, `test/finance-symbols.test.ts`.
@@ -96,16 +96,16 @@ Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 wa
   - `resolveSymbol(text: string, signal: AbortSignal): Promise<string>` in the spec's order: `KNOWN_SYMBOLS` (the
     table, keyed by lower-case name with aliases such as "oil", "crude" and "wti"), `currencyPair(text)`, then
     `/^[A-Z0-9.^=-]{1,16}$/` as typed, then search. Nothing found throws `No market symbol found for "…". Try the
-    ticker.`
+    ticker.` (with `(tried GC=F)` when the symbol tried is not what was typed; see the spec for the rules the build added).
   - Tests: Review focus 1 and 2; "EUR/USD", "eurusd" and "eur usd" all give `EURUSD=X`; `aapl` in lower case goes to
     search, `AAPL` does not; the crumb is fetched once across two summaries and twice after a 401; `state` at four
     held times (before, during, after the session and at the weekend).
 
-- [ ] **3. Mockup (asks first).** `docs/superpowers/specs/2026-12-23-finance-cards-mockups/index.html`: the quote,
+- [x] **3. Mockup (asks first).** `docs/superpowers/specs/2026-12-23-finance-cards-mockups/index.html`: the quote,
   comparison and company cards with the fixture numbers, in light and dark and at phone width, using Covey's tokens.
   The author approves the look before task 7 starts. No product code.
 
-- [ ] **4. Engine path and protocol.** Modify `src/tools/registry.ts` (`ToolResult.finance`), `src/agent/toolcall.ts`
+- [x] **4. Engine path and protocol.** Modify `src/tools/registry.ts` (`ToolResult.finance`), `src/agent/toolcall.ts`
   (`ShownBeside`), `src/agent/toolrunner.ts` (copy, and drop on a failed call), `src/agent/request.ts`
   (`StoredMessage.finance`, `shownFinance()`, left out by `canonicalMessage`), `src/engine/protocol/events.ts`
   (`financeDisplaySchema`, a `z.strictObject` union on `kind`, in `toolResultSchema`), `src/engine/protocol/version.ts`
@@ -116,7 +116,7 @@ Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 wa
   `MAX_FRAME_BYTES`.
   - Consumes task 1's types and reader.
 
-- [ ] **5. The tools and the prompts.** Create `src/tools/finance/quote.ts` (`quoteTool`), `src/tools/finance/company.ts`
+- [x] **5. The tools and the prompts.** Create `src/tools/finance/quote.ts` (`quoteTool`), `src/tools/finance/company.ts`
   (`companyTool`) and `src/tools/finance.ts` (`export const financeTools = [quoteTool, companyTool]`). Modify
   `src/modes/index.ts` (both tools in ask and chat; the prompt lines at :283 and :305 name them; `webLine` at :271
   keeps "prices" for things you buy and sends market prices to `quote`), `src/modes/grounding.ts` (search=false for
@@ -138,7 +138,7 @@ Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 wa
     untouched; ask has 10 tools and chat 23.
   - Consumes tasks 1, 2 and 4.
 
-- [ ] **6. Terminal.** Create `src/ui/financelines.ts`; modify `src/ui/components.tsx` (`<FinanceCard>` beside
+- [x] **6. Terminal.** Create `src/ui/financelines.ts`; modify `src/ui/components.tsx` (`<FinanceCard>` beside
   `<WeatherCard>`, on the normal and the compact row). Test: `test/finance-lines.test.ts`.
   - `brailleChart(values: number[], width: number, rows: number): string[]`: 2×4 dots a cell, the last value in the
     last column; a flat series is a line through the middle; fewer than 2 values gives `[]`.
@@ -151,7 +151,7 @@ Waves: **A** = 1, 2 and 3 together. **B** = 4. **C** = 5, 6 and 7 together (7 wa
     no line is wider than `width`.
   - Consumes tasks 1 and 4.
 
-- [ ] **7. Page.** Create `web/src/finance.ts`, `web/src/views/LineChart.tsx`, `QuoteView.tsx` and `CompanyView.tsx`;
+- [x] **7. Page.** Create `web/src/finance.ts`, `web/src/views/LineChart.tsx`, `QuoteView.tsx` and `CompanyView.tsx`;
   modify `web/src/rows.ts` (`FinanceRow`, `financeRows()`), `web/src/activity.ts` (`turnFinances()`; `quote` and
   `company` in `TOOL_VERBS` and `DEEDS`), `web/src/views/Transcript.tsx` (`case 'finance'`, lifted out of the folded
   group), `web/src/app.css` and `web/src/astryx.css` (up and down tokens for both themes). Tests:
