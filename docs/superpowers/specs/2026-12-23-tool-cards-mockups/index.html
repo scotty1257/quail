@@ -128,13 +128,23 @@ svg.g{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-widt
 .card-title{font-size:var(--font-size-base);font-weight:500}
 .card-side,.card-quiet{color:var(--color-text-secondary)}
 .card-foot{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--spacing-1);padding:var(--spacing-1) calc(var(--card-inset) - var(--spacing-3)) var(--spacing-1);border-block-start:1px solid var(--color-border)}
-.card-foot>p{padding:var(--spacing-1) var(--spacing-3);color:var(--color-text-secondary);font-size:var(--font-size-sm)}
+.card-foot p{padding:var(--spacing-1) var(--spacing-3);color:var(--color-text-secondary);font-size:var(--font-size-sm)}
 /* Astryx's small ghost button. */
 .ghost{display:inline-flex;align-items:center;gap:var(--spacing-1);min-height:var(--size-element-sm);padding:0 var(--spacing-3);border-radius:var(--radius-element);font-size:var(--font-size-base);font-weight:500}
 .ghost:hover{background:var(--color-overlay-hover)}.ghost:active{background:var(--color-overlay-pressed)}
 .ghost:focus-visible{outline-offset:-2px}
 .ghost>.g{transition:transform var(--quail-snap) var(--quail-ease-soft)}.ghost[aria-expanded=true]>.g{transform:rotate(180deg)}
 .link{color:var(--color-accent);text-decoration:none}.link:hover{text-decoration:underline;text-underline-offset:2px}
+/* A detail card stands in for a tool's output, so its foot swaps the two. Copy is a code block's copy button, and shows
+   with the output it copies. The output is set as an opened row's text is today (.tool-more). */
+.card-tools{display:flex;align-items:center;gap:var(--spacing-0-5);margin-inline-start:auto}
+.quiet{min-height:var(--size-element-sm);padding:0 var(--spacing-3);border-radius:var(--radius-element);color:var(--color-text-secondary);font-size:var(--font-size-sm);font-weight:500}
+.icon-button{display:grid;place-items:center;width:var(--size-element-sm);height:var(--size-element-sm);border-radius:var(--radius-element);color:var(--color-text-primary)}
+.icon-button .g{stroke-width:2}
+.quiet:hover,.icon-button:hover{background:var(--color-overlay-hover);color:var(--color-text-primary)}.quiet:active,.icon-button:active{background:var(--color-overlay-pressed)}
+.quiet:focus-visible,.icon-button:focus-visible,.card-output:focus-visible{outline-offset:-2px}
+.tool-card[data-showing=output] .of-card,.tool-card[data-showing=card] .of-output{display:none}
+.card-output{max-block-size:calc(var(--spacing-8)*14);margin:0;padding:var(--spacing-2) var(--card-inset);overflow-y:auto;font-family:var(--font-family-code);font-size:var(--quail-code-size);line-height:var(--quail-code-leading);white-space:pre-wrap;overflow-wrap:anywhere}
 @container chat (max-width:520px){.tool-card{--card-inset:var(--spacing-3)}}
 
 /* == 1. Table == */
@@ -265,6 +275,8 @@ svg.g{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-widt
 .clock-place{font-size:var(--font-size-base);font-weight:500}
 .clock-day{display:flex;flex-wrap:wrap;align-items:center;gap:var(--spacing-0-5) var(--spacing-2)}
 .tag{padding:0 var(--spacing-1-5);border-radius:var(--radius-inner);background:var(--color-accent-muted);font-size:var(--font-size-sm);font-weight:500}
+/* The weather card's age line (.weather-age). */
+.clock-age{padding:var(--spacing-2) var(--card-inset);border-block-start:1px solid var(--color-border);color:var(--color-text-secondary);font-size:var(--quail-secondary-size)}
 @container chat (max-width:520px){.clock-time{font-size:var(--quail-clock-narrow)}}
 
 /* == 9. The map as it is today, then the profile and the steps. == */
@@ -303,7 +315,7 @@ svg.g{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-widt
 @container chat (max-width:520px){.map-frame{height:192px}.map-frame>.wide{display:none}.map-frame>.narrow{display:block}}
 
 /* Under a finger every control is a whole target tall, as the page's others are. */
-@media(pointer:coarse){.ghost{min-height:44px}.todo label{padding-block:var(--spacing-2)}.json summary{min-height:32px}}
+@media(pointer:coarse){.ghost,.quiet{min-height:44px}.icon-button{width:44px;height:44px}.todo label{padding-block:var(--spacing-2)}.json summary{min-height:32px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -322,6 +334,7 @@ down:'<path d="M6 9l6 6 6-6"/>',right:'<path d="M9 6l6 6-6 6"/>',sort:'<path d="
 run:'<path d="M13 17h7M5 7l5 5-5 5"/>',search:'<path d="M17 17l4 4M3 11a8 8 0 1 0 16 0 8 8 0 0 0-16 0z"/>',
 read:'<path d="M4 21.4V2.6c0-.33.27-.6.6-.6h11.65c.16 0 .31.06.43.18l3.14 3.14c.12.12.18.27.18.43V21.4c0 .33-.27.6-.6.6H4.6a.6.6 0 0 1-.6-.6zM8 10h8M8 18h8M8 14h4"/>',
 edit:'<path d="M14.36 5.65l1.48-1.48a2 2 0 0 1 2.83 0l1.42 1.42a2 2 0 0 1 0 2.82l-1.48 1.48M14.36 5.65l-9.61 9.62a2 2 0 0 0-.58 1.24l-.24 2.74a1 1 0 0 0 1.08 1.08l2.74-.24a2 2 0 0 0 1.24-.58l9.62-9.62"/>',
+copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>',check:'<path d="M20 6 9 17l-5-5"/>',
 plus:'<path d="M6 12h12M12 6v12"/>',minus:'<path d="M6 12h12"/>',reset:'<path d="M6.68 20.57A10 10 0 1 1 17.17 20.57M17 16v4.4c0 .33.27.6.6.6H22"/>',
 warn:'<path d="M20.04 21H3.96a2 2 0 0 1-1.74-3L10.27 4.02a2 2 0 0 1 3.46 0L21.78 18a2 2 0 0 1-1.74 3zM12 9v4M12 17.01l.01-.01"/>',
 error:'<path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.17 14.83l5.66-5.66M14.83 14.83L9.17 9.17"/>',
@@ -350,35 +363,46 @@ const step=({kind='other',tool='',verb,label,detail='',time,failed,card,open})=>
 const fold=(words,time,steps,open)=>`<div class="tool" data-kind="tool-run" data-tool-kind="other">${opens('at',`<span class="tool-row">${mark('other')}<span class="tool-cell tool-run-words">${words}</span><span class="tool-cell tool-time">${time}</span></span>`,`<div class="tool-run-calls">${steps.join('')}</div>`,open)}</div>`;
 const tools=(...rows)=>`<div class="tools">${rows.join('')}</div>`;
 const card=(place,label,body,cls='')=>`<section class="tool-card ${cls}" data-place="${place}" aria-label="${label}">${body}</section>`;
+/** A detail card: its drawing and the row's plain text, one shown at a time, over a foot that swaps them. */
+const detail=(label,body,output,{foot='',showing='card'}={})=>`<section class="tool-card" data-place="detail" data-showing="${showing}" aria-label="${label}"><div class="of-card">${body}</div><pre class="card-output of-output" tabindex="0" role="region" aria-label="Output">${esc(output)}</pre>
+ <div class="card-foot"><div class="of-card">${foot}</div><p class="of-output" data-refused hidden></p><div class="card-tools"><button type="button" class="icon-button of-output" data-copy aria-label="Copy output" title="Copy output">${icon('copy')}</button><span class="sr-only" role="status"></span><button type="button" class="quiet" data-swap>${showing==='card'?'Show output':'Show card'}</button></div></div></section>`;
 const head=(title,side='')=>`<div class="card-head"><h3 class="card-title" style="margin:0">${title}</h3>${side?`<span class="card-side">${side}</span>`:''}</div>`;
 
 /* ---- 1. table ---- */
 const TABLES=[],FIRST=10;
 /** Numbers of one column show the same count of decimals, so their points line up. */
 const places=(t,i)=>Math.max(...t.rows.map((r)=>typeof r[i]==='number'?(String(r[i]).split('.')[1]??'').length:0));
-const shown=(v,d)=>v===null?'<span class="none" aria-label="No value">–</span>':typeof v==='boolean'?(v?'Yes':'No'):typeof v==='number'?v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):esc(v);
-const bodyRows=(t,rows)=>{t.places??=t.columns.map((c,i)=>c.numeric?places(t,i):0);return rows.map((r)=>`<tr>${r.map((v,i)=>`<td class="${t.columns[i].numeric?'n':''} ${t.columns[i].cls??''}">${i?shown(v,t.places[i]):`<span class="first">${shown(v,t.places[i])}</span>`}</td>`).join('')}</tr>`).join('')};
+const shown=(v,d,plain)=>v===null?'<span class="none" aria-label="No value">–</span>':typeof v==='boolean'?(v?'Yes':'No'):typeof v==='number'?v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d,useGrouping:!plain}):esc(v);
+const bodyRows=(t,rows)=>{t.places??=t.columns.map((c,i)=>c.numeric?places(t,i):0);t.plain??=t.columns.map((c,i)=>!!c.numeric&&isName(t,i));return rows.map((r)=>`<tr>${r.map((v,i)=>`<td class="${t.columns[i].numeric?'n':''} ${t.columns[i].cls??''}">${i?shown(v,t.places[i],t.plain[i]):`<span class="first">${shown(v,t.places[i],t.plain[i])}</span>`}</td>`).join('')}</tr>`).join('')};
 /** Rows in the order asked for. Equal rows keep the tool's order, and an empty cell is last either way. */
 const sorted=(t,s)=>!s?t.rows:[...t.rows].sort((a,b)=>{const x=a[s.at],y=b[s.at];if(x===null||y===null)return (x===null)-(y===null);return (typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'en',{numeric:true}))*(s.dir==='ascending'?1:-1)});
-function tableCard(place,t,sort){
+/** A year or an id is a name, not an amount, so its digits are never grouped: told by the column's label, or by every value being a whole number from 1900 to 2100. */
+const NAMES=new Set(['id','year','no','number','port','code','zip']);
+const isName=(t,i)=>{const words=t.columns[i].label.replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().split(/[^a-z]+/),all=t.rows.map((r)=>r[i]).filter((v)=>v!==null);
+ return words.some((w)=>NAMES.has(w))||(all.length>0&&all.every((v)=>Number.isInteger(v)&&v>=1900&&v<=2100))};
+function tableCard(place,t,sort,output){
  const i=TABLES.push(t)-1,rows=sorted(t,sort),more=t.rows.length>FIRST,left=t.more?`<p>${num(t.more)} more rows were left out.</p>`:'';
- return card(place,t.title??'Table',`${t.title?head(t.title,t.more?'':`${t.rows.length} rows`):''}
- <div class="table-scroll" tabindex="0" role="region" aria-label="${t.title??'Table'}, rows" data-table="${i}" data-sort="${sort?`${sort.at} ${sort.dir}`:''}"><table><thead><tr>${t.columns.map((c,k)=>`<th scope="col" class="${c.numeric?'n':''}" ${sort?.at===k?`aria-sort="${sort.dir}"`:''}><button type="button" data-col="${k}">${esc(c.label)}${icon('sort')}</button></th>`).join('')}</tr></thead><tbody>${bodyRows(t,rows.slice(0,FIRST))}</tbody></table></div>
- ${more||left?`<div class="card-foot">${more?`<button type="button" class="ghost" data-rows aria-expanded="false">Show all ${t.rows.length} rows</button>`:''}${left}</div>`:''}`);
+ const body=`${t.title?head(t.title,t.more?'':`${t.rows.length} rows`):''}
+ <div class="table-scroll" tabindex="0" role="region" aria-label="${t.title??'Table'}, rows" data-table="${i}" data-sort="${sort?`${sort.at} ${sort.dir}`:''}"><table><thead><tr>${t.columns.map((c,k)=>`<th scope="col" class="${c.numeric?'n':''}" ${sort?.at===k?`aria-sort="${sort.dir}"`:''}><button type="button" data-col="${k}">${esc(c.label)}${icon('sort')}</button></th>`).join('')}</tr></thead><tbody>${bodyRows(t,rows.slice(0,FIRST))}</tbody></table></div>`,foot=`${more?`<button type="button" class="ghost" data-rows aria-expanded="false">Show all ${t.rows.length} rows</button>`:''}${left}`;
+ return place==='detail'?detail(t.title??'Table',body,output,{foot}):card(place,t.title??'Table',`${body}${foot?`<div class="card-foot">${foot}</div>`:''}`);
 }
 const drawTable=(box)=>{const t=TABLES[box.dataset.table],[at,dir]=box.dataset.sort.split(' '),open='open' in box.dataset,rows=sorted(t,dir&&{at:+at,dir});
  box.querySelector('tbody').innerHTML=bodyRows(t,open?rows:rows.slice(0,FIRST));
  box.querySelectorAll('th').forEach((th,k)=>dir&&k===+at?th.setAttribute('aria-sort',dir):th.removeAttribute('aria-sort'))};
 
-const BIRDS={title:'Species seen in 2026',columns:[{label:'Species',cls:'keep'},{label:'Sightings',numeric:true},{label:'Most at once',numeric:true},{label:'First seen',cls:'keep'},{label:'Heard only'},{label:'Notes',cls:'long'}],rows:[
-['California quail',64,31,'2026-01-03',false,'A covey under the feeder most mornings, with chicks from June on'],['Anna’s hummingbird',118,4,'2026-01-01',false,null],['Black-capped chickadee',97,12,'2026-01-01',false,null],['Dark-eyed junco',88,26,'2026-01-01',false,'Gone by late April, back in October'],
-['Steller’s jay',71,6,'2026-01-02',false,null],['Varied thrush',19,5,'2026-01-11',false,'Only in the cold weeks'],['Cedar waxwing',12,43,'2026-02-08',false,null],['Bushtit',23,28,'2026-01-19',false,null],['Vaux’s swift',9,210,'2026-04-24',false,'The chimney roost, in September'],['Barred owl',7,2,'2026-03-05',true,null],
-['Pileated woodpecker',11,2,'2026-02-15',false,null],['Western tanager',5,3,'2026-05-09',false,null],['Swainson’s thrush',14,null,'2026-05-17',true,'Heard at dusk'],['Rufous hummingbird',6,1,'2026-03-29',false,null]]};
+const BIRDS={title:'Species seen in 2026',columns:[{label:'Species',cls:'keep'},{label:'Sightings',numeric:true},{label:'Listed since',numeric:true},{label:'Most at once',numeric:true},{label:'Heard only'},{label:'Notes',cls:'long'}],rows:[
+['California quail',64,2016,31,false,'A covey under the feeder most mornings, with chicks from June on'],['Anna’s hummingbird',118,2014,4,false,null],['Black-capped chickadee',97,2014,12,false,null],['Dark-eyed junco',88,2014,26,false,'Gone by late April, back in October'],
+['Steller’s jay',71,2014,6,false,null],['Varied thrush',19,2015,5,false,'Only in the cold weeks'],['Cedar waxwing',12,2015,43,false,null],['Bushtit',23,2014,28,false,null],['Vaux’s swift',13,2017,1210,false,'The chimney roost, in September'],['Barred owl',7,2019,2,true,null],
+['Pileated woodpecker',11,2016,2,false,null],['Western tanager',5,2015,3,false,null],['Swainson’s thrush',14,2016,null,true,'Heard at dusk'],['Rufous hummingbird',6,2015,1,false,null]]};
 /* 200 rows, the most a card carries, drawn from a formula so the page needs no data file. */
 const SOLAR={title:'Solar readings',more:1104,columns:[{label:'Hour',cls:'keep'},{label:'Made (kWh)',numeric:true},{label:'Used (kWh)',numeric:true},{label:'To grid (kWh)',numeric:true},{label:'Cloud cover (%)',numeric:true}],
 rows:Array.from({length:200},(_,i)=>{const d=new Date(Date.UTC(2026,10,1,i)),h=d.getUTCHours(),cloud=Math.round(50+38*Math.sin(i/9)),made=+(Math.max(0,Math.sin((h-7)/10*Math.PI))*(h>7&&h<17?1:0)*(4.2-cloud/38)).toFixed(2),used=+(.4+.5*Math.abs(Math.sin(i*1.7))+(h>16&&h<22?.9:0)).toFixed(2);return [d.toISOString().slice(0,16).replace('T',' '),made,used,+Math.max(0,made-used).toFixed(2),cloud]})};
 const LOG={columns:[{label:'Commit',cls:'code keep'},{label:'Subject',cls:'long'},{label:'Author',cls:'keep'},{label:'Date',cls:'keep'}],rows:[
 ['c41e9d0','fix(cache): a full cache drops its oldest entry first','Mara Lind','2026-12-22'],['9b07f3a','feat(cache): entries can expire after a set time','Mara Lind','2026-12-21'],['1f6ab82','test(cache): cover an entry replaced while it is read','Jonas Reyes','2026-12-21'],['e80c5d4','refactor: move the size limit into its own type','Mara Lind','2026-12-19'],['77d2b16','docs: say how the limit is counted','Jonas Reyes','2026-12-18'],['3ac91fe','fix: a zero limit no longer panics','Jonas Reyes','2026-12-18'],['b5520c7','chore: update dependencies','Mara Lind','2026-12-16'],['0de4a39','feat: read the limit from the settings file','Mara Lind','2026-12-15'],['a19f6e2','fix(cli): say which file could not be read','Jonas Reyes','2026-12-14'],['64bb0d8','test: run the slow checks in parallel','Jonas Reyes','2026-12-12'],['f2378ca','feat(cli): print the hit rate on exit','Mara Lind','2026-12-11'],['58e1d70','chore: first commit','Mara Lind','2026-12-10']]};
+
+/* What each command printed, for Show output. */
+const LOG_TEXT=LOG.rows.map(([hash,subject,author,date],i)=>{const [w,m,d,y]=new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).replace(/,/g,'').split(' ');
+ return `commit ${(hash+'4b7d09e2c6a81f35d0'.repeat(2)).slice(0,40)}\nAuthor: ${author} <${author.split(' ')[0].toLowerCase()}@example.com>\nDate:   ${w} ${m} ${d} ${String(20-i).padStart(2,'0')}:${14+i*3}:07 ${y} -0800\n\n    ${subject}`}).join('\n\n');
 
 /* ---- 2. calc: MathML stands in for KaTeX, which the page already ships ---- */
 const mn=(n)=>`<mn>${n}</mn>`,mo=(o)=>`<mo>${o}</mo>`,row=(...x)=>`<mrow>${x.join('')}</mrow>`,frac=(a,b)=>`<mfrac displaystyle="true">${row(a)}${row(b)}</mfrac>`,sup=(a,b)=>`<msup>${row(a)}${row(b)}</msup>`;
@@ -400,11 +424,12 @@ const savedCard=(title,items,side='',more='')=>card('answer',title,`${head(title
 /* ---- 5. matches ---- */
 const line=(text,spans)=>{let at=0,o='';for(const [a,b] of spans){o+=`${esc(text.slice(at,a))}<mark>${esc(text.slice(a,b))}</mark>`;at=b}return o+esc(text.slice(at))};
 const hits=(q,rows)=>rows.map(([no,text])=>{const spans=[];for(let i=text.indexOf(q);i>=0;i=text.indexOf(q,i+q.length))spans.push([i,i+q.length]);return `<li><span class="match-no">${no}</span><span class="match-text">${line(text,spans)}</span></li>`}).join('');
-const matchesCard=(q,files,more)=>card('detail',`Matches for ${q}`,`${files.map(([path,rows])=>`<div class="match-file"><p class="match-path"><b>${path}</b><span>${rows.length} ${rows.length===1?'match':'matches'}</span></p><ol class="match-lines">${hits(q,rows)}</ol></div>`).join('')}${more?`<div class="card-foot"><p>${more} more matches were left out.</p></div>`:''}`);
+const matchesCard=(q,files,left=[])=>detail(`Matches for ${q}`,files.map(([path,rows])=>`<div class="match-file"><p class="match-path"><b>${path}</b><span>${rows.length} ${rows.length===1?'match':'matches'}</span></p><ol class="match-lines">${hits(q,rows)}</ol></div>`).join(''),
+ [...files,...left].flatMap(([path,rows])=>rows.map(([no,text,indent=0])=>`${path}:${no}:${' '.repeat(indent)}${text}`)).join('\n'),{foot:left.length?`<p>${left.flatMap(([,rows])=>rows).length} more matches were left out.</p>`:''});
 
 /* ---- 6. problems ---- */
-const problemsCard=(items)=>{const n=(s)=>items.filter((i)=>i[0]===s).length,w=(c,s)=>`${c} ${s}${c===1?'':'s'}`;
- return card('detail','Problems',`<p class="card-count">${[n('error')&&w(n('error'),'error'),n('warning')&&w(n('warning'),'warning')].filter(Boolean).join(', ')}</p><ol>${items.map(([s,where,message,code])=>`<li class="problem" data-severity="${s}">${icon(s==='error'?'error':'warn')}<div><p><span class="problem-kind">${s==='error'?'Error':'Warning'}:</span> ${esc(message)}</p><p class="problem-where"><span>${where}</span>${code?`<span>${code}</span>`:''}</p></div></li>`).join('')}</ol>`)};
+const problemsCard=(items,output,showing)=>{const n=(s)=>items.filter((i)=>i[0]===s).length,w=(c,s)=>`${c} ${s}${c===1?'':'s'}`;
+ return detail('Problems',`<p class="card-count">${[n('error')&&w(n('error'),'error'),n('warning')&&w(n('warning'),'warning')].filter(Boolean).join(', ')}</p><ol>${items.map(([s,where,message,code])=>`<li class="problem" data-severity="${s}">${icon(s==='error'?'error':'warn')}<div><p><span class="problem-kind">${s==='error'?'Error':'Warning'}:</span> ${esc(message)}</p><p class="problem-where"><span>${where}</span>${code?`<span>${code}</span>`:''}</p></div></li>`).join('')}</ol>`,output,{showing})};
 
 /* ---- 7. json ---- */
 const scalar=(v)=>v===null?'<span class="w">null</span>':typeof v==='string'?`<span class="s">${esc(JSON.stringify(v))}</span>`:typeof v==='number'?`<span class="d">${v}</span>`:`<span class="w">${v}</span>`;
@@ -414,12 +439,15 @@ function node(key,v,open){
  const list=Array.isArray(v),kids=Object.entries(v),n=kids.length,size=list?`${n} ${n===1?'item':'items'}`:`${n} ${n===1?'key':'keys'}`;
  if(n===0)return `<div class="leaf">${k} <span class="p">${list?'[]':'{}'}</span></div>`;
  return `<details ${open.includes(key??'')?'open':''}><summary>${icon('right')}${k?k+' ':''}<span class="p">${list?'[ ]':'{ }'}</span> <span class="c">${size}</span></summary><div class="in">${kids.map(([a,b])=>node(a,b,open)).join('')}</div></details>`}
-const jsonCard=(v,open)=>card('detail','JSON',`<div class="json">${node(undefined,v,open)}</div>`);
+const jsonCard=(v,open)=>detail('JSON',`<div class="json">${node(undefined,v,open)}</div>`,JSON.stringify(v));
 const PROPS={default_generation_settings:{id:0,n_ctx:131072,speculative:false,is_processing:false,params:{temperature:0.6,top_k:20,top_p:0.95,min_p:0,stop:[],samplers:['penalties','top_k','top_p','min_p','temperature'],grammar:null}},total_slots:1,model_alias:'ornith-1.5-35b-a3b',model_path:'/models/ornith-35b-gguf/Ornith-1.5-35B-A3B-Q4_K_M.gguf',modalities:{vision:false,audio:false},build_info:'b9214-5c0f2e7a'};
 
 /* ---- 8. clock ---- */
-const clockCard=(at,zones)=>{const f=(z,o)=>new Intl.DateTimeFormat('en-US',{timeZone:z,...o}).format(at),wall=(z)=>Date.parse(new Date(at).toLocaleString('en-US',{timeZone:z})+' UTC'),day=(z)=>Math.floor(wall(z)/864e5),home=zones[0].timeZone;
- return card('answer',`The time in ${zones.map((z)=>z.label).join(' and ')}`,`<ul class="clock">${zones.map(({label,timeZone:z},i)=>{const h=(wall(z)-wall(home))/36e5,d=day(z)-day(home);return `<li><span class="clock-place">${label}</span><time class="clock-time">${f(z,{hour:'numeric',minute:'2-digit'})}</time><p class="clock-day">${f(z,{weekday:'long',month:'short',day:'numeric'})}${d?`<span class="tag">${d>0?'Tomorrow':'Yesterday'}</span>`:''}</p><p class="card-quiet">${i===0?'Your time':h===0?'Same time as you':`${Math.abs(h)} hours ${h>0?'ahead of':'behind'} you`}</p></li>`}).join('')}</ul>`)};
+/* The weather card's rule and words (forecastFrom in web/src/weather.ts): over an hour old, it says when it is from. */
+const STALE_MS=36e5;
+const timesFrom=(at,now,timeZone)=>now-at<=STALE_MS?undefined:`Times from ${new Intl.DateTimeFormat('en-US',{weekday:'short',day:'numeric',month:'short',timeZone}).format(at)}, ${new Intl.DateTimeFormat('en-US',{timeStyle:'short',timeZone}).format(at)}`;
+const clockCard=(at,zones,now)=>{const f=(z,o)=>new Intl.DateTimeFormat('en-US',{timeZone:z,...o}).format(at),wall=(z)=>Date.parse(new Date(at).toLocaleString('en-US',{timeZone:z})+' UTC'),day=(z)=>Math.floor(wall(z)/864e5),home=zones[0].timeZone,age=timesFrom(at,now,home);
+ return card('answer',`The time in ${zones.map((z)=>z.label).join(' and ')}`,`<ul class="clock">${zones.map(({label,timeZone:z},i)=>{const h=(wall(z)-wall(home))/36e5,d=day(z)-day(home);return `<li><span class="clock-place">${label}</span><time class="clock-time">${f(z,{hour:'numeric',minute:'2-digit'})}</time><p class="clock-day">${f(z,{weekday:'long',month:'short',day:'numeric'})}${d&&!age?`<span class="tag">${d>0?'Tomorrow':'Yesterday'}</span>`:''}</p><p class="card-quiet">${i===0?'Your time':h===0?'Same time as you':`${Math.abs(h)} hours ${h>0?'ahead of':'behind'} you`}</p></li>`}).join('')}</ul>${age?`<p class="clock-age">${age}</p>`:''}`)};
 
 /* ---- 9. route ---- */
 const drawing=(W,H,cls,pts,at)=>{const P=([x,y])=>`${(x*W).toFixed(1)} ${(y*H).toFixed(1)}`,path=pts.map((p,i)=>(i?'L':'M')+P(p)).join('');let g='';for(let x=40;x<W;x+=80)g+=`<path class="map-grid-line" d="M${x} 0V${H}"/>`;for(let y=32;y<H;y+=64)g+=`<path class="map-grid-line" d="M0 ${y}H${W}"/>`;
@@ -449,15 +477,17 @@ function routeCard(open){const id='s'+ ++uid,total=TURNS.reduce((a,t)=>a+t[2],0)
 const used=(name,label,detail,time)=>step({verb:`Used ${name}`,label,detail,time});
 const SEARCH=()=>[
  step({kind:'search',tool:'grep',verb:'Searched for',label:'no longer on your list',detail:'7 matches in 3 files',time:'0.1 s',open:true,card:matchesCard('no longer on your list',[
-  ['src/tools/todos.ts',[[88,"if (!row) return { output: 'That todo is no longer on your list.', isError: true };"],[141,"/** Said for an id the store does not have: the todo is no longer on your list. */"]]],
-  ['web/src/views/ListView.tsx',[[52,"const GONE = 'This todo is no longer on your list.';"],[97,"{gone && <p role=\"status\">{GONE /* no longer on your list */}</p>}"]]],
-  ['test/web-list-card.test.tsx',[[31,"it('says a todo is no longer on your list when it was deleted since', async () => {"]]]],2)}),
+  ['src/tools/todos.ts',[[88,"if (!row) return { output: 'That todo is no longer on your list.', isError: true };",2],[141,"/** Said for an id the store does not have: the todo is no longer on your list. */"]]],
+  ['web/src/views/ListView.tsx',[[52,"const GONE = 'This todo is no longer on your list.';"],[97,"{gone && <p role=\"status\">{GONE /* no longer on your list */}</p>}",8]]],
+  ['test/web-list-card.test.tsx',[[31,"it('says a todo is no longer on your list when it was deleted since', async () => {",2]]]],
+  [['test/web-list-card.test.tsx',[[38,"expect(row.textContent).toContain('This todo is no longer on your list.');",4],[57,"expect(status).toBe('That todo is no longer on your list.');",4]]]])}),
  step({kind:'read',tool:'read_file',verb:'Read',label:'src/tools/todos.ts',detail:'212 lines',time:'0.1 s'}),
  step({kind:'read',tool:'read_file',verb:'Read',label:'web/src/views/ListView.tsx',detail:'134 lines',time:'0.1 s'}),
  step({kind:'run',tool:'run_command',verb:'Ran',label:'npx vitest run test/web-list-card.test.tsx',detail:'exit 0',time:'1.9 s'})];
 const PROBLEMS=[['error','src/cache.rs:41:17','mismatched types: expected `usize`, found `u32`','E0308'],['error','src/cache.rs:58:9','no method named `evict_oldest` found for struct `Cache` in the current scope','E0599'],['error','src/main.rs:112:30','cannot find value `limit` in this scope','E0425'],['warning','src/main.rs:3:5','unused import: `std::time::Duration`']];
+const CARGO=['    Checking hitcache v0.3.1 (/work/hitcache)',...PROBLEMS.map(([s,where,message,code])=>`${where}: ${s}${code?`[${code}]`:''}: ${message}`),'error: could not compile `hitcache` (bin "hitcache") due to 3 previous errors; 1 warning emitted'].join('\n');
 const ITEMS=[
-['Table','An answer card, from any tool that returns rows, an MCP server’s included. Press a column’s name to sort by it, again to reverse it, and a third time for the tool’s own order.',()=>you('Which birds did I log most often this year?')+turn(did('Used life_list_query',[used('life_list_query','year: 2026','14 rows','0.4 s')]),tableCard('answer',BIRDS,{at:1,dir:'descending'}),says('Anna’s hummingbird, 118 times. The largest group was the 210 swifts at the chimney roost in September.'))],
+['Table','An answer card, from any tool that returns rows, an MCP server’s included. Press a column’s name to sort by it, again to reverse it, and a third time for the tool’s own order. A column of years or ids has no thousands separators.',()=>you('Which birds did I log most often this year?')+turn(did('Used life_list_query',[used('life_list_query','year: 2026','14 rows','0.4 s')]),tableCard('answer',BIRDS,{at:1,dir:'descending'}),says('Anna’s hummingbird, 118 times. The largest group was the 1,210 swifts at the chimney roost in September.'))],
 ['Table with rows left out','A card carries 200 rows at most and says how many it left out. Opened, it scrolls under its own header.',()=>you('Show me the hourly solar readings since November.')+turn(did('Used solar_readings',[used('solar_readings','from: 2026-11-01','1,304 rows','0.9 s')]),tableCard('answer',SOLAR),says('The card has the first 200 hours. Ask for a week or a month and I can total it instead.'))],
 ['Calculation','',()=>you('Dinner was $86.40. With an 18% tip, what is it each for four of us?')+turn(did('Used calculate',[step({verb:'Calculated',label:'86.40 * 1.18 / 4',detail:'86.40 * 1.18 / 4 = 25.488',time:'0.1 s'})]),calcCard([[row(frac(row(mn('86.40'),mo('×'),mn('1.18')),mn(4))),'25.488']]),says('$25.49 each.'))],
 ['Several calculations','Calculations that follow one another share one card.',()=>you('A $412,000 house with 20% down, at 5.75% for 30 years. What is the payment, and the interest in all?')+turn(did('Used calculate 4 times',[['412000 * 0.8','329600'],['0.0575 / 12','0.00479166666667'],['329600 * 0.00479166666667 / (1 - (1 + 0.00479166666667)^-360)','1923.45613484'],['1923.46 * 360 - 329600','362845.6']].map(([e,v])=>step({verb:'Calculated',label:e,detail:`${e} = ${v}`,time:'0.1 s'}))),calcCard([[row(mn('412,000'),mo('×'),mn('0.8')),'329,600'],[frac(mn('0.0575'),mn(12)),'0.00479166666667'],[frac(row(mn('329,600'),mo('×'),mn('0.00479166666667')),row(mn(1),mo('−'),sup(row(mo('('),mn(1),mo('+'),mn('0.00479166666667'),mo(')')),row(mo('−'),mn(360))))),'1,923.45613484'],[row(mn('1,923.46'),mo('×'),mn(360),mo('−'),mn('329,600')),'362,845.6']]),says('About $1,923 a month, before tax and insurance. Over the 30 years that is roughly $363,000 in interest, more than the loan itself.'))],
@@ -466,13 +496,15 @@ const ITEMS=[
 ['Todos','The boxes work. One todo is overdue, one was just done, and one was deleted after the card was drawn.',()=>you('I sent the lens back. What’s left on my list?')+turn(did('Used todos twice',[used('todos','done: Send the 50 mm lens back','done','0.1 s'),used('todos','list','4 open','0.1 s')]),todosCard([{text:'Renew the car’s registration',due:'Overdue since Dec 21',late:true},{text:'Order more black sunflower seed',due:'Today'},{text:'Book the ferry for the San Juan trip, and ask whether bikes need their own ticket',due:'Sat, Jan 9'},{text:'Clean the gutters on the north side'},{text:'Return the library books',gone:true},{text:'Send the 50 mm lens back',done:true,changed:true}]),says('The registration is the one to do first: it was due on Monday.'))],
 ['Notes','Read-only.',()=>you('What did I write down about the feeder?')+turn(did('Used notes',[used('notes','search: feeder','3 notes','0.1 s')]),savedCard('Notes',[['Squirrels get past the baffle when the pole is under 1.5 m from the fence. Move it before spring.','Dec 12'],['Feeder mix that worked: two parts black sunflower, one part white millet, no milo. The juncos and the quail take the millet from the ground, so scatter a handful under the pole. Clean the tray every two weeks with one part bleach to nine parts water, and let it dry before filling it.','Oct 30'],['The feeder’s spare perches are in the blue tin in the garage.','Sep 4']],'3 notes'),says('The one that matters now is the pole: you meant to move it away from the fence before spring.'))],
 ['Memories','Read-only, like notes. Settings is still where a memory is changed.',()=>you('What do you remember about my trips?')+turn(did('Used memory',[used('memory','search: trips','14 facts','0.1 s')]),savedCard('Memories',[['Prefers the early ferry, and a window seat on trains.','Nov 21'],['Takes the folding bike on trips of a week or less.','Aug 14'],['Is planning a trip to the San Juan Islands in January 2027.','Dec 2']],'','11 more memories were left out.'),says('Mostly how you like to travel, and that the San Juan trip is in January.'))],
-['Clock','The time when quail looked, here and there. It does not tick.',()=>you('What time is it in Tokyo?')+turn(did('Used now',[step({verb:'Checked the time',label:'Tokyo',detail:'1:42 PM',time:'0.3 s'})]),clockCard(Date.UTC(2026,11,25,4,42),[{label:'Portland, Oregon',timeZone:'America/Los_Angeles'},{label:'Tokyo',timeZone:'Asia/Tokyo'}]),says('Early afternoon, and already Friday there.'))],
+['Clock','The time when quail looked, here and there. It does not tick, and for the first hour it says nothing of its age.',()=>you('What time is it in Tokyo?')+turn(did('Used now',[step({verb:'Checked the time',label:'Tokyo',detail:'1:42 PM',time:'0.3 s'})]),clockCard(Date.UTC(2026,11,25,4,42),[{label:'Portland, Oregon',timeZone:'America/Los_Angeles'},{label:'Tokyo',timeZone:'Asia/Tokyo'}],Date.UTC(2026,11,25,4,47)),says('Early afternoon, and already Friday there.'))],
+['Clock, an old one','The same card in a conversation reopened a week later. Past an hour it says when the times are from, as the weather card does, and no longer says “Tomorrow”.',()=>you('What time is it in Tokyo?')+turn(did('Used now',[step({verb:'Checked the time',label:'Tokyo',detail:'1:42 PM',time:'0.3 s'})]),clockCard(Date.UTC(2026,11,25,4,42),[{label:'Portland, Oregon',timeZone:'America/Los_Angeles'},{label:'Tokyo',timeZone:'Asia/Tokyo'}],Date.UTC(2026,11,31,17,5)),says('Early afternoon, and already Friday there.'))],
 ['Route, steps closed','The map card as it is today, with the climb under the map and the steps behind a button. The drawing stands in for the street map.',()=>you('Plan a hilly ride from Laurelhurst Park to Mount Tabor by way of Rocky Butte.')+turn(did('Used route',[used('route','Laurelhurst Park to Mount Tabor Park','15 km','1.1 s')]),routeCard(false),says('Rocky Butte is the longer of the two climbs, and it comes first.'))],
 ['Route, steps open','',()=>turn(routeCard(true))],
-['Matches, in an opened tool row','In code and work the tool group is folded, and no detail card shows, as in the first turn. The second is the same turn with the group and its first row opened. The card takes the place of the row’s plain text.',()=>you('Where do we say that a todo was deleted?')+turn(tools(fold('Searched once, read 2 files, ran 1 command','2.2 s',SEARCH())),says('In <code>src/tools/todos.ts</code> for the model and <code>ListView.tsx</code> for the card.'))+turn(tools(fold('Searched once, read 2 files, ran 1 command','2.2 s',SEARCH(),true)),says('In <code>src/tools/todos.ts</code> for the model and <code>ListView.tsx</code> for the card.'))],
-['Problems, in an opened tool row','The command failed, and its card stays.',()=>you('Does it still build?')+turn(tools(step({kind:'edit',tool:'edit_file',verb:'Edited',label:'src/cache.rs',detail:'1 change',time:'0.1 s'}),step({kind:'run',tool:'run_command',verb:'Ran',label:'cargo check --message-format short',detail:'exit 101',time:'3.4 s',failed:true,open:true,card:problemsCard(PROBLEMS)}),step({kind:'read',tool:'read_file',verb:'Read',label:'src/cache.rs',detail:'164 lines',time:'0.1 s'})),says('No, there are three errors. The last edit renamed <code>evict_oldest</code>, and <code>main.rs</code> still uses a <code>limit</code> that is gone.'))],
+['Matches, in an opened tool row','In code and work the tool group is folded, and no detail card shows, as in the first turn. The second is the same turn with the group and its first row opened. The card takes the place of the row’s plain text, and Show output brings the text back, whole.',()=>you('Where do we say that a todo was deleted?')+turn(tools(fold('Searched once, read 2 files, ran 1 command','2.2 s',SEARCH())),says('In <code>src/tools/todos.ts</code> for the model and <code>ListView.tsx</code> for the card.'))+turn(tools(fold('Searched once, read 2 files, ran 1 command','2.2 s',SEARCH(),true)),says('In <code>src/tools/todos.ts</code> for the model and <code>ListView.tsx</code> for the card.'))],
+['Problems, in an opened tool row','The command failed, and its card stays.',()=>you('Does it still build?')+turn(tools(step({kind:'edit',tool:'edit_file',verb:'Edited',label:'src/cache.rs',detail:'1 change',time:'0.1 s'}),step({kind:'run',tool:'run_command',verb:'Ran',label:'cargo check --message-format short',detail:'exit 101',time:'3.4 s',failed:true,open:true,card:problemsCard(PROBLEMS,CARGO)}),step({kind:'read',tool:'read_file',verb:'Read',label:'src/cache.rs',detail:'164 lines',time:'0.1 s'})),says('No, there are three errors. The last edit renamed <code>evict_oldest</code>, and <code>main.rs</code> still uses a <code>limit</code> that is gone.'))],
+['Problems, showing the output','The same row after Show output: what the command printed, a button that copies it, and the way back.',()=>you('Does it still build?')+turn(tools(step({kind:'run',tool:'run_command',verb:'Ran',label:'cargo check --message-format short',detail:'exit 101',time:'3.4 s',failed:true,open:true,card:problemsCard(PROBLEMS,CARGO,'output')})),says('No, there are three errors.'))],
 ['JSON, in an opened tool row','Each object and list opens on its own.',()=>you('Which model is the server running?')+turn(tools(step({kind:'run',tool:'run_command',verb:'Ran',label:'curl -s localhost:8080/props',detail:'exit 0',time:'0.1 s',open:true,card:jsonCard(PROPS,['','default_generation_settings','modalities'])})),says('Ornith-1.5-35B-A3B at Q4_K_M, with a 131,072-token context.'))],
-['A command’s table, in an opened tool row','The same table as the first, as a detail card.',()=>you('What changed in the cache lately?')+turn(tools(step({kind:'run',tool:'run_command',verb:'Ran',label:'git log -n 12',detail:'exit 0',time:'0.1 s',open:true,card:tableCard('detail',LOG)})),says('Entries can expire now, and a full cache drops its oldest entry first.'))],
+['A command’s table, in an opened tool row','The same table as the first, as a detail card.',()=>you('What changed in the cache lately?')+turn(tools(step({kind:'run',tool:'run_command',verb:'Ran',label:'git log -n 12',detail:'exit 0',time:'0.1 s',open:true,card:tableCard('detail',LOG,undefined,LOG_TEXT)})),says('Entries can expire now, and a full cache drops its oldest entry first.'))],
 ];
 const main=document.getElementById('main'),slug=(n,t)=>`${t}-${n.toLowerCase().replace(/[^a-z]+/g,'-')}`;
 for(const theme of ['light','dark']){const band=el(`<div class="band ${theme}"></div>`);main.append(band);
@@ -489,6 +521,11 @@ main.addEventListener('click',(e)=>{
  if(b.dataset.col!==undefined){const box=b.closest('.table-scroll'),[at,dir]=box.dataset.sort.split(' '),same=at===b.dataset.col,first=TABLES[box.dataset.table].columns[b.dataset.col].numeric?['descending','ascending']:['ascending','descending'];
   const next=!same?first[0]:dir===first[0]?first[1]:'';box.dataset.sort=next?`${b.dataset.col} ${next}`:'';return drawTable(box)}
  if(b.hasAttribute('data-rows')){const box=b.closest('.tool-card').querySelector('.table-scroll'),open=!('open' in box.dataset);if(open){box.dataset.open='';box.toggleAttribute('data-long',TABLES[box.dataset.table].rows.length>20)}else{delete box.dataset.open;box.scrollTop=0}drawTable(box);b.setAttribute('aria-expanded',open);b.textContent=open?`Show the first ${FIRST} rows`:`Show all ${TABLES[box.dataset.table].rows.length} rows`;return}
+ if(b.hasAttribute('data-swap')){const c=b.closest('.tool-card'),output=c.dataset.showing==='card';c.dataset.showing=output?'output':'card';b.textContent=output?'Show card':'Show output';return}
+ if(b.hasAttribute('data-copy')){const c=b.closest('.tool-card'),said=b.nextElementSibling,refused=c.querySelector('[data-refused]'),say=(k,label,words)=>{b.innerHTML=icon(k);b.setAttribute('aria-label',label);b.title=label;said.textContent=words};
+  const no=()=>{refused.hidden=false;refused.textContent='This browser did not let the page copy. Select the text and copy it instead.'};
+  if(!navigator.clipboard)return no();
+  navigator.clipboard.writeText(c.querySelector('.card-output').textContent).then(()=>{refused.hidden=true;say('check','Copied','Copied');setTimeout(()=>say('copy','Copy output',''),1500)},no);return}
  const part=b.getAttribute('aria-controls');if(!part)return;const open=b.getAttribute('aria-expanded')!=='true';b.setAttribute('aria-expanded',open);document.getElementById(part).hidden=!open;
  if(b.hasAttribute('data-steps'))b.firstElementChild.textContent=open?'Hide steps':`Show ${TURNS.length} steps`});
 }
