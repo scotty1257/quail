@@ -15,7 +15,7 @@ export type FailureKind =
   | 'http_status' // fetch_url got a 4xx or 5xx answer (the code is in ToolOutcome.status)
   | 'blocked' // fetch_url's network guard refused a private address, redirect or DNS answer
   | 'bad_url' // fetch_url was given something that isn't a URL
-  | 'empty_page' // fetch_url got an HTML page with almost no text and no sign of a bot check (it needs JavaScript)
+  | 'empty_page' // fetch_url got an HTML page with no text, or an app shell that needs JavaScript
   | 'bot_check' // fetch_url was turned away by a site's bot check (Cloudflare, AWS WAF, DataDome, PerimeterX, reddit)
   | 'not_text' // fetch_url got a file that isn't a web page, such as a PDF, an image or an archive
   | 'other';
@@ -69,7 +69,7 @@ const FETCH_SUMMARY_KINDS: Record<string, FailureKind> = {
   'timed out': 'timeout',
   blocked: 'blocked',
   'bad URL': 'bad_url',
-  'needs JavaScript': 'empty_page',
+  'no readable text': 'empty_page',
   'bot check': 'bot_check',
   'not a web page': 'not_text',
 };

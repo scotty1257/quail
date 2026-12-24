@@ -85,7 +85,7 @@ beforeAll(async () => {
         'text/html',
         '<title>Notice</title><body><p>This service closed on 1 March 2026. Its archive moved to the city library.</p></body>',
       );
-    else if (req.url === '/blank') send(200, 'text/html', '<title>Blank</title><body><p>Loading</p></body>');
+    else if (req.url === '/blank') send(200, 'text/html', '<title>Blank</title><body><p> </p></body>');
     else if (req.url === '/short.txt') send(200, 'text/plain', 'ok');
     else if (req.url === '/short.json') send(200, 'application/json', '{"a":1}');
     else if (req.url === '/doc.pdf') send(200, 'application/pdf', '%PDF-1.4\x00\x01\x02');
@@ -235,7 +235,7 @@ describe('fetch_url failures say why, and telemetry records the kind', () => {
     expect(outcome.ok).toBe(true);
   });
 
-  it('a nearly empty HTML page fails as empty_page even without scripts', async () => {
+  it('an empty HTML page fails as empty_page even without scripts', async () => {
     const { r, outcome } = await fetchAndClassify('/blank');
     expect(r.isError).toBe(true);
     expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });

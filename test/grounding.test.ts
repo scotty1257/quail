@@ -18,10 +18,11 @@ vi.mock('../src/tools/web', async (orig) => ({
     { title: 'Broken', url: 'http://[not a url', snippet: 'bad' },
     { title: 'Good', url: 'https://good.example/page', snippet: 'good snippet' },
   ]),
-  fetchReadable: async () => ({ title: 'Good', text: 'page text' }),
+  fetchReadable: vi.fn(async () => ({ title: 'Good', text: 'page text that says more', cut: false })),
 }));
 
 const { groundTurn, searchPlanPrompt } = await import('../src/modes/grounding');
+const { fetchReadable } = await import('../src/tools/web');
 const { DEFAULTS } = await import('../src/config');
 
 describe('groundTurn', () => {
@@ -50,6 +51,18 @@ describe('groundTurn', () => {
     expect(searchEnd?.result.sources).toEqual([{ title: 'Good', url: 'https://good.example/page' }]);
     expect(step.value).toContain('[1] Good\nURL: https://good.example/page');
     expect(ends.find((e) => e.name === 'fetch_url')?.result.sources).toBeUndefined();
+  });
+
+  it('gives the model the page it read, or the snippet when the page says less, such as "Redirecting"', async () => {
+    const given = async () => {
+      const gen = groundTurn(DEFAULTS, 'what is new?', [], 'always', new AbortController().signal);
+      let step = await gen.next();
+      while (!step.done) step = await gen.next();
+      return step.value;
+    };
+    expect(await given()).toContain('page text that says more');
+    vi.mocked(fetchReadable).mockResolvedValueOnce({ title: 'Good', text: 'Redirecting', cut: false });
+    expect(await given()).toContain('https://good.example/page\ngood snippet');
   });
 
   it('puts market questions under rule 1, ahead of every reason to search, and still searches for shop prices', async () => {

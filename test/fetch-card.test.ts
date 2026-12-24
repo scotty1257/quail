@@ -125,13 +125,13 @@ describe('fetch_url carries a page card', () => {
     expect(r.card).toBeUndefined();
   });
 
-  it('comes through the tool call, with the text and summary as before', async () => {
+  it('comes through the tool call, with the text and the title in both as a reader sees them', async () => {
     vi.stubGlobal('fetch', async () => new Response(PAGES['/og'].body, { headers: { 'content-type': 'text/html' } }));
     const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
     const r = (await fetchUrlTool.run({ url: 'http://93.184.216.34/og' }, ctx)) as ToolResult;
     const text = `then\n\n${'Quail are small ground-nesting birds. '.repeat(20).trim()}`;
-    expect(r.output).toBe(`# Fish &amp; chips &#8212; caf&eacute;\n\n${text}`);
-    expect(r.summary).toBe(`Fish &amp; chips &#8212; caf&eacute; · ${text.length.toLocaleString()} chars`);
+    expect(r.output).toBe(`# Fish & chips — café\n\n${text}`);
+    expect(r.summary).toBe(`Fish & chips — café · ${text.length.toLocaleString()} chars`);
     expect(r.card).toMatchObject({ kind: 'page', url: 'http://93.184.216.34/og', title: 'Fish & chips — café' });
   });
 });

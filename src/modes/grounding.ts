@@ -183,7 +183,8 @@ export async function* groundTurn(
   };
 
   const sources = hits.map((h, i) => {
-    const body = i < 2 && pages[i] ? pages[i] : h.snippet;
+    const page = pages[i] ?? '';
+    const body = page.length > h.snippet.length ? page : h.snippet; // a page can say only "Redirecting"
     return `[${i + 1}] ${h.title}\nURL: ${h.url}\n${body}`;
   });
   return `<web_results query="${plan.query}">

@@ -1,4 +1,4 @@
-import { convert } from 'html-to-text';
+import { convert, type DomNode, type FormatCallback } from 'html-to-text';
 import { z } from 'zod';
 import { advice } from '../advice';
 import type { Config } from '../config';
@@ -297,18 +297,19 @@ const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 
 /**
  * An HTML page with scripts and less readable text than this is treated as empty: in practice an app shell (`<div
- * id="root">`) that needs JavaScript to show anything. A short page without scripts (a stub, a notice, "Access
- * denied") is still an answer, so it is returned.
+ * id="root">`) that needs JavaScript to show anything. A short page without scripts (a stub, a notice, a local
+ * server's "Build 412: failed") is still an answer, so it is returned.
  */
 const MIN_READABLE_CHARS = 200;
 
-/** Below this much text an HTML page says nothing, scripts or not. */
+/** Below this much text a page is checked for the marks of a bot check, scripts or not. */
 const NEARLY_EMPTY_CHARS = 40;
 
-/** True when an HTML page's text is too little to use: an app shell that needs JavaScript, or next to nothing. */
+const hasScripts = (html: string) => /<script\b/i.test(html);
+
+/** True when an HTML page's text is too little to use: an app shell that needs JavaScript, or nothing at all. */
 function looksEmpty(html: string, text: string): boolean {
-  if (text.length < NEARLY_EMPTY_CHARS) return true;
-  return text.length < MIN_READABLE_CHARS && /<script\b/i.test(html);
+  return !text || (text.length < MIN_READABLE_CHARS && hasScripts(html));
 }
 
 /**
@@ -397,7 +398,7 @@ export interface ReadablePage {
  * Fetch a page and reduce it to readable text. Local and private addresses are refused unless `privateApproved`
  * (the user approved this URL; see guardedFetch), and redirects or DNS answers that lead into them are refused.
  * Throws FetchError for the failures fetch_url explains: a bad URL, a refusal, an HTTP error, a bot check, a timeout,
- * or an HTML page with almost no text.
+ * or an HTML page with nothing to read.
  */
 export async function fetchReadable(url: string, signal: AbortSignal, opts: FetchOptions = {}): Promise<ReadablePage> {
   try {
@@ -463,20 +464,17 @@ async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): P
   const { bytes, cut } = await readBodyBytes(r);
   const body = decodePage(bytes, type);
   if (readableKind(type, body) !== 'html') return { title: url, text: body, cut };
-  const written = writtenTitle(body)?.trim();
-  const title = written ?? url;
   const text = htmlText(body);
+  const empty = looksEmpty(body, text);
+  if ((empty || text.length < NEARLY_EMPTY_CHARS) && (botCheckHeaders(r) || botCheckPage(body)))
+    throw new FetchError('bot_check', botCheckMessage(url));
   // A page on this machine or the private network is the user's own, not something read off the web: no card.
-  if (!looksEmpty(body, text))
-    return { title, text, cut, meta: isPrivateHost(final.hostname) ? undefined : pageMeta(body, final, written) };
-  if (botCheckHeaders(r) || botCheckPage(body)) throw new FetchError('bot_check', botCheckMessage(url));
-  throw new FetchError(
-    'empty_page',
-    [
-      `${url} has almost no readable text (${text.length} characters): the page seems to need JavaScript, which fetch_url can't run.`,
-      'Use web_search to find another source.',
-    ].join('\n'),
-  );
+  const meta = isPrivateHost(final.hostname) ? undefined : pageMeta(body, final, writtenTitle(body));
+  if (!empty) return { title: htmlTitle(body) || url, text, cut, meta };
+  const problem = hasScripts(body)
+    ? `almost no readable text (${text.length} characters): the page seems to need JavaScript, which fetch_url can't run.`
+    : 'no readable text: the page is empty.';
+  throw new FetchError('empty_page', `${url} has ${problem}\nUse web_search to find another source.`);
 }
 
 /**
@@ -537,25 +535,95 @@ function sniffedCharset(bytes: Uint8Array): string | undefined {
   return head.match(META_CHARSET)?.[1];
 }
 
-/** The readable text of an HTML page: the article or main content, without navigation, scripts and form controls. */
+/** The page's `<title>` on one line, with its entities (`&amp;`, `&mdash;`) as characters. */
+function htmlTitle(html: string): string {
+  return convert(writtenTitle(html) ?? '', { wordwrap: false })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** What stands beside a page's content. */
+const BESIDE = ['nav', 'aside', 'footer'];
+
+/**
+ * The readable text of an HTML page, from the narrowest part that has its content: its articles, else its main part,
+ * else the body. Reading more than that fills the 12 000 characters fetch_url keeps with menus and related links.
+ */
 function htmlText(html: string): string {
+  const main = partText(html, ['main', '[role=main]']);
+  const headed = headlineInArticle(html);
+  if (headed || !main) {
+    const articles = partText(html, ['article']);
+    if (!looksEmpty(html, articles) && (headed || articlesHoldTheProse(html)))
+      return headed ? articles : partText(html, ['h1', 'article']);
+  }
+  return looksEmpty(html, main) ? toText(html, { base: ['body'] }) : main;
+}
+
+/** The text of the elements `selectors` match, in page order, except those in a part that stands beside the content. */
+const partText = (html: string, selectors: string[], skip?: string[]) =>
+  toText(html, { base: [...selectors, ...BESIDE], header: 'storyHeader', skip });
+
+/** Whether an article has the page's headline in it, so nothing above the article is needed. */
+function headlineInArticle(html: string): boolean {
+  let open = 0;
+  for (const [tag] of html.matchAll(/<\/?article\b|<h1\b/gi)) {
+    if (/h1$/i.test(tag)) {
+      if (open > 0) return true;
+    } else open += tag.startsWith('</') ? -1 : 1;
+  }
+  return false;
+}
+
+/**
+ * Whether at least half of the page's running text is in its articles. When it isn't, they are teasers beside a story
+ * that isn't marked up as an article. Links and lists don't count: they are what a menu is made of.
+ */
+function articlesHoldTheProse(html: string): boolean {
+  const skip = ['a', 'ul'];
+  return partText(html, ['article'], skip).length * 2 >= toText(html, { base: ['body'], skip }).length;
+}
+
+/** What html-to-text leaves out of any part of a page. */
+const SKIPPED = [
+  'img',
+  ...BESIDE,
+  'script',
+  'style',
+  // Not the form itself: ASP.NET WebForms wraps a whole page in one. Its controls are what add nothing to read.
+  'select',
+  'textarea',
+  'button',
+  'datalist',
+];
+
+/** Take the lists out of an element, however deep. */
+function dropLists(el: DomNode): void {
+  el.children = el.children?.filter((child) => child.name !== 'ul');
+  el.children?.forEach(dropLists);
+}
+
+/** A story's own `<header>`: its headline and byline, without lists. Wikipedia keeps an article's 200 languages there. */
+const storyHeader: FormatCallback = (el, walk, builder) => {
+  dropLists(el);
+  builder.openBlock({ leadingLineBreaks: 1 });
+  walk(el.children, builder);
+  builder.closeBlock({ trailingLineBreaks: 1 });
+};
+
+/**
+ * The text of the `base` elements, in page order, or of the whole page when it has none of them and is read as a
+ * body. A `<header>` is the site's own and left out, unless `header` says it is a story's.
+ */
+function toText(html: string, o: { base: string[]; header?: 'storyHeader'; skip?: string[] }): string {
   const text = convert(html, {
     wordwrap: false,
-    baseElements: { selectors: ['article', 'main', 'body'] },
+    baseElements: { selectors: o.base, orderBy: 'occurrence', returnDomByDefault: o.base[0] === 'body' },
+    formatters: { storyHeader },
     selectors: [
       { selector: 'a', options: { ignoreHref: true } },
-      { selector: 'img', format: 'skip' },
-      { selector: 'nav', format: 'skip' },
-      { selector: 'footer', format: 'skip' },
-      { selector: 'header', format: 'skip' },
-      { selector: 'aside', format: 'skip' },
-      { selector: 'script', format: 'skip' },
-      { selector: 'style', format: 'skip' },
-      // Not the form itself: ASP.NET WebForms wraps a whole page in one. Its controls are what add nothing to read.
-      { selector: 'select', format: 'skip' },
-      { selector: 'textarea', format: 'skip' },
-      { selector: 'button', format: 'skip' },
-      { selector: 'datalist', format: 'skip' },
+      { selector: 'header', format: o.header ?? 'skip' },
+      ...[...SKIPPED, ...(o.skip ?? [])].map((selector) => ({ selector, format: 'skip' })),
     ],
   });
   return text.replace(/\n{3,}/g, '\n\n').trim();
@@ -568,7 +636,7 @@ function failureSummary(e: FetchError): string {
     timeout: 'timed out',
     blocked: 'blocked',
     bad_url: 'bad URL',
-    empty_page: 'needs JavaScript',
+    empty_page: 'no readable text',
     bot_check: 'bot check',
     not_text: 'not a web page',
   }[e.kind];
@@ -639,10 +707,17 @@ function stripTrailingPunctuation(s: string): string {
   return unmatchedClose ? s.slice(0, -1) : s;
 }
 
-/** fetch_url accepts a bare host such as `example.com/page` and reads it over https. */
-const withScheme = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
+/**
+ * fetch_url accepts a bare host such as `example.com/page` and reads it over https, or over http when it is this
+ * machine or one on the local network (`localhost:3000`), since a dev server or a router rarely has a certificate.
+ */
+function withScheme(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  const http = `http://${url}`;
+  return URL.canParse(http) && isPrivateHost(new URL(http).hostname) ? http : `https://${url}`;
+}
 
-/** The URL fetch_url fetches and checks: the model's text cleaned, with https added to a bare host. */
+/** The URL fetch_url fetches and checks: the model's text cleaned, with the scheme added to a bare host. */
 const targetUrl = (raw: string) => withScheme(cleanUrl(raw));
 
 /** Why fetching this URL needs the user's OK even in auto mode, or undefined for a public URL. */
