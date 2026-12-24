@@ -869,8 +869,9 @@ export class Checkpoints {
    *   tried and undone: a rename of the owner's file by a tool call, a rename followed by `sed -i` or an edit (a
    *   new file, so a new birth time), `rsync --remove-source-files` and `git stash pop` each made owner content
    *   look like quail's.
-   * A file that is only gone, touched, rewritten with the same bytes or chmodded does not differ in what a rewind
-   * would bring back. What the last staging left out (see add) is in no snapshot.
+   * A file that is only gone, touched or rewritten with the same bytes does not differ in what a rewind would bring
+   * back. One made executable since, or no longer, does: it would come back with the checkpoint's mode (#214). What
+   * the last staging left out (see add) is in no snapshot.
    *
    * At most two git processes: untracked files and the diff with the checkpoint.
    */
@@ -881,13 +882,14 @@ export class Checkpoints {
     if (relPaths.some((p) => this.inNestedRepo(p)) || [...this.leftOut, ...this.nested].some(touches)) return false;
     try {
       if (this.gitSync(['ls-files', '--others', '-z', '--', ...relPaths]) !== '') return false;
-      // Limited to the top folders of the paths, not to the paths: a gitlink above one of them must show too.
-      const tops = [...new Set(relPaths.map((p) => p.split('/')[0]))];
-      for (const c of this.changedSync(cp.sha, tops)) {
+      // Every change is listed and matched here rather than by git: a gitlink above one of the paths must show too,
+      // and after a rename by case only, git holds the file under its old name, which the name on disk doesn't
+      // match (#214).
+      for (const c of this.changedSync(cp.sha)) {
         if (!touches(c.path)) continue;
         if (c.was === GITLINK_MODE || c.now === GITLINK_MODE) return false;
         // A file the checkpoint lacks (status A) is in no snapshot, whoever made it: deleting it can't be undone.
-        if (c.status !== 'D' && !this.sameContent(c)) return false;
+        if (c.status !== 'D' && !this.sameFile(c)) return false;
       }
       return true;
     } catch {
@@ -896,24 +898,23 @@ export class Checkpoints {
   }
 
   /**
-   * The paths under `paths` whose file in the work tree differs from `tree`, synchronously. The plumbing command
-   * takes no lock and writes nothing, which matters beside the staging another session may be running; it also lists
-   * a file whose content is the same but whose date or mode changed (see sameContent). A nested repository is
-   * compared by its commit alone, so git starts no status in it.
+   * The paths whose file in the work tree differs from `tree`, synchronously. The plumbing command takes no lock and
+   * writes nothing, which matters beside the staging another session may be running; it also lists a file whose
+   * content is the same but whose date changed (see sameFile). A nested repository is compared by its commit
+   * alone, so git starts no status in it.
    */
-  private changedSync(tree: string, paths: string[]): Change[] {
-    const diff = ['diff-index', '--raw', '-z', '--no-renames', '--ignore-submodules=dirty', tree, '--', ...paths];
+  private changedSync(tree: string): Change[] {
+    const diff = ['diff-index', '--raw', '-z', '--no-renames', '--ignore-submodules=dirty', tree, '--'];
     return rawChanges(this.gitSync(diff));
   }
 
   /**
-   * Whether a path git lists as modified has the content the tree has: a plain file on both sides whose bytes hash
-   * to the tree's blob. git gives no id for a file whose date changed since it was staged, so the file is hashed
-   * here; files over MAX_DIFF_BYTES are not read and count as changed.
+   * Whether a path git lists as modified is the file the tree has: a plain file on both sides, executable on both or
+   * on neither, whose bytes hash to the tree's blob. git gives no id for a file whose date changed since it was
+   * staged, so the file is hashed here; files over MAX_DIFF_BYTES are not read and count as changed.
    */
-  private sameContent(c: Change): boolean {
-    const plain = /^100(644|755)$/;
-    if (c.status !== 'M' || !plain.test(c.was) || !plain.test(c.now)) return false;
+  private sameFile(c: Change): boolean {
+    if (c.status !== 'M' || c.was !== c.now || !/^100(644|755)$/.test(c.was)) return false;
     if (!/^0+$/.test(c.nowId)) return c.nowId === c.wasId;
     try {
       const file = join(this.cwd, c.path);

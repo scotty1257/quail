@@ -346,18 +346,90 @@ describe('checkpoints: a file made or changed since the turn started is not rest
   });
 
   // None of these changes what a rewind would bring back.
-  it('answers true for a checkpointed file that was only touched, rewritten with the same bytes, or chmodded', async () => {
+  it('answers true for a checkpointed file that was only touched or rewritten with the same bytes', async () => {
     const { cwd, cps, can } = await project();
     const later = new Date(Date.now() + 5000);
     utimesSync(join(cwd, 'a.txt'), later, later);
     writeFileSync(join(cwd, 'b.txt'), 'b1');
-    chmodSync(join(cwd, 'src', 'x.ts'), 0o755);
     for (const round of ['before a tool call stages them', 'after']) {
       expect(can('a.txt'), round).toBe(true);
       expect(can('b.txt'), round).toBe(true);
       expect(can('src'), round).toBe(true);
       await toolCall(cps);
     }
+  });
+
+  // A rewind would bring the script back as the checkpoint has it, without the permission to run (#214).
+  it('answers false for a checkpointed file that was made executable since, and for its folder', async () => {
+    const { cwd, cps, can } = await project();
+    chmodSync(join(cwd, 'src', 'x.ts'), 0o755);
+    for (const round of ['before a tool call stages it', 'after']) {
+      expect(can('src', 'x.ts'), round).toBe(false);
+      expect(can('src'), round).toBe(false);
+      expect(can('a.txt'), round).toBe(true);
+      await toolCall(cps);
+    }
+    chmodSync(join(cwd, 'src', 'x.ts'), 0o644);
+    expect(can('src', 'x.ts'), 'as the checkpoint has it again').toBe(true);
+  });
+
+  // On the Mac's file system git keeps a file's old name after such a rename and stages the new content under it,
+  // so asking git about the name on disk found no change (#214).
+  describe('after a rename that changes only upper and lower case', () => {
+    /** The project with README.md and docs/ renamed between two turns, the second one running. */
+    async function renamed() {
+      const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-case-'));
+      writeFileSync(join(cwd, 'README.md'), 'v1');
+      writeFileSync(join(cwd, 'other.md'), 'other');
+      mkdirSync(join(cwd, 'docs'));
+      writeFileSync(join(cwd, 'docs', 'old.md'), 'old');
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      await cps.settle();
+      renameSync(join(cwd, 'README.md'), join(cwd, 'Readme.md'));
+      renameSync(join(cwd, 'docs'), join(cwd, 'Docs'));
+      expect(await cps.snapshot('t2', 1)).toBeDefined();
+      return { cwd, cps, can: (...parts: string[]) => cps.canRestore([join(cwd, ...parts)]) };
+    }
+
+    it('answers true while the file is as the checkpoint has it', async () => {
+      const { can } = await renamed();
+      expect(can('Readme.md')).toBe(true);
+      expect(can('Docs')).toBe(true);
+    });
+
+    it('answers false once the owner edits the file, or one in a renamed folder', async () => {
+      const { cwd, cps, can } = await renamed();
+      writeFileSync(join(cwd, 'Readme.md'), 'v2, with my own lines');
+      writeFileSync(join(cwd, 'Docs', 'old.md'), 'old, with my own lines');
+      for (const round of ['before a tool call stages them', 'after']) {
+        expect(can('Readme.md'), round).toBe(false);
+        expect(can('Docs'), round).toBe(false);
+        expect(can('Docs', 'old.md'), round).toBe(false);
+        expect(can('other.md'), round).toBe(true);
+        await toolCall(cps);
+      }
+    });
+
+    it('answers false for a file added to a renamed folder, and for that folder', async () => {
+      const { cwd, cps, can } = await renamed();
+      writeFileSync(join(cwd, 'Docs', 'new.md'), 'new');
+      for (const round of ['before a tool call stages it', 'after']) {
+        expect(can('Docs'), round).toBe(false);
+        expect(can('Docs', 'new.md'), round).toBe(false);
+        expect(can('Readme.md'), round).toBe(true);
+        await toolCall(cps);
+      }
+    });
+
+    it('answers false when a tool call renames the file and the owner then edits it', async () => {
+      const { cwd, cps, can } = await project();
+      await toolCall(cps, () => renameSync(join(cwd, 'a.txt'), join(cwd, 'A.txt')));
+      writeFileSync(join(cwd, 'A.txt'), 'v2');
+      expect(can('A.txt')).toBe(false);
+      await toolCall(cps);
+      expect(can('A.txt')).toBe(false);
+    });
   });
 
   it('answers true for a folder one of whose files is already gone', async () => {
