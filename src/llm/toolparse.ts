@@ -3,7 +3,7 @@ import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
 import { lastPossibleClose } from './thinktag';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
-import { closedXmlCall, FUNCTION_TAG, functionTag, valueEnds, xmlCall } from './xmlcall';
+import { closedXmlCall, FUNCTION_TAG, functionTag, isMention, valueEnds, xmlCall } from './xmlcall';
 
 /**
  * Recover tool calls that a small model wrote as plain text, e.g.
@@ -681,6 +681,12 @@ export class ToolCallFilter {
     const end = closedXmlCall(s, start, this.reply.valueEnds)?.end;
     const place = this.reply.placeOf(start, end ?? s.length);
     if (end !== undefined && isQuoted(place, !!calledAs)) return end;
+    if (end === undefined) {
+      if (place.within === 'inline code') return tag.end;
+      // A marker before the tag says that this is a call.
+      const isShown = start === this.shown ? isMention(s, tag.end) : false;
+      if (isShown !== false) return isShown ? tag.end : 'wait';
+    }
     this.call = !isQuoted({ ...place, wordsFollow: true }, !!calledAs);
     return 'wait';
   }

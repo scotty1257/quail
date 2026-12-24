@@ -25,6 +25,26 @@ export function functionTag(s: string, start: number): { name: string; end: numb
   return tag ? { name: tag[1], end: start + tag[0].length } : undefined;
 }
 
+/**
+ * Whether an answer only mentions the tags that open a block, whose name tag ends at `at`: "`<function=…><parameter=…>`
+ * and then the value." The first value then starts with a blank or a mark, and its line ends without an end tag, nor
+ * has the next line one first. Undefined until enough has arrived to tell. For what to show while a reply streams, not
+ * for what to run: a value can look like this too.
+ */
+export function isMention(s: string, at: number): boolean | undefined {
+  const body = nextNonSpace(s, at);
+  const from = s.indexOf('>', body) + 1;
+  if (!from && s.startsWith('<parameter=', body)) return;
+  if (parameterAt(s, body) === undefined) return false;
+  if (/^(?:[ \t]*|[,.;:!?)]+)$/.test(s.slice(from, from + 80))) return;
+  if (!/^(?:[ \t]+[^\s<]|[,.;:!?)]+\s)/.test(s.slice(from, from + 80))) return false;
+  const lineEnd = s.indexOf('\n', from);
+  if (/<\/(?:parameter|function|tool_call)>/.test(s.slice(from, lineEnd < 0 ? s.length : lineEnd))) return false;
+  const next = nextNonSpace(s, lineEnd);
+  if (lineEnd < 0 || next === s.length || s.slice(next) === '<') return;
+  return !s.startsWith('</', next);
+}
+
 export interface XmlCall {
   name: string;
   /** Strings for parameters: the markup carries no types. */

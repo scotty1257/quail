@@ -222,6 +222,37 @@ describe('text that only looks like a call stays (#353)', () => {
       expect(stream(reply).live, reply).toBe(reply);
   });
 
+  it('streams on after an answer that only starts a call, one line later (#490)', () => {
+    for (const mention of [
+      'Qwen writes <function=read_file><parameter=path> and then the value.\n',
+      'Qwen writes <function=read_file><parameter=path>, then the value.\r\n',
+      'The line is:\n<function=read_file>\n<parameter=path> with the value.\n\n',
+      '- <function=write_file><parameter=path> opens it\n- ',
+      'Qwen writes `<function=read_file><parameter=path>` first, ',
+    ]) {
+      const reply = `${mention}The rest <b>shows</b> as it comes: {"a": 1}.\nAll of it.`;
+      expect(stream(reply).live, reply).toBe(reply);
+      expect(calls(reply), reply).toEqual({ calls: [], rest: reply });
+    }
+  });
+
+  it('shows no markup of a call whose value starts with a blank, or has lines', () => {
+    for (const [value, path] of [
+      [' a.txt', ' a.txt'],
+      [' a.txt\n', ' a.txt'],
+      ['\na.txt\n', 'a.txt'],
+      ['a\nb', 'a\nb'],
+      ['.\n', '.'],
+    ])
+      for (const lead of ['', 'I read it: ', '<tool_call>\n']) {
+        const reply = `${lead}<function=read_file><parameter=path>${value}</parameter>\n</function>`;
+        expect(stream(reply).live, reply).toBe(lead.startsWith('<') ? '' : lead);
+        expect(calls(reply).calls, reply).toEqual([['read_file', { path }]]);
+      }
+    const marked = '<tool_call><function=read_file><parameter=path> a\nb</parameter></function></tool_call>';
+    expect(stream(marked).live).toBe('');
+  });
+
   it("in a long run of open braces, which can't overflow the stack", () => {
     const braces = '{ '.repeat(10_000);
     expect(calls(braces)).toEqual({ calls: [], rest: braces });
