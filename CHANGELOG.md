@@ -453,6 +453,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - MCP tools whose description starts on a new line (FastMCP's do) are now described to the model and found by `tool_search`. A server that sends empty descriptions or results no longer breaks `/mcp` or the call.
 - An MCP server whose url answers with a web page or nothing now fails at once and says so, instead of looking slow.
 - quail web and the app: messages no longer go missing when the connection drops while a conversation is being rebuilt.
+- Renaming a conversation keeps joined emoji, flags and Persian spelling, and `/rename` follows the same rules as the pages.
+- The Memory page's search and Export, and `/memory search`, cover every memory, not only the newest 500, and a list that is cut says so.
+- What you said just before Quail stops is remembered: a redeploy of quail web or quitting the app no longer skips the last automatic memory save, and waits 10 seconds for it at most.
 
 ## [0.4.0] - 2026-12-11
 
