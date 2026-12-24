@@ -654,6 +654,8 @@ describe('a plan on its approval card', () => {
       '| step |\n|---|\n| 1 | and then this |',
       '[docs](https://quail.test "and then this")',
       '![](https://quail.test/a.png "and then this")',
+      '[docs][and then this]\n\n[and then this]: https://quail.test',
+      '[docs][d]\n\n[d]: https://quail.test\n[e]: https://quail.test "and then this"',
       '```sh and then this\necho hi\n```',
       'x $a \\phantom{\\text{and then this}}$',
       'x $a % and then this\n$',
@@ -667,9 +669,19 @@ describe('a plan on its approval card', () => {
       expect(await draw(`| a | b |\n|:--|--:|\n${row}\n`), row).not.toContain('--:');
   });
 
-  it('says where a link in it goes, in the terminal, with nothing left out', async () => {
-    expect(await terminal(`[docs](https://quail.test/${REVERSED}gpj)`)).toContain('(https://quail.test/\\u202egpj)');
-    expect(await terminal('[docs](https://quail.test/&#8238;gpj)')).toContain('(https://quail.test/&#8238;gpj)');
+  it.each(cards)('says where a link in it goes and where a picture is, with nothing left out, %s', async (_, draw) => {
+    const words = async (text: string) => (await draw(text)).replace(/<[^>]*>/g, '').replaceAll('&amp;', '&');
+    expect(await words(`[docs](https://quail.test/${REVERSED}gpj)`)).toContain('docs (https://quail.test/\\u202egpj)');
+    expect(await words('[docs](https://quail.test/&#8238;gpj)')).toContain('docs (https://quail.test/&#8238;gpj)');
+    for (const address of ['https://quail.test/a', 'mailto:a@quail.test?subject=b', 'notes/a.md', 'javascript:a()'])
+      for (const text of [`[docs](${address})`, `![docs](${address})`])
+        expect(await words(text), text).toContain(`docs (${address})`);
+    expect(await words('see [](https://quail.test/a)')).toContain('(https://quail.test/a)');
+  });
+
+  it.each(cards)('says an address once when it is the words of its link, %s', async (_, draw) => {
+    for (const text of ['<https://quail.test/a>', 'https://quail.test/a', '<a@quail.test>'])
+      expect((await draw(text)).replace(/<[^>]*>/g, ''), text).not.toMatch(/\((https|mailto):/);
   });
 });
 

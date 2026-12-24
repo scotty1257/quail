@@ -70,8 +70,9 @@ export function Markdown({
   plan?: boolean;
 }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
-  const tokens = keepUnusedDefinitions(LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text))), LEXER);
+  const tokens = LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text)));
   if (plan) showWholePlan(tokens, LEXER);
+  else keepUnusedDefinitions(tokens, LEXER);
   return <div className="md">{blocks(tokens, draw)}</div>;
 }
 

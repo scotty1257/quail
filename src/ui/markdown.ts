@@ -503,8 +503,8 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
   const w = Math.max(30, width);
   try {
     const tokens = lex(src, o.links);
-    keepUnusedDefinitions(tokens, LEXER, o.links);
     if (o.plan) showWholePlan(tokens, LEXER);
+    else keepUnusedDefinitions(tokens, LEXER, o.links);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
     const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];

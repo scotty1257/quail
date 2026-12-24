@@ -643,7 +643,9 @@ describe('a plan on the approval card', () => {
       expect(html).toContain('<ol dir="auto">');
       expect(html).not.toContain('## Goal');
       expect(html).not.toContain('<img');
-      expect(html).not.toContain('https://x.test');
+      // The picture's address is words to read, and nothing the page loads.
+      expect(html).toContain('p (https://x.test/p.png)');
+      expect(html).not.toMatch(/(src|href|url\()[^>]*x\.test/);
     }
     expect(approvalPreview(plan({ preview: undefined }))).toBeUndefined();
   });

@@ -99,10 +99,15 @@ export function keepUnusedDefinitions(tokens: Token[], marked: Pick<Marked, 'wal
     const saidElsewhere = given.has(href) || used.has(href);
     given.add(href);
     if (outermost.has(token) && !listed.has(token) && saidElsewhere) continue;
-    const words = token.raw.trim();
-    Object.assign(token, { type: 'paragraph', text: words, tokens: [{ type: 'text', raw: words, text: words }] });
+    asWords(token);
   }
   return tokens;
+}
+
+/** Turns a link definition into a paragraph that holds its source. */
+function asWords(definition: Token): void {
+  const words = definition.raw.trim();
+  Object.assign(definition, { type: 'paragraph', text: words, tokens: [{ type: 'text', raw: words, text: words }] });
 }
 
 /**
@@ -114,21 +119,33 @@ export const planText = (plan: string): string => writtenOut(plainBreaks(plan), 
 /**
  * Makes a plan's tokens show every word of it, where an answer may leave some out. A character named by its number
  * (`&#27;`) is written out: marked turns it into the character itself in the words of its tokens, while code and
- * addresses show the number. The title of a link or a picture follows it. What the renderers draw only a part of
- * stands as it was written: maths (TeX has remarks, unused macros and unseen words), a table with more cells in a row
- * than in its head, and a fence with more than a language after it.
+ * addresses show the number. The address and the title of a link or a picture follow it, and every link definition is
+ * shown: a phone has no pointer to hold over a link. What the renderers draw only a part of stands as it was written:
+ * maths (TeX has remarks, unused macros and unseen words), a table with more cells in a row than in its head, and a
+ * fence with more than a language after it.
  */
 export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
   marked.walkTokens(tokens, (token) => {
     if (isMathToken(token)) asWritten(token, token.type === 'math' ? 'codespan' : 'code');
     else if (token.type === 'table' && hasMoreCells(token as Tokens.Table)) asWritten(token, 'code');
     else if (token.type === 'code' && /\s/.test(token.lang?.trim() ?? '')) asWritten(token, 'code');
-    else if (token.type === 'link' && token.title)
-      token.tokens?.push({ type: 'text', raw: token.title, text: ` "${token.title}"` });
+    else if (token.type === 'def') asWords(token);
+    else if (token.type === 'link') showAddress(token as Tokens.Link);
     else if (token.type === 'image')
-      token.text = `${token.text || token.href}${token.title ? ` "${token.title}"` : ''}`;
+      token.text = `${token.text} (${token.href}${token.title ? ` "${token.title}"` : ''})`.trim();
     if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
   });
+}
+
+/** Puts a link's address and title after its words; the address alone is not said twice. */
+function showAddress(link: Tokens.Link): void {
+  const text = (words: string): Tokens.Text => ({ type: 'text', raw: words, text: words });
+  const isItsWords = link.href === link.text || link.href === `mailto:${link.text}`;
+  if (isItsWords && !link.title) return;
+  const address: Tokens.Codespan = { type: 'codespan', raw: link.href, text: link.href };
+  link.tokens.push(text(' ('), address, text(`${link.title ? ` "${link.title}"` : ''})`));
+  // The terminal adds the address of a link whose words are something else: here it stands there already.
+  link.text = link.href;
 }
 
 /** Turns a token into code that holds its source. */
