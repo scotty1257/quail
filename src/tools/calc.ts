@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildCalcCard } from '../interaction/card';
 import { defineTool, traitsFor } from './registry';
 
 const FUNCS: Record<string, (...a: number[]) => number> = {
@@ -194,8 +195,13 @@ export const calculateTool = defineTool({
       .map((p) => p.trim())
       .filter(Boolean);
     try {
-      const results = parts.map((p) => `${p} = ${format(evaluate(p))}`);
-      return { output: results.join('\n'), summary: results.length === 1 ? results[0] : `${results.length} results` };
+      const lines = parts.map((p) => ({ expression: p, result: format(evaluate(p)) }));
+      const results = lines.map((l) => `${l.expression} = ${l.result}`);
+      return {
+        output: results.join('\n'),
+        summary: results.length === 1 ? results[0] : `${results.length} results`,
+        card: buildCalcCard({ lines }),
+      };
     } catch (e) {
       return { output: (e as Error).message, isError: true, summary: 'invalid expression' };
     }
