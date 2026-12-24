@@ -326,7 +326,9 @@ describe('Escape on the conversation page', () => {
     const p = await open();
     await p.become({ busy });
     const box = p.node.querySelector('.composer-text');
-    await act(async () => void box?.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
+    // Long after the question that a test above answered: right after one, Enter does not send.
+    const enter = new FakeEvent('keydown', { key: 'Enter', timeStamp: performance.now() + 1000 });
+    await act(async () => void box?.dispatchEvent(enter));
     await vi.waitFor(() => expect(p.sent()).toContain('and the tests'));
     await act(async () => {});
     expect(page.followed).toBe(followed);

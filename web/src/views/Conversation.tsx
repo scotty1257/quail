@@ -31,7 +31,7 @@ import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons'
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
-import { useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
+import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionfocus';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -466,6 +466,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   onFocused={questionFocused}
                   onAnswer={(value) => {
                     if (justReplaced()) return;
+                    noteAnswer();
                     void connection
                       .request('prompt.answer', { sessionId, promptId: question.promptId, value })
                       .catch(() => {});

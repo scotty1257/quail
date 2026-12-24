@@ -45,8 +45,23 @@ export function useFocusAfterQuestion(promptId: string | undefined): () => void 
   }, [promptId]);
 }
 
-/** How long after a question took another's place a press is still taken for one meant for the question before. */
-const REPLACED_MS = 400;
+/** How long after a question was answered, or took another's place, a press may be the second of a double press. */
+const DOUBLE_PRESS_MS = 400;
+
+/** When a question or an approval was last answered from this page, on the page's clock. */
+let answeredAt = Number.NEGATIVE_INFINITY;
+
+/** Notes that the owner answers a question or an approval, here and now. */
+export function noteAnswer(): void {
+  answeredAt = performance.now();
+}
+
+/**
+ * Whether a key pressed `at` this time (its event's timeStamp) may be the second press of the double press that
+ * answered a question or an approval. The message box has the focus by then, so an Enter there would send whatever was
+ * already typed in it.
+ */
+export const justAnswered = (at: number): boolean => at - answeredAt < DOUBLE_PRESS_MS;
 
 /**
  * Whether the question `promptId` has only just taken another's place, asked as an answer to it comes in. The second
@@ -59,9 +74,9 @@ export function useJustReplaced(promptId: string | undefined): () => boolean {
     const before = last.current.promptId;
     if (before === promptId) return;
     const replaced = before !== undefined && promptId !== undefined;
-    last.current = { promptId, replacedAt: replaced ? Date.now() : Number.NEGATIVE_INFINITY };
+    last.current = { promptId, replacedAt: replaced ? performance.now() : Number.NEGATIVE_INFINITY };
   }, [promptId]);
-  return useCallback(() => Date.now() - last.current.replacedAt < REPLACED_MS, []);
+  return useCallback(() => performance.now() - last.current.replacedAt < DOUBLE_PRESS_MS, []);
 }
 
 /** Which way each arrow goes through the answers; a confirm's stand in a row, so left and right do too. */

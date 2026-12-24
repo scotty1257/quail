@@ -55,6 +55,7 @@ import { watchEscape } from '../escape';
 import { carriesFiles, takeDroppedFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
+import { justAnswered } from '../questionfocus';
 import { showCaret } from '../showcaret';
 import {
   type Edges,
@@ -883,8 +884,10 @@ export function Composer({
       { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
       { text, busy, menu, held, waiting, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
     );
-    // An Enter that answered a question or ran a command is still down as the box gets the focus: held, it only adds lines.
-    if (e.repeat && e.key === 'Enter' && !composing && action.type !== 'newline') return e.preventDefault();
+    // An Enter that answered a question or ran a command is still down as the box gets the focus, or is pressed twice:
+    // held, or right after an answer, it only adds lines.
+    const meantElsewhere = e.repeat || justAnswered(e.timeStamp);
+    if (meantElsewhere && e.key === 'Enter' && !composing && action.type !== 'newline') return e.preventDefault();
     switch (action.type) {
       case 'indent':
       case 'outdent': {

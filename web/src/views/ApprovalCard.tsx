@@ -44,6 +44,7 @@ import { type Arrivals, nextArrivals } from '../arrive';
 import { messageBox, useFocusAfter } from '../focus';
 import { NavArrowDown } from '../icons';
 import { Markdown } from '../markdown';
+import { noteAnswer } from '../questionfocus';
 import { folderName } from './page';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
@@ -137,6 +138,7 @@ export function ApprovalCard({
     (answer: Answer) => {
       if (sentFor.current === decisionId) return;
       sentFor.current = decisionId;
+      noteAnswer();
       setGiven({ decisionId, folded: holdsStill() });
       const lost = () => {
         if (sentFor.current !== decisionId) return;

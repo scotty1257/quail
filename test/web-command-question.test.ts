@@ -46,7 +46,17 @@ vi.stubGlobal('matchMedia', (query: string) => ({
   addEventListener: () => {},
   removeEventListener: () => {},
 }));
-beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+/** The page's clock, which stands still until a test lets time pass. */
+let clock = 1000;
+const pass = (ms: number) => {
+  clock += ms;
+};
+vi.spyOn(performance, 'now').mockImplementation(() => clock);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  // Past what the last test's answer holds back.
+  pass(1000);
+});
 beforeAll(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ Conversation } = await import('../web/src/views/Conversation'));
@@ -105,7 +115,7 @@ async function open() {
   const card = () => node.querySelector('.prompt');
   const box = node.querySelector('.composer-text') as FakeNode;
   await act(async () => box.focus());
-  const press = async (key: string, init: Partial<Pick<FakeEvent, 'shiftKey' | 'repeat' | 'isComposing'>> = {}) => {
+  const press = async (key: string, init: ConstructorParameters<typeof FakeEvent>[1] = {}) => {
     const e = new FakeEvent('keydown', { key, ...init });
     await act(async () => void (win.document.activeElement ?? win.document.body).dispatchEvent(e));
     return e;
@@ -138,6 +148,18 @@ async function open() {
         items: labels.map((label) => ({ label, value: label.toLowerCase() })),
       }),
     close: (promptId: string) => send({ kind: 'prompt.closed', promptId }),
+    /** The model asks to run a command; once answered, the engine says so. */
+    approval: (decisionId: string) =>
+      send({
+        kind: 'approval.requested',
+        decisionId,
+        tool: 'run_command',
+        label: 'ls',
+        command: 'ls',
+        risk: 'exec',
+        choices: ['yes', 'no'],
+      }),
+    answered: (decisionId: string) => send({ kind: 'approval.answered', decisionId, answer: 'yes' }),
     answers: () => requests.filter((r) => r.method === 'prompt.answer').map((r) => [r.params.promptId, r.params.value]),
     click: (label: string, detail = 1) => {
       const button = [...(card()?.querySelectorAll('button') ?? [])].find((b) => b.textContent.startsWith(label));
@@ -178,7 +200,7 @@ describe('several questions at once', () => {
     await p.close('p1');
     await p.click('Yes', 2);
     expect(p.answers()).toEqual([['p1', 'one']]);
-    vi.setSystemTime(Date.now() + 1000);
+    pass(1000);
     await p.click('Yes');
     expect(p.answers()).toEqual([
       ['p1', 'one'],
@@ -199,10 +221,10 @@ describe('a question that has just taken the place of another', () => {
 
   it('takes no answer at first: a phone may count each tap of a double tap as a first one', async () => {
     const p = await next();
-    vi.setSystemTime(Date.now() + 250);
+    pass(250);
     await p.click('Two', 1);
     expect(p.answers()).toEqual([['p1', 'one']]);
-    vi.setSystemTime(Date.now() + 250);
+    pass(250);
     await p.click('Two', 1);
     expect(p.answers()).toEqual([
       ['p1', 'one'],
@@ -214,7 +236,7 @@ describe('a question that has just taken the place of another', () => {
     const p = await next();
     await p.press('Escape');
     expect(p.answers()).toEqual([['p1', 'one']]);
-    vi.setSystemTime(Date.now() + 500);
+    pass(500);
     await p.press('Escape');
     expect(p.answers().at(-1)).toEqual(['p2', null]);
   });
@@ -296,7 +318,48 @@ describe('answering a question from the keyboard', () => {
     expect(p.box.value).toBe('half a thought');
     // Held, Shift+Enter goes on adding lines, and a new press sends.
     expect((await p.press('Enter', { repeat: true, shiftKey: true })).defaultPrevented).toBe(false);
+    pass(500);
     await p.press('Enter');
+    expect(p.sent('turn.submit')).toMatchObject([{ text: 'half a thought' }]);
+  });
+
+  it('does not send it either when Enter was pressed twice to answer, the second press in the message box', async () => {
+    const p = await open();
+    await p.run('/delete');
+    await p.type('half a thought');
+    await p.ask('p1', DELETE);
+    await act(async () => p.card()?.querySelector('button')?.focus());
+    await p.click('No');
+    await p.close('p1');
+    expect(p.focused()).toBe(p.box);
+    pass(140);
+    expect((await p.press('Enter')).defaultPrevented).toBe(true);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.box.value).toBe('half a thought');
+    // A line can be added at once.
+    expect((await p.press('Enter', { shiftKey: true })).defaultPrevented).toBe(false);
+    pass(300);
+    await p.press('Enter');
+    expect(p.sent('turn.submit')).toMatchObject([{ text: 'half a thought' }]);
+  });
+
+  it('does not send it when the key that allowed a call was pressed twice', async () => {
+    const p = await open();
+    await p.type('half a thought');
+    await p.approval('d1');
+    await p.press('Enter', { metaKey: true, timeStamp: await win.read() });
+    expect(p.sent('decision.answer')).toMatchObject([{ decisionId: 'd1', answer: 'yes' }]);
+    // Before the engine's word that it was answered, and after it.
+    pass(60);
+    expect((await p.press('Enter', { metaKey: true })).defaultPrevented).toBe(true);
+    await p.answered('d1');
+    pass(60);
+    expect((await p.press('Enter', { metaKey: true })).defaultPrevented).toBe(true);
+    expect(p.sent('decision.answer')).toHaveLength(1);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.box.value).toBe('half a thought');
+    pass(400);
+    await p.press('Enter', { metaKey: true });
     expect(p.sent('turn.submit')).toMatchObject([{ text: 'half a thought' }]);
   });
 
