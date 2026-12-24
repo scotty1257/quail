@@ -248,3 +248,35 @@ describe('/rewind when one of its git commands fails', () => {
     expect(refused).toBeGreaterThan(0);
   });
 });
+
+describe('a file saved in the instant before a rewind writes', () => {
+  /** A turn in which quail changed a.txt and b.txt, and nobody c.txt. */
+  async function turnBesideC() {
+    const cwd = tempDir('rewind-instant');
+    const put = (path: string, text: string) => writeFileSync(join(cwd, path), text);
+    for (const name of ['a', 'b', 'c']) put(`${name}.txt`, `${name}0`);
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    const mark = await cps.beginTool();
+    put('a.txt', 'a1');
+    put('b.txt', 'b1');
+    await cps.endTool(mark);
+    await cps.settle();
+    return { cwd, put, cps, cp };
+  }
+
+  it.each([[[]], [['b.txt']]])('stays as saved when the rewind does not list it (kept: %j)', async (keep) => {
+    const { cwd, put, cps, cp } = await turnBesideC();
+    const runner = cps as unknown as GitRunner;
+    const git = runner.git.bind(cps);
+    // The safety commit comes after the files were compared and before any is written.
+    vi.spyOn(runner, 'git').mockImplementation(async (args, timeout) => {
+      const out = await git(args, timeout);
+      if (args[0] === 'commit') put('c.txt', 'saved just now');
+      return out;
+    });
+    await cps.restore(cp, { keep });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0');
+    expect(readFileSync(join(cwd, 'c.txt'), 'utf8')).toBe('saved just now');
+  });
+});

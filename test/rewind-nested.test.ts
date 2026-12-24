@@ -225,7 +225,7 @@ describe('a folder that stops being a git repository joins the checkpoints (#192
   });
 
   it('a rewind to a checkpoint from before that point keeps its files, and says so', async () => {
-    // With nothing else to keep (git reset --hard) and with a file to keep (path by path): both must leave app/.
+    // With nothing else to keep and with a file to keep: both must leave app/.
     for (const keep of [[], ['a.txt']]) {
       const { cwd, cps, first } = await project('rw-before');
       dropGit(cwd);

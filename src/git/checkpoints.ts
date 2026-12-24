@@ -1859,7 +1859,7 @@ export class Checkpoints {
     const untouched = await this.untouchedBy(cp, changes);
     const isKept = keptTest(untouched);
     const guarded = changes.filter((c) => isKept(c.path) || this.isExport(c)).map((c) => c.path);
-    // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
+    // Guarded paths go the way of kept ones: an export stays, and so do the files standing where a repository was.
     const keep = new Set([...keepPaths, ...guarded]);
     // So does the other name of a kept file that was renamed by case only, whichever of the two was kept: deleting or
     // writing the other would delete or replace that file. It is not reported as restored either.
@@ -1884,8 +1884,8 @@ export class Checkpoints {
     const modes = this.fileModes(targets);
     const spellings = this.otherSpellings(changes.filter((c) => c.status === 'M' && !keep.has(c.path)));
     try {
-      if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
-      else await this.restoreExcept(cp, keep, before);
+      // Never `reset --hard`: it would also put back a file that was as `cp` has it when compared, and saved since.
+      await this.restoreExcept(cp, keep, before);
     } catch (e) {
       if (e instanceof RestoreError) throw e;
       this.restoreModes(modes); // the files git did write back keep their permissions and names too
