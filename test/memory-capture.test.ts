@@ -336,6 +336,39 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
   });
 });
 
+describe('the capture of a conversation saved under another id than its session, as a second copy is', () => {
+  const copied = () => {
+    const s = { ...chat('session', 'Remember that I am allergic to penicillin.'), savedId: 'copy' };
+    return Object.assign(s, { conversation: { view: { messages: s.messages } } });
+  };
+
+  it('is cancelled by the next turn of its session', () => {
+    vi.useFakeTimers();
+    capture.scheduleCapture(config(), capture.liveSource(copied()), vi.fn());
+    expect(capture.captureScheduled('session')).toBe(true);
+    capture.cancelCapture('session');
+    expect(capture.captureScheduled('session')).toBe(false);
+  });
+
+  it('is kept with the copy, also after /clear moved what is saved under the id of its session', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Is allergic to penicillin.'] });
+    journal.setCapturedUpto('session', 9);
+    const s = copied();
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), capture.liveSource(s), onSaved);
+    capture.reassignCapture('session', 'archived');
+    s.savedId = 'session';
+    s.conversation.view.messages = [];
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(journal.activeRecords().map((r) => [r.text, r.sessionId])).toEqual([['Is allergic to penicillin.', 'copy']]);
+    expect(journal.capturedUpto('copy')).toBe(2);
+    expect(journal.capturedUpto('session')).toBe(0);
+    expect(journal.capturedUpto('archived')).toBe(0);
+  });
+});
+
 describe('looksSecret', () => {
   it('spots keys, tokens and passwords, and passes ordinary facts', () => {
     for (const s of [

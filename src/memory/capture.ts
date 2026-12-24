@@ -22,7 +22,10 @@ export { looksSecret };
 
 /** The parts of a session capture reads. */
 export interface CaptureSource {
+  /** Where the conversation is saved: its capture cursor, its episode and its facts are kept under this id. */
   id: string;
+  /** The session a waiting capture belongs to (scheduleCapture, cancelCapture), where that has another id. */
+  session?: string;
   mode: string;
   cwd: string;
   messages: readonly Message[];
@@ -34,12 +37,17 @@ export interface CaptureSource {
  */
 export function liveSource(s: {
   id: string;
+  /** Session.savedId: a second copy is saved under another id than its session's, and is another conversation. */
+  savedId?: string;
   mode: string;
   cwd: string;
   conversation: { readonly view: { readonly messages: readonly Message[] } };
 }): CaptureSource {
   return {
     get id() {
+      return s.savedId ?? s.id;
+    },
+    get session() {
       return s.id;
     },
     get mode() {
@@ -95,16 +103,18 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
 /** Saves the facts in `fresh`, the messages up to `total` that no capture has read, and moves the cursor past them. */
 async function readFresh(c: Config, s: CaptureSource, fresh: readonly Message[], total: number): Promise<Captured[]> {
   const reading: Reading = { upto: total };
-  inFlight.set(s.id, reading);
+  // Looked up once: after a /clear meanwhile the session's own is another conversation's.
+  const { id } = s;
+  inFlight.set(id, reading);
   try {
     const saved = await captureFacts(c, s, fresh);
     // At once, not after the summary: a process that ends in between would leave the messages to be read again, and
     // a fact the owner forgets meanwhile would come back. A cut made meanwhile (trimCapture) lowered `upto`: what
     // comes after the cut is new and still to be read.
-    setCapturedUpto(s.id, reading.upto);
+    setCapturedUpto(id, reading.upto);
     return saved;
   } finally {
-    inFlight.delete(s.id);
+    inFlight.delete(id);
   }
 }
 
@@ -130,16 +140,24 @@ async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message
   return saved;
 }
 
+/** The session a waiting capture is kept under. */
+const sessionOf = (s: CaptureSource) => s.session ?? s.id;
+
 /**
  * `s` tied to the conversation it has now. A /clear gives the same session object a new id and an empty conversation;
  * a capture scheduled before it must still read what was said before it, and save it under the old id, so once the id
- * changes this serves the messages as last seen while the id still matched.
+ * changes this serves the conversation as last seen while the id still matched.
  */
 function pinned(s: CaptureSource): PinnedSource {
-  let id = s.id;
-  let last = s.messages;
+  const session = sessionOf(s);
+  let cleared = false;
+  let { id, messages } = s;
+  const look = () => {
+    if (!cleared && sessionOf(s) === session) ({ id, messages } = s);
+  };
   return {
     get id() {
+      look();
       return id;
     },
     get mode() {
@@ -149,13 +167,14 @@ function pinned(s: CaptureSource): PinnedSource {
       return s.cwd;
     },
     get messages() {
-      if (s.id === id) last = s.messages;
-      return last;
+      look();
+      return messages;
     },
     rekey(to) {
-      // Read now, while the session still holds the conversation: after this the id differs and `last` is served.
-      last = s.messages;
-      id = to;
+      // Read now, while the session still holds the conversation. A second copy is saved under its own id and stays there.
+      look();
+      cleared = true;
+      if (id === session) id = to;
     },
   };
 }
@@ -166,6 +185,8 @@ interface PinnedSource extends CaptureSource {
 }
 
 interface Pending {
+  /** What it is kept under in `pending`: its session's id, or after /clear the cleared conversation's. */
+  key: string;
   timer: ReturnType<typeof setTimeout>;
   run: () => Promise<void>;
   source: PinnedSource;
@@ -180,7 +201,8 @@ const running = new Set<Promise<void>>();
  * was) so the front end can show captureNotice. Failures are dropped: capture is a background nicety.
  */
 export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
-  cancelCapture(s.id);
+  const key = sessionOf(s);
+  cancelCapture(key);
   if (c.memory.capture !== 'auto') return;
   const source = pinned(s);
   const captured = async () => {
@@ -191,14 +213,15 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Ca
     } catch {}
   };
   const run = () => {
-    pending.delete(source.id);
+    pending.delete(waiting.key);
     const work = captured().finally(() => running.delete(work));
     running.add(work);
     return work;
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);
   timer.unref?.();
-  pending.set(source.id, { timer, run, source });
+  const waiting: Pending = { key, timer, run, source };
+  pending.set(key, waiting);
 }
 
 /**
@@ -241,6 +264,7 @@ export function reassignCapture(sessionId: string, archivedId: string): void {
   if (!waiting) return;
   pending.delete(sessionId);
   waiting.source.rekey(archivedId);
+  waiting.key = archivedId;
   pending.set(archivedId, waiting);
 }
 

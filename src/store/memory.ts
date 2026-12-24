@@ -588,6 +588,14 @@ export function setCapturedUpto(sessionId: string, upto: number): void {
 }
 
 /**
+ * A conversation went on as a second copy, saved under `copy`: capture has read of it what it read of the first, up to
+ * the `shared` messages both have. What the copy alone says is still to be read, and a fact forgotten since stays so.
+ */
+export function shareCaptured(first: string, copy: string, shared: number): void {
+  setCapturedUpto(copy, Math.min(capturedUpto(first), shared));
+}
+
+/**
  * Hand what memory keeps about one session to another id: its capture cursor and its episode. For /clear in a client,
  * where the conversation keeps its id and the cleared one is saved under a new one (archiveSession): both belong to
  * the cleared conversation, and left on the live id the cursor would make capture skip the new conversation's first

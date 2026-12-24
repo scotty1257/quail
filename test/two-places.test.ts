@@ -10,8 +10,10 @@ import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { cutConversation } from '../src/interaction/revise';
+import { liveSource } from '../src/memory/capture';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
+import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
 
 /**
@@ -771,6 +773,19 @@ describe('what a save changes', () => {
     s.catchUp();
     s.save();
     expect(store.loadSessionById(id)?.model).toBe('picked');
+  });
+
+  it('memory reads what only the second copy says, and what both share just once', async () => {
+    const id = await chat();
+    const one = terminal(id);
+    const other = terminal(id);
+    setCapturedUpto(id, one.conversation.view.messages.length);
+    await say(one, 'mine', async () => void (await say(other, 'theirs')));
+    setCapturedUpto(id, one.conversation.view.messages.length);
+    const source = liveSource(other);
+    expect(source.id).toBe(other.savedId);
+    expect(capturedUpto(source.id)).toBe(2);
+    expect(capturedUpto(liveSource(one).id)).toBe(4);
   });
 
   it('a name given elsewhere is not put back', async () => {

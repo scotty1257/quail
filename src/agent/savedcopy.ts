@@ -16,6 +16,7 @@ import {
   saveNewConversation,
   standing,
 } from '../store/db';
+import { shareCaptured } from '../store/memory';
 
 /** A conversation as its Session has it now, for a save. */
 export interface Snapshot {
@@ -29,6 +30,8 @@ export interface Snapshot {
 /** The saved row when this process last read or wrote it. */
 interface Seen extends SavedAt {
   generation: number;
+  /** How many messages it held. */
+  messages: number;
   about: AboutColumns;
 }
 
@@ -159,15 +162,18 @@ export class SavedCopy {
   /** Goes on as a second copy of the conversation, which changed elsewhere since it was `seen`; returns its title. */
   private split(seen: Seen, now: Snapshot, all: AboutColumns): string {
     const title = `${firstCharacters(now.about.title ?? 'untitled', COPIED_TITLE_CHARS)}${COPY}`;
-    this.start(randomUUID(), now, { ...overlaid(seen.about, all), title });
+    const [first, copy] = [this.id, randomUUID()];
+    if (first) shareCaptured(first, copy, seen.messages);
+    this.start(copy, now, { ...overlaid(seen.about, all), title });
     this.notice = splitNotice(title);
     return title;
   }
 
   /** The row holds `now`, with `about` the columns written: a null one was left as it was. */
   private wrote({ id, uid, rev }: SavedAt, now: Snapshot, about: AboutColumns): undefined {
+    const { generation, words } = now;
     this.row = id;
-    this.seen = { id, uid, rev, generation: now.generation, about: overlaid(this.seen?.about, about) };
+    this.seen = { id, uid, rev, generation, messages: words.messages.length, about: overlaid(this.seen?.about, about) };
   }
 
   /** Gives the saved conversation a name now, whatever else happened to it. */

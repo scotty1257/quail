@@ -29,7 +29,7 @@ export interface Revised {
  */
 export function cutConversation(s: Session, count: number, o: { resending?: boolean } = {}): void {
   s.cutTo(count, o);
-  trimCapture(s.id, count);
+  trimCapture(s.savedId ?? s.id, count);
 }
 
 /**
