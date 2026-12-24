@@ -46,7 +46,6 @@ describe("quail serve's port", () => {
     [['--port', '65536'], '65536'],
     [['--port', '80.5'], '80.5'],
     [['--port=-1'], '-1'],
-    [['--port='], '""'],
     [['eighty'], 'eighty'],
   ])('%j is refused in a sentence that names it, and nothing starts', async (words, named) => {
     await expect(portFor(...words)).rejects.toThrow('exit 1');

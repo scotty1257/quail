@@ -25,6 +25,7 @@ import {
 import { configPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { theme } from '../style';
+import { wholeNumber } from '../util/number';
 
 const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
 
@@ -123,7 +124,31 @@ function toParamValue(v: string): string | number {
   return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
 }
 
+const KV_TYPES = ['q8_0', 'f16', 'q4_0'];
+
+/** `--reasoning`, or undefined when it isn't given; anything but the two policies stops quail. */
+function reasoningOf(a: ProfileArgs): 'preserve' | 'drop' | undefined {
+  if (a.reasoning !== undefined && a.reasoning !== 'preserve' && a.reasoning !== 'drop')
+    fail('--reasoning is preserve or drop');
+  return a.reasoning;
+}
+
+/** Stops quail on a setting it can't pin, before Ollama creates a tag with it; the context size to pin. */
+function pinnedCtx(config: Config, a: ProfileArgs, base: string): number {
+  if (a.kv !== undefined && !KV_TYPES.includes(a.kv)) fail(`--kv is ${KV_TYPES.join(', ')} (got ${a.kv})`);
+  if (a.parallel !== undefined && wholeNumber(a.parallel, 1) === undefined)
+    fail(`--parallel must be a whole number from 1 up (got ${a.parallel})`);
+  // Ollama's durations: 2h, 1h30m, a number of seconds, or a negative number for ever.
+  if (a.keepAlive !== undefined && !/^(-?\d+|(\d+(ms|s|m|h))+)$/.test(a.keepAlive))
+    fail(`--keep-alive is a duration such as 2h or 30m, or -1 for ever (got ${a.keepAlive})`);
+  const numCtx = a.ctx === undefined ? configuredCtx(config, base) : wholeNumber(a.ctx, 512);
+  if (numCtx === undefined) fail(`--ctx must be a whole number of tokens, 512 or more (got ${a.ctx})`);
+  return numCtx;
+}
+
 async function pin(config: Config, a: ProfileArgs, base: string) {
+  const numCtx = pinnedCtx(config, a, base);
+  const reasoning = reasoningOf(a);
   const host = config.host;
   const version = await ollamaVersion(host);
   if (!version) fail(`can't reach Ollama at ${host}`);
@@ -134,8 +159,6 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
   } catch (e) {
     fail(`${base}: ${(e as Error).message}`);
   }
-  const numCtx = Number(a.ctx ?? configuredCtx(config, base));
-  if (!Number.isInteger(numCtx) || numCtx < 512) fail(`--ctx must be a whole number of tokens (got ${a.ctx})`);
   const params = modelfileParameters(show.modelfile ?? '');
   delete params.num_ctx;
   const draft: Record<string, string> = {};
@@ -176,7 +199,6 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
   };
   if (a.kv && a.kv !== 'f16') env.OLLAMA_FLASH_ATTENTION = '1'; // a quantized KV cache needs flash attention
   for (const k of Object.keys(env) as (keyof OllamaEnv)[]) if (env[k] === undefined) delete env[k];
-  if (a.reasoning && a.reasoning !== 'preserve' && a.reasoning !== 'drop') fail('--reasoning is preserve or drop');
   const id = a.id ?? tag.replace(/^quail\//, '').replace(/[:]/g, '-');
   const profile: OllamaProfile = {
     id,
@@ -191,7 +213,7 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
     ...(Object.keys(draft).length ? { draft } : {}),
     env,
     ollamaVersion: version,
-    ...(a.reasoning ? { reasoning: a.reasoning as 'preserve' | 'drop' } : {}),
+    ...(reasoning ? { reasoning } : {}),
     createdAt: new Date().toISOString(),
   };
   const file = saveProfile(profile);
@@ -219,6 +241,7 @@ function modelfileText(base: string, parameters: Record<string, unknown>, templa
 
 async function llamaProfile(a: ProfileArgs, id?: string) {
   if (!id) fail('usage: quail profile llama <id> --url http://127.0.0.1:8080 [-m model]');
+  const reasoning = reasoningOf(a);
   const url = (a.url ?? 'http://127.0.0.1:8080').replace(/\/+$/, '').replace(/\/v1$/, '');
   let props: {
     default_generation_settings?: { n_ctx?: number };
@@ -254,7 +277,7 @@ async function llamaProfile(a: ProfileArgs, id?: string) {
     nCtx,
     templateHash: props.chat_template ? hash12(props.chat_template) : undefined,
     args: existing?.backend === 'llama-server' ? existing.args : ['-c', String(nCtx), '--jinja'],
-    ...(a.reasoning ? { reasoning: a.reasoning as 'preserve' | 'drop' } : {}),
+    ...(reasoning ? { reasoning } : {}),
     createdAt: new Date().toISOString(),
   };
   console.log(

@@ -5,6 +5,7 @@ import * as store from '../store/db';
 import { theme } from '../style';
 import { truncateEnd } from '../ui/graphemes';
 import { tildify } from '../util/format';
+import { wholeNumber } from '../util/number';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
@@ -37,7 +38,9 @@ function sessions(args: string[]) {
     // `search` always searches, even for a number; `list 5` and `sessions 5` limit the list, `list <words>` searches.
     const numeric = (w?: string) => w !== undefined && /^\d+$/.test(w);
     const words = action === 'list' && numeric(rest[0]) ? rest.slice(1) : rest;
-    const n = Number(numeric(action) ? action : action === 'list' && numeric(rest[0]) ? rest[0] : 20) || 20;
+    const asked = numeric(action) ? action : action === 'list' && numeric(rest[0]) ? rest[0] : '20';
+    const n = wholeNumber(asked, 1);
+    if (n === undefined) fail(`quail sessions list takes a whole number from 1 up (got "${asked}").`);
     const rows = store.describeSessions(
       words.length ? store.searchSessions(words.join(' '), n) : store.listSessions(undefined, n),
     );
@@ -71,8 +74,8 @@ function sessions(args: string[]) {
     return;
   }
   if (action === 'prune') {
-    const days = Number(rest[0]);
-    if (!Number.isFinite(days) || days < 1)
+    const days = wholeNumber(rest[0], 1);
+    if (days === undefined)
       fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days, except pinned ones');
     const { deleted, keptPinned } = store.pruneSessions(days);
     return console.log(pruneLine(deleted, keptPinned, days));

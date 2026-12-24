@@ -205,12 +205,17 @@ export function selectTasks(suites: string[] | undefined, named: Record<string, 
   return picked.filter((t) => !seen.has(t.id) && seen.add(t.id));
 }
 
-/** `--runs K`: 1 when not given, the count when it is a whole number from 1 up, otherwise undefined. */
-export function parseRuns(value: string | undefined): number | undefined {
-  if (value === undefined) return 1;
-  if (!/^\s*\d+\s*$/.test(value)) return undefined;
-  const n = Number(value);
-  return n >= 1 ? n : undefined;
+/**
+ * The tasks `--tasks a,b` names, for `quail eval` and `quail bench`: all of them when it isn't given. `unknown` holds
+ * the names no task has, which the caller refuses, since running the others would leave a typo unnoticed.
+ */
+export function namedTasks(tasks: Task[], names: string | undefined): { tasks: Task[]; unknown: string[] } {
+  if (names === undefined) return { tasks, unknown: [] };
+  const wanted = names.split(',').map((name) => name.trim());
+  return {
+    tasks: tasks.filter((t) => wanted.includes(t.id)),
+    unknown: wanted.filter((name) => !tasks.some((t) => t.id === name)),
+  };
 }
 
 /** Whether `path` is a database quail may wipe: in memory, or a file under the system temp folder. */
