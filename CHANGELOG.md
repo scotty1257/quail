@@ -438,6 +438,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Opening a code session in a very large folder that is not a git repository no longer freezes quail while it lists every file. The same goes for @ completion in a huge folder and for an `[apiDocs]` path that points at one.
 - Outside a git repository, one folder quail may not read no longer hides the whole file list from the model, and in a folder with more than 2,000 files, adding or deleting one no longer makes quail tell the model that another was deleted or created. Attaching a huge folder with @ is faster.
 - When a folder becomes a git repository during a code conversation, quail no longer tells the model that its folders were deleted.
+- `quail serve` no longer stops when it is sent a request it can't read; it answers with an error and keeps its sessions.
+- `quail serve --port 4541` now listens on that port instead of ignoring it, and `quail serve` and `quail web` refuse a value that isn't a port, or a flag they don't use, instead of starting without it.
+- A dropped connection to the 3D or mockup window no longer quits the terminal.
 
 ## [0.4.0] - 2026-12-11
 
