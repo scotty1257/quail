@@ -2,7 +2,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../config/credentials';
-import { realRoot, realTarget, within } from '../pathutil';
+import { oncePerLook, realRoot, realTarget, within } from '../pathutil';
 import { TOOL_IMAGE_DIR } from './toolimages';
 
 /**
@@ -118,7 +118,9 @@ export interface SecretLocation {
 }
 
 /** The secret locations, worked out when called so they follow HOME and QUAIL_CONFIG_DIR as they are now. */
-export function secretLocations(): SecretLocation[] {
+export const secretLocations = (): SecretLocation[] => oncePerLook('secret locations', findSecretLocations);
+
+function findSecretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
   return [
@@ -133,6 +135,10 @@ export function secretLocations(): SecretLocation[] {
  * real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when called.
  */
 export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
+  return oncePerLook(`secret ${JSON.stringify([abs, cwd])}`, () => whySecret(abs, cwd));
+}
+
+function whySecret(abs: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
   if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;

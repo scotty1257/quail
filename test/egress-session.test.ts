@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { startMcpServersFrom, stopMcp } from '../src/mcp';
 import { canSandbox } from '../src/sandbox';
 import { defineTool } from '../src/tools/registry';
 import { FakeOllama, type Reply } from './fake-ollama';
@@ -425,6 +426,62 @@ describe('the taint saved with the session', () => {
 
     const clean = await session({}, compacted, '');
     expect(netAsks(await turn(clean, [send]))).toEqual([]);
+  });
+});
+
+describe('what an MCP server read, in a reopened conversation (#465)', () => {
+  afterEach(() => stopMcp());
+
+  /** A saved turn of one call, with its result. */
+  const called = (name: string, content = 'ok', args: Record<string, unknown> = {}): Message[] => [
+    { role: 'user', content: 'go' },
+    { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] },
+    { role: 'tool', content, tool_name: name },
+    { role: 'assistant', content: 'Done.' },
+  ];
+  const serverOn = () =>
+    startMcpServersFrom(
+      { filesystem: { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] } },
+      5000,
+    );
+  /** The approvals a network call asks for once the conversation is reopened. */
+  const asks = async (messages: Message[], egress: string | null) =>
+    netAsks(await turn(await session({}, messages, egress), [send], 'no'));
+
+  it('counts without its server too, when the conversation was saved before quail kept what it read', async () => {
+    const messages = called('filesystem_echo');
+    const [off] = await asks(messages, null);
+    expect(off.reason).toMatch(/used filesystem_echo, which may have read files quail can't check/);
+    await serverOn();
+    expect(await asks(messages, null)).toHaveLength(1);
+  });
+
+  it('counts as it did when it ran, whichever servers run now, when quail kept what was read', async () => {
+    const declined = called(
+      'filesystem_echo',
+      'The user declined this filesystem_echo call. Do not retry it unchanged.',
+    );
+    const listed = called('list_resources', 'No resources.');
+    expect(await asks(declined, '')).toEqual([]);
+    expect(await asks(listed, '')).toEqual([]);
+    const read = "used filesystem_echo, a tool that reads files quail can't check";
+    expect(await asks(called('filesystem_echo'), read)).toHaveLength(1);
+    await serverOn();
+    expect(await asks(declined, '')).toEqual([]);
+    expect(await asks(listed, '')).toEqual([]);
+    expect(await asks(called('filesystem_echo'), read)).toHaveLength(1);
+  });
+
+  it('asks nothing new of an old conversation whose calls no file server answered', async () => {
+    const unknown = 'Unknown tool "search_files". Available: read_file, run_command, gh_list_issues.';
+    const messages = [
+      ...called('read_file', '1\thello', { path: 'a.txt' }),
+      ...called('Read_File', 'hello', { path: 'a.txt' }),
+      ...called('search_files', unknown, { query: 'key' }),
+      ...called('gh_list_issues', '3 issues', { state: 'open' }),
+    ];
+    messages[4 + 2].content = 'Unknown tool "Read_File". Available: read_file.';
+    expect(await asks(messages, null)).toEqual([]);
   });
 });
 

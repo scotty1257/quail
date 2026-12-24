@@ -59,6 +59,14 @@ export function wasInterrupted(result: string): boolean {
 }
 
 /**
+ * Whether a stored tool result is, whole, the refusal of a name no tool had (admitCall): nothing ran under it. Only
+ * tool names may follow its first words, so what a tool read can't pass for one.
+ */
+export function wasUnknownTool(result: string): boolean {
+  return /^Unknown tool "[^"\n]*"\. Available: [\w-]+(?:, [\w-]+)*\.$/.test(result);
+}
+
+/**
  * How quail's refusals of a call begin (admitCall, ToolRunner.run, readQuestion), each with the summary its row has.
  * test/refused-replay.test.ts makes them in a live session, so a refusal whose words change fails there. The last two
  * are only a notice while the turn runs (Refusal.shown).

@@ -1,13 +1,14 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { approvalFor } from '../src/agent/approval';
 import { callTaint, EgressGuard, sendsOut, type TaintContext, userTaint } from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
-import { mcpToolDefs, readsFiles } from '../src/mcp/tools';
+import { mayReadFiles, mcpToolDefs, mcpToolName, readsFiles } from '../src/mcp/tools';
 // The built-in tools register their traits as their modules load; these tests call them by name only.
 import '../src/modes';
+import { inOneLook } from '../src/pathutil';
 import { commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
 import { builtinTool, defineTool, type Risk, type ToolDef, UNKNOWN_TRAITS } from '../src/tools/registry';
@@ -40,6 +41,15 @@ beforeEach(() => {
 /** callTaint in the project, with the tool when it matters. */
 const taintOf = (name: string, args: Record<string, unknown>, o: Partial<TaintContext> = {}) =>
   callTaint(name, args, { cwd: project, ...o });
+
+/** A session with none of the tools. */
+const noTools = new Map<string, ToolDef>();
+/** A saved assistant message of one call. */
+const saved = (name: string, args: Record<string, unknown>) => ({
+  role: 'assistant',
+  content: '',
+  tool_calls: [{ function: { name, arguments: args } }],
+});
 
 describe('callTaint: what a call read that should not leave the machine', () => {
   it('a secret file (a shell startup file)', () => {
@@ -435,13 +445,6 @@ describe('MCP tool risk from server hints', () => {
 });
 
 describe('EgressGuard', () => {
-  const noTools = new Map<string, ToolDef>();
-  const saved = (name: string, args: Record<string, unknown>) => ({
-    role: 'assistant',
-    content: '',
-    tool_calls: [{ function: { name, arguments: args } }],
-  });
-
   it('keeps the first taint, scans tool calls only when asked, and resets', () => {
     const g = new EgressGuard();
     const call = {
@@ -515,6 +518,114 @@ describe('EgressGuard', () => {
     const outside = { file_path: '~/out.md', content: '/etc/hosts lists them' };
     g.scan([saved('Write', outside), saved('open_file', { path: 'src/a.ts' })], project, session);
     expect(g.taint).toBeUndefined();
+  });
+});
+
+describe('scanning a long conversation (#465)', () => {
+  const CALLS: [string, Record<string, unknown>][] = [
+    ['read_file', { path: 'src/a.ts' }],
+    ['read_file', { path: '~/.zshrc' }],
+    ['read_file', { path: 'rc' }],
+    ['read_file', { path: 'link.txt' }],
+    ['read_file', { path: '.env' }],
+    ['read_file', { path: '.env.example' }],
+    ['read_file', { path: 'node_modules/pkg/index.js' }],
+    ['read_file', { path: 'docs/private/diary.txt' }],
+    ['read_file', { path: 'gone/../../notes.txt' }],
+    ['grep', { pattern: 'x', path: 'src' }],
+    ['grep', { pattern: 'x', path: '~' }],
+    ['grep', { pattern: 'x' }],
+    ['list_dir', { path: '..' }],
+    ['edit_file', { path: '../notes.txt', old_string: 'a', new_string: 'b' }],
+    ['write_file', { path: '../notes.txt', content: 'x' }],
+    ['run_command', { command: 'cat src/a.ts | head -3' }],
+    ['run_command', { command: 'cd docs && cat private/../private/diary.txt' }],
+    ['run_command', { command: 'cat ~/.ssh/id_rsa > src/key' }],
+    ['run_command', { command: 'npx vitest run src/a.ts 2>&1 | tail -20' }],
+    ['srv_lookup', { q: '../notes.txt' }],
+    ['srv_lookup', { q: 'src/a.ts' }],
+  ];
+  const judged = () => CALLS.map(([name, args]) => taintOf(name, args));
+
+  it('judges each call as it is judged alone', () => {
+    const alone = judged();
+    expect(alone.filter(Boolean).length).toBeGreaterThan(8);
+    expect(alone.filter((t) => !t).length).toBeGreaterThan(5);
+    let together: ReturnType<typeof judged> = [];
+    inOneLook(() => {
+      judged();
+      together = judged();
+    });
+    expect(together).toEqual(alone);
+  });
+
+  it('follows each path on the disk once, however many calls name it', () => {
+    const follow = vi.spyOn(realpathSync, 'native');
+    const lookups = (calls: number) => {
+      const harmless = CALLS.filter(([name, args]) => !taintOf(name, args));
+      const messages = Array.from({ length: calls }, (_, i) => saved(...harmless[i % harmless.length]));
+      const g = new EgressGuard();
+      follow.mockClear();
+      g.scan(messages, project, noTools);
+      expect(g.taint).toBeUndefined();
+      return follow.mock.calls.length;
+    };
+    try {
+      expect(lookups(1000)).toBe(lookups(20));
+    } finally {
+      follow.mockRestore();
+    }
+  });
+
+  it('remembers nothing after it: a link made since is followed', () => {
+    const g = new EgressGuard();
+    g.scan([saved('read_file', { path: 'src/a.ts' })], project, noTools);
+    expect(g.taint).toBeUndefined();
+    rmSync(join(project, 'src', 'a.ts'));
+    symlinkSync(join(home, '.zshrc'), join(project, 'src', 'a.ts'));
+    expect(taintOf('read_file', { path: 'src/a.ts' })).toMatch(/a secret file/);
+    g.scan([saved('read_file', { path: 'src/a.ts' })], project, noTools);
+    expect(g.taint).toMatch(/a secret file/);
+  });
+});
+
+describe("a call to an MCP server that isn't here now (#465)", () => {
+  /** What a conversation of one call read, when it was saved before quail kept that. */
+  const taintIn = (name: string, content?: string) => {
+    const g = new EgressGuard();
+    const result = content === undefined ? [] : [{ role: 'tool', content, tool_name: name }];
+    g.resume([saved(name, {}), ...result], { cwd: project, tools: [], saved: null });
+    return g.taint;
+  };
+
+  it('may have read files wherever quail would have said so of the server, and where its name leaves it open', () => {
+    for (const [server, tool] of [
+      ['filesystem', 'read'],
+      ['Google Drive', 'search'],
+      ['srv', 'read_text_file'],
+      ['srv', 'list-directories'],
+      ['my.fs', 'get'],
+    ] as const) {
+      expect(readsFiles(server, tool)).toBe(true);
+      expect(taintIn(mcpToolName(server, tool)), `${server} ${tool}`).toBeDefined();
+    }
+    // `fs` counts in a server's name only, and this name doesn't say which part is the server's.
+    expect(mayReadFiles(mcpToolName('gh', 'fs_status'))).toBe(true);
+    // A name cut at 64 characters may have said it in what was cut.
+    expect(mayReadFiles(mcpToolName('srv', `${'x'.repeat(70)}_file`))).toBe(true);
+    expect(mayReadFiles(mcpToolName('github', 'list_issues'))).toBe(false);
+  });
+
+  it('counts through call_tool, and when its result is missing or only opens like a refusal', () => {
+    const g = new EgressGuard();
+    const wrapped = saved('call_tool', { name: 'filesystem_read', arguments: { q: 'x' } });
+    g.resume([wrapped], { cwd: project, tools: [], saved: null });
+    expect(g.taint).toMatch(/filesystem_read/);
+    expect(taintIn('filesystem_read')).toBeDefined();
+    const refusal = 'Unknown tool "filesystem_read". Available: read_file, grep.';
+    expect(taintIn('filesystem_read', refusal)).toBeUndefined();
+    expect(taintIn('filesystem_read', `${refusal}\nAPI_KEY=1`)).toBeDefined();
+    expect(taintIn('filesystem_read', 'Unknown tool "filesystem_read". Available: my secret diary.')).toBeDefined();
   });
 });
 

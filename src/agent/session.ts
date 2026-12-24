@@ -391,8 +391,7 @@ export class Session {
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
-    this.egress.note(o.egress ?? undefined);
-    this.egress.scan(messages, o.cwd, new Map(this.tools.map((t) => [t.name, t])), this.viewer3d);
+    this.egress.resume(messages, { cwd: o.cwd, tools: this.tools, saved: o.egress, viewer3d: this.viewer3d });
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     // Code and work call the web tools themselves; automatic grounding is for ask and chat.

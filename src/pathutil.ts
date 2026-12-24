@@ -25,7 +25,41 @@ export const within = (root: string, p: string) => {
  * worked out (a symlink loop, a folder quail can't read), which callers treat as unsafe. The native realpath also
  * gives the on-disk case on macOS, so `.GIT/hooks` comes back as `.git/hooks` when that folder exists.
  */
-export function realTarget(abs: string, hops = 0): string | undefined {
+export function realTarget(abs: string): string | undefined {
+  return oncePerLook(`real ${abs}`, () => followLinks(abs, 0));
+}
+
+/** What was worked out from the disk so far, by what it says about which path, while inOneLook runs. */
+let look: Map<string, unknown> | undefined;
+
+/**
+ * Runs `judge` with the disk looked at once: what oncePerLook has worked out holds until it returns. For judging many
+ * calls that have already run, each of which compares its paths with every secret location. Nothing is kept after it,
+ * and a call that is yet to run is never judged this way: that must see a symlink made a moment ago. `judge` can't
+ * wait for anything, since the look ends when it returns.
+ */
+export function inOneLook(judge: () => undefined): void {
+  if (look) {
+    judge();
+    return;
+  }
+  look = new Map();
+  try {
+    judge();
+  } finally {
+    look = undefined;
+  }
+}
+
+/** `compute()`, or in one look what it gave the first time for `key`, which names all it depends on but the disk. */
+export function oncePerLook<T>(key: string, compute: () => T): T {
+  if (!look) return compute();
+  if (!look.has(key)) look.set(key, compute());
+  return look.get(key) as T;
+}
+
+/** realTarget's answer from the disk; `hops` counts the dangling symlinks followed on the way. */
+function followLinks(abs: string, hops: number): string | undefined {
   if (hops > 40) return; // the kernel's own symlink limit is about this
   const rest: string[] = [];
   let p = abs;
@@ -44,7 +78,7 @@ export function realTarget(abs: string, hops = 0): string | undefined {
       if (!info.isSymbolicLink()) return;
       try {
         const link = resolve(realpathSync.native(dirname(p)), readlinkSync(p));
-        return realTarget(join(link, ...rest), hops + 1);
+        return followLinks(join(link, ...rest), hops + 1);
       } catch {
         return;
       }

@@ -5,8 +5,9 @@ import type { Config } from '../config';
 import { effectiveMcpServers } from '../extensions/mcpservers';
 import { resolveToolName } from '../llm/toolnames';
 import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
+import { LIST_RESOURCES, mayReadFiles } from '../mcp/tools';
 import type { Viewer3d } from '../model3d/viewer';
-import { realTarget, resolvePath } from '../pathutil';
+import { inOneLook, realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
 import { builtinTool, type Risk, savedArgs, type ToolDef, type ToolTraits, traitsOf } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
@@ -15,6 +16,8 @@ import { SKILL_TOOL } from '../tools/skill';
 import { registeredTools } from '../tools/traits';
 import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
 import { canonicalArguments, unwrapCall } from './request';
+import { storedResults } from './storedcall';
+import { wasUnknownTool } from './toolcall';
 
 /**
  * The egress guard: once a conversation has read a secret or a file outside the project, every call that can send
@@ -226,6 +229,28 @@ function savedCalls(
 }
 
 /**
+ * What a loaded conversation may have read through an MCP server that isn't here now, as callTaint's phrase, or
+ * undefined. The guard has only ever judged a server's tool by its name (readsFiles), so the name in the call answers
+ * as the server would; one that leaves it open counts (fails closed). A name no tool had read nothing.
+ */
+function absentServerRead(messages: readonly Message[], tools: ReadonlyMap<string, ToolDef>): string | undefined {
+  for (const [index, m] of messages.entries()) {
+    if (m.role !== 'assistant' || !m.tool_calls?.length) continue;
+    const results = storedResults(messages, index);
+    for (const [k, call] of m.tool_calls.entries()) {
+      if (wasUnknownTool(results[k]?.content ?? '')) continue;
+      const read = savedCalls(call, tools).find(
+        ({ name }) => !tools.has(name) && !builtinTool(name) && mayReadFiles(name),
+      );
+      if (read) return `used ${read.name}, which may have read files quail can't check`;
+    }
+  }
+}
+
+/** Whether what a call read depends on the MCP servers running now: a server's own tool, or the list of their files. */
+const dependsOnServers = (t: ToolDef) => !builtinTool(t.name) || t.name === LIST_RESOURCES;
+
+/**
  * What a call of a tool that shows the model what is at its `path` argument (ToolTraits.showsPath) read there. A
  * folder tool, and code_nav without a path, read the project. A tool quail can't see into has any path judged as a
  * folder, since it may be either.
@@ -369,23 +394,49 @@ export class EgressGuard {
   }
 
   /**
+   * Take up a conversation where it was left, by /resume or in another mode: the taint saved with it, and what its
+   * messages show it read. `saved` is SessionInit.egress, and `tools` are this session's.
+   *
+   * Which MCP servers run now makes no difference to what a conversation read through one. When its taint was saved
+   * ('' for none), those calls were counted as they ran, so their tools aren't asked again. When it wasn't, a server
+   * that runs now is asked, and any other's call is judged by its name (absentServerRead).
+   */
+  resume(
+    messages: readonly Message[],
+    o: { cwd: string; tools: readonly ToolDef[]; saved?: string | null; viewer3d?: Viewer3d },
+  ) {
+    const recorded = o.saved != null;
+    const asked = recorded ? o.tools.filter((t) => !dependsOnServers(t)) : o.tools;
+    const tools = new Map(asked.map((t) => [t.name, t]));
+    this.note(o.saved ?? undefined);
+    this.scan(messages, o.cwd, tools, o.viewer3d);
+    if (!recorded && !this.first) this.note(absentServerRead(messages, tools));
+  }
+
+  /**
    * Look at messages not seen before. User messages (attachments, `!` commands) always; the tool calls in assistant
    * messages only with `tools`, for a conversation loaded from disk, where quail can't tell which calls ran (a
    * declined one counts too, which only ever asks more). `tools` are this session's, by name. `viewer3d` is the
    * conversation's 3D viewer: view3d calls are judged on the part it has open, or is opening again from the saved
-   * scene; with no such part, quail can't tell what they looked at, and they taint (fails closed).
+   * scene; with no such part, quail can't tell what they looked at, and they taint (fails closed). The disk is looked
+   * at once for all of them (inOneLook): each call's paths are compared with every secret location, and following those
+   * again for each took 1.6 s per 1,000 calls.
    */
   scan(messages: readonly Message[], cwd: string, tools?: ReadonlyMap<string, ToolDef>, viewer3d?: Viewer3d) {
     const viewer = viewer3d?.path ? viewer3d : undefined;
-    for (const m of messages) {
-      if (this.seen.has(m)) continue;
-      this.seen.add(m);
-      if (m.role === 'user') this.note(userTaint(m.content, cwd));
-      if (tools && m.role === 'assistant')
-        for (const c of m.tool_calls ?? [])
-          for (const { name, args } of savedCalls(c, tools))
-            this.note(callTaint(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
-    }
+    const unseen = messages.filter((m) => !this.seen.has(m));
+    inOneLook(() => {
+      for (const m of unseen) {
+        this.seen.add(m);
+        // The first taint is the one that is kept, so nothing after it needs judging.
+        if (this.first) continue;
+        if (m.role === 'user') this.note(userTaint(m.content, cwd));
+        if (tools && m.role === 'assistant')
+          for (const c of m.tool_calls ?? [])
+            for (const { name, args } of savedCalls(c, tools))
+              this.note(callTaint(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
+      }
+    });
   }
 
   /**

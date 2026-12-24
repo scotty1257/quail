@@ -15,9 +15,12 @@ export const READ_RESOURCE = 'read_resource';
  */
 const META_NAMES: ReadonlySet<string> = new Set([TOOL_SEARCH, CALL_TOOL, LIST_RESOURCES, READ_RESOURCE]);
 
+/** The longest name a model's API takes for a tool. */
+const NAME_LENGTH = 64;
+
 /** `<server>_<tool>`, reduced to the characters tool names allow, at most 64 long. */
 export function mcpToolName(server: string, tool: string): string {
-  return `${server}_${tool}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  return `${server}_${tool}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, NAME_LENGTH);
 }
 
 /**
@@ -27,6 +30,15 @@ export function mcpToolName(server: string, tool: string): string {
  */
 export function readsFiles(server: string, tool: string): boolean {
   return /file|fs|disk|drive|folder|director/i.test(server) || /file|director|folder|path/i.test(tool);
+}
+
+/**
+ * The same of a tool known only by the name the model called it by (mcpToolName), for a saved conversation whose server
+ * isn't here to ask. That name holds the server's and the tool's, but not where one ends, so it is read as both: true
+ * for each tool readsFiles says it of, and for some it doesn't (fails closed). So is a name long enough to have been cut.
+ */
+export function mayReadFiles(name: string): boolean {
+  return readsFiles(name, name) || name.length >= NAME_LENGTH;
 }
 
 type Json = Record<string, unknown>;
