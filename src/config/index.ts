@@ -11,6 +11,7 @@ import { configPath, personaPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { type ConfigIssue, validateConfig } from './check';
 import { checkServerVariables, exportAdvice, headerAdvice, serverEnvAdvice } from './envvars';
+import { checkRules } from './rules';
 
 export type Mode = 'ask' | 'chat' | 'code' | 'work';
 
@@ -431,7 +432,7 @@ const SHELL_LINE = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/;
  * into the wrong file) is skipped with a warning instead of stopping quail; any other syntax error still throws.
  * Only the line the parser stopped at is judged, so what is valid TOML is kept: `KEY="value"` in a server's env
  * table, or a line of a long string that happens to look like one. The servers' variables are checked, and come back
- * as text (checkServerVariables).
+ * as text (checkServerVariables), and so are the permission rules (checkRules).
  */
 export function parseConfigText(text: string): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
   const skipped: ConfigIssue[] = [];
@@ -440,7 +441,7 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
     try {
       const kept = lines.join('\n');
       const raw = parse(kept) as Record<string, unknown>;
-      return { raw, skipped: [...skipped, ...checkServerVariables(raw, kept)] };
+      return { raw, skipped: [...skipped, ...checkRules(raw, kept), ...checkServerVariables(raw, kept)] };
     } catch (e) {
       if (!(e instanceof TomlError)) throw e;
       const at = e.line - 1;

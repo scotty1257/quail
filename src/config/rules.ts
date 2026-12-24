@@ -1,0 +1,219 @@
+import { parse } from 'smol-toml';
+import { type ConfigIssue, nearest } from './check';
+import { tomlKey } from './edit';
+import { isPastedVariable } from './envvars';
+
+/*
+ * Mistakes in [permissions] that are valid TOML and would drop a rule without a word: a deny rule that isn't there
+ * lets a command run unasked in auto mode. config.toml and a project's settings.toml are both checked here. Nothing
+ * here loosens a file: text is taken as a rule only for deny and ask, and every other mistake is only reported.
+ */
+
+type Table = Record<string, unknown>;
+type SettingPath = readonly (string | number)[];
+
+/** A mistake, before its line has been looked up. `message` gets where it is, ` (line 3)`, or '' when that isn't known. */
+interface Mistake {
+  at: SettingPath;
+  /** The setting as the issue names it. */
+  name: string;
+  /** Which rules of the list it is about, from 1. */
+  rules?: number[];
+  message: (where: string) => string;
+}
+
+const LISTS = ['allow', 'deny', 'ask'];
+/** What [permissions] may hold. */
+const PERMISSION_KEYS = [...LISTS, 'askNetworkAfterSecrets'];
+
+/** The most mistakes one file is told about at once; the others come up when these are fixed. */
+const MAX_REPORTED = 10;
+/** The most lines settingLine tries. Each try parses the file up to it, and a cloned repo's file can be made slow. */
+const MAX_TRIED = 20;
+
+/** A rule's tool and pattern (`tool` or `tool(pattern)`), or undefined for text that is no rule and matches nothing. */
+export function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
+  const m = rule.trim().match(/^([\w*-]+)(?:\((.*)\))?$/s);
+  return m ? { tool: m[1], pattern: m[2]?.trim() } : undefined;
+}
+
+/** `run_command(a), read_file(b)` in one text: it reads as one rule with an odd pattern, which matches nothing. */
+const holdsSeveral = (rule: string) => /\)[\s,;]+[a-z]+(?:_[a-z]+)+\(/.test(rule);
+
+/** Whether a value can only be meant as rules: a list, or text with a pattern in brackets. */
+const holdsRules = (value: unknown) => Array.isArray(value) || (typeof value === 'string' && /^[\w*-]+\(/.test(value));
+
+/**
+ * Checks the permission rules in `raw`, a settings file parsed from `text`, and puts them in order in place: one text
+ * for deny or ask becomes a list of one, and what can't apply is taken out. Returns an issue for each mistake, which
+ * says which setting and line, that the rule doesn't apply and what to write, and never shows a value.
+ */
+export function checkRules(raw: Table, text: string): ConfigIssue[] {
+  const mistakes = [...misnamedTables(raw), ...misplacedLists(raw), ...permissionMistakes(raw)];
+  return mistakes.slice(0, MAX_REPORTED).map(({ at, name, rules, message }) => {
+    const line = settingLine(text, at);
+    const where = [line && `line ${line}`, rules && whichRules(rules)].filter(Boolean).join('; ');
+    return { path: name, message: message(where && ` (${where})`), rule: true };
+  });
+}
+
+/** `[permission]`, `[PERMISSIONS]`: a table nothing reads. */
+function misnamedTables(raw: Table): Mistake[] {
+  const names = Object.keys(raw).filter((name) => name !== 'permissions' && nearest(name, ['permissions']));
+  return names.map((name) => {
+    delete raw[name];
+    return notASetting([name], tomlKey(name), 'Did you mean [permissions]?');
+  });
+}
+
+/** A rule list at the top of the file or in another table, usually because it was written under the wrong header. */
+function misplacedLists(raw: Table): Mistake[] {
+  const inside = Object.entries(raw).flatMap(([name, value]) => {
+    if (name === 'permissions') return [];
+    if (Array.isArray(value)) return value.flatMap((v, i) => (isTable(v) ? listsIn(v, [name, i]) : []));
+    return isTable(value) ? listsIn(value, [name]) : [];
+  });
+  return [...listsIn(raw, []), ...inside];
+}
+
+/** The rule lists in `table`, a table at `at` that takes none. They are taken out of it. */
+function listsIn(table: Table, at: SettingPath): Mistake[] {
+  // [models] ask and [think] ask are settings of their own, so elsewhere only what can't be anything else counts.
+  const anyValue = at.length === 0 || at[0] === 'checks' || at[0] === 'hooks';
+  const names = Object.keys(table).filter((n) => LISTS.includes(n.toLowerCase()) && (anyValue || holdsRules(table[n])));
+  return names.map((name) => {
+    delete table[name];
+    const list = name.toLowerCase();
+    const advice = `Move it there${list === name ? '' : ` as ${list}`}.`;
+    return {
+      at: [...at, name],
+      name,
+      message: (where) => `is not under [permissions]${where}, so its rules don't apply. ${advice}`,
+    };
+  });
+}
+
+/** What is wrong inside [permissions] itself. */
+function permissionMistakes(raw: Table): Mistake[] {
+  const { permissions } = raw;
+  if (permissions === undefined) return [];
+  if (isTable(permissions))
+    return Object.keys(permissions).flatMap((name) => {
+      if (LISTS.includes(name)) return listMistakes(permissions, name);
+      return PERMISSION_KEYS.includes(name) ? [] : unknownPermission(permissions, name);
+    });
+  delete raw.permissions;
+  const advice = 'Write [permissions] on a line of its own, with the rules under it.';
+  const message = (where: string) => `should be a table${where}, so its rules don't apply. ${advice}`;
+  return [{ at: ['permissions'], name: 'permissions', message }];
+}
+
+/** `DENY`, `asks`, or a list by another name. A pasted variable and other unknown settings are not about rules. */
+function unknownPermission(permissions: Table, name: string): Mistake[] {
+  const at = ['permissions', name];
+  const value = permissions[name];
+  const near = nearest(name, PERMISSION_KEYS);
+  const sameName = near?.toLowerCase() === name.toLowerCase();
+  if (near && LISTS.includes(near) && (sameName || !isPastedVariable(name, value))) {
+    delete permissions[name];
+    return [notASetting(at, `permissions.${tomlKey(name)}`, `Did you mean \`permissions.${near}\`?`)];
+  }
+  if (!holdsRules(value)) return [];
+  delete permissions[name];
+  const message = (where: string) =>
+    `has a list quail doesn't know${where}, so its rules don't apply. Name it deny, ask or allow.`;
+  return [{ at, name: 'permissions', message }];
+}
+
+/** What is wrong with one rule list. The rules that can apply stay in it. */
+function listMistakes(permissions: Table, list: string): Mistake[] {
+  const setting = { at: ['permissions', list], name: `permissions.${list}` };
+  const given = permissions[list];
+  const oneText = typeof given === 'string' && list !== 'allow';
+  if (!Array.isArray(given) && !oneText) {
+    delete permissions[list];
+    const advice = `Write it as ${list} = ["tool(pattern)"].`;
+    return [{ ...setting, message: (where) => `should be a list${where}, so it doesn't apply. ${advice}` }];
+  }
+  const rules: unknown[] = Array.isArray(given) ? given : [given];
+  permissions[list] = rules.filter(isRule);
+  const numbers = (wrong: (rule: unknown) => boolean) => rules.flatMap((rule, i) => (wrong(rule) ? [i + 1] : []));
+  const unusable = numbers((rule) => !isRule(rule) && !isBlank(rule));
+  const several = numbers((rule) => isRule(rule) && holdsSeveral(rule));
+  const mistakes: Mistake[] = [];
+  if (unusable.length)
+    mistakes.push({
+      ...setting,
+      rules: oneText ? undefined : unusable,
+      message: (where) =>
+        unusable.length === 1
+          ? `has a rule quail can't use${where}, so it doesn't apply. Write it as "tool" or "tool(pattern)".`
+          : `has rules quail can't use${where}, so they don't apply. Write each as "tool" or "tool(pattern)".`,
+    });
+  if (several.length)
+    mistakes.push({
+      ...setting,
+      rules: oneText ? undefined : several,
+      message: (where) =>
+        `has several rules in one text${where}, so they don't apply. Write each in its own quotes: ${list} = ["…", "…"].`,
+    });
+  return mistakes;
+}
+
+const isRule = (rule: unknown): rule is string => typeof rule === 'string' && parseRule(rule) !== undefined;
+const isBlank = (rule: unknown) => typeof rule === 'string' && !rule.trim();
+
+function notASetting(at: SettingPath, name: string, advice: string): Mistake {
+  return { at, name, message: (where) => `is not a setting${where}, so its rules don't apply. ${advice}` };
+}
+
+/** `rule 2`, `rules 2 and 3`, `rules 1, 2, 3, 4, 5 and 7 more`. */
+function whichRules(numbers: number[]): string {
+  if (numbers.length === 1) return `rule ${numbers[0]}`;
+  const shown = numbers.length > 6 ? [...numbers.slice(0, 5), `${numbers.length - 5} more`] : numbers;
+  return `rules ${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}
+
+const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * The line of `text`, from 1, that starts the statement giving the setting at `path`. The parser keeps no positions,
+ * so it is asked instead: before that line the file is whole and doesn't have the setting, and after it the file has
+ * it or is in the middle of it. A comment, or a line inside a longer text, that has the name is told apart that way.
+ * Undefined when the file doesn't have the setting, no line fits, or finding it would take too many tries.
+ */
+export function settingLine(text: string, path: SettingPath): number | undefined {
+  const name = String(path.at(-1));
+  const lines = text.split('\n');
+  const tried = lines.flatMap((line, i) => (line.includes(name) ? [i] : []));
+  if (tried.length > MAX_TRIED || !has(parsed(text), path)) return undefined;
+  // Each line keeps its end: a Windows one cut in half (\r without \n) is an error to the parser.
+  const upTo = (count: number) =>
+    parsed(
+      lines
+        .slice(0, count)
+        .map((line) => `${line}\n`)
+        .join(''),
+    );
+  const at = tried.findLast((i) => {
+    const before = upTo(i);
+    if (before === undefined || has(before, path)) return false;
+    const after = upTo(i + 1);
+    return after === undefined || has(after, path);
+  });
+  return at === undefined ? undefined : at + 1;
+}
+
+/** `text` parsed, or undefined when it isn't whole. */
+function parsed(text: string): Table | undefined {
+  try {
+    return parse(text) as Table;
+  } catch {
+    return undefined;
+  }
+}
+
+function has(value: unknown, [key, ...rest]: SettingPath): boolean {
+  if (key === undefined) return true;
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, key) && has((value as Table)[key], rest);
+}

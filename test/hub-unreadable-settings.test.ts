@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Config, DEFAULTS } from '../src/config';
+import { type Config, DEFAULTS, parseConfigText } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
@@ -34,7 +34,7 @@ afterAll(() => fake.close());
 
 const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 
-function newHub(eventBuffer?: number) {
+function newHub(eventBuffer?: number, configIssues?: Config['configIssues']) {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -46,6 +46,7 @@ function newHub(eventBuffer?: number) {
     memory: { capture: 'off', remote: '' },
   };
   config.local = { ...config.local, start: false };
+  if (configIssues) config.configIssues = configIssues;
   return new SessionHub({ config, roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
 }
 
@@ -191,5 +192,75 @@ describe('a project settings file quail can’t read, in a page', () => {
     await a.ask(sessionId, 'hi');
     expect(a.notices()).toHaveLength(2);
     expect(a.notices()[1]).toMatch(/don't apply .*line 4/);
+  });
+});
+
+describe('a project settings file with a mistake in its rules, in a page', () => {
+  it.each([
+    ['[permissions]\nDENY = ["read_file(a.txt)"]\n', 'permissions.DENY is not a setting (line 2)'],
+    ['[permission]\ndeny = ["read_file(a.txt)"]\n', 'permission is not a setting (line 1)'],
+  ])('is said as the conversation opens, and the model is told nothing: %j', async (settings, what) => {
+    const a = client();
+    const opened = await a.result('session.open', { cwd: project(settings).dir, mode: 'code' });
+    expect(a.notices()).toEqual([expect.stringContaining(what)]);
+    expect(a.notices()[0]).not.toContain('a.txt');
+    expect(a.events().find((f) => f.event?.type === 'notice')?.event).not.toHaveProperty('tone');
+    fake.script = [{ content: 'Hello.' }];
+    await a.ask(opened.sessionId as string, 'hi');
+    expect(JSON.stringify(sent(0))).not.toMatch(/not a setting|don't apply/);
+  });
+
+  it('says nothing of one text, which is taken as the rule it is', async () => {
+    const a = client();
+    const { dir } = project('[permissions]\ndeny = "read_file(a.txt)"\n');
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    fake.script = [readsFile, { content: 'I may not read it.' }];
+    await a.ask(sessionId, 'read a.txt');
+    expect(a.notices()).toEqual([]);
+    expect(sent(1).messages.at(-1)?.content).not.toContain('alpha');
+  });
+
+  it('adds the fixed rule at the next message, and an edit takes no rule away from the conversation', async () => {
+    const { dir, write } = project('[permissions]\ndeny = ["read_file(a.txt)"]\nASK = ["write_file"]\n');
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    write('[permissions]\ndeny = ["read_file(b.txt)"]\n');
+    writeFileSync(join(dir, 'b.txt'), 'beta\n');
+    const readsB = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'b.txt' } } }] };
+    fake.script = [readsFile, readsB, { content: 'I may read neither.' }];
+    await a.ask(sessionId, 'read both');
+    const results = sent(2)
+      .messages.filter((m) => m.role === 'tool')
+      .map((m) => m.content);
+    expect(results).toHaveLength(2);
+    expect(results.join()).not.toMatch(/alpha|beta/);
+    expect(a.notices()).toEqual([
+      expect.stringContaining('permissions.ASK'),
+      expect.stringContaining('rules apply now'),
+    ]);
+    expect(sent(2).tools).toEqual(sent(0).tools);
+  });
+
+  it('says /trust turned the file on, and still which rule has the mistake', async () => {
+    const a = client();
+    const { dir } = project('[permissions]\nDENY = ["read_file(a.txt)"]\n');
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    await a.result('command.invoke', { sessionId, line: '/trust' });
+    expect(a.notices().at(-1)).toMatch(/^Trusted .*permissions\.DENY is not a setting \(line 2\)/);
+  });
+});
+
+describe('a mistake in the rules of your own config.toml, in a page', () => {
+  it('is said beside the project’s, and not repeated by a switch of mode', async () => {
+    await hub.closeAll();
+    const { skipped } = parseConfigText('colour = 1\n[permissions]\nDENY = ["read_file(a.txt)"]\n');
+    hub = newHub(undefined, [...skipped, { path: 'colour', message: 'unknown setting' }]);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: project(BROKEN).dir, mode: 'code' })).sessionId as string;
+    const own = expect.stringMatching(/config\.toml, permissions\.DENY is not a setting \(line 3\).* restart quail\.$/);
+    expect(a.notices()).toEqual([own, expect.stringMatching(RULES_OFF)]);
+    expect(a.notices().join()).not.toContain('colour');
+    await a.result('command.invoke', { sessionId, line: '/work' });
+    expect(a.notices().filter((text) => /config\.toml|can't read/.test(text))).toHaveLength(2);
   });
 });

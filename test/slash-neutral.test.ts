@@ -65,6 +65,21 @@ describe('commands without the terminal UI', () => {
     expect(lines).toContain('- deny: `read_file(a)`');
   });
 
+  it('/permissions says first which rules have a mistake, yours before the project’s', async () => {
+    const config = structuredClone(DEFAULTS);
+    config.configIssues = [
+      { path: 'ui.mosue', message: 'unknown setting' },
+      { path: 'permissions.deny', message: "should be a list (line 2), so it doesn't apply.", rule: true },
+    ];
+    const settings = { rules: { allow: [], ask: [], deny: [] }, hooks: [], checks: {}, lostRules: 'In /p, x.' };
+    const { host, calls } = recordingHost({ settings, config } as unknown as Partial<Session>);
+    expect(await runCommand(host, '/permissions')).toBe('ran');
+    expect(calls.said[0].split('\n').filter((l) => l.startsWith('▲'))).toEqual([
+      expect.stringMatching(/^▲ In \S*config\.toml, permissions\.deny should be a list \(line 2\).* restart quail\.$/),
+      '▲ In /p, x.',
+    ]);
+  });
+
   it('/context opens the front end’s own view when it has one, and prints the report when it has none', async () => {
     const contextSnapshot = () => ({
       system: 'You are quail.',

@@ -54,7 +54,7 @@ const RANGES: Record<string, [number, number]> = {
  * means for the person: the entry is ignored and the default applies in its place.
  */
 const DROP_BAD_ENUM: Record<string, string> = {
-  'thinking.models': 'not a thinking level (off, low, medium or high); ignored, so that model starts from [think]',
+  'thinking.models': 'is not a thinking level (off, low, medium or high); ignored, so that model starts from [think]',
 };
 
 /** Numbers that count something, so 2.5 steps is as wrong as -2. */
@@ -77,7 +77,7 @@ function distance(a: string, b: string): number {
 }
 
 /** The closest of `keys` to a mistyped `key`, if one is near enough to suggest. */
-function nearest(key: string, keys: string[]): string | undefined {
+export function nearest(key: string, keys: string[]): string | undefined {
   return keys
     .map((k) => [k, distance(key, k)] as const)
     .filter(([, n]) => n <= 2)
@@ -158,6 +158,8 @@ const shown = (v: unknown) =>
 export interface ConfigIssue {
   path: string;
   message: string;
+  /** A permission rule doesn't apply because of it, so every surface says it unasked (see checkRules). */
+  rule?: true;
 }
 
 /** Check `raw` (parsed TOML) against `defaults`. Removes values of the wrong type from `raw` in place. */
@@ -199,7 +201,7 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
           continue;
         }
         if (dropped && (wrongType || (allowed && !allowed.includes(x as string)))) {
-          issues.push({ path: p, message: `is ${shown(x)} — ${dropped}` });
+          issues.push({ path: p, message: dropped });
           delete v[k];
           continue;
         }
@@ -224,11 +226,6 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     if (want !== kind(v))
       return drop(obj, key, path, want === 'object' ? 'a table' : want === 'array' ? 'a list' : `a ${want}`, v);
     if (want === 'object') return walk(v as Record<string, unknown>, d as Record<string, unknown>, path);
-    if (want === 'array' && (d as unknown[]).length === 0 && path.startsWith('permissions.')) {
-      if ((v as unknown[]).some((x) => typeof x !== 'string'))
-        issues.push({ path, message: 'must be a list of strings' });
-      return;
-    }
     if (STRING_LISTS.has(path) && (v as unknown[]).some((x) => typeof x !== 'string'))
       return drop(obj, key, path, 'a list of strings', v);
     const allowed = ENUMS[path];
@@ -251,11 +248,10 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       delete obj[key];
     }
   };
+  /** Never shows the text it got: a key pasted under any name comes through here. */
   const drop = (obj: Record<string, unknown>, key: string, path: string, want: string, got: unknown) => {
-    issues.push({
-      path,
-      message: `should be ${want}, not ${kind(got) === 'string' ? `"${got}"` : kind(got)}; using the default`,
-    });
+    const was = kind(got) === 'string' ? 'text' : kind(got);
+    issues.push({ path, message: `should be ${want}, not ${was}; using the default` });
     delete obj[key];
   };
   /** Takes out an API key or another variable pasted among the settings, where it would be read (and shown) as one. */

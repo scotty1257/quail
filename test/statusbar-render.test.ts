@@ -122,6 +122,7 @@ describe('statusGroups', () => {
     expect(hint({ untrusted: 'x' })).toContain('▲ /trust');
     expect(hint({ unreadable: 'x' })).toContain('▲ fix settings.toml');
     expect(hint({ unreadable: 'x' })).not.toContain('/trust');
+    expect(hint({ lostRules: 'x' })).toContain('▲ fix settings.toml');
     expect(hint({})).not.toContain('▲');
   });
 });

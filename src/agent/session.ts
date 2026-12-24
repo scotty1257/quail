@@ -47,7 +47,16 @@ import type { Viewer3d } from '../model3d/viewer';
 import { localSampling } from '../models/local';
 import { noteServerSeen } from '../models/seen';
 import { canSandbox } from '../sandbox';
-import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule } from '../settings';
+import {
+  loadSettings,
+  projectRulesOff,
+  type Rules,
+  readBlocked,
+  runHooks,
+  type Settings,
+  saveRule,
+  withAddedRules,
+} from '../settings';
 import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { pruneImages } from '../tools/images';
@@ -498,17 +507,20 @@ export class Session {
   }
 
   /**
-   * While the project's settings file can't be read, looks again before each message, so that fixing the file is all it
-   * takes to get its deny and ask rules back. Returns the notice to show when something changed. A subagent keeps the
-   * settings its parent handed it.
+   * While a mistake in the project's settings file keeps rules of it off, looks again before each message, so that
+   * fixing the file is all it takes to get its deny and ask rules back. When part of the file already applies, the
+   * second look only adds rules (withAddedRules). Returns the notice to show when something changed. A subagent keeps
+   * the settings its parent handed it.
    */
   private retrySettings(): AgentEvent | undefined {
-    const before = this.settings.unreadable;
+    const held = this.settings;
+    const before = projectRulesOff(held);
     if (!before || this.ephemeral) return undefined;
     this.reloadSettings();
-    const { unreadable } = this.settings;
-    if (unreadable === before) return undefined;
-    if (unreadable) return { type: 'notice', text: unreadable };
+    if (held.lostRules) this.settings = withAddedRules(held, this.settings);
+    const now = projectRulesOff(this.settings);
+    if (now === before) return undefined;
+    if (now) return { type: 'notice', text: now };
     return {
       type: 'notice',
       text: "quail has read this project's settings again: its deny and ask rules apply now.",

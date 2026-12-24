@@ -24,7 +24,15 @@ import { shellInit } from '../src/cli/shellcmd';
 import { DEFAULTS } from '../src/config';
 import { type CustomCommand, expandCommand, loadCommands } from '../src/custom/commands';
 import { installHint, serverFor } from '../src/lsp/servers';
-import { loadSettings, runShell, trustedSummary, trustProject } from '../src/settings';
+import {
+  decide,
+  loadSettings,
+  runShell,
+  type Settings,
+  trustedSummary,
+  trustProject,
+  withAddedRules,
+} from '../src/settings';
 
 beforeEach(() => {
   // A fresh trusted.json for every test.
@@ -199,6 +207,77 @@ describe('a settings.toml that can’t be read', () => {
     const dir = project({ '.quail/settings.toml': BROKEN });
     const { rules } = loadSettings(config, dir, { deny: ['read_file(b)'] });
     expect(rules).toEqual({ allow: ['fetch_url'], deny: ['read_file(a)', 'read_file(b)'], ask: ['run_command'] });
+  });
+});
+
+describe('a settings.toml with a mistake in its rules', () => {
+  const load = (text: string, trust = false) => {
+    const dir = project({ '.quail/settings.toml': text });
+    if (trust) trustProject(dir);
+    return { dir, s: loadSettings(structuredClone(DEFAULTS), dir) };
+  };
+  const onRm = (s: Settings, cwd: string) => decide(s.rules, 'run_command', { command: 'rm -r x' }, cwd);
+
+  it('takes one text for deny or ask as the rule it is', () => {
+    const denied = load('[permissions]\ndeny = "run_command(rm *)"\n');
+    expect(onRm(denied.s, denied.dir)).toBe('deny');
+    expect(denied.s.lostRules).toBeUndefined();
+    const asked = load('[permissions]\nask = "run_command(rm *)"\n');
+    expect(onRm(asked.s, asked.dir)).toBe('ask');
+  });
+
+  it.each([
+    ['[permissions]\nDENY = ["run_command(fake *)"]\n', 'permissions.DENY is not a setting (line 2)'],
+    ['[permission]\ndeny = ["run_command(fake *)"]\n', 'permission is not a setting (line 1)'],
+    ['[permissions]\ndeny = ["run_command(fake *"]\n', "permissions.deny has a rule quail can't use (line 2; rule 1)"],
+  ])('names the file, the setting, the line and what to write: %j', (text, what) => {
+    const { s, dir } = load(text);
+    expect(s.lostRules).toContain(`In ${join(dir, '.quail/settings.toml')}, ${what}`);
+    expect(s.lostRules).toMatch(/so (its rules don't|it doesn't) apply\. (Did you mean|Write)/);
+    expect(s.lostRules).not.toMatch(/fake|\/trust/);
+    expect(s.unreadable).toBeUndefined();
+  });
+
+  const MIXED = [
+    '[permissions]',
+    'deny = ["run_command(rm *)"]',
+    'ASK = ["write_file"]',
+    'allow = "run_command(rm *)"',
+    '[[hooks]]',
+    'event = "Stop"',
+    'command = "echo hooked"',
+  ].join('\n');
+
+  it('keeps the rules that are right, and never takes text as an allow rule, trusted or not', () => {
+    for (const trust of [false, true]) {
+      const { s, dir } = load(MIXED, trust);
+      expect(s.rules).toEqual({ allow: [], deny: ['run_command(rm *)'], ask: [] });
+      expect(onRm(s, dir)).toBe('deny');
+      expect(s.lostRules).toMatch(/ASK is not a setting \(line 3\).*permissions\.allow should be a list \(line 4\)/);
+      expect(s.hooks).toHaveLength(trust ? 1 : 0);
+      expect(Boolean(s.trustNeeds)).toBe(!trust);
+    }
+  });
+
+  it('is said by /trust too, which turns the rest on', () => {
+    const { dir } = load(MIXED);
+    const said = trustedSummary(trustProject(dir), dir);
+    expect(said).toMatch(/^Trusted \.quail\/settings\.toml as they are now/);
+    expect(said).toContain('permissions.ASK is not a setting (line 3)');
+  });
+
+  it('can only add rules to a conversation that is running', () => {
+    const held = load(MIXED, true).s;
+    const fixed = load('[permissions]\nask = ["write_file"]\nallow = ["run_command(rm *)"]\n', true).s;
+    const s = withAddedRules(held, fixed);
+    expect(s.rules).toEqual({ allow: [], deny: ['run_command(rm *)'], ask: ['write_file'] });
+    expect(s.hooks).toEqual(held.hooks);
+    expect(s.lostRules).toBeUndefined();
+    // Broken outright while being fixed: what the conversation has stays, and the sentence says what is wrong now.
+    const broken = withAddedRules(held, load('[permissions]\ndeny = [\n').s);
+    expect(broken.rules).toEqual(held.rules);
+    expect(broken.lostRules).toMatch(/can't read/);
+    expect(withAddedRules(broken, fixed).rules.deny).toEqual(['run_command(rm *)']);
   });
 });
 

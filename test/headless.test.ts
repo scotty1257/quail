@@ -149,6 +149,19 @@ describe('quail -p in a project whose settings file has a mistake', () => {
     expect(stderr).not.toMatch(/\/trust|fake-/);
     expect(JSON.stringify(fake.requests.at(-1))).not.toMatch(/can't read|deny and ask rules/);
   }, 60_000);
+
+  it('names each rule that doesn’t apply, in the project’s file and in your own, once', async () => {
+    const { home, cwd } = dirs();
+    mkdirSync(join(cwd, '.quail'));
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), '[permission]\ndeny = ["fake-rule"]\n');
+    writeConfig(home, `${testConfig()}[permissions]\nDENY = ["fake-rule"]\n`);
+    fake.script = [{ content: 'hello there' }];
+    const { stderr } = await headless(home, cwd, 'say hello');
+    expect(stderr.match(/permission is not a setting \(line 1\), so its rules don't apply/g)).toHaveLength(1);
+    expect(stderr.match(/permissions\.DENY is not a setting \(line 10\), so its rules don't apply/g)).toHaveLength(1);
+    expect(stderr).not.toContain('fake-rule');
+    expect(JSON.stringify(fake.requests.at(-1))).not.toMatch(/not a setting|don't apply/);
+  }, 60_000);
 });
 
 describe('quail -c when the newest conversation in the folder is damaged', () => {

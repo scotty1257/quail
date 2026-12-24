@@ -87,6 +87,21 @@ describe('validateConfig', () => {
     expect(issues).toHaveLength(3);
     expect(JSON.stringify(issues)).not.toContain('fake-pass');
   });
+  it.each([
+    [{ context: { apiKey: 'fake-pass' } }, 'context.apiKey', 'should be a number, not text; using the default'],
+    [{ providers: { 'my-key': 'fake-pass' } }, 'providers.my-key', 'should be a table, not text; using the default'],
+    [
+      { mcp: { servers: { token: 'fake-pass' } } },
+      'mcp.servers.token',
+      'should be a table, not text; using the default',
+    ],
+    [{ thinking: { models: { apiKey: 'fake-pass' } } }, 'thinking.models.apiKey', 'is not a thinking level'],
+    [{ maxSteps: 'fake-pass' }, 'maxSteps', 'should be a number, not text; using the default'],
+  ])('names the setting and the type it needs, never the value: %j', (raw, path, message) => {
+    const { issues } = check(raw);
+    expect(issues).toEqual([{ path, message: expect.stringContaining(message) }]);
+    expect(issues[0].message).not.toContain('fake-pass');
+  });
   it('keeps a model in capitals with a value that fits, whatever words are in its name', () => {
     const kept = { context: { MONKEY_7B: 8192 }, thinking: { models: { MONKEY_7B: 'low' } } };
     expect(check(kept)).toEqual({ issues: [], cleaned: kept });

@@ -39,6 +39,7 @@ import {
   scheduleCapture,
 } from '../memory/capture';
 import { createSession } from '../modes';
+import { rulesOff } from '../settings';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
@@ -495,20 +496,20 @@ export class SessionHost {
     if (params.today)
       return ok<'session.open'>(reply, () => {
         linkViewer();
-        this.tellUnreadableSettings(live);
+        this.tellRulesOff(live);
         this.startBriefing(live);
       });
     if (!resumed)
       return ok<'session.open'>(reply, () => {
         linkViewer();
-        this.tellUnreadableSettings(live);
+        this.tellRulesOff(live);
       });
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok<'session.open'>({ ...reply, resumed: true }, () => {
       linkViewer();
       this.replayInto(live);
-      this.tellUnreadableSettings(live);
+      this.tellRulesOff(live);
       if (live.queue.length) this.emitController(live, undefined, queueFrame(live));
     });
   }
@@ -814,20 +815,20 @@ export class SessionHost {
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }
         : {}),
       replaceSession: (next) => {
-        const told = live.session.settings.unreadable;
+        const told = rulesOff(live.session);
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
         this.viewer?.follow(next.viewer3d);
         this.mockups?.follow(next.mockups);
         this.statusChanged(live);
-        if (next.settings.unreadable !== told) this.tellUnreadableSettings(live);
+        this.tellRulesOff(live, told);
         this.toolsReplaced?.();
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {
         this.emitController(live, undefined, { kind: 'transcript.reset' });
         if (how === 'replay') this.replayInto(live);
-        this.tellUnreadableSettings(live);
+        this.tellRulesOff(live);
       },
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => void this.startTurn(live, { text, images: o?.images }),
@@ -962,12 +963,13 @@ export class SessionHost {
   }
 
   /**
-   * Says that the project's settings file can't be read and its rules are off. A client shows no other sign of it, so
-   * this follows every start of a transcript: the open, and each reset, which takes the earlier notice away.
+   * Says which permission rules a mistake in a settings file keeps off, apart from what clients were `told` already. A
+   * client shows no other sign of it, so this follows every start of a transcript: the open, and each reset, which
+   * takes the earlier notices away.
    */
-  private tellUnreadableSettings(live: Live): void {
-    const text = live.session.settings.unreadable;
-    if (text) this.emitEvent(live, undefined, { type: 'notice', text });
+  private tellRulesOff(live: Live, told: string[] = []): void {
+    for (const text of rulesOff(live.session))
+      if (!told.includes(text)) this.emitEvent(live, undefined, { type: 'notice', text });
   }
 
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
@@ -1057,9 +1059,7 @@ export class SessionHost {
     const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
       ...replayFrames(saved, session.tools, numbering.turns),
-      ...(session.settings.unreadable
-        ? [{ body: { event: { type: 'notice', text: session.settings.unreadable } } }]
-        : []),
+      ...rulesOff(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
       ...holding,
       ...waiting,
     ];

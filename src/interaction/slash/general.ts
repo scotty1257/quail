@@ -5,7 +5,7 @@ import { doctorMarkdown, runDoctor } from '../../doctor';
 import { levelOf, offeredLevels, onLevel, type ThinkLevel, thinkOf } from '../../llm/thinklevels';
 import { mcpReport } from '../../mcp';
 import { commandsDir, configPath, userSkillDirs } from '../../paths';
-import { PROJECT_SKILL_DIRS, trustedSummary, trustProject } from '../../settings';
+import { PROJECT_SKILL_DIRS, projectRulesOff, rulesOff, trustedSummary, trustProject } from '../../settings';
 import * as store from '../../store/db';
 import { contextReport, perfReport } from '../../telemetry/perf';
 import { renderPlan } from '../../tools/plan';
@@ -256,7 +256,7 @@ export function cmdTrust(ctx: CommandContext) {
   const s = ctx.host.session();
   const files = trustProject(s.cwd);
   s.reloadSettings();
-  ctx.host.notice(trustedSummary(files, s.cwd), s.settings.unreadable ? 'warn' : 'ok');
+  ctx.host.notice(trustedSummary(files, s.cwd), projectRulesOff(s.settings) ? 'warn' : 'ok');
 }
 
 export function cmdPermissions(ctx: CommandContext) {
@@ -267,7 +267,7 @@ export function cmdPermissions(ctx: CommandContext) {
   md(
     [
       '**Permissions** _(deny > ask > allow; dangerous commands always ask)_',
-      ...(st.unreadable ? ['', `▲ ${st.unreadable}`, ''] : []),
+      ...rulesOff(s).flatMap((text) => ['', `▲ ${text}`, '']),
       `- allow: ${list(st.rules.allow)}`,
       `- ask: ${list(st.rules.ask)}`,
       `- deny: ${list(st.rules.deny)}`,
