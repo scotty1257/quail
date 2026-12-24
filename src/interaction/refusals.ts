@@ -19,7 +19,7 @@ const REFUSALS: readonly RefusalText[] = [
     'bad arguments',
   ],
   [
-    /^The arguments of this (\S+) call are not (?:a JSON object|valid JSON)\b[\s\S]* and a line break as \\n\.$/,
+    /^The arguments of this (\S+) call (?:are not (?:a JSON object|valid JSON)\b|can be read in two ways: )[\s\S]* and a line break as \\n\.(?: An apostrophe needs no backslash\.)?$/,
     'bad arguments',
   ],
   [

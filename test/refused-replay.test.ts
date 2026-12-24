@@ -100,6 +100,12 @@ const PLAN = '1. Change a.txt\n2. Check it';
 describe('a reopened call that quail refused', () => {
   it.each<[string, Reply, { over?: Partial<Config>; set?: (s: Session) => void; answer?: ApprovalAnswer }, string]>([
     ['its arguments are wrong', call('read_file', { offset: 3 }), {}, 'bad arguments'],
+    [
+      'its command can be read in two ways',
+      { content: String.raw`<tool_call>{"name":"run_command","arguments":{"command":"echo it\'s"}}</tool_call>` },
+      {},
+      'bad arguments',
+    ],
     ['the tool does not exist', call('launch_rocket', {}), {}, 'unknown tool'],
     [
       'a question has too few options',
