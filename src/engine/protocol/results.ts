@@ -193,8 +193,11 @@ export type FieldWithValue = {
 /** One doctor check. */
 export type DoctorCheck = { name: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix?: string };
 
-/** One model's requests over the days asked for (src/telemetry/perf.ts ModelStats). */
-export type ModelStatsRow = { model: string; backend: string; requests: number; reuse: number; decodeTps: number };
+/**
+ * One model's requests over the days asked for (src/telemetry/perf.ts ModelStats). `reuse` is left out (1.25) when
+ * nothing reported what came from its cache.
+ */
+export type ModelStatsRow = { model: string; backend: string; requests: number; reuse?: number; decodeTps: number };
 
 /** A project folder, as projects.list sends it. */
 export type ProjectRow = { name: string; path: string; branch: string; dirty: boolean };

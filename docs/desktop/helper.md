@@ -567,3 +567,6 @@ summary of one that was deleted, and of one from another machine, so a client li
 
 A client has one search at a time: a `sessions.list` with a `query` ends the one it sent before, if that is still
 looking, and the earlier request is answered as `stale`.
+
+1.25 makes one field of a `stats.get` row optional too: a model has no `reuse` when no request to it said what came from
+the server's cache, as with a hosted provider that doesn't report it. A client says so, and doesn't show 0%.

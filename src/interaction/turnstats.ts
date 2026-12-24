@@ -85,13 +85,16 @@ export const addRequest = (t: TurnStats, stats: { metrics: RequestMetrics }, end
  * which would show the same wait twice and a made-up prefill speed. Only a request whose two differ has measured it.
  * Exported for the web page's timeline, which counts an unmeasured prefill as waiting.
  */
-export const measuredPrefill = (r: RequestStat) => r.prefillMs > 0 && r.prefillMs !== r.ttftMs;
+export const measuredPrefill = (r: Pick<RequestMetrics, 'prefillMs' | 'ttftMs'>) =>
+  r.prefillMs > 0 && r.prefillMs !== r.ttftMs;
 
 /**
- * Nothing in the turn reported its cache: every request's cached count is an estimate of zero, which is what a hosted
- * API that doesn't say yields. Showing that as a red "0% cached" would blame a cache nobody measured.
+ * None of these requests reported its cache: every cached count is an estimate of zero, which is what a hosted API that
+ * doesn't say yields. Showing that as a red "0% cached" would blame a cache nobody measured. /perf, the status line,
+ * `quail stats` and Health go by it too.
  */
-const cacheUnknown = (rs: readonly RequestStat[]) => rs.every((r) => r.cachedEstimated && r.cachedTokens === 0);
+export const cacheUnknown = (rs: readonly Pick<RequestMetrics, 'cachedEstimated' | 'cachedTokens'>[]) =>
+  rs.every((r) => r.cachedEstimated && r.cachedTokens === 0);
 
 /** A turn's numbers, summed over its requests. Optional fields are absent when nothing measured them. */
 export interface TurnSummary {

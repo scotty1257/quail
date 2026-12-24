@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ToolOutcome } from '../agent/failures';
+import { cacheUnknown } from '../interaction/turnstats';
 import type { RequestMetrics, Think } from '../llm/backend';
 import { dataDir } from '../paths';
 import { appendPrivateFile } from '../privatefs';
@@ -172,12 +173,15 @@ export class SessionPerf {
   savedMs = 0;
   /** The last request's reuse (0–1). */
   lastReuse?: number;
+  /** Some request said how much of its prompt came from a cache. */
+  private cacheKnown = false;
   private coldTokPerMs = 0;
 
   add(r: TelemetryRecord) {
     this.requests++;
     this.promptTokens += r.promptTokens;
     this.cachedTokens += r.cachedTokens;
+    if (!cacheUnknown([r])) this.cacheKnown = true;
     this.prefillMs += r.prefillMs;
     this.decodeMs += r.decodeMs;
     this.decodeTokens += r.decodeTokens;
@@ -195,7 +199,9 @@ export class SessionPerf {
     this.lastReuse = r.promptTokens ? r.cachedTokens / r.promptTokens : undefined;
   }
 
-  get reuse(): number {
+  /** The share of the prompt tokens that came from a cache (0–1), or undefined when no request said. */
+  get reuse(): number | undefined {
+    if (!this.cacheKnown) return undefined;
     return this.promptTokens ? this.cachedTokens / this.promptTokens : 0;
   }
 }

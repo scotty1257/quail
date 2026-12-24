@@ -233,6 +233,55 @@ describe('SessionPerf', () => {
   });
 });
 
+describe('a provider that reports nothing about its cache', () => {
+  /** A request to a hosted provider: `cached` is what it said came from its cache, nothing by default. */
+  const hosted = (cached?: number) =>
+    ({
+      session: 's',
+      stepType: 'user',
+      backend: 'corp',
+      model: 'corp/big',
+      promptTokens: 1000,
+      cachedTokens: cached ?? 0,
+      cachedEstimated: cached === undefined,
+      evaluatedTokens: 1000 - (cached ?? 0),
+      prefillMs: 500,
+      ttftMs: 500,
+      decodeTokens: 10,
+      decodeMs: 100,
+      reasoningTokens: 0,
+      wallMs: 600,
+      parseFailures: 0,
+      recoveredCalls: 0,
+    }) as TelemetryRecord;
+
+  it('is said in /perf, which gives a share only once a request reported one', async () => {
+    const { perfReport } = await import('../src/telemetry/perf');
+    const s = await session();
+    s.perf.add(hosted());
+    s.perf.add(hosted());
+    expect(perfReport(s)).toContain("| Prompt tokens | 2,000 · the provider doesn't report what came from its cache |");
+    expect(perfReport(s)).not.toContain('% from cache');
+    s.perf.add(hosted(1000));
+    expect(perfReport(s)).toContain('| Prompt tokens | 3,000 · **33% from cache** |');
+  });
+
+  it('still reads 0% when the provider reported that nothing came from it', async () => {
+    const { perfReport } = await import('../src/telemetry/perf');
+    const s = await session();
+    s.perf.add(hosted(0));
+    expect(perfReport(s)).toContain('**0% from cache**');
+  });
+
+  it('is said in quail stats, with no share for a client to show', async () => {
+    const { statsByModel, statsReport } = await import('../src/telemetry/perf');
+    const [silent] = statsByModel([hosted(), hosted()]);
+    expect(silent.reuse).toBeUndefined();
+    expect(statsReport([silent], 7)).toMatch(/^corp\/big · corp · 2 requests in 1 session\n {2}cache {3}not reported/);
+    expect(statsByModel([hosted(), hosted(500)])[0].reuse).toBeCloseTo(0.25);
+  });
+});
+
 describe('tool-call validation', () => {
   it('returns a short structured error with the expected signature', async () => {
     const { parseArgs, signature } = await import('../src/tools/registry');

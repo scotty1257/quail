@@ -1,5 +1,6 @@
 import type { Message, Tool } from 'ollama';
-import type { Think } from '../llm/backend';
+import { cacheUnknown, measuredPrefill } from '../interaction/turnstats';
+import type { RequestMetrics, Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { calibrateTokens, estimateTokens } from '../llm/tokens';
 import { resolveToolName } from '../llm/toolnames';
@@ -75,6 +76,12 @@ function requestChars(msgs: Message[], toolsJson: string): number {
     )
   );
 }
+
+/**
+ * Nothing says what the server's cache held: it reported no figure, and no prefill time to infer one from, as a hosted
+ * API does. Its zero is then no sign that the prompt was read again.
+ */
+const cacheUnseen = (m: RequestMetrics) => cacheUnknown([m]) && !measuredPrefill(m);
 
 /**
  * One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did).
@@ -164,7 +171,8 @@ export class RequestRecorder {
       !!extended &&
       !stats.metrics.reloaded &&
       extended.promptTokens > 1024 &&
-      stats.metrics.cachedTokens < extended.promptTokens * 0.5;
+      stats.metrics.cachedTokens < extended.promptTokens * 0.5 &&
+      !cacheUnseen(stats.metrics);
     this.last = {
       system,
       tools: toolsJson,
@@ -240,7 +248,7 @@ export class RequestRecorder {
           backend: backend.name,
           promptTokens: 0,
           cachedTokens: 0,
-          cachedEstimated: false,
+          cachedEstimated: true,
           evaluatedTokens: 0,
           prefillMs: 0,
           decodeTokens: 0,

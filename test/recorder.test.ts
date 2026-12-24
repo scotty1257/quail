@@ -91,6 +91,25 @@ describe('RequestRecorder', () => {
     expect(records[1].prefixBreak).toBeUndefined();
   });
 
+  it('reads a missing cache figure as a full re-read only when the prefill time shows one', () => {
+    vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
+    /** What a request sent after one it extends is recorded as, when the server said nothing about its cache. */
+    const second = (prefillMs: number, ttftMs: number) => {
+      const { ctx, rec } = recorder();
+      const silent = (promptTokens: number): Stats => {
+        const s = stats(promptTokens);
+        return { ...s, metrics: { ...s.metrics, cachedEstimated: true, prefillMs, ttftMs } };
+      };
+      rec.record([sys, user('a')], [], silent(2000), reply, tools, 0);
+      rec.record([sys, user('a'), reply, user('b')], [], silent(2100), reply, tools, 1);
+      return ctx.perf.fullReprocesses;
+    };
+    // A hosted API: its prefill time is only the time to the first token, so nothing was measured.
+    expect(second(400, 400)).toBe(0);
+    // An Ollama that doesn't count: the prefill it timed was as slow as reading everything.
+    expect(second(400, 450)).toBe(1);
+  });
+
   it('counts only the messages after the last request as unseen, and the tools before the first one', () => {
     vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
     const { rec } = recorder();

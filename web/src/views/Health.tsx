@@ -8,10 +8,14 @@ import type { ModelStatsRow as ModelRow } from '../../../src/engine/protocol/res
 import { Markdown } from '../markdown';
 import { LoadError, Loading, Page, type Request, useLoad } from './page';
 
+/** The share of a model's prompt tokens its cache held; many hosted providers don't say. */
+const cacheReuse = (reuse: number | undefined) =>
+  reuse === undefined ? 'Not reported' : `${Math.round(reuse * 100)}%`;
+
 const COLUMNS: TableColumn<ModelRow>[] = [
   { key: 'model', header: 'Model', renderCell: (m: ModelRow) => <span className="row-title">{m.model}</span> },
   { key: 'requests', header: 'Requests', renderCell: (m: ModelRow) => m.requests },
-  { key: 'reuse', header: 'Cache reuse', renderCell: (m: ModelRow) => `${Math.round(m.reuse * 100)}%` },
+  { key: 'reuse', header: 'Cache reuse', renderCell: (m: ModelRow) => cacheReuse(m.reuse) },
   { key: 'decodeTps', header: 'Tokens a second', renderCell: (m: ModelRow) => m.decodeTps.toFixed(1) },
 ];
 

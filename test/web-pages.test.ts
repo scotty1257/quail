@@ -1347,6 +1347,13 @@ describe('the health page', () => {
     expect(badNesting(out)).toEqual([]);
     expect(html(createElement(HealthStats, { models: [] }))).toContain('No requests in the last 7 days.');
   });
+
+  it('says that a model’s provider doesn’t report its cache, rather than 0%', () => {
+    const models = [{ model: 'corp/big', backend: 'corp', requests: 3, decodeTps: 20 }];
+    const out = html(createElement(HealthStats, { models } as never));
+    expect(out).toContain('Not reported');
+    expect(out).not.toMatch(/0%|NaN/);
+  });
 });
 
 describe('the projects page', () => {

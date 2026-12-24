@@ -14,12 +14,17 @@ import {
   shareOf,
   shortTokens,
 } from '../interaction/contextview';
+import { cacheUnknown } from '../interaction/turnstats';
 import { calibration } from '../llm/calibration';
 import type { TelemetryRecord } from '.';
 import { type ContextInput, contextBreakdown } from './contextbreakdown';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** What /perf says after the prompt tokens: the share the server's cache held, or that nobody reported one. */
+const fromCache = (reuse: number | undefined) =>
+  reuse === undefined ? "the provider doesn't report what came from its cache" : `**${pct(reuse)} from cache**`;
 
 /** Markdown summary of a session's request performance (/perf). */
 export function perfReport(s: Session): string {
@@ -28,7 +33,7 @@ export function perfReport(s: Session): string {
   const tps = p.decodeMs > 0 ? (p.decodeTokens / p.decodeMs) * 1000 : 0;
   const rows: [string, string][] = [
     ['Requests', `${p.requests} over ${s.turns} turn${s.turns === 1 ? '' : 's'}`],
-    ['Prompt tokens', `${p.promptTokens.toLocaleString()} · **${pct(p.reuse)} from cache**`],
+    ['Prompt tokens', `${p.promptTokens.toLocaleString()} · ${fromCache(p.reuse)}`],
     ['Prefill', `${secs(p.prefillMs)}${p.savedMs > 1000 ? ` · the cache saved ~${secs(p.savedMs)}` : ''}`],
     [
       'Decode',
@@ -67,9 +72,10 @@ export interface ModelStats {
   backend: string;
   requests: number;
   sessions: number;
-  reuse: number;
-  /** Reuse on steps that continue after tool results (the number prefix stability is about). */
-  toolReuse: number;
+  /** Share of the prompt tokens that came from a cache; absent when no request said. */
+  reuse?: number;
+  /** Reuse on steps that continue after tool results (the number prefix stability is about); absent with `reuse`. */
+  toolReuse?: number;
   prefillMs: number;
   decodeMs: number;
   wallMs: number;
@@ -181,7 +187,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
     .map(([model, rs]) => {
       const sum = (f: (r: TelemetryRecord) => number, xs = rs) => xs.reduce((a, r) => a + f(r), 0);
       const tool = rs.filter((r) => r.stepType === 'tool');
-      const prompt = sum((r) => r.promptTokens);
+      const share = (xs: TelemetryRecord[]) => sum((r) => r.cachedTokens, xs) / (sum((r) => r.promptTokens, xs) || 1);
       const decodeMs = sum((r) => r.decodeMs);
       const decodeTokens = sum((r) => r.decodeTokens);
       return {
@@ -189,10 +195,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         backend: rs.at(-1)!.backend,
         requests: rs.length,
         sessions: new Set(rs.map((r) => r.session)).size,
-        reuse: prompt ? sum((r) => r.cachedTokens) / prompt : 0,
-        toolReuse: sum((r) => r.promptTokens, tool)
-          ? sum((r) => r.cachedTokens, tool) / sum((r) => r.promptTokens, tool)
-          : 0,
+        ...(cacheUnknown(rs) ? {} : { reuse: share(rs), toolReuse: share(tool) }),
         prefillMs: sum((r) => r.prefillMs),
         decodeMs,
         wallMs: sum((r) => r.wallMs),
@@ -226,15 +229,25 @@ function reloadCauseText(causes: ModelStats['reloadCauses']): string {
   return ` (${parts.join(', ')})`;
 }
 
+/** How `quail stats` styles its parts. */
+interface StatsColor {
+  head: (s: string) => string;
+  dim: (s: string) => string;
+  reuse: (r: number) => (s: string) => string;
+}
+
+/** The "cache" line of one model's block. */
+function cacheText(s: ModelStats, color: StatsColor): string {
+  if (s.reuse === undefined) return color.dim('not reported by the provider');
+  const afterTools = color.dim(`(after tool calls ${pct(s.toolReuse ?? 0)})`);
+  return `${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${afterTools}`;
+}
+
 /** Plain-text report, one compact block per model (quail stats). `color` styles the parts. */
 export function statsReport(
   stats: ModelStats[],
   days: number,
-  color: { head: (s: string) => string; dim: (s: string) => string; reuse: (r: number) => (s: string) => string } = {
-    head: (x) => x,
-    dim: (x) => x,
-    reuse: () => (x) => x,
-  },
+  color: StatsColor = { head: (x) => x, dim: (x) => x, reuse: () => (x) => x },
 ): string {
   if (!stats.length)
     return `No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true).`;
@@ -243,7 +256,7 @@ export function statsReport(
     .map((s) =>
       [
         `${color.head(s.model)} ${color.dim(`· ${s.backend} · ${plural(s.requests, 'request')} in ${plural(s.sessions, 'session')}`)}`,
-        `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
+        `  ${color.dim('cache ')}  ${cacheText(s, color)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
         `  ${color.dim('health')}  ${plural(s.reloads, 'reload')}${reloadCauseText(s.reloadCauses)} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
         ...(s.repairs ? [`  ${color.dim('repair')}  ${s.repairs.map(([r, n]) => `${r} ×${n}`).join(', ')}`] : []),
