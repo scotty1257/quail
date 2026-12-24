@@ -165,6 +165,7 @@ export function drainNext(
  */
 export function unsentNote(waiting: readonly string[]): string | undefined {
   if (!waiting.length) return undefined;
-  const text = promptText(waiting.join('\n'));
+  // One at a time: a sequence that never ends would take the texts after it too.
+  const text = waiting.map(promptText).join('\n');
   return text.includes('\n') ? `not sent:\n${text}` : `not sent: ${text}`;
 }

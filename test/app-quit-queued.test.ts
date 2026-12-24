@@ -177,4 +177,9 @@ describe('unsentNote', () => {
     expect(unsentNote(['a\x1b[31mred\x07'])).toBe('not sent: ared');
     expect(unsentNote(['one\rtwo \x1b]0;x\x07three \u202efour'])).toBe('not sent:\none\ntwo three four');
   });
+
+  it('keeps every text whole, whatever the one before it ends with', () => {
+    for (const unfinished of ['\x1b]0;x', '\x9d0;x', '\x1bPx', '\x90x'])
+      expect(unsentNote([`one ${unfinished}`, 'two', 'three'])).toBe('not sent:\none \ntwo\nthree');
+  });
 });
