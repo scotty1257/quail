@@ -11,7 +11,7 @@ import {
 } from './backend';
 import { LlamaServerBackend } from './llamaserver';
 import { noteModelUse } from './modeluse';
-import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
+import { briefOllamaClient, mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
 import { type KnownTools, resolveToolName, type ToolParameters } from './toolnames';
@@ -277,11 +277,14 @@ export async function listModels(host: string): Promise<ModelInfo[]> {
   }
 }
 
+/** How long Ollama may take to say what a model can do, in ms. A message with an image waits for the answer. */
+const SHOW_LIMIT_MS = 5000;
+
 /**
- * What `model` can do, as Ollama names it: 'completion', 'tools', 'vision'. A hosted model is assumed to do all
- * three (the provider rejects what it can't). A model on llama-server sees images only with a vision projector, which
- * the server reports (LlamaServerBackend.hasVision); when it can't say (not running yet), vision is assumed and the
- * server's own error reaches the user.
+ * What `model` can do, as Ollama names it: 'completion', 'tools', 'vision'; nothing when Ollama can't say, or takes
+ * too long to. A hosted model is assumed to do all three (the provider rejects what it can't). A model on llama-server
+ * sees images only with a vision projector, which the server reports (LlamaServerBackend.hasVision); when it can't say
+ * (not running yet), vision is assumed and the server's own error reaches the user.
  */
 export async function modelCapabilities(host: string, model: string): Promise<string[]> {
   const remote = remoteModel(model);
@@ -292,7 +295,9 @@ export async function modelCapabilities(host: string, model: string): Promise<st
   }
   if (remote) return ['completion', 'tools', 'vision'];
   try {
-    const res = (await ollamaClient(host).show({ model })) as unknown as { capabilities?: string[] };
+    const res = (await briefOllamaClient(host, SHOW_LIMIT_MS).show({ model })) as unknown as {
+      capabilities?: string[];
+    };
     return res.capabilities ?? [];
   } catch {
     return [];

@@ -16,7 +16,7 @@ import {
   withAttached,
 } from '../attachments';
 import { type Config, routeModel } from '../config';
-import { modelCapabilities } from '../llm/client';
+import { modelVision } from '../llm/client';
 import { hasLocalProjector } from '../models/local';
 import type { Rules } from '../settings';
 import { imageMimeOf } from '../tools/toolimages';
@@ -182,9 +182,11 @@ const OTHER_IMAGE_TYPE =
 /** Whether `s` is non-empty standard base64, the only form an image goes to a model in. */
 const isBase64 = (s: string) => s.length > 0 && s.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
 
-/** Asks the model's server whether it takes images, and says what to change when it doesn't. */
+/**
+ * Asks the model's server whether it takes images, and says what to change when it doesn't. When the server can't say,
+ * the message goes with its picture, and what the server then answers reaches the user (see pictureFault).
+ */
 export async function visionRefusal(model: string, config: Config): Promise<string | undefined> {
-  const caps = await modelCapabilities(config.host, model);
-  if (caps.includes('vision')) return undefined;
+  if ((await modelVision(config.host, model)) !== false) return undefined;
   return noVisionNotice(model, hasLocalProjector(config, model));
 }

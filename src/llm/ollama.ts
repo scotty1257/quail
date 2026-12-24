@@ -56,6 +56,13 @@ export function ollamaClient(host: string): Ollama {
   return c;
 }
 
+/**
+ * A client for one question that nobody should wait long for: its request ends after `ms`. A server that takes
+ * connections and answers none (stuck, or busy loading a model) would otherwise hold the question for ever.
+ */
+export const briefOllamaClient = (host: string, ms: number): Ollama =>
+  new Ollama({ host, fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(ms) }) });
+
 export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;
   const msg = (e as Error)?.message ?? String(e);

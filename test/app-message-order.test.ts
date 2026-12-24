@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, until, wait } from './fullscreen-app';
 import { tempDir } from './helpers';
@@ -16,6 +16,9 @@ beforeAll(async () => {
 afterAll(async () => {
   vi.unstubAllEnvs();
   await fake.close();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 beforeEach(async () => {
   await fake.idle();
@@ -42,6 +45,17 @@ async function waitingForServer() {
   const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
   await a.press(`first @${dir}/photo.png \r`);
   return { ...a, release: server.release };
+}
+
+/** Makes the time limits quail sets on its requests run out when the test says so; `asked` has each one's length. */
+function limits() {
+  const asked: { ms: number; runOut: () => void }[] = [];
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const limit = new AbortController();
+    asked.push({ ms, runOut: () => limit.abort(new DOMException('timed out', 'TimeoutError')) });
+    return limit.signal;
+  });
+  return asked;
 }
 
 describe('messages sent one right after the other', { timeout: 30_000 }, () => {
@@ -82,6 +96,29 @@ describe('messages sent one right after the other', { timeout: 30_000 }, () => {
       await until(() => !!said('second'), 'the second message');
       expect(said('second')).toEqual(['second']);
       expect(said('first')).toBeUndefined();
+    } finally {
+      a.release();
+      a.stop();
+    }
+  });
+
+  it('sends an image when the server never says whether the model takes one, and holds nothing for long', async () => {
+    const asked = limits();
+    const a = await waitingForServer();
+    try {
+      await a.press('second\r');
+      await until(() => asked.length === 1, 'the question');
+      expect(said('first')).toBeUndefined();
+      asked[0].runOut();
+      // The turn asks once more, to leave out the pictures of a model that can't see them.
+      await until(() => asked.length === 2, 'the turn');
+      asked[1].runOut();
+      await until(() => !!said('second'), 'the second message');
+      expect(said('second')).toEqual(['first', 'second']);
+      expect(
+        fake.requests.find((r) => r.messages.at(-1)?.content.includes('first'))?.messages.at(-1)?.images,
+      ).toHaveLength(1);
+      expect(Math.max(...asked.map((limit) => limit.ms))).toBeLessThanOrEqual(5000);
     } finally {
       a.release();
       a.stop();
