@@ -420,6 +420,8 @@ function AnswerForm({
 }): ReactNode {
   const form = useRef<HTMLFormElement>(null);
   useFocusAfter(form, opener);
+  /** Whether a key has been pressed in the form, rather than held since before it opened. */
+  const pressed = useRef(false);
   return (
     <form
       ref={form}
@@ -432,6 +434,9 @@ function AnswerForm({
       // edit (revise.ts), which the owner, writing here, does not mean to.
       onKeyDown={(e) => {
         if (e.key === 'Escape') e.stopPropagation();
+        // The Enter that opened the form, held, would add empty lines to the command.
+        pressed.current ||= !e.repeat;
+        if (e.key === 'Enter' && !pressed.current) e.preventDefault();
       }}
     >
       {children}

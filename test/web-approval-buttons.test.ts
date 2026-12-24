@@ -509,6 +509,19 @@ describe('answers that need words', () => {
     expect(p.answers).toEqual([{ edit: { command: 'rm -rf build' } }]);
   });
 
+  it('open a form with a held Enter without typing its repeats there, and take a new Enter as a line', async () => {
+    for (const label of [EDIT, NOTE]) {
+      const p = await page(approval());
+      await p.click(p.choice(label));
+      const field = p.field();
+      if (!field) throw new Error(`no form for ${label}`);
+      const enter = async (repeat: boolean) =>
+        (await p.fire(field, 'keydown', { key: 'Enter', repeat })).defaultPrevented;
+      expect([await enter(true), await enter(true)], label).toEqual([true, true]);
+      expect([await enter(false), await enter(true)], label).toEqual([false, false]);
+    }
+  });
+
   it('bring the form back, words kept, when its answer is lost, and send nothing again by themselves', async () => {
     const cases = [
       { label: EDIT, words: 'rm -rf build/cache', sent: { edit: { command: 'rm -rf build/cache' } } },
