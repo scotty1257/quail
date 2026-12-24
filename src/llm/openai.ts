@@ -10,6 +10,7 @@ import {
   type DraftedCall,
   isAbort,
   isBadToolCall,
+  isContextOverflow,
   NO_CAPS,
   reasoningShare,
   timeoutError,
@@ -54,19 +55,28 @@ function headers(r: RemoteModel): Record<string, string> {
 /** Where a provider's address is set, for messages about a server that never answered. */
 const addressSetting = (r: RemoteModel) => `baseUrl under [providers.${r.provider}] in config.toml`;
 
-function mime(b64: string): string {
+/** An image's type by its first bytes; undefined for one model servers don't read (an SVG, a HEIC photo). */
+function mime(b64: string): string | undefined {
+  if (b64.startsWith('iVBORw0KGgo')) return 'image/png';
   if (b64.startsWith('/9j/')) return 'image/jpeg';
   if (b64.startsWith('R0lG')) return 'image/gif';
   if (b64.startsWith('UklG')) return 'image/webp';
-  return 'image/png';
+  return undefined;
 }
 
-/** A message's text and images as OpenAI content parts, each image a base64 data URL. */
+/** Stands in for an image of a type servers don't read. A front end refuses one, so this is for a tool's or an old save's. */
+const UNREAD_TYPE = '[an image was left out: it is not a PNG, JPEG, GIF or WebP]';
+
+/**
+ * A message's text and images as OpenAI content parts, each image a base64 data URL. One of another type is left out:
+ * a server refuses the whole request for it, and every later one, since each carries the conversation again.
+ */
 function withImages(text: string, images: (string | Uint8Array)[]): unknown[] {
   const encoded = images.map((i) => (typeof i === 'string' ? i : Buffer.from(i).toString('base64')));
+  const readable = encoded.filter((b) => mime(b));
   return [
-    { type: 'text', text },
-    ...encoded.map((b) => ({ type: 'image_url', image_url: { url: `data:${mime(b)};base64,${b}` } })),
+    { type: 'text', text: readable.length < encoded.length ? `${text}\n${UNREAD_TYPE}` : text },
+    ...readable.map((b) => ({ type: 'image_url', image_url: { url: `data:${mime(b)};base64,${b}` } })),
   ];
 }
 
@@ -221,8 +231,6 @@ const NO_TOOLS =
  * evidence that the model lacks the feature, and a no_tools or no_think verdict lasts for the whole process.
  */
 const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|quota/i;
-/** OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size". */
-const CONTEXT_OVERFLOW = /context (?:length|window|size)|maximum context|prompt is too long/i;
 
 /**
  * A reply that is a web page, as a proxy in front of the server sends for a 502 or 503. Its markup would otherwise be
@@ -258,7 +266,7 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
   if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
-  if (s >= 400 && s < 500 && CONTEXT_OVERFLOW.test(msg))
+  if (s >= 400 && s < 500 && isContextOverflow(msg))
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
   if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
   throw new RemoteError(text, s);

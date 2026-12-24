@@ -188,7 +188,7 @@ describe('@mentions from a client of the hub', () => {
     fake.capabilities = ['completion', 'tools'];
     const c = await conversation();
     const asked = fake.requests.length;
-    await c.say('what is this', { images: [Buffer.from('png').toString('base64')] });
+    await c.say('what is this', { images: ['iVBORw0KGgo='] });
     expect(fake.requests.length).toBe(asked);
     expect(c.notices().join('\n')).toContain("can't see images");
   });

@@ -75,6 +75,17 @@ describe('toOpenAIMessages', () => {
     }[];
     expect(out[0].content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } });
   });
+  it('never labels bytes a server cannot read as a PNG: it leaves them out and says so', () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+    const [message] = toOpenAIMessages([{ role: 'user', content: 'look', images: [svg, '/9j/4AAQ'] }]);
+    expect(message).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'look\n[an image was left out: it is not a PNG, JPEG, GIF or WebP]' },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4AAQ' } },
+      ],
+    });
+  });
 });
 
 describe('ThinkSplitter', () => {

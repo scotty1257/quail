@@ -224,7 +224,7 @@ describe('readyMessage', () => {
 
   it.each([
     ['names', own('what is @shot.png')],
-    ['carries', { text: 'what is this', images: [b64('pasted')] }],
+    ['carries', { text: 'what is this', images: [b64(PNG)] }],
   ])('refuses a message that %s an image when the model cannot see, saying what to change', async (_how, draft) => {
     const got = await readyMessage(session(project()), draft, AT_ONLY, blind);
     expect(got).toEqual({ refused: "small can't see images: switch with /model" });
@@ -247,6 +247,16 @@ describe('readyMessage', () => {
   ])('refuses a carried image that is %s, so nothing unreadable reaches the model', async (_how, image) => {
     const got = await readyMessage(session(project()), { text: 'look', images: [image] }, AT_ONLY, sees);
     expect(got).toEqual({ refused: expect.stringMatching(/^An attached image couldn't be read/) });
+  });
+
+  it.each([
+    ['an SVG', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')],
+    ['a HEIC photo', Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(16)])],
+    ['a BMP', Buffer.from('BM________________')],
+  ])('refuses %s a client sent, which no model server reads', async (_what, bytes) => {
+    const draft = { text: 'look', images: [bytes.toString('base64')] };
+    const got = await readyMessage(session(project()), draft, AT_ONLY, sees);
+    expect(got).toEqual({ refused: expect.stringMatching(/not a PNG, JPEG, GIF or WebP.*nothing was sent/) });
   });
 });
 

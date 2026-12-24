@@ -30,6 +30,10 @@ export function imageMime(data: Buffer): ShownImage['mime'] | undefined {
   return undefined;
 }
 
+/** The same for an image in base64, the form a message carries one in. The longest signature is 12 bytes. */
+export const imageMimeOf = (base64: string): ShownImage['mime'] | undefined =>
+  imageMime(Buffer.from(base64.slice(0, 16), 'base64'));
+
 const localDate = (d: Date) =>
   [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 

@@ -1,5 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { type Attachment, attachmentFrom, imagesLength, messageRoom, type Picture } from './attachment';
+import { type Attachment, attachmentFrom, imagesLength, isPicture, messageRoom, type Picture } from './attachment';
 import {
   type CommandEntry,
   completeMention,
@@ -573,7 +573,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     async attach(files) {
-      const pictures = [...files].filter((f) => f.type.startsWith('image/'));
+      const pictures = [...files].filter(isPicture);
       if (!pictures.length || ctx.held) return;
       const coming = bringIn(pictures);
       arriving.add(coming);

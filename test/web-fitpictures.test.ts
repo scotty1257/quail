@@ -7,6 +7,7 @@ import {
   bytesBase64,
   type Encoding,
   EXPORT_ATTEMPTS,
+  exportAttempts,
   imagesLength,
   MAX_SENT_PIXELS,
   messageRoom,
@@ -14,6 +15,7 @@ import {
   pickExport,
   sentSize,
   shareRoom,
+  vectorSize,
 } from '../web/src/attachment';
 import { fitTogether, LEAST_SHARE, refusalLine, type Shrink } from '../web/src/fitpictures';
 
@@ -171,5 +173,57 @@ describe('fitting pictures in one message', () => {
     // Alone and too large with nothing to leave out.
     const alone = await fitTogether([picture('big.gif', 1_200_000, 'R0lGOD')], [], room, shrink);
     expect(alone.fits).toBe(false);
+  });
+});
+
+describe('a picture of a type models do not read', () => {
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>').toString('base64');
+  const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(300)]).toString(
+    'base64',
+  );
+
+  it('is converted as it is attached, however small it is, and keeps the file it came as', async () => {
+    const { shrink, asked } = shrinker();
+    const logo = attachmentFrom(svg, 0, 'logo.svg', 'image/svg+xml');
+    const png = picture('shot.png', 400);
+    const { added, refused } = await fitTogether([], [logo, png], room, shrink);
+    expect(refused).toEqual([]);
+    expect(added[0]).toMatchObject({ id: logo.id, name: 'logo.svg', mime: 'image/jpeg' });
+    expect(added[0].data.startsWith('/9j/')).toBe(true);
+    expect(added[0].whole?.mime).toBe('image/svg+xml');
+    expect(await added[0].whole?.file.text()).toContain('<svg');
+    // The PNG beside it still goes byte for byte.
+    expect(added[1]).toBe(png);
+    expect(asked.map((a) => a.mime)).not.toContain('image/png');
+  });
+
+  it('is told by its bytes, not by the name or type the browser gives the file', async () => {
+    const { shrink, asked } = shrinker();
+    const { added } = await fitTogether([], [attachmentFrom(heic, 0, 'IMG_1.png', 'image/png')], room, shrink);
+    expect(asked).toHaveLength(1);
+    expect(added[0].data.startsWith('/9j/')).toBe(true);
+  });
+
+  it('is refused in words when the browser cannot read it, and the others are attached', async () => {
+    const { shrink } = shrinker({ unreadable: async () => true });
+    const png = picture('shot.png', 400);
+    const got = await fitTogether([], [attachmentFrom(heic, 0, 'IMG_1.heic', 'image/heic'), png], room, shrink);
+    expect(got.added).toEqual([png]);
+    expect(refusalLine(got.refused)).toBe(
+      '“IMG_1.heic” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.',
+    );
+  });
+
+  it('is saved as a PNG when it is a drawing, and as a JPEG when it is a photo', () => {
+    for (const drawing of ['image/svg+xml', 'image/bmp']) expect(exportAttempts(drawing)).toEqual(EXPORT_ATTEMPTS);
+    for (const photo of ['image/heic', 'image/avif', 'image/tiff'])
+      expect(exportAttempts(photo)[0].mime).toBe('image/jpeg');
+  });
+
+  it('is drawn large enough to read when it is a vector, which has no pixels of its own', () => {
+    expect(vectorSize({ width: 24, height: 12 })).toEqual({ width: 1024, height: 512 });
+    expect(vectorSize({ width: 1600, height: 900 })).toEqual({ width: 1600, height: 900 });
+    const poster = vectorSize({ width: 20_000, height: 10_000 });
+    expect(poster.width * poster.height).toBeLessThanOrEqual(MAX_SENT_PIXELS * 1.01);
   });
 });

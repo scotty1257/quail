@@ -158,16 +158,16 @@ describe('Edit through the composer', () => {
     const p = await page();
     const before = p.composer.attach([shot()]);
     await p.edit();
-    p.read('BEFORE');
+    p.read('iVBORw0KGgoBEFORE');
     await act(async () => before);
     await act(async () => p.composer.takeQueued(0));
     expect(p.box()).toEqual({ text: 'Fix the parser', images: [] });
     const during = p.composer.attach([shot()]);
-    p.read('DURING');
+    p.read('iVBORw0KGgoDURING');
     await act(async () => during);
-    expect(p.box().images).toEqual(['DURING']);
+    expect(p.box().images).toEqual(['iVBORw0KGgoDURING']);
     await p.cancel();
-    expect(p.box()).toEqual({ text: 'queued words', images: ['BEFORE', 'DURING'] });
+    expect(p.box()).toEqual({ text: 'queued words', images: ['iVBORw0KGgoBEFORE', 'iVBORw0KGgoDURING'] });
     await p.close();
   });
 

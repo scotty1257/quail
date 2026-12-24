@@ -14,6 +14,7 @@ import { type Config, routeModel } from '../config';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../models/local';
 import type { Rules } from '../settings';
+import { imageMimeOf } from '../tools/toolimages';
 
 /**
  * The one pipeline every front end (the terminal, the desktop app and quail web, quail -p) puts a user's message
@@ -142,6 +143,7 @@ export async function readyMessage(
   vision: VisionCheck = visionRefusal,
 ): Promise<Readied> {
   if (draft.images?.some((image) => !isBase64(image))) return { refused: UNREADABLE_IMAGE };
+  if (draft.images?.some((image) => !imageMimeOf(image))) return { refused: OTHER_IMAGE_TYPE };
   const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules }, sender);
   if (!prepared.images) return prepared;
   const blind = await vision(routeModel(s.config, s.model), s.config);
@@ -150,6 +152,10 @@ export async function readyMessage(
 
 /** Said when an image that came with a message isn't base64: a client sent something quail can't read. */
 const UNREADABLE_IMAGE = "An attached image couldn't be read, so nothing was sent: remove it and attach it again.";
+
+/** Said when an image that came with a message is of a type model servers don't read, such as an SVG or a HEIC photo. */
+const OTHER_IMAGE_TYPE =
+  'An attached image is not a PNG, JPEG, GIF or WebP, the types models read, so nothing was sent: remove it, save it as a PNG or JPEG and attach that.';
 
 /** Whether `s` is non-empty standard base64, the only form an image goes to a model in. */
 const isBase64 = (s: string) => s.length > 0 && s.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);

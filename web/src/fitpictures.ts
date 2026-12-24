@@ -1,9 +1,10 @@
-import { type Attachment, base64Bytes, shareRoom, sharesLength } from './attachment';
+import { type Attachment, base64Bytes, modelsRead, shareRoom, sharesLength } from './attachment';
 
 /*
- * Making a message's pictures fit one frame together. A picture that fits is sent byte for byte; one that does not is
- * made smaller, from the file it came as, into its share of the frame (shareRoom). The canvas work is in
- * picturecanvas.ts, so this runs in a test without a browser.
+ * Making a message's pictures fit one frame together, in types models read. A picture that fits is sent byte for byte;
+ * one that does not is made smaller, from the file it came as, into its share of the frame (shareRoom). One of another
+ * type (an SVG, a HEIC photo) is converted first, whatever its size. The canvas work is in picturecanvas.ts, so this
+ * runs in a test without a browser.
  */
 
 /**
@@ -47,9 +48,15 @@ export async function fitTogether(
   shrink: Shrink,
 ): Promise<Fitted> {
   const refused: Refused[] = [];
+  let coming: Attachment[] = [];
+  const [alone] = shareRoom([{ size: room }], room);
+  for (const a of added) {
+    const readable = modelsRead(a.data) ? a : await encodedAgain(a, alone, shrink);
+    if (readable) coming.push(readable);
+    else refused.push({ name: a.name, why: 'unreadable' });
+  }
   /** Pictures attached before that the browser cannot make smaller: they keep their bytes. */
   const fixed = new Set<string>();
-  let coming = added;
   for (;;) {
     const all = [...box, ...coming];
     const shares = shareRoom(
@@ -89,12 +96,18 @@ async function fitEach(
       fitted.push(a);
       continue;
     }
-    const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
-    const smaller = await shrink(whole.file, whole.mime, shares[i]).catch(() => undefined);
+    const smaller = await encodedAgain(a, shares[i], shrink);
     if (!smaller) return { failed: a };
-    fitted.push({ ...a, ...smaller, whole });
+    fitted.push(smaller);
   }
   return fitted;
+}
+
+/** The picture in at most `room` characters, made from the file it came as; undefined when that cannot be done. */
+async function encodedAgain(a: Attachment, room: number, shrink: Shrink): Promise<Attachment | undefined> {
+  const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
+  const made = await shrink(whole.file, whole.mime, room).catch(() => undefined);
+  return made && { ...a, ...made, whole };
 }
 
 /** What the page says about pictures that were not attached; undefined when all were. */

@@ -254,7 +254,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     fake.capabilities = ['completion', 'tools', 'vision'];
     const messages: StoredMessage[] = [
       ...TWO_TURNS.slice(0, 2),
-      { role: 'user', content: 'what is this', images: ['aGk='] },
+      { role: 'user', content: 'what is this', images: ['iVBORw0KGgo='] },
       { role: 'assistant', content: 'A picture.' },
     ];
     const { stdin, last, app, type } = open({ messages });
@@ -271,7 +271,7 @@ describe('/edit in the terminal', { timeout: 30_000 }, () => {
     stdin.write('\r');
     await until(() => fake.requests.some((r) => r.messages.at(-1)!.content.includes('what is this and')), 'the turn');
     const sent = fake.requests.find((r) => r.messages.at(-1)!.content.includes('what is this and'))!.messages.at(-1)!;
-    expect(sent.images).toEqual(['aGk=']);
+    expect(sent.images).toEqual(['iVBORw0KGgo=']);
     expect(sent.content).toContain('NOTES v2');
     app.unmount();
   });

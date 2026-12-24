@@ -16,6 +16,8 @@ export interface ContextInput {
     tool_calls?: unknown[];
     tool_name?: string;
     images?: unknown[];
+    /** Its pictures are left out of requests (StoredMessage). */
+    pictureRefused?: boolean;
   }[];
   model: string;
   budget: number;
@@ -82,7 +84,7 @@ function measureMessages(
     items: [],
   };
   messages.forEach((m, i) => {
-    sizes.images += m.images?.length ?? 0;
+    if (!m.pictureRefused) sizes.images += m.images?.length ?? 0;
     if (m.role === 'user') {
       const all = est(m.content);
       const typed = Math.min(all, est(isHarnessMessage(m) ? '' : strip(m.content)));

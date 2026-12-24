@@ -300,11 +300,11 @@ describe('a composer the owner has left', () => {
     const now = composer('a');
     now.c.type('look at this one');
     now.leave();
-    read('PNG');
+    read('iVBORw0KGgoPNG');
     await attaching;
     const back = composer('a');
     expect(back.text()).toBe('look at this one');
-    expect(back.images()).toEqual(['PNG']);
+    expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
   });
 
   it('keeps a queued message that was taken back as the owner left', async () => {

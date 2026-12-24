@@ -15,7 +15,8 @@ export interface Attachment {
   /** Marked up in the viewer: the thumbnail says so. */
   edited?: boolean;
   /**
-   * The picture `data` is a smaller copy of, when it had to be made smaller to fit the message (fitpictures.ts). A
+   * The picture `data` is a copy of, when it had to be made smaller to fit the message or converted to a type models
+   * read (fitpictures.ts). A
    * later fit starts from it again, and the viewer opens it, so a crop keeps its detail. An edited picture never has
    * the one from before the edit: that one has no black-outs.
    */
@@ -49,6 +50,20 @@ const SIGNATURES: [prefix: string, mime: string][] = [
  */
 export function sniffMime(base64: string): string {
   return SIGNATURES.find(([prefix]) => base64.startsWith(prefix))?.[1] ?? 'image/*';
+}
+
+/**
+ * Whether models read an image of this type. The engine refuses any other, so the page converts one as it is attached
+ * (fitpictures.ts). By its bytes: a file's name and type can say PNG of a HEIC photo.
+ */
+export const modelsRead = (base64: string): boolean => sniffMime(base64) !== 'image/*';
+
+/** Picture files a browser may give no type at all, by their extension. */
+const UNTYPED_PICTURE = /\.(?:heic|heif|avif|tiff?|bmp|webp|svg)$/i;
+
+/** Whether a file the owner picked, pasted or dropped is a picture, to attach or to say why not. */
+export function isPicture(file: Pick<File, 'name' | 'type'>): boolean {
+  return file.type.startsWith('image/') || (!file.type && UNTYPED_PICTURE.test(file.name));
 }
 
 /** The address an `<img>` shows it from. The page's policy allows `data:` for images and for nothing else. */
@@ -142,6 +157,17 @@ export function sentSize(natural: Size, cap = MAX_SENT_PIXELS): Size {
   };
 }
 
+export const VECTOR_MIME = 'image/svg+xml';
+
+/** The least long edge a vector is drawn at: an icon's own 24 px would be a smudge to a model. */
+const LEAST_VECTOR_EDGE = 1024;
+
+/** The size an SVG is drawn at. It has no pixels, only a nominal size, so a small one is drawn larger. */
+export function vectorSize(nominal: Size): Size {
+  const ratio = Math.max(1, LEAST_VECTOR_EDGE / Math.max(nominal.width, nominal.height));
+  return sentSize({ width: Math.round(nominal.width * ratio), height: Math.round(nominal.height * ratio) });
+}
+
 /** How many base64 characters `bytes` bytes become. */
 export function base64Length(bytes: number): number {
   return 4 * Math.ceil(bytes / 3);
@@ -222,14 +248,17 @@ export const EXPORT_ATTEMPTS: Encoding[] = [
   { mime: 'image/jpeg', quality: 0.72 },
 ];
 
+/** Types that hold drawings and screenshots, whose edges a JPEG blurs. */
+const DRAWN = new Set(['image/png', VECTOR_MIME, 'image/bmp', 'image/x-ms-bmp']);
+
 /**
- * The encodings an edited image is tried in, by what it came as. A PNG (a screenshot, a diagram) is tried as a PNG
- * first and becomes a JPEG only when the PNG does not fit. Every other source is taken for a photo, whatever its type
+ * The encodings an edited image is tried in, by what it came as. A PNG (a screenshot, a diagram), an SVG or a BMP is
+ * tried as a PNG first and becomes a JPEG only when the PNG does not fit. Every other source is taken for a photo, whatever its type
  * (JPEG, WebP, GIF, HEIC, or one the page cannot name), and is saved as a JPEG: as a PNG it would be several times its
  * size, and too large to send.
  */
 export function exportAttempts(sourceMime: string): Encoding[] {
-  return sourceMime === 'image/png' ? EXPORT_ATTEMPTS : EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
+  return DRAWN.has(sourceMime) ? EXPORT_ATTEMPTS : EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { Size } from './annotate';
-import { bytesBase64, type Encoding, pickExport, sentSize } from './attachment';
+import { bytesBase64, type Encoding, pickExport, sentSize, VECTOR_MIME, vectorSize } from './attachment';
 import type { Shrink } from './fitpictures';
 
 /*
@@ -15,7 +15,7 @@ export interface DecodedPicture extends Size {
 }
 
 /**
- * Decodes a picture; rejects when the browser cannot. The one object URL this may make (for a type only an <img> can
+ * Decodes a picture; rejects when the browser cannot. An SVG is given the size to draw it at (vectorSize). The one object URL this may make (for a type only an <img> can
  * decode) is revoked as soon as the image has loaded.
  */
 export async function decodePicture(blob: Blob): Promise<DecodedPicture> {
@@ -28,7 +28,10 @@ export async function decodePicture(blob: Blob): Promise<DecodedPicture> {
       const img = new Image();
       img.src = url;
       await img.decode();
-      return { source: img, width: img.naturalWidth, height: img.naturalHeight, release: () => {} };
+      const natural = { width: img.naturalWidth, height: img.naturalHeight };
+      if (!natural.width || !natural.height) throw new Error('The image has no size.');
+      const size = blob.type === VECTOR_MIME ? vectorSize(natural) : natural;
+      return { source: img, ...size, release: () => {} };
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -70,7 +73,7 @@ function scaledCanvas(canvas: HTMLCanvasElement, scale: number): HTMLCanvasEleme
 }
 
 /**
- * Makes a picture smaller for a message (fitpictures.ts): drawn upright at no more than MAX_SENT_PIXELS, on white,
+ * Makes a picture smaller, or one models read, for a message (fitpictures.ts): drawn upright at no more than MAX_SENT_PIXELS, on white,
  * then encoded as sharp as `room` allows (pickExport). White, because a JPEG has no see-through pixels, and
  * llama-server reads those of a PNG as black.
  */

@@ -47,7 +47,7 @@ function composer(
     connection: connection as never,
     onError: (m) => errors.push(m),
     onDraftChange: (text, images) => log.push(`draft "${text}" ${images.join(',')}`),
-    readFile: async (file) => `read:${file.name}`,
+    readFile: async (file) => pngNamed(file.name),
     ...o.deps,
   });
   c.setContext({ sessionId: 's1', held: false, queue: [], ...o.ctx });
@@ -75,6 +75,11 @@ function later() {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const file = (name: string, type = 'image/png') => ({ name, type }) as File;
+
+/** A PNG's base64, as far as its first bytes say, that tells which file it stands for. */
+function pngNamed(name: string): string {
+  return `iVBORw0KGgo:${name}`;
+}
 
 beforeEach(() => {
   forgetCommands();
@@ -703,7 +708,7 @@ describe('images attached to the message', () => {
     await p.c.attach([file('a.png'), file('notes.txt', 'text/plain')]);
     await p.c.attach([file('b.jpg', 'image/jpeg')]);
     expect(p.snap().attached.map((a) => a.name)).toEqual(['a.png', 'b.jpg']);
-    expect(p.snap().images).toEqual(['read:a.png', 'read:b.jpg']);
+    expect(p.snap().images).toEqual([pngNamed('a.png'), pngNamed('b.jpg')]);
   });
 
   it('are removed by id, giving the keyboard back to the box, and replaced by an edit under the same id', async () => {
@@ -727,6 +732,30 @@ describe('images attached to the message', () => {
     expect(p.snap().text).toBe('three');
     p.c.fill({ text: 'four', images: [] }, { append: true });
     expect(p.snap().text).toBe('three\n\nfour');
+  });
+});
+
+describe('pictures of a type models do not read', () => {
+  const svg = btoa('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+  it('are converted before they are sent', async () => {
+    const shrink: Shrink = async () => ({ mime: 'image/png', data: pngNamed('converted') });
+    const p = composer({ deps: { readFile: async () => svg, shrink } });
+    await p.c.attach([file('logo.svg', 'image/svg+xml')]);
+    p.c.type('what is this logo?');
+    await p.c.submit();
+    expect(p.sent('turn.submit')[0].images).toEqual([pngNamed('converted')]);
+  });
+
+  it('are named when the browser gives them no type, and never dropped without a word', async () => {
+    const p = composer({
+      deps: { readFile: async () => btoa('ftypheic'), shrink: () => Promise.reject(new Error('no')) },
+    });
+    await p.c.attach([file('IMG_1.HEIC', ''), file('notes.txt', 'text/plain')]);
+    expect(p.errors).toEqual([
+      '“IMG_1.HEIC” was not attached, because this browser could not read it. Save it as a JPEG or PNG and attach that.',
+    ]);
+    expect(p.snap().attached).toEqual([]);
   });
 });
 

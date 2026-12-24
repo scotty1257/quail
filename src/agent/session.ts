@@ -99,6 +99,7 @@ import { runVerify } from './feedback';
 import { type FileHistory, openFileHistory } from './filehistory';
 import { announcesNextStep, browserTools, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE, tryItMessage } from './finishnudges';
 import { RequestRecorder } from './recorder';
+import { leaveOutRefused, mayRefusePicture, pictureRefusal } from './refusedpicture';
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -1199,6 +1200,8 @@ export class Session {
         this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
       yield { type: 'notice', text: this.stepLimitNotice(opts), ends: true };
+    } catch (e) {
+      throw this.leaveOutRefusedPictures(e);
     } finally {
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
@@ -1248,6 +1251,17 @@ export class Session {
       this.conversation.apply({ kind: 'amendLast', text: `\n\n${note}`, told: { reminder: note } });
     // No reminder now: forget the last one, so the same reminder coming back is written again.
     else if (!note && last) this.conversation.apply({ kind: 'amendLast', text: '', told: { reminder: '' } });
+  }
+
+  /**
+   * The error a turn ends with. When it may be the server refusing a picture, the picture is left out of every later
+   * request, and the error says so. The server read none of the request, so no cached byte changes.
+   */
+  private leaveOutRefusedPictures(e: unknown): unknown {
+    if (!mayRefusePicture(e)) return e;
+    const { generation } = this.conversation.view;
+    this.conversation.apply({ kind: 'rewrite', map: leaveOutRefused });
+    return this.conversation.view.generation === generation ? e : pictureRefusal(e);
   }
 
   /** Add messages to the end of the conversation (see Conversation's append). */

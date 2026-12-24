@@ -694,11 +694,11 @@ describe('session host', () => {
     fake.capabilities = ['completion', 'tools', 'vision'];
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     fake.script = [{ content: 'A cat.' }];
-    const sub = request('turn.submit', { sessionId, text: 'what is this?', images: ['aGVsbG8='] });
+    const sub = request('turn.submit', { sessionId, text: 'what is this?', images: ['iVBORw0KGgo='] });
     await host.handle(sub);
     await waitForController('turn.ended');
     const sent = fake.requests[0] as { messages: { role: string; images?: string[] }[] };
-    expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['aGVsbG8=']);
+    expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['iVBORw0KGgo=']);
   });
 
   describe('images sent with a custom command (protocol 1.25)', () => {
@@ -718,7 +718,7 @@ describe('session host', () => {
     it('go to the model with the turn the command starts, which the reply names', async () => {
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
       fake.script = [{ content: 'A cat.' }];
-      const inv = request('command.invoke', { sessionId, line: '/describe in detail', images: ['aGVsbG8='] });
+      const inv = request('command.invoke', { sessionId, line: '/describe in detail', images: ['iVBORw0KGgo='] });
       await host.handle(inv);
       const started = (await waitForController('turn.started')) as { turnId: string };
       expect(replyFor(inv.requestId)).toMatchObject({
@@ -726,21 +726,21 @@ describe('session host', () => {
         result: { ran: true, turn: true, turnId: started.turnId },
       });
       await waitForController('turn.ended');
-      expect(lastImages(fake.requests[0])).toEqual(['aGVsbG8=']);
+      expect(lastImages(fake.requests[0])).toEqual(['iVBORw0KGgo=']);
     });
 
     it('wait in the queue with it, and come back with it when it is taken back', async () => {
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
       fake.script = [{ content: 'one two three four five', delayMs: 20 }];
       await submit(sessionId, 'first');
-      const inv = request('command.invoke', { sessionId, line: '/describe', images: ['aGVsbG8='] });
+      const inv = request('command.invoke', { sessionId, line: '/describe', images: ['iVBORw0KGgo='] });
       await host.handle(inv);
       expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
       const recall = request('queue.recall', { sessionId });
       await host.handle(recall);
       expect(replyFor(recall.requestId)).toMatchObject({
         ok: true,
-        result: { text: '/describe', images: ['aGVsbG8='] },
+        result: { text: '/describe', images: ['iVBORw0KGgo='] },
       });
     });
   });

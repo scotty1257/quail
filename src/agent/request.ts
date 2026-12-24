@@ -7,6 +7,7 @@ import { readWeatherDisplay, type WeatherDisplay } from '../interaction/weather'
 import { CALL_TOOL } from '../tools/meta';
 import type { ShownImage } from '../tools/registry';
 import type { MessageKind } from './kind';
+import { PICTURE_LEFT_OUT } from './refusedpicture';
 
 /**
  * The only code that turns session state into a request body.
@@ -94,6 +95,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
  * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
+ *
+ * `pictureRefused` marks a message whose pictures the model server turned down (src/agent/refusedpicture.ts): requests
+ * leave them out and say so, while the transcript and a retry still have them.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -107,6 +111,7 @@ export type StoredMessage = Message & {
   ownWords?: string;
   unread?: string[];
   label?: string;
+  pictureRefused?: boolean;
 };
 
 /** What a transcript shows for a user-role message: its label (StoredMessage) when it has one, else its text. */
@@ -156,7 +161,8 @@ export function shownFinance(m: Message): FinanceDisplay | undefined {
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve'): Message {
   const out: Message = { role: m.role, content: m.content ?? '' };
   if (m.role === 'assistant' && reasoning === 'preserve' && m.thinking) out.thinking = m.thinking;
-  if (m.images?.length) out.images = m.images;
+  if ((m as StoredMessage).pictureRefused === true) out.content += `\n${PICTURE_LEFT_OUT}`;
+  else if (m.images?.length) out.images = m.images;
   if (m.tool_calls?.length) out.tool_calls = m.tool_calls.map(canonicalToolCall);
   if (m.role === 'tool' && m.tool_name) out.tool_name = m.tool_name;
   return out;

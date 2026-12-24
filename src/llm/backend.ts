@@ -200,6 +200,12 @@ export function isBadToolCall(message: string, status?: number): boolean {
   return BAD_TOOL_CALL.test(message);
 }
 
+/** OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size". */
+const CONTEXT_OVERFLOW = /context (?:length|window|size)|maximum context|prompt is too long/i;
+
+/** Whether a server's 4xx says the conversation is longer than the model's context window. */
+export const isContextOverflow = (message: string): boolean => CONTEXT_OVERFLOW.test(message);
+
 /** undici's error codes for the timeouts Node's fetch applies on its own; none of them can be set per request. */
 const CONNECT_TIMEOUTS = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT']);
 const REPLY_TIMEOUTS = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
