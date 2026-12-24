@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -579,6 +580,38 @@ describe('asSaveRequest', () => {
     grants.closed(1);
   });
 
+  it.each([false, true])('writes nothing through a folder that became a link (a file is there: %s)', (there) => {
+    const folder = join(dir, 'docs');
+    const outside = join(dir, 'outside');
+    const file = join(folder, 'plan.md');
+    mkdirSync(folder);
+    mkdirSync(outside);
+    writeFileSync(file, 'old\n');
+    if (there) writeFileSync(join(outside, 'plan.md'), 'theirs\n');
+    const grants = new DocumentGrants();
+    grants.grant(1, file);
+    const { mtimeMs } = grants.read(1, file) as { mtimeMs: number };
+    const save = (from: number, overFile?: string) =>
+      grants.save(1, { path: file, text: 'mine\n', mtimeMs: from, overReadOnly: false, overFile });
+    renameSync(folder, join(dir, 'moved'));
+    symlinkSync(outside, folder);
+    let saved = save(mtimeMs);
+    if (there) {
+      // Asked first, so that Reload is offered; a yes still writes nothing.
+      expect(saved).toMatchObject({ ok: false, ask: { kind: 'changed', file: join(outside, 'plan.md') } });
+      saved = save(statSync(file).mtimeMs, join(outside, 'plan.md'));
+    }
+    expect(saved).toEqual({ ok: false, error: expect.stringContaining('its folder leads to another place') });
+    expect(readdirSync(outside)).toEqual(there ? ['plan.md'] : []);
+    if (there) expect(readFileSync(join(outside, 'plan.md'), 'utf8')).toBe('theirs\n');
+    // The folder back in its place, the document is saved there.
+    unlinkSync(folder);
+    renameSync(join(dir, 'moved'), folder);
+    expect(save(mtimeMs)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('mine\n');
+    grants.closed(1);
+  });
+
   it('writes nothing through a link left under the name a hidden copy could have', () => {
     const file = join(dir, 'plan.md');
     const other = join(dir, 'other.txt');
@@ -647,6 +680,8 @@ describe('asSaveRequest', () => {
         );
         expect(back).toMatchObject({ ok: true });
         expect(readdirSync(dir)).toEqual(['kept.md']);
+        // Nor does it get a right of its own that its folder doesn't give.
+        expect(execFileSync('/bin/ls', ['-le', file], { encoding: 'utf8' })).not.toContain('allow');
       } finally {
         execFileSync('/bin/chmod', ['-RN', dir]);
       }

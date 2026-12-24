@@ -5,9 +5,9 @@ import {
   chmodSync,
   closeSync,
   constants,
-  copyFileSync,
+  existsSync,
+  fchmodSync,
   fstatSync,
-  linkSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -101,7 +101,14 @@ export class DocumentGrants {
     try {
       const file = realpathSync(path);
       const mode = statSync(file).mode & 0o7777;
-      const now = { text: utf8Text(file), mode, tags: finderTags(file), file, handle: watchHandle(file) };
+      const now = {
+        text: utf8Text(file),
+        mode,
+        tags: finderTags(file),
+        file,
+        folder: folderOf(path),
+        handle: watchHandle(file),
+      };
       release(paths?.get(path));
       paths?.set(path, now);
     } catch {
@@ -196,6 +203,8 @@ export interface OnDisk {
   tags?: string;
   /** Its path with every link followed. */
   file: string;
+  /** The folder it was opened in, with every link followed: another one than `file`'s when it was opened by a link. */
+  folder: string;
 }
 
 /** The extended attribute Finder keeps a file's tags in. */
@@ -239,11 +248,12 @@ function utf8Text(path: string): string {
  * `overReadOnly`, and stays read-only. The text takes the form the file has on disk (electron/textform.ts), or the form
  * it had `before` when it is no longer UTF-8 or is gone; one that is gone gets its permissions and Finder tags back
  * too. The text goes to a temporary file beside the real one (through a symlink, to its target) that then takes its
- * name, with the old mode, so a crash mid-save leaves the old file whole. Where the file is gone it takes the name only
- * while nothing else has it, and asks about what another program put there.
+ * name, with the old mode, so a crash mid-save leaves the old file whole. Where the file is gone it is written anew,
+ * only while nothing else has its name (writeBack), and a file another program put there is asked about.
  *
  * A path that leads to another file than `before` is asked about too, whatever that file's time. After a yes, which
- * names it (`overFile`), the document takes the place of the link, and the other file keeps its text.
+ * names it (`overFile`), the document takes the place of the link, and the other file keeps its text. Where it is a
+ * folder on the way that leads elsewhere now, nothing is written.
  */
 export function saveDocument(
   path: string,
@@ -271,8 +281,10 @@ export function saveDocument(
     if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
     const other = before && target !== before.file ? target : undefined;
     if (other !== overFile || (mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)) return changed(stat.mtimeMs, other);
-    if (other) target = join(realpathSync(dirname(path)), basename(path));
-    else {
+    if (other) {
+      if (before && folderOf(path) !== before.folder) return folderMoved(path);
+      target = join(folderOf(path), basename(path));
+    } else {
       const guard = writeGuard(target);
       if (guard === 'locked')
         return {
@@ -299,8 +311,10 @@ export function saveDocument(
     if (errorCode(e) === 'ENOENT') {
       gone = true;
       if (before && linkTarget(path) === before.file) target = before.file;
+      else if (before && existsSync(dirname(path)) && folderOf(path) !== before.folder) return folderMoved(path);
     }
   }
+  if (gone) return writeBack(path, target, { body, mode, tags: before?.tags }, changed);
   // A name nobody can foresee: a link waiting under it would lead the copy and the new text to another file.
   const temp = join(dirname(target), `.${basename(target)}.quail-${randomBytes(4).toString('hex')}.tmp`);
   let written = false;
@@ -314,11 +328,7 @@ export function saveDocument(
     if (!original && before?.tags) setFinderTags(temp, before.tags);
     if (mode !== undefined) chmodSync(temp, mode);
     written = true;
-    if (!gone) renameSync(temp, target);
-    else if (!putBack(temp, target)) {
-      discard(temp);
-      return changed(statSync(target).mtimeMs);
-    }
+    renameSync(temp, target);
     return { ok: true, mtimeMs: statSync(target).mtimeMs };
   } catch (e) {
     const forbiddenBy = discard(temp);
@@ -327,25 +337,54 @@ export function saveDocument(
 }
 
 /**
- * Gives a document that was deleted its name back, and says false when another program has made a file of that name
- * since: a rename would replace it unseen. A link that leads nowhere is no such file (linkTarget).
+ * Writes a document that was deleted, under its own name and only while nothing else has it: when another program has
+ * made a file of that name since, the page is to ask (`changed`). There is no old file to keep whole, so it needs no
+ * hidden copy, whose removal a folder's access list can forbid. A link that leads nowhere is no such file (linkTarget).
  */
-function putBack(temp: string, target: string): boolean {
-  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(target);
+function writeBack(
+  path: string,
+  target: string,
+  o: { body: string; mode?: number; tags?: string },
+  changed: (now: number) => DocumentSaved,
+): DocumentSaved {
+  const failed = (e: unknown): DocumentSaved => ({
+    ok: false,
+    error: `Quail could not save ${path}: ${saveFailure(e, target, false)}`,
+  });
+  let file: number;
   try {
-    try {
-      linkSync(temp, target);
-    } catch {
-      // Some volumes have no hard links, such as a USB stick formatted as exFAT. A copy refuses a taken name too.
-      copyFileSync(temp, target, constants.COPYFILE_EXCL);
-    }
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(target);
+    file = openSync(target, 'wx', o.mode === undefined ? 0o666 : o.mode | 0o200);
   } catch (e) {
-    if (errorCode(e) === 'EEXIST') return false;
-    throw e;
+    // Asked of the name itself: a link that was made there only now may lead to no file, which has no time.
+    const taken = errorCode(e) === 'EEXIST' ? lstatSync(target, { throwIfNoEntry: false }) : undefined;
+    return taken ? changed(taken.mtimeMs) : failed(e);
   }
-  discard(temp);
-  return true;
+  try {
+    writeFileSync(file, o.body);
+    if (o.tags) setFinderTags(target, o.tags);
+    if (o.mode !== undefined) fchmodSync(file, o.mode);
+    return { ok: true, mtimeMs: fstatSync(file).mtimeMs };
+  } catch (e) {
+    discard(target);
+    return failed(e);
+  } finally {
+    closeSync(file);
+  }
 }
+
+/** The folder a path names, with every link followed. */
+const folderOf = (path: string): string => realpathSync(dirname(path));
+
+/**
+ * The refusal when a folder on the way to the document has become a link, or another folder, since it was opened. The
+ * document's place is gone, and the one the path names now is not the owner's choice: a command that may write in the
+ * project and nowhere else can make such a link, and a save that followed it would write outside for it.
+ */
+const folderMoved = (path: string): DocumentSaved => ({
+  ok: false,
+  error: `Quail could not save ${path}: its folder leads to another place than when you opened it. Copy your text, or put the folder back and save again.`,
+});
 
 /**
  * Where a path leads when no file is there. A link whose file was deleted stays, and a save writes the file it names

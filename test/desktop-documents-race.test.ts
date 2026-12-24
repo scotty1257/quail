@@ -1,11 +1,13 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,23 +18,18 @@ import { DocumentGrants } from '../electron/documents';
 
 /*
  * A document that was deleted while it was open, saved while another program makes a file in its place. The other
- * program acts here at the one moment that matters: the new text is written and is about to take the document's name.
+ * program acts here at the one moment that matters: the save has found no file and is about to make one.
  */
 
-const during = vi.hoisted(() => ({ save: undefined as (() => void) | undefined, hardLinks: true }));
+const during = vi.hoisted(() => ({ save: undefined as (() => void) | undefined }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   return {
     ...fs,
-    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
-      fs.writeFileSync(...args);
-      if (!String(args[0]).endsWith('.tmp')) return;
-      during.save?.();
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      if (args[1] === 'wx') during.save?.();
       during.save = undefined;
-    },
-    linkSync: (...args: Parameters<typeof fs.linkSync>) => {
-      if (!during.hardLinks) throw Object.assign(new Error('ENOTSUP: operation not supported'), { code: 'ENOTSUP' });
-      fs.linkSync(...args);
+      return fs.openSync(...args);
     },
   };
 });
@@ -51,12 +48,9 @@ beforeEach(() => {
 afterEach(() => {
   grants.closed(1);
   during.save = undefined;
-  during.hardLinks = true;
 });
 
-// A volume without hard links, such as a USB stick formatted as exFAT, keeps the same promise.
-it.each([true, false])('asks about a file made there during the save (hard links: %s)', (hardLinks) => {
-  during.hardLinks = hardLinks;
+it('asks about a file made there during the save', () => {
   const { mtimeMs } = grants.read(1, file) as { mtimeMs: number };
   unlinkSync(file);
   during.save = () => {
@@ -78,8 +72,19 @@ it.each([true, false])('asks about a file made there during the save (hard links
   expect(readFileSync(file, 'utf8')).toBe('mine\n');
 });
 
-it.each([true, false])('brings the document back when nothing took its place (hard links: %s)', (hardLinks) => {
-  during.hardLinks = hardLinks;
+// Such a link has the name, but no file and no time that could be asked about.
+it('answers when a link that leads nowhere is made there during the save', () => {
+  grants.read(1, file);
+  unlinkSync(file);
+  during.save = () => symlinkSync(join(dir, 'missing', 'plan.md'), file);
+  const save = () => grants.save(1, { path: file, text: 'mine\n', overReadOnly: false });
+  expect(save()).toMatchObject({ ok: false, error: 'plan.md changed on disk since you opened it.' });
+  expect(save()).toMatchObject({ ok: true });
+  expect(readFileSync(file, 'utf8')).toBe('mine\n');
+  expect(lstatSync(file).isSymbolicLink()).toBe(false);
+});
+
+it('brings the document back when nothing took its place', () => {
   grants.read(1, file);
   unlinkSync(file);
   expect(grants.save(1, { path: file, text: 'mine\n', overReadOnly: false })).toMatchObject({ ok: true });
