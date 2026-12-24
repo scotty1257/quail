@@ -372,7 +372,9 @@ whose owner had put its viewer away can show it again. A scene saved before 1.24
 1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
 commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
-names it in `turnId`; without one, the command waits in the queue.
+names it in `turnId`; without one, the command waits in the queue. `turn.started` also gets an optional `line`: the
+slash command that wrote its `input`, as it was typed. A client that sent a command which waited knows its message by
+it, since the message says what the command wrote. A message the owner typed has none, and neither has a replayed one.
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it

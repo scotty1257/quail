@@ -237,6 +237,16 @@ describe('transcript reducer rules', () => {
     expect(state.hiddenDropped).toBe(1);
   });
 
+  it('keeps the command a message was written by, and says nothing of one for a typed message', () => {
+    const command = { kind: 'turn.started' as const, turnId: 't1', input: 'Describe it.', line: '/describe' };
+    expect(replay([{ seq: 1, controller: command }]).blocks[0]).toMatchObject({
+      text: 'Describe it.',
+      line: '/describe',
+    });
+    const typed = { kind: 'turn.started' as const, turnId: 't1', input: 'hi' };
+    expect(replay([{ seq: 1, controller: typed }]).blocks[0]).not.toHaveProperty('line');
+  });
+
   it('keeps when a message was said: the frame that opened the turn, and the one that finished the answer', () => {
     const stats = {} as never;
     const state = replay([

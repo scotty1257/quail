@@ -76,6 +76,22 @@ describe('the images a page remembers sending', () => {
     expect(state.byBlock).toEqual({ b: ['ONE'], c: ['TWO'] });
   });
 
+  it('finds a queued command by the line it was typed as, since its message says what the command wrote', () => {
+    const wrote = 'Describe what you see.';
+    let state = queued(EMPTY_SENT, '/describe', ['PICTURE']);
+    state = queued(state, wrote, ['TYPED']);
+    state = settleSent(state, [{ ...user('a', wrote), line: '/describe' }]);
+    expect(state.byBlock).toEqual({ a: ['PICTURE'] });
+    state = settleSent(state, [{ ...user('a', wrote), line: '/describe' }, user('b', wrote)]);
+    expect(state.byBlock).toEqual({ a: ['PICTURE'], b: ['TYPED'] });
+  });
+
+  it('never gives a command’s message the images of a message typed with the words the command wrote', () => {
+    const state = queued(EMPTY_SENT, 'Describe what you see.', ['TYPED']);
+    const seen = settleSent(state, [{ ...user('a', 'Describe what you see.'), line: '/describe' }]);
+    expect(seen.byBlock).toEqual({});
+  });
+
   it('drops a queued send recalled to the composer, so its images do not land on the next message', () => {
     let state = queued(EMPTY_SENT, 'look at this', ['ORIGINAL']);
     state = recallSend(state, 'look at this', ['ORIGINAL']);

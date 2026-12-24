@@ -130,7 +130,7 @@ function applyController(
 function startTurn(
   state: TranscriptState,
   frame: { seq: number; at?: number },
-  line: { turnId: string; input: string },
+  line: { turnId: string; input: string; line?: string },
 ): TranscriptState {
   const text = stripContext(line.input);
   const user: Block = {
@@ -138,6 +138,7 @@ function startTurn(
     kind: 'user',
     turnId: line.turnId,
     text,
+    ...(line.line === undefined ? {} : { line: line.line }),
     ...saidAt(frame),
   };
   return {

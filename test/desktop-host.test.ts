@@ -743,6 +743,19 @@ describe('session host', () => {
         result: { text: '/describe', images: ['iVBORw0KGgo='] },
       });
     });
+
+    it('leave the queue with a turn that names the line, since its message is what the command wrote', async () => {
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      fake.script = [{ content: 'one two three', delayMs: 20 }, { content: 'A cat.' }];
+      await submit(sessionId, 'first');
+      await host.handle(request('command.invoke', { sessionId, line: '/describe', images: ['aGVsbG8='] }));
+      await vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(2), { timeout: 10_000 });
+      expect(controllers('turn.started')).toEqual([
+        { kind: 'turn.started', turnId: 't1', input: 'first' },
+        { kind: 'turn.started', turnId: 't2', input: expect.stringContaining('Describe what'), line: '/describe' },
+      ]);
+      expect(lastImages(fake.requests.at(-1))).toEqual(['aGVsbG8=']);
+    });
   });
 
   it('tells the client the status changed when command.invoke runs /model <id>, so its model button follows', async () => {

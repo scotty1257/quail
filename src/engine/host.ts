@@ -1124,12 +1124,12 @@ export class SessionHost {
    * `gather`, the turn starts by waiting for the text it sends, which replaces the input's.
    */
   private async runTurn(live: Live, turn: RunningTurn, input: Input, gather?: () => Promise<string>): Promise<void> {
-    const { text, hooked, spoken, label } = input;
+    const { text, hooked, spoken, label, line } = input;
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: label ?? text });
+    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: label ?? text, ...optional({ line }) });
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
     // client heard of that before the model's first step ended, and it sat in the list as untitled until then.
     const firstTitle = session.title === null ? titleFromText(label ?? text) : null;

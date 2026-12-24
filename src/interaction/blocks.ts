@@ -19,6 +19,8 @@ export type Block =
       kind: 'user';
       turnId: string;
       text: string;
+      /** The slash command that wrote `text`, as it was typed; a replayed message doesn't say. */
+      line?: string;
       at?: number;
       /**
        * The message's number among the ones the owner typed, 1 first: what /edit, /delete and session.revise name.
@@ -139,7 +141,7 @@ export const isReplayedTurn = (turnId: string) => turnId.startsWith('saved-');
 
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
-  | { kind: 'turn.started'; turnId: string; input: string }
+  | { kind: 'turn.started'; turnId: string; input: string; line?: string }
   | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number }
   | {
       kind: 'approval.requested';

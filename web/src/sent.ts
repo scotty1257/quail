@@ -8,7 +8,8 @@ import { isReplayedTurn } from '../../src/interaction/blocks';
  * A message is tied to its images by the turn it started, never by its words alone: two messages may say the same
  * thing, and a queued one recalled to the composer never shows. A send the engine started at once is bound to the
  * `turnId` its `turn.submit` reply names, and takes the user message of that turn. Only a send the engine queued
- * behind a running turn, which has no turn yet, is matched by its words, to the first new message that says them.
+ * behind a running turn, which has no turn yet, is matched by its words, to the first new message that says them. A
+ * queued command's message says what the command wrote, so it is matched by the line it was typed as.
  *
  * Every Edit, Retry and Delete, /compact and a reconnect that finds the conversation rebuilt reset the transcript: the
  * engine replays what is left as new blocks. Over a reset the page heard in order (a `transcript.reset` frame), the
@@ -90,6 +91,8 @@ export interface SentBlock {
   id: string;
   kind: string;
   text?: string;
+  /** The slash command that wrote `text`, as it was typed. */
+  line?: string;
   turnId?: string;
   /** The owner's message's number, once its turn has ended. */
   turn?: number;
@@ -222,7 +225,7 @@ function numberedSaid(said: SentState['said'], blocks: readonly SentBlock[]): Se
 
 /**
  * Looks at the transcript's blocks: a user message not seen before takes the send bound to its turn, or else the
- * oldest queued send with its words. While a send waits for its reply, a message no send claims is looked at again
+ * oldest queued send with its words (a command's message, with its line). While a send waits for its reply, a message no send claims is looked at again
  * on the next call, since it may be that send's. Returns the same state when nothing changed, so a render can call
  * it every time.
  *
@@ -262,7 +265,8 @@ export function settleSent(state: SentState, blocks: readonly SentBlock[]): Sent
     const again = resend?.reset && resend.text === block.text ? resend : undefined;
     if (resend?.reset) resend = undefined;
     const bound = pending.find((s) => s.turnId !== undefined && s.turnId === block.turnId);
-    const queued = bound || again ? undefined : pending.find((s) => s.queued && s.text === block.text);
+    const typed = block.line ?? block.text;
+    const queued = bound || again ? undefined : pending.find((s) => s.queued && s.text === typed);
     const images = (bound ?? again ?? queued)?.images;
     if (bound || queued) pending = pending.filter((s) => s !== (bound ?? queued));
     if (images) bind(block, images);
