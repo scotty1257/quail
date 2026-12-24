@@ -25,7 +25,7 @@ describe('the arguments of a request, as text', () => {
   it('names every argument on a line of its own, with its value as the tool gets it', () => {
     const args = { repo: 'acme/site', count: 3, close_others: true, labels: ['bug', 'web'], note: '', due: null };
     expect(request('tracker_create_issue', args)).toBe(
-      ['repo: acme/site', 'count: 3', 'close_others: true', 'labels: ["bug","web"]', 'note: ""', 'due: null'].join(
+      ['count: 3', 'note: ""', 'due: null', 'repo: acme/site', 'close_others: true', 'labels: ["bug","web"]'].join(
         '\n',
       ),
     );
@@ -44,7 +44,7 @@ describe('the arguments of a request, as text', () => {
     expect(request('t', { 'close: false, x': 1 })).toBe('"close: false, x": 1');
     // Two spaces at the margin are a later line of the argument above.
     expect(request('t', { a: 1, '  close': true })).toBe('a: 1\n"  close": true');
-    expect(request('t', { 'due-date': 1, $ref: 2, 'x.y': 3 })).toBe('due-date: 1\n$ref: 2\nx.y: 3');
+    expect(request('t', { 'due-date': 1, $ref: 2, 'x.y': 3 })).toBe('x.y: 3\n$ref: 2\ndue-date: 1');
   });
 
   it('writes what draws nothing, or moves the text around it, as an escape', () => {
@@ -67,6 +67,27 @@ describe('the arguments of a request, as text', () => {
     const args = { body: 'word '.repeat(200), title: 'Fix a typo', notes: 'one\ntwo', close_all_others: true };
     const names = (request('t', args) as string).match(/^\w+(?=: )/gm);
     expect(names).toEqual(['title', 'close_all_others', 'notes', 'body']);
+  });
+
+  it('puts the shorter first of those that take as many rows, so what is cut from the end is the longest', () => {
+    const issue = {
+      repo: 'acme/site',
+      title: 'Tidy up the old release notes before the next one',
+      body: 'The notes for 1.2 and 1.3 repeat each other, so merge them.',
+      labels: ['docs', 'cleanup', 'good first issue', 'help wanted'],
+      assignee: 'someone',
+      milestone: 'Release 1.4 documentation and site',
+      close_all_others: true,
+    };
+    expect((request('t', issue) as string).match(/^\w+(?=: )/gm)?.slice(0, 3)).toEqual([
+      'repo',
+      'assignee',
+      'close_all_others',
+    ]);
+    // The terminal's box is cut, and the last argument was the one it left out.
+    const box = argsJson(issue, 300);
+    expect(box).toContain('not shown');
+    expect(box).toContain('"close_all_others":true');
   });
 
   it('counts blank lines and spaces instead of drawing a screenful of them', () => {
@@ -126,7 +147,7 @@ describe('the arguments of a request, as text', () => {
 describe('the arguments as the terminal shows them', () => {
   it('are JSON, short ones first, with what draws nothing as an escape', () => {
     expect(argsJson({ body: 'x'.repeat(200), repo: '\u202eetis/emca', n: 1 }, 300)).toBe(
-      `{"repo":"\\u202eetis/emca","n":1,"body":"${'x'.repeat(200)}"}`,
+      `{"n":1,"repo":"\\u202eetis/emca","body":"${'x'.repeat(200)}"}`,
     );
     expect(argsJson({}, 300)).toBe('{}');
   });
@@ -230,7 +251,7 @@ describe('a request over the hub', () => {
       call('call_tool', { name: 'fake_echo', arguments: args }),
       { content: 'Done.' },
     ]);
-    const shown = { tool: 'fake_echo', label: 'drop the users table', args: 'text: drop the users table\ntimes: 40' };
+    const shown = { tool: 'fake_echo', label: 'drop the users table', args: 'times: 40\ntext: drop the users table' };
     expect(frame.controller).toMatchObject(shown);
     expect(decodeFrame(JSON.stringify(frame)).ok).toBe(true);
     expect(block).toMatchObject(shown);

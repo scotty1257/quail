@@ -112,13 +112,16 @@ function countBlankLines(text: string): string {
   return lines.join('\n');
 }
 
-/** The texts by the rows each takes, so a long one is never above a short one; those that take as many keep their order. */
+/**
+ * The texts by the rows each takes, so a long one is never above a short one, and those that take as many by their
+ * length: where the end is cut off, what is lost is the longest.
+ */
 function fewestRowsFirst(texts: string[]): string[] {
   const rows = (text: string) =>
     text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / ROW_CHARS)), 0);
   return texts
     .map((text) => ({ text, rows: rows(text) }))
-    .sort((a, b) => a.rows - b.rows)
+    .sort((a, b) => a.rows - b.rows || a.text.length - b.text.length)
     .map(({ text }) => text);
 }
 

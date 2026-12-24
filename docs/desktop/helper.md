@@ -402,8 +402,8 @@ neither may pass for another argument on a card someone approves from:
 - A character that draws nothing or moves the text around it (a control, bidirectional or zero-width character) is
   written as an escape such as `\u202e`. More than three blank lines in a row are a line that says how many there were,
   and more than 40 spaces in a row are `(400 spaces)`.
-- The arguments that take the fewest rows come first, not in the order of the call. A client that shows only part of the
-  text says that there is more: the page does, beside its buttons.
+- The arguments that take the fewest rows come first, and of those that take as many the shorter, not in the order of
+  the call. A client that shows only part of the text says that there is more: the page does, beside its buttons.
 
 When the arguments are too long for one frame, the long values are cut and a line in the text says how many characters
 are not shown. It is not sent for a command, a plan or a question, or for a call with no arguments. The decision is what
