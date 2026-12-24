@@ -367,6 +367,7 @@ describe('agent loop', () => {
     const s = await session('code', { checkpoints: true });
     writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
     fake.script = [
+      call('read_file', { path: 'keep.txt' }), // write_file replaces only what the model has seen (#446)
       call('write_file', { path: 'keep.txt', content: 'v2' }),
       call('write_file', { path: 'new.txt', content: 'n' }),
       { content: 'ok' },
@@ -385,7 +386,11 @@ describe('agent loop', () => {
     const s = await session('code', { checkpoints: true });
     writeFileSync(join(s.cwd, '.gitignore'), 'local.cfg\n');
     writeFileSync(join(s.cwd, 'local.cfg'), 'v1');
-    fake.script = [call('write_file', { path: 'local.cfg', content: 'v2' }), { content: 'ok' }];
+    fake.script = [
+      call('read_file', { path: 'local.cfg' }),
+      call('write_file', { path: 'local.cfg', content: 'v2' }),
+      { content: 'ok' },
+    ];
     s.auto = true;
     await collect(s.run('change it', { signal: new AbortController().signal, approve: async () => 'yes' }));
     await s.history.endTurn();
@@ -397,6 +402,7 @@ describe('agent loop', () => {
     const s = await session('code', { checkpoints: true });
     writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
     fake.script = [
+      call('read_file', { path: 'keep.txt' }), // write_file replaces only what the model has seen (#446)
       call('write_file', { path: 'keep.txt', content: 'v2' }),
       call('run_command', { command: 'echo made > made.txt' }),
       { content: 'ok' },

@@ -19,7 +19,7 @@ import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
 import { stubsIn } from './pystub';
-import { defineTool, type ToolContext, traitsFor } from './registry';
+import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -1072,10 +1072,15 @@ export function closestRegion(text: string, oldStr: string): string | undefined 
  */
 const SHORT_FILE_LINES = 30;
 
+/** The most characters such a file has, and the longest line shown: a data file can be one line of megabytes (#446). */
+const SHORT_FILE_CHARS = 8000;
+
 /** What to copy old_string from after a miss: a short file whole (with write_file offered), else the closest lines. */
 function whereToCopy(text: string, oldStr: string): string {
   const lines = text.replace(/\n$/, '').split('\n');
-  if (lines.length <= SHORT_FILE_LINES) {
+  if (lines.some((l) => l.length > SHORT_FILE_CHARS))
+    return '\nIts lines are too long to show here. Find the exact text with grep, and copy old_string from what it prints.';
+  if (lines.length <= SHORT_FILE_LINES && text.length <= SHORT_FILE_CHARS) {
     const whole = lines.map((l, k) => `${String(k + 1).padStart(5)}  ${l}`).join('\n');
     return `\nThe whole file is:\n${whole}\nCopy old_string exactly from these lines (without the line numbers), or, since the file is short, replace it all with write_file (path and the complete new content).`;
   }
@@ -1423,6 +1428,27 @@ function appended(before: string, added: string): string {
   return before + (before.endsWith('\n') ? '' : eol) + asLineEnds(added, eol);
 }
 
+/**
+ * Why write_file may not replace the file that holds `text`, with what to do instead: the model has not been shown all
+ * of it, so what it writes would drop the rest unnoticed (#446). Undefined when it has, or when there is nothing to lose.
+ */
+function unseenProblem(path: string, text: string, ctx: ToolContext): ToolResult | undefined {
+  if (!text.trim()) return;
+  // Without a conversation to ask, nothing is known to have been shown.
+  const line = ctx.firstUnseenLine ? ctx.firstUnseenLine(text) : 1;
+  if (line === undefined) return;
+  const { length } = text.split(/\r\n?|\n/)[line - 1] ?? '';
+  const next =
+    length > SHORT_FILE_CHARS
+      ? `Line ${line} is too long to show whole (${length.toLocaleString('en-US')} characters): change it with edit_file or a command.`
+      : `Read ${line === 1 ? 'it with read_file' : `the rest with read_file (offset ${line})`} first, or change only the parts that need it with edit_file.`;
+  return {
+    output: `${path} already exists, and you have not been shown all of it, so replacing it would lose the rest. ${next}`,
+    isError: true,
+    summary: 'rewrite refused — not read whole',
+  };
+}
+
 export const writeFileTool = defineTool({
   name: 'write_file',
   description:
@@ -1459,6 +1485,8 @@ export const writeFileTool = defineTool({
           summary: 'rewrite refused — use edit_file',
         };
     }
+    const unseen = before === null ? undefined : unseenProblem(a.path, before, ctx);
+    if (unseen) return unseen;
     const lazy = placeholderError('content', 'Write the complete content.', a.content, before ?? '', a.path);
     if (lazy) return { output: lazy, isError: true, summary: 'placeholder rejected' };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.

@@ -72,6 +72,8 @@ export interface ToolContext {
   progress?: (text: string) => void;
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
   inContext?: (tool: string, output: string) => boolean;
+  /** The first line of `text`, a file's content, that the conversation doesn't show in full (see src/agent/seen.ts). */
+  firstUnseenLine?: (text: string) => number | undefined;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
   /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */

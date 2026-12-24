@@ -49,6 +49,7 @@ describe('the repeated-call guard after a subagent edits', () => {
       call('read_file', { path: 'a.txt' }),
       call('read_file', { path: 'a.txt' }),
       call('task', { agent: 'general', task: 'change old to new in a.txt' }),
+      call('read_file', { path: 'a.txt' }), // the subagent has not seen what its parent read
       call('write_file', { path: 'a.txt', content: 'new\n' }),
       { content: 'changed it' },
       { content: '{"conclusion":"changed","evidence":[],"files":["a.txt"]}' },
@@ -68,6 +69,7 @@ describe('the repeated-call guard after a subagent edits', () => {
       s.auto = true;
       const rounds = Array.from({ length: 9 }, (_, n) => [
         call('task', { agent: 'general', task: taskOf(n) }),
+        call('read_file', { path: 'a.txt' }), // the subagent has not seen what the one before it wrote
         call('write_file', { path: 'a.txt', content: `${n}\n` }),
         { content: 'changed it' },
         { content: '{"conclusion":"changed","evidence":[],"files":["a.txt"]}' },

@@ -138,11 +138,16 @@ describe('a loop', { timeout: 30_000 }, () => {
 
   // Tests that pass may be run again after every edit that made something new (see below). These make nothing new.
   const pass = sh('sh pass.sh');
-  it.each<[string, Reply[], Loop]>([
+  it.each<[string, Reply[], Loop, Reply[]?]>([
     ['the tests and a read', [pass, read], { refused: 5, ended: 12 }],
     ['the same write and the tests', [write('v1'), pass], { refused: 13, ended: 18 }],
     ['another write and the tests', [write('v2'), pass], { refused: 14, ended: 19 }],
-    ['two writes over each other and the tests', [write('v2'), pass, write('v3'), pass], { refused: 14, ended: 29 }],
+    [
+      'two writes over each other and the tests, once the file was read',
+      [write('v2'), pass, write('v3'), pass],
+      { refused: 15, ended: 30 },
+      [read],
+    ],
     [
       'edits that undo each other, with tests',
       [edit('v1', 'v2'), pass, edit('v2', 'v1'), pass],
@@ -164,8 +169,8 @@ describe('a loop', { timeout: 30_000 }, () => {
       [edit('v1', 'v2'), pass, sh('printf v1 > a.txt'), pass],
       { refused: 14, ended: 28 },
     ],
-  ])('of passing tests is stopped as early: %s', async (_, round, at) => {
-    expect(await loop(round)).toEqual(at);
+  ])('of passing tests is stopped as early: %s', async (_, round, at, first) => {
+    expect(await loop(round, { first })).toEqual(at);
   });
 
   it.each<[string, Reply[], Loop]>([

@@ -51,6 +51,7 @@ const task: Task = {
 
 const fixed = "export const greet = (name) => `Hi ${name || 'friend'}`;";
 const editTo = (body: string) => [
+  { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'src/greet.js' } } }] },
   {
     tool_calls: [{ function: { name: 'write_file', arguments: { path: 'src/greet.js', content: `${body}\n` } } }],
   },

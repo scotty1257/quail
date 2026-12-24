@@ -24,6 +24,7 @@ export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS))
   cwd,
   config,
   signal: new AbortController().signal,
+  firstUnseenLine: () => undefined, // as if the conversation had shown every file in full
 });
 
 /** The `[local]` table with no server behind it, for a test that lists models: the default port is the developer's. */
