@@ -88,6 +88,9 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'view3d', 'TEXT');
     // The mockups (JSON, checked against mockupStoreSchema when it is read back); NULL when there were never any.
     addColumn(handle, 'sessions', 'mockups', 'TEXT');
+    // Messages queued behind a turn and not sent yet (JSON, checked by savedQueue in src/engine/input.ts when it is read
+    // back); NULL when none wait.
+    addColumn(handle, 'sessions', 'queued', 'TEXT');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -260,6 +263,15 @@ export function saveSession(
     );
 }
 
+/**
+ * Keep the messages queued in a saved conversation (`queued`: queueToSave in src/engine/input.ts; null when none
+ * wait). Apart from saveSession, which leaves them as they are: the terminal saves a conversation without knowing
+ * that a page left something queued in it. Nothing saved under `id` keeps nothing.
+ */
+export function saveQueue(id: string, queued: string | null): void {
+  getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id);
+}
+
 /** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */
 export interface SavedCheckpoint {
   sha: string;
@@ -312,6 +324,7 @@ type StoredSession = SessionRow & {
   compacted?: string | null;
   view3d?: string | null;
   mockups?: string | null;
+  queued?: string | null;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -323,6 +336,8 @@ export type LoadedSession = SessionRow &
     view3d: string | null;
     /** The mockups as saved (JSON text, unchecked: Mockups.restoreSaved checks it); null for none. */
     mockups: string | null;
+    /** The messages still queued, as saveQueue took them (JSON text, unchecked: savedQueue checks it); null for none. */
+    queued: string | null;
   };
 
 /**
@@ -419,6 +434,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     compacted: parseCompacted(row.compacted),
     view3d: row.view3d || null,
     mockups: row.mockups || null,
+    queued: row.queued || null,
   };
 }
 
@@ -555,7 +571,8 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
 /**
  * Move the conversation saved under `id` to `archivedId`, so `id` is free for a new conversation: the cleared one stays
  * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column is
- * copied (the pin included: it is the saved conversation's, not the id's), then the old row goes, in one transaction.
+ * copied (the pin included: it is the saved conversation's, not the id's) but `queued`, whose messages still wait in
+ * the live one, then the old row goes, in one transaction.
  * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
  * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
  * anyway, since they may exist without one. Returns whether a row moved.

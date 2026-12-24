@@ -28,6 +28,13 @@ const saved = (id: string) =>
     },
   );
 
+it('a save leaves the messages queued in the conversation as they are', () => {
+  saved('live');
+  store.saveQueue('live', '[{"text":"next"}]');
+  saved('live');
+  expect(store.loadSessionById('live')?.queued).toBe('[{"text":"next"}]');
+});
+
 describe('archiveSession', () => {
   it('moves the whole saved conversation to the new id and leaves nothing under the old one', () => {
     saved('live');
@@ -45,6 +52,13 @@ describe('archiveSession', () => {
     expect(store.loadCheckpoints('archived')).toHaveLength(1);
     expect(store.listSessions('code').map((r) => [r.id, r.title])).toEqual([['archived', 'Fix the parser']]);
     expect(store.pinnedSessions().map((r) => r.id)).toEqual(['archived']);
+  });
+
+  it('leaves the messages still queued to the live conversation, so they are not offered in both', () => {
+    saved('live');
+    store.saveQueue('live', '[{"text":"next"}]');
+    store.archiveSession('live', 'archived');
+    expect(store.loadSessionById('archived')?.queued).toBeNull();
   });
 
   it('moves nothing when no conversation is saved under the id', () => {

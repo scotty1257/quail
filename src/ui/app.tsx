@@ -70,6 +70,8 @@ export interface AppProps {
   trustedNotice?: string;
   /** Called when /resume switches to another session, so the caller saves that one on the way out. */
   onSession?: (s: Session) => void;
+  /** The caller's own queue of follow-ups, so that it can say on the way out which were never sent. */
+  followups?: FollowupQueue;
   /** The terminal's 3D viewer window, for /view3d (see CommandHost.showViewer); absent in ask mode. */
   showViewer?: () => Promise<ViewerShown>;
   /** Hands the caller a way to put a notice in the transcript (the viewer window's URL); returns how to stop. */
@@ -88,6 +90,7 @@ export function App({
   fullscreen = false,
   trustedNotice,
   onSession,
+  followups,
   showViewer,
   viewerNotices,
 }: AppProps) {
@@ -196,7 +199,7 @@ export function App({
     [editId],
   );
   // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
-  const queue = useRef(new FollowupQueue());
+  const queue = useRef(followups ?? new FollowupQueue());
   const [queued, setQueued] = useState<string[]>([]);
   const enqueue = (f: Followup) => {
     queue.current.push(f);
@@ -207,10 +210,15 @@ export function App({
     setQueued(queue.current.labels());
     return back;
   };
-  /** Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. */
+  const exiting = useRef(false);
+  /**
+   * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not while
+   * quail is leaving, which stops the turn too: what still waits is said on the way out (unsentNote).
+   */
   const drainQueue = () => {
     if (!queue.current.length) return;
     setTimeout(() => {
+      if (exiting.current) return;
       const failed = (message: string) => notice(`That failed: ${message}`, 'error');
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
@@ -219,7 +227,6 @@ export function App({
       setQueued(queue.current.labels());
     }, 0);
   };
-  const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
   const skills = useMemo(() => loadSkills(session.cwd), [session.cwd]);
   // MCP servers start before the app, so their prompt commands are known by its first render.

@@ -5,6 +5,7 @@ import type { Draft } from '../agent/ready';
 import type { Session } from '../agent/session';
 import { type Config, keepAlive, type Mode, requestCtx } from '../config';
 import type { Worktree } from '../git/worktree';
+import { FollowupQueue, unsentNote } from '../interaction/followups';
 import { loadedModels, warmup } from '../llm/client';
 import { backfillEmbeddings } from '../memory';
 import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from '../settings';
@@ -44,6 +45,7 @@ export interface InteractiveOptions {
 export async function runInteractive(session: Session, o: InteractiveOptions): Promise<never> {
   const { config, interactive, worktree } = o;
   let current = session;
+  const followups = new FollowupQueue();
   // The terminal has no page, so a conversation's 3D viewer and mockups open in the browser, in one window (/view3d,
   // /mockup, or the model's first open or show).
   // Only a conversation: ask mode and `quail today` never open a browser, and neither do headless runs.
@@ -127,6 +129,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
           viewerNotice = undefined;
         };
       }}
+      followups={followups}
       onSession={(s) => {
         current = s;
         viewerWindow?.follow(s);
@@ -148,6 +151,8 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     fail((e as Error)?.stack ?? String(e));
   }
   current.save();
+  const unsent = unsentNote(followups.waiting());
+  if (unsent) process.stdout.write(`\n${unsent}\n`);
   if (interactive && current.conversation.view.messages.length)
     process.stdout.write(
       chalk.hex(theme.faint)(

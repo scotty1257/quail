@@ -47,7 +47,8 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 - `turn.submit` takes `queue: true`: while a turn runs, the message waits and runs when the turn ends, as in the
   terminal. `queue.recall` gives the newest waiting message back, or the one at `index` with the words `text` (both
   or neither), to edit or drop. A `queue.updated` event lists what waits. A turn the owner stops leaves the queue waiting
-  (see `queue.send`, protocol 1.20).
+  (see `queue.send`, protocol 1.20). What waits is saved with the conversation: when it is opened again, a
+  `queue.updated` event follows its replay, and nothing is sent until the client asks.
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client

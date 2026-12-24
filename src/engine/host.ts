@@ -8,7 +8,6 @@ import {
   type ApprovalAnswer,
   type ApprovalRequest,
   blockedByHook,
-  type PromptHook,
   type Session,
 } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
@@ -45,6 +44,7 @@ import type { ToolDef, ToolResult } from '../tools/registry';
 import { within } from '../util/within';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
+import { type Input, queueLabel, queueToSave, type Sender, savedQueue } from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
@@ -130,7 +130,10 @@ interface Live {
    * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
   working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
-  /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
+  /**
+   * Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. Saved
+   * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
+   */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<
@@ -194,38 +197,6 @@ const sameStatus = (a: ToldStatus, b: ToldStatus): boolean =>
  * never the count: on the development Mac it runs about 1.2 times the measured one.
  */
 const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 'assistant', 'compacted', 'escalated']);
-
-/**
- * What the sender of a request may attach with @mentions. Without `mentionRoots` the sender is at this machine (the
- * desktop app, the stdio helper) and mentions reach what they reach in the terminal; with it (a browser) a mention
- * that leads outside those folders is refused. Images arrive as data here, so a bare image path is never read.
- */
-export type Sender = Pick<MessageSender, 'mentionRoots'>;
-
-/** What the owner sent: the text, and any images (base64) that go with it. */
-interface Input {
-  text: string;
-  images?: string[];
-  /** Said aloud in Talk mode (1.5): the message's <context> asks for an answer to be heard, not read. */
-  spoken?: boolean;
-  /** The UserPromptSubmit hooks already ran for it (a retry or an edit asks before it cuts): the turn does not ask again. */
-  hooked?: PromptHook;
-  /**
-   * Present when `text` is the owner's own words and its @mentions are still to be attached, under this sender's
-   * limits. Absent for what quail writes (a briefing, a custom command, a skill, an MCP prompt): as in the terminal,
-   * an `@path` in those attaches nothing.
-   */
-  mentions?: Sender;
-  /** A retry's or an edit's message with its mentions already attached: what the model gets in place of `text`. */
-  attached?: string;
-  /** For such a message, the owner's own words in it and the paths that aren't theirs (StoredMessage). */
-  ownWords?: string;
-  unread?: string[];
-  /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
-  line?: string;
-  /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
-  label?: string;
-}
 
 /** What the session hub reads about the conversation a host serves. */
 export interface HostInfo {
@@ -465,7 +436,7 @@ export class SessionHost {
       seq: 0,
       turns: 0,
       working: new Map(),
-      queue: [],
+      queue: savedQueue(resumed?.queued ?? null),
       prompts: new Map(),
       approvals: new Map(),
       promptCount: 0,
@@ -509,6 +480,8 @@ export class SessionHost {
       linkViewer();
       const { messages, numbering } = session.conversation.view;
       for (const item of replayFrames(messages, session.tools, numbering.turns)) this.sendReplayed(live, item);
+      // Messages that were waiting when it closed wait again, as after Stop: nothing sends them but the owner.
+      if (live.queue.length) this.emitController(live, undefined, queueFrame(live));
     });
   }
 
@@ -648,7 +621,12 @@ export class SessionHost {
   }
 
   private queueChanged(live: Live): void {
-    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: live.queue.map(queueLabel) });
+    this.emitController(live, live.turn?.turnId, queueFrame(live));
+    try {
+      store.saveQueue(live.session.id, queueToSave(live.queue));
+    } catch {
+      // The database is busy or full. The queue goes on without it, and closing the conversation saves it again.
+    }
   }
 
   /**
@@ -973,9 +951,7 @@ export class SessionHost {
     const busy = live.turn !== undefined || live.working.size > 0;
     const holding = [
       ...(busy ? [{ body: { controller: statusFrame(session, true) } }] : []),
-      ...(live.queue.length
-        ? [{ body: { controller: { kind: 'queue.updated', items: live.queue.map(queueLabel) } } }]
-        : []),
+      ...(live.queue.length ? [{ body: { controller: queueFrame(live) } }] : []),
     ];
     // Decisions still waiting come last: a page that starts over from this replay has nothing else to draw their
     // cards from, and the turn would wait on the owner for ever. Answered ones are gone from both maps.
@@ -1209,9 +1185,11 @@ export class SessionHost {
 
   /**
    * Stops a running turn and any command changing the conversation (/compact), settles the turn's decisions 'no',
-   * and waits for them to end, so the session can be saved as they left it.
+   * and waits for them to end, so the session can be saved as they left it, with the messages still queued.
    */
   private async retire(live: Live): Promise<void> {
+    // Set aside, so that nothing that ends here starts one of them.
+    const waiting = live.queue;
     live.queue = [];
     this.withdrawPrompts(live);
     const running = live.turn;
@@ -1222,6 +1200,7 @@ export class SessionHost {
     await running?.done;
     await Promise.all(commands.map(([, { ended }]) => ended));
     live.session.save();
+    store.saveQueue(live.session.id, queueToSave([...waiting, ...live.queue]));
   }
 
   private forget(live: Live): void {
@@ -1301,8 +1280,8 @@ async function readied(session: Session, input: Input): Promise<Readied> {
   return readyMessage(session, draft, messageSender(input.mentions ?? {}));
 }
 
-/** A queued message as the clients list it. */
-const queueLabel = (input: Input) => input.line ?? input.text;
+/** The frame that lists the messages waiting in a conversation. */
+const queueFrame = (live: Live) => ({ kind: 'queue.updated' as const, items: live.queue.map(queueLabel) });
 
 /** What a command that changes the conversation (CommandHost.working) can be doing. */
 type WorkingPhase = Parameters<CommandHost['working']>[0];

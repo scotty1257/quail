@@ -24,6 +24,8 @@ function turnOptions(f: Followup) {
   return { display: f.display, images: f.images, ownWords: f.ownWords, model: f.model, think: f.think };
 }
 
+const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;
+
 /** A FIFO of follow-ups with the views the prompt needs. */
 export class FollowupQueue {
   private items: Followup[] = [];
@@ -44,7 +46,12 @@ export class FollowupQueue {
   /** The newest follow-up, removed, as the text to put back in the input box. */
   recall(): string | undefined {
     const f = this.items.pop();
-    return f ? (f.typed ?? f.display ?? f.text) : undefined;
+    return f && asTyped(f);
+  }
+
+  /** The follow-ups still waiting as they were typed, oldest first. */
+  waiting(): string[] {
+    return this.items.map(asTyped);
   }
 
   /** One line per waiting follow-up, oldest first. */
@@ -66,4 +73,15 @@ export function drainNext(
   if (next.shell) run.shell(next.text);
   else run.turn(next.text, turnOptions(next));
   return true;
+}
+
+/**
+ * What quail says as it exits about follow-ups it never sent, or undefined when there were none: the whole text of
+ * each, unshortened, since this is the last place it can be copied from. Control characters a paste brought in are left
+ * out: this goes straight to the terminal, not through Ink.
+ */
+export function unsentNote(waiting: readonly string[]): string | undefined {
+  if (!waiting.length) return undefined;
+  const text = waiting.join('\n').replace(/[^\P{Cc}\n\t]/gu, '');
+  return text.includes('\n') ? `not sent:\n${text}` : `not sent: ${text}`;
 }
