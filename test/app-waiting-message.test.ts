@@ -88,6 +88,29 @@ describe('a message that waits for the server to say whether the model sees imag
     }
   });
 
+  it('comes back without the file list, so Enter sends it and the next Esc takes the next one back', async () => {
+    const a = await fullscreenApp(fake, { columns: 160, rows: 30 });
+    const server = held();
+    fake.showing = server.until;
+    try {
+      writeFileSync(`${a.cwd}/p.png`, Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+      await a.press('zebra @p.png \r');
+      await a.press('lion @p.png \r');
+      await until(() => a.has(`${ASKING}zebra`) && a.has('queued: lion'), 'both messages to wait');
+      await a.press(ESC);
+      await until(() => a.has('› zebra @p.png') && a.has(`${ASKING}lion`), 'the first one in the prompt');
+      await a.press(ESC);
+      await until(() => a.has('› lion @p.png'), 'the second one in the prompt');
+      expect(a.has(ASKING)).toBe(false);
+      server.release();
+      await a.press('\r');
+      await until(() => isSent('zebra'), 'the messages, sent with one Enter');
+    } finally {
+      server.release();
+      a.stop();
+    }
+  });
+
   it('comes back in front of what is being typed', async () => {
     const a = await waiting();
     try {

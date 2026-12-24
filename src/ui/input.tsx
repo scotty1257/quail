@@ -251,11 +251,16 @@ export function TextInput({
     insert(chip);
   };
 
-  // A message taken back goes in front of what was being typed, which stays.
+  /** A message or command that comes back to edit. Its list stays shut until it changes, as in a box that opens with text. */
+  const comeBack = (text: string) => {
+    set(text);
+    setDismissed(true);
+  };
+  // One taken back goes in front of what was being typed, which stays.
   useImperativeHandle(putBack, () => (text: string) => {
-    const draft = searchNow()?.before ?? v.current;
+    const typed = searchNow()?.before ?? v.current;
     setSearch(null);
-    set(draft ? `${text}\n${draft}` : text);
+    comeBack(typed ? `${text}\n${typed}` : text);
   });
 
   const heldSinceBefore = useHeldSinceBefore(active);
@@ -376,7 +381,7 @@ export function TextInput({
         if (up && !onFirst) return setCursorTo(verticalMove(s, c, -1) ?? c);
         if (up && !s && recall) {
           const back = recall();
-          if (back !== undefined) return set(back);
+          if (back !== undefined) return comeBack(back);
         }
         if (!up && !onLast) return setCursorTo(verticalMove(s, c, 1) ?? c);
         const next = walkHistory(walk.current, history, s, up ? 'older' : 'newer');
