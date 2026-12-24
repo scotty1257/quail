@@ -7,6 +7,7 @@ import { setLinks } from '../src/links';
 import { type CardLine, cardLines, terminalCard } from '../src/ui/cardlines';
 import { ToolLine } from '../src/ui/components';
 import { boxTable } from '../src/ui/markdown';
+import { displayText } from '../src/util/text';
 
 /** Wednesday 23 December 2026, 5:14 PM UTC. */
 const AT = Date.UTC(2026, 11, 23, 17, 14);
@@ -511,21 +512,35 @@ describe('every card', () => {
     for (const card of ALL) expect(lines(card, { plain: true }).join('\n')).not.toMatch(/[│─╭╮╰╯☐☑✗▲]/);
   });
 
-  it('never prints a control character from an old save', () => {
-    const nasty = '\x1b]52;c;AAAA\x07a\u202eb\nc\x9b2Jd';
-    const cards: CardDisplay[] = [
-      { kind: 'table', title: nasty, columns: [{ label: nasty }], rows: [[nasty]] },
-      { kind: 'calc', lines: [{ expression: nasty, result: nasty }] },
-      { kind: 'page', url: 'https://example.com', site: nasty, title: nasty, description: nasty, words: 1, minutes: 1 },
-      { kind: 'list', of: 'todos', items: [{ id: 1, text: nasty, due: nasty }] },
-      { kind: 'matches', files: [{ path: nasty, hits: [{ line: 1, text: nasty, spans: [[0, 3]] }] }], total: 1 },
-      { kind: 'problems', items: [{ file: nasty, severity: 'error', message: nasty, code: nasty }] },
-      { kind: 'clock', at: AT, zones: [{ label: nasty, timeZone: 'Asia/Tokyo' }] },
-    ];
-    for (const card of cards)
-      for (const plain of [false, true])
-        for (const seg of draw(card, { plain, links: true, width: 100 }).flat())
-          expect(`${seg.text}${seg.href ?? ''}`).not.toMatch(/[\x00-\x1f\x7f-\x9f\u202e]/);
+  // The reader refuses such a card (test/card-display.test.ts); this is for one it would let through.
+  const nasty = '\x1b]52;c;AAAA\x07a\u202eb\nc\x9b2Jd\u2067e';
+  const NASTY: { [K in CardDisplay['kind']]: Extract<CardDisplay, { kind: K }> } = {
+    table: { kind: 'table', title: nasty, columns: [{ label: nasty }], rows: [[nasty]] },
+    calc: { kind: 'calc', lines: [{ expression: nasty, result: nasty }] },
+    page: {
+      kind: 'page',
+      url: 'https://example.com',
+      site: nasty,
+      title: nasty,
+      description: nasty,
+      words: 1,
+      minutes: 1,
+    },
+    list: { kind: 'list', of: 'todos', items: [{ id: 1, text: nasty, due: nasty }] },
+    matches: { kind: 'matches', files: [{ path: nasty, hits: [{ line: 1, text: nasty, spans: [[0, 3]] }] }], total: 1 },
+    problems: { kind: 'problems', items: [{ file: nasty, severity: 'error', message: nasty, code: nasty }] },
+    json: { kind: 'json', text: `{"${nasty}":["${nasty}"]}` },
+    clock: { kind: 'clock', at: AT, zones: [{ label: nasty, timeZone: 'Asia/Tokyo' }] },
+  };
+
+  it.each(Object.entries(NASTY))('prints %s with nothing in it that a terminal acts on', (_, card) => {
+    for (const plain of [false, true])
+      for (const width of [40, 100]) {
+        const segs = draw(card, { plain, links: true, width }).flat();
+        // Shown, and already as displayText leaves any other name or label.
+        expect(segs.map((s) => s.text).join('')).toMatch(/a/);
+        for (const { text, href = '' } of segs) expect([text, href]).toEqual([displayText(text), displayText(href)]);
+      }
   });
 });
 

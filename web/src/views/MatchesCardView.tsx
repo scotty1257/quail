@@ -1,6 +1,7 @@
 import { type ReactNode, useMemo } from 'react';
 import type { MatchesCard } from '../../../src/interaction/card';
 import { matchesView } from '../cards';
+import { MarkedInOrder } from '../inorder';
 import { CardFrame, CardPath, type CardSlot, type FileOpener, LeftOut, LIST_ROLE } from './CardFrame';
 
 /** What a search found: each file, then its lines by number with what matched marked in them. */
@@ -31,7 +32,7 @@ export function MatchesCardView({
               <li key={i} className="card-match-line">
                 <span className="card-match-number">{line}</span>
                 <span className="card-match-text">
-                  {parts.map((part, p) => (part.hit ? <mark key={p}>{part.text}</mark> : part.text))}
+                  <MarkedInOrder parts={parts} />
                 </span>
               </li>
             ))}

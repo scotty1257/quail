@@ -6,12 +6,15 @@ import { NavArrowRight } from '../icons';
 import { useSidewaysRoom } from '../usemore';
 import { CardFrame, type CardSlot } from './CardFrame';
 
-/** A value's name, and the colon after it. An empty name shows its quotes, or the colon would stand alone. */
+/**
+ * A value's name, and the colon after it. An empty name shows its quotes, or the colon would stand alone. The name and
+ * the value are each set apart (bdi): two Hebrew ones would change places, as one phrase.
+ */
 function Key({ name }: { name?: string }): ReactNode {
   if (name === undefined) return null;
   return (
     <>
-      <span className="card-json-key">{name || '""'}</span>
+      <bdi className="card-json-key">{name || '""'}</bdi>
       <span className="card-json-mark">:</span>{' '}
     </>
   );
@@ -58,9 +61,9 @@ function Value({ node, startsOpen }: { node: JsonNode; startsOpen?: boolean }): 
   return (
     <div className="card-json-leaf">
       <Key name={node.key} />
-      <span className="card-json-value" data-type={node.type}>
+      <bdi className="card-json-value" data-type={node.type}>
         {node.text}
-      </span>
+      </bdi>
     </div>
   );
 }

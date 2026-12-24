@@ -45,7 +45,15 @@ textarea,
 .shell-recent-title > *,
 .row-title,
 .session-description,
-.session-snippet {
+.session-snippet,
+.tool-card-title,
+.card-table td,
+.card-table-first,
+.card-page-title,
+.card-page-about,
+.card-todo-text,
+.card-saved-text,
+.card-clock-place {
   unicode-bidi: plaintext;
 }
 
@@ -68,7 +76,13 @@ textarea[dir="ltr"] {
 .shell-recent-title > *,
 .row-title,
 .session-description,
-.session-snippet {
+.session-snippet,
+.tool-card-title,
+.card-table td,
+.card-page-title,
+.card-page-about,
+.card-todo-text,
+.card-saved-text {
   text-align: -webkit-match-parent;
 }
 

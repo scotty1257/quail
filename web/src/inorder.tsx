@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { callLabel, showsWhole } from '../../src/interaction/calllabel';
+import type { LinePart } from './cards';
 
 /*
- * A command, a path or a line of a change in the order it is written. The browser turns neighbouring words in a
+ * A command, a path or a line of a file in the order it is written. The browser turns neighbouring words in a
  * right-to-left script round as one phrase, spaces, quotes and slashes between them too, so `cp A B` in Hebrew would
  * show B before A. Each run of such letters is set apart from the rest instead: it reads right to left inside, and the
  * runs stand where the command has them. Nothing is added to the text, so it is copied as it was asked. Prose is left
@@ -26,6 +27,34 @@ export function InOrder({ text }: { text: string }): ReactNode {
       {pieces.map((piece, i) => (i % 2 ? <bdi key={i}>{piece}</bdi> : piece))}
     </bdi>
   );
+}
+
+/** The parts of a line from offset `from` to `to`, those that match a search as marks. */
+function marked(parts: LinePart[], from: number, to: number): ReactNode[] {
+  let end = 0;
+  return parts.map(({ text, hit }, i) => {
+    const start = end;
+    end += text.length;
+    const shown = text.slice(Math.max(0, from - start), Math.max(0, to - start));
+    if (!shown) return null;
+    return hit ? <mark key={i}>{shown}</mark> : <Fragment key={i}>{shown}</Fragment>;
+  });
+}
+
+/** The same for a line with marks in it. A run is one piece whatever is marked in it, or its letters would change places. */
+export function MarkedInOrder({ parts }: { parts: LinePart[] }): ReactNode {
+  const pieces = parts
+    .map((part) => part.text)
+    .join('')
+    .split(RIGHT_TO_LEFT);
+  let end = 0;
+  const shown = pieces.map((piece, i) => {
+    const start = end;
+    end += piece.length;
+    const words = marked(parts, start, end);
+    return i % 2 ? <bdi key={i}>{words}</bdi> : <Fragment key={i}>{words}</Fragment>;
+  });
+  return pieces.length === 1 ? shown : <bdi dir="ltr">{shown}</bdi>;
 }
 
 /** The same for a tooltip, which holds a string: each run between the characters that set it apart. */

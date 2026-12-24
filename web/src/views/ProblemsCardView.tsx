@@ -26,7 +26,7 @@ export function ProblemsCardView({
               <Glyph aria-hidden="true" />
               <div>
                 <p>
-                  <span className="card-problem-word">{item.word}:</span> {item.message}
+                  <span className="card-problem-word">{item.word}:</span> <bdi>{item.message}</bdi>
                 </p>
                 <p className="card-problem-where">
                   <CardPath text={item.where} onOpen={openerFor?.(item.file)} />

@@ -14,6 +14,7 @@
  * message) is refused empty, and a builder leaves an empty optional one out. NaN and the infinities are never valid.
  */
 
+import { wellFormed } from '../util/text';
 import { isSourceUrl } from './citations';
 import { isPlainLine, plainLabel } from './plainline';
 import { isWeatherDate } from './weather';
@@ -196,13 +197,12 @@ export interface MergedCard {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const onlyKeys = (v: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(v).every((k) => allowed.includes(k));
-/** Half of a surrogate pair on its own, which JSON writes as six bytes: enough of them and no card fits a frame. */
-const LONE_SURROGATE = /\p{Surrogate}/u;
 /**
- * Whether a string can sit on a card: one plain line of at most `max` with no lone surrogate. Stricter than
- * isPlainLine, which maps and sources already saved are read by.
+ * Whether a string can sit on a card: one plain line of at most `max` with no lone half of a surrogate pair, which
+ * JSON writes as six bytes, so that enough of them fit no frame. Stricter than isPlainLine, which maps and sources
+ * already saved are read by.
  */
-export const isCardLine = (v: unknown, max: number): v is string => isPlainLine(v, max) && !LONE_SURROGATE.test(v);
+export const isCardLine = (v: unknown, max: number): v is string => isPlainLine(v, max) && wellFormed(v) === v;
 const isText = (v: unknown, max: number): v is string => isCardLine(v, max) && v !== '';
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const isPositive = (v: unknown): v is number => isCount(v) && v > 0;

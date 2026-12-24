@@ -346,7 +346,7 @@ export function ToolLine({
   // A failed call, or one that left a failed check, is marked by shape as well as colour, for colour-blind eyes and
   // monochrome terminals.
   const dot = running ? flow(spinner(frame), frame) : outcomeMark[outcome];
-  const verb = toolVerb[name] ?? name;
+  const verb = toolVerb[name] ?? displayText(name);
   const shownLabel = detab(callLabel(name, label));
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   const oneRow = compactRow({ compact, running, result, outcome });

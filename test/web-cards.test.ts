@@ -976,7 +976,7 @@ describe('the cards’ stylesheet', () => {
     // Clear of the name on either side, and with that no wider than the padding it sits in.
     expect(declared('.card-sort-name > svg', 'margin-inline')).toBe('var(--spacing-0-5)');
     expect(declared('.card-sort-name > svg', 'width')).toBe('calc(var(--spacing-3) - var(--spacing-0-5))');
-    expect(draw(STATES)).toMatch(/<span class="card-sort-name">State<svg/);
+    expect(draw(STATES)).toMatch(/<span class="card-sort-name"><bdi>State<\/bdi><svg/);
     expect(declared('.card-table [data-look="number"] > .card-sort-button', '--card-arrow-side')).toBe('auto 100%');
   });
 

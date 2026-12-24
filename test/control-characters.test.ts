@@ -145,6 +145,8 @@ describe('titles, notices, tool rows and /output', () => {
     const result = { output: raw, summary: raw };
     const row = { name: 'run_command', label: raw, risk: 'exec' as const, result, ms: 1, expanded: true };
     expect(acts(drawn(createElement(ToolLine, row)))).toEqual([]);
+    // The model can call a tool that doesn't exist, by any name.
+    expect(acts(drawn(createElement(ToolLine, { ...row, name: raw })))).toEqual([]);
   });
 
   it('/output, the label over it too', () => {

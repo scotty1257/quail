@@ -1148,10 +1148,14 @@ function openerIn({ card, changes }: DetailCard, { session, folder }: Drawing): 
 }
 
 /** The card an opened tool row shows in place of its text, under the whole call when the row cuts that short. */
-function RowCard({ detail, drawing }: { detail: DetailCard; drawing: Drawing }): ReactNode {
+function RowCard({ call, detail, drawing }: { call: ToolCallRow; detail: DetailCard; drawing: Drawing }): ReactNode {
   return (
     <>
-      {detail.call && <pre className="tool-more">{detail.call}</pre>}
+      {detail.call && (
+        <pre className="tool-more">
+          <MoreText call={call} text={detail.call} />
+        </pre>
+      )}
       <CardView
         card={detail.card}
         slot={{ place: 'detail', output: detail.output }}
@@ -1332,7 +1336,7 @@ function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boo
         }
       >
         {call.detailCard ? (
-          opened && <RowCard detail={call.detailCard} drawing={drawing} />
+          opened && <RowCard call={call} detail={call.detailCard} drawing={drawing} />
         ) : (
           <pre className="tool-more">
             <MoreText call={call} text={call.more} />

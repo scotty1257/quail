@@ -2,6 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { InOrder } from '../inorder';
 import { useWidth } from '../usewidth';
 import { COPY_REFUSED } from './MessageActions';
 import { copyText } from './ShareMenu';
@@ -138,10 +139,11 @@ export type FileOpener = (path: string) => (() => void) | undefined;
 
 /** A path in a card: a button when it opens in the Changes pane, else words. */
 export function CardPath({ text, onOpen }: { text: string; onOpen?: () => void }): ReactNode {
-  if (!onOpen) return <span className="card-path">{text}</span>;
+  const path = <InOrder text={text} />;
+  if (!onOpen) return <span className="card-path">{path}</span>;
   return (
     <button type="button" className="card-path-button" title="Open in Changes" onClick={onOpen}>
-      {text}
+      {path}
       <span className="sr-only">, open in Changes</span>
     </button>
   );

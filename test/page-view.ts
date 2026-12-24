@@ -19,10 +19,11 @@ const VIEWS = `
   import { createRoot } from 'react-dom/client';
   import { ApprovalCard } from './web/src/views/ApprovalCard';
   import { ServerForm } from './web/src/views/ExtensionForms';
+  import { CardView } from './web/src/views/CardView';
   import { DiffBody } from './web/src/views/Diff';
   import { ImageViewer } from './web/src/views/ImageViewer';
   import { Transcript } from './web/src/views/Transcript';
-  const VIEWS = { ApprovalCard, DiffBody, ServerForm, ImageViewer, Transcript };
+  const VIEWS = { ApprovalCard, CardView, DiffBody, ServerForm, ImageViewer, Transcript };
   export function draw(name, props) {
     const box = document.createElement('div');
     document.body.append(box);

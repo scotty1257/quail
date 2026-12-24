@@ -1,24 +1,16 @@
+import { wellFormed, withoutReversal } from '../util/text';
+
 /** A control character, a line break included: none may sit in a label. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-/**
- * The marks that turn the reading direction round (the Arabic letter mark, the left-to-right and right-to-left
- * marks, the embeddings and overrides, the isolates). A name holding one can display as other than it is written,
- * "gnp.exe" after an override reading "exe.png", on the map, in the legend and in the terminal's line. Text that is
- * itself written right to left needs none of them.
- */
-const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
-/**
- * Half of a surrogate pair on its own: no character at all, and JSON writes each as six bytes, enough of them to push
- * the largest card past a frame.
- */
-const LONE_SURROGATE = /\p{Surrogate}/gu;
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 /**
  * Whether text is one line of plain text of at most `max` UTF-16 units: no control character, line break or mark
- * that turns the reading direction round. A map label and a source's title are both held to it.
+ * that turns the reading direction round. A map label and a source's title are both held to it. A name holding such a
+ * mark can display as other than it is written, "gnp.exe" after an override reading "exe.png", and text that is itself
+ * written right to left needs none of them.
  */
 export const isPlainLine = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.length <= max && !CONTROL.test(v) && !BIDI.test(v);
+  typeof v === 'string' && v.length <= max && !CONTROL.test(v) && withoutReversal(v) === v;
 
 /**
  * A name as a label: control characters and line breaks become spaces, the marks that turn the reading direction
@@ -26,10 +18,7 @@ export const isPlainLine = (v: unknown, max: number): v is string =>
  * `max` is cut with an ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
  */
 export function plainLabel(text: string, max: number): string {
-  const flat = text
-    .replace(new RegExp(BIDI.source, 'g'), '')
-    .replace(new RegExp(CONTROL.source, 'g'), ' ')
-    .replace(LONE_SURROGATE, '\ufffd')
+  const flat = wellFormed(withoutReversal(text).replace(new RegExp(CONTROL, 'gu'), ' '))
     .replace(/\s+/g, ' ')
     .trim();
   if (flat.length <= max) return flat;

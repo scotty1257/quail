@@ -23,7 +23,7 @@ function SortHeader({ column, onSort }: { column: ColumnView; onSort: () => void
     <th scope="col" data-look={column.look} aria-sort={column.sort}>
       <button type="button" className="card-sort-button" onClick={onSort} onFocus={showWhole}>
         <span className="card-sort-name">
-          {column.label}
+          <bdi>{column.label}</bdi>
           <ArrowUp aria-hidden="true" />
         </span>
       </button>

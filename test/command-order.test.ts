@@ -95,6 +95,16 @@ describe.runIf(process.platform === 'darwin')('the words of a command', { timeou
     expect(line).toEqual(PARTS);
   });
 
+  it('do so above the card a row opens to in place of its output', async () => {
+    const card = { kind: 'problems', items: [{ file: 'a.ts', severity: 'error', message: 'No' }] } as const;
+    const got = await inView(`
+      ${transcript([call({ summary: 'exit 1\nand what it said', state: 'error', card: { ...card, items: [...card.items] } })])}
+      if (!page.querySelector('.tool-card')) throw new Error('no card');
+      return drawn(page.querySelector('.tool-more'), ${JSON.stringify(PARTS)});
+    `);
+    expect(got).toEqual(PARTS);
+  });
+
   it('do so in the path of a change', async () => {
     const got = await inView(`
       const block = ${JSON.stringify(approval({ tool: 'edit_file', label: 'אבג/דהו.ts', command: undefined }))};
