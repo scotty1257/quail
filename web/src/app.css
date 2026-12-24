@@ -1718,7 +1718,7 @@ button.context-meter[aria-expanded="true"] {
   align-self: stretch;
 }
 
-/* The save result is always in the row, for a screen reader; empty it takes no room, nor the row's gap. */
+/* A result line is always in the page, for a screen reader; empty it takes no room, nor a row's gap. */
 .field-line:empty {
   position: absolute;
 }
@@ -2191,6 +2191,11 @@ button.row-title:disabled {
   margin: var(--spacing-2) 0 0;
   padding-inline-start: var(--spacing-5);
   color: var(--color-text-secondary);
+}
+
+/* The servers after a restart have a box to themselves, with no line above them to stand off from. */
+.restart-list {
+  margin-block-start: 0;
 }
 
 /*

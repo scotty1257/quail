@@ -2,8 +2,10 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { Text } from '@astryxdesign/core/Text';
 import {
   type ComponentProps,
+  Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -158,6 +160,19 @@ export function RisingBanner({ className, ...props }: ComponentProps<typeof Bann
   const [rises] = useState(afterPageLoad);
   const classes = [className, rises ? 'rise-notice' : undefined].filter(Boolean).join(' ');
   return <Banner {...props} className={classes || undefined} />;
+}
+
+/**
+ * A line that says what came of an action, such as a save. It is always in the page, empty until there is something to
+ * say, because a screen reader announces a change to an element it knows and may miss one that arrives with its text.
+ * `nth` counts the results: each one's text is a new node, so a second "Saved." in a row is announced as the first was.
+ */
+export function ResultLine({ text, nth = 0 }: { text?: string; nth?: number }): ReactNode {
+  return (
+    <Text type="supporting" display="block" role="status" className="field-line">
+      {text && <Fragment key={`${nth} ${text}`}>{text}</Fragment>}
+    </Text>
+  );
 }
 
 /** A banner's Dismiss. It goes with the banner, so it hands the focus on to `next`. */

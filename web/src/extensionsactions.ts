@@ -23,6 +23,8 @@ export interface EditorActions {
   getServer: (name: string) => Promise<McpServerDefinition>;
   saveServer: (params: ServerSaveParams) => Promise<void>;
   removeServer: (name: string) => Promise<void>;
+  /** Runs after each change. A form calls it for one that was made though its answer was lost. */
+  changed: () => void;
 }
 
 /**
@@ -39,6 +41,7 @@ export interface ExtensionActions extends EditorActions {
 /** The page's actions over `request`; after each change, `changed` runs (the banner and a reload). */
 export function extensionActions(request: Request, changed: () => void): ExtensionActions {
   return {
+    changed,
     enable: (target, enabled) => request('extensions.enable', { ...target, enabled }).then(changed),
     restart: async () => {
       const { servers } = await request('extensions.restart', {});

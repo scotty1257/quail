@@ -1,10 +1,16 @@
+import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
+import { setMcpServer } from '../src/config/mcpedit';
+import { parseSkill } from '../src/custom/skills';
 import type { McpServerDefinition } from '../src/engine/protocol/results';
+import { serializeSkill } from '../src/extensions/skillfile';
 import {
   emptyServerDraft,
   emptyText,
   envNameFor,
   filterExtensions,
+  holdsServer,
+  holdsSkill,
   LOCKED_SERVER_TEXT,
   looksLikeSecret,
   noteText,
@@ -170,6 +176,38 @@ describe('the skill form', () => {
       'The description is 201 characters; keep it to 200.',
     );
     expect(skillDraftProblem({ ...ok, description: 'x'.repeat(200) })).toBeUndefined();
+  });
+});
+
+describe('whether the engine holds what a form does', () => {
+  it('knows a skill it wrote, though it closes up the spaces', () => {
+    const typed = {
+      name: 'pdf-tools',
+      description: ' Read  "PDFs": all ',
+      body: '\nUse pdftotext.\r\n  - then check\n\n',
+    };
+    const saved = parseSkill(typed.name, '/skills/pdf-tools', serializeSkill(typed), 'user');
+    if ('reason' in saved) throw new Error(saved.reason);
+    expect(holdsSkill(saved, typed)).toBe(true);
+    expect(holdsSkill(saved, { ...typed, body: `${typed.body}more` })).toBe(false);
+    expect(holdsSkill(saved, { ...typed, description: 'Read' })).toBe(false);
+  });
+
+  it.each<[string, Partial<ServerDraft>]>([
+    [
+      'program',
+      { command: ' npx ', args: '-y\n two \n', env: 'B=$B\n A = 1 \n\n2=x\n1=y', cwd: '~/mcp', startupTimeout: '0.5' },
+    ],
+    ['address', { transport: 'http', url: 'https://x.test/mcp ', headers: 'Authorization=Bearer $T', trust: true }],
+  ])('knows a server it wrote to config.toml: a %s', (_kind, over) => {
+    const typed = { ...emptyServerDraft(), name: 'gh', ...over };
+    const params = serverSaveParams(typed, true);
+    if ('problem' in params) throw new Error(params.problem);
+    const { name, create, ...cfg } = params;
+    const file = parse(setMcpServer('', name, cfg)) as { mcp: { servers: Record<string, McpServerDefinition> } };
+    expect(holdsServer(file.mcp.servers.gh, typed)).toBe(true);
+    expect(holdsServer(file.mcp.servers.gh, { ...typed, trust: !typed.trust })).toBe(false);
+    expect(holdsServer({ command: 'uvx' }, typed)).toBe(false);
   });
 });
 

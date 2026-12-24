@@ -11,7 +11,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 
-import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
 import type { Connection } from '../connection';
@@ -56,6 +56,7 @@ import {
   Loading,
   Page,
   type Request,
+  ResultLine,
   RowForm,
   shortDate,
   useBackOnline,
@@ -772,19 +773,6 @@ function resultOnceRead(last: SaveResult | undefined, field: FieldWithValue): Sa
 }
 
 /**
- * The line under a control that says what came of a save. It is always in the page, empty until there is something to
- * say, because a screen reader announces a change to an element it knows and may miss one that arrives with its text.
- * `nth` counts the saves: each one's text is a new node, so a second "Saved." in a row is announced as the first was.
- */
-function SaveLine({ text, nth }: { text?: string; nth: number }): ReactNode {
-  return (
-    <Text type="supporting" display="block" role="status" className="field-line">
-      {text && <Fragment key={`${nth} ${text}`}>{text}</Fragment>}
-    </Text>
-  );
-}
-
-/**
  * A setting's row. `isHidden` takes it out of sight (a search that does not match it) with its state kept. `onHeld`
  * hears when the row starts and stops holding something to show (`fieldHolds`), which is when a search must not
  * hide it.
@@ -858,7 +846,7 @@ function Field({
         models={models}
       />
       {!field.editable && <Badge variant="neutral" label={READ_ONLY_TEXT} />}
-      <SaveLine text={line} nth={answers} />
+      <ResultLine text={line} nth={answers} />
     </div>
   );
 }
@@ -1241,7 +1229,7 @@ export function KeyRow({
         description={
           <>
             <Text type="supporting">{KEY_SOURCE_TEXT[status.source]}</Text>
-            <SaveLine text={result?.text} nth={answers} />
+            <ResultLine text={result?.text} nth={answers} />
           </>
         }
         endContent={

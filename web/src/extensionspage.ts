@@ -222,6 +222,20 @@ export function skillSaveParams(
   return { name: d.name.trim(), description: d.description.trim(), body: d.body, create };
 }
 
+/**
+ * Whether the skill the engine holds, `saved`, says what the form does. The engine closes up the spaces in a
+ * description and trims the instructions (src/extensions/skillfile.ts), so both are compared that way.
+ */
+export function holdsSkill(saved: Pick<SkillDraft, 'description' | 'body'>, d: SkillDraft): boolean {
+  const asWritten = ({ description, body }: Pick<SkillDraft, 'description' | 'body'>) =>
+    `${description.replace(/\s+/g, ' ').trim()}\n${body.replace(/\r\n?/g, '\n').trim()}`;
+  return asWritten(saved) === asWritten(d);
+}
+
+/** What the form for a new skill says when the engine holds another one under its name. */
+export const skillTakenText = (name: string) =>
+  `There is already a skill named ${name}, with other content. Pick another name, or cancel and edit that one.`;
+
 // == The MCP server form ==
 
 /** What the server form holds; the lists and tables are text, one entry per line, as the owner types them. */
@@ -432,6 +446,16 @@ export function serverSaveParams(d: ServerDraft, create: boolean): ServerSavePar
     ...(cwd ? { cwd } : {}),
   };
 }
+
+/** Whether the server config.toml holds, `saved`, is the one in the form: saving either would write the same. */
+export function holdsServer(saved: McpServerDefinition, d: ServerDraft): boolean {
+  const written = (draft: ServerDraft) => JSON.stringify(serverSaveParams(draft, true));
+  return written(serverDraftFrom(d.name, saved)) === written(d);
+}
+
+/** What the form for a new server says when config.toml holds another one under its name. */
+export const serverTakenText = (name: string) =>
+  `There is already an MCP server named ${name}, with other settings. Pick another name, or cancel and edit that one.`;
 
 /** A token's usual opening: OpenAI and Anthropic keys, GitHub tokens, Slack tokens, AWS key ids, JWTs. */
 const TOKEN_PREFIX = /^(sk-|sk_|pk_|rk_|ghp_|gho_|ghs_|ghu_|github_pat_|glpat-|xox[abpr]-|AKIA|eyJ)/;

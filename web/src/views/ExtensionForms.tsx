@@ -4,17 +4,22 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Text } from '@astryxdesign/core/Text';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ExtensionSkillRow } from '../../../src/engine/protocol/results';
+import { connectionDropped, untilAnswered } from '../connection';
 import type { EditorActions, ServerChange } from '../extensionsactions';
 import {
+  holdsServer,
+  holdsSkill,
   type ServerDraft,
   type SkillDraft,
   secretWarnings,
   serverDraftFrom,
   serverSaveParams,
+  serverTakenText,
   skillDraftProblem,
   skillSaveParams,
+  skillTakenText,
 } from '../extensionspage';
 import { firstField } from '../focus';
 import { Confirm, useConfirmedDelete } from './Confirm';
@@ -26,6 +31,67 @@ import { ErrorLine, LoadError, Loading, saveAndClose, useLoad, usePending } from
  * engine refuses, and shows the engine's sentence.
  */
 
+/** What a form needs to find out whether a new item was made when the answer to its save was lost. */
+interface LostSave<Draft, Item> {
+  /** The item the engine holds under that name; rejects when there is none. */
+  find: (name: string) => Promise<Item>;
+  /** Whether that item holds what the form does. */
+  holds: (found: Item, draft: Draft) => boolean;
+  /** What the form says when it holds something else. */
+  takenText: (name: string) => string;
+  /** The item was made: the page is told what it hears after any other save. */
+  onFound: (name: string) => void;
+}
+
+/**
+ * A form's Save: whether it runs, the sentence it failed with, and `save`, which closes the form once the request
+ * worked. When the answer to a new item's save is lost with the connection, the engine may have made the item, and
+ * another Save would be refused because the name is taken. So the save stays pending while the engine, once it is
+ * back, is asked for the item. The form closes when that holds what the form does by then, as typing goes on meanwhile.
+ */
+function useSave<Draft extends { name: string }, Item>(
+  draft: Draft,
+  create: boolean,
+  onClose: () => void,
+  lost: LostSave<Draft, Item>,
+) {
+  const [error, setError] = useState<string>();
+  const [saving, run] = usePending();
+  const latest = useRef(draft);
+  useEffect(() => {
+    latest.current = draft;
+  }, [draft]);
+  // Cancelled while it waits, the form must not close the one opened after it.
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
+
+  /** Resolves when the new item was made after all; rejects with what the form is to say when it wasn't. */
+  const findLost = async (dropped: Error) => {
+    const name = draft.name.trim();
+    setError(dropped.message);
+    const found = await untilAnswered(() => lost.find(name)).catch(() => undefined);
+    const typed = latest.current;
+    if (found === undefined || typed.name.trim() !== name) throw dropped;
+    if (!lost.holds(found, typed)) throw new Error(lost.takenText(name));
+    lost.onFound(name);
+  };
+  const save = (request: () => Promise<void>) => {
+    setError(undefined);
+    const settled = () =>
+      request().catch((e: Error) => {
+        if (!create || !connectionDropped(e)) throw e;
+        return findLost(e);
+      });
+    saveAndClose(run, settled, () => isOpen.current && onClose()).catch((e: Error) => setError(e.message));
+  };
+  return { error, setError, saving, save };
+}
+
 /**
  * The skill form: a name (only for a new skill: a skill's name is its folder), the one-line description the model
  * reads to decide when to use it, and the instructions. An existing skill can also be moved to the trash, after
@@ -36,25 +102,32 @@ export function SkillForm({
   create,
   actions,
   onClose,
+  onFound,
 }: {
   start: SkillDraft;
   create: boolean;
   actions: EditorActions;
   onClose: () => void;
+  /** A new skill turned out to be saved, after "The connection dropped." had shown: the page says so. */
+  onFound?: (name: string) => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const [error, setError] = useState<string>();
-  const [saving, runSave] = usePending();
+  const { error, setError, saving, save } = useSave(draft, create, onClose, {
+    find: (name) => actions.getSkill({ origin: 'user', name }),
+    holds: holdsSkill,
+    takenText: skillTakenText,
+    onFound: (name) => {
+      actions.changed();
+      onFound?.(name);
+    },
+  });
   const form = useRef<HTMLFormElement>(null);
   const trash = useConfirmedDelete(() => actions.deleteSkill(draft.name), onClose, setError);
   const set = (part: Partial<SkillDraft>) => setDraft((d) => ({ ...d, ...part }));
-  const save = () => {
+  const submit = () => {
     const problem = skillDraftProblem(draft);
     if (problem) return setError(problem);
-    setError(undefined);
-    saveAndClose(runSave, () => actions.saveSkill(skillSaveParams(draft, create)), onClose).catch((e: Error) =>
-      setError(e.message),
-    );
+    save(() => actions.saveSkill(skillSaveParams(draft, create)));
   };
   return (
     <form
@@ -63,7 +136,7 @@ export function SkillForm({
       aria-label={create ? 'New skill' : `Edit the ${start.name} skill`}
       onSubmit={(e) => {
         e.preventDefault();
-        save();
+        submit();
       }}
     >
       {create && (
@@ -241,8 +314,15 @@ export function ServerForm({
   onClose: () => void;
 }): ReactNode {
   const [draft, setDraft] = useState(start);
-  const [error, setError] = useState<string>();
-  const [saving, runSave] = usePending();
+  const { error, setError, saving, save } = useSave(draft, create, onClose, {
+    find: actions.getServer,
+    holds: holdsServer,
+    takenText: serverTakenText,
+    onFound: () => {
+      actions.changed();
+      onChanged('saved');
+    },
+  });
   const form = useRef<HTMLFormElement>(null);
   const removal = useConfirmedDelete(
     () => actions.removeServer(start.name),
@@ -253,15 +333,10 @@ export function ServerForm({
     setError,
   );
   const set = (part: Partial<ServerDraft>) => setDraft((d) => ({ ...d, ...part }));
-  const save = () => {
+  const submit = () => {
     const params = serverSaveParams(draft, create);
     if ('problem' in params) return setError(params.problem);
-    setError(undefined);
-    const close = () => {
-      onChanged('saved');
-      onClose();
-    };
-    saveAndClose(runSave, () => actions.saveServer(params), close).catch((e: Error) => setError(e.message));
+    save(() => actions.saveServer(params).then(() => onChanged('saved')));
   };
   return (
     <form
@@ -270,7 +345,7 @@ export function ServerForm({
       aria-label={create ? 'New MCP server' : `Edit the ${start.name} server`}
       onSubmit={(e) => {
         e.preventDefault();
-        save();
+        submit();
       }}
     >
       {start.locked && <Text type="supporting">{start.locked}</Text>}

@@ -56,6 +56,7 @@ import {
   Loading,
   Page,
   type Request,
+  ResultLine,
   RisingBanner,
   useBackOnline,
   useLoad,
@@ -236,11 +237,16 @@ function SkillsSection({
   plugins,
   ctx,
   searching,
+  found,
+  onFound,
 }: {
   skills: ExtensionSkillRow[];
   plugins: ExtensionPluginRow[];
   ctx: RowContext;
   searching: boolean;
+  /** The new skill that turned out to be saved though the answer was lost, by name. */
+  found?: string;
+  onFound: (name: string) => void;
 }): ReactNode {
   const adder = useRef<HTMLButtonElement>(null);
   return (
@@ -251,6 +257,7 @@ function SkillsSection({
         </Heading>
         {ctx.canEdit && <AddButton opener={adder} label="Add a skill" kind="skill" ctx={ctx} />}
       </div>
+      <ResultLine text={found && `The ${found} skill was saved.`} />
       {isEditing(ctx, 'skill', 'new') && (
         <EditorUnder opener={adder}>
           <SkillForm
@@ -258,6 +265,7 @@ function SkillsSection({
             create
             actions={ctx.actions}
             onClose={() => ctx.setEditing(undefined)}
+            onFound={onFound}
           />
         </EditorUnder>
       )}
@@ -341,21 +349,25 @@ function ServerItem({ server, ctx }: { server: ExtensionServerRow; ctx: RowConte
   );
 }
 
-/** The servers' state after Restart servers, one line each. */
-function RestartResult({ statuses }: { statuses: McpServerStatus[] }): ReactNode {
+/** What Restart servers did: a line that says so, then the state of each server. `nth` counts the restarts. */
+function RestartResult({ statuses, nth }: { statuses?: McpServerStatus[]; nth: number }): ReactNode {
+  const isNoneRunning = statuses?.length === 0;
   return (
-    <Section variant="muted">
-      <Text type="supporting" role="status">
-        {statuses.length ? 'Servers restarted.' : 'Servers restarted. None is set to run.'}
-      </Text>
-      {statuses.length > 0 && (
-        <ul className="history" aria-label="Servers after the restart">
-          {statuses.map((s) => (
-            <li key={s.name}>{restartLine(s)}</li>
-          ))}
-        </ul>
+    <>
+      <ResultLine
+        text={statuses && (isNoneRunning ? 'Servers restarted. None is set to run.' : 'Servers restarted.')}
+        nth={nth}
+      />
+      {statuses && !isNoneRunning && (
+        <Section variant="muted">
+          <ul className="history restart-list" aria-label="Servers after the restart">
+            {statuses.map((s) => (
+              <li key={s.name}>{restartLine(s)}</li>
+            ))}
+          </ul>
+        </Section>
       )}
-    </Section>
+    </>
   );
 }
 
@@ -369,6 +381,7 @@ function ServersSection({
   ctx,
   searching,
   statuses,
+  restarts,
   change,
   onRestart,
 }: {
@@ -377,6 +390,8 @@ function ServersSection({
   ctx: RowContext;
   searching: boolean;
   statuses?: McpServerStatus[];
+  /** How often the servers were restarted from this page. */
+  restarts: number;
   /** A config.toml server was saved or removed since the last restart, so the page offers one. */
   change?: ServerChange;
   onRestart: () => Promise<void>;
@@ -419,7 +434,7 @@ function ServersSection({
           />
         </EditorUnder>
       )}
-      {statuses && <RestartResult statuses={statuses} />}
+      <RestartResult statuses={statuses} nth={restarts} />
       {servers.length === 0 && <NothingYet text={searching ? NO_MATCH_TEXT : emptyText('servers', ctx.canEdit)} />}
       <List hasDividers>
         {servers.map((s) => (
@@ -534,9 +549,11 @@ export function ExtensionsView({
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string>();
   const [statuses, setStatuses] = useState(startStatuses);
+  const [restarts, setRestarts] = useState(0);
   const [editing, setEditing] = useState<Editing>(startEditing);
   const [serverChange, setServerChange] = useState<ServerChange>();
   const search = useRef<HTMLInputElement>(null);
+  const [foundSkill, setFoundSkill] = useState<string>();
   // The switches whose change failed since the list was read. With only the answer lost, the change was made.
   const [notSwitched, setNotSwitched] = useState<SwitchChange[]>([]);
   const [wasSwitched, setWasSwitched] = useState(false);
@@ -556,7 +573,10 @@ export function ExtensionsView({
       setError(message);
     },
     editing,
-    setEditing,
+    setEditing: (next) => {
+      setEditing(next);
+      if (next) setFoundSkill(undefined);
+    },
     onServerChanged: setServerChange,
   };
   const shown = filterExtensions(list, query);
@@ -565,6 +585,7 @@ export function ExtensionsView({
     actions.restart().then(
       (s) => {
         setStatuses(s);
+        setRestarts((n) => n + 1);
         setServerChange(undefined);
       },
       (e: Error) => setError(e.message),
@@ -585,13 +606,21 @@ export function ExtensionsView({
       {(changed || wasSwitched) && <RisingBanner status="info" title={CHANGES_APPLY_TEXT} collapsible={false} />}
       {list.broken && <RisingBanner status="warning" title={list.broken} collapsible={false} />}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => search.current} />
-      <SkillsSection skills={shown.skills} plugins={list.plugins} ctx={ctx} searching={searching} />
+      <SkillsSection
+        skills={shown.skills}
+        plugins={list.plugins}
+        ctx={ctx}
+        searching={searching}
+        found={foundSkill}
+        onFound={setFoundSkill}
+      />
       <ServersSection
         servers={shown.servers}
         mcpAvailable={list.mcpAvailable}
         ctx={ctx}
         searching={searching}
         statuses={statuses}
+        restarts={restarts}
         change={serverChange}
         onRestart={restart}
       />

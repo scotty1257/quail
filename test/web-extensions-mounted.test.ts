@@ -2,7 +2,7 @@ import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExtensionsList } from '../src/engine/protocol/results';
-import type { ConnectionState } from '../web/src/connection';
+import { type ConnectionState, RequestError } from '../web/src/connection';
 import type { Request } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 import { extensionsList, pluginRow, serverRow, skillRow } from './fake-extensions';
@@ -246,7 +246,166 @@ describe('a switch whose answer was lost with the connection', () => {
   });
 });
 
+describe('a new item whose save lost its answer with the connection', () => {
+  const DROPPED = 'The connection dropped.';
+  type Saved = Record<string, unknown> & { name: string };
+
+  /**
+   * The page on an engine that loses the answer to a save: `made` turns what was sent into what it holds afterwards,
+   * or undefined when the save never reached it. It is asked for the item meanwhile, and answers after `comeBack`.
+   */
+  async function losing(made: (sent: Saved) => Saved | undefined) {
+    const held: { skill?: Saved; server?: Saved } = {};
+    let comeBack = () => {};
+    const isBack = new Promise<void>((resolve) => {
+      comeBack = resolve;
+    });
+    const save = (kind: 'skill' | 'server') => (sent: Saved) => {
+      held[kind] = made(sent);
+      throw new RequestError('offline', DROPPED);
+    };
+    const engine = fakeEngine({
+      'extensions.skill.save': save('skill'),
+      'extensions.mcp.save': save('server'),
+      'extensions.get': async ({ kind }: { kind: 'skill' | 'server' }) => {
+        await isBack;
+        const item = held[kind];
+        if (!item) throw new RequestError('notFound', 'There is no such item.');
+        const { name, create, ...rest } = item;
+        return kind === 'skill' ? { kind, name, file: '~/f', editable: true, ...rest } : { kind, name, server: rest };
+      },
+      'extensions.list': () =>
+        extensionsList({
+          skills: [skillRow(), ...(held.skill ? [skillRow({ name: held.skill.name })] : [])],
+          servers: [serverRow(), ...(held.server ? [serverRow({ name: held.server.name })] : [])],
+        }),
+    });
+    const node = await mountPage(engine.request);
+    return {
+      node,
+      engine,
+      comeBack: async () => {
+        comeBack();
+        await settle();
+      },
+    };
+  }
+
+  async function saveSkill(node: FakeNode) {
+    await press(buttonNamed(node, 'Add a skill'));
+    await type(node, 'Name', 'pdf-tools');
+    await type(node, 'Description', 'Read PDFs');
+    await type(node, 'Instructions', 'Use pdftotext.');
+    await pressSave(node);
+  }
+
+  async function saveServer(node: FakeNode) {
+    await press(buttonNamed(node, 'Add a server'));
+    await type(node, 'Name', 'gh');
+    await type(node, 'Command', 'npx');
+    await type(node, 'Arguments', '-y\nserver-github');
+    await type(node, 'Environment', 'B=$B\nA=$A');
+    await pressSave(node);
+  }
+
+  it('closes the form of a skill that was made, and says so in a line that was there before', async () => {
+    const page = await losing((sent) => sent);
+    const line = skills(page.node).querySelector('.field-line');
+    expect(line?.textContent).toBe('');
+    await saveSkill(page.node);
+    expect(page.node.textContent).toContain(DROPPED);
+    expect(page.node.querySelector('form')).not.toBeNull();
+    await page.comeBack();
+    expect(page.node.querySelector('form')).toBeNull();
+    expect(page.node.textContent).not.toContain(DROPPED);
+    expect(line?.textContent).toBe('The pdf-tools skill was saved.');
+    expect(switchNamed(page.node, 'Use the pdf-tools skill')).toBeDefined();
+    expect(page.node.textContent).toContain('Changes apply to your next conversation.');
+    // The line is about that save, so it goes when the next form opens.
+    await press(buttonNamed(page.node, 'Add a skill'));
+    expect(line?.textContent).toBe('');
+  });
+
+  it('closes the form of a server that was made, and offers Restart servers', async () => {
+    const page = await losing((sent) => sent);
+    await saveServer(page.node);
+    expect(page.node.textContent).toContain(DROPPED);
+    await page.comeBack();
+    expect(page.node.querySelector('form')).toBeNull();
+    expect(page.node.textContent).not.toContain(DROPPED);
+    expect(page.node.textContent).toContain('Saved to config.toml. Restart servers to start it with these settings.');
+    expect(switchNamed(page.node, 'Use the gh server')).toBeDefined();
+  });
+
+  it.each([
+    ['skill', saveSkill, 'extensions.skill.save'],
+    ['server', saveServer, 'extensions.mcp.save'],
+  ] as const)('keeps the form of a %s that was not made, and its words, to save again', async (_kind, save, method) => {
+    const page = await losing(() => undefined);
+    await save(page.node);
+    await page.comeBack();
+    expect(page.node.querySelector('form')).not.toBeNull();
+    expect(page.node.textContent).toContain(DROPPED);
+    expect(page.node.textContent).not.toContain('Changes apply to your next conversation.');
+    await pressSave(page.node);
+    expect(paramsOf(page.engine.calls, method)).toHaveLength(2);
+  });
+
+  it('says that the name is taken when the item there holds something else', async () => {
+    const skill = await losing((sent) => ({ ...sent, body: 'Another body' }));
+    await saveSkill(skill.node);
+    await skill.comeBack();
+    expect(skill.node.querySelector('form')).not.toBeNull();
+    expect(skill.node.textContent).toContain(
+      'There is already a skill named pdf-tools, with other content. Pick another name, or cancel and edit that one.',
+    );
+    const server = await losing((sent) => ({ ...sent, command: 'uvx' }));
+    await saveServer(server.node);
+    await server.comeBack();
+    expect(server.node.querySelector('form')).not.toBeNull();
+    expect(server.node.textContent).toContain('There is already an MCP server named gh, with other settings.');
+  });
+
+  it('keeps what was typed after the connection dropped', async () => {
+    const page = await losing((sent) => sent);
+    await saveSkill(page.node);
+    await type(page.node, 'Instructions', 'Use pdftotext, then check it.');
+    await page.comeBack();
+    expect(page.node.querySelector('form')).not.toBeNull();
+    expect(page.node.textContent).toContain('There is already a skill named pdf-tools');
+    const renamed = await losing((sent) => sent);
+    await saveSkill(renamed.node);
+    await type(renamed.node, 'Name', 'pdf-kit');
+    await renamed.comeBack();
+    expect(renamed.node.querySelector('form')).not.toBeNull();
+    expect(renamed.node.textContent).not.toContain('There is already');
+  });
+
+  it('leaves alone a form opened after that one was cancelled', async () => {
+    const page = await losing((sent) => sent);
+    await saveSkill(page.node);
+    await press(buttonNamed(page.node, 'Cancel'));
+    await press(buttonNamed(page.node, 'Add a server'));
+    await page.comeBack();
+    expect(page.node.querySelector('form')?.getAttribute('aria-label')).toBe('New MCP server');
+  });
+});
+
 describe('Restart servers', () => {
+  it('says that they restarted in an element that was there before, in new text each time', async () => {
+    const engine = fakeEngine({ 'extensions.restart': { servers: [] } });
+    const node = await mountPage(engine.request);
+    const line = servers(node).querySelector('.field-line') as FakeNode;
+    expect(line?.getAttribute('role')).toBe('status');
+    expect(line.textContent).toBe('');
+    await press(buttonNamed(node, 'Restart servers'));
+    const first = line.childNodes[0];
+    expect(line.textContent).toBe('Servers restarted. None is set to run.');
+    await press(buttonNamed(node, 'Restart servers'));
+    expect(line.textContent).toBe('Servers restarted. None is set to run.');
+    expect(line.childNodes[0] === first).toBe(false);
+  });
+
   it('asks the engine to restart, and shows how each server runs now', async () => {
     const engine = fakeEngine({
       'extensions.restart': {
