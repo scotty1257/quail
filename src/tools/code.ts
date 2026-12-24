@@ -9,7 +9,7 @@ import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
 import { diagnosticCode, formatDiagnostics, listedDiagnostics, severityName, uriToRel } from '../lsp/diagnostics';
 import type { Diagnostic, Location, Position } from '../lsp/protocol';
-import { resolvePath } from '../pathutil';
+import { realTarget, resolvePath } from '../pathutil';
 import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
@@ -18,6 +18,7 @@ import { withoutBrackets } from '../util/symbol';
 import { blockedFiles, type FoundMatch, matchesCard, rel, secretPathReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, type ToolContext, type ToolResult, traitsFor, truncate } from './registry';
+import { secretsIn } from './sensitive';
 
 /** A file's text, or undefined when it can't be read. */
 async function readText(abs: string): Promise<string | undefined> {
@@ -284,15 +285,23 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
   let count = 0;
   const found: FoundMatch[] = [];
   let skipped = false;
+  const isSecret = secretsIn(ctx.cwd, ctx.cwd);
+  let secret = 0;
   for (const f of projectFiles(ctx.cwd)) {
-    const lines = await readLines(resolvePath(ctx.cwd, f));
+    const abs = resolvePath(ctx.cwd, f);
+    const lines = await readLines(abs);
     if (!lines) continue;
     if (lines.length > 20000) {
-      skipped ||= !blocked.covers(resolvePath(ctx.cwd, f));
+      skipped ||= !blocked.covers(abs);
       continue;
     }
-    // Checked only for files that match, so the note counts files that had something to show.
-    if (lines.some((l) => re.test(l)) && blocked.test(resolvePath(ctx.cwd, f))) continue;
+    // Checked only for files that match, so the notes count files that had something to show.
+    if (!lines.some((l) => re.test(l)) || blocked.test(abs)) continue;
+    const real = realTarget(abs);
+    if (!real || isSecret(real)) {
+      secret++;
+      continue;
+    }
     lines.forEach((l, i) => {
       if (!re.test(l) || ++count > MATCHES_SHOWN) return;
       out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
@@ -304,7 +313,11 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
     out.push(
       `(Showing the first ${out.length} of ${count} lines with ${name}. Use grep with a path or glob for the rest.)`,
     );
-  return { text: out.join('\n'), card: matchesCard(symbol, found, { total: count, partial: skipped }) };
+  if (secret)
+    out.push(
+      `(${countOf(secret, 'file')} left out: in a place that holds secrets. Use read_file with a file's path to ask for it.)`,
+    );
+  return { text: out.join('\n'), card: matchesCard(symbol, found, { total: count, partial: skipped || secret > 0 }) };
 }
 
 /** The most errors and warnings diagnostics lists. */

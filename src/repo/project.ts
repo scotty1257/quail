@@ -1,5 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { realRoot } from '../pathutil';
+import { secretsIn } from '../tools/sensitive';
 import { type Listing, listTree } from './tree';
 
 /**
@@ -78,23 +81,39 @@ function ignoredFromAbove(cwd: string): boolean {
  * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path only one
  * of them has as created or deleted (see filesChanged). A project that a parent folder's .gitignore hides is walked
  * like a folder outside a repository: git gives an empty list for it, and the model took the folder for empty (#517).
+ *
+ * The model is shown this list, and code_nav reads what is on it, without a question. So when the project is the home
+ * folder, or links to it, what is in ~/.ssh and the other secret folders is left out, as list_dir does.
  */
 export function listProjectFiles(cwd: string): Listing | undefined {
+  const isSecret = secretsIn(cwd, cwd);
   const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
   if (listed !== undefined) {
     const paths = listed.split('\0').filter(Boolean);
-    if (paths.length || !ignoredFromAbove(cwd)) return { paths, covers: () => true };
-    const walked = walkProject(cwd);
+    if (paths.length || !ignoredFromAbove(cwd))
+      return { paths: withoutSecrets(cwd, paths, isSecret), covers: () => true };
+    const walked = walkProject(cwd, isSecret);
     return walked && { ...walked, ignored: true };
   }
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
-  return insideGitWorkTree(cwd) ? undefined : walkProject(cwd);
+  return insideGitWorkTree(cwd) ? undefined : walkProject(cwd, isSecret);
+}
+
+/** `paths` of the project without those in a folder that `isSecret` names by its real path. */
+function withoutSecrets(cwd: string, paths: string[], isSecret: (real: string) => boolean): string[] {
+  const root = realRoot(cwd);
+  const known = new Map<string, boolean>(); // each folder is checked once: a repository can have 30,000 files
+  return paths.filter((path) => {
+    const folder = dirname(path);
+    if (!known.has(folder)) known.set(folder, isSecret(join(root, folder)));
+    return !known.get(folder);
+  });
 }
 
 /** The files and folders on the disk, for a folder git can't list; undefined when it can't be read. */
-function walkProject(cwd: string): Listing | undefined {
+function walkProject(cwd: string, isSecret: (real: string) => boolean): Listing | undefined {
   try {
-    return listTree(cwd, MAX_WALKED_PATHS, NOT_PROJECT_FILES);
+    return listTree(cwd, MAX_WALKED_PATHS, NOT_PROJECT_FILES, isSecret);
   } catch {
     return undefined;
   }

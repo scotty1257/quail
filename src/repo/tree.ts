@@ -1,5 +1,6 @@
 import { type Dirent, opendirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { realRoot, realTarget } from '../pathutil';
 
 /**
  * The most entries read from one folder. These walks run on the event loop, so nothing else happens until they
@@ -63,17 +64,23 @@ function comesAfter(a: string, b: string): boolean {
  * They come level by level, the order of `readdirSync(root, { recursive: true })`, which can't stop early: it blocked
  * for 167 s in a folder of 1.3 million entries (#204). Here a folder is opened only once it is on the list itself, so
  * at most `limit` are, and a link back to a parent ends there too. A folder below `root` that can't be read is listed
- * without what it holds (~/.Trash is one, #341). Throws when `root` can't be read.
+ * without what it holds (~/.Trash is one, #341), and so is one that `isClosed` names by its real path. Throws when
+ * `root` can't be read.
  */
-export function listTree(root: string, limit: number, skip: ReadonlySet<string> = new Set()): Listing {
+export function listTree(
+  root: string,
+  limit: number,
+  skip: ReadonlySet<string> = new Set(),
+  isClosed: (real: string) => boolean = () => false,
+): Listing {
   const paths: string[] = [];
   const notWhole: string[] = []; // folders read in part or not at all, each as the start of the paths in it
   const covers = (path: string) =>
     !path.split('/').some((name) => skip.has(name)) &&
     !(paths.length >= limit && comesAfter(path, paths[paths.length - 1])) &&
     !notWhole.some((start) => path.startsWith(start));
-  const folders = ['']; // grows while it is walked: each level adds the next
-  for (const folder of folders) {
+  const folders = [{ folder: '', real: realRoot(root) }]; // grows while it is walked: each level adds the next
+  for (const { folder, real } of folders) {
     let entries: Dirent[] = [];
     try {
       entries = folderEntries(join(root, folder));
@@ -87,7 +94,11 @@ export function listTree(root: string, limit: number, skip: ReadonlySet<string> 
       const path = join(folder, entry.name);
       paths.push(path);
       if (paths.length >= limit) return { paths, covers, cut: true };
-      if (leadsToFolder(entry, join(root, path))) folders.push(path);
+      const at = join(root, path);
+      if (!leadsToFolder(entry, at)) continue;
+      const realPath = entry.isSymbolicLink() ? realTarget(at) : join(real, entry.name);
+      if (!realPath || isClosed(realPath)) notWhole.push(`${path}/`);
+      else folders.push({ folder: path, real: realPath });
     }
   }
   return { paths, covers };

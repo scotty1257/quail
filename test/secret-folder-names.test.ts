@@ -1,7 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listDirTool } from '../src/tools/fs';
+import { listProjectFiles, projectFiles } from '../src/repo/project';
+import { codeNavTool } from '../src/tools/code';
+import { listDirTool, readFileTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
@@ -71,5 +74,67 @@ describe('list_dir on a folder with a secret one in it (#366)', () => {
     expect(await list({ path: '~', depth: 1 })).toBe('.config/\n.ssh/\nproj/\nx/');
     expect(await list({ path: '~/x' })).toBe('.config/\n  gh/\n.ssh/\n  notes');
     expect(await list({})).toBe('src/\n  a.ts');
+  });
+});
+
+describe('the list of project files when the project holds a secret folder (#366)', () => {
+  const inRepo = () => execFileSync('git', ['init', '-q'], { cwd: home });
+
+  it('names the folder and leaves out what is in it, outside a repository', () => {
+    const { paths, covers } = listProjectFiles(home)!;
+    expect(paths).toEqual(
+      ['.config', '.ssh', 'proj', '.config/app.toml', '.config/gh', 'proj/src', 'proj/src/a.ts'].sort(
+        (a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1),
+      ),
+    );
+    expect(['.ssh', '.ssh/id_rsa', '.config/gh/new', '.config/new'].filter(covers)).toEqual(['.ssh', '.config/new']);
+  });
+
+  it('leaves out what is in it in a repository, and names a secret file that is in no such folder', () => {
+    write('.zshrc');
+    inRepo();
+    expect(projectFiles(home).sort()).toEqual(['.config/app.toml', '.zshrc', 'proj/src/a.ts']);
+  });
+
+  it('leaves it out below a repository that ignores everything, where the disk is listed', () => {
+    inRepo();
+    writeFileSync(join(home, '.gitignore'), '*\n');
+    symlinkSync(home, join(proj, 'up'));
+    const files = projectFiles(proj);
+    expect(files).toEqual(expect.arrayContaining(['src/a.ts', 'up/.ssh']));
+    expect(files.filter((f) => /id_rsa|work|hosts/.test(f))).toEqual([]);
+  });
+
+  it('follows a link in the project only as far as a secret folder', () => {
+    symlinkSync(join(home, '.ssh'), join(proj, 'keys'));
+    symlinkSync(home, join(proj, 'up'));
+    const files = projectFiles(proj);
+    expect(files).toEqual(expect.arrayContaining(['keys', 'up/.ssh', 'up/.config/app.toml']));
+    expect(files.filter((f) => /id_rsa|work|hosts/.test(f))).toEqual([]);
+  });
+
+  it('is whole when the project itself is in a secret folder', () => {
+    expect(projectFiles(join(home, '.ssh'))).toEqual(['id_rsa', 'keys', 'keys/work']);
+  });
+
+  it('never suggests a file in it for a path that is missing', async () => {
+    for (const setUp of [() => {}, inRepo]) {
+      setUp();
+      const read = (path: string) => readFileTool.run({ path } as never, toolCtx(home) as never) as Promise<ToolResult>;
+      expect((await read('id_rsa')).output).toBe('File not found: id_rsa.');
+      expect((await read('app.toml')).output).toMatch(/Did you mean: \.config\/app\.toml/);
+    }
+  });
+
+  it('code_nav leaves out a secret file that uses the name, and says so', async () => {
+    writeFileSync(join(home, '.npmrc'), 'auth_name=s3cret\n');
+    writeFileSync(join(home, 'use.txt'), 'auth_name is set elsewhere\n');
+    symlinkSync(join(home, '.npmrc'), join(home, 'linked.txt'));
+    const args = { action: 'references', symbol: 'auth_name', path: 'use.txt' };
+    const result = (await codeNavTool.run(args as never, toolCtx(home) as never)) as ToolResult;
+    const { output } = result;
+    expect(output).toContain('use.txt:1: auth_name is set elsewhere');
+    expect(JSON.stringify(result)).not.toContain('s3cret'); // the card is made from the same lines
+    expect(output).toMatch(/\n\(2 files left out: in a place that holds secrets\. .*\)$/);
   });
 });
