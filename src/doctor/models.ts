@@ -5,32 +5,39 @@ import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
+import { inDesktopApp } from '../util/inapp';
 import { within } from '../util/within';
 import type { Check } from './check';
+import { CONFIG_FILE, changeModelAdvice, inTerminalPane, setKeyAdvice } from './inapp';
 
 /**
  * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and
  * quail's own llama-server is checked in ./local.ts.
  */
-export async function modelChecks(config: Config): Promise<Check[]> {
+export async function modelChecks(config: Config, inApp = inDesktopApp()): Promise<Check[]> {
   const out: Check[] = [];
   const add = (c: Check) => out.push(c);
   const ollama = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
-  if (ollama.length) await ollamaChecks(config, ollama, add);
+  if (ollama.length) await ollamaChecks(config, ollama, add, inApp);
   for (const [role, m] of Object.entries(config.models)) {
     const r = m && !managedLocal(config, m) ? remoteModel(m) : undefined;
     if (r)
       add(
         !missingKey(r)
           ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
-          : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint },
+          : {
+              name: `Provider ${r.provider}`,
+              status: 'fail',
+              detail: `no API key (${role}: ${m})`,
+              fix: inApp ? setKeyAdvice(r.provider, config.providers[r.provider]) : r.keyHint,
+            },
       );
   }
   return out;
 }
 
 /** Whether Ollama answers, and whether each role's Ollama model (`ollama`: role → model pairs) is pulled. */
-async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void) {
+async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void, inApp: boolean) {
   let installed: Set<string> | undefined;
   const sizes = new Map<string, number>();
   const started = Date.now();
@@ -57,7 +64,9 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
       name: 'Ollama',
       status: 'fail',
       detail: `${config.host}: ${(e as Error).message.split('\n')[0]}`,
-      fix: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
+      fix: inApp
+        ? `Open the Ollama app, or set host in ${CONFIG_FILE}`
+        : 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
     });
   }
   if (installed) {
@@ -73,7 +82,9 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
               name: `Model ${m}`,
               status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',
               detail: `not installed (used for ${roles.join(', ')})`,
-              fix: `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
+              fix: inApp
+                ? `Run ${inTerminalPane(`ollama pull ${m}`)}, or ${changeModelAdvice(roles[0])}`
+                : `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
             },
       );
     }

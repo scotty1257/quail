@@ -46,7 +46,8 @@ its end with `serveChannel`. Only the app's own windows get a port, so the engin
 operator: they may change the settings a browser can't. That trust comes from the transport (`attach(out, { operator:
 true })`), never from anything a frame says, and the WebSocket transport never sets it. A read-only observer on the
 hub tells the main process about approvals and turns in every conversation, which drives the Dock badge,
-notifications and Quit's question even for conversations no window shows.
+notifications and Quit's question even for conversations no window shows. It hears what happens and not the history a
+reopened conversation replays, so an old turn is never announced as news.
 
 Every client is also told, in a `live` frame, when any conversation starts or stops running or waiting for its owner,
 so the sidebar marks the ones no window shows, and in quail web the tab's title counts those that wait and a hidden tab

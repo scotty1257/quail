@@ -66,14 +66,7 @@ import {
   windowShowing,
 } from './attention';
 import { readClipboardImages, ScreenCapture } from './capture';
-import {
-  asSaveRequest,
-  DocumentGrants,
-  documentPagePath,
-  isMarkdownFile,
-  readDocument,
-  saveDocument,
-} from './documents';
+import { asSaveRequest, DocumentGrants, documentPagePath, isMarkdownFile } from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { glassPanel, loadGlass } from './glass';
 import { GLYPH_POINTS, glyphPixels, type TrayGlyph } from './glyphs';
@@ -763,13 +756,13 @@ function listenToPages(): void {
   answer(IPC.readDocument, (event, path) => {
     if (typeof path !== 'string' || !documents.allows(event.sender.id, path))
       return { ok: false, error: 'This window may only open the document it was opened on.' };
-    return readDocument(path);
+    return documents.read(event.sender.id, path);
   });
   answer(IPC.saveDocument, (event, value) => {
     const save = asSaveRequest(value);
     if (!save || !documents.allows(event.sender.id, save.path))
       return { ok: false, error: 'This window may only save the document it was opened on.' };
-    return saveDocument(save.path, save.text, save.mtimeMs, save.overReadOnly);
+    return documents.save(event.sender.id, save);
   });
   answer(IPC.chooseFolder, (event) => chooseFolder(event.sender));
   answer(IPC.recentFolders, () => recentFolders().filter((f) => existsSync(f.path)));

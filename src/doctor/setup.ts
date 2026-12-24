@@ -2,7 +2,9 @@ import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync } 
 import { join } from 'node:path';
 import type { Config } from '../config';
 import { configPath, dataDir } from '../paths';
+import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
+import { CONFIG_FILE } from './inapp';
 
 /* Checks on quail's own footing: the Node.js version, the config and profile, and the data directory. */
 
@@ -20,7 +22,7 @@ export function nodeCheck(): Check {
 }
 
 /** Whether the config file parsed and validated, and whether the selected profile loaded. */
-export function configChecks(config: Config): Check[] {
+export function configChecks(config: Config, inApp = inDesktopApp()): Check[] {
   const issues = config.configIssues ?? [];
   const out: Check[] = [
     config.configError
@@ -35,14 +37,14 @@ export function configChecks(config: Config): Check[] {
             name: 'Config',
             status: 'ok',
             detail: 'no config file — using defaults',
-            fix: 'Run `quail config` to create one',
+            fix: inApp ? undefined : 'Run `quail config` to create one',
           }
         : issues.length
           ? {
               name: 'Config',
               status: 'warn',
               detail: issues.map((i) => `${i.path} ${i.message}`).join('; '),
-              fix: `Edit ${configPath()}`,
+              fix: inApp ? `Correct it in ${CONFIG_FILE}` : `Edit ${configPath()}`,
             }
           : { name: 'Config', status: 'ok', detail: configPath() },
   ];
@@ -51,7 +53,7 @@ export function configChecks(config: Config): Check[] {
     out.push({
       name: 'Profile',
       status: 'ok',
-      detail: `${config.profile} (\`quail profile check\` compares it with the server)`,
+      detail: inApp ? config.profile : `${config.profile} (\`quail profile check\` compares it with the server)`,
     });
   return out;
 }
@@ -76,7 +78,7 @@ export function diskUsage(path: string): number {
 const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0.1, n / 1e6).toFixed(1)} MB`);
 
 /** The data directory is writable, and how much each part of it takes (a warning above 2 GB). */
-export function dataDirCheck(): Check {
+export function dataDirCheck(inApp = inDesktopApp()): Check {
   try {
     mkdirSync(dataDir(), { recursive: true });
     accessSync(dataDir(), constants.W_OK);
@@ -98,7 +100,9 @@ export function dataDirCheck(): Check {
       name: 'Data directory',
       status: total > 2e9 ? 'warn' : 'ok',
       detail: `${dataDir()} · ${mb(total)}${big.length ? ` (${big.map(([f, n]) => `${f} ${mb(n)}`).join(', ')})` : ''}`,
-      fix: 'quail sessions prune <days> removes old sessions; lower checkpointDays / telemetryDays to keep less',
+      fix: inApp
+        ? 'Delete conversations you no longer need on the Conversations page, or keep checkpoints and the log for fewer days in Settings ▸ Housekeeping'
+        : 'quail sessions prune <days> removes old sessions; lower checkpointDays / telemetryDays to keep less',
     };
   } catch (e) {
     return { name: 'Data directory', status: 'fail', detail: `${dataDir()} is not writable: ${(e as Error).message}` };

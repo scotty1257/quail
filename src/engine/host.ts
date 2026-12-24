@@ -65,8 +65,11 @@ export const OUTPUT_LIMIT_CHARS = 16_384;
 
 export interface HostOptions {
   config: Config;
-  /** Every frame the host emits (replies and events). The caller hands them to the transport. */
-  send: (frame: Frame) => void;
+  /**
+   * Every frame the host emits (replies and events). The caller hands them to the transport. `replayed` marks a line of
+   * the saved conversation, which shows what happened earlier and is no news.
+   */
+  send: (frame: Frame, o?: { replayed: boolean }) => void;
   /**
    * Where a client.effect frame goes: only to the client whose request ran the command that caused it, named by that
    * request's id. The hub supplies it, because a conversation can be followed by several devices and a copy to the
@@ -225,7 +228,7 @@ export interface HostInfo {
  */
 export class SessionHost {
   private readonly config: Config;
-  private readonly send: (frame: Frame) => void;
+  private readonly send: HostOptions['send'];
   private readonly sendEffect?: (frame: Frame, requestId: string) => void;
   /** See HostOptions.toolsReplaced. */
   private readonly toolsReplaced?: () => void;
@@ -1318,7 +1321,7 @@ export class SessionHost {
     // The frame still takes its seq, so the stream stays in order; a client that never receives it sees a gap, which
     // the page already tolerates (it only skips what it has folded).
     if (onlyFor !== undefined && this.sendEffect) this.sendEffect(frame as EventFrame, onlyFor);
-    else this.send(frame as EventFrame);
+    else this.send(frame as EventFrame, { replayed: replayed !== undefined });
   }
 
   private reply(requestId: string, served: Served): void {

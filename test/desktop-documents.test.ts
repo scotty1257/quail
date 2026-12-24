@@ -7,6 +7,7 @@ import {
   realpathSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -179,6 +180,24 @@ describe('readDocument and saveDocument', () => {
     expect(read.text).toBe('# Title\n\nOne.\n');
     expect(saveDocument(file, `${read.text}Two.\n`, read.mtimeMs).ok).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe('# Title\r\n\r\nOne.\r\nTwo.\r\n');
+  });
+
+  it('gives a file deleted while it was open the mark and line endings it had when last read or saved', () => {
+    const file = join(dir, 'gone.md');
+    const documents = new DocumentGrants();
+    documents.grant(1, file);
+    const save = (text: string) => documents.save(1, { path: file, text, overReadOnly: false });
+    writeFileSync(file, '\ufeff# Hi\r\none\r\ntwo\n');
+    expect(documents.read(1, file)).toMatchObject({ ok: true, text: '# Hi\none\ntwo\n' });
+    unlinkSync(file);
+    expect(save('# Hi\none more\ntwo\n')).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('\ufeff# Hi\r\none more\r\ntwo\n');
+    // Another app gives it other line endings, and the window saves it before it goes again.
+    writeFileSync(file, '# Hi\rone\r');
+    expect(save('# Hi\none\ntwo\n')).toMatchObject({ ok: true });
+    unlinkSync(file);
+    expect(save('# Hi\none\n')).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('# Hi\rone\r');
   });
 
   it('keeps LF files LF', () => {

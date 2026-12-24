@@ -12,6 +12,8 @@ export interface PageAttention {
   now: () => number;
   /** The folder of a conversation this page follows. */
   cwdOf: (sessionId: string) => string;
+  /** Whether what a followed conversation sends now is live, and not the replay that follows a (re)connection. */
+  caughtUp: (sessionId: string) => boolean;
   /** Shows a notification and returns how to take it away. One with the `tag` of another replaces it. */
   show: (notice: { title: string; body: string; tag?: string }) => () => void;
   /** How many conversations wait for their owner, told whenever that may have changed. */
@@ -21,8 +23,9 @@ export interface PageAttention {
 /**
  * Tells the owner what needs them while quail web is out of sight. That a conversation waits comes from the engine's
  * `live` frames, which cover every conversation and not just those this page follows; that a followed one finished or
- * failed comes from its own frames. ui.notify and ui.notifyAfter are the engine's, read on every connection, so they
- * hold after a reload and on every device.
+ * failed comes from its own frames, and only once the page has caught up: an error replayed after a reconnect may be
+ * long past. ui.notify and ui.notifyAfter are the engine's, read on every connection, so they hold after a reload and
+ * on every device.
  */
 export function watchAttention(o: PageAttention): void {
   /** As the engine said on this connection; until it has, what config.ts defaults them to. */
@@ -73,7 +76,7 @@ export function watchAttention(o: PageAttention): void {
     notify: ({ title, body }) => void o.show({ title, body }),
     onCounts: () => {},
     notifyAfterMs: () => settings.afterSeconds * 1000,
-    wants: () => settings.on,
+    wants: (sessionId) => settings.on && o.caughtUp(sessionId),
   });
 
   o.connection.onEvent((f) => {

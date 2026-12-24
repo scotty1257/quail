@@ -3,8 +3,10 @@ import { accessSync, constants, existsSync, statfsSync } from 'node:fs';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { searchProvider } from '../tools/web';
+import { inDesktopApp } from '../util/inapp';
 import { listPasskeys } from '../web/passkeys';
 import type { Check } from './check';
+import { inTerminalPane } from './inapp';
 
 /* Checks on the machine around quail: git, the macOS sandbox, web search and the terminal. */
 
@@ -20,7 +22,7 @@ function has(cmd: string, args: string[] = ['--version']): string | undefined {
 }
 
 /** git, which checkpoints, /rewind, /diff and worktrees need. */
-export function gitCheck(): Check {
+export function gitCheck(inApp = inDesktopApp()): Check {
   const git = has('git');
   return git
     ? { name: 'git', status: 'ok', detail: git }
@@ -28,12 +30,14 @@ export function gitCheck(): Check {
         name: 'git',
         status: 'warn',
         detail: 'not found — checkpoints, /rewind, /diff and worktrees need it',
-        fix: 'Install git (`xcode-select --install`)',
+        fix: inApp
+          ? `Install git: run ${inTerminalPane('xcode-select --install')}`
+          : 'Install git (`xcode-select --install`)',
       };
 }
 
 /** With `sandbox` on, whether sandbox-exec is there to confine auto-approved commands. Empty when it's off. */
-export function sandboxChecks(config: Config): Check[] {
+export function sandboxChecks(config: Config, inApp = inDesktopApp()): Check[] {
   if (!config.sandbox) return [];
   const sandbox = process.platform === 'darwin' && existsSync('/usr/bin/sandbox-exec');
   return [
@@ -47,20 +51,21 @@ export function sandboxChecks(config: Config): Check[] {
           name: 'Sandbox',
           status: 'warn',
           detail: 'not available on this system — auto mode runs commands unsandboxed',
-          fix: 'Set sandbox = false to silence this, and prefer ask-first mode',
+          fix: `${inApp ? 'Turn off Sandbox auto-run commands in Settings ▸ Approvals' : 'Set sandbox = false'} to silence this, and prefer ask-first mode`,
         },
   ];
 }
 
 /** Which web search provider the search tool uses. */
-export function webSearchCheck(config: Config): Check {
+export function webSearchCheck(config: Config, inApp = inDesktopApp()): Check {
   const web = searchProvider(config);
+  const better = inApp
+    ? 'a search key in Settings ▸ Keys gives better results'
+    : '`quail setup search` for better results';
   return {
     name: 'Web search',
     status: 'ok',
-    detail: web
-      ? `${web}${web === 'duckduckgo' ? ' (no key needed; `quail setup search` for better results)' : ''}`
-      : 'off',
+    detail: web ? `${web}${web === 'duckduckgo' ? ` (no key needed; ${better})` : ''}` : 'off',
   };
 }
 

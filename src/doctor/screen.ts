@@ -1,7 +1,9 @@
 import { ensureHelper, ScreenError, screenPerms } from '../screen';
 import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
+import { inTerminalPane } from './inapp';
 
+const XCODE = 'xcode-select --install';
 const PRIVACY = 'System Settings → Privacy & Security';
 
 /**
@@ -27,7 +29,10 @@ export async function screenCheck(
       name,
       status: 'warn',
       detail: `the screen helper doesn't run: ${message}`,
-      fix: e instanceof ScreenError && e.code === 'no-swiftc' ? 'Run `xcode-select --install`' : undefined,
+      fix:
+        e instanceof ScreenError && e.code === 'no-swiftc'
+          ? `Run ${inApp ? inTerminalPane(XCODE) : `\`${XCODE}\``}`
+          : undefined,
     };
   }
   const missing = [

@@ -234,6 +234,7 @@ export class SessionHub {
 
   /**
    * Calls `fn` with every event frame of every conversation, followed or not, until the returned function is called.
+   * The history a reopened or rebuilt conversation replays is left out: an old turn's end would be told as news.
    * The desktop app's engine uses it for what needs the owner when no window shows a conversation (the Dock badge,
    * notifications, Quit's question). An observer only reads: it is not a client, so it can't act on a conversation and
    * doesn't keep one open, and it gets its own copy of each frame, so it can't change what clients are sent or
@@ -553,7 +554,7 @@ export class SessionHub {
       ...(this.briefing ? { briefing: this.briefing } : {}),
       viewers: () => conversation?.clients.size ?? 0,
       toolsReplaced: () => this.stopUnusedServers(),
-      send: (frame) => {
+      send: (frame, o) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
             const sessionId = frame.result.sessionId;
@@ -571,7 +572,7 @@ export class SessionHub {
           }
           return this.routeReply(frame);
         }
-        if (conversation) this.fanOut(conversation, frame);
+        if (conversation) this.fanOut(conversation, frame, o?.replayed);
       },
       sendEffect: (frame, requestId) => this.sendToRequester(requestId, frame),
     });
@@ -708,9 +709,9 @@ export class SessionHub {
 
   /**
    * Sends a host's event frame to every client following its conversation, keeps it for reconnects (unless it is
-   * NOT_REPLAYED), and shows it to the observers.
+   * NOT_REPLAYED), and shows it to the observers unless it is `replayed` history.
    */
-  private fanOut(conversation: Conversation, frame: Frame): void {
+  private fanOut(conversation: Conversation, frame: Frame, replayed = false): void {
     if (frame.kind !== 'event') return;
     if (!NOT_REPLAYED.has(frame.controller?.kind ?? '')) {
       conversation.buffer.push(frame);
@@ -720,7 +721,7 @@ export class SessionHub {
       }
     }
     for (const client of conversation.clients) send(client, frame);
-    this.tellObservers(conversation, frame);
+    if (!replayed) this.tellObservers(conversation, frame);
     this.tellActivity(conversation);
   }
 

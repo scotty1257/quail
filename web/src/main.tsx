@@ -101,6 +101,7 @@ if (!bridge) {
     hidden: () => document.hidden,
     now: () => Date.now(),
     cwdOf: (id) => conversations.get(id)?.status.cwd ?? '',
+    caughtUp: (id) => conversations.caughtUp(id),
     show: ({ title, body, tag }) => {
       if (!('Notification' in window) || Notification.permission !== 'granted') return () => {};
       const notification = new Notification(title, { body, tag });

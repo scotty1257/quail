@@ -43,15 +43,17 @@ export function documentPagePath(path: string): string {
 
 /**
  * Which window may read and save which documents. A path is granted only by the main process, only when it is a
- * Markdown file, and only to the window it opened in; closing the window drops its grants.
+ * Markdown file, and only to the window it opened in; closing the window drops its grants. Beside each path it keeps
+ * the text the file had on disk when the window last read or saved it: a file deleted since comes back with that
+ * text's line endings and byte-order mark, which the page's own text no longer has.
  */
 export class DocumentGrants {
-  private readonly byWindow = new Map<number, Set<string>>();
+  private readonly byWindow = new Map<number, Map<string, string | undefined>>();
 
   grant(windowId: number, path: string): void {
     if (!isMarkdownFile(path)) return;
-    const paths = this.byWindow.get(windowId) ?? new Set<string>();
-    paths.add(path);
+    const paths = this.byWindow.get(windowId) ?? new Map<string, string | undefined>();
+    if (!paths.has(path)) paths.set(path, undefined);
     this.byWindow.set(windowId, paths);
   }
 
@@ -66,8 +68,30 @@ export class DocumentGrants {
   windowShowing(path: string): number | undefined {
     const file = fileIdentity(path);
     for (const [id, paths] of this.byWindow)
-      for (const granted of paths) if (granted === path || (file && fileIdentity(granted) === file)) return id;
+      for (const granted of paths.keys()) if (granted === path || (file && fileIdentity(granted) === file)) return id;
     return undefined;
+  }
+
+  /** Reads a document for a window it is granted to. */
+  read(windowId: number, path: string): DocumentRead {
+    const read = readDocument(path);
+    if (read.ok) this.remember(windowId, path);
+    return read;
+  }
+
+  /** Saves a document for a window it is granted to. */
+  save(windowId: number, o: SaveRequest): DocumentSaved {
+    const saved = saveDocument(o.path, o.text, o.mtimeMs, o.overReadOnly, this.byWindow.get(windowId)?.get(o.path));
+    if (saved.ok) this.remember(windowId, o.path);
+    return saved;
+  }
+
+  private remember(windowId: number, path: string): void {
+    try {
+      this.byWindow.get(windowId)?.set(path, readFileSync(path, 'utf8'));
+    } catch {
+      // Gone again already: what the file last held still stands.
+    }
   }
 
   closed(windowId: number): void {
@@ -117,19 +141,20 @@ export function readDocument(path: string): DocumentRead {
  * Saves a document. It refuses, for the page to ask, when the file's modification time is no longer `mtimeMs` (another
  * app saved it since this window read it), so neither side's changes vanish unseen: the refusal names the time on disk
  * now, and saving with that one replaces that version and no later one. A read-only file is asked about too, unless
- * `overReadOnly`, and stays read-only. The text takes the form the file has on
- * disk (electron/textform.ts) and goes to a temporary file beside the real one (through a symlink, to its target) that
- * is then renamed over it, keeping the old mode, so a crash mid-save leaves the old file whole.
+ * `overReadOnly`, and stays read-only. The text takes the form the file has on disk (electron/textform.ts), or for a
+ * file that is gone the form of `lastOnDisk`, and goes to a temporary file beside the real one (through a symlink, to
+ * its target) that is then renamed over it, keeping the old mode, so a crash mid-save leaves the old file whole.
  */
 export function saveDocument(
   path: string,
   text: string,
   mtimeMs: number | undefined,
   overReadOnly = false,
+  lastOnDisk?: string,
 ): DocumentSaved {
   let target = path;
   let mode: number | undefined;
-  let body = text;
+  let body = lastOnDisk === undefined ? text : fileText(text, lastOnDisk);
   let copied = false;
   let big = false;
   try {
@@ -155,7 +180,7 @@ export function saveDocument(
     big = stat.size > MAX_DOCUMENT_BYTES;
     if (!big) body = fileText(text, readFileSync(target, 'utf8'));
   } catch {
-    // A file deleted since it was read is written afresh.
+    // A file deleted since it was read is written afresh, in the form it had.
   }
   const temp = join(dirname(target), `.${basename(target)}.quail-${process.pid}.tmp`);
   try {
@@ -201,10 +226,16 @@ function copyWithAttributes(from: string, to: string): boolean {
   }
 }
 
+/** What a page sends to save a document. */
+export interface SaveRequest {
+  path: string;
+  text: string;
+  mtimeMs?: number;
+  overReadOnly: boolean;
+}
+
 /** What a page sent to save, or undefined when it isn't that shape. */
-export function asSaveRequest(
-  value: unknown,
-): { path: string; text: string; mtimeMs?: number; overReadOnly: boolean } | undefined {
+export function asSaveRequest(value: unknown): SaveRequest | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { path, text, mtimeMs, overReadOnly } = value as Record<string, unknown>;
   if (typeof path !== 'string' || typeof text !== 'string') return undefined;

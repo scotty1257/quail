@@ -19,7 +19,7 @@ type Notify = { on: boolean; afterSeconds: number };
 function page(o: { hidden?: boolean; running?: Session[]; notify?: Notify; older?: boolean } = {}) {
   const engine = { running: o.running ?? [], notify: o.notify ?? { on: true, afterSeconds: 20 }, down: false };
   let connected: ConnectionState = 'connecting';
-  const tab = { hidden: o.hidden ?? true, now: 0 };
+  const tab = { hidden: o.hidden ?? true, now: 0, caughtUp: true };
   const listeners = {
     event: [] as ((f: EventFrame) => void)[],
     live: [] as ((f: LiveFrame) => void)[],
@@ -45,6 +45,7 @@ function page(o: { hidden?: boolean; running?: Session[]; notify?: Notify; older
     hidden: () => tab.hidden,
     now: () => tab.now,
     cwdOf: () => '/srv/open',
+    caughtUp: () => tab.caughtUp,
     show: (n) => {
       const one: (typeof shown)[number] = { ...n };
       shown.push(one);
@@ -240,5 +241,35 @@ describe('ui.notify and ui.notifyAfter', () => {
     expect(p.shown).toEqual([]);
     await turn(60_000);
     expect(p.shown.map((n) => n.body)).toEqual(['The reply in open is ready.']);
+  });
+});
+
+describe('what happened before the page connected', () => {
+  const turn = async (p: ReturnType<typeof page>, outcome: 'done' | 'error') => {
+    await p.hear('open', { kind: 'turn.started', turnId: 't' });
+    await p.hear('open', { kind: 'turn.ended', turnId: 't', outcome });
+  };
+
+  it('is not told when a reconnect replays it, and what happens after is', async () => {
+    const p = page({ notify: { on: true, afterSeconds: 0 } });
+    await p.to('ready');
+    p.tab.caughtUp = false;
+    await turn(p, 'error');
+    await turn(p, 'done');
+    expect(p.shown).toEqual([]);
+    p.tab.caughtUp = true;
+    await turn(p, 'error');
+    expect(p.shown.map((n) => n.title)).toEqual(['Quail stopped with an error']);
+  });
+
+  it('is part of a turn that ends after it, which is told', async () => {
+    const p = page();
+    await p.to('ready');
+    p.tab.caughtUp = false;
+    await p.hear('open', { kind: 'turn.started', turnId: 't' });
+    p.tab.caughtUp = true;
+    p.tab.now += 60_000;
+    await p.hear('open', { kind: 'turn.ended', turnId: 't', outcome: 'done' });
+    expect(p.shown.map((n) => n.title)).toEqual(['Quail has finished']);
   });
 });

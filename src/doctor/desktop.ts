@@ -1,4 +1,5 @@
 import type { Check } from './check';
+import { inTerminalPane } from './inapp';
 
 /**
  * The desktop app's login-shell read. The app sets QUAIL_DESKTOP_ENV=fallback when it couldn't get your shell's
@@ -10,6 +11,6 @@ export function desktopEnvCheck(): Check | undefined {
     name: 'Shell environment',
     status: 'warn',
     detail: "Quail couldn't read your login shell's environment, so keys exported in ~/.zshrc are missing.",
-    fix: 'Check that zsh -ilc env finishes within 5 seconds, then quit and reopen Quail.',
+    fix: `Run ${inTerminalPane('zsh -ilc env')}: it must finish within 5 seconds. Then quit and reopen Quail.`,
   };
 }

@@ -3,6 +3,7 @@ import { loadCommands } from '../custom/commands';
 import { hiddenSkills } from '../custom/skillcommand';
 import { scanSkills } from '../custom/skills';
 import { trustChanges } from '../settings';
+import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
 
 /**
@@ -10,7 +11,7 @@ import type { Check } from './check';
  * why, project skills waiting for /trust, and skills a built-in or custom command hides from being typed as `/name`.
  * Having no skills is fine; the line warns only about something to fix.
  */
-export function skillsCheck(cwd: string): Check {
+export function skillsCheck(cwd: string, inApp = inDesktopApp()): Check {
   const { skills, skipped, waiting } = scanSkills(cwd);
   const shown = (file: string) => {
     const rel = relative(cwd, file);
@@ -31,7 +32,8 @@ export function skillsCheck(cwd: string): Check {
     parts.push(`${waiting.map(shown).join(', ')} ${one ? 'waits' : 'wait'} for /trust`);
     const changed = trustChanges(cwd).filter((p) => /\/skills\//.test(p));
     if (changed.length) parts.push(`${changed.join(', ')} changed since /trust`);
-    fixes.push(`Read ${one ? 'it' : 'them'}, then run /trust (or \`quail trust\`) to load project skills`);
+    const how = inApp ? '/trust in a conversation there' : '/trust (or `quail trust`)';
+    fixes.push(`Read ${one ? 'it' : 'them'}, then run ${how} to load project skills`);
   }
   const hidden = hiddenSkills(skills, loadCommands(cwd));
   if (hidden.length) {

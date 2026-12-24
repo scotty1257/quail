@@ -15,7 +15,7 @@ describe('desktopEnvCheck', () => {
       name: 'Shell environment',
       status: 'warn',
       detail: "Quail couldn't read your login shell's environment, so keys exported in ~/.zshrc are missing.",
-      fix: 'Check that zsh -ilc env finishes within 5 seconds, then quit and reopen Quail.',
+      fix: "Run `zsh -ilc env` in a conversation's terminal (View ▸ Terminal): it must finish within 5 seconds. Then quit and reopen Quail.",
     });
   });
 

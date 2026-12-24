@@ -1015,6 +1015,31 @@ describe('an observer of the session hub', () => {
     expect(seen.filter((e) => kindOf(e) === 'approval.answered')).toHaveLength(1);
   });
 
+  it("a reopened conversation's history is not told to an observer, and what happens next is", async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
+    const first = client();
+    const sessionId = (await first.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await first.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(first.events(), 'turn.ended'), 'the turn to end');
+    await hub.closeAll();
+
+    hub = new SessionHub({ config: testConfig(), roots: [root] });
+    const seen: (string | undefined)[] = [];
+    hub.observe((e) => seen.push(kindOf(e)));
+    const a = client();
+    await a.result('session.open', { cwd, mode: 'chat', resume: sessionId });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the history to arrive');
+    expect(seen.filter((kind) => kind?.startsWith('turn.'))).toEqual([]);
+
+    await a.result('turn.submit', { sessionId, text: 'again' });
+    await waitFor(() => (ended(a.events()) === 2 ? true : undefined), 'the new turn to end');
+    expect(seen.filter((kind) => kind === 'turn.started' || kind === 'turn.ended')).toEqual([
+      'turn.started',
+      'turn.ended',
+    ]);
+  });
+
   it('an observer does not keep a conversation open', async () => {
     await hub.closeAll();
     hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 50 });

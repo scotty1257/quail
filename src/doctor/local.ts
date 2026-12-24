@@ -9,7 +9,9 @@ import {
   singleModelMessage,
 } from '../models/llamastart';
 import { type LocalModel, listLocalModels, missingLocalModel } from '../models/local';
+import { inDesktopApp } from '../util/inapp';
 import type { Check } from './check';
+import { inTerminalPane } from './inapp';
 
 /**
  * quail's own llama-server, when some role uses a `local/…` model: the binary, the models folder (and that each
@@ -17,7 +19,11 @@ import type { Check } from './check';
  * quail starts it when a session needs it. Nothing when no role uses it. `findBin` stands in for the PATH search
  * (tests).
  */
-export async function localChecks(config: Config, o: { findBin?: () => string | undefined } = {}): Promise<Check[]> {
+export async function localChecks(
+  config: Config,
+  o: { findBin?: () => string | undefined; inApp?: boolean } = {},
+): Promise<Check[]> {
+  const inApp = o.inApp ?? inDesktopApp();
   const roles = Object.entries(config.models)
     .filter(([, m]) => m && managedLocal(config, m))
     .map(([role]) => role);
@@ -27,16 +33,19 @@ export async function localChecks(config: Config, o: { findBin?: () => string | 
   const url = `http://127.0.0.1:${local.port}`;
   const list = await readModelList(local.port);
   if (list && 'single' in list) {
-    if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()));
+    if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)(), inApp));
     out.push({
       name: 'Local server',
       status: 'fail',
       detail: `${url} · serves one model (${list.single}), not the folder in [local] models`,
-      fix: singleModelMessage(local.port, list.single).replace(/^.*: stop it/, 'Stop it'),
+      fix: inApp
+        ? `Run ${inTerminalPane('pkill llama-server')} so Quail starts one that serves every model, or set another Port in Settings ▸ Local server`
+        : singleModelMessage(local.port, list.single).replace(/^.*: stop it/, 'Stop it'),
     });
     return out;
   }
-  if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()), await modelsCheck(config, roles));
+  if (local.start)
+    out.push(binaryCheck((o.findBin ?? findLlamaServer)(), inApp), await modelsCheck(config, roles, inApp));
   const health = await llamaHealth(local.port);
   const used = roles.join(', ');
   if (health === 'ok') out.push({ name: 'Local server', status: 'ok', detail: `${url} · running · ${used}` });
@@ -53,24 +62,28 @@ export async function localChecks(config: Config, o: { findBin?: () => string | 
       name: 'Local server',
       status: 'fail',
       detail: `${url} · not running (used for ${used})`,
-      fix: 'Start llama-server on that port, or set [local] start = true to let quail start it',
+      fix: inApp
+        ? 'Turn on Start llama-server if it is not running in Settings ▸ Local server'
+        : 'Start llama-server on that port, or set [local] start = true to let quail start it',
     });
   return out;
 }
 
-function binaryCheck(bin: string | undefined): Check {
+function binaryCheck(bin: string | undefined, inApp: boolean): Check {
   return bin
     ? { name: 'llama-server', status: 'ok', detail: bin }
     : {
         name: 'llama-server',
         status: 'fail',
         detail: 'not found on PATH',
-        fix: 'brew install llama.cpp, or set [local] start = false and run a server yourself',
+        fix: inApp
+          ? `Run ${inTerminalPane('brew install llama.cpp')}`
+          : 'brew install llama.cpp, or set [local] start = false and run a server yourself',
       };
 }
 
 /** The models folder: it exists, and every role's `local/<id>` is one of its models (or the running server's). */
-async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
+async function modelsCheck(config: Config, roles: string[], inApp: boolean): Promise<Check> {
   const folder = config.local.models;
   const models = await listLocalModels(config);
   if (!models.length && !existsSync(modelsFolderPath(config.local)))
@@ -78,31 +91,36 @@ async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
       name: 'Local models',
       status: 'fail',
       detail: `${folder} doesn't exist`,
-      fix: 'Put your GGUF models there, or set [local] models in the config to the folder that has them',
+      fix: `Put your GGUF models there, or set ${inApp ? 'Models folder in Settings ▸ Local server' : '[local] models in the config'} to the folder that has them`,
     };
   const missing = roles
     .map((role) => [role, config.models[role as keyof Config['models']].slice('local/'.length)] as const)
     .filter(([, id]) => missingLocalModel(id, models, folder));
+  const ids = models.map((m) => m.id).join(', ');
   if (missing.length)
     return {
       name: 'Local models',
       status: 'fail',
       detail: `not in ${folder}: ${missing.map(([role, id]) => `${role}: local/${id}`).join(', ')}`,
       fix: models.length
-        ? `Use one of ${models.map((m) => m.id).join(', ')} (local/<name>), or put the GGUF in ${folder}`
+        ? `${inApp ? `Choose one of ${ids} in Settings ▸ Models` : `Use one of ${ids} (local/<name>)`}, or put the GGUF in ${folder}`
         : `Put the GGUF in ${folder}: a file there is local/<file name>, a folder of one is local/<folder name>`,
     };
   const detail = `${folder} · ${models.map(describe).join(', ')}`;
   // The router reads the folder when it starts: a projector put there since is on disk but not in use.
   const unseen = models.filter((m) => m.projector && m.vision === false).map((m) => m.id);
-  if (unseen.length)
-    return {
-      name: 'Local models',
-      status: 'warn',
-      detail,
-      fix: `${listed(unseen)} ${unseen.length > 1 ? 'have vision projectors' : 'has a vision projector'} the running server didn't load: restart llama-server (pkill llama-server; quail starts it again) so ${unseen.length > 1 ? 'they' : 'it'} can see images`,
-    };
+  if (unseen.length) return { name: 'Local models', status: 'warn', detail, fix: unseenProjectors(unseen, inApp) };
   return { name: 'Local models', status: 'ok', detail };
+}
+
+/** What to do about models whose vision projector the running server started without. */
+function unseenProjectors(ids: string[], inApp: boolean): string {
+  const many = ids.length > 1;
+  const what = `${listed(ids)} ${many ? 'have vision projectors' : 'has a vision projector'} the running server didn't load`;
+  const them = many ? 'they' : 'it';
+  return inApp
+    ? `${what}. Run ${inTerminalPane('pkill llama-server')}: Quail starts it again, and then ${them} can see images`
+    : `${what}: restart llama-server (pkill llama-server; quail starts it again) so ${them} can see images`;
 }
 
 /** `a`, `a and b`, `a, b and c`. */
