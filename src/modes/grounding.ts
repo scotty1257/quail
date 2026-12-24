@@ -1,5 +1,8 @@
 import type { Message } from 'ollama';
+import { isHarnessMessage } from '../agent/kind';
+import type { StoredMessage } from '../agent/request';
 import type { AgentEvent } from '../agent/session';
+import { splitInput, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
 import { truncate } from '../tools/registry';
@@ -35,6 +38,27 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
 }
 
 /**
+ * What a search may be planned from: what the owner typed, and the answers. A query leaves the machine, so it must not
+ * carry a letter or a log that was piped in, nor the calendar in a briefing. An answer can repeat those, so once there
+ * is such a message in the conversation, the answers are left out too.
+ */
+function saidSoFar(history: readonly Message[]): { role: string; content: string }[] {
+  const messages = history.filter((m) => m.role === 'user' || m.role === 'assistant');
+  const typed = (m: Message) => typedWords((m as StoredMessage).ownWords).trim();
+  const answersToo = messages.every((m) => m.role !== 'user' || isHarnessMessage(m) || onlyTyped(m));
+  return messages
+    .filter((m) => m.role === 'user' || answersToo)
+    .map((m) => ({ role: m.role, content: m.role === 'user' ? typed(m) : m.content }))
+    .filter((m) => m.content);
+}
+
+/** Whether all of a message is the owner's typing: nothing piped in, and not one that quail or a command file wrote. */
+function onlyTyped(m: Message): boolean {
+  const { ownWords } = m as StoredMessage;
+  return typeof ownWords === 'string' && !splitInput(ownWords).input;
+}
+
+/**
  * Small models answer factual questions confidently and wrongly. Before answering, a fast
  * model decides whether the question depends on facts worth checking, and writes a query.
  */
@@ -45,8 +69,7 @@ async function planSearch(
   mode: 'auto' | 'always',
   signal?: AbortSignal,
 ): Promise<SearchPlan> {
-  const recent = history
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+  const recent = saidSoFar(history)
     .slice(-4)
     .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
     .join('\n');
@@ -74,7 +97,10 @@ async function planSearch(
   }
 }
 
-/** Search, read the top pages, and build a numbered source block for the prompt. Yields UI events. */
+/**
+ * Search, read the top pages, and build a numbered source block for the prompt. Yields UI events. `input` is what the
+ * owner typed; with nothing typed there is nothing to search for.
+ */
 export async function* groundTurn(
   c: Config,
   input: string,
@@ -82,7 +108,7 @@ export async function* groundTurn(
   mode: 'auto' | 'always',
   signal: AbortSignal,
 ): AsyncGenerator<AgentEvent, string | undefined> {
-  if (!searchProvider(c)) return;
+  if (!input.trim() || !searchProvider(c)) return;
   const id = 'ground';
   // Deciding whether to search is quiet; only an actual search shows up in the transcript.
   let plan: SearchPlan;

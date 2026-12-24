@@ -1,6 +1,8 @@
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
+import { inputBlock, untypedBlock } from '../src/attachments';
 import { FakeOllama } from './fake-ollama';
 import { realTempDir } from './helpers';
 
@@ -86,6 +88,46 @@ describe('groundTurn', () => {
   });
 });
 
+describe('what a search is planned from', () => {
+  const LETTER = 'My wife Clara is moving to Lisbon in May.';
+  const typed = (content: string, ownWords = content) => ({ role: 'user', kind: 'owner', content, ownWords });
+  const said = (content: string) => ({ role: 'assistant', content });
+
+  /** What the fast model is shown when it plans the search for `input` after `history`; undefined when it isn't asked. */
+  async function shown(input: string, history: object[]): Promise<string | undefined> {
+    const { complete } = await import('../src/llm/client');
+    vi.mocked(complete).mockClear();
+    await groundTurn(DEFAULTS, input, history as Message[], 'always', new AbortController().signal).next();
+    return vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
+  }
+
+  it('is the typed messages and the answers to them', async () => {
+    const history = [typed('<context>\nnow\n</context>\n\nwho runs Acme?', 'who runs Acme?'), said('Jane Doe.')];
+    expect(await shown('how old is she?', history)).toBe(
+      'Conversation so far:\nuser: who runs Acme?\nassistant: Jane Doe.\n\nLatest message: how old is she?',
+    );
+  });
+
+  it('is never piped text, nor an answer that may repeat it', async () => {
+    const piped = typed(`sum up${inputBlock(LETTER)}`);
+    const alone = typed(LETTER, untypedBlock(LETTER));
+    for (const first of [piped, alone]) {
+      const plan = await shown('any news today?', [first, said('Clara moves in May.')]);
+      expect(plan).toContain('any news today?');
+      expect(plan).not.toMatch(/Clara|Lisbon/);
+    }
+  });
+
+  it('is never a message quail wrote, such as the briefing', async () => {
+    const briefing = { role: 'user', kind: 'owner', content: 'My briefing.\n<today>\nDentist at 9\n</today>' };
+    expect(await shown('any news today?', [briefing, said('Good morning.')])).not.toContain('Dentist');
+  });
+
+  it('is nothing at all when nothing was typed', async () => {
+    expect(await shown('', [])).toBeUndefined();
+  });
+});
+
 /** A chat session with grounding on ('always'), a fake model server, and the search stub above. */
 const fake = new FakeOllama();
 
@@ -106,7 +148,7 @@ beforeEach(async () => {
   vi.mocked(search).mockClear();
 });
 
-async function chatTurn(tainted: boolean): Promise<AgentEvent[]> {
+async function chatTurn(tainted: boolean, ownWords?: string): Promise<AgentEvent[]> {
   const { createSession } = await import('../src/modes');
   const config = {
     ...structuredClone(DEFAULTS),
@@ -122,6 +164,7 @@ async function chatTurn(tainted: boolean): Promise<AgentEvent[]> {
   for await (const ev of s.run('what is new in the news today?', {
     signal: new AbortController().signal,
     approve: async () => 'yes' as const,
+    ownWords,
   })) {
     events.push(ev);
   }
@@ -145,5 +188,15 @@ describe('automatic web search after the conversation read a secret', () => {
     const { search } = await import('../src/tools/web');
     expect(vi.mocked(search)).toHaveBeenCalled();
     expect(noticesOf(events).some((t) => t.includes('automatic web search'))).toBe(false);
+  });
+});
+
+describe('automatic web search for a message with piped text', () => {
+  it('is planned from the words that were typed', async () => {
+    const { complete } = await import('../src/llm/client');
+    vi.mocked(complete).mockClear();
+    await chatTurn(false, `what is new?${inputBlock('Dear Ann, Clara is moving to Lisbon.')}`);
+    const plan = vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
+    expect(plan).toBe('Latest message: what is new?');
   });
 });

@@ -924,7 +924,7 @@ export function createSession(o: {
       };
       return context;
     }
-    const grounded = yield* groundTurn(s.config, input, s.conversation.view.messages, s.grounding, signal);
+    const grounded = yield* groundTurn(s.config, typed, s.conversation.view.messages, s.grounding, signal);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
 
