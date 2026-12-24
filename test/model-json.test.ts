@@ -225,6 +225,12 @@ describe('a command for ??', () => {
     `curl -s localhost:3000/run -d '\n{"command": "reboot"}\n'`,
     `curl -s localhost:3000/run -d @- <<EOF\n{"command": "reboot"}\nEOF`,
     `The server takes {"command": "reboot"}, for example.`,
+    // The quote that is still open can be lines away.
+    `curl -s localhost:3000/run -d '[\n{"command": "reboot"}\n]'`,
+    `curl -s localhost:3000/run -d'[\n{"command": "reboot"}\n]'`,
+    `printf '%s' '{"x": 1}\n{"command": "reboot"}' | nc localhost 9000`,
+    `node -e "\n// it's sent as it is\nsend(\n{"command": "reboot"})"`,
+    `echo "say \\"hi\\" to\n{"command": "reboot"}"`,
   ])('is never taken from the data that a command sends, or from the middle of a line: %s', async (reply) => {
     expect((await suggested(reply)).command).toBe('');
     expect((await suggested(`\`\`\`sh\n${reply}\n\`\`\``)).command).toBe('');
@@ -232,7 +238,11 @@ describe('a command for ??', () => {
 
   it('is read from JSON that starts a line, whatever the model wrote around it', async () => {
     const answer = '{"command": "ls -la", "explanation": "Lists the files"}';
-    for (const reply of [`Sure!\n${answer}`, `Here it is:\n\n\`\`\`json\n  ${answer}\n\`\`\`\nIt lists the files.`])
+    for (const reply of [
+      `Sure!\n${answer}`,
+      `Here it is:\n\n\`\`\`json\n  ${answer}\n\`\`\`\nIt lists the files.`,
+      `Here's what you're after, and it's the users' own 'ls' with "-la":\n${answer}`,
+    ])
       expect(await suggested(reply)).toEqual({ command: 'ls -la', explanation: 'Lists the files' });
     const sends = `{"command": "curl localhost -d '{\\"command\\": \\"reboot\\"}'", "explanation": "Reboots"}`;
     expect((await suggested(sends)).command).toBe(`curl localhost -d '{"command": "reboot"}'`);

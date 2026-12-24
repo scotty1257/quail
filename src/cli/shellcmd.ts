@@ -50,8 +50,10 @@ Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing ||
 const JSON_ANSWER = /^\s*\{\s*["}]|\{\s*["']?(?:command|explanation)["']?\s*:/;
 /** What stands before the answer's JSON: nothing, or whole lines. */
 const WHOLE_LINES = /(?:^|\n)\s*$/;
-/** An open quote or a here-document before it: the JSON is then data that a command sends. */
-const OPENS_DATA = /<<|['"]\s*$/;
+/** An apostrophe (`Here's`, `the users' own`), and a quoted text with both its quotes. */
+const CLOSED_QUOTES = /(?<=\p{L})'(?=[\p{L} ,.])|'[^']*'|"(?:[^"\\]|\\.)*"/gsu;
+/** Whether a quote or a here-document is still open after `text`: what follows is then data that a command sends. */
+const opensData = (text: string) => /<</.test(text) || /['"]/.test(text.replace(CLOSED_QUOTES, ''));
 /** The start of a JSON array. The shell's own `[ "$a" = b ]` has a space after the bracket, and no comma. */
 const JSON_ARRAY = /^\s*\[(?:["'{\]\n]|\["|\s*\{|\s*"[^"]*"\s*,)/;
 
@@ -68,7 +70,7 @@ function readSuggestion(raw: string): { command: string; explanation: string } {
   const at = text.search(JSON_ANSWER);
   if (at < 0) return { command: text.trim().split('\n')[0], explanation: '' };
   const before = text.slice(0, at);
-  const isAnswer = WHOLE_LINES.test(before) && !OPENS_DATA.test(before);
+  const isAnswer = WHOLE_LINES.test(before) && !opensData(before);
   const read = isAnswer ? jsonObjectIn(text.slice(at)) : undefined;
   const j = doubtIn(read) ? undefined : read;
   const field = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
