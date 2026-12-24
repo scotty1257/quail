@@ -37,32 +37,82 @@ function placesIn(lines: string[]): string[][] {
   });
 }
 
+/** A text as newInPlace compares it: the blocks around each line, and all its lines but the placeholders `at`. */
+function readBlocks(lines: string[], at: number[]) {
+  const places = placesIn(lines);
+  const placeholders = new Set(at);
+  const code = lines.map((l, i) => (placeholders.has(i) ? '' : l.trim()));
+  const read = new Map<string, string[]>();
+  /** The code in the block that `place` names, however deep. */
+  const codeIn = (place: string[]) => {
+    const key = JSON.stringify(place);
+    const found = read.get(key) ?? code.filter((l, i) => l && isWithin(places[i], place));
+    read.set(key, found);
+    return found;
+  };
+  return { places, code: new Set(code), codeIn };
+}
+
+const isWithin = (place: string[], block: string[]) => block.every((name, depth) => place[depth] === name);
+
 /**
  * Which of the lines `at` of `lines` were not in the same place among the lines `oldAt` of `oldLines`, or are there
- * more often now. A block that only one of the texts has doesn't count: it was renamed, or put around the line.
+ * more often now. A block that only one of the texts has may be one of the other's under a new name, or be put around
+ * the line: then the code beside the line tells whether it was there (isTheSame).
  */
 export function newInPlace(lines: string[], at: number[], oldLines: string[], oldAt: number[]): Set<number> {
-  const [now, old] = [placesIn(lines), placesIn(oldLines)];
-  const names = [now, old].map((places) => new Set(places.flat()));
+  const [now, old] = [readBlocks(lines, at), readBlocks(oldLines, oldAt)];
+  const names = [now, old].map(({ places }) => new Set(places.flat()));
   // The blocks around a line by the names from the outermost on, so a method of one class isn't taken for another's.
   const blocksOf = (place: string[]) => {
     const known = place.filter((name) => names.every((n) => n.has(name)));
-    return known.map((_, i) => JSON.stringify(known.slice(0, i + 1)));
+    return known.map((_, i) => known.slice(0, i + 1));
   };
-  const blocks = [now, old].map((places) => new Set(places.flatMap(blocksOf)));
-  const keyOf = (line: string, place: string[]) =>
-    `${blocksOf(place).findLast((block) => blocks.every((b) => b.has(block))) ?? ''} ${line.trim()}`;
-  const left = new Map<string, number>();
+  const blocks = [now, old].map(({ places }) => new Set(places.flatMap(blocksOf).map((b) => JSON.stringify(b))));
+  /** The innermost block around a line that both texts have. */
+  const blockInBoth = (place: string[]) =>
+    blocksOf(place).findLast((block) => blocks.every((b) => b.has(JSON.stringify(block)))) ?? [];
+  const isInBoth = (place: string[]) => blockInBoth(place).at(-1) === place.at(-1);
+
+  /** The blocks that only the old text has, when some of their code is nowhere in the new one. */
+  let cut: string[][] | undefined;
+  const cutBlocks = () => {
+    const gone = new Map(old.places.filter((p) => !isInBoth(p)).map((p) => [JSON.stringify(p), p]));
+    return [...gone.values()].filter((p) => old.codeIn(p).some((l) => !now.code.has(l)));
+  };
+  /**
+   * Whether a placeholder in the block `place` can be the one that the old block `was` had. When a block has another
+   * name now, or was put around the line or taken away, its code tells: at least half of it is still beside the
+   * placeholder, and less of any block that was cut. With as much of one of those, `place` may be that one, and the
+   * placeholder stands for its code (#517).
+   */
+  const isTheSame = (place: string[], was: string[]) => {
+    if (isInBoth(place) && isInBoth(was)) return true;
+    const code = new Set(now.codeIn(place));
+    const kept = (block: string[]) => old.codeIn(block).filter((l) => code.has(l)).length;
+    const own = kept(was);
+    cut ??= cutBlocks();
+    if (isInBoth(was)) return cut.every((block) => kept(block) < own);
+    // Without any code of its own, a block that was taken away can't be told from one that was removed.
+    if (own * 2 < old.codeIn(was).length || (own === 0 && isInBoth(place))) return false;
+    return cut.every((block) => kept(block) < own || isWithin(was, block) || isWithin(block, was));
+  };
+
+  const keyOf = (line: string, place: string[]) => `${JSON.stringify(blockInBoth(place))} ${line.trim()}`;
+  const left = new Map<string, string[][]>();
   for (const i of oldAt) {
-    const key = keyOf(oldLines[i], old[i]);
-    left.set(key, (left.get(key) ?? 0) + 1);
+    const key = keyOf(oldLines[i], old.places[i]);
+    const places = left.get(key);
+    if (places) places.push(old.places[i]);
+    else left.set(key, [old.places[i]]);
   }
   return new Set(
     at.filter((i) => {
-      const key = keyOf(lines[i], now[i]);
-      const count = left.get(key) ?? 0;
-      left.set(key, count - 1);
-      return count <= 0;
+      const place = now.places[i];
+      const were = left.get(keyOf(lines[i], place)) ?? [];
+      const from = were.findIndex((was) => isTheSame(place, was));
+      if (from >= 0) were.splice(from, 1);
+      return from < 0;
     }),
   );
 }

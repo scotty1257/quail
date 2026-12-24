@@ -157,6 +157,37 @@ describe('a placeholder that the file has in another place', () => {
       ['function f(x) {', `  ${REST}`, `  ${REST}`, '  return x;', '}'],
     ],
     ['more of the top level', 'a.js', [REST, 'a();', 'b();'], [REST, 'a();', REST]],
+    // The function that had the placeholder goes, and another gets a new name and the placeholder (#517).
+    [
+      'part of a JavaScript function that gets another name',
+      'a.js',
+      ['function a() {', `  ${REST}`, '  b();', '}', 'function f(x) {', '  y(x);', '  return x;', '}'],
+      ['function g(x) {', '  y(x);', `  ${REST}`, '}'],
+    ],
+    [
+      'the code of a JavaScript function that gets another name',
+      'a.js',
+      ['function a() {', `  ${REST}`, '}', 'function f(x) {', '  y(x);', '  return x;', '}'],
+      ['function g(x) {', `  ${REST}`, '}'],
+    ],
+    [
+      'the code around a JavaScript function that goes',
+      'a.js',
+      ['function a() {', `  ${REST}`, '}', 'b();', 'c();'],
+      [REST, 'c();'],
+    ],
+    [
+      'the code of a JavaScript function, where the one at the top level goes',
+      'a.js',
+      [REST, 'function f(x) {', '  y(x);', '  return x;', '}'],
+      ['function g(x) {', `  ${REST}`, '}'],
+    ],
+    [
+      'part of a Python function that gets another name',
+      'a.py',
+      ['def s(x):', '    ...', '', 'def f(x):', '    y = 1', '    z = 2', '    return x'],
+      ['def g(x):', '    y = 1', '    ...', '    return x'],
+    ],
   ])('is refused in place of %s', async (_, name, before, after) => {
     for (const end of ['\n', '\r\n']) {
       const [old, now] = [before, after].map((lines) => text(...lines).replaceAll('\n', end));
@@ -189,6 +220,36 @@ describe('a placeholder that the file has in another place', () => {
       'a.py',
       ['class A:', '    def a(self):', '        return 1', '', 'class B(Protocol):', '    x: int'],
       ['class A(Protocol):', '    def s(self):', '        ...', '', 'class B:', '    def a(self):', '        return 1'],
+    ],
+    [
+      'in a function that gets another name, where another one goes',
+      'a.js',
+      ['function f(x) {', `  ${REST}`, '  return x;', '}', 'function a() {', '  b();', '}'],
+      ['function g(x) {', `  ${REST}`, '  return x;', '}'],
+    ],
+    [
+      'in a function that gets another name, as another one does',
+      'a.js',
+      ['function f(x) {', `  ${REST}`, '}', 'function a() {', '  b();', '}'],
+      ['function g(x) {', `  ${REST}`, '}', 'function c() {', '  b();', '}'],
+    ],
+    [
+      'in a method that gets another name with its class',
+      'a.ts',
+      ['class A {', '  read() {', `    ${REST}`, '    a();', '  }', '}'],
+      ['class B {', '  load() {', `    ${REST}`, '    a();', '  }', '}'],
+    ],
+    [
+      'in a block that is put around it',
+      'a.js',
+      ['a();', REST, 'b();', 'c();'],
+      ['a();', 'function f() {', `  ${REST}`, '}', 'b();', 'c();'],
+    ],
+    [
+      'in a block that is taken away',
+      'a.js',
+      ['a();', 'function f() {', `  ${REST}`, '  b();', '}'],
+      ['a();', REST, 'b();'],
     ],
     [
       'in a function that gets a parameter',
