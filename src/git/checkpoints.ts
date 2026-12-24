@@ -332,7 +332,7 @@ export class Checkpoints {
     const untracked = await this.excludeBigFiles();
     const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
     await this.dropOldSpellings(untracked);
-    const adopted = [...this.adopted.keys()].filter((p) => existsSync(join(this.cwd, p)));
+    const adopted = [...this.adopted.keys()].filter((p) => existsSync(join(this.cwd, p)) && this.gitCanAdd(p));
     // Adopted files are ignored ones, so they are listed by name, without the ignore rules.
     for (const chunk of chunks(adopted)) {
       const add = ['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk];
@@ -822,6 +822,7 @@ export class Checkpoints {
       this.noteOnDisk(rel);
       // After a failed snapshot the last checkpoint is another turn's: it is not amended with what is there now.
       if (!cp || !base || this.failed || this.adopted.has(rel)) return;
+      if (!this.gitCanAdd(rel)) return;
       try {
         if ((await this.git(['--literal-pathspecs', 'ls-files', '-z', '--', rel])).stdout) return; // already held
         await this.git(['check-ignore', '-q', '--no-index', '--', rel]); // throws if not ignored
@@ -1474,6 +1475,16 @@ export class Checkpoints {
   private inNestedRepo(rel: string): boolean {
     const parts = rel.split('/');
     return parts.some((_, i) => existsSync(join(this.cwd, ...parts.slice(0, i + 1), '.git')));
+  }
+
+  /**
+   * Whether `git add` takes the file at `rel` by its name. It refuses one in a repository of its own and one in a
+   * folder that is a symlink, and all it was given with it: naming one would fail every snapshot from then on.
+   */
+  private gitCanAdd(rel: string): boolean {
+    const folders = withParents(rel).slice(0, -1);
+    const isLink = (folder: string) => !!lstatSync(join(this.cwd, folder), { throwIfNoEntry: false })?.isSymbolicLink();
+    return !this.inNestedRepo(rel) && !folders.some(isLink);
   }
 
   /** Files that differ between a checkpoint and the current work tree. */

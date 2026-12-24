@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, rewindReport, type Untouched } from '../src/git/checkpoints';
@@ -163,6 +172,51 @@ describe('a rewind in a project with a nested repository (#191)', () => {
     const first = await cps.snapshot('t', 0);
     writeFileSync(join(cwd, 'a.txt'), 'two');
     expect(await cps.restore(first!)).toEqual({ changed: ['M\ta.txt'], untouched: NONE });
+  });
+});
+
+describe('an ignored file in a nested repository that a file tool of quail edits', () => {
+  it('stops neither the next checkpoints nor a rewind', async () => {
+    const { cwd, cps, first } = await project('rw-nested-ignored');
+    writeFileSync(join(cwd, 'app', '.gitignore'), '.env\n');
+    writeFileSync(join(cwd, 'app', '.env'), 'KEY=old');
+    await cps.adoptIgnored(join(cwd, 'app', '.env'));
+    await toolCall(cps, () => writeFileSync(join(cwd, 'app', '.env'), 'KEY=new'));
+    await cps.settle();
+    expect(await cps.snapshot('next', 1)).toBeDefined();
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    await cps.restore(first);
+    expect([read(cwd, 'a.txt'), read(cwd, 'app', '.env')]).toEqual(['one', 'KEY=new']);
+  });
+});
+
+describe('an ignored file that a file tool of quail edits, in a folder that is something else later', () => {
+  /** What takes the place of the folder `conf`, which is gone. */
+  const places: [string, (cwd: string) => void][] = [
+    ['a link to a folder', (cwd) => symlinkSync('app', join(cwd, 'conf'))],
+    ['a git repository', (cwd) => nestedRepo(cwd, 'conf')],
+  ];
+
+  it.each(places)('stops neither the next checkpoints nor a rewind when it is %s', async (_what, place) => {
+    const { cwd, cps } = await project('rw-adopted-folder');
+    mkdirSync(join(cwd, 'conf'));
+    writeFileSync(join(cwd, 'conf', '.env'), 'KEY=old');
+    writeFileSync(join(cwd, '.gitignore'), '.env\n');
+    await cps.snapshot('edits it', 1);
+    await cps.adoptIgnored(join(cwd, 'conf', '.env'));
+    await toolCall(cps, () => writeFileSync(join(cwd, 'conf', '.env'), 'KEY=new'));
+    await cps.settle();
+    rmSync(join(cwd, 'conf'), { recursive: true });
+    await cps.snapshot('without the folder', 2);
+    place(cwd);
+    writeFileSync(join(cwd, 'conf', '.env'), 'KEY=mine');
+    const last = await cps.snapshot('with the other one', 3);
+    expect(last).toBeDefined();
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    await cps.restore(last!);
+    expect([read(cwd, 'a.txt'), read(cwd, 'conf', '.env')]).toEqual(['one', 'KEY=mine']);
   });
 });
 
