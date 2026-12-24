@@ -544,7 +544,9 @@ describe('quail web options', () => {
       port: 9000,
       host: '0.0.0.0',
     });
-    expect(typeof webServeOptions(config, { port: 'eighty' })).toBe('string');
+    // An empty one too: read as a number it is 0, which listens on a random port.
+    for (const port of ['eighty', '', '65536', '80.5'])
+      expect(webServeOptions(config, { port }), port).toMatch(/Not a port: .*0 to 65535/);
     config.web.origin = '';
     expect(webServeOptions(config, {})).toMatch(/web\.origin/);
   });

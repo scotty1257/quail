@@ -4,6 +4,7 @@ import { theme } from '../style';
 import { tildify } from '../util/format';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { readPort } from './flags';
 import { startMcpServers } from './mcp';
 
 const DEFAULT_PORT = 4317;
@@ -18,11 +19,7 @@ function servePort({ rest, values }: CliArgs): number | string {
   if (word !== undefined && flag !== undefined && word !== flag)
     return `Two ports given, ${word} and --port ${flag}. Give one of them.`;
   const given = flag ?? word;
-  if (given === undefined) return DEFAULT_PORT;
-  // Digits only: Number() reads an empty value as 0, which would pick a random port.
-  if (!/^\d+$/.test(given) || Number(given) > 65535)
-    return `Not a port: ${given || '""'}. Give a number from 0 to 65535 (0 picks a free port).`;
-  return Number(given);
+  return given === undefined ? DEFAULT_PORT : readPort(given);
 }
 
 /** `quail serve [port]`: the local HTTP API, with its token and auto-mode policy printed once at start. */

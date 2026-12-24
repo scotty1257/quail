@@ -6,6 +6,7 @@ import { type AuthOptions, enrolmentLink } from '../web/auth';
 import { issueDeviceToken } from '../web/passkeys';
 import type { CliArgs } from './args';
 import { fail } from './fail';
+import { readPort } from './flags';
 
 /**
  * The passkey options for the configured address, or a sentence naming the setting to fix. The origin must be an
@@ -36,8 +37,8 @@ export function webServeOptions(
   config: Config,
   values: { port?: string; host?: string; origin?: string },
 ): { origin: string; port: number; host: string } | string {
-  const port = values.port === undefined ? config.web.port : Number(values.port);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) return `Not a port: ${values.port}. Give --port a number.`;
+  const port = readPort(values.port ?? String(config.web.port));
+  if (typeof port === 'string') return port;
   const auth = authOptionsFor(values.origin ?? config.web.origin);
   if (typeof auth === 'string') return auth;
   return { origin: auth.origin, port, host: values.host ?? '127.0.0.1' };
