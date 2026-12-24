@@ -4,6 +4,7 @@ import type { StoredMessage } from '../agent/request';
 import { typedWords } from '../attachments';
 import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
+import { jsonObjectIn } from '../llm/nearjson';
 import { remoteModel } from '../llm/providers';
 import * as store from '../store/db';
 import { folded } from '../store/match';
@@ -164,18 +165,14 @@ async function findDuplicate(
       },
     ],
   }).catch(() => '');
-  try {
-    const j = JSON.parse(raw) as { match: number; relation: string };
-    if (j.relation !== 'duplicate' && j.relation !== 'update') return;
-    // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
-    // duplicate is recoverable, so the closest candidate is used for a bad index only when it is the sole one.
-    const hit = candidates[j.match - 1] ?? (candidates.length === 1 ? candidates[0] : undefined);
-    if (!hit) return;
-    const { embedding: _e, ...memory } = hit;
-    return { memory, relation: j.relation };
-  } catch {
-    return;
-  }
+  const j = jsonObjectIn(raw);
+  if (j?.relation !== 'duplicate' && j?.relation !== 'update') return;
+  // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
+  // duplicate is recoverable, so the closest candidate is used for a bad index only when it is the sole one.
+  const hit = candidates[Number(j.match) - 1] ?? (candidates.length === 1 ? candidates[0] : undefined);
+  if (!hit) return;
+  const { embedding: _e, ...memory } = hit;
+  return { memory, relation: j.relation };
 }
 
 /** What saving a fact did: a new memory, one that replaced an older memory, or nothing because it was known. */
@@ -375,20 +372,16 @@ export async function suggestMemories(
       { role: 'user', content: transcript },
     ],
   });
-  try {
-    const facts = (JSON.parse(raw) as { facts: unknown }).facts;
-    if (!Array.isArray(facts)) return [];
-    const out: string[] = [];
-    for (const f of facts) {
-      if (out.length === limit) break;
-      const fact = typeof f === 'string' ? f.trim() : '';
-      if (fact.length <= 3 || soundsOneOff(fact, c.userName)) continue;
-      if (out.some((o) => sameFact(o, fact, c.userName))) continue;
-      if (remembered.some((m) => sameFact(m.text, fact, c.userName))) continue;
-      out.push(fact);
-    }
-    return out;
-  } catch {
-    return [];
+  const facts = jsonObjectIn(raw)?.facts;
+  if (!Array.isArray(facts)) return [];
+  const out: string[] = [];
+  for (const f of facts) {
+    if (out.length === limit) break;
+    const fact = typeof f === 'string' ? f.trim() : '';
+    if (fact.length <= 3 || soundsOneOff(fact, c.userName)) continue;
+    if (out.some((o) => sameFact(o, fact, c.userName))) continue;
+    if (remembered.some((m) => sameFact(m.text, fact, c.userName))) continue;
+    out.push(fact);
   }
+  return out;
 }

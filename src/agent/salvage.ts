@@ -58,11 +58,14 @@ export function stoppedAt(s: LengthStop): string {
   return s.by === 'cap' ? `hit the ${s.tokens}-token limit` : `filled the ${s.tokens}-token context window`;
 }
 
-/** What the human can do so a reply isn't stopped again: the setting or command for that limit. */
+/**
+ * What the human can do so a reply isn't stopped again: the setting for that limit. Not /compact: the turn is still
+ * running, and quail makes room by itself before its next step.
+ */
 export function stopRemedy(s: LengthStop): string {
   return s.by === 'cap'
     ? 'Raise watchdog.maxTokens if this keeps happening.'
-    : 'Run /compact, or raise [context] default in config.toml.';
+    : 'Raise [context] for this model in config.toml if this keeps happening.';
 }
 
 /** A JSON string value from `i` (just past its opening quote), decoded; `complete` is false when the text ran out. */

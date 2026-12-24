@@ -2231,21 +2231,26 @@ export class Session {
   }
 
   /**
-   * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
-   * headless run has no one to say it, so it is told which setting lets the run take more steps.
-   */
-  /**
    * Why an answer stops mid-sentence: the context window filling up, the decode cap (`watchdog.maxTokens`) or a
-   * limit the server set.
+   * limit the server set. /compact is named only when it has something to take out: an answer that is the whole
+   * conversation is summarized when the next message makes room for itself.
    */
   private cutOffAnswerNotice(stop: LengthStop | undefined): string {
-    if (stop?.by === 'window')
-      return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. Run /compact, then say "continue" to get the rest; or raise [context] default in config.toml.`;
+    if (stop?.by === 'window') {
+      const next = this.compactionPlan()
+        ? 'Run /compact, then say "continue" to get the rest; or raise [context] for this model in config.toml.'
+        : 'Say "continue" to get the rest, written from a summary of this answer. To keep all of it, raise [context] for this model in config.toml first.';
+      return `The answer stopped because the conversation filled the ${stop.tokens}-token context window, and may be cut off. ${next}`;
+    }
     const cap = this.config.watchdog.maxTokens;
     const limit = cap > 0 ? `the ${cap}-token limit (watchdog.maxTokens in config.toml)` : "the server's token limit";
     return `The answer stopped at ${limit} and may be cut off. Say "continue" to get the rest.`;
   }
 
+  /**
+   * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
+   * headless run has no one to say it, so it is told which setting lets the run take more steps.
+   */
   private stepLimitNotice(opts: TurnOptions): string {
     const limit = this.config.maxSteps;
     if (opts.interactive) return `Reached the step limit (${limit}). Say "continue" to keep going.`;

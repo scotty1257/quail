@@ -1,4 +1,5 @@
 import type { Config, Mode } from '../config';
+import { jsonObjectIn } from '../llm/nearjson';
 import { getDb } from '../store/db';
 import { activeRecords } from '../store/memory';
 import { completeFast } from '../util/llm';
@@ -89,13 +90,8 @@ async function askForSections(c: Config, facts: string): Promise<Profile['sectio
 
 function parseSections(raw: unknown): Profile['sections'] | undefined {
   if (typeof raw !== 'string') return;
-  let j: Record<string, unknown>;
-  try {
-    j = JSON.parse(raw);
-  } catch {
-    return;
-  }
-  if (!j || typeof j !== 'object') return;
+  const j = jsonObjectIn(raw);
+  if (!j) return;
   const values = PROFILE_SECTIONS.map((k) => j[k]);
   if (values.some((v) => v !== undefined && typeof v !== 'string')) return;
   if (values.every((v) => v === undefined)) return;

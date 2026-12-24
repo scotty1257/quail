@@ -3,6 +3,7 @@ import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
 import { splitInput, stripContext } from '../attachments';
 import type { Config } from '../config';
+import { jsonObjectIn } from '../llm/nearjson';
 import { ftsQuery, getDb } from '../store/db';
 import { completeFast } from '../util/llm';
 import { looksSecret } from './secret';
@@ -98,12 +99,7 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
 
 function parseEpisode(raw: unknown): Pick<Episode, 'title' | 'summary' | 'topics'> | undefined {
   if (typeof raw !== 'string') return;
-  let j: { title?: unknown; summary?: unknown; topics?: unknown };
-  try {
-    j = JSON.parse(raw);
-  } catch {
-    return;
-  }
+  const j = jsonObjectIn(raw);
   if (typeof j?.title !== 'string' || typeof j.summary !== 'string' || !j.title.trim() || !j.summary.trim()) return;
   const topics = Array.isArray(j.topics)
     ? j.topics.filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => t.trim().toLowerCase())

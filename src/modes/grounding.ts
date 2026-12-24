@@ -5,6 +5,7 @@ import type { AgentEvent } from '../agent/session';
 import { LEADING_SUMMARY, splitInput, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { buildSources } from '../interaction/citations';
+import { jsonObjectIn } from '../llm/nearjson';
 import { fetchReadable, search, searchProvider, webHits } from '../tools/web';
 import { countOf } from '../util/count';
 import { completeFast } from '../util/llm';
@@ -95,12 +96,9 @@ async function planSearch(
       { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Latest message: ${input}` },
     ],
   });
-  try {
-    const j = JSON.parse(raw) as SearchPlan;
-    return { search: !!j.search && !!j.query?.trim(), query: String(j.query ?? '').trim() };
-  } catch {
-    return { search: false, query: '' };
-  }
+  const j = jsonObjectIn(raw);
+  const query = typeof j?.query === 'string' ? j.query.trim() : '';
+  return { search: !!j?.search && !!query, query };
 }
 
 /**

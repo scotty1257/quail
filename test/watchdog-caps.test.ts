@@ -32,6 +32,7 @@ async function session(o: { context?: number } = {}) {
     grounding: 'off',
     checkpoints: false,
     escalateAfter: 0,
+    local: { ...DEFAULTS.local, start: false },
     models: { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' },
   };
   config.providers = { ...config.providers, fake: { kind: 'llama-server', baseUrl: `${llama.base}/v1` } };
@@ -289,7 +290,7 @@ describe('a reply stopped for length', () => {
     expect(notice).toContain(
       "The model's reply filled the 131072-token context window in the middle of writing big.txt",
     );
-    expect(notice).toContain('Run /compact, or raise [context] default in config.toml.');
+    expect(notice).toContain('Raise [context] for this model in config.toml if this keeps happening.');
     expect(notice).not.toContain('watchdog.maxTokens');
     expect(sent()).toContain('Your reply filled the 131072-token context window. Lines 1–30 of big.txt were written.');
   });
@@ -320,7 +321,7 @@ describe('a reply stopped for length', () => {
     ];
     const evs = await run(s, 'edit a.txt');
     expect(notices(evs)).toContain(
-      "The model's reply filled the 131072-token context window in the middle of a edit_file call, so it wasn't run. Run /compact, or raise [context] default in config.toml.",
+      "The model's reply filled the 131072-token context window in the middle of a edit_file call, so it wasn't run. Raise [context] for this model in config.toml if this keeps happening.",
     );
     expect(sent()).toContain('your reply filled the 131072-token context window before the arguments were complete');
   });
@@ -331,7 +332,7 @@ describe('a reply stopped for length', () => {
       { content: 'The answer goes on and', doneReason: 'length', promptTokens: 130_000, decodeTokens: 1_000 },
     ];
     expect(notices(await run(full, 'explain'))).toContain(
-      'The answer stopped because the conversation filled the 131072-token context window, and may be cut off. Run /compact, then say "continue" to get the rest; or raise [context] default in config.toml.',
+      'The answer stopped because the conversation filled the 131072-token context window, and may be cut off. Say "continue" to get the rest, written from a summary of this answer. To keep all of it, raise [context] for this model in config.toml first.',
     );
     const capped = await session();
     llama.script = [
@@ -340,5 +341,52 @@ describe('a reply stopped for length', () => {
     expect(notices(await run(capped, 'explain'))).toContain(
       'The answer stopped at the 32768-token limit (watchdog.maxTokens in config.toml) and may be cut off. Say "continue" to get the rest.',
     );
+  });
+});
+
+describe('what the notice of an answer cut off by the window says to do', () => {
+  const summary = JSON.stringify({
+    task: 'a long list',
+    constraints: [],
+    decisions: [],
+    files: [],
+    progress: 'to 599',
+  });
+  const isSummary = (r: { messages?: { content?: unknown }[] }) =>
+    String(r.messages?.at(-1)?.content).includes('[compaction]');
+  /** A chat whose answer number `last` fills its 16384-token window; the ones before it are short. */
+  async function filledBy(last: number) {
+    const s = await session({ context: 16384 });
+    const list = Array.from({ length: 600 }, (_, i) => `Point ${i} is ${(i * 7919) % 1000}.`).join(' ');
+    let answers = 0;
+    llama.responder = (r) => {
+      if (isSummary(r)) return { content: summary };
+      if (++answers !== last) return { content: 'Done.', promptTokens: 6000, decodeTokens: 10 };
+      return { content: list, doneReason: 'length', promptTokens: 8000, decodeTokens: 8384 };
+    };
+    let evs: AgentEvent[] = [];
+    for (let i = 0; i < last; i++) evs = await run(s, `question ${i}: ${'and a few more words '.repeat(200)}`);
+    return { s, notice: notices(evs).find((t) => t.startsWith('The answer stopped')) };
+  }
+
+  it('leaves /compact out when this answer is the whole conversation: it would find nothing to do', async () => {
+    const { s, notice } = await filledBy(1);
+    expect(notice).toContain('Say "continue" to get the rest, written from a summary of this answer.');
+    expect(notice).not.toContain('/compact');
+    expect(await s.compact()).toBe('nothing');
+    // The step it names works: the model goes on from the summary.
+    const evs = await run(s, 'continue');
+    expect(evs.flatMap((e) => (e.type === 'text' ? [e.text] : [])).join('')).toBe('Done.');
+    const prompt = JSON.stringify(chats().at(-1)!.messages);
+    expect(prompt).toContain('conversation_summary');
+    expect(prompt).toContain('to 599');
+  });
+
+  it('names /compact when there are earlier turns, and it keeps the answer whole for "continue"', async () => {
+    const { s, notice } = await filledBy(3);
+    expect(notice).toContain('Run /compact, then say "continue" to get the rest');
+    expect(await s.compact()).toBe('compacted');
+    await run(s, 'continue');
+    expect(JSON.stringify(chats().at(-1)!.messages)).toContain('Point 599 is');
   });
 });

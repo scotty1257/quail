@@ -1,4 +1,5 @@
 import type { Config } from '../config';
+import { jsonObjectIn } from '../llm/nearjson';
 import { getDb } from '../store/db';
 import { sameName } from '../store/match';
 import { MEMORY_KINDS, type MemoryKind, type MemoryRecord, recordByUid } from '../store/memory';
@@ -68,13 +69,8 @@ export async function classifyFact(c: Config, text: string): Promise<FactShape> 
 }
 
 function parseShape(raw: string): FactShape {
-  let j: { kind?: unknown; sensitive?: unknown; entities?: unknown };
-  try {
-    j = JSON.parse(raw);
-  } catch {
-    return FALLBACK;
-  }
-  if (!j || typeof j !== 'object') return FALLBACK;
+  const j = jsonObjectIn(raw);
+  if (!j) return FALLBACK;
   if (!MEMORY_KINDS.includes(j.kind as MemoryKind) || typeof j.sensitive !== 'boolean') return FALLBACK;
   if (!Array.isArray(j.entities)) return FALLBACK;
   const entities = j.entities.flatMap((e: { name?: unknown; kind?: unknown }) =>
