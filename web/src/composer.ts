@@ -15,6 +15,8 @@ export interface ComposerState {
    * second conversation, and text typed now would vanish with home, so the box is read-only and keeps what it has.
    */
   held?: boolean;
+  /** An Enter waits for pictures: Escape stops it. */
+  waiting?: boolean;
   /** Shift+Tab has somewhere to go: the mode has a next approval step and no approval waits (approvalmode.ts). */
   cycle?: boolean;
   /** The caret is inside an open ``` block (codefence.ts insideFence): Enter adds a line, Tab indents. */
@@ -35,6 +37,7 @@ export type ComposerAction =
   | { type: 'openCommands' }
   | { type: 'pick' }
   | { type: 'closeMenu' }
+  | { type: 'stopSending' }
   | { type: 'cycleMode' }
   | { type: 'indent' }
   | { type: 'outdent' };
@@ -57,6 +60,7 @@ export function composerKey(
     if (e.key === 'Escape') return { type: 'closeMenu' };
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
   }
+  if (e.key === 'Escape' && state.waiting) return { type: 'stopSending' };
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
     if (state.text.trim() === '') return { type: 'ignore' };
     return { type: state.busy ? 'queue' : 'send' };

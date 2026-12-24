@@ -50,6 +50,12 @@ describe('composerKey', () => {
     expect(composerKey(key('Escape'), state({ menu: 'commands' }))).toEqual({ type: 'closeMenu' });
   });
 
+  it('Escape stops an Enter that waits for pictures, after an open menu', () => {
+    expect(composerKey(key('Escape'), state({ waiting: true }))).toEqual({ type: 'stopSending' });
+    expect(composerKey(key('Escape'), state({ waiting: true, inFence: true }))).toEqual({ type: 'stopSending' });
+    expect(composerKey(key('Escape'), state({ waiting: true, menu: 'files' }))).toEqual({ type: 'closeMenu' });
+  });
+
   it('while a conversation opens from home, no key acts, so the box keeps its text and nothing sends twice', () => {
     for (const k of [key('Enter'), key('Enter', { shiftKey: true }), key('/'), key('ArrowUp'), key('Tab')])
       expect(composerKey(k, state({ held: true, text: 'more' }))).toEqual({ type: 'none' });

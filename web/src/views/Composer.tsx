@@ -176,21 +176,18 @@ export const queuedLabel = (stopped: boolean): string =>
 /** The label, while Quail works, over the ones it does not send when done: Stop left them, or the engine closed. */
 const FOR_OWNER_LABEL = 'Not sent: press Send once Quail is done.';
 
-/**
- * How long the queue waits with nothing running before it is said to be stopped, in ms. Between two turns the engine
- * is idle for a moment too, and the label must not flash then.
- */
-const STOPPED_AFTER_MS = 200;
+/** How long something passing lasts before the page says it, in ms, so that a line about it does not flash. */
+const SAID_AFTER_MS = 200;
 
-/** Whether the queue is waiting for the owner: a stopped turn starts nothing after it, so what is queued stays. */
-function useQueueStopped(waiting: boolean): boolean {
-  const [stopped, setStopped] = useState(false);
+/** Whether `on` has held long enough to be said (SAID_AFTER_MS). */
+function useLasting(on: boolean): boolean {
+  const [lasting, setLasting] = useState(false);
   useEffect(() => {
-    if (!waiting) return setStopped(false);
-    const timer = setTimeout(() => setStopped(true), STOPPED_AFTER_MS);
+    if (!on) return setLasting(false);
+    const timer = setTimeout(() => setLasting(true), SAID_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [waiting]);
-  return waiting && stopped;
+  }, [on]);
+  return on && lasting;
 }
 
 /** What pressing a queued message, its Send or its ✕ does; each names it by its place in the queue. */
@@ -269,6 +266,19 @@ function QueuedList({
         ))}
       </ul>
     </>
+  );
+}
+
+/** What the box says while an Enter waits for pictures. */
+export const WAITING_FOR_PICTURES = 'Sends when its pictures are ready, unless you change it.';
+
+/** The line under the attached images while an Enter waits for the rest of them, with the way to stop it. */
+function WaitingToSend({ onStop }: { onStop: () => void }): ReactNode {
+  return (
+    <div className="composer-waiting">
+      <span>{WAITING_FOR_PICTURES}</span>
+      <Button variant="ghost" size="sm" label="Don’t send" onClick={onStop} />
+    </div>
   );
 }
 
@@ -564,7 +574,7 @@ export function Composer({
 }): ReactNode {
   const composer = useComposerController({ connection, onError, onDraftChange }, controller);
   composer.setContext({ sessionId, held, queue, queueIds, onSend });
-  const { text, attached, menu, rows, sections, selected, sends, suggestion } = useComposerSnapshot(composer);
+  const { text, attached, menu, rows, sections, selected, sends, waiting, suggestion } = useComposerSnapshot(composer);
   /**
    * The attachment open in the viewer, as it was when it opened: one made smaller meanwhile, for a picture attached
    * since, must not move under the marks being drawn on it.
@@ -599,9 +609,14 @@ export function Composer({
   const request = useMemo(() => connection.request.bind(connection), [connection]);
   const dictation = useDictation({ request, onText: insertWords, onError });
 
-  const queueStopped = useQueueStopped(!busy && queue.length > 0);
+  // A stopped turn starts nothing after it, so what is queued stays. Between two turns the engine is idle for a moment.
+  const queueStopped = useLasting(!busy && queue.length > 0);
+  // A picture is usually read at once.
+  const waitingShown = useLasting(waiting);
 
+  /** Stops the turn, and an Enter that waits: a stopped turn starts nothing after it. */
   function stopTurn() {
+    composer.stopSending();
     if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
   }
   // Escape stops the turn wherever the focus is, unless something nearer has a use for it: an open menu, a recording,
@@ -614,7 +629,8 @@ export function Composer({
         !!box && box.ownerDocument.activeElement === box && insideFence(text, box.selectionStart) && !tabLeaves.current;
       return menu !== 'none' || dictation.phase !== 'idle' || approvalWaiting || escapeTaken || freesTab;
     },
-    stop: stopTurn,
+    // One Escape stops one thing: the message that waits, then the turn.
+    stop: () => (composer.getSnapshot().waiting ? composer.stopSending() : stopTurn()),
   };
   useEffect(() => {
     if (!busy) return;
@@ -799,7 +815,9 @@ export function Composer({
     };
   }, [menu, rows]);
 
+  /** Opens an attached image. An Enter that waits is stopped: the message would go without what is marked here. */
   function openViewer(id: string) {
+    composer.stopSending();
     const opened = attached.find((a) => a.id === id);
     if (opened) setViewing({ id, picture: openedPicture(opened) });
   }
@@ -825,7 +843,7 @@ export function Composer({
     tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none', composing }, leaves);
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },
-      { text, busy, menu, held, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
+      { text, busy, menu, held, waiting, cycle: onCycleMode !== undefined, inFence, tabLeaves: leaves },
     );
     // An Enter that answered a question or ran a command is still down as the box gets the focus: held, it only adds lines.
     if (e.repeat && e.key === 'Enter' && !composing && action.type !== 'newline') return e.preventDefault();
@@ -854,6 +872,9 @@ export function Composer({
       case 'closeMenu':
         e.preventDefault();
         return composer.closeMenu();
+      case 'stopSending':
+        e.preventDefault();
+        return composer.stopSending();
       case 'ignore':
         return e.preventDefault();
       case 'cycleMode':
@@ -905,9 +926,18 @@ export function Composer({
         elevation="none"
         placeholder={placeholder}
         drawer={
-          attached.length > 0 && (
+          (attached.length > 0 || waitingShown) && (
             <div ref={drawer} className="attachment-drawer">
               <Attachments attachments={attached} onOpen={openViewer} onRemove={composer.detach} />
+              {waitingShown && (
+                <WaitingToSend
+                  onStop={() => {
+                    composer.stopSending();
+                    // The button goes, so the keyboard goes on in the box.
+                    area.current?.focus();
+                  }}
+                />
+              )}
             </div>
           )
         }
@@ -1020,6 +1050,7 @@ export function Composer({
         }
       />
       {voice && <VoiceAnnouncer text={DICTATION_ANNOUNCEMENT[dictation.phase]} />}
+      <VoiceAnnouncer text={waitingShown ? WAITING_FOR_PICTURES : ''} />
       {capturer && (
         <ScreenshotPicker bridge={capturer} isOpen={shooting} onClose={() => setShooting(false)} onPick={attachShot} />
       )}

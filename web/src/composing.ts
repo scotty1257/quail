@@ -136,6 +136,8 @@ export interface ComposerSnapshot {
   selected: number;
   /** How many lines this composer has sent: the send button dips on each. */
   sends: number;
+  /** Enter was pressed, and the message goes once its pictures are ready (stopSending). */
+  waiting: boolean;
   /** The suggestion that last filled the box, whose … the view selects; a new object each time one fills it. */
   suggestion?: { text: string; append?: boolean };
   /** The failed sends that came back to the head of the box (Unsent.returned). */
@@ -156,6 +158,11 @@ export interface ComposerController {
    * its way into the box is waited for, and what does not fit one message stays in the box with the reason.
    */
   submit: () => Promise<void>;
+  /**
+   * Stops an Enter that still waits for pictures: the message stays in the box. The composer does this itself when
+   * the owner changes what the box holds or what it sends to, since they pressed Enter on something else.
+   */
+  stopSending: () => void;
   /** Up on an empty box while a turn runs: the newest queued message comes back. */
   recall: () => Promise<void>;
   /** The queued message at `index` comes back after what the box holds, or (`drop`) goes away with its images. */
@@ -216,6 +223,7 @@ const EMPTY: ComposerSnapshot = {
   rows: [],
   selected: 0,
   sends: 0,
+  waiting: false,
 };
 
 /** Images that came as bare base64 (a draft, a failed send coming back), named by their place among `now`. */
@@ -226,6 +234,14 @@ const MESSAGE_UNSENT = 'A message in another conversation was not sent. It is ba
 const HOME_UNSENT = 'Your message from New was not sent. It is back in the message box there.';
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
+
+/** What is said of an Enter that was still waiting for pictures when the owner left (UnsentStore.fail). */
+const LEFT_WAITING = {
+  here: 'This message was not sent, because you left while its pictures were being read. Press Enter to send it.',
+  message:
+    'A message in another conversation was not sent, because you left while its pictures were being read. It is in that conversation’s message box.',
+  home: 'Your message from New was not sent, because you left while its pictures were being read. It is in the message box there.',
+};
 const PICTURE_UNATTACHED = 'A picture for another conversation was not attached.';
 
 /** Said when a message does not fit one frame, before anything is sent: the words and pictures are still in the box. */
@@ -264,8 +280,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let sendingQueued = false;
   /** The pictures on their way into the box; each resolves with whether all of them were attached. */
   const arriving = new Set<Promise<boolean>>();
-  /** Enter was pressed and waits for the pictures: a second Enter sends nothing more. */
-  let waiting = false;
+  /** Counts the Enters that waited for pictures and what stopped one, so each knows whether it still holds. */
+  let enters = 0;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -329,9 +345,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     notify();
   }
 
+  function stopSending() {
+    if (!snap.waiting) return;
+    enters += 1;
+    set({ waiting: false });
+  }
+
   /** The box's words changed, by typing or otherwise: the menu follows them. */
   function setText(text: string, more: Partial<ComposerSnapshot> = {}, caret = text.length) {
     const was = snap.text;
+    if (text !== was) stopSending();
     set({ ...more, text });
     if (text !== was) void lookup(text, caret);
   }
@@ -422,8 +445,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     taken?.();
   }
 
-  /** Whether what the box holds can go in one frame as it is. */
-  const fitsMessage = () => imagesLength(snap.images) <= messageRoom(snap.text);
+  /** Whether the pictures stay in the box when its line goes. Home and Edit take the line themselves, pictures too. */
+  const keepsImages = () => !diverted && !ctx.onSend && takesNoImages(snap.text.trim());
+
+  /** Whether what the box would send can go in one frame as it is. */
+  const fitsMessage = () => imagesLength(keepsImages() ? [] : snap.images) <= messageRoom(snap.text);
 
   /**
    * Makes the box's pictures and the `added` ones fit one message, and says what came of it. Begun again when the
@@ -460,11 +486,28 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     return refusal === undefined;
   }
 
-  /** Waits until what the box holds can go in one message; false when it can't, and the page has said why. */
-  async function readyToSend(): Promise<boolean> {
+  /**
+   * Waits until the box can go in one message. False when it can't, and the page has said why, or when it should not
+   * any more: the owner has changed it, or turned to an edit, another conversation or another page meanwhile.
+   */
+  async function waitToSend(): Promise<boolean> {
+    const { sessionId } = ctx;
+    enters += 1;
+    const enter = enters;
+    const stopped = () => enter !== enters || ctx.sessionId !== sessionId;
+    set({ waiting: true });
+    const ready = await readyToSend(stopped);
+    if (enter === enters) set({ waiting: false });
+    if (stopped() || !ready) return false;
+    if (disposed) deps.unsent?.fail(sessionId, LEFT_WAITING.here, sessionId ? LEFT_WAITING.message : LEFT_WAITING.home);
+    return !disposed;
+  }
+
+  /** waitToSend's wait: whether what the box holds fits one message now. It says nothing once it is `stopped`. */
+  async function readyToSend(stopped: () => boolean): Promise<boolean> {
     while (arriving.size) {
       const all = await Promise.all(arriving);
-      if (all.includes(false)) return false;
+      if (stopped() || all.includes(false)) return false;
     }
     if (fitsMessage()) return true;
     const room = messageRoom(snap.text);
@@ -473,7 +516,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       return false;
     }
     const { fits } = await makeRoom([], room);
-    if (!fits) complain(PICTURES_TOO_LARGE, MESSAGE_UNSENT);
+    if (!fits && !stopped()) complain(PICTURES_TOO_LARGE, MESSAGE_UNSENT);
     return fits;
   }
 
@@ -489,11 +532,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   async function sendBox() {
     const line = snap.text.trim();
     if (!line || ctx.held) return;
-    // Home and Edit take the line themselves, images included.
-    const keepsImages = !diverted && !ctx.onSend && takesNoImages(line);
-    const images = keepsImages ? [] : snap.images;
+    const [images, attached] = keepsImages() ? [[], snap.attached] : [snap.images, []];
     // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
-    change({ text: '', attached: keepsImages ? snap.attached : [], menu: 'none', sends: snap.sends + 1 });
+    change({ text: '', attached, menu: 'none', sends: snap.sends + 1 });
     looks += 1;
     // The send starts first: a divert (Edit) hears it before it hears the box empty.
     const delivering = deliver(line, images);
@@ -506,6 +547,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     o: { replace?: boolean; append?: boolean } = {},
   ) {
     if (ctx.held) return;
+    stopSending();
     const draft = { text: held.text, append: o.append };
     const first = o.replace ? 0 : snap.attached.length;
     const attached = filledImages(snap.attached, { replace: o.replace, images: made(held.images, first) });
@@ -523,17 +565,14 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     },
 
     async submit() {
-      if (waiting) return;
-      if (arriving.size || !fitsMessage()) {
-        waiting = true;
-        const ready = await readyToSend().finally(() => {
-          waiting = false;
-        });
-        // A composer that has gone leaves its draft for the next one.
-        if (!ready || disposed) return;
-      }
+      // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
+      if (snap.waiting || ctx.held || !snap.text.trim()) return;
+      const waits = (arriving.size > 0 && !keepsImages()) || !fitsMessage();
+      if (waits && !(await waitToSend())) return;
       await sendBox();
     },
+
+    stopSending,
 
     async recall() {
       const { sessionId } = ctx;
@@ -575,6 +614,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async attach(files) {
       const pictures = [...files].filter(isPicture);
       if (!pictures.length || ctx.held) return;
+      stopSending();
       const coming = bringIn(pictures);
       arriving.add(coming);
       await coming.finally(() => arriving.delete(coming));
@@ -582,6 +622,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     detach(id) {
       if (ctx.held) return;
+      stopSending();
       set({ attached: snap.attached.filter((a) => a.id !== id) });
       // Its buttons are gone with it; the message box is where the owner was.
       view?.focus();
@@ -589,12 +630,15 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
     replaceAttachment(id, picture) {
       if (ctx.held) return;
+      stopSending();
       set({ attached: snap.attached.map((a) => (a.id === id ? { ...picture, id, edited: true } : a)) });
     },
 
     fill,
 
     divert(send, holds) {
+      // Edit names its send again after each change it hears of: only opening or ending an edit is news.
+      if (send !== diverted) stopSending();
       if (send && !diverted) edits += 1;
       diverted = send;
       aside = holds;

@@ -873,3 +873,110 @@ describe('pictures larger than a message', () => {
     expect(p.snap().attached[0].whole).toBeUndefined();
   });
 });
+
+describe('an Enter that waits for pictures', () => {
+  /** A box whose files are read when the test says, with words, a picture already in it and one on its way. */
+  async function waiting(o: Parameters<typeof composer>[0] = {}) {
+    const reads: (() => void)[] = [];
+    const readFile = async (f: File) => {
+      await new Promise<void>((resolve) => reads.push(resolve));
+      return pngNamed(f.name);
+    };
+    const p = composer({ ...o, deps: { readFile, ...o.deps } });
+    p.c.fill({ text: 'my new question', images: [pngNamed('first')] });
+    const attaching = p.c.attach([file('second')]);
+    const sending = p.c.submit();
+    /** The pictures are read now, and whatever still waits for them goes. */
+    const read = async () => {
+      while (reads.length) {
+        reads.shift()?.();
+        await tick();
+      }
+      await Promise.all([attaching, sending]);
+    };
+    return { ...p, read };
+  }
+
+  it('says so until the message goes, with every picture', async () => {
+    const p = await waiting();
+    expect(p.snap()).toMatchObject({ text: 'my new question', waiting: true });
+    await p.read();
+    expect(p.snap()).toMatchObject({ text: '', attached: [], waiting: false, sends: 1 });
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([[pngNamed('first'), pngNamed('second')]]);
+  });
+
+  it('never sends the message being edited, when Edit is pressed meanwhile', async () => {
+    const p = await waiting();
+    const edits: string[] = [];
+    const aside: unknown[] = [];
+    p.c.divert(
+      async (text) => void edits.push(text),
+      (late) => aside.push(late.attached.map((a) => a.name)),
+    );
+    p.c.fill({ text: 'question one', images: [] }, { replace: true });
+    await p.read();
+    expect({ edits, sent: p.sent('turn.submit') }).toEqual({ edits: [], sent: [] });
+    expect(p.snap()).toMatchObject({ text: 'question one', waiting: false, sends: 0 });
+    // The picture goes to the draft the edit set aside.
+    expect(aside).toEqual([['second']]);
+  });
+
+  it.each<[string, (p: Awaited<ReturnType<typeof waiting>>) => unknown]>([
+    ['the owner types on', (p) => p.c.type('my new question, and more')],
+    ['a picture is removed', (p) => p.c.detach(p.snap().attached[0].id)],
+    [
+      'a picture is marked up',
+      (p) => p.c.replaceAttachment(p.snap().attached[0].id, { name: 'm', mime: 'image/png', data: pngNamed('marked') }),
+    ],
+    ['another picture is attached', (p) => void p.c.attach([file('third')])],
+    ['a suggestion joins the box', (p) => p.c.fill({ text: 'explain this', images: [] }, { append: true })],
+    ['a picture joins the box', (p) => p.c.fill({ text: '', images: [pngNamed('more')] }, { append: true })],
+    ['a queued message is taken back', (p) => p.c.takeQueued(0)],
+    ['the owner stops it', (p) => p.c.stopSending()],
+    ['the box turns to another conversation', (p) => p.c.setContext({ sessionId: 's2', held: false, queue: [] })],
+  ])('stops, and keeps the message in the box, when %s', async (_what, change) => {
+    const answer: Answer = (method) => (method === 'queue.recall' ? { text: 'queued words', images: [] } : {});
+    const p = await waiting({ answer, ctx: { queue: ['queued words'] } });
+    await change(p);
+    await p.read();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap().waiting).toBe(false);
+    expect(p.snap().text).toContain('my new question');
+    // Another Enter sends what the box holds now, once.
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it('stops when an edit ends meanwhile, so the draft given back is not sent for it', async () => {
+    const p = composer({ deps: { readFile: () => tick().then(() => pngNamed('late')) } });
+    p.c.divert(async () => {});
+    p.c.type('the edit');
+    const attaching = p.c.attach([file('late')]);
+    const sending = p.c.submit();
+    p.c.divert(undefined);
+    p.c.fill({ text: 'the edit', images: [] }, { replace: true });
+    await Promise.all([attaching, sending]);
+    expect(p.sent('turn.submit')).toEqual([]);
+  });
+
+  it('is not begun by Enter in an empty box, so words typed later wait for their own Enter', async () => {
+    const p = composer({ deps: { readFile: () => tick().then(() => pngNamed('late')) } });
+    const attaching = p.c.attach([file('late')]);
+    const sending = p.c.submit();
+    expect(p.snap().waiting).toBe(false);
+    p.c.type('not yet');
+    await Promise.all([attaching, sending]);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap().text).toBe('not yet');
+  });
+
+  it('is not needed for one of quail’s own commands, which takes no pictures', async () => {
+    const p = composer({ deps: { readFile: () => tick().then(() => pngNamed('late')) } });
+    const attaching = p.c.attach([file('late')]);
+    p.c.type('/model');
+    const sending = p.c.submit();
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/model' }]);
+    await Promise.all([attaching, sending]);
+    expect(p.snap()).toMatchObject({ text: '', images: [pngNamed('late')] });
+  });
+});

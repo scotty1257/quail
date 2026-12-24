@@ -14,6 +14,8 @@ import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
  */
 
 const win = installFakeWindow();
+// The viewer's dialog and canvas need a browser; here it only matters that it was opened.
+vi.mock('../web/src/views/ImageViewer', () => ({ ImageViewer: () => null }));
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -307,6 +309,35 @@ describe('a composer the owner has left', () => {
     expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
   });
 
+  it('says that a message still waiting for its pictures was not sent, and keeps it with them', async () => {
+    const errors: string[] = [];
+    const leaveWaiting = async (sessionId?: string) => {
+      let read: (data: string) => void = () => {};
+      const box = composer(sessionId, { readFile: () => new Promise((resolve) => (read = resolve)) });
+      const attaching = box.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+      box.c.type('look at this');
+      const sending = box.c.submit();
+      box.leave();
+      return async () => {
+        read('iVBORw0KGgoPNG');
+        await Promise.all([attaching, sending]);
+      };
+    };
+    const a = await leaveWaiting('a');
+    const home = await leaveWaiting();
+    const b = composer('b', { onError: (m) => errors.push(m) });
+    await a();
+    await home();
+    b.leave();
+    const back = composer('a', { onError: (m) => errors.push(m) });
+    expect(back.text()).toBe('look at this');
+    expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
+    expect(errors).toEqual([
+      'A message in another conversation was not sent, because you left while its pictures were being read. It is in that conversation’s message box.',
+      'Your message from New was not sent, because you left while its pictures were being read. It is in the message box there.',
+    ]);
+  });
+
   it('keeps a queued message that was taken back as the owner left', async () => {
     let answer: (reply: unknown) => void = () => {};
     const a = composer('a', { request: () => new Promise((resolve) => (answer = resolve)) });
@@ -563,6 +594,87 @@ describe('the message box on the page', () => {
     expect(p.node.querySelector('.attachment')).toBeNull();
     expect(await drag('drop', ['Files'], [new File(['png'], 'shot.png', { type: 'image/png' })])).toBe(true);
     expect(p.node.querySelector('.attachment')).not.toBeNull();
+  });
+
+  describe('with a message that waits for its pictures', () => {
+    /** A box with one picture and words, and Enter pressed while a second picture is read. */
+    async function waiting(props: Record<string, unknown> = {}) {
+      vi.useFakeTimers();
+      const reads: (() => void)[] = [];
+      vi.stubGlobal(
+        'FileReader',
+        class {
+          result = 'data:image/png;base64,iVBORw0KGgo=';
+          onload = () => {};
+          readAsDataURL = () => void reads.push(() => this.onload());
+        },
+      );
+      const p = await mount(props);
+      const box = p.node.querySelector('.composer-text') as FakeNode;
+      const read = () =>
+        act(async () => {
+          for (const done of reads.splice(0)) done();
+        });
+      const drop = () =>
+        act(async () => {
+          const files = [new File(['png'], 'shot.png', { type: 'image/png' })];
+          box.dispatchEvent(Object.assign(new FakeEvent('drop'), { dataTransfer: { types: ['Files'], files } }));
+        });
+      await drop();
+      await read();
+      await act(async () => {
+        box.focus();
+        box.value = 'look at these';
+        box.setSelectionRange(13, 13);
+        box.dispatchEvent(new FakeEvent('input'));
+      });
+      await drop();
+      await act(async () => void box.dispatchEvent(new FakeEvent('keydown', { key: 'Enter' })));
+      const line = () => p.node.querySelector('.composer-waiting');
+      const later = () => act(async () => vi.advanceTimersByTime(300));
+      const sent = () => p.methods.includes('turn.submit');
+      return { ...p, box, read, line, later, sent };
+    }
+
+    it('says so once it takes a moment, and Don’t send stops it', async () => {
+      const p = await waiting();
+      // A picture is usually read at once: the line does not flash for that.
+      expect(p.line()).toBeNull();
+      await p.later();
+      expect(p.line()?.textContent).toContain('Sends when its pictures are ready, unless you change it.');
+      const [stop] = (p.line() as FakeNode).querySelectorAll('button');
+      expect(stop.textContent).toBe('Don’t send');
+      await act(async () => void stop.dispatchEvent(new FakeEvent('click', {})));
+      expect(p.line()).toBeNull();
+      await p.read();
+      expect(p.sent()).toBe(false);
+      expect(p.box.value).toBe('look at these');
+    });
+
+    it('goes when they are read, and the line with it', async () => {
+      const p = await waiting();
+      await p.later();
+      await p.read();
+      expect(p.sent()).toBe(true);
+      expect(p.line()).toBeNull();
+    });
+
+    it('stops when a picture is opened, so it is not sent before it is marked up', async () => {
+      const p = await waiting();
+      await act(async () => void p.node.querySelector('.attachment-open')?.dispatchEvent(new FakeEvent('click', {})));
+      await p.read();
+      expect(p.sent()).toBe(false);
+    });
+
+    it('stops on Escape before a running turn does, and with it on Stop', async () => {
+      const p = await waiting({ busy: true });
+      await p.pressEscape(p.box);
+      expect(p.stops()).toBe(0);
+      await p.pressEscape(p.box);
+      expect(p.stops()).toBe(1);
+      await p.read();
+      expect(p.sent()).toBe(false);
+    });
   });
 
   it('says a queued message was not sent once the turn is stopped, and offers to send it', async () => {

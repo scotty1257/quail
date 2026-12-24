@@ -7985,6 +7985,25 @@ button.row-title:disabled {
   padding: var(--spacing-3) var(--spacing-3) var(--spacing-1);
 }
 
+/* The line that says an Enter waits for its pictures (Composer.tsx), muted like the queue's label, with its button. */
+.composer-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.attachments + .composer-waiting {
+  margin-block-start: var(--spacing-2);
+}
+
+/* On a phone the words wrap; the button keeps its label whole. */
+.composer-waiting > button {
+  flex: none;
+}
+
 .attachments {
   display: flex;
   flex-wrap: wrap;

@@ -72,9 +72,13 @@ describe('Edit through the composer', () => {
   async function page() {
     const refusals: ((e: Error) => void)[] = [];
     let read: (data: string) => void = () => {};
+    let revised = 0;
     const connection = {
       request: (method: string) => {
-        if (method === 'session.revise') return Promise.resolve({});
+        if (method === 'session.revise') {
+          revised += 1;
+          return Promise.resolve({});
+        }
         if (method === 'queue.recall') return Promise.resolve({ text: 'queued words', images: [] });
         return new Promise((_, reject) => refusals.push(reject));
       },
@@ -119,6 +123,8 @@ describe('Edit through the composer', () => {
         for (const refuse of refusals.splice(0)) refuse(new Error('offline'));
       },
       read: (d: string) => read(d),
+      /** How many times the page has asked the engine to change a message. */
+      revised: () => revised,
     };
   }
   const shot = () => new File(['x'], 'shot.png', { type: 'image/png' });
@@ -168,6 +174,21 @@ describe('Edit through the composer', () => {
     expect(p.box().images).toEqual(['iVBORw0KGgoDURING']);
     await p.cancel();
     expect(p.box()).toEqual({ text: 'queued words', images: ['iVBORw0KGgoBEFORE', 'iVBORw0KGgoDURING'] });
+    await p.close();
+  });
+
+  it('does not send the old message for an Enter that was waiting for a picture when Edit was pressed', async () => {
+    const p = await page();
+    const attaching = p.composer.attach([shot()]);
+    p.composer.type('my new question');
+    const sending = p.composer.submit();
+    await p.edit();
+    p.read('iVBORw0KGgoLATE');
+    await act(async () => Promise.all([attaching, sending]));
+    expect(p.revised()).toBe(0);
+    expect(p.box()).toEqual({ text: 'Fix the parser', images: [] });
+    await p.cancel();
+    expect(p.box()).toEqual({ text: 'my new question', images: ['iVBORw0KGgoLATE'] });
     await p.close();
   });
 
