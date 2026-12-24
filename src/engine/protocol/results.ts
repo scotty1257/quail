@@ -311,7 +311,11 @@ export type MethodResults = {
   'session.revise': { action: 'retry' | 'edit' | 'delete'; turn: number; later: number };
   /** `queued` when the message waits for the running turn, else the new turn's id. */
   'turn.submit': { turnId: string; queued?: undefined } | { queued: true; turnId?: undefined };
-  'turn.interrupt': { interrupted: boolean };
+  /**
+   * `unsent` (1.25): the command this stopped before its message was written, when the client that sent it has gone and
+   * can't get it back with its own reply (a page that was loaded again). It is for the message box here, with why.
+   */
+  'turn.interrupt': { interrupted: boolean; unsent?: { text: string; images?: string[]; message: string } };
   'session.setAuto': { auto: boolean; planMode: boolean; warning?: string };
   /** The recalled message, or `text: null` when none is queued under that name any more. */
   'queue.recall': { text: string; images?: string[] } | { text: null; images?: undefined };

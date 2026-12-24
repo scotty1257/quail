@@ -435,6 +435,12 @@ message sent after it waits; behind a turn it is in the queue under its line, an
 `turn.interrupt` ends the writing, and the reply to `command.invoke` is then `cancelled`: nothing was sent. When it
 fails, the reply is `invalid` with why, and what waits behind it runs.
 
+A page that was loaded again since it sent such a command never gets that reply. So when the client that sent it has
+gone, the reply to the `turn.interrupt` that stops it carries it in `unsent`: its line as `text`, its `images` and the
+`message` that says why. The client puts it in its message box. Only the first of several stops gets it. When such a
+command fails, a `notice` in the conversation names it and says why. A client whose connection only dropped can hold the
+line already, so it leaves out one it sent itself and had no answer to.
+
 While a command that holds the conversation writes its message, the `status.changed` with `busy: true` names it in
 `command`: its line, as it was typed. A client shows that line as the newest message until `turn.started` brings the
 message, or a `busy` without `command` says that none came. A command that is ready at once is not announced. After a

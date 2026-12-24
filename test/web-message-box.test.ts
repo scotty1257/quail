@@ -928,11 +928,12 @@ describe('the message box on the page', () => {
   });
   afterAll(() => vi.unstubAllGlobals());
 
-  async function mount(props: Record<string, unknown>) {
+  async function mount(props: Record<string, unknown>, stopped: unknown = {}) {
     const methods: string[] = [];
     const connection = {
       request: async (method: string) => {
         methods.push(method);
+        if (method === 'turn.interrupt') return stopped;
         return method === 'command.list' ? { commands: [{ name: '/help', aliases: [], help: 'help' }] } : {};
       },
     };
@@ -964,6 +965,16 @@ describe('the message box on the page', () => {
     await p.show({ busy: false });
     await p.pressEscape();
     expect(p.stops()).toBe(2);
+  });
+
+  it('takes back a command that its Stop ended, when the page was loaded again since', async () => {
+    const unsent = { text: '/slow one', message: 'You stopped /slow before its message was ready.' };
+    const errors: string[] = [];
+    const p = await mount({ busy: true, onError: (m: string) => errors.push(m) }, { interrupted: true, unsent });
+    await p.pressEscape();
+    expect((p.node.querySelector('.composer-text') as FakeNode).value).toBe('/slow one');
+    expect(errors).toEqual(['You stopped /slow before its message was ready.']);
+    forgetUnsent();
   });
 
   it.each([

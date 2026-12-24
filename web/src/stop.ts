@@ -1,4 +1,5 @@
 import { type Connection, connectionDropped, mayHaveArrived, untilAnswered } from './connection';
+import { takeBack } from './stopped';
 import type { ConversationState } from './store';
 
 /** What a Stop is for: the turn that runs now, as the page knows it. */
@@ -28,8 +29,9 @@ const sameTarget = (a: StopTarget, b: StopTarget | undefined) =>
 
 /**
  * Sends a Stop. One that names its turn can only stop that turn, so it is sent again until the engine answers, however
- * long the page is offline. One for a command could stop a later command, so it is sent once. Rejects with a sentence
- * for the owner when it was refused or lost.
+ * long the page is offline. One for a command could stop a later command, so it is sent once. A command whose page has
+ * gone comes back with the answer, to the message box. Rejects with a sentence for the owner when the Stop was refused
+ * or lost.
  *
  * An engine from before 1.25 refuses a Stop that says what it is for, and stops whatever runs for one that doesn't. That
  * one is sent only if `now`, what a Stop pressed at that moment would be for, is still the same: after a wait offline
@@ -43,10 +45,11 @@ export async function sendStop(
   const ask = () => request('turn.interrupt', target);
   const asOlderEngineReads = async (e: unknown) => {
     if ((e as { code?: unknown } | null)?.code !== 'invalid') throw e;
-    if (sameTarget(target, now())) await request('turn.interrupt', { sessionId: target.sessionId });
+    if (sameTarget(target, now())) return request('turn.interrupt', { sessionId: target.sessionId });
   };
   try {
-    await (typeof target.turnId === 'string' ? untilAnswered(ask) : ask()).catch(asOlderEngineReads);
+    const reply = await (typeof target.turnId === 'string' ? untilAnswered(ask) : ask()).catch(asOlderEngineReads);
+    takeBack(target.sessionId, reply);
   } catch (e) {
     if (!connectionDropped(e)) throw e;
     throw new Error(mayHaveArrived(e) ? STOP_UNTOLD : STOP_LOST);

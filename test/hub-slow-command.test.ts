@@ -86,7 +86,7 @@ const WAIT = { timeout: 8000, interval: 5 };
 
 async function openPage() {
   const frames: Frame[] = [];
-  const conn = hub.attach({ send: (f) => frames.push(f) });
+  let conn = hub.attach({ send: (f) => frames.push(f) });
   /** Sends a request; the reply comes when the hub gives it. */
   async function ask(method: string, params: Record<string, unknown>): Promise<Reply> {
     const requestId = `r${++n}`;
@@ -114,6 +114,14 @@ async function openPage() {
   return {
     ask: (method: string, params: Record<string, unknown> = {}) => ask(method, { sessionId, ...params }),
     say: (text: string) => result('turn.submit', { sessionId, text, queue: true }),
+    /** Loads the page again: what it was waiting for is gone with it. */
+    reload: async () => {
+      conn.detach();
+      conn = hub.attach({ send: (f) => frames.push(f) });
+      await result('session.attach', { sessionId, afterSeq: 0 });
+    },
+    notices: () =>
+      frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'notice' ? [String(f.event.text)] : [])),
     /** What each turn that started was sent as, oldest first. */
     turns: () => controllers('turn.started').map((c) => c.line ?? c.input),
     queue: () => controllers('queue.updated').at(-1)?.items ?? [],
@@ -218,7 +226,9 @@ describe('a command that takes a moment to write its message', () => {
     const command = page.ask('command.invoke', { line: '/slow' });
     await slowStarted();
     await page.say('waiting');
-    expect(await page.ask('turn.interrupt')).toMatchObject({ result: { interrupted: true } });
+    // Its page is there, so the line comes with the reply to the command, and only there.
+    const stopped = await page.ask('turn.interrupt');
+    expect(stopped.ok && stopped.result).toEqual({ interrupted: true });
     // Its line goes back to the box it came from, with why; what waited is left for the owner, as after any Stop.
     expect(await command).toMatchObject({
       ok: false,
@@ -234,6 +244,47 @@ describe('a command that takes a moment to write its message', () => {
     expect(JSON.stringify(fake.requests)).not.toContain('Slow');
   });
 
+  describe('whose page was loaded again meanwhile', () => {
+    const images = ['iVBORw0KGgo='];
+    const message = 'You stopped /slow before its message was ready, so it was not sent.';
+
+    it('goes back to the page that stops it, once, with its pictures and why', async () => {
+      const page = await openPage();
+      void page.ask('command.invoke', { line: '/slow one', images }).catch(() => {});
+      await slowStarted();
+      await page.reload();
+      // A second press in the same moment finds it stopped already.
+      const stops = [page.ask('turn.interrupt'), page.ask('turn.interrupt')];
+      expect((await Promise.all(stops)).map((reply) => reply.ok && reply.result)).toEqual([
+        { interrupted: true, unsent: { text: '/slow one', images, message } },
+        { interrupted: true },
+      ]);
+    });
+
+    it('goes back also when it had waited in the queue', async () => {
+      const page = await openPage();
+      fake.script = [{ content: 'one two three', delayMs: 15 }];
+      await page.say('first');
+      void page.ask('command.invoke', { line: '/slow one' }).catch(() => {});
+      await slowStarted();
+      await page.reload();
+      await vi.waitFor(() => expect(page.preparing()?.command).toBe('/slow one'), WAIT);
+      expect(await page.ask('turn.interrupt')).toMatchObject({
+        result: { interrupted: true, unsent: { text: '/slow one', message } },
+      });
+    });
+
+    it('is named with why when it fails, as nobody else hears of it', async () => {
+      const page = await openPage();
+      void page.ask('command.invoke', { line: '/tools:ask' }).catch(() => {});
+      await vi.waitFor(() => expect(page.preparing()?.command).toBe('/tools:ask'), WAIT);
+      await page.reload();
+      prompted.reject(new Error('no such file'));
+      await vi.waitFor(() => expect(page.preparing()).toEqual({ busy: false }), WAIT);
+      expect(page.notices()).toEqual([expect.stringMatching(/^\/tools:ask was not sent\. .*no such file/)]);
+    });
+  });
+
   it('lets the next message go when it fails (an MCP prompt the server refuses)', async () => {
     const page = await openPage();
     const command = page.ask('command.invoke', { line: '/tools:ask' });
@@ -242,6 +293,7 @@ describe('a command that takes a moment to write its message', () => {
     expect(await page.say('after')).toEqual({ queued: true });
     prompted.reject(new Error('no such file'));
     expect(await command).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    expect(page.notices()).toEqual([]);
     await page.ended(1);
     expect(page.turns()).toEqual(['after']);
     expect(page.queue()).toEqual([]);

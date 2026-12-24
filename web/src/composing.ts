@@ -15,6 +15,7 @@ import { type Fitted, fitTogether, type Refused, refusalLine, type Shrink } from
 import { shrinkPicture } from './picturecanvas';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
 import { commandMenu, type MenuRow, type MenuSection } from './slashmenu';
+import { lineSent } from './stopped';
 import {
   droppedLine,
   type Late,
@@ -578,6 +579,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
     const remembered = sessionId && !to && images.length > 0 ? sent.remember(sessionId, line, images) : undefined;
+    const over = sessionId && !to ? lineSent(sessionId, line) : undefined;
     let reply: Record<string, unknown>;
     try {
       if (to) {
@@ -590,6 +592,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       reply = await sendLine(connection, sessionId, line, { images });
     } catch (e) {
       remembered?.failed();
+      over?.(e);
       const back = { text: line, attached: made(images, 0) };
       // An edit whose page has gone is not a draft: sent from the box, it would be a new message. When the conversation
       // is gone too, that is all it can be.
@@ -599,6 +602,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       return;
     }
     remembered?.answered(reply);
+    over?.();
     taken?.();
   }
 

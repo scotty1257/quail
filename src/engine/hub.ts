@@ -657,6 +657,7 @@ export class SessionHub {
         if (conversation) this.fanOut(conversation, frame, o?.replayed);
       },
       sendEffect: (frame, requestId) => this.sendToRequester(requestId, frame),
+      hasLeft: (requestId) => this.inFlight.get(requestId)?.client.detached ?? true,
     });
     return host;
   }
