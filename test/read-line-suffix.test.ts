@@ -1,10 +1,11 @@
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
+import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { readFileTool, splitLineSuffix } from '../src/tools/fs';
-import type { ToolResult } from '../src/tools/registry';
-import { tempDir } from './helpers';
+import type { ToolContext, ToolResult } from '../src/tools/registry';
+import { tempDir, toolCtx } from './helpers';
 
 describe('splitLineSuffix', () => {
   // grep output, compiler errors and tracebacks give locations as path:line or path:line:column.
@@ -52,5 +53,48 @@ describe('read_file with a line suffix', () => {
     // An explicit offset is the line the model asked for.
     const direct = (await readFileTool.run({ path: 'big.txt', offset: 1290 } as never, ctx as never)) as ToolResult;
     expect(direct.output).toMatch(/nothing at line 1290\./);
+  });
+});
+
+describe('edit_file and write_file with a line suffix', () => {
+  /** A project holding data.txt, and what the two tools say of a path in it. */
+  function project(ctx: Partial<ToolContext> = {}) {
+    const dir = tempDir('line-suffix');
+    writeFileSync(join(dir, 'data.txt'), 'a\nb\n');
+    const context: ToolContext = { ...toolCtx(dir), readBlocked: () => false, ...ctx };
+    return {
+      dir,
+      edit: async (path: string) =>
+        ((await editFileTool.run({ path, old_string: 'b', new_string: 'c' }, context)) as ToolResult).output,
+      refusal: async (path: string, append?: boolean) =>
+        (await writeFileTool.refusal?.({ path, content: 'c\n', append }, context))?.output,
+    };
+  }
+
+  it.each(['data.txt:2', 'data.txt:12:5'])('names the file that is there for %s', async (path) => {
+    const p = project();
+    expect(await p.edit(path)).toBe(
+      `File not found: ${path}. That is a place in data.txt: call edit_file with data.txt as path.`,
+    );
+    for (const append of [false, true])
+      expect(await p.refusal(path, append)).toBe(
+        `${path} is a place in data.txt, so no new file was made. Change data.txt with edit_file, giving data.txt as path.`,
+      );
+    expect(readdirSync(p.dir)).toEqual(['data.txt']);
+  });
+
+  it('lets such a file be written when the name before the number is not a file, or it is there already', async () => {
+    const p = project();
+    writeFileSync(join(p.dir, 'data.txt:7'), '');
+    for (const path of ['notes 12:30', 'data.txt:7', 'data.txt']) {
+      const said = await p.refusal(path);
+      expect(said ?? '').not.toContain('is a place in');
+    }
+  });
+
+  it('does not tell that a file is there which the rules keep from read_file', async () => {
+    const p = project({ readBlocked: () => true });
+    expect(await p.edit('data.txt:2')).not.toContain('a place in');
+    expect(await p.refusal('data.txt:2')).toBeUndefined();
   });
 });

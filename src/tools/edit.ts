@@ -15,7 +15,7 @@ import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { headText } from '../util/text';
 import { breaksBlocks } from './blocks';
-import { READ_LIMIT, READ_MAX_CHARS, rel, writeAskReason } from './fs';
+import { READ_LIMIT, READ_MAX_CHARS, rel, splitLineSuffix, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
 import { type Stub, stubsIn } from './pystub';
@@ -1407,12 +1407,13 @@ export const editFileTool = defineTool({
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
-    if (file.state === 'missing')
-      return {
-        output: `File not found: ${a.path}.${notFoundHint(a.path, ctx)} Use write_file to create it.`,
-        isError: true,
-        summary: 'not found',
-      };
+    if (file.state === 'missing') {
+      const placed = await fileOfPlace(a.path, ctx);
+      const next = placed
+        ? ` That is a place in ${placed}: call edit_file with ${placed} as path.`
+        : `${notFoundHint(a.path, ctx)} Use write_file to create it.`;
+      return { output: `File not found: ${a.path}.${next}`, isError: true, summary: 'not found' };
+    }
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
     const made = madeIn(ctx.conversation, abs);
@@ -1557,6 +1558,17 @@ function tooLongProblem(path: string, text: string, ctx: ToolContext): ToolResul
   };
 }
 
+/**
+ * The file that is there under `path` without the line number at its end: `src/a.ts` for `src/a.ts:12`, a place as grep
+ * and compilers print it. Undefined for any other path, and for a file that the model may not be shown (mayShow).
+ */
+async function fileOfPlace(path: string, ctx: ToolContext): Promise<string | undefined> {
+  const file = splitLineSuffix({ path }).path;
+  if (file === path || !mayShow(file, ctx)) return;
+  const info = await stat(targetPath(ctx.cwd, file)).catch(() => undefined);
+  return info?.isFile() ? file : undefined;
+}
+
 /** A file the edit tools can work with: one that isn't there yet, or text. */
 type Usable = Exclude<Loaded, { state: 'unusable' }>;
 
@@ -1609,6 +1621,14 @@ export const writeFileTool = defineTool({
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    // The content may be meant for that line alone, so this doesn't write to the file as read_file reads it.
+    const placed = file.state === 'missing' ? await fileOfPlace(a.path, ctx) : undefined;
+    if (placed)
+      return {
+        output: `${a.path} is a place in ${placed}, so no new file was made. Change ${placed} with edit_file, giving ${placed} as path.`,
+        isError: true,
+        summary: 'path names a line',
+      };
     return writeProblem(a, abs, file, ctx);
   },
   async run(a, ctx) {
