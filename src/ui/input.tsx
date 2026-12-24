@@ -1,15 +1,17 @@
 import chalk from 'chalk';
-import { Box, Text, useApp, usePaste } from 'ink';
+import { Box, type Key, Text, useApp, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import { folded } from '../store/match';
+import { promptText } from '../util/text';
 import type { VoiceConfig } from '../voice/dictate';
 import type { Completion } from './complete';
 import { useTicker } from './components';
 import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
 import { expandTabs, graphemes } from './graphemes';
-import { notePaste, useHeldSinceBefore, useKeyInput } from './keyinput';
+import { HISTORY_START, walkHistory } from './history';
+import { eachKey, notePaste, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
   backspace,
@@ -59,6 +61,13 @@ export interface InputProps {
   onDictating?: (on: boolean) => void;
   /** Told when ctrl+r history search opens and closes, so esc there closes the search instead of interrupting. */
   onSearching?: (on: boolean) => void;
+}
+
+/** ctrl+r's search: the text to find, how many newer matches to pass over, and the line that was being typed. */
+interface HistorySearch {
+  query: string;
+  skip: number;
+  before: string;
 }
 
 /** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
@@ -119,13 +128,13 @@ export function TextInput({
   const { suspendTerminal } = useApp();
   const [value, setValueRaw] = useState(initialValue);
   const [cursor, setCursor] = useState(initialValue.length);
-  const [sel, setSel] = useState(0);
+  const [sel, selNow, setSel] = useKeyState(0);
   // A box that opens holding text (an edit) keeps its suggestion list shut until the text changes: Enter and esc
   // then mean what the box's hint says, even when the text ends in an @file or a /command.
-  const [dismissed, setDismissed] = useState(initialValue !== '');
-  const histIdx = useRef<number>(-1);
+  const [, dismissedNow, setDismissed] = useKeyState(initialValue !== '');
+  const walk = useRef(HISTORY_START);
   // First esc arms clearing; a second within 800 ms clears (and ↑ brings it back).
-  const [escArmed, setEscArmed] = useState(false);
+  const [escArmed, escArmedNow, setEscArmed] = useKeyState(false);
   const [noImage, setNoImage] = useState(false);
   useEffect(() => {
     if (!noImage) return;
@@ -135,9 +144,8 @@ export function TextInput({
   const escTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(escTimer.current), []);
   // ctrl+r: searching history. `skip` steps to older matches; `before` is restored on esc.
-  const [search, setSearch] = useState<{ query: string; skip: number; before: string } | null>(null);
+  const [search, searchNow, setSearch] = useKeyState<HistorySearch | null>(null);
   const found = search ? historyMatch(history, search.query, search.skip) : undefined;
-  const draft = useRef('');
   // Mirror state in refs so rapid key events never read a stale value.
   const v = useRef(initialValue);
   const cur = useRef(initialValue.length);
@@ -152,7 +160,7 @@ export function TextInput({
     onChange?.(next);
   };
 
-  const suggestionsFor = (val: string, c: number) => (complete && !dismissed ? complete(val, c) : undefined);
+  const suggestionsFor = (val: string, c: number) => (complete && !dismissedNow() ? complete(val, c) : undefined);
   const comp = active ? suggestionsFor(value, cursor) : undefined;
   const suggesting = !!comp?.items.length;
   // First visible suggestion row; moved only as far as needed to keep the selection in view.
@@ -176,7 +184,9 @@ export function TextInput({
     set(s.slice(0, c.start) + item.value + s.slice(c.end), c.start + item.value.length);
   };
 
-  const insert = (text: string) => {
+  const insert = (typed: string) => {
+    const text = promptText(typed);
+    if (!text) return;
     const s = v.current;
     const c = cur.current;
     set(s.slice(0, c) + text + s.slice(c), c + text.length);
@@ -201,7 +211,9 @@ export function TextInput({
   usePaste(
     (raw) => {
       notePaste();
-      const text = raw.replace(/\r\n?/g, '\n');
+      const text = promptText(raw);
+      const searching = searchNow();
+      if (searching) return searchFor(searching, text);
       const id = pasteId.current + 1;
       const chip = pasteChip(text, id);
       if (chip === undefined) return insert(text);
@@ -209,43 +221,44 @@ export function TextInput({
       pastes.current.set(id, text);
       insert(chip);
     },
-    { isActive: active && !search },
+    { isActive: active },
   );
 
   const heldSinceBefore = useHeldSinceBefore(active);
 
-  // History search mode takes the keys until it is accepted or cancelled.
-  useKeyInput(
-    (input, key) => {
-      if (!search) return;
-      if (key.ctrl && input === 'r') {
-        if (historyMatch(history, search.query, search.skip + 1) !== undefined)
-          setSearch({ ...search, skip: search.skip + 1 });
-        return;
-      }
-      if (key.ctrl && input === 's') return setSearch({ ...search, skip: Math.max(0, search.skip - 1) });
-      if (key.escape || (key.ctrl && input === 'g')) {
-        setSearch(null);
-        return set(search.before);
-      }
-      if (key.return || key.tab || key.rightArrow || key.leftArrow || key.upArrow || key.downArrow) {
-        setSearch(null);
-        histIdx.current = -1;
-        return set(found ?? search.before);
-      }
-      if (key.backspace || key.delete)
-        return setSearch({ ...search, query: backspace(search.query, search.query.length).value, skip: 0 });
-      if (key.ctrl || key.meta) return;
-      if (input) setSearch({ ...search, query: search.query + input.replace(/\s+/g, ' '), skip: 0 });
-    },
-    { isActive: active && !!search },
-  );
+  /** Add to the search as one line. */
+  const searchFor = (at: HistorySearch, text: string) =>
+    setSearch({ ...at, query: at.query + text.replace(/\s+/g, ' '), skip: 0 });
+
+  /** A key while ctrl+r's search is open: it has them all until the match is taken or the search is left. */
+  const searchKey = (at: HistorySearch, input: string, key: Key) => {
+    if (key.ctrl && input === 'r') {
+      if (historyMatch(history, at.query, at.skip + 1) !== undefined) setSearch({ ...at, skip: at.skip + 1 });
+      return;
+    }
+    if (key.ctrl && input === 's') return setSearch({ ...at, skip: Math.max(0, at.skip - 1) });
+    if (key.escape || (key.ctrl && input === 'g')) {
+      setSearch(null);
+      return set(at.before);
+    }
+    if (key.return || key.tab || key.rightArrow || key.leftArrow || key.upArrow || key.downArrow) {
+      setSearch(null);
+      walk.current = HISTORY_START;
+      return set(historyMatch(history, at.query, at.skip) ?? at.before);
+    }
+    if (key.backspace || key.delete)
+      return setSearch({ ...at, query: backspace(at.query, at.query.length).value, skip: 0 });
+    if (key.ctrl || key.meta) return;
+    const text = promptText(input);
+    if (text) searchFor(at, text);
+  };
 
   useKeyInput(
-    (input, key) => {
+    eachKey((input, key) => {
+      const searching = searchNow();
+      if (searching) return searchKey(searching, input, key);
       const s = v.current;
       const c = cur.current;
-      if (search) return;
       if (dictation.handleKey(input, key)) return;
       if ((key.shift || key.meta) && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
       if (key.ctrl && (key.home || key.end)) return; // top / bottom of the transcript
@@ -256,9 +269,10 @@ export function TextInput({
 
       const live = suggestionsFor(s, c);
       if (live?.items.length) {
-        if (key.tab && !key.shift) return accept(live, sel);
-        if (key.upArrow) return setSel((x) => (x - 1 + live.items.length) % live.items.length);
-        if (key.downArrow) return setSel((x) => (x + 1) % live.items.length);
+        const at = selNow();
+        if (key.tab && !key.shift) return accept(live, at);
+        if (key.upArrow) return setSel((at - 1 + live.items.length) % live.items.length);
+        if (key.downArrow) return setSel((at + 1) % live.items.length);
         if (key.escape) return setDismissed(true);
         // Enter on a "@" suggestion picks it; on a slash command it runs what's typed. A pick that would change
         // nothing (a folder typed out in full: `@src/`, which gets no trailing space) sends the message instead,
@@ -268,15 +282,15 @@ export function TextInput({
           !key.shift &&
           !key.meta &&
           live.items[0].value.startsWith('@') &&
-          !acceptsNothing(live, sel, s)
+          !acceptsNothing(live, at, s)
         )
-          return accept(live, sel);
+          return accept(live, at);
       }
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         if (s[c - 1] === '\\') return set(s.slice(0, c - 1) + '\n' + s.slice(c), c);
         if (!s.trim() || heldSinceBefore()) return;
-        histIdx.current = -1;
+        walk.current = HISTORY_START;
         set('', 0);
         const full = expandPastes(s, pastes.current);
         trimPastes(pastes.current);
@@ -319,13 +333,10 @@ export function TextInput({
           if (back !== undefined) return set(back);
         }
         if (!up && !onLast) return setCursorTo(verticalMove(s, c, 1) ?? c);
-        if (!history.length) return;
-        // Down with no older message showing has nowhere to go: what is typed stays.
-        if (!up && histIdx.current === -1) return;
-        if (histIdx.current === -1) draft.current = s;
-        const next = up ? Math.min(histIdx.current + 1, history.length - 1) : histIdx.current - 1;
-        histIdx.current = next;
-        return set(next === -1 ? draft.current : history[history.length - 1 - next]);
+        const next = walkHistory(walk.current, history, s, up ? 'older' : 'newer');
+        if (!next) return;
+        walk.current = next.walk;
+        return set(next.text);
       }
       if (key.ctrl) {
         switch (input) {
@@ -346,7 +357,7 @@ export function TextInput({
             const draft = expandPastes(s, pastes.current);
             void suspendTerminal(async () => {
               const edited = await withoutMouse(() => editInEditor(draft));
-              if (edited !== undefined) set(edited);
+              if (edited !== undefined) set(promptText(edited));
             });
             return;
           }
@@ -370,13 +381,13 @@ export function TextInput({
       }
       if (key.escape && escClears && s) {
         clearTimeout(escTimer.current);
-        if (escArmed) {
+        if (escArmedNow()) {
           setEscArmed(false);
           // ↑ recovers it. Saved expanded: a send eventually forgets old pastes, so a chip would come back as
           // its own placeholder text.
           const full = expandPastes(s, pastes.current);
           if (history.at(-1) !== full) history.push(full);
-          histIdx.current = -1;
+          walk.current = HISTORY_START;
           return set('', 0);
         }
         setEscArmed(true);
@@ -384,8 +395,8 @@ export function TextInput({
         return;
       }
       if (key.escape || key.pageUp || key.pageDown) return;
-      if (input && !heldSinceBefore({ typing: true })) insert(input.replace(/\r\n?/g, '\n'));
-    },
+      if (!heldSinceBefore({ typing: true })) insert(input);
+    }),
     { isActive: active },
   );
 

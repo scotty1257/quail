@@ -479,15 +479,17 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
   });
 
   it.each([
-    ['typed in the same read', 'age\r'],
-    ['pasted', '\x1b[200~age\x1b[201~'],
-  ])('takes an Enter soon after the one that answered for a new one, with text %s between', async (_how, text) => {
+    ['typed in the same read', ['age\r']],
+    ['typed before it', ['age', '\r']],
+    ['pasted', ['\x1b[200~age\x1b[201~', '\r']],
+  ])('takes an Enter soon after the one that answered for a new one, with text %s between', async (_how, reads) => {
     const { t, sent } = await overMessage('\r');
-    t.stdin.push(text);
-    await until(() => t.shows('half a message'), 'the text');
-    t.stdin.push('\r');
+    for (const bytes of reads) {
+      t.stdin.push(bytes);
+      await until(t.read, 'the keys to be read');
+    }
     await until(() => sent.length > 0, 'the message');
-    expect(sent.map((s) => s.trim())).toEqual(['half a message']);
+    expect(sent).toEqual(['half a message']);
   });
 
   it('held down to answer one does not send what was already in the message box', async () => {

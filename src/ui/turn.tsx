@@ -16,6 +16,7 @@ import { prepareSpeech, speak } from '../voice';
 import { AssistantBlock, BusyLine, ThinkingLive, type Tone, ToolLine } from './components';
 import { drawSoon, LIVE_DRAW_MS } from './drawsoon';
 import { truncateEnd } from './graphemes';
+import { useKeyState } from './keyinput';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { theme, VERBS, verbAt } from './theme';
 import type { Transcript } from './transcript';
@@ -155,7 +156,8 @@ export function useTurn({
   exit: () => void;
 }) {
   const { push, notice } = transcript;
-  const [busy, setBusy] = useState(false);
+  // `isBusy` for what a key starts: two messages can arrive in one read, before the first one's turn is on screen.
+  const [busy, isBusy, setBusy] = useKeyState(false);
   const [liveText, setLiveText] = useState('');
   // The links defined so far in the answer that is streaming, some of them in a part that is already printed.
   const [liveLinks, setLiveLinks] = useState<Links | undefined>();
@@ -455,6 +457,7 @@ export function useTurn({
 
   return {
     busy,
+    isBusy,
     setBusy,
     phase,
     setPhase,

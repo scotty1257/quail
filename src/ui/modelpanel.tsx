@@ -1,7 +1,7 @@
 import { Text } from 'ink';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
-import { useKeyInput } from './keyinput';
+import { eachKey, useKeyInput } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
 import { type Line, pickerScreen } from './modelpicker';
 import { theme } from './theme';
@@ -30,20 +30,22 @@ export function ModelPanel({
 }) {
   const state = useSyncExternalStore(browser.subscribe, browser.getState);
   useEffect(() => () => browser.dispose(), [browser]);
-  useKeyInput((input, key) =>
-    browser.key({
-      input,
-      up: key.upArrow,
-      down: key.downArrow,
-      left: key.leftArrow,
-      right: key.rightArrow,
-      enter: key.return,
-      escape: key.escape,
-      backspace: key.backspace || key.delete,
-      ctrl: key.ctrl,
-      meta: key.meta,
-      tab: key.tab,
-    }),
+  useKeyInput(
+    eachKey((input, key) =>
+      browser.key({
+        input,
+        up: key.upArrow,
+        down: key.downArrow,
+        left: key.leftArrow,
+        right: key.rightArrow,
+        enter: key.return,
+        escape: key.escape,
+        backspace: key.backspace || key.delete,
+        ctrl: key.ctrl,
+        meta: key.meta,
+        tab: key.tab,
+      }),
+    ),
   );
   const screen = pickerScreen(state, { width, visible });
   return (

@@ -1,10 +1,10 @@
-import { type RefObject, useState } from 'react';
+import type { RefObject } from 'react';
 import type { ApprovalRequest } from '../agent/session';
 import { routeInput } from '../interaction/input';
 import { stopSpeaking } from '../voice';
 import type { Followup } from './followups';
 import { appendHistory } from './history';
-import { useKeyInput } from './keyinput';
+import { eachKey, useKeyInput, useKeyState } from './keyinput';
 import type { PendingApproval, Phase } from './turn';
 import { type ScrollMove, scrollMove } from './viewport';
 
@@ -75,7 +75,8 @@ export function escapeAction(o: {
 export function usePromptKeys(o: {
   oneShot?: boolean;
   fullscreen: boolean;
-  busy: boolean;
+  /** Whether quail is working now, not as of the last frame: keys of one read come before the next. */
+  isBusy: () => boolean;
   phase: Phase;
   approval: PendingApproval | null;
   setApproval: (a: PendingApproval | null) => void;
@@ -108,7 +109,7 @@ export function usePromptKeys(o: {
   /** Shows a command's failure as an error notice (see guarded). */
   failed: (message: string) => void;
 }) {
-  const [exitArmed, setExitArmed] = useState(false);
+  const [exitArmed, armed, setExitArmed] = useKeyState(false);
 
   /** Put a sent line in the up-arrow history (and the history file), unless it repeats the line before it. */
   const remember = (v: string) => {
@@ -125,7 +126,7 @@ export function usePromptKeys(o: {
     const v = value.trim();
     remember(v);
     if (route.kind === 'shell') {
-      if (!o.busy) return guarded(() => o.runBang(route.cmd), o.failed);
+      if (!o.isBusy()) return guarded(() => o.runBang(route.cmd), o.failed);
       // A shell command typed while busy waits its turn and still runs in the shell.
       if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
       return;
@@ -136,7 +137,7 @@ export function usePromptKeys(o: {
   };
 
   useKeyInput(
-    (input, key) => {
+    eachKey((input, key) => {
       if (o.review) {
         if (key.ctrl && input === 'c') o.exit();
         return;
@@ -155,7 +156,7 @@ export function usePromptKeys(o: {
         return o.cancelEdit?.();
       if (key.escape) {
         const act = escapeAction({
-          busy: o.busy,
+          busy: o.isBusy(),
           approval: !!o.approval,
           picker: o.picker,
           dictating: !!o.dictating,
@@ -167,14 +168,14 @@ export function usePromptKeys(o: {
       }
       if (key.ctrl && input === 'c') {
         if (o.phase === 'remembering') return o.exit();
-        if (o.busy) {
+        if (o.isBusy()) {
           o.approval?.resolve('no');
           o.setApproval(null);
           o.abortRef.current?.abort();
           return;
         }
         if (o.picker) return o.closePicker();
-        if (exitArmed) {
+        if (armed()) {
           // The hint goes first, in a frame of its own: inline, the last frame drawn stays in the terminal.
           setExitArmed(false);
           setTimeout(() => void o.requestExit(), 0);
@@ -183,7 +184,7 @@ export function usePromptKeys(o: {
         setExitArmed(true);
         setTimeout(() => setExitArmed(false), 2000);
       }
-    },
+    }),
     { isActive: !o.oneShot || !!process.stdin.isTTY },
   );
 

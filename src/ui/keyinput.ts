@@ -144,3 +144,67 @@ export function useHeldSinceBefore(active: boolean): (key?: { typing?: boolean }
   }, [active]);
   return ({ typing = false } = {}) => presses.down < (typing ? since.current : Math.max(since.current, screenSince));
 }
+
+/** What a box is told about one key: the text it typed, if any, and Ink's flags. */
+export interface KeyPress {
+  input: string;
+  key: Key;
+}
+
+/** The control characters: C0, delete and C1. */
+const CONTROL = /([\x00-\x1f\x7f-\x9f])/;
+
+/**
+ * One read of the terminal as the keys it holds. Keys pressed while quail is busy arrive together, and Ink hands them
+ * on as one piece of text ("quick one\r", "\x17\x17") with no flag set, so Enter was typed instead of sending and
+ * ctrl+w reached the message as a character. Text between keys stays in one piece; a control character becomes the key
+ * Ink makes of it when it comes alone.
+ */
+export function splitKeys(input: string, key: Key): KeyPress[] {
+  if (input.length < 2 || !CONTROL.test(input)) return [{ input, key }];
+  return input
+    .split(CONTROL)
+    .filter(Boolean)
+    .map((part) => controlKey(part, key));
+}
+
+/** One part of a read: a control character as its key, anything else as text. `plain` is a key with no flag set. */
+function controlKey(part: string, plain: Key): KeyPress {
+  const code = part.charCodeAt(0);
+  if (part === '\r') return { input: part, key: { ...plain, return: true } };
+  if (part === '\t') return { input: '', key: { ...plain, tab: true } };
+  if (part === '\b' || part === '\x7f') return { input: '', key: { ...plain, backspace: true } };
+  if (part === '\x00') return { input: ' ', key: { ...plain, ctrl: true } };
+  // A line feed is a typed line break (ctrl+j), as Ink has it, and the C1 characters are no key.
+  if (part === '\n' || code >= 0x20) return { input: part, key: plain };
+  return { input: String.fromCharCode(code + (code <= 26 ? 96 : 64)), key: { ...plain, ctrl: true } };
+}
+
+/**
+ * A handler for useKeyInput that is called once for each key of a read (splitKeys). For the boxes that take text, and
+ * the prompt's own keys. A box that asks before something is done (an approval, a question, the overwrite and trust
+ * dialogs) goes without it: there a read of text and Enter was meant for the prompt, and must not be an answer.
+ */
+export const eachKey =
+  (handler: (input: string, key: Key) => void) =>
+  (input: string, key: Key): void => {
+    for (const press of splitKeys(input, key)) handler(press.input, press.key);
+  };
+
+/**
+ * State that keys change: what the last frame showed, a way to read what it is now, and the setter. All keys of one
+ * read are handled before the box is drawn again, so a handler that went by the value from the last frame would act
+ * on the row the cursor was on before the arrow in the same read. Handlers call `now()`.
+ */
+export function useKeyState<T>(initial: T | (() => T)): [shown: T, now: () => T, set: (next: T) => void] {
+  const [shown, draw] = useState(initial);
+  const latest = useRef(shown);
+  const [access] = useState(() => ({
+    now: () => latest.current,
+    set: (next: T) => {
+      latest.current = next;
+      draw(() => next);
+    },
+  }));
+  return [shown, access.now, access.set];
+}

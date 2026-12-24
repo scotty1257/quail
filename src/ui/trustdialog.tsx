@@ -1,8 +1,7 @@
 import { Box, render, Text } from 'ink';
-import { useState } from 'react';
 import type { TrustNeeds } from '../settings';
 import type { ConflictState } from './conflict';
-import { useKeyInput, useShownFor } from './keyinput';
+import { useKeyInput, useKeyState, useShownFor } from './keyinput';
 import { theme } from './theme';
 import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from './trustpicker';
 
@@ -11,13 +10,13 @@ import { TRUST_OPTIONS, type TrustChoice, trustPickerKey, trustPickerText } from
  * language servers): what it wants, one per line, and the choices, "not now" first. Styled like the conflict dialog.
  */
 export function TrustPicker({ needs, onChoose }: { needs: TrustNeeds; onChoose: (c: TrustChoice) => void }) {
-  const [state, setState] = useState<ConflictState>({ sel: 0, offset: 0 });
+  const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
   // Keys typed while quail was starting must not answer it.
   const shownFor = useShownFor(needs);
   const text = trustPickerText(needs);
 
   useKeyInput((input, key) => {
-    const r = trustPickerKey(state, input, key, shownFor());
+    const r = trustPickerKey(now(), input, key, shownFor());
     if ('choose' in r) onChoose(r.choose);
     else setState(r.state);
   });

@@ -152,6 +152,7 @@ export function App({
 
   const {
     busy,
+    isBusy,
     setBusy,
     phase,
     setPhase,
@@ -315,7 +316,7 @@ export function App({
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
     showViewer,
-    busy,
+    busy: isBusy(),
     commands,
     notice,
     md,
@@ -417,7 +418,7 @@ export function App({
     const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
     if ('refused' in ready) return notice(ready.refused, 'warn');
     const { text, display, images, ownWords } = ready;
-    if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords });
+    if (isBusy()) enqueue({ text, display, typed: typed ?? v, images, ownWords });
     else void runTurn(text, { display, images, ownWords });
     sayNotAttached(ready);
   }
@@ -484,7 +485,7 @@ export function App({
   const { submit, remember, exitArmed } = usePromptKeys({
     oneShot,
     fullscreen,
-    busy,
+    isBusy,
     phase,
     approval,
     setApproval,

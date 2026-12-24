@@ -1,7 +1,7 @@
 import { isAbsolute, relative } from 'node:path';
 import chalk from 'chalk';
 import { Box, Text } from 'ink';
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { type CardDisplay, cardPlacement } from '../interaction/card';
 import { readFinanceDisplay } from '../interaction/finance';
@@ -19,7 +19,7 @@ import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { useKeyInput } from './keyinput';
+import { eachKey, useKeyInput, useKeyState } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
@@ -759,6 +759,22 @@ export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectIt
   });
 }
 
+/** Where a Select is: the row the cursor is on, among those the typed filter leaves. */
+interface SelectState {
+  at: number;
+  filter: string;
+}
+
+/** What a Select shows for its state: the rows the filter leaves, how many fit, the cursor's row and the first one. */
+function selectWindow<T>(items: SelectItem<T>[], { at, filter }: SelectState) {
+  const shown = filterItems(items, filter);
+  // A row with a detail is two lines tall, so half as many fit in the same height.
+  const visible = shown.some((it) => it.detail) ? 6 : 12;
+  const cur = Math.min(at, Math.max(0, shown.length - 1));
+  const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
+  return { shown, visible, cur, offset };
+}
+
 export function Select<T>({
   title,
   items,
@@ -772,38 +788,38 @@ export function Select<T>({
   onCancel: () => void;
   initial?: number;
 }) {
-  const [i, setI] = useState(initial);
   // Typing narrows the list. Digits pick an item by number until you start typing a filter.
-  const [filter, setFilter] = useState('');
-  const shown = filterItems(items, filter);
-  // A row with a detail is two lines tall, so half as many fit in the same height.
-  const visible = shown.some((it) => it.detail) ? 6 : 12;
-  const cur = Math.min(i, Math.max(0, shown.length - 1));
-  const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
-  useKeyInput((input, key) => {
-    const n = shown.length;
-    const digit = digitPick(input, { filter, offset, visible, count: n });
-    if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
-    else if (key.downArrow || (key.ctrl && input === 'n')) setI(n ? (cur + 1) % n : 0);
-    else if (key.return) {
-      if (n) onSelect(shown[cur].value);
-    } else if (key.escape) {
-      if (filter) {
-        setFilter('');
-        setI(0);
-      } else onCancel();
-    } else if (key.backspace || key.delete) {
-      setFilter((f) => f.slice(0, -1));
-      setI(0);
-    } else if (key.ctrl && input === 'u') {
-      setFilter('');
-      setI(0);
-    } else if (digit !== undefined) onSelect(shown[digit].value);
-    else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
-      setFilter((f) => f + input);
-      setI(0);
-    }
-  });
+  const [state, now, setState] = useKeyState<SelectState>({ at: initial, filter: '' });
+  const { filter } = state;
+  const { shown, visible, cur, offset } = selectWindow(items, state);
+  // The items already answered for: the keys after an answer in the same read are not another one.
+  const answered = useRef<SelectItem<T>[]>(undefined);
+  useKeyInput(
+    eachKey((input, key) => {
+      if (answered.current === items) return;
+      const { filter } = now();
+      const { shown, visible, cur, offset } = selectWindow(items, now());
+      const n = shown.length;
+      const pick = (item: SelectItem<T>) => {
+        answered.current = items;
+        onSelect(item.value);
+      };
+      const digit = digitPick(input, { filter, offset, visible, count: n });
+      if (key.upArrow || (key.ctrl && input === 'p')) setState({ filter, at: n ? (cur - 1 + n) % n : 0 });
+      else if (key.downArrow || (key.ctrl && input === 'n')) setState({ filter, at: n ? (cur + 1) % n : 0 });
+      else if (key.return) {
+        if (n) pick(shown[cur]);
+      } else if (key.escape) {
+        if (filter) return setState({ filter: '', at: 0 });
+        answered.current = items;
+        onCancel();
+      } else if (key.backspace || key.delete) setState({ filter: filter.slice(0, -1), at: 0 });
+      else if (key.ctrl && input === 'u') setState({ filter: '', at: 0 });
+      else if (digit !== undefined) pick(shown[digit]);
+      else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input))
+        setState({ filter: filter + input, at: 0 });
+    }),
+  );
   return (
     <Panel bar={theme.accent} paddingY={1}>
       <Text bold color={theme.cream}>
@@ -850,14 +866,21 @@ export function Select<T>({
 // ── memory review (end of chat) ─────────────────────────────────────────────
 
 export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
-  const [i, setI] = useState(0);
-  const [on, setOn] = useState<boolean[]>(() => facts.map(() => true));
+  const [i, at, setI] = useKeyState(0);
+  const [on, ticked, setOn] = useKeyState(facts.map(() => true));
+  // A second Enter in the read that answered would save the facts twice.
+  const answered = useRef(false);
+  const answer = (keep: string[]) => {
+    if (answered.current) return;
+    answered.current = true;
+    onDone(keep);
+  };
   useKeyInput((input, key) => {
-    if (key.upArrow) setI((x) => (x - 1 + facts.length) % facts.length);
-    else if (key.downArrow) setI((x) => (x + 1) % facts.length);
-    else if (input === ' ') setOn((xs) => xs.map((v, k) => (k === i ? !v : v)));
-    else if (key.return) onDone(facts.filter((_, k) => on[k]));
-    else if (key.escape) onDone([]);
+    if (key.upArrow) setI((at() - 1 + facts.length) % facts.length);
+    else if (key.downArrow) setI((at() + 1) % facts.length);
+    else if (input === ' ') setOn(ticked().map((v, k) => (k === at() ? !v : v)));
+    else if (key.return) answer(facts.filter((_, k) => ticked()[k]));
+    else if (key.escape) answer([]);
   });
   return (
     <Panel bar={theme.accent} paddingY={1} marginBottom={1}>

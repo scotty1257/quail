@@ -1,8 +1,7 @@
 import { Box, Text } from 'ink';
-import { useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { type ConflictChoice, type ConflictPrompt, type ConflictState, conflictKey } from './conflict';
-import { useKeyInput, useShownFor } from './keyinput';
+import { useKeyInput, useKeyState, useShownFor } from './keyinput';
 import { detab } from './markdown';
 import { theme } from './theme';
 
@@ -23,7 +22,7 @@ export function ConflictDialog({
   /** Preview rows that fit on screen with the title and options; a longer preview scrolls (PgUp/PgDn). */
   maxPreviewLines?: number;
 }) {
-  const [state, setState] = useState<ConflictState>({ sel: 0, offset: 0 });
+  const [state, now, setState] = useKeyState<ConflictState>({ sel: 0, offset: 0 });
   // Keys typed ahead of this prompt must not answer it.
   const shownFor = useShownFor(prompt);
   const rows = wrapAnsi(detab(prompt.preview), Math.max(20, width - 6), { hard: true, trim: false }).split('\n');
@@ -32,7 +31,7 @@ export function ConflictDialog({
   const shownRows = scrolls ? rows.slice(state.offset, state.offset + fit - 1) : rows;
 
   useKeyInput((input, key) => {
-    const r = conflictKey(state, input, key, {
+    const r = conflictKey(now(), input, key, {
       options: prompt.options.length,
       rows: rows.length,
       fit,

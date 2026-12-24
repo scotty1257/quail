@@ -1,5 +1,4 @@
 import { Box, type Key, Text } from 'ink';
-import { useState } from 'react';
 import type { Config } from '../config';
 import type { TomlScalar } from '../config/edit';
 import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
@@ -7,7 +6,7 @@ import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
 import { truncateStart } from './graphemes';
-import { useKeyInput } from './keyinput';
+import { eachKey, useKeyInput, useKeyState } from './keyinput';
 import { BOX } from './questionbox';
 import {
   type PageKey,
@@ -46,23 +45,25 @@ export function SettingsPanel({
   onApplied?: (field: ConfigField, value: TomlScalar) => void;
   onClose: () => void;
 }) {
-  const [state, setState] = useState<PageState>({ cursor: 0 });
+  const [state, stateNow, setState] = useKeyState<PageState>({ cursor: 0 });
   // The values the page shows and cycles from, read as it opens and after each save.
-  const [current, setCurrent] = useState(() => savedValues(config, path));
+  const [current, currentNow, setCurrent] = useKeyState(() => savedValues(config, path));
 
-  useKeyInput((input, key) => {
-    const result = pageKey(state, toPageKey(input, key), CONFIG_FIELDS, current);
-    if (result.close) return onClose();
-    let next = result.state;
-    if (result.save) {
-      const { field, value } = result.save;
-      const message = saveSetting(path, config, field, value, onApplied);
-      if (message?.tone === 'ok') setCurrent(() => savedValues(config, path));
-      // A refused value stays in the editor, to be corrected there.
-      next = message?.tone === 'ok' ? { ...next, message } : { ...state, message };
-    }
-    setState(next);
-  });
+  useKeyInput(
+    eachKey((input, key) => {
+      const result = pageKey(stateNow(), toPageKey(input, key), CONFIG_FIELDS, currentNow());
+      if (result.close) return onClose();
+      let next = result.state;
+      if (result.save) {
+        const { field, value } = result.save;
+        const message = saveSetting(path, config, field, value, onApplied);
+        if (message?.tone === 'ok') setCurrent(savedValues(config, path));
+        // A refused value stays in the editor, to be corrected there.
+        next = message?.tone === 'ok' ? { ...next, message } : { ...stateNow(), message };
+      }
+      setState(next);
+    }),
+  );
 
   const layout = pageLayout(CONFIG_FIELDS[state.cursor], state.message?.text, width, maxRows);
   const { rows, cursor } = pageRows(CONFIG_FIELDS, state.cursor, layout.listRows);

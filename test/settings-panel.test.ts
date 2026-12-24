@@ -140,6 +140,21 @@ describe('the settings panel', () => {
     app.unmount();
   });
 
+  it('changes the row the arrows moved to, and saves a value typed with its enter, when they arrive in one read', async () => {
+    const path = tempConfig('[ui]\nfullscreen = true\nnotifyAfter = 30\n');
+    const { stdin, app } = await mount(path);
+    const rowOf = (key: string) => CONFIG_FIELDS.findIndex((f) => f.key === key);
+    stdin.write(`${DOWN.repeat(rowOf('ui.fullscreen'))}${ENTER}`);
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toContain('fullscreen = false'), 4000);
+    const ahead = (rowOf('ui.notifyAfter') - rowOf('ui.fullscreen') + CONFIG_FIELDS.length) % CONFIG_FIELDS.length;
+    stdin.write(`${DOWN.repeat(ahead)}${ENTER}`);
+    await wait(50);
+    stdin.write(`5${ENTER}`);
+    // The editor opens on what the file says, and the 5 goes after it.
+    await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toContain('notifyAfter = 305'), 4000);
+    app.unmount();
+  });
+
   it('calls onClose on escape', async () => {
     const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     stdin.write(ESC);

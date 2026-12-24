@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
@@ -21,6 +21,21 @@ const titles: Record<string, string> = {
   exit_plan: 'Ready to implement?',
 };
 
+/** What the box holds for one request. */
+interface BoxState {
+  req: ApprovalRequest;
+  /** A new object each time the list of answers appears, for useShownFor. */
+  list: object;
+  /** The selected answer. */
+  sel: number;
+  /** The first preview row shown. */
+  offset: number;
+  /** The text box open in place of the list: what to do instead, or the command to change before it runs. */
+  typing?: 'feedback' | 'edit';
+}
+
+const opened = (req: ApprovalRequest): BoxState => ({ req, list: {}, sel: 0, offset: 0 });
+
 export function Approval({
   req,
   onAnswer,
@@ -38,13 +53,19 @@ export function Approval({
   /** Preview rows that fit on screen with the question and options; longer previews scroll (PgUp/PgDn). */
   maxPreviewLines?: number;
 }) {
-  const [sel, setSel] = useState(0);
-  // Keys typed ahead of this request must not answer it.
-  const shownFor = useShownFor(req);
-  const [offset, setOffset] = useState(0);
-  const [feedback, setFeedback] = useState(false);
-  // run_command: change the command before running it.
-  const [editing, setEditing] = useState(false);
+  // In a ref, as in the question box: keys that arrive in one read (↓ ↓ enter) are handled before the box is drawn
+  // again, and Enter must answer with the row the arrows moved to, not with the "yes" the last frame had selected. Kept
+  // with its request, so another one in the same box starts on its first answer.
+  const box = useRef<BoxState>(opened(req));
+  if (box.current.req !== req) box.current = opened(req);
+  const [, redraw] = useState(0);
+  const show = (next: Partial<BoxState>) => {
+    box.current = { ...box.current, ...next };
+    redraw((n) => n + 1);
+  };
+  const { list, sel, offset, typing } = box.current;
+  // Keys typed ahead of the list must not answer it.
+  const shownFor = useShownFor(list);
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
   const blocked = req.sandboxBlocked;
@@ -55,8 +76,7 @@ export function Approval({
 
   const choose = (k: number) => {
     const a = options[k].answer;
-    if (a === 'feedback') setFeedback(true);
-    else if (a === 'edit') setEditing(true);
+    if (a === 'feedback' || a === 'edit') show({ typing: a });
     else onAnswer(a);
   };
 
@@ -73,33 +93,34 @@ export function Approval({
   const fit = Math.max(4, maxPreviewLines);
   const scrolls = rows.length > fit;
   const shownRows = scrolls ? rows.slice(offset, offset + fit - 1) : rows;
-  const scrollBy = (d: number) => setOffset((o) => Math.max(0, Math.min(o + d, rows.length - (fit - 1))));
+  const scrollBy = (d: number) =>
+    show({ offset: Math.max(0, Math.min(box.current.offset + d, rows.length - (fit - 1))) });
 
   useKeyInput(
     (input, key) => {
+      const now = box.current;
+      // A text box may have opened on a key from this same read; what follows it is not for the list.
+      if (now.typing) return;
       if (scrolls && (key.pageUp || key.pageDown)) return scrollBy(key.pageUp ? -(fit - 2) : fit - 2);
       if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
-      if (key.upArrow) return setSel((s) => (s - 1 + options.length) % options.length);
-      if (key.downArrow) return setSel((s) => (s + 1) % options.length);
+      if (key.upArrow) return show({ sel: (now.sel - 1 + options.length) % options.length });
+      if (key.downArrow) return show({ sel: (now.sel + 1) % options.length });
       if (!canAnswerApproval(key, shownFor())) return;
-      if (key.return) choose(sel);
+      if (key.return) choose(now.sel);
       else if (key.escape) onAnswer('no');
       else if (/^[1-9]$/.test(input) && Number(input) <= options.length) choose(Number(input) - 1);
       else if (input === 'y') onAnswer('yes');
-      else if (input === 'e' && canEdit) setEditing(true);
+      else if (input === 'e' && canEdit) show({ typing: 'edit' });
       else if (input === 'n') onAnswer('no');
     },
-    { isActive: !feedback && !editing },
+    { isActive: !typing },
   );
 
   useKeyInput(
     (_input, key) => {
-      if (key.escape) {
-        setFeedback(false);
-        setEditing(false);
-      }
+      if (key.escape) show({ typing: undefined, list: {} });
     },
-    { isActive: feedback || editing },
+    { isActive: !!typing },
   );
 
   const color = riskColor[req.risk];
@@ -155,7 +176,7 @@ export function Approval({
           </Text>
         </Box>
       ) : null}
-      {editing ? (
+      {typing === 'edit' ? (
         <Box flexDirection="column">
           <Text color={theme.muted}>Edit the command, then enter to run it (esc to go back)</Text>
           <TextInput
@@ -167,7 +188,7 @@ export function Approval({
             }
           />
         </Box>
-      ) : feedback ? (
+      ) : typing === 'feedback' ? (
         <Box flexDirection="column">
           <Text color={theme.muted}>
             {isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)

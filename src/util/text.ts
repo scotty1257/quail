@@ -112,3 +112,9 @@ export function displaySafe(s: string): string {
   if (!/[\x1b\x80-\x9f]/.test(s)) return s;
   return s.replace(OSC, '').replace(DEVICE_STRING, '').replace(C1_CONTROL, '');
 }
+
+/**
+ * Text typed or pasted into a prompt, with LF line endings and tabs kept and every other control character and escape
+ * sequence gone: a log copied from a terminal holds them, and the model would read them as part of the message.
+ */
+export const promptText = (s: string): string => normalizeText(displaySafe(s));
