@@ -32,9 +32,15 @@ const SAMPLES: Record<string, string> = {
     'Two sources.\n\n**Sources**\n\n[1]: https://example.com/1\n\nSee [one][1].\n',
   'sources with a blank line between them, the last with its address on the next line':
     'Sources:\n\n[1]: https://example.com/1\n\n[2]:\nhttps://example.com/2\n\nSee [one][1] and [two][2].\n',
+  'a source with its title on two lines, whose number a part before has':
+    'See [1].\n\n[1]: https://example.com/1\n\nMore.\n\nSources:\n\n[1]: https://example.com/1 "One\ntwo"\n\nEnd.\n',
   'a definition before its link': 'One.\n\n[1]: https://example.com/1\n\nTwo.\n\nSee [one][1].\n\nMore.\n',
   'an address defined twice':
     'See [one][1].\n\n[1]: https://example.com/1\n\nMore.\n\n[1]: https://example.com/1\n\nEnd.\n',
+  'a new number for an address that a part before has':
+    'It is small [1].\n\n[1]: https://example.com/1\n\nSee [the same page][2].\n\n[2]: https://example.com/1\n\nEnd.\n',
+  'two numbers for one address':
+    'It is small [1] and fast [2].\n\n[1]: https://example.com/1\n\n[2]: https://example.com/1\n\nEnd.\n',
   'a picture with its address after it': '![the bird][pic]\n\nMore.\n\n[pic]: https://example.com/quail.png\n\nEnd.\n',
   'sources as bullets, used after them': 'Sources:\n\n- [1]: https://example.com/1\n\nThat is [one][1].\n',
   'html details': '<details>\n<summary>More</summary>\n\nInside **bold**.\n\n</details>\n',
@@ -64,6 +70,8 @@ const FRAGMENTS = [
   '[docs]: https://example.com/d "Docs"\n',
   '[1]: https://example.com/1\n',
   '[1]:\nhttps://example.com/1\n',
+  '[2]: https://example.com/1\n',
+  'See [two][2].\n',
   'Sources:\n',
   '**Sources**\n',
   '## Sources\n',

@@ -40,6 +40,12 @@ export function isLineBreak(html: string): boolean {
 export const isReference = (token: Token): boolean =>
   (token.type === 'link' || token.type === 'image') && /^!?\[.*\]$/s.test(token.raw);
 
+/** The label a reference (isReference) takes its address from, written as marked writes a definition's `tag`. */
+export function labelOf(reference: Token): string {
+  const [, label = ''] = /\[((?:\\.|[^[\]\\])*)\](?:\[\])?$/.exec(reference.raw) ?? [];
+  return label.trim().replace(/\s+/g, ' ').toLowerCase().toUpperCase().toLowerCase();
+}
+
 /** Whether a paragraph is one run of bold words, as a model writes a title: `**Sources**`. */
 const isBoldTitle = (token: Token): boolean =>
   'tokens' in token && token.tokens?.length === 1 && token.tokens[0].type === 'strong';

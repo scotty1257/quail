@@ -184,4 +184,26 @@ describe('a long answer in the terminal', () => {
       ink.unmount();
     }
   }, 30_000);
+
+  // A printed part is drawn with the links defined before it. With its own, each address in it would count as said.
+  it('keeps the address of a picture in the part that is printed first', async () => {
+    let finish = () => {};
+    const until = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const picture = '![the bird][pic]\n\n[pic]: https://example.com/quail.png\n\n';
+    const lines = Array.from({ length: 120 }, (_, i) => `line-${i}.\n\n`).join('');
+    fake.script = [{ first: `${picture}${lines}so-far `, until, content: 'the-end' }];
+    const { ink, frames, shows } = answering();
+    try {
+      await shows('so-far');
+      finish();
+      await shows('the-end');
+      await vi.waitFor(() => expect(frames.at(-1)).toContain('line-0.'));
+      expect(frames.at(-1)).toContain('[pic]: https://example.com/quail.png');
+    } finally {
+      finish();
+      ink.unmount();
+    }
+  }, 30_000);
 });
