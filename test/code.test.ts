@@ -65,7 +65,7 @@ describe('repo map (tree-sitter)', () => {
     expect(idx.map.split('\n')[0]).toBe('core.ts');
     expect(idx.map.indexOf('leaf.ts')).toBeGreaterThan(idx.map.indexOf('core.ts'));
     expect(idx.defs.get('parseThing')).toEqual([
-      { file: 'core.ts', line: 1, signature: 'function parseThing(s: string)' },
+      { file: 'core.ts', line: 1, signature: 'function parseThing(s: string)', isFunction: true },
     ]);
   });
 });

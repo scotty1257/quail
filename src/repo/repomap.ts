@@ -100,7 +100,12 @@ export interface Def {
   signature: string;
   /** The name of the definition this one sits in (the class of a method), for `Class.member` lookups. */
   container?: string;
+  /** Whether it is a function or method, which has no members, rather than a type or a module. */
+  isFunction: boolean;
 }
+
+/** Where the index finds a definition, and what it says of it. */
+export type IndexedDef = Pick<Def, 'line' | 'signature' | 'container' | 'isFunction'> & { file: string };
 
 interface FileTags {
   defs: Def[];
@@ -183,6 +188,7 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>, container?:
           depth,
           signature: signatureOf(c),
           container: receiverType(c) ?? container,
+          isFunction: /function|method|constructor/.test(c.type),
         });
       walk(c, depth + 1, out, refs, name ?? container);
       continue;
@@ -198,6 +204,7 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>, container?:
           line: c.startPosition.row + 1,
           depth,
           signature: `const ${name} = ${params.replace(/\s+/g, ' ')} =>`.slice(0, 140),
+          isFunction: true,
         });
       }
     }
@@ -242,7 +249,7 @@ interface RankedFile {
 
 export interface RepoIndex {
   /** symbol name → where it's defined */
-  defs: Map<string, { file: string; line: number; signature: string; container?: string }[]>;
+  defs: Map<string, IndexedDef[]>;
   /** Files with definitions, most-used first, and the character budget the map was built for. */
   ranked: RankedFile[];
   budget: number;
@@ -304,13 +311,10 @@ export async function buildRepoIndex(
     return last;
   const tags = new Map([...parsed].flatMap(([f, file]) => (file.tags ? [[f, file.tags] as const] : [])));
 
-  const defs = new Map<string, { file: string; line: number; signature: string; container?: string }[]>();
+  const defs = new Map<string, IndexedDef[]>();
   for (const [file, t] of tags)
-    for (const d of t.defs)
-      defs.set(d.name, [
-        ...(defs.get(d.name) ?? []),
-        { file, line: d.line, signature: d.signature, container: d.container },
-      ]);
+    for (const { name, line, signature, container, isFunction } of t.defs)
+      defs.set(name, [...(defs.get(name) ?? []), { file, line, signature, container, isFunction }]);
 
   // Rank: a file matters when other files use what it defines. Names defined everywhere (run, init…) carry little signal.
   const score = new Map<string, number>();

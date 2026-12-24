@@ -187,6 +187,21 @@ describe('code_nav on a member of a type that has none of that name', () => {
     expect(listed).toMatch(/a\.ts:2: [\s\S]*b\.ts:1: |b\.ts:1: [\s\S]*a\.ts:2: /);
   });
 
+  it('looks up the member of what a call gives, not the class or function that is called', async () => {
+    const connect = { 'b.ts': `${files['b.ts']}export function connect(a: number) {}\n` };
+    const nav = inProject(connect);
+    const own = await nav({ action: 'definition', symbol: 'Box(1).open()' });
+    expect(own).toMatch(/\]\nb\.ts:1: open\(\): void$/);
+    expect(own).not.toContain('Box.open');
+    const listed = await nav({ action: 'definition', symbol: 'connect(1).open()' });
+    expect(listed).toContain("[code_nav can't tell what connect returns. These are Alpha.open, Box.open.]\n");
+    expect(listed).toContain('b.ts:1: open(): void');
+    expect(listed).not.toContain('function connect');
+    // A language server knows what the call gives.
+    const used = { action: 'definition', symbol: 'connect(1).open()', path: 'c.ts' } as const;
+    expect(await inProject({ server: true, ...connect })(used)).toMatch(/^b\.ts:1\n/);
+  });
+
   it('does so with a language server too', async () => {
     const nav = inProject({ server: true });
     const note = '[No open was found in Zed itself. This is Alpha.open. Also in the project: Box.open.]\n';

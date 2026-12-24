@@ -61,10 +61,13 @@ export function splitSymbol(symbol: string): { name?: string; container?: string
 /** The arguments of a call whose result a member is read from: `new Session().run`, `open(a, (b))?.close`. */
 const CALLED_FOR_MEMBER = /\((?:[^()]|\([^()]*\))*\)(?=(?:\??\.|::)[\p{L}_$])/gu;
 
+/** `symbol` without a receiver's brackets and the arguments of its calls: `Parser.parse` for `Parser(a).parse(b)`. */
+const uncalled = (symbol: string) =>
+  symbol.trim().replace(RECEIVER, '$1.').replace(CALLED_FOR_MEMBER, '').replace(/\(.*$/s, '');
+
 /** `symbol` up to its name: `Server.Handle` for `func (s *Server) Handle(n int) int`. */
 function bareSymbol(symbol: string): string {
-  const called = symbol.trim().replace(RECEIVER, '$1.').replace(CALLED_FOR_MEMBER, '').replace(/\(.*$/s, '');
-  return withoutBrackets(called).replace(AFTER_NAME, '').replace(TYPE_NAME, '$1');
+  return withoutBrackets(uncalled(symbol)).replace(AFTER_NAME, '').replace(TYPE_NAME, '$1');
 }
 
 /** Finds `name` (from splitSymbol) as a whole word. */
@@ -212,10 +215,17 @@ export function inContainer<T extends { container?: string }>(defs: T[], contain
 /** What says which type a definition sits in. */
 type InType = { container?: string };
 
+/** What the project defines under a name: a type (or a module), which has members, or functions only. */
+async function symbolKind(ctx: ToolContext, name: string): Promise<'type' | 'function' | undefined> {
+  const defs = (await prepareRepoIndex(ctx.cwd))?.defs.get(name);
+  return defs && (defs.every((d) => d.isFunction) ? 'function' : 'type');
+}
+
 /**
  * The first line of an answer that is about another type's member than the one asked for, naming that type: `Lid.open`
- * where Lid inherits it from Box, or where nothing but the name fits (#489). For a word that names nothing in the
- * project, such as the variable in `session.run`, it says that quail can't tell (#508). Empty when a definition has no
+ * where Lid inherits it from Box, or where nothing but the name fits (#489). For a word that names no type of the
+ * project, such as the variable in `session.run` or the function in `connect().close`, it says that quail can't tell
+ * (#508). Empty when a definition has no
  * type quail knows of (a function, a Rust or C++ method written outside its type), and for `class Box`, whose word
  * before the name is not a type. `others` are the definitions the answer leaves out: the one Lid inherits may be among
  * them.
@@ -228,19 +238,22 @@ async function elsewhereNote(ctx: ToolContext, symbol: string, defs: InType[], o
   const list = (of: (string | undefined)[]) => of.map((t) => `${t}.${name}`).join(', ');
   const rest = [...new Set(others.map((d) => d.container))].filter((t) => t && !types.includes(t)).slice(0, 5);
   const also = rest.length ? ` Also in the project: ${list(rest)}.` : '';
-  const isKnown = (await prepareRepoIndex(ctx.cwd))?.defs.has(container);
-  const why = isKnown ? `No ${name} was found in ${container} itself.` : `code_nav can't tell what ${container} is.`;
+  const kind = await symbolKind(ctx, container);
+  const unknown = `code_nav can't tell what ${container} ${kind === 'function' ? 'returns' : 'is'}.`;
+  const why = kind === 'type' ? `No ${name} was found in ${container} itself.` : unknown;
   return `[${why} ${types.length > 1 ? 'These are' : 'This is'} ${list(types)}.${also}]\n`;
 }
 
 /**
  * elsewhereNote for where a language server says that a use of `symbol` is defined. Only for a type of the project:
- * in `srv.Handle` the word before the name is most often a variable, and the server knows what type it has.
+ * in `srv.Handle` the word before the name is most often a variable, in `connect().close` it is a function, and the
+ * server knows what type either gives.
  */
 async function inheritedNote(ctx: ToolContext, symbol: string, locs: Location[]): Promise<string> {
   const { name = '', container = '' } = splitSymbol(symbol);
-  const defs = container ? (await prepareRepoIndex(ctx.cwd))?.defs : undefined;
-  if (!defs?.has(container)) return '';
+  if ((await symbolKind(ctx, container)) !== 'type') return '';
+  const defs = (await prepareRepoIndex(ctx.cwd))?.defs;
+  if (!defs) return '';
   const files = locs.map((l) => uriToRel(l.uri, ctx.cwd));
   const near = (defs.get(name) ?? []).filter((d) => files.includes(d.file));
   const exact = near.filter((d) => locs.some((l, i) => files[i] === d.file && l.range.start.line + 1 === d.line));
@@ -256,7 +269,7 @@ async function inheritedNote(ctx: ToolContext, symbol: string, locs: Location[])
 async function definitionsOf(ctx: ToolContext, symbol: string, blocked: Blocked) {
   const defs = (await prepareRepoIndex(ctx.cwd))?.defs;
   if (!defs) return [];
-  const parts = symbol.replace(/\(.*$/s, '').trim().split(/[.:#]/).filter(Boolean);
+  const parts = uncalled(symbol).trim().split(/[.:#]/).filter(Boolean);
   const asWritten = defs.get(parts.at(-1) ?? '');
   const { name = '', container } = splitSymbol(symbol);
   const found = asWritten ?? defs.get(name) ?? [];
