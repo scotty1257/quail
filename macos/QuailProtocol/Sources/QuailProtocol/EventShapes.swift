@@ -114,6 +114,8 @@ let controllerFields: [String: [Field]] = [
         opt("rerunPrefix", .string),
         // 1.25: every argument of a call with no preview, one to a line, as plain text.
         opt("args", .string),
+        // 1.25: the command keeps running in the background after its call.
+        opt("background", .bool),
         req("choices", .array(.oneOf(["yes", "always", "project", "no", "feedback", "edit"]))),
     ],
     "approval.answered": [
