@@ -15,7 +15,7 @@ import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
-import { cardSurvivesFailure } from './card';
+import { keptCard } from './card';
 import { answerSummary } from './question';
 import { INTERRUPTED, replyShown } from './strip';
 
@@ -90,7 +90,8 @@ export function replayedResults(messages: readonly Message[], index: number): To
   const calls = messages[index]?.tool_calls ?? [];
   return storedResults(messages, index).map((result, k): ToolResult => {
     const card = result && shownCard(result);
-    const whenFailed = card && cardSurvivesFailure(card) ? { card } : {};
+    const failedCard = keptCard(card, true);
+    const whenFailed = failedCard ? { card: failedCard } : {};
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };

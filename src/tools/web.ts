@@ -2,10 +2,12 @@ import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
 import { storedKey } from '../config/credentials';
+import { buildPageCard, type PageCard } from '../interaction/card';
 import { buildSources } from '../interaction/citations';
 import { countOf } from '../util/count';
 import { USER_AGENT } from '../util/http';
-import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
+import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
+import { type PageMeta, pageMeta, writtenTitle } from './pagemeta';
 import { defineTool, type ToolResult, traitsFor, truncate } from './registry';
 
 const UA = USER_AGENT;
@@ -386,17 +388,21 @@ function botCheckMessage(url: string): string {
   ].join('\n');
 }
 
+/** One page as fetch_url reads it. `meta` is there for an HTML page from a public address, which gets a card. */
+export interface ReadablePage {
+  title: string;
+  text: string;
+  cut: boolean;
+  meta?: PageMeta;
+}
+
 /**
  * Fetch a page and reduce it to readable text. Local and private addresses are refused unless `privateApproved`
  * (the user approved this URL; see guardedFetch), and redirects or DNS answers that lead into them are refused.
  * Throws FetchError for the failures fetch_url explains: a bad URL, a refusal, an HTTP error, a bot check, a timeout,
  * or an HTML page with almost no text.
  */
-export async function fetchReadable(
-  url: string,
-  signal: AbortSignal,
-  opts: FetchOptions = {},
-): Promise<{ title: string; text: string; cut: boolean }> {
+export async function fetchReadable(url: string, signal: AbortSignal, opts: FetchOptions = {}): Promise<ReadablePage> {
   try {
     new URL(url);
   } catch {
@@ -425,11 +431,17 @@ export async function fetchReadable(
  * One fetch of a parsed URL: the page's title and readable text, or a FetchError for an HTTP error, a bot check or an
  * empty page.
  */
-async function readPage(
-  url: string,
-  signal: AbortSignal,
-  opts: FetchOptions,
-): Promise<{ title: string; text: string; cut: boolean }> {
+async function readPage(url: string, signal: AbortSignal, opts: FetchOptions): Promise<ReadablePage> {
+  // The response of a pinned or manual request doesn't say where it came from, so the last address asked is noted.
+  let final = new URL(url);
+  const net = opts.net ?? systemNet;
+  const noting: Net = {
+    resolve: net.resolve,
+    request: (to, init, pinned) => {
+      final = to;
+      return net.request(to, init, pinned);
+    },
+  };
   const r = await guardedFetch(
     url,
     {
@@ -439,7 +451,7 @@ async function readPage(
       },
       signal,
     },
-    { privateApproved: opts.privateApproved ?? false, net: opts.net },
+    { privateApproved: opts.privateApproved ?? false, net: noting },
   );
   if (!r.ok) {
     await r.body?.cancel();
@@ -454,9 +466,12 @@ async function readPage(
   const { bytes, cut } = await readBodyBytes(r);
   const body = decodePage(bytes, type);
   if (readableKind(type, body) !== 'html') return { title: url, text: body, cut };
-  const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
+  const written = writtenTitle(body)?.trim();
+  const title = written ?? url;
   const text = htmlText(body);
-  if (!looksEmpty(body, text)) return { title, text, cut };
+  // A page on this machine or the private network is the user's own, not something read off the web: no card.
+  if (!looksEmpty(body, text))
+    return { title, text, cut, meta: isPrivateHost(final.hostname) ? undefined : pageMeta(body, final, written) };
   if (botCheckHeaders(r) || botCheckPage(body)) throw new FetchError('bot_check', botCheckMessage(url));
   throw new FetchError(
     'empty_page',
@@ -562,17 +577,31 @@ function failureSummary(e: FetchError): string {
   }[e.kind];
 }
 
+/** Words a minute an adult reads prose at, for the card's reading time. */
+const WORDS_PER_MINUTE = 230;
+
+/** The page card for a read page, its words counted over all the text, not only what the model gets of it. */
+function pageCard({ meta, text, cut }: ReadablePage): PageCard | undefined {
+  if (!meta) return undefined;
+  const words = text.match(/\S+/g)?.length ?? 0;
+  const minutes = Math.max(1, Math.round(words / WORDS_PER_MINUTE));
+  return buildPageCard({ ...meta, words, minutes, ...(cut ? { cut } : {}) });
+}
+
 /**
  * fetch_url's result for one URL: the page text, or a failure the model can act on. Other errors (a failed DNS
  * lookup, a dropped connection) propagate and become the tool's error.
  */
 export async function readUrl(url: string, signal: AbortSignal, opts: FetchOptions = {}): Promise<ToolResult> {
   try {
-    const { title, text, cut } = await fetchReadable(url, signal, opts);
+    const page = await fetchReadable(url, signal, opts);
+    const { title, text, cut } = page;
+    const card = pageCard(page);
     const note = cut ? `\n\n(page cut at ${MAX_PAGE_BYTES / (1024 * 1024)} MB)` : '';
     return {
       output: `# ${title}\n\n${truncate(text, 12000)}${note}`,
       summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
+      ...(card ? { card } : {}),
     };
   } catch (e) {
     if (!(e instanceof FetchError)) throw e;

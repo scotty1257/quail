@@ -274,8 +274,8 @@ export class CallAnswer {
 
   /**
    * Write the tool result the model reads, with any images it should see alongside (a screenshot). `shown` (a map,
-   * sources, pictures, a forecast, a card) is kept beside the stored result for a reopened transcript to draw; the model never
-   * sees it.
+   * sources, pictures, a forecast, a card) is kept beside the stored result for a reopened transcript to draw; the
+   * model never sees it.
    */
   answer(content: string, images?: string[], shown?: ShownBeside) {
     this.write(content, images, shown);

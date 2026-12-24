@@ -73,9 +73,11 @@ export interface CalcLine {
   result: string;
 }
 
+/** `more` counts the lines left out. */
 export interface CalcCard {
   kind: 'calc';
   lines: CalcLine[];
+  more?: number;
 }
 
 /** `published` is YYYY-MM-DD; `cut` says quail read only the start of the page. */
@@ -121,13 +123,18 @@ export interface MatchFile {
   hits: MatchHit[];
 }
 
-/** `total` is every match found, `more` those this card leaves out: `total` less the hits shown. */
+/**
+ * `total` is every match found, `more` those this card leaves out: `total` less the hits shown. `partial` says the
+ * search stopped counting at a cap, or could not read or would not search a file, so `total` is a floor and there may
+ * be matches beyond it.
+ */
 export interface MatchesCard {
   kind: 'matches';
   query?: string;
   files: MatchFile[];
   total: number;
   more?: number;
+  partial?: true;
 }
 
 /** One compiler error or warning, `line` and `column` counted from 1. */
@@ -180,22 +187,23 @@ export interface PagesCard {
   pages: PageCard[];
 }
 
-/** Calc cards drawn as one, `more` counting the lines that did not fit. A view only, like PagesCard. */
-export interface MergedCalcCard extends CalcCard {
-  more?: number;
-}
-
 /** One card of a turn as it is drawn, under the id of the first result it came from. */
 export interface MergedCard {
   id: string;
-  card: CardDisplay | MergedCalcCard | PagesCard;
+  card: CardDisplay | PagesCard;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const onlyKeys = (v: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(v).every((k) => allowed.includes(k));
-const isLine = (v: unknown, max: number): v is string => isPlainLine(v, max);
-const isText = (v: unknown, max: number): v is string => isLine(v, max) && v !== '';
+/** Half of a surrogate pair on its own, which JSON writes as six bytes: enough of them and no card fits a frame. */
+const LONE_SURROGATE = /\p{Surrogate}/u;
+/**
+ * Whether a string can sit on a card: one plain line of at most `max` with no lone surrogate. Stricter than
+ * isPlainLine, which maps and sources already saved are read by.
+ */
+export const isCardLine = (v: unknown, max: number): v is string => isPlainLine(v, max) && !LONE_SURROGATE.test(v);
+const isText = (v: unknown, max: number): v is string => isCardLine(v, max) && v !== '';
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const isPositive = (v: unknown): v is number => isCount(v) && v > 0;
 /** Whether an optional field is absent or passes. */
@@ -222,7 +230,7 @@ function readList<T>(v: unknown, min: number, max: number, read: (item: unknown)
 function readCell(v: unknown): Cell | undefined {
   if (v === null || typeof v === 'boolean') return v;
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
-  return isLine(v, CARD_MAX_CELL) ? v : undefined;
+  return isCardLine(v, CARD_MAX_CELL) ? v : undefined;
 }
 
 function readColumn(v: unknown): TableCard['columns'][number] | undefined {
@@ -256,9 +264,9 @@ function readCalcLine(v: unknown): CalcLine | undefined {
 }
 
 function readCalc(v: Record<string, unknown>): CalcCard | undefined {
-  if (!onlyKeys(v, ['kind', 'lines'])) return undefined;
+  if (!onlyKeys(v, ['kind', 'lines', 'more']) || !maybe(v.more, isPositive)) return undefined;
   const lines = readList(v.lines, 1, CARD_MAX_CALC_LINES, readCalcLine);
-  return lines && { kind: 'calc', lines };
+  return lines && defined<CalcCard>({ kind: 'calc', lines, more: v.more as number });
 }
 
 const PAGE_KEYS = ['kind', 'url', 'site', 'title', 'description', 'words', 'minutes', 'published', 'cut'];
@@ -309,7 +317,7 @@ function readSpans(v: unknown, length: number): [number, number][] | undefined {
 function readHit(v: unknown): MatchHit | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['line', 'text', 'spans'])) return undefined;
   const { line, text } = v;
-  if (!isPositive(line) || !isLine(text, CARD_MAX_DESCRIPTION)) return undefined;
+  if (!isPositive(line) || !isCardLine(text, CARD_MAX_DESCRIPTION)) return undefined;
   if (v.spans === undefined) return { line, text };
   const spans = readSpans(v.spans, text.length);
   return spans && { line, text, spans };
@@ -324,8 +332,9 @@ function readFile(v: unknown): MatchFile | undefined {
 const hitCount = (files: MatchFile[]) => files.reduce((n, f) => n + f.hits.length, 0);
 
 function readMatches(v: Record<string, unknown>): MatchesCard | undefined {
-  if (!onlyKeys(v, ['kind', 'query', 'files', 'total', 'more'])) return undefined;
-  if (!maybe(v.query, (q) => isText(q, CARD_MAX_LINE)) || !maybe(v.more, isPositive)) return undefined;
+  if (!onlyKeys(v, ['kind', 'query', 'files', 'total', 'more', 'partial'])) return undefined;
+  if (!maybe(v.query, (q) => isText(q, CARD_MAX_LINE)) || !maybe(v.more, isPositive) || !maybe(v.partial, isFlag))
+    return undefined;
   const files = readList(v.files, 1, CARD_MAX_FILES, readFile);
   if (!files || hitCount(files) > CARD_MAX_HITS) return undefined;
   if (!isCount(v.total) || v.total - hitCount(files) !== ((v.more as number | undefined) ?? 0)) return undefined;
@@ -361,7 +370,7 @@ function isJson(text: string): boolean {
 
 /** Whether every string and key decodes to a plain line, so the tree drawn from it holds nothing that could mislead. */
 const hasPlainStrings = (json: string) =>
-  (json.match(JSON_STRING) ?? []).every((token) => isPlainLine(JSON.parse(token), Number.POSITIVE_INFINITY));
+  (json.match(JSON_STRING) ?? []).every((token) => isCardLine(JSON.parse(token), Number.POSITIVE_INFINITY));
 
 /** How deep the arrays and objects of valid JSON nest, counted in one pass rather than by walking the value. */
 function jsonDepth(json: string): number {
@@ -511,13 +520,14 @@ export function buildTableCard(input: { title?: string; columns: string[]; rows:
   return checked(defined<TableCard>({ kind: 'table', title, columns, rows, more }));
 }
 
-/** Lines past the cap are dropped: a calc card has nowhere to count them. */
+/** Lines past the cap are left out and counted in `more`. */
 export function buildCalcCard(input: { lines: CalcLine[] }): CalcCard | undefined {
   const lines = input.lines.slice(0, CARD_MAX_CALC_LINES).map((line) => ({
     expression: plainLabel(line.expression, CARD_MAX_LINE),
     result: plainLabel(line.result, CARD_MAX_LINE),
   }));
-  return checked({ kind: 'calc', lines });
+  const more = leftOut(input.lines.length - lines.length);
+  return checked(defined<CalcCard>({ kind: 'calc', lines, more }));
 }
 
 /** An address as the URL parser writes it; one that is not a URL is left for the reader to refuse. */
@@ -599,15 +609,16 @@ const endIn = (raw: string, at: number) => plainLabel(raw.slice(0, at), Number.P
 /**
  * The spans of a raw line moved onto its plain form, so they still cover the same letters after indentation, runs of
  * space and hidden marks are taken out. A span that reaches past what was kept, or overlaps the one before it, is
- * dropped: a highlight is right or absent.
+ * dropped: a highlight is right or absent. Only the first spans are read, as many as a line has characters: each one
+ * re-reads the line before it, and on a line of invisible marks none ever lands to end the loop.
  */
 function movedSpans(raw: string, text: string, cut: boolean, spans: [number, number][]) {
   const whole = !cut && plainLabel(raw, Number.POSITIVE_INFINITY) === text;
   const kept = whole ? text.length : text.length - 1;
   const moved: [number, number][] = [];
   let from = 0;
-  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
-    if (start < 0 || end <= start || end > raw.length) continue;
+  const onLine = spans.filter(([start, end]) => start >= 0 && end > start && end <= raw.length);
+  for (const [start, end] of onLine.sort((a, b) => a[0] - b[0]).slice(0, CARD_MAX_DESCRIPTION)) {
     const span: [number, number] = [startIn(raw, start), endIn(raw, end)];
     // Sorted, so no later span lands on the card either: a line can have thousands.
     if (span[0] >= kept) break;
@@ -659,12 +670,14 @@ export function buildMatchesCard(input: {
   files: MatchFile[];
   total?: number;
   more?: number;
+  partial?: boolean;
 }): MatchesCard | undefined {
   const files = fittingFiles(input.files);
   const total = Math.max(input.total ?? 0, hitCount(input.files) + (input.more ?? 0));
   const more = leftOut(total - hitCount(files));
   const query = optionalLabel(input.query, CARD_MAX_LINE);
-  return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more }));
+  const partial = input.partial || undefined;
+  return checked(defined<MatchesCard>({ kind: 'matches', query, files, total, more, partial }));
 }
 
 /** A line or column number, or undefined when it is not one, so a garbled position costs only itself. */
@@ -740,7 +753,8 @@ function wrappedArray(value: unknown): [string, unknown] | undefined {
 /**
  * JSON that is really a table: two or more objects, alone or as the only array an object holds (then titled by its
  * key). Anything else is undefined, for the caller to show as a tree or as text rather than as a half-filled grid.
- * So is a value with an empty key, or with a number too large to hold (1e999) in a row the table would show.
+ * So is a value with an empty key, with a number too large to hold (1e999) in a row the table would show, or with an
+ * integer anywhere in its cells that a double cannot hold exactly: a long id would be shown as another one.
  */
 export function tableFromJson(value: unknown, title?: string): TableCard | undefined {
   const [key, rows] = wrappedArray(value) ?? [title, value];
@@ -749,6 +763,13 @@ export function tableFromJson(value: unknown, title?: string): TableCard | undef
   if (!columns) return undefined;
   // hasOwn, so a row without "constructor" is a gap rather than the prototype's.
   const cells = rows.map((row) => columns.map((c) => (Object.hasOwn(row, c) ? row[c] : null)));
+  // Walked with a list, not by recursion: a cell's JSON can nest deeper than the stack.
+  const left: unknown[] = cells.flat();
+  while (left.length > 0) {
+    const v = left.pop();
+    if (Number.isInteger(v) && !Number.isSafeInteger(v)) return undefined;
+    if (typeof v === 'object' && v !== null) for (const inner of Object.values(v)) left.push(inner);
+  }
   return buildTableCard({ title: key, columns, rows: cells });
 }
 
@@ -766,10 +787,15 @@ export function cardSurvivesFailure(card: CardDisplay): boolean {
   return card.kind === 'problems';
 }
 
-function joinedCalc(into: MergedCalcCard, next: CalcCard): MergedCalcCard {
+/** The card a finished call shows: any card, unless the call failed and the card does not survive that. */
+export function keptCard(card: CardDisplay | undefined, failed: boolean | undefined): CardDisplay | undefined {
+  return card && (!failed || cardSurvivesFailure(card)) ? card : undefined;
+}
+
+function joinedCalc(into: CalcCard, next: CalcCard): CalcCard {
   const lines = [...into.lines, ...next.lines];
-  const more = leftOut(Math.max(0, lines.length - CARD_MAX_CALC_LINES), into.more);
-  return defined<MergedCalcCard>({ kind: 'calc', lines: lines.slice(0, CARD_MAX_CALC_LINES), more });
+  const more = leftOut(Math.max(0, lines.length - CARD_MAX_CALC_LINES), (into.more ?? 0) + (next.more ?? 0));
+  return defined<CalcCard>({ kind: 'calc', lines: lines.slice(0, CARD_MAX_CALC_LINES), more });
 }
 
 /**
@@ -783,7 +809,7 @@ export function mergeCards(cards: { id: string; card: CardDisplay }[]): MergedCa
   for (const { id, card } of cards) {
     const last = merged.at(-1);
     if (card.kind === 'calc' && last?.card.kind === 'calc') {
-      last.card = joinedCalc(last.card as MergedCalcCard, card);
+      last.card = joinedCalc(last.card, card);
     } else if (card.kind !== 'page') {
       merged.push({ id, card });
     } else if (!placedPages) {

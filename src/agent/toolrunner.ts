@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { ToolCall } from 'ollama';
 import type { Config, HookEvent, Mode } from '../config';
-import { cardSurvivesFailure } from '../interaction/card';
+import { keptCard } from '../interaction/card';
 import { questionResult, readQuestion } from '../interaction/question';
 import { pathRunsFromWritable } from '../sandbox';
 import { type runHooks, type Settings, suggestRule } from '../settings';
@@ -388,7 +388,7 @@ export class ToolRunner {
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
     // A failed call has no places, sources, pictures, forecast or prices to show, whatever it attached. Its card stays
-    // only when it says why the call failed (cardSurvivesFailure).
+    // only when it says why the call failed (keptCard).
     if (result.isError)
       result = {
         ...result,
@@ -397,7 +397,7 @@ export class ToolRunner {
         shownImages: undefined,
         weather: undefined,
         finance: undefined,
-        card: result.card && cardSurvivesFailure(result.card) ? result.card : undefined,
+        card: keptCard(result.card, true),
       };
     if (salvaged) result = { ...result, output: `${result.output}\n\n${salvageNote(salvaged, !result.isError)}` };
     answer.answer(editedNote + result.output, result.images, {

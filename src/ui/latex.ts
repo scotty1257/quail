@@ -508,6 +508,32 @@ function term(s: string): string {
   return OPERATOR.test(t.replace(/^[-−]/, '')) ? `(${t})` : t;
 }
 
+/** The raised characters a root's argument can hold; the prime and the asterisk are marks, not powers. */
+const RAISED = new Set(Object.values(SUPERSCRIPT).filter((c) => c !== '*' && c !== '′'));
+
+/** A raised root index, as in ³√: a mark of the root's, not a power of anything. */
+const ROOT_INDEX = new RegExp(`(?<![\\p{L}\\p{N})])[${[...RAISED].join('')}]+(?=√)`, 'gu');
+
+/** Whether text has a factorial or a power of its own, outside any parentheses in it. */
+function hasFactorialOrPower(t: string): boolean {
+  let outside = t.replace(ROOT_INDEX, '');
+  // Innermost first, until no group is left: what a group holds is already kept together by it.
+  for (let last = ''; last !== outside; ) {
+    last = outside;
+    outside = outside.replace(/\([^()]*\)/g, '');
+  }
+  return [...outside].some((c) => c === '!' || c === '^' || RAISED.has(c));
+}
+
+/**
+ * A root's argument. One with a factorial or a power in it takes parentheses too: √4! is the root of 4 then its
+ * factorial, and √x²y could be the root of x alone, so the root of the whole has to say so.
+ */
+function radicand(s: string): string {
+  const t = term(s);
+  return hasFactorialOrPower(t) ? `(${t})` : t;
+}
+
 /** A command, the reader just past its backslash. `spacing` applies LaTeX's rule for the space that ends its name. */
 function command(r: Reader, spacing = true): string {
   if (r.done) return '';
@@ -570,7 +596,7 @@ function withArguments(name: string, r: Reader): string | undefined {
   if (name === 'sqrt') {
     const index = optional(r);
     const root = index === undefined ? '' : script('^', index).replace(/^\^/, '');
-    return `${root}√${term(argument(r))}`;
+    return `${root}√${radicand(argument(r))}`;
   }
   if (name === 'mathbb') return [...argument(r)].map((c) => BLACKBOARD[c] ?? c).join('');
   if (TEXT.has(name)) return verbatim(r);

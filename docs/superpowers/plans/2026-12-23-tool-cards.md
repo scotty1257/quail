@@ -66,6 +66,8 @@ Settled while building task 1: a table holds at most 100,000 characters in all (
 always fits a frame; merged calc cards are a view type with `more`; builders skip an item they cannot read and count
 it in `more`; JSON nested past 100 levels is refused; `calcTex` lives in `src/interaction/calctex.ts`; columns past 12
 are cut without a count.
+Settled in review: a page card's `site` is always the final address's hostname, never `og:site_name`, so a page cannot
+show another site's name; `CalcCard` has a `more`, and `MatchesCard` a `partial` for a count that stopped early.
 
 ## Global constraints
 
@@ -196,7 +198,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
   merged calc and pages cards, the route's steps and profile, and an opened tool row holding a detail card; in light
   and dark and at phone width, on Covey's tokens. The author approves the look before task 5 starts. No product code.
 
-- [ ] **4. Terminal.** Create `src/ui/cardlines.ts`; modify `src/ui/markdown.ts` (pull the box drawing out of
+- [x] **4. Terminal.** Create `src/ui/cardlines.ts`; modify `src/ui/markdown.ts` (pull the box drawing out of
   `table()` into an exported `boxTable(header: string[], rows: string[][], numeric: boolean[], width: number): string[]`)
   and `src/ui/components.tsx` (`<ToolCard>` beside `<WeatherCard>` on the normal and the compact row; a detail card
   only when `expanded`, in place of `ToolDisplay`). Test: `test/card-lines.test.ts`.
@@ -232,11 +234,11 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     `rel="noreferrer noopener"`.
   - Consumes tasks 1 and 2 and the approved mockup.
 
-- [ ] **6. `calculate`.** Modify `src/tools/calc.ts`: `card: buildCalcCard({ lines })`, one line per `;` part. No
+- [x] **6. `calculate`.** Modify `src/tools/calc.ts`: `card: buildCalcCard({ lines })`, one line per `;` part. No
   change to the schema, the description or `output`. Test: `test/calc-card.test.ts` (the card's lines for
   `"sqrt(2); 3^10"`; an invalid expression carries no card).
 
-- [ ] **7. `fetch_url`.** Modify `src/tools/web.ts`: `readPage` also returns
+- [x] **7. `fetch_url`.** Modify `src/tools/web.ts`: `readPage` also returns
   `meta: { description?: string; published?: string; site: string }`, read from the HTML it already has
   (`og:description` then `meta name="description"`; `article:published_time` then `<time datetime>`; `og:site_name`
   then the hostname without `www.`), and `readUrl` adds `card: buildPageCard(…)` with `words` counted from the text
@@ -275,7 +277,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     `echo '[1,2,3]'` gives a json card and `echo 42` gives none; a 5 MB JSON output gives none.
   - Consumes tasks 1 and 2.
 
-- [ ] **10. `grep` and `code_nav`.** Modify `src/tools/fs.ts` (`rgMatches` also returns each match's `submatches`;
+- [x] **10. `grep` and `code_nav`.** Modify `src/tools/fs.ts` (`rgMatches` also returns each match's `submatches`;
   `searchWithRg` builds a `matches` card from the same filtered, capped matches it prints, so a blocked file is in
   neither) and `src/tools/code.ts` (`definition`, `references` and `implementations` give a `matches` card;
   `diagnostics` gives a `problems` card; `hover` and `outline` are unchanged). Tests: `test/grep-card.test.ts` and
@@ -318,7 +320,7 @@ mockup is approved. **D** = 8 and 12 together (8 waits for 5's `Transcript.tsx`,
     draws a line and divides by nothing; the saved conversation redraws both.
   - Consumes tasks 1 and 2.
 
-- [ ] **13. Tables from MCP tools.** Modify `src/mcp/client.ts` (`callResult`): when the reply is not an error,
+- [x] **13. Tables from MCP tools.** Modify `src/mcp/client.ts` (`callResult`): when the reply is not an error,
   `card: tableFromJson(r.structuredContent)`, else `tableFromJson` of the text when the whole text parses as JSON;
   the title is the tool's name. `output` is unchanged. Test: `test/mcp-table.test.ts`, on the fake server `test/mcp.test.ts`
   uses.

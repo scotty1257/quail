@@ -2,7 +2,7 @@ import type { Message } from 'ollama';
 import type { AgentEvent, NoticeTone, NoticeTopic } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
-import { cardSurvivesFailure, readCardDisplay } from './card';
+import { keptCard, readCardDisplay } from './card';
 import { readSources } from './citations';
 import { readFinanceDisplay } from './finance';
 import { readShownImages } from './images';
@@ -398,8 +398,7 @@ function endTool(
   const shownImages = end.result?.isError ? undefined : readShownImages(end.result?.shownImages);
   const weather = end.result?.isError ? undefined : readWeatherDisplay(end.result?.weather);
   const finance = end.result?.isError ? undefined : readFinanceDisplay(end.result?.finance);
-  const card = readCardDisplay(end.result?.card);
-  const keptCard = card && (!end.result?.isError || cardSurvivesFailure(card)) ? card : undefined;
+  const card = keptCard(readCardDisplay(end.result?.card), end.result?.isError);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -413,7 +412,7 @@ function endTool(
       ...(shownImages ? { shownImages } : {}),
       ...(weather ? { weather } : {}),
       ...(finance ? { finance } : {}),
-      ...(keptCard ? { card: keptCard } : {}),
+      ...(card ? { card } : {}),
     }),
   );
 }

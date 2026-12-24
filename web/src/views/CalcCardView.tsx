@@ -1,11 +1,11 @@
 import { type ReactNode, useMemo } from 'react';
-import type { MergedCalcCard } from '../../../src/interaction/card';
+import type { CalcCard } from '../../../src/interaction/card';
 import { calcView } from '../cards';
 import { MathView } from '../math';
 import { CardFrame, type CardSlot, LeftOut } from './CardFrame';
 
 /** One calculation, or the several that followed one another, typeset: each expression, then what it came to. */
-export function CalcCardView({ card, slot }: { card: MergedCalcCard; slot: CardSlot }): ReactNode {
+export function CalcCardView({ card, slot }: { card: CalcCard; slot: CardSlot }): ReactNode {
   const view = useMemo(() => calcView(card), [card]);
   return (
     <CardFrame name={view.name} slot={slot} foot={view.left && <LeftOut text={view.left} />}>

@@ -731,7 +731,7 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh'
  * Shell code a command runs from its own arguments: `sh -c CODE`, `eval WORDS…`, `trap CODE SIGNAL`, `env -S CODE`,
  * `su -c CODE`, `flock FILE -c CODE`, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
  */
-function embeddedScripts([program, ...args]: string[]): string[] {
+export function embeddedScripts([program, ...args]: string[]): string[] {
   if (SHELLS.has(program)) {
     const script = shellScript(args);
     return script === undefined ? [] : [script];

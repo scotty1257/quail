@@ -1,5 +1,6 @@
 import { calcTex } from '../../src/interaction/calctex';
 import type {
+  CalcCard,
   CalcLine,
   Cell,
   ClockCard,
@@ -7,7 +8,6 @@ import type {
   ListItem,
   MatchesCard,
   MatchHit,
-  MergedCalcCard,
   PageCard,
   Problem,
   ProblemsCard,
@@ -207,7 +207,7 @@ const calcLineView = ({ expression, result }: CalcLine): CalcLineView => ({
   result: full(`= ${groupedTex(calcTex(result))}`),
 });
 
-export const calcView = (card: MergedCalcCard): CalcView => ({
+export const calcView = (card: CalcCard): CalcView => ({
   name: card.lines.length > 1 ? `${card.lines.length} calculations` : 'Calculation',
   lines: card.lines.map(calcLineView),
   left: leftOut(card.more, 'calculation'),

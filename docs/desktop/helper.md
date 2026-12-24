@@ -360,17 +360,18 @@ A `tool_end` event's `result` may carry a `card`, for a client to draw. It has o
 - `table`: `{ title?, columns, rows, more? }`. `columns` is 1 to 12 of `{ label, numeric? }`; `rows` is 0 to 200 lists,
   each as long as `columns`, of strings, numbers, booleans and nulls. `title` is at most 80, a `label` at most 40, a
   string cell at most 200, and all the string cells together at most 100,000.
-- `calc`: `{ lines }`, 1 to 8 of `{ expression, result }`, each at most 200.
+- `calc`: `{ lines, more? }`, 1 to 8 of `{ expression, result }`, each at most 200. `more` counts the lines left out.
 - `page`: `{ url, site, title, description?, words, minutes, published?, cut? }`. `url` is an `http` or `https`
   address with no user name or password, written as a URL parser writes it, at most 2048. `site` and `title` are at
   most 200, `description` at most 300, and `published` is a real day written `YYYY-MM-DD`.
 - `list`: `{ of, items, changed?, more? }`. `of` is `todos`, `notes` or `memories`; `items` is 0 to 50 of
   `{ id, text, due?, done?, created? }`, `text` at most 500, `due` at most 80, `created` in milliseconds since 1970.
   `changed` is the id that was just added or ticked.
-- `matches`: `{ query?, files, total, more? }`. `files` is 1 to 30 of `{ path, hits }`, a `path` at most 1024, and
-  `hits` of `{ line, text, spans? }`, at most 200 in all. `query` is at most 200 and `text` at most 300. `spans` are
+- `matches`: `{ query?, files, total, more?, partial? }`. `files` is 1 to 30 of `{ path, hits }`, a `path` at most 1024,
+  and `hits` of `{ line, text, spans? }`, at most 200 in all. `query` is at most 200 and `text` at most 300. `spans` are
   `[start, end]` offsets into `text` in UTF-16 units, in order and apart. `total` is every match found, and equals the
-  hits shown plus `more`.
+  hits shown plus `more`. With `partial` the search did not count everything (it stopped at a cap or left a file
+  unsearched), so `total` is only a floor.
 - `problems`: `{ items, more? }`, 1 to 50 of `{ file, line?, column?, severity, message, code? }`. `severity` is
   `error` or `warning`; `file` is at most 1024, `message` at most 300 and `code` at most 80.
 - `json`: `{ text }`, valid JSON of at most 65,536, nested at most 100 deep, whose strings and keys are all one line of
@@ -378,11 +379,11 @@ A `tool_end` event's `result` may carry a `card`, for a client to draw. It has o
 - `clock`: `{ at, zones }`. `at` is a moment in milliseconds since 1970; `zones` is 1 to 3 of `{ label, timeZone }`,
   `label` at most 80 and `timeZone` an IANA name.
 
-`cut` and `done` are only ever `true`, `numeric` likewise, and `more` is one or more. Lengths are in UTF-16 units.
-Every string is one line with no control character and no mark that turns the reading direction round; only a table
-cell and a matched line may be empty. Like the map it is strict: a frame whose card has an unknown kind or key or a
-value out of range is refused. A failed call's result carries a card only when it is a `problems` card. The model never
-sees it, and a line replayed from a saved conversation carries the card its result was saved with.
+`cut`, `done` and `partial` are only ever `true`, `numeric` likewise, and `more` is one or more. Lengths are in UTF-16
+units. Every string is one line with no control character and no mark that turns the reading direction round; only a
+table cell and a matched line may be empty. Like the map it is strict: a frame whose card has an unknown kind or key or
+a value out of range is refused. A failed call's result carries a card only when it is a `problems` card. The model
+never sees it, and a line replayed from a saved conversation carries the card its result was saved with.
 
 A route's `map` (1.14) also gains `steps`, 0 to 25 of `{ text, distance, turn }` (`text` one plain line of at most 120,
 `distance` in metres, `turn` one of `depart`, `left`, `right`, `straight`, `uturn`, `roundabout`, `merge` and

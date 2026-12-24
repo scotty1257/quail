@@ -25,6 +25,7 @@ import {
   type CardDisplay,
   cardPlacement,
   cardSurvivesFailure,
+  keptCard,
   type ListCard,
   type MatchesCard,
   mergeCards,
@@ -110,10 +111,12 @@ describe('reading a card', () => {
     table,
     'a table with no rows': { kind: 'table', columns: [{ label: 'a' }], rows: [] },
     calc,
+    'calc lines with more left out': { ...calc, more: 2 } as CardDisplay,
     page,
     list,
     'an empty list': { kind: 'list', of: 'notes', items: [] },
     matches,
+    'a partial total': { ...matches, partial: true },
     'a hit on an empty line': hitWith({ text: '', spans: undefined }) as MatchesCard,
     'JSON nested to the limit': { kind: 'json', text: nested(CARD_MAX_JSON_DEPTH) },
     'JSON with brackets inside its strings': { kind: 'json', text: JSON.stringify(['['.repeat(500)]) },
@@ -135,7 +138,9 @@ describe('reading a card', () => {
     'an unknown kind': { kind: 'chart' },
     'the merged pages view': { kind: 'pages', pages: [page] },
     'an extra key': { ...table, href: 'https://example.com' },
-    'an extra key on a calc card': { ...calc, more: 1 },
+    'an extra key on a calc card': { ...calc, title: 'Sums' },
+    'no calc lines left out, said': { ...calc, more: 0 },
+    'a fraction of a calc line left out': { ...calc, more: 1.5 },
     [`${CARD_MAX_ROWS + 1} rows`]: {
       kind: 'table',
       columns: [{ label: 'a' }],
@@ -160,6 +165,9 @@ describe('reading a card', () => {
     'an undefined cell': cellRows(undefined),
     'a NaN cell': cellRows(Number.NaN),
     'an infinite cell': cellRows(Number.POSITIVE_INFINITY),
+    'a cell with a lone high surrogate': cellRows('a\ud800b'),
+    'a hit with a lone low surrogate': hitWith({ text: 'foo \udc00 foo here' }),
+    'JSON holding a raw lone surrogate': { kind: 'json', text: '["\ud800"]' },
     'more table text than the cap': {
       kind: 'table',
       columns: [{ label: 'a' }],
@@ -206,6 +214,7 @@ describe('reading a card', () => {
     }),
     'a long query': { ...matches, query: 'x'.repeat(201) },
     'a total under the hits shown': { ...matches, total: 0 },
+    'a partial that is not true': { ...matches, partial: false },
     'no problems': { kind: 'problems', items: [] },
     'too many problems': { kind: 'problems', items: times(CARD_MAX_PROBLEMS + 1, () => problem) },
     'an unknown severity': { kind: 'problems', items: [{ ...problem, severity: 'note' }] },
@@ -352,6 +361,12 @@ describe('a table from JSON', () => {
     expect(tableFromJson(JSON.parse('[{"a":1e999},{"a":1}]'))).toBeUndefined();
   });
 
+  it('says rows with an integer too large to hold exactly are not a table', () => {
+    for (const text of ['[{"id":1234567890123456789},{"id":2}]', '[{"a":{"id":-9007199254740993}},{"a":1}]'])
+      expect(tableFromJson(JSON.parse(text)), text).toBeUndefined();
+    expect(tableFromJson([{ id: Number.MAX_SAFE_INTEGER }, { id: 0.5 }])?.rows).toHaveLength(2);
+  });
+
   it('trims 10,000 rows and counts them', () => {
     expect(tableFromJson(times(10_000, (i) => ({ i })))?.more).toBe(10_000 - CARD_MAX_ROWS);
   });
@@ -366,6 +381,7 @@ describe('the other builders', () => {
   it('cuts calc lines and clock zones to their caps', () => {
     const built = buildCalcCard({ lines: times(20, () => ({ expression: '1 +\n1', result: '2' })) });
     expect(built?.lines).toHaveLength(CARD_MAX_CALC_LINES);
+    expect(built?.more).toBe(12);
     expect(built?.lines[0].expression).toBe('1 + 1');
     expect(buildClockCard({ at: 5, zones: times(5, () => zone) })?.zones).toHaveLength(3);
     expect(buildCalcCard({ lines: [] })).toBeUndefined();
@@ -519,6 +535,29 @@ describe('the other builders', () => {
     expect(card?.files[0].hits[0].spans?.length).toBeGreaterThan(100);
   }, 30_000);
 
+  it('reads only so many spans from one line, however many land nowhere', () => {
+    const invisible = '\u200e'.repeat(3900);
+    const hidden = times(3900, (i): [number, number] => [i, i + 1]);
+    const started = performance.now();
+    buildMatchesCard({
+      files: [{ path: 'a', hits: times(CARD_MAX_HITS, () => ({ line: 1, text: `${invisible}x`, spans: hidden })) }],
+    });
+    expect(performance.now() - started).toBeLessThan(3000);
+    const text = 'ab '.repeat(400);
+    const spans = times(400, (i): [number, number] => [i * 3, i * 3 + 1]);
+    const many = buildMatchesCard({ files: [{ path: 'a', hits: [{ line: 1, text, spans }] }] });
+    expect(many?.files[0].hits[0].spans).toHaveLength(100);
+  }, 30_000);
+
+  it('marks a total that is only a floor', () => {
+    const files = [{ path: 'a', hits: [{ line: 1, text: 'x' }] }];
+    const card = buildMatchesCard({ files, partial: true });
+    expect(card).toMatchObject({ total: 1, partial: true });
+    expect(readCardDisplay(card)).toEqual(card);
+    expect(buildMatchesCard({ files, partial: false })).not.toHaveProperty('partial');
+    expect(readCardDisplay({ ...card, partial: false })).toBeUndefined();
+  });
+
   it('agrees with itself about the matches it leaves out', () => {
     const one = [{ path: 'a', hits: [{ line: 1, text: 'x' }] }];
     expect(buildMatchesCard({ files: one, total: 500 })).toMatchObject({ total: 500, more: 499 });
@@ -653,6 +692,14 @@ describe('where a card goes and whether a failure keeps it', () => {
     for (const card of [matches, problems, json]) expect(cardPlacement(card, 'mcp__db__query')).toBe('detail');
   });
 
+  it('gives what a finished call shows: any card, or only a surviving one when it failed', () => {
+    expect(keptCard(table, false)).toBe(table);
+    expect(keptCard(table, undefined)).toBe(table);
+    expect(keptCard(table, true)).toBeUndefined();
+    expect(keptCard(problems, true)).toBe(problems);
+    expect(keptCard(undefined, false)).toBeUndefined();
+  });
+
   it('keeps only a problems card from a failed call', () => {
     expect(cardSurvivesFailure(problems)).toBe(true);
     for (const card of [table, calc, page, list, matches, json, clock]) expect(cardSurvivesFailure(card)).toBe(false);
@@ -672,6 +719,20 @@ describe('merging the cards of a turn', () => {
     expect(merged.map((m) => m.id)).toEqual(['a', 't', 'c']);
     expect(merged[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 2 });
     expect(merged[2].card).toEqual(calcOf(1));
+  });
+
+  it('adds what each calc card had already left out', () => {
+    const ten = buildCalcCard({ lines: times(10, () => line) }) as CardDisplay;
+    const merged = mergeCards([
+      { id: 'a', card: ten },
+      { id: 'b', card: calcOf(3) },
+    ]);
+    expect(merged[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 5 });
+    const other = mergeCards([
+      { id: 'a', card: calcOf(3) },
+      { id: 'b', card: ten },
+    ]);
+    expect(other[0].card).toEqual({ ...calcOf(CARD_MAX_CALC_LINES), more: 5 });
   });
 
   it('joins calc cards that only a page lifted elsewhere kept apart', () => {
