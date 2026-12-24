@@ -135,7 +135,8 @@ export function useTalk(input: TalkInput): Talk {
           sessionId: i.sessionId,
           text: effect.text,
           spoken: true,
-          ...(i.busy ? { queue: true } : {}),
+          // Always, as the composer asks: a turn may have started that this page has not heard of yet.
+          queue: true,
         }).then(
           (reply) => {
             awaitedTurn.current = typeof reply.turnId === 'string' ? reply.turnId : undefined;

@@ -49,7 +49,7 @@ describe('Edit through the composer', () => {
       },
     };
     const composer: ComposerController = createComposer({ connection: connection as never, onError: () => {} });
-    composer.setContext({ sessionId: 's1', busy: false, held: false, queue: [] });
+    composer.setContext({ sessionId: 's1', held: false, queue: [] });
     let revisions: Revisions | undefined;
     const keep = (r: Revisions) => {
       revisions = r;
@@ -69,13 +69,13 @@ describe('Edit through the composer', () => {
 
   /** A page whose sends fail when told to and whose files are read when told to, with Edit pressed on demand. */
   async function page() {
-    let refuse: (e: Error) => void = () => {};
+    const refusals: ((e: Error) => void)[] = [];
     let read: (data: string) => void = () => {};
     const connection = {
       request: (method: string) => {
         if (method === 'session.revise') return Promise.resolve({});
         if (method === 'queue.recall') return Promise.resolve({ text: 'queued words', images: [] });
-        return new Promise((_, reject) => (refuse = reject));
+        return new Promise((_, reject) => refusals.push(reject));
       },
     };
     const composer = createComposer({
@@ -84,7 +84,7 @@ describe('Edit through the composer', () => {
       unsent: unsentStore,
       readFile: () => new Promise((resolve) => (read = resolve)),
     });
-    composer.setContext({ sessionId: 's1', busy: false, held: false, queue: ['queued words'] });
+    composer.setContext({ sessionId: 's1', held: false, queue: ['queued words'] });
     const disconnect = composer.connect({ focus: () => {} });
     let revisions: Revisions | undefined;
     const keep = (r: Revisions) => {
@@ -114,11 +114,27 @@ describe('Edit through the composer', () => {
       cancel,
       close,
       box,
-      refuse: () => refuse(new Error('offline')),
+      refuse: () => {
+        for (const refuse of refusals.splice(0)) refuse(new Error('offline'));
+      },
       read: (d: string) => read(d),
     };
   }
   const shot = () => new File(['x'], 'shot.png', { type: 'image/png' });
+
+  it('gives back two sends that failed during the edit in the order they were typed', async () => {
+    const p = await page();
+    p.composer.type('one');
+    const one = p.composer.submit();
+    p.composer.type('two');
+    const two = p.composer.submit();
+    await p.edit();
+    p.refuse();
+    await Promise.all([one, two]);
+    await p.cancel();
+    expect(p.box().text).toBe('one\n\ntwo');
+    await p.close();
+  });
 
   it.each(['cancelled', 'sent'])('gives back a send that failed during the edit once the edit is %s', async (end) => {
     const p = await page();

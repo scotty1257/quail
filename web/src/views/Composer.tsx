@@ -560,7 +560,7 @@ export function Composer({
   beforeSend?: ReactNode;
 }): ReactNode {
   const composer = useComposerController({ connection, onError, onDraftChange }, controller);
-  composer.setContext({ sessionId, busy, held, queue, onSend });
+  composer.setContext({ sessionId, held, queue, onSend });
   const { text, attached, menu, rows, sections, selected, sends, suggestion } = useComposerSnapshot(composer);
   /** The attachment open in the viewer, by id. */
   const [viewing, setViewing] = useState<string>();

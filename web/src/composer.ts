@@ -281,8 +281,9 @@ export function takesNoImages(line: string): boolean {
 
 /**
  * Sends a line to a conversation as the terminal reads it (routeInput): a command runs as a command, a path or `//`
- * line is a message like any other, and either goes with its images (see takesNoImages); a message sent while a turn
- * runs has the flag that queues it. `!cmd` is refused: the engine has no way to run an owner's shell line, and sending it to the model
+ * line is a message like any other, and either goes with its images (see takesNoImages). A message always asks to
+ * be queued behind a running turn: the page may not have heard yet that one started (its own last message's, a moment
+ * ago), and would be refused. `!cmd` is refused: the engine has no way to run an owner's shell line, and sending it to the model
  * as text would pass it off as a message; the error keeps the text in the box. The home page's first line goes through
  * here too, so both split a line the same way.
  */
@@ -290,7 +291,7 @@ export function sendLine(
   connection: Pick<Connection, 'request'>,
   sessionId: string,
   line: string,
-  o: { images?: string[]; queue?: boolean } = {},
+  o: { images?: string[] } = {},
 ): Promise<Record<string, unknown>> {
   const route = routeInput(line);
   const images = o.images?.length ? { images: o.images } : {};
@@ -300,12 +301,7 @@ export function sendLine(
     if (changesDefaults(line)) forgetModels();
     return connection.request('command.invoke', { sessionId, line, ...images });
   }
-  return connection.request('turn.submit', {
-    sessionId,
-    text: line,
-    ...images,
-    ...(o.queue ? { queue: true } : {}),
-  });
+  return connection.request('turn.submit', { sessionId, text: line, ...images, queue: true });
 }
 
 /**

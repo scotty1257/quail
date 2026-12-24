@@ -1,7 +1,7 @@
 import type { Block } from '../../src/interaction/blocks';
 import { routeInput } from '../../src/interaction/input';
 import { asideIds } from './activity';
-import { type Late, mergeLate } from './unsent';
+import { type Late, mergeLate, type Unsent } from './unsent';
 
 /** What the buttons under a message can do to the conversation, as session.revise names it. */
 export type Revision = 'edit' | 'retry' | 'delete';
@@ -193,6 +193,8 @@ export function editEndsOn(text: string, sending: boolean): boolean {
 export interface Held {
   text: string;
   images: string[];
+  /** For a draft set aside, the failed sends that came back to its head (Unsent.returned). */
+  returned?: Unsent['returned'];
 }
 
 const NOTHING: Held = { text: '', images: [] };
@@ -344,9 +346,11 @@ function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, b
 /** The draft an edit set aside once something late has joined it, as it would have joined the box (mergeLate). */
 function joined(aside: Held, late: Late): Held {
   const images = late.attached.map((a) => a.data);
+  const { text, returned } = mergeLate({ text: aside.text, attached: [], returned: aside.returned }, late);
   return {
-    text: mergeLate({ text: aside.text, attached: [] }, late).text,
+    text,
     images: late.after ? [...aside.images, ...images] : [...images, ...aside.images],
+    ...(returned ? { returned } : {}),
   };
 }
 

@@ -13,6 +13,15 @@ export interface Unsent {
   attached: Attachment[];
   /** How many images were let go to fit the cap (trim), until the box that shows this has said so. */
   dropped?: number;
+  /** The failed sends that came back to the head of the text, in the order they were typed (mergeFailed). */
+  returned?: Returned[];
+}
+
+/** A failed send back in a box: its place among the sends, its words and how many images came with it. */
+export interface Returned {
+  place: number;
+  text: string;
+  images: number;
 }
 
 /** What the box says in place of images let go to fit the cap, or undefined when none were. */
@@ -30,19 +39,50 @@ export function droppedLine(unsent: Unsent | undefined): string | undefined {
  */
 export interface Late extends Unsent {
   after?: boolean;
+  /** A failed send's place among the sends: it goes between the ones typed before it and after it that failed too. */
+  place?: number;
 }
 
 /** What a box holds once something late has joined it: neither side loses anything. */
 export function mergeLate(box: Unsent, late: Late): Unsent {
   const dropped = box.dropped ? { dropped: box.dropped } : {};
+  if (late.place !== undefined) return { ...mergeFailed(box, late, late.place), ...dropped };
   if (late.after) {
     const text = late.text ? filledText(box.text, { text: late.text, append: true }) : box.text;
-    return { text, attached: [...box.attached, ...late.attached], ...dropped };
+    const returned = box.returned ? { returned: box.returned } : {};
+    return { text, attached: [...box.attached, ...late.attached], ...dropped, ...returned };
   }
   return {
     text: late.text ? failedText(late.text, box.text) : box.text,
     attached: [...late.attached, ...box.attached],
     ...dropped,
+  };
+}
+
+/** What failedText puts between a failed send and what follows it. */
+const GAP = '\n\n';
+
+/** The failed sends still at the head of a box as they came back; none once the owner has changed or sent them. */
+function stillReturned({ text, returned = [] }: Unsent): Returned[] {
+  const head = returned.map((r) => r.text).join(GAP);
+  return text === head || text.startsWith(head + GAP) ? returned : [];
+}
+
+/**
+ * A box once a failed send is back in it: at its head, in its place among the failed sends already there. A dropped
+ * connection fails every message on its way, and not always in the order they were typed.
+ */
+function mergeFailed(box: Unsent, failed: Unsent, place: number): Unsent {
+  const there = stillReturned(box);
+  const before = there.filter((r) => r.place < place);
+  const head = before.map((r) => r.text + GAP).join('');
+  const images = before.reduce((n, r) => n + r.images, 0);
+  return {
+    text: head + failedText(failed.text, box.text.slice(head.length)),
+    attached: box.attached.toSpliced(images, 0, ...failed.attached),
+    returned: [...there, { place, text: failed.text, images: failed.attached.length }].sort(
+      (a, b) => a.place - b.place,
+    ),
   };
 }
 

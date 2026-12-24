@@ -108,8 +108,6 @@ export interface ComposerDeps {
 export interface ComposerContext {
   /** The conversation it writes to; none on the home page. */
   sessionId?: string;
-  /** A turn runs: a send is queued. */
-  busy: boolean;
   /** Home is opening a conversation: nothing changes until it opens. */
   held: boolean;
   /** The messages queued, as the engine last said. */
@@ -134,6 +132,8 @@ export interface ComposerSnapshot {
   sends: number;
   /** The suggestion that last filled the box, whose … the view selects; a new object each time one fills it. */
   suggestion?: { text: string; append?: boolean };
+  /** The failed sends that came back to the head of the box (Unsent.returned). */
+  returned?: Unsent['returned'];
 }
 
 /** What the composer asks of the view it is drawn in. */
@@ -145,7 +145,7 @@ export interface ComposerView {
 export interface ComposerController {
   /** The owner typed: the box holds `text` with the caret at `caret` (the end when absent). */
   type: (text: string, caret?: number) => void;
-  /** Enter or Send: the box empties at once, and the line goes, queued while a turn runs. */
+  /** Enter or Send: the box empties at once, and the line goes, to wait its turn while another runs. */
   submit: () => Promise<void>;
   /** Up on an empty box while a turn runs: the newest queued message comes back. */
   recall: () => Promise<void>;
@@ -215,6 +215,9 @@ const HOME_UNSENT = 'Your message from New was not sent. It is back in the messa
 const EDIT_UNSENT = 'An edit in another conversation was not sent, so the message there is as it was.';
 const QUEUED_UNSENT = 'A queued message in another conversation was not sent.';
 
+/** Counts the lines sent on this page, so messages that fail together come back in the order they were typed. */
+let lines = 0;
+
 /** A composer with an empty box. */
 export function createComposer(deps: ComposerDeps): ComposerController {
   const { connection, onError } = deps;
@@ -224,7 +227,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   const sent = deps.sent ?? { remember: rememberSent, recalled: recalledSent };
 
   let snap = EMPTY;
-  let ctx: ComposerContext = { busy: false, held: false, queue: [] };
+  let ctx: ComposerContext = { held: false, queue: [] };
   let diverted: SendTo | undefined;
   let aside: ((late: Late) => void) | undefined;
   /** Counts the edits opened, so an image picked before one is told from an image picked during it. */
@@ -347,8 +350,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
 
   /** Adds what comes late to what the box shows, an edit included. */
   function joinBox(late: Late) {
-    const { text, attached } = mergeLate(snap, late);
-    setText(text, { attached });
+    const { text, attached, returned } = mergeLate(snap, late);
+    setText(text, { attached, returned });
   }
 
   /** Says what went wrong where the owner is; `what` names what failed, for a page that shows something else. */
@@ -365,8 +368,10 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * and images go back in the box and onError says why. The send starts before this returns its promise, which
    * submit relies on.
    */
-  async function deliver(line: string, images: string[], queue: boolean) {
+  async function deliver(line: string, images: string[]) {
     const { sessionId } = ctx;
+    lines += 1;
+    const place = lines;
     const editing = diverted !== undefined;
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
@@ -378,12 +383,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         return taken?.();
       }
       if (!sessionId) throw new Error('There is no conversation to send this to. Start one from New.');
-      reply = await sendLine(connection, sessionId, line, { images, queue });
+      reply = await sendLine(connection, sessionId, line, { images });
     } catch (e) {
       remembered?.failed();
       const back = { text: line, attached: made(images, 0) };
       // An edit whose page has gone is not a draft: sent from the box, it would be a new message.
-      if (!editing) join(back);
+      if (!editing) join({ ...back, place });
       else if (!disposed) joinBox(back);
       complain((e as Error).message, editing ? EDIT_UNSENT : sessionId ? MESSAGE_UNSENT : HOME_UNSENT);
       return;
@@ -431,7 +436,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       change({ text: '', attached: keepsImages ? snap.attached : [], menu: 'none', sends: snap.sends + 1 });
       looks += 1;
       // The send starts first: a divert (Edit) hears it before it hears the box empty.
-      const delivering = deliver(line, images, ctx.busy);
+      const delivering = deliver(line, images);
       notify();
       await delivering;
     },
@@ -577,7 +582,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         shown.focus();
         const keepsImages = takesNoImages(draft.text);
         if (keepsImages) join({ text: '', attached: made(draft.images, snap.attached.length), after: true });
-        defer(() => void deliver(draft.text, keepsImages ? [] : draft.images, ctx.busy));
+        defer(() => void deliver(draft.text, keepsImages ? [] : draft.images));
       };
       take();
       const stop = drafts.subscribe(take);

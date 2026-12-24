@@ -53,6 +53,7 @@ function project() {
 }
 
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
 
@@ -140,5 +141,26 @@ describe('requests made while the page is offline', () => {
     timers[0]();
     await expect(stop).resolves.toEqual({ interrupted: false });
     await expect(opened).resolves.toEqual(expect.any(String));
+  });
+});
+
+describe('two messages sent one right after the other', () => {
+  it('both reach quail, in order, though the page has not heard yet that the first one started', async () => {
+    fake.script = [{ content: 'First.' }, { content: 'Second.' }];
+    const p = page();
+    const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
+    const errors: string[] = [];
+    const composer = createComposer({ connection: p.connection, onError: (m) => errors.push(m) });
+    composer.setContext({ sessionId: id, held: false, queue: [] });
+    composer.type('message A');
+    const first = composer.submit();
+    composer.type('message B');
+    await Promise.all([first, composer.submit()]);
+    const said = () =>
+      (p.conversations.get(id)?.transcript.blocks ?? []).flatMap((b) => ('text' in b && b.text ? [b.text] : []));
+    await waitFor(() => (said().includes('Second.') ? true : undefined), 'the second answer');
+    expect(errors).toEqual([]);
+    expect(composer.getSnapshot().text).toBe('');
+    expect(said()).toEqual(['message A', 'First.', 'message B', 'Second.']);
   });
 });

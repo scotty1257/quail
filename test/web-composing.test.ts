@@ -41,7 +41,7 @@ function composer(
     readFile: async (file) => `read:${file.name}`,
     ...o.deps,
   });
-  c.setContext({ sessionId: 's1', busy: false, held: false, queue: [], ...o.ctx });
+  c.setContext({ sessionId: 's1', held: false, queue: [], ...o.ctx });
   let focused = 0;
   const disconnect = o.connect === false ? () => {} : c.connect({ focus: () => (focused += 1) });
   connected.push(disconnect);
@@ -87,22 +87,18 @@ describe('sending a line', () => {
     expect(p.snap().text).toBe('');
     const second = p.c.submit();
     await Promise.all([first, second]);
-    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'hello' }]);
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'hello', queue: true }]);
     expect(p.snap().sends).toBe(1);
   });
 
-  it('sends while idle, queues while busy, and runs a / line as a command', async () => {
+  it('asks for every message to wait its turn, and runs a / line as a command', async () => {
     const p = composer();
     p.c.type('what changed?');
-    await p.c.submit();
-    p.c.setContext({ sessionId: 's1', busy: true, held: false, queue: [] });
-    p.c.type('and then?');
     await p.c.submit();
     p.c.type('/resume');
     await p.c.submit();
     expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([
-      ['turn.submit', { sessionId: 's1', text: 'what changed?' }],
-      ['turn.submit', { sessionId: 's1', text: 'and then?', queue: true }],
+      ['turn.submit', { sessionId: 's1', text: 'what changed?', queue: true }],
       ['command.invoke', { sessionId: 's1', line: '/resume' }],
     ]);
   });
@@ -114,7 +110,7 @@ describe('sending a line', () => {
     p.c.fill({ text: '/describe in detail', images: ['aGk='] });
     await p.c.submit();
     expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([
-      ['turn.submit', { sessionId: 's1', text: 'look', images: ['aGk='] }],
+      ['turn.submit', { sessionId: 's1', text: 'look', images: ['aGk='], queue: true }],
       ['command.invoke', { sessionId: 's1', line: '/describe in detail', images: ['aGk='] }],
     ]);
     expect(p.snap().images).toEqual([]);
@@ -178,6 +174,47 @@ describe('sending a line', () => {
     expect(p.snap().images).toEqual(['OLD', 'NEW']);
   });
 
+  describe('messages that all fail', () => {
+    /** Three messages sent one after another, each with an image, and a way to refuse each. */
+    function three() {
+      const engine = later();
+      const p = composer({ answer: engine.answer });
+      const sends = ['one', 'two', 'three'].map((text) => {
+        p.c.fill({ text, images: [text.toUpperCase()] });
+        return p.c.submit();
+      });
+      const refuse = async (...order: number[]) => {
+        for (const i of order) {
+          engine.waiting[i].reject(new Error('The connection dropped.'));
+          await sends[i];
+        }
+      };
+      return { p, refuse };
+    }
+
+    it.each([[[0, 1, 2]], [[2, 1, 0]], [[2, 0, 1]]])(
+      'come back in the order they were typed, whatever order they fail in (%j)',
+      async (order) => {
+        const { p, refuse } = three();
+        p.c.type('typed since');
+        await refuse(...order);
+        expect(p.snap().text).toBe('one\n\ntwo\n\nthree\n\ntyped since');
+        expect(p.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
+      },
+    );
+
+    it('keeps what the owner did to the first when the second fails', async () => {
+      const { p, refuse } = three();
+      await refuse(0);
+      p.c.type('one, changed');
+      await refuse(1);
+      expect(p.snap().text).toBe('two\n\none, changed');
+      p.c.type('');
+      await refuse(2);
+      expect(p.snap().text).toBe('three');
+    });
+  });
+
   it('starts a divert (Edit’s send) before it says the box is empty, which Edit relies on', async () => {
     const p = composer();
     p.c.divert(async (text) => void p.log.push(`divert ${text}`));
@@ -188,7 +225,7 @@ describe('sending a line', () => {
     p.c.divert(undefined);
     p.c.type('plain');
     await p.c.submit();
-    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'plain' }]);
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'plain', queue: true }]);
   });
 
   it('tells the page each change of the box once', () => {
@@ -294,7 +331,7 @@ describe('while home holds the box', () => {
     const p = composer({ ctx: { held: true } });
     suggest('what did we work on last week?');
     expect(p.snap().text).toBe('');
-    p.c.setContext({ busy: false, held: false, queue: [] });
+    p.c.setContext({ held: false, queue: [] });
     p.disconnect();
     connected.push(p.c.connect({ focus: () => {} }));
     expect(p.snap().text).toBe('what did we work on last week?');
@@ -309,7 +346,7 @@ describe('a draft waiting for the composer', () => {
     connected.push(disconnect);
     expect(p.sent('turn.submit')).toEqual([]);
     await Promise.resolve();
-    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'fix the test', images: ['aGk='] }]);
+    expect(p.sent('turn.submit')).toEqual([{ sessionId: 's1', text: 'fix the test', images: ['aGk='], queue: true }]);
     // Connected again (a new draw, React's StrictMode), it finds nothing to send.
     disconnect();
     connected.push(p.c.connect({ focus: () => {} }));
@@ -424,7 +461,7 @@ describe('the menu', () => {
     p.c.focused(0);
     p.c.type('/');
     await tick();
-    p.c.setContext({ sessionId: 's2', busy: false, held: false, queue: [] });
+    p.c.setContext({ sessionId: 's2', held: false, queue: [] });
     p.c.type('/h');
     await tick();
     expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }, { sessionId: 's2' }]);
@@ -594,7 +631,7 @@ const queueEngine =
 
 describe('a queued message', () => {
   it('drops on its ✕, telling the engine which one by its place and its words, and leaves the box as it was', async () => {
-    const p = composer({ ctx: { busy: true, queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
+    const p = composer({ ctx: { queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
     p.c.type('still writing');
     await p.c.takeQueued(1, { drop: true });
     expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1', index: 1, text: 'second' }]);
@@ -604,7 +641,7 @@ describe('a queued message', () => {
   });
 
   it('goes back in the box on a press, to edit and send again', async () => {
-    const p = composer({ ctx: { busy: true, queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
+    const p = composer({ ctx: { queue: ['first', 'second'] }, answer: queueEngine(['first', 'second']) });
     await p.c.takeQueued(0);
     expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1', index: 0, text: 'first' }]);
     expect(p.snap().text).toBe('first');
@@ -612,21 +649,21 @@ describe('a queued message', () => {
   });
 
   it('joins what is already in the box rather than replacing it', async () => {
-    const p = composer({ ctx: { busy: true, queue: ['first'] }, answer: queueEngine(['first']) });
+    const p = composer({ ctx: { queue: ['first'] }, answer: queueEngine(['first']) });
     p.c.type('a note');
     await p.c.takeQueued(0);
     expect(p.snap().text).toBe('a note\n\nfirst');
   });
 
   it('changes nothing when it went to quail before the press reached the engine', async () => {
-    const p = composer({ ctx: { busy: true, queue: ['first'] }, answer: queueEngine([]) });
+    const p = composer({ ctx: { queue: ['first'] }, answer: queueEngine([]) });
     p.c.type('a note');
     await p.c.takeQueued(0);
     expect(p.snap().text).toBe('a note');
   });
 
   it('comes back on Up, the newest one, with its images first', async () => {
-    const p = composer({ ctx: { busy: true }, answer: () => ({ text: 'look', images: ['QQQ'] }) });
+    const p = composer({ answer: () => ({ text: 'look', images: ['QQQ'] }) });
     p.c.fill({ text: '', images: ['MINE'] });
     await p.c.recall();
     expect(p.sent('queue.recall')).toEqual([{ sessionId: 's1' }]);

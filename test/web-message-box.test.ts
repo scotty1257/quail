@@ -56,7 +56,7 @@ function composer(
       subscribe: () => () => {},
     },
   });
-  c.setContext({ sessionId, busy: false, held: false, queue: ['first', 'second'] });
+  c.setContext({ sessionId, held: false, queue: ['first', 'second'] });
   const disconnect = c.connect({ focus: () => {} });
   const leave = () => {
     disconnect();
@@ -115,6 +115,19 @@ describe('an unsent message', () => {
     refuse(new Error('offline'));
     await sending;
     expect(composer('a').text()).toBe('lost on the way');
+  });
+
+  it('comes back in the order it was typed when two fail after the owner has left', async () => {
+    const refuse: ((e: Error) => void)[] = [];
+    const a = composer('a', { request: () => new Promise((_, reject) => refuse.push(reject)) });
+    a.c.type('first');
+    const one = a.c.submit();
+    a.c.type('second');
+    const two = a.c.submit();
+    a.leave();
+    for (const fail of refuse) fail(new Error('offline'));
+    await Promise.all([one, two]);
+    expect(composer('a').text()).toBe('first\n\nsecond');
   });
 
   it('is not the message being edited: what was written before the edit is what is kept', () => {
@@ -263,7 +276,7 @@ describe('a composer the owner has left', () => {
   it('shows a send that failed between the first draw of the next box and its connecting', async () => {
     const fail = sendingFromA();
     const c = createComposer({ connection: {} as never, onError: () => {}, unsent: unsentStore });
-    c.setContext({ sessionId: 'a', busy: false, held: false, queue: [] });
+    c.setContext({ sessionId: 'a', held: false, queue: [] });
     await fail();
     drawn.push(c.connect({ focus: () => {} }));
     expect(c.getSnapshot().text).toBe('first try');
@@ -399,7 +412,7 @@ describe("a conversation's error line", () => {
       onError: () => {},
       onSending: () => taken,
     });
-    c.setContext({ sessionId: 'a', busy: false, held: false, queue: [] });
+    c.setContext({ sessionId: 'a', held: false, queue: [] });
     c.type('hello');
     await c.submit();
     c.type('/help me');
