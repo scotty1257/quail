@@ -1,6 +1,6 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type Draft, readyMessage, type Sender } from '../agent/ready';
+import { type Draft, type PreparedMessage, readyMessage, type Sender } from '../agent/ready';
 import { type ApprovalAnswer, blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { isProjectMode } from '../config';
@@ -391,6 +391,11 @@ export function App({
     rerender();
   }
 
+  /** Under the message, which runTurn puts in the transcript as it starts: what it names that did not go with it. */
+  function sayNotAttached({ notAttached }: PreparedMessage) {
+    if (notAttached) notice(notAttached, 'warn');
+  }
+
   /**
    * The command line's message, readied as a typed one is: only the owner's typed words are read, never piped input
    * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
@@ -399,7 +404,8 @@ export function App({
     const ready = await readyMessage(sessionRef.current, draft, TERMINAL);
     if (!('refused' in ready)) {
       const { text, display, images, ownWords, unread } = ready;
-      return void runTurn(text, { display, images, ownWords, unread });
+      void runTurn(text, { display, images, ownWords, unread });
+      return sayNotAttached(ready);
     }
     notice(ready.refused, 'warn');
     if (!oneShot) return;
@@ -413,6 +419,7 @@ export function App({
     const { text, display, images, ownWords } = ready;
     if (busy) enqueue({ text, display, typed: typed ?? v, images, ownWords });
     else void runTurn(text, { display, images, ownWords });
+    sayNotAttached(ready);
   }
 
   /**
@@ -427,7 +434,11 @@ export function App({
     const hooked = await s.promptHook(ready.text);
     if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
     const { text, display, images, ownWords } = ready;
-    return { send: () => void runTurn(text, { display, images, hooked, ownWords, unread: o.unread }) };
+    const send = () => {
+      void runTurn(text, { display, images, hooked, ownWords, unread: o.unread });
+      sayNotAttached(ready);
+    };
+    return { send };
   }
 
   function toggleExpanded() {

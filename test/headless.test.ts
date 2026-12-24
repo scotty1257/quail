@@ -93,6 +93,18 @@ const dirs = () => ({
 });
 
 describe('quail -p', () => {
+  it('says which file named in the prompt was not attached, in the events of stream-json', async () => {
+    const { home, cwd } = dirs();
+    fake.script.push({ content: 'ok' });
+    const args = ['-m', 'small', '--output-format', 'stream-json', '-p', 'sum up @gone.md'];
+    const { stdout } = await quail(home, cwd, args);
+    const events = stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(events).toContainEqual({ type: 'notice', text: 'Not attached: gone.md (not found in the project)' });
+  });
+
   it('tightens quail files an older version left readable by others', async () => {
     const home = mkdtempSync(join(tmpdir(), 'quail-headless-home-'));
     const cwd = mkdtempSync(join(tmpdir(), 'quail-headless-cwd-'));

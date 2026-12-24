@@ -3,9 +3,11 @@ import {
   extractImages,
   inputBlock,
   namedPaths,
+  notAttachedLine,
   noVisionNotice,
   outsideFolders,
   readImageMentions,
+  skippedNote,
   splitInput,
   stripContext,
   withAttached,
@@ -68,6 +70,8 @@ export interface PreparedMessage {
   ownWords?: string;
   /** Paths in `ownWords` that aren't the owner's, to keep for a retry (StoredMessage.unread); absent when none. */
   unread?: string[];
+  /** For the owner: the files its words name that were not attached, and why. The model reads it in `text`. */
+  notAttached?: string;
 }
 
 /** A message ready to send, or the sentence that says why it can't go. */
@@ -117,7 +121,8 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
   const ownWords = att.text + kept + input;
-  const text = withAttached(ownWords, [...mentions.blocks, ...att.skipped]);
+  const text = withAttached(ownWords, [...mentions.blocks, ...att.skipped.map(skippedNote)]);
+  const notAttached = notAttachedLine([...mentions.skipped, ...att.skipped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
@@ -128,6 +133,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     ...(images.length ? { images } : {}),
     ownWords,
     ...(notOwned.length ? { unread: [...new Set(notOwned)] } : {}),
+    ...(notAttached ? { notAttached } : {}),
   };
 }
 

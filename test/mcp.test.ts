@@ -7,6 +7,7 @@ import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
 import { collectMcpTools, mcpToolDefs, mcpToolName } from '../src/mcp/tools';
 import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
+import { jpegSize, taggedPhoto } from './fake-photo';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
 const ctx = { cwd: '.', config: DEFAULTS, signal: new AbortController().signal };
@@ -374,6 +375,16 @@ describe('MCP image results', () => {
     expect(r.output).toBe(`Image saved to .quail/images/${saved()[0]}`);
     expect(r.images).toEqual([PNG.toString('base64')]);
   });
+
+  it.runIf(process.platform === 'darwin')(
+    'gives the model a photo upright, and keeps the file as it came',
+    async () => {
+      await clientReplying([part(taggedPhoto(6), 'image/jpeg')]);
+      const r = await client.callTool('t', {}, undefined, 5000, { cwd: dir, seesImages: true });
+      expect(jpegSize(Buffer.from(r.images?.[0] ?? '', 'base64'))).toEqual([16, 32]);
+      expect(readFileSync(r.shownImages?.[0].path ?? '')).toEqual(taggedPhoto(6));
+    },
+  );
 
   it('shows a gif but never sends it to the model', async () => {
     await clientReplying([part(GIF, 'image/gif')]);

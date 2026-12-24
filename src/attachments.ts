@@ -8,7 +8,7 @@ import { realTarget, resolvePath, within } from './pathutil';
 import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
 import { imageMime } from './tools/toolimages';
-import { convertPicture } from './util/convertpicture';
+import { convertPicture, uprightPhoto } from './util/convertpicture';
 import { decodeText } from './util/filetext';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -74,14 +74,21 @@ function withReplacements(text: string, replacements: Replacement[]): string {
   return out + text.slice(from);
 }
 
+/** What a message names and quail leaves out of it, and why: `path` is over 2 MB, `path` isn't there. */
+export interface NotAttached {
+  path: string;
+  why: string;
+}
+
 /**
  * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
- * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can.
+ * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can, and a photo that lies on its side
+ * is turned upright.
  */
 function readImage(p: string): { data: string } | { why: string } {
   if (statSync(p).size > MAX_IMAGE_BYTES) return { why: 'it is over 20 MB' };
   const bytes = readFileSync(p);
-  const readable = imageMime(bytes) ? bytes : convertPicture(bytes);
+  const readable = imageMime(bytes) ? uprightPhoto(bytes) : convertPicture(bytes);
   if (!readable) return { why: "models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one" };
   return { data: readable.toString('base64') };
 }
@@ -102,10 +109,10 @@ export function extractImages(
   rules: Rules,
   unread: ReadonlySet<string> = NONE,
   refuses?: Refuses,
-): { text: string; images: string[]; names: string[]; skipped: string[] } {
+): { text: string; images: string[]; names: string[]; skipped: NotAttached[] } {
   const images: string[] = [];
   const names: string[] = [];
-  const skipped = new Set<string>();
+  const skipped = new Map<string, NotAttached>();
   const attached = new Set<string>();
   const markers: Replacement[] = [];
   for (const m of text.matchAll(PATH_CANDIDATES)) {
@@ -118,19 +125,19 @@ export function extractImages(
     // Refused before quail looks, so a sender held to its folders can't learn what exists outside them.
     const outside = refuses?.(p);
     if (outside) {
-      skipped.add(skippedNote(rel, outside));
+      skipped.set(rel, { path: rel, why: outside });
       continue;
     }
     try {
       if (!statSync(p).isFile()) continue;
       if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
-        skipped.add(skippedNote(rel, DENIED));
+        skipped.set(rel, { path: rel, why: DENIED });
         continue;
       }
       if (!attached.has(p)) {
         const image = readImage(p);
         if ('why' in image) {
-          skipped.add(skippedNote(rel, image.why));
+          skipped.set(rel, { path: rel, why: image.why });
           continue;
         }
         attached.add(p);
@@ -143,7 +150,7 @@ export function extractImages(
       // Not there, or unreadable: leave the path in the text as typed.
     }
   }
-  return { text: withReplacements(text, markers), images, names, skipped: [...skipped] };
+  return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
 }
 
 /**
@@ -207,10 +214,10 @@ export function readImageMentions(
   rules: Rules,
   refuses?: Refuses,
   unread: ReadonlySet<string> = NONE,
-): { text: string; images: string[]; names: string[]; skipped: string[] } {
+): { text: string; images: string[]; names: string[]; skipped: NotAttached[] } {
   const images: string[] = [];
   const names: string[] = [];
-  const skipped = new Set<string>();
+  const skipped = new Map<string, NotAttached>();
   const attached = new Set<string>();
   const markers: Replacement[] = [];
   for (const m of text.matchAll(AT_TOKEN)) {
@@ -220,14 +227,14 @@ export function readImageMentions(
     const rel = relative(cwd, p) || path;
     const refused = refuses?.(p) ?? (decide(rules, 'read_file', { path: p }, cwd) === 'deny' ? DENIED : undefined);
     if (refused) {
-      skipped.add(skippedNote(rel, refused));
+      skipped.set(rel, { path: rel, why: refused });
       continue;
     }
     try {
       if (!attached.has(p)) {
         const image = statSync(p).isFile() ? readImage(p) : { why: 'not a regular file' };
         if ('why' in image) {
-          skipped.add(skippedNote(rel, image.why));
+          skipped.set(rel, { path: rel, why: image.why });
           continue;
         }
         attached.add(p);
@@ -238,10 +245,10 @@ export function readImageMentions(
       const end = start + 1 + withoutPunctuation(m[2]).length;
       markers.push({ start, end, text: `[image: ${path}]` });
     } catch (e) {
-      skipped.add(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
+      skipped.set(rel, { path: rel, why: `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})` });
     }
   }
-  return { text: withReplacements(text, markers), images, names, skipped: [...skipped] };
+  return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
 }
 
 /**
@@ -285,16 +292,21 @@ export function expandMentions(
   rules: Rules,
   refuses?: Refuses,
   unread: ReadonlySet<string> = NONE,
-): { text: string; files: string[]; blocks: string[] } {
+): { text: string; files: string[]; blocks: string[]; skipped: NotAttached[] } {
   const files: string[] = [];
   const blocks: string[] = [];
+  const skipped: NotAttached[] = [];
+  const skip = (path: string, why: string) => {
+    skipped.push({ path, why });
+    blocks.push(skippedNote({ path, why }));
+  };
   let budget = MENTION_BUDGET;
   for (const m of text.matchAll(AT_TOKEN)) {
     const raw = writtenPath(m[2]);
     if (unread.has(raw)) continue;
     const found = statMention(cwd, raw);
     if (!found) {
-      if (looksLikePath(withoutPunctuation(m[2]))) blocks.push(skippedNote(raw, 'not found in the project'));
+      if (looksLikePath(withoutPunctuation(m[2]))) skip(raw, 'not found in the project');
       continue;
     }
     if (IMAGE_RE.test(raw)) continue; // images are attached separately (src/agent/ready.ts)
@@ -303,54 +315,65 @@ export function expandMentions(
     if (files.includes(rel)) continue;
     const refused = refuses?.(p);
     if (refused) {
-      blocks.push(skippedNote(rel, refused));
+      skip(rel, refused);
       continue;
     }
     if (!info.isDirectory() && !info.isFile()) {
-      blocks.push(skippedNote(rel, 'not a regular file'));
+      skip(rel, 'not a regular file');
       continue;
     }
     if (decide(rules, info.isDirectory() ? 'list_dir' : 'read_file', { path: p }, cwd) === 'deny') {
-      blocks.push(skippedNote(rel, DENIED));
+      skip(rel, DENIED);
       continue;
     }
     const cap = Math.min(30_000, budget);
     if (info.isFile() && info.size > 2_000_000) {
-      blocks.push(skippedNote(rel, 'it is over 2 MB'));
+      skip(rel, 'it is over 2 MB');
       continue;
     }
     if (info.isFile() && cap <= 0) {
-      blocks.push(
-        skippedNote(
-          rel,
-          `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`,
-        ),
-      );
+      skip(rel, `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`);
       continue;
     }
     let block: { text: string; chars: number } | undefined;
     try {
       block = info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap);
     } catch (e) {
-      blocks.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
+      skip(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
       continue;
     }
     if (!block) {
-      blocks.push(skippedNote(rel, 'it is a binary file, not text'));
+      skip(rel, 'it is a binary file, not text');
       continue;
     }
     budget -= block.chars;
     blocks.push(block.text);
     files.push(rel);
   }
-  return { text: withAttached(text, blocks), files, blocks };
+  return { text: withAttached(text, blocks), files, blocks, skipped };
 }
 
 /** The characters of file text one message may attach in all; a file past it is skipped with a note. */
 const MENTION_BUDGET = 60_000;
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
-const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
+export const skippedNote = ({ path, why }: NotAttached) => `<skipped path="${path}">${why}</skipped>`;
+
+/** How many files notAttachedLine names: pasted code is full of `@app.route`s, which read as paths that aren't there. */
+const NAMED = 5;
+
+/**
+ * The same said to the owner, on one line, each file once; undefined when nothing was left out. Without control
+ * characters, which a name in pasted text could carry to the terminal.
+ */
+export function notAttachedLine(skipped: readonly NotAttached[]): string | undefined {
+  const reasons = new Map<string, string>();
+  for (const { path, why } of skipped) if (!reasons.has(path)) reasons.set(path, why);
+  if (!reasons.size) return undefined;
+  const files = [...reasons].slice(0, NAMED).map(([path, why]) => `${path} (${why})`);
+  const more = reasons.size > NAMED ? ` and ${reasons.size - NAMED} more` : '';
+  return `Not attached: ${files.join(', ')}${more}`.replace(/\p{Cc}/gu, '');
+}
 
 /**
  * Only a mention written with a dot, a slash or an escaped character (`@Notes\ (old)`) is noted when it isn't found:

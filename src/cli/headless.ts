@@ -161,7 +161,9 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     // model that can't see) is the run's error, and nothing is sent.
     const ready = await readyMessage(session, message, {});
     if ('refused' in ready) throw new Error(ready.refused);
-    const { text, images, ownWords, unread } = ready;
+    const { text, images, ownWords, unread, notAttached } = ready;
+    if (notAttached && format === 'stream-json') emit({ type: 'notice', text: notAttached });
+    else if (notAttached) err(noticeLine({ text: notAttached }));
     for await (const ev of session.run(text, {
       images,
       ownWords,

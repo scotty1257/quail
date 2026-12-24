@@ -1,6 +1,7 @@
 import { relative } from 'node:path';
 import type { ShownImage, ToolResult } from '../tools/registry';
 import { MAX_TOOL_IMAGE_BYTES, saveToolImage } from '../tools/toolimages';
+import { uprightPhoto } from '../util/convertpicture';
 import { countOf } from '../util/count';
 import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
@@ -511,7 +512,7 @@ async function callResult(reply: CallReply | null | undefined, o?: CallImageOpti
       shownImages.push(kept.shown);
       if (!MODEL_IMAGE_MIMES.includes(kept.shown.mime)) return `${kept.line}, but the model can't see it.`;
       if (!sees) return `${kept.line}, but the model can't see it.`;
-      toModel.push(kept.bytes.toString('base64'));
+      toModel.push(uprightPhoto(kept.bytes).toString('base64'));
       return kept.line;
     }
     if (c.type === 'text') return c.text ?? '';

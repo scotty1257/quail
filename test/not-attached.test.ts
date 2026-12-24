@@ -1,0 +1,154 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Draft, prepareMessage, type Sender } from '../src/agent/ready';
+import { type Config, DEFAULTS } from '../src/config';
+import { createSession } from '../src/modes';
+import { App } from '../src/ui/app';
+import { FakeOllama } from './fake-ollama';
+import { tempDir, watchWrites } from './helpers';
+
+/**
+ * What a message names and quail leaves out (a file that isn't there, one too large, a picture it can't convert) was
+ * told only to the model, in the message; the owner saw nothing and thought it had been read (#484).
+ */
+const TERMINAL: Sender = { barePaths: true };
+const own = (text: string): Draft => ({ text, own: {} });
+
+describe('what the owner is told of the files a message names', () => {
+  const reader = (cwd: string, deny: string[] = []) => ({ cwd, rules: { allow: [], ask: [], deny } });
+  function project() {
+    const cwd = tempDir('not-attached');
+    writeFileSync(join(cwd, 'notes.md'), 'NOTES');
+    writeFileSync(join(cwd, 'data.bin'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(cwd, 'shot.png'), Buffer.from('not a picture'));
+    return cwd;
+  }
+
+  it('is nothing when all of them were attached, or none was named', () => {
+    const cwd = project();
+    for (const text of ['hello', 'see @notes.md', 'thanks @alice', 'draw logo.png']) {
+      expect(prepareMessage(own(text), reader(cwd), TERMINAL)).not.toHaveProperty('notAttached');
+    }
+  });
+
+  it('is each one that was left out and why, once, and the model reads what it always has', () => {
+    const cwd = project();
+    const r = prepareMessage(
+      own('compare @notes.md, @data.bin, @gone.md, @gone.md and shot.png'),
+      reader(cwd),
+      TERMINAL,
+    );
+    expect(r.notAttached).toBe(
+      "Not attached: data.bin (it is a binary file, not text), gone.md (not found in the project), shot.png (models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one)",
+    );
+    expect(r.text).toContain('<skipped path="gone.md">not found in the project</skipped>');
+    // A page's `@` picture that isn't there is looked for as a file and as a picture: that is still one file.
+    const { notAttached } = prepareMessage(own('see @gone.png'), reader(cwd), {});
+    expect(notAttached).toBe('Not attached: gone.png (not found in the project)');
+    const denied = prepareMessage(own('see @notes.md'), reader(cwd, ['read_file(notes.md)']), TERMINAL);
+    expect(denied.notAttached).toBe('Not attached: notes.md (a deny rule in your permissions covers it)');
+  });
+
+  it('names five and counts the rest, since pasted code is full of what looks like a missing file', () => {
+    const code = Array.from({ length: 12 }, (_, i) => `@app.route${i}`).join('\n');
+    const { notAttached } = prepareMessage(own(code), reader(project()), TERMINAL);
+    expect(notAttached).toMatch(/^Not attached: app\.route0 \(.*app\.route4 \(not found in the project\) and 7 more$/);
+  });
+
+  it('holds no control characters, which a pasted name could carry to the terminal', () => {
+    const { notAttached } = prepareMessage(own('see @a\x1b]0;x\x07.md'), reader(project()), TERMINAL);
+    expect(notAttached).toBe('Not attached: a]0;x.md (not found in the project)');
+  });
+});
+
+describe('the terminal', { timeout: 30_000 }, () => {
+  const fake = new FakeOllama();
+  beforeAll(async () => {
+    const data = mkdtempSync(join(tmpdir(), 'quail-not-attached-'));
+    vi.stubEnv('QUAIL_DATA_DIR', data);
+    vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+    await fake.start();
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await fake.close();
+  });
+  beforeEach(() => fake.reset());
+
+  async function until(check: () => boolean, what: string) {
+    const end = Date.now() + 10_000;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  /** The app in a project with a notes.md, and a way to type a line into it. */
+  async function open() {
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      memory: { ...DEFAULTS.memory, capture: 'off' },
+      models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
+    };
+    const cwd = tempDir('not-attached-cwd');
+    writeFileSync(join(cwd, 'notes.md'), 'NOTES');
+    const session = createSession({ config, mode: 'chat', cwd, model: 'small' });
+    const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+    Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+    const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+    Object.assign(stdout, { columns: 160, rows: 40 });
+    let last = '';
+    watchWrites(stdout, (chunk) => {
+      last = chunk.replace(/\x1b\[[0-9;]*m/g, '');
+    });
+    const app = render(createElement(App, { session, version: 'test', showBanner: false }), {
+      stdin,
+      stdout,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+    const type = async (line: string) => {
+      stdin.push(line);
+      await until(() => last.includes(line), `"${line}" in the prompt box`);
+      stdin.push('\r');
+    };
+    await until(() => last !== '', 'the first frame');
+    return { app, type, screen: () => last };
+  }
+
+  it('says under the message which file was not attached, and asks the model all the same', async () => {
+    const { app, type, screen } = await open();
+    fake.script = [{ content: 'Only the notes.' }, { content: 'Still only the notes.' }];
+    await type('compare @notes.md with @gone.md');
+    await until(() => screen().includes('Only the notes.'), 'the answer');
+    const said = 'Not attached: gone.md (not found in the project)';
+    expect(screen()).toContain(said);
+    expect(screen().indexOf(said)).toBeGreaterThan(screen().indexOf('compare @notes.md with @gone.md'));
+    expect(fake.requests).toHaveLength(1);
+    // Sent again, it is read again, and still isn't there.
+    await type('/retry');
+    await until(() => screen().includes('Still only the notes.'), 'the second answer');
+    expect(screen()).toContain(said);
+    app.unmount();
+  });
+
+  it('says so at once for a message that waits its turn', async () => {
+    const { app, type, screen } = await open();
+    fake.responder = () => ({ hang: true });
+    await type('plan my trip');
+    await until(() => fake.requests.length > 0, 'the turn');
+    await type('and read @later.md');
+    await until(() => screen().includes('Not attached: later.md (not found in the project)'), 'the notice');
+    expect(fake.requests).toHaveLength(1);
+    app.unmount();
+  });
+});

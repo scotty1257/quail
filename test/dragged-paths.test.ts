@@ -143,7 +143,10 @@ describe('a picture named by its path, of a type models do not read', () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
     const dir = realTempDir('dragged');
     writeFileSync(join(dir, 'IMG_1.heic'), Buffer.from('\0\0\0\x18ftypheic'));
-    const note = `<skipped path="IMG_1.heic">models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one</skipped>`;
+    const note = {
+      path: 'IMG_1.heic',
+      why: "models read PNG, JPEG, GIF and WebP images, and quail couldn't convert this one",
+    };
     const dragged = extractImages('look at IMG_1.heic', dir, rules);
     expect(dragged).toEqual({ text: 'look at IMG_1.heic', images: [], names: [], skipped: [note] });
     const mentioned = readImageMentions('look at @IMG_1.heic', dir, rules);
