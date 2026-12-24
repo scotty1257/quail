@@ -3,7 +3,13 @@ import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
+  copyFileSync,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  openSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -49,11 +55,11 @@ export function documentPagePath(path: string): string {
  * what the file was on disk when the window last read or saved it, so that one deleted since comes back as it was.
  */
 export class DocumentGrants {
-  private readonly byWindow = new Map<number, Map<string, OnDisk | undefined>>();
+  private readonly byWindow = new Map<number, Map<string, Watched | undefined>>();
 
   grant(windowId: number, path: string): void {
     if (!isMarkdownFile(path)) return;
-    const paths = this.byWindow.get(windowId) ?? new Map<string, OnDisk | undefined>();
+    const paths = this.byWindow.get(windowId) ?? new Map<string, Watched | undefined>();
     if (!paths.has(path)) paths.set(path, undefined);
     this.byWindow.set(windowId, paths);
   }
@@ -83,24 +89,63 @@ export class DocumentGrants {
 
   /** Saves a document for a window it is granted to. */
   save(windowId: number, o: SaveRequest): DocumentSaved {
-    const saved = saveDocument(o.path, o.text, o.mtimeMs, o.overReadOnly, this.byWindow.get(windowId)?.get(o.path));
+    const known = this.byWindow.get(windowId)?.get(o.path);
+    const before = known && { ...known, mode: lastMode(known) };
+    const saved = saveDocument(o.path, o.text, o.mtimeMs, o.overReadOnly, before, o.overFile);
     if (saved.ok) this.remember(windowId, o.path);
     return saved;
   }
 
   private remember(windowId: number, path: string): void {
+    const paths = this.byWindow.get(windowId);
     try {
       const file = realpathSync(path);
       const mode = statSync(file).mode & 0o7777;
-      this.byWindow.get(windowId)?.set(path, { text: utf8Text(file), mode, tags: finderTags(file), file });
+      const now = { text: utf8Text(file), mode, tags: finderTags(file), file, handle: watchHandle(file) };
+      release(paths?.get(path));
+      paths?.set(path, now);
     } catch {
       // Gone again already: what the file last held still stands.
     }
   }
 
   closed(windowId: number): void {
+    for (const known of this.byWindow.get(windowId)?.values() ?? []) release(known);
     this.byWindow.delete(windowId);
   }
+}
+
+/** A document's file as a window last knew it, with a handle on it that outlives its deletion (watchHandle). */
+interface Watched extends OnDisk {
+  handle?: number;
+}
+
+/** macOS's O_EVTONLY: a handle that says how a file is, but reads nothing and never keeps a disk from ejecting. */
+const EVENTS_ONLY = 0x8000;
+
+/** A handle on a file, by which its permissions can still be asked once it is deleted; undefined without one. */
+function watchHandle(file: string): number | undefined {
+  try {
+    return openSync(file, process.platform === 'darwin' ? EVENTS_ONLY : constants.O_RDONLY);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file's permissions now, or as they were when it went: they may have changed since the window read it. */
+function lastMode(known: Watched): number {
+  try {
+    return known.handle === undefined ? known.mode : fstatSync(known.handle).mode & 0o7777;
+  } catch {
+    return known.mode;
+  }
+}
+
+function release(known: Watched | undefined): void {
+  if (known?.handle === undefined) return;
+  try {
+    closeSync(known.handle);
+  } catch {}
 }
 
 /**
@@ -174,9 +219,17 @@ function setFinderTags(path: string, tags: string): void {
   } catch {}
 }
 
-/** A file's text with its byte-order mark, or a TypeError when it isn't valid UTF-8. */
+/**
+ * UTF-16 without a byte-order mark, read as UTF-8: Latin letters in it are valid UTF-8, each with a NUL beside it. Seen
+ * by its first letter or by a line's end; a NUL anywhere else is a letter of the text.
+ */
+const UTF_16 = /^.?\0|[\r\n]\0|\0[\r\n]/s;
+
+/** A file's text with its byte-order mark, or a TypeError when it isn't UTF-8. */
 function utf8Text(path: string): string {
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+  if (UTF_16.test(text)) throw new TypeError('UTF-16 text');
+  return text;
 }
 
 /**
@@ -185,8 +238,12 @@ function utf8Text(path: string): string {
  * now, and saving with that one replaces that version and no later one. A read-only file is asked about too, unless
  * `overReadOnly`, and stays read-only. The text takes the form the file has on disk (electron/textform.ts), or the form
  * it had `before` when it is no longer UTF-8 or is gone; one that is gone gets its permissions and Finder tags back
- * too. The text goes to a temporary file beside the real one (through a symlink, to its target) that is then renamed
- * over it, keeping the old mode, so a crash mid-save leaves the old file whole.
+ * too. The text goes to a temporary file beside the real one (through a symlink, to its target) that then takes its
+ * name, with the old mode, so a crash mid-save leaves the old file whole. Where the file is gone it takes the name only
+ * while nothing else has it, and asks about what another program put there.
+ *
+ * A path that leads to another file than `before` is asked about too, whatever that file's time. After a yes, which
+ * names it (`overFile`), the document takes the place of the link, and the other file keeps its text.
  */
 export function saveDocument(
   path: string,
@@ -194,36 +251,47 @@ export function saveDocument(
   mtimeMs: number | undefined,
   overReadOnly = false,
   before?: OnDisk,
+  overFile?: string,
 ): DocumentSaved {
+  const changed = (now: number, file?: string): DocumentSaved => ({
+    ok: false,
+    ask: { kind: 'changed', mtimeMs: now, ...(file === undefined ? {} : { file }) },
+    error: `${basename(path)} changed on disk since you opened it.`,
+  });
   let target = path;
-  let mode: number | undefined;
+  let mode = before?.mode;
   let body = before ? fileText(text, before.text) : text;
-  let copied = false;
   let gone = false;
-  let big = false;
-  let renaming = false;
+  /** The file to copy first, for what it has besides its text. */
+  let original: string | undefined;
   try {
     target = realpathSync(path);
     const stat = statSync(target);
     // Reading or copying a named pipe waits for a writer, which here would freeze the app.
     if (!stat.isFile()) return { ok: false, error: `${path} is not a file.` };
-    mode = stat.mode & 0o7777;
-    if (mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)
-      return {
-        ok: false,
-        ask: { kind: 'changed', mtimeMs: stat.mtimeMs },
-        error: `${basename(path)} changed on disk since you opened it.`,
-      };
-    const guard = writeGuard(target);
-    if (guard === 'locked')
-      return {
-        ok: false,
-        error: `${basename(path)} is locked. In Finder, choose File ▸ Get Info and turn off Locked, then save again.`,
-      };
-    if (guard === 'readOnly' && !overReadOnly)
-      return { ok: false, ask: { kind: 'readOnly', mtimeMs: stat.mtimeMs }, error: `${basename(path)} is read-only.` };
-    big = stat.size > MAX_DOCUMENT_BYTES;
-    if (!big) body = fileText(text, utf8Text(target));
+    const other = before && target !== before.file ? target : undefined;
+    if (other !== overFile || (mtimeMs !== undefined && stat.mtimeMs !== mtimeMs)) return changed(stat.mtimeMs, other);
+    if (other) target = join(realpathSync(dirname(path)), basename(path));
+    else {
+      const guard = writeGuard(target);
+      if (guard === 'locked')
+        return {
+          ok: false,
+          error: `${basename(path)} is locked. In Finder, choose File ▸ Get Info and turn off Locked, then save again.`,
+        };
+      if (guard === 'readOnly' && !overReadOnly)
+        return {
+          ok: false,
+          ask: { kind: 'readOnly', mtimeMs: stat.mtimeMs },
+          error: `${basename(path)} is read-only.`,
+        };
+      mode = stat.mode & 0o7777;
+      // A file too big to open is not copied: it is written afresh, without its attributes.
+      if (stat.size <= MAX_DOCUMENT_BYTES) {
+        original = target;
+        body = fileText(text, utf8Text(target));
+      }
+    }
   } catch (e) {
     if (errorCode(e) === 'ELOOP')
       return { ok: false, error: `Quail could not save ${path}: it is a link that leads back to itself.` };
@@ -231,28 +299,52 @@ export function saveDocument(
     if (errorCode(e) === 'ENOENT') {
       gone = true;
       if (before && linkTarget(path) === before.file) target = before.file;
-      mode = before?.mode;
     }
   }
   // A name nobody can foresee: a link waiting under it would lead the copy and the new text to another file.
   const temp = join(dirname(target), `.${basename(target)}.quail-${randomBytes(4).toString('hex')}.tmp`);
+  let written = false;
   try {
     // Copying the old file first carries its extended attributes (Finder tags and comments) to the new one; if the
     // copy fails the save goes on without them rather than not at all.
-    // A file too big to open is not copied: it takes the fresh-temp path below, without its attributes.
-    if (mode !== undefined && !big && !gone) copied = copyWithAttributes(target, temp);
+    const copied = original !== undefined && copyWithAttributes(original, temp);
     // The copy has the original's mode, and a read-only file's copy could not be written to.
     if (copied && mode !== undefined) chmodSync(temp, mode | 0o200);
     writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode: mode | 0o200 });
-    if (gone && before?.tags) setFinderTags(temp, before.tags);
+    if (!original && before?.tags) setFinderTags(temp, before.tags);
     if (mode !== undefined) chmodSync(temp, mode);
-    renaming = true;
-    renameSync(temp, target);
+    written = true;
+    if (!gone) renameSync(temp, target);
+    else if (!putBack(temp, target)) {
+      discard(temp);
+      return changed(statSync(target).mtimeMs);
+    }
     return { ok: true, mtimeMs: statSync(target).mtimeMs };
   } catch (e) {
-    discard(temp);
-    return { ok: false, error: `Quail could not save ${path}: ${saveFailure(e, target, renaming)}` };
+    const forbiddenBy = discard(temp);
+    return { ok: false, error: `Quail could not save ${path}: ${saveFailure(e, target, written, forbiddenBy)}` };
   }
+}
+
+/**
+ * Gives a document that was deleted its name back, and says false when another program has made a file of that name
+ * since: a rename would replace it unseen. A link that leads nowhere is no such file (linkTarget).
+ */
+function putBack(temp: string, target: string): boolean {
+  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(target);
+  try {
+    try {
+      linkSync(temp, target);
+    } catch {
+      // Some volumes have no hard links, such as a USB stick formatted as exFAT. A copy refuses a taken name too.
+      copyFileSync(temp, target, constants.COPYFILE_EXCL);
+    }
+  } catch (e) {
+    if (errorCode(e) === 'EEXIST') return false;
+    throw e;
+  }
+  discard(temp);
+  return true;
 }
 
 /**
@@ -272,25 +364,37 @@ function linkTarget(path: string): string {
   return linkTarget(next);
 }
 
-/** Deletes a temporary copy, also one that took over an access list which forbids deleting it. */
-function discard(temp: string): void {
-  try {
-    unlinkSync(temp);
-  } catch (e) {
-    if (errorCode(e) === 'ENOENT') return;
+/**
+ * Deletes a temporary copy, also where an access list forbids it, and says whose list that was: the file's, which the
+ * copy took over, or its folder's, which a right given on the copy itself outweighs.
+ */
+function discard(temp: string): 'file' | 'folder' | undefined {
+  const deleted = (change?: string[]) => {
     try {
-      execFileSync('/bin/chmod', ['-N', temp], { stdio: 'ignore' });
+      if (change) execFileSync('/bin/chmod', [...change, temp], { stdio: 'ignore' });
       unlinkSync(temp);
-    } catch {}
-  }
+      return true;
+    } catch (e) {
+      return errorCode(e) === 'ENOENT';
+    }
+  };
+  if (deleted()) return undefined;
+  if (deleted(['-N'])) return 'file';
+  deleted(['+a', 'everyone allow delete']);
+  return 'folder';
 }
 
-/** Why a save failed; `renaming` when the new text was written and could not take the old file's place. */
-function saveFailure(e: unknown, target: string, renaming: boolean): string {
+/**
+ * Why a save failed; `written` when the new text was, and could not take the old file's place, which the access
+ * list of the file or of its folder forbids (`forbiddenBy`, from discard).
+ */
+function saveFailure(e: unknown, target: string, written: boolean, forbiddenBy?: 'file' | 'folder'): string {
   const code = errorCode(e);
   if (code === 'ENOENT') return `the folder ${dirname(target)} does not exist.`;
-  if (renaming && code === 'EACCES')
-    return 'an access list forbids replacing it. Run chmod -N on it in a terminal to remove its list, then save again.';
+  if (written && code === 'EACCES')
+    return forbiddenBy === 'folder'
+      ? `an access list on its folder forbids replacing it. Run chmod -N "${dirname(target)}" in a terminal to remove that list, then save again.`
+      : 'an access list forbids replacing it. Run chmod -N on it in a terminal to remove its list, then save again.';
   return reason(e);
 }
 
@@ -324,15 +428,23 @@ export interface SaveRequest {
   text: string;
   mtimeMs?: number;
   overReadOnly: boolean;
+  overFile?: string;
 }
 
 /** What a page sent to save, or undefined when it isn't that shape. */
 export function asSaveRequest(value: unknown): SaveRequest | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { path, text, mtimeMs, overReadOnly } = value as Record<string, unknown>;
+  const { path, text, mtimeMs, overReadOnly, overFile } = value as Record<string, unknown>;
   if (typeof path !== 'string' || typeof text !== 'string') return undefined;
   if (mtimeMs !== undefined && (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs))) return undefined;
-  return { path, text, ...(mtimeMs === undefined ? {} : { mtimeMs }), overReadOnly: overReadOnly === true };
+  if (overFile !== undefined && typeof overFile !== 'string') return undefined;
+  return {
+    path,
+    text,
+    ...(mtimeMs === undefined ? {} : { mtimeMs }),
+    overReadOnly: overReadOnly === true,
+    ...(overFile === undefined ? {} : { overFile }),
+  };
 }
 
 function errorCode(e: unknown): string | undefined {

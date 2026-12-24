@@ -70,7 +70,8 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
       const read = await desktop.readDocument(path);
       // What was typed, or saved, while the file was being read stays; a Save finds the change and asks.
       if (latest.current.edited || latest.current.disk !== known) return;
-      if (read.ok && read.mtimeMs !== known.mtimeMs) {
+      // The text too: a file that took this one's place may have been given its time.
+      if (read.ok && (read.mtimeMs !== known.mtimeMs || read.text !== known.saved)) {
         setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
         setText(read.text);
       }
@@ -82,11 +83,17 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
   // Asked once in a window: having said yes to saving over a read-only file, the owner isn't asked at every ⌘S.
   const overReadOnly = useRef(false);
   const save = useCallback(
-    async (mtimeMs = latest.current.disk?.mtimeMs) => {
+    async (mtimeMs = latest.current.disk?.mtimeMs, overFile?: string) => {
       if (mtimeMs === undefined || saving) return;
       setSaving(true);
       const body = text;
-      const saved = await desktop.saveDocument({ path, text: body, mtimeMs, overReadOnly: overReadOnly.current });
+      const saved = await desktop.saveDocument({
+        path,
+        text: body,
+        mtimeMs,
+        overReadOnly: overReadOnly.current,
+        overFile,
+      });
       setSaving(false);
       setQuestion(saved.ok ? undefined : saved.ask);
       setSaveError(saved.ok || saved.ask ? undefined : saved.error);
@@ -100,7 +107,7 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
   /** A yes to the question: it holds for the version on disk that was asked about, not one saved there since. */
   const saveAnyway = (asked: SaveQuestion) => {
     if (asked.kind === 'readOnly') overReadOnly.current = true;
-    void save(asked.mtimeMs);
+    void save(asked.mtimeMs, asked.file);
   };
 
   // A window's menu commands wait until its page says what it shows; a document has no conversation to report.

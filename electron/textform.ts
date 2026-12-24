@@ -7,8 +7,8 @@ import { diffArrays } from 'diff';
  * must not rewrite the others.
  */
 
-/** The byte-order mark some Windows editors start a UTF-8 file with. */
-const MARK = '\ufeff';
+/** The byte-order mark some Windows editors start a UTF-8 file with, and a careless one adds to its own. */
+const MARKS = /^\ufeff*/;
 
 /** Every way a line ends in a file: Windows, old Mac and Unix. */
 const LINE_ENDING = /\r\n|\r|\n/;
@@ -18,18 +18,17 @@ const MAX_CHANGED_LINES = 2_000;
 
 /** A file's text as the page holds it: every line ending is LF, with no byte-order mark. */
 export function pageText(onDisk: string): string {
-  const text = onDisk.startsWith(MARK) ? onDisk.slice(MARK.length) : onDisk;
-  return text.split(LINE_ENDING).join('\n');
+  return onDisk.replace(MARKS, '').split(LINE_ENDING).join('\n');
 }
 
 /**
- * The page's text as it goes to disk: it starts with a byte-order mark when `onDisk`, the text being replaced, does,
+ * The page's text as it goes to disk: it starts with the byte-order marks that `onDisk`, the text being replaced, does,
  * and each line keeps the ending it has there. A changed line keeps the ending of the line it replaces, and a new one
  * takes the ending of the line above it.
  */
 export function fileText(text: string, onDisk: string): string {
-  if (onDisk.startsWith(MARK)) return MARK + withEndingsOf(text, onDisk.slice(MARK.length));
-  return withEndingsOf(text, onDisk);
+  const marks = MARKS.exec(onDisk)?.[0] ?? '';
+  return marks + withEndingsOf(text, onDisk.slice(marks.length));
 }
 
 function withEndingsOf(text: string, onDisk: string): string {

@@ -82,6 +82,8 @@ export type DocumentRead = { ok: true; text: string; mtimeMs: number } | { ok: f
 export interface SaveQuestion {
   kind: 'changed' | 'readOnly';
   mtimeMs: number;
+  /** The file the document's path leads to now, when that is another one than was opened: a yes names it (overFile). */
+  file?: string;
 }
 
 /** The outcome of a save. When it isn't `ok` nothing was written, and `ask` says a yes would let it through. */
@@ -120,9 +122,16 @@ export interface DesktopBridge {
   readDocument(path: string): Promise<DocumentRead>;
   /**
    * Saves a document this window was opened on. Refused with a question when the file on disk is not the version of
-   * `mtimeMs`, or is read-only, unless `overReadOnly`.
+   * `mtimeMs`, or is read-only, unless `overReadOnly`; or when the path leads to another file than was opened, unless
+   * that is `overFile`. The document then takes the link's place, and the other file keeps its text.
    */
-  saveDocument(o: { path: string; text: string; mtimeMs?: number; overReadOnly?: boolean }): Promise<DocumentSaved>;
+  saveDocument(o: {
+    path: string;
+    text: string;
+    mtimeMs?: number;
+    overReadOnly?: boolean;
+    overFile?: string;
+  }): Promise<DocumentSaved>;
   /** Tells the window whether its document has unsaved changes: the close button's dot, and a question on close. */
   documentEdited(edited: boolean): void;
   /** Listens for menu commands; the returned function stops listening. */

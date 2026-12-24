@@ -218,6 +218,25 @@ describe('readDocument and saveDocument', () => {
     expect(readFileSync(file, 'utf8')).toBe('# Hi\rone\r');
   });
 
+  it('gives a file its last permissions, also when they changed after the window read it', () => {
+    const file = join(dir, 'made-private.md');
+    const documents = new DocumentGrants();
+    documents.grant(1, file);
+    writeFileSync(file, 'one\n');
+    chmodSync(file, 0o644);
+    expect(documents.read(1, file)).toMatchObject({ ok: true });
+    chmodSync(file, 0o600);
+    unlinkSync(file);
+    expect(documents.save(1, { path: file, text: 'two\n', overReadOnly: false })).toMatchObject({ ok: true });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // And again: the file the save made is the one it knows now.
+    chmodSync(file, 0o640);
+    unlinkSync(file);
+    expect(documents.save(1, { path: file, text: 'three\n', overReadOnly: false })).toMatchObject({ ok: true });
+    expect(statSync(file).mode & 0o777).toBe(0o640);
+    documents.closed(1);
+  });
+
   it('gives a file deleted while it was open its permissions back', () => {
     const file = join(dir, 'private.md');
     const documents = new DocumentGrants();
@@ -284,6 +303,40 @@ describe('readDocument and saveDocument', () => {
     writeFileSync(file, Buffer.from(`\ufeffone\r\ntwo\r\n`, 'utf16le'));
     expect(saveDocument(file, 'one\ntwo\n', undefined)).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('one\ntwo\n');
+  });
+
+  it('refuses UTF-16 without a byte-order mark, which would open with a gap after every letter', () => {
+    const file = join(dir, 'utf16-bare.md');
+    const documents = new DocumentGrants();
+    documents.grant(1, file);
+    const forms = [Buffer.from('one\r\ntwo\r\n', 'utf16le'), Buffer.from('one\r\ntwo\r\n', 'utf16le').swap16()];
+    for (const bytes of [...forms, Buffer.from('\u2014 one\r\ntwo\r\n', 'utf16le')]) {
+      writeFileSync(file, bytes);
+      expect(readDocument(file)).toMatchObject({ ok: false, error: expect.stringContaining('is not UTF-8 text') });
+    }
+    // Rewritten so while the window has it, a save gives it the endings it had, not a mix.
+    for (const bytes of forms) {
+      writeFileSync(file, 'one\ntwo\n');
+      expect(documents.read(1, file)).toMatchObject({ ok: true });
+      writeFileSync(file, bytes);
+      expect(documents.save(1, { path: file, text: 'one\n2\n', overReadOnly: false })).toMatchObject({ ok: true });
+      expect(readFileSync(file, 'utf8')).toBe('one\n2\n');
+    }
+    // One stray NUL in a line is no reason to refuse a file.
+    writeFileSync(file, 'one t\0wo\n');
+    expect(readDocument(file)).toMatchObject({ ok: true, text: 'one t\0wo\n' });
+  });
+
+  it('keeps every byte-order mark a file starts with', () => {
+    const file = join(dir, 'marks.md');
+    writeFileSync(file, '\ufeff\ufeff# Hi\none\n');
+    expect(readDocument(file)).toMatchObject({ ok: true, text: '# Hi\none\n' });
+    expect(saveDocument(file, '# Hi\n1\n', undefined)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('\ufeff\ufeff# Hi\n1\n');
+    // One pasted into the page is not the file's.
+    writeFileSync(file, 'one\n');
+    expect(saveDocument(file, '\ufefftwo\n', undefined)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('two\n');
   });
 
   it('keeps every other line as it was however much is pasted, wherever else the text was edited', () => {
@@ -495,6 +548,37 @@ describe('asSaveRequest', () => {
     expect(readFileSync(file, 'utf8')).toBe('mine\n');
   });
 
+  it('asks when the document’s path leads to another file now, whatever its time, and never writes that file', () => {
+    const file = join(dir, 'plan.md');
+    const other = join(dir, 'other.txt');
+    const grants = new DocumentGrants();
+    grants.grant(1, file);
+    const save = (overFile?: string) =>
+      grants.save(1, { path: file, text: 'mine\n', mtimeMs, overReadOnly: false, overFile });
+    writeFileSync(file, 'old\n');
+    writeFileSync(other, 'theirs\n');
+    utimesSync(file, 1000, 1000);
+    utimesSync(other, 1000, 1000);
+    const { mtimeMs } = grants.read(1, file) as { mtimeMs: number };
+    unlinkSync(file);
+    symlinkSync(other, file);
+    const asked = {
+      ok: false,
+      ask: { kind: 'changed', mtimeMs, file: other },
+      error: expect.stringContaining('changed'),
+    };
+    // Asked each time, until the answer names the file that was asked about.
+    expect(save()).toEqual(asked);
+    expect(save()).toEqual(asked);
+    expect(save(join(dir, 'third.txt'))).toEqual(asked);
+    expect(readFileSync(other, 'utf8')).toBe('theirs\n');
+    expect(save(other)).toMatchObject({ ok: true });
+    expect(readFileSync(other, 'utf8')).toBe('theirs\n');
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('mine\n');
+    grants.closed(1);
+  });
+
   it('writes nothing through a link left under the name a hidden copy could have', () => {
     const file = join(dir, 'plan.md');
     const other = join(dir, 'other.txt');
@@ -538,12 +622,49 @@ describe('asSaveRequest', () => {
     },
   );
 
+  it.runIf(process.platform === 'darwin')(
+    'names the folder whose access list forbids it, and leaves no copy there',
+    () => {
+      const file = join(dir, 'kept.md');
+      writeFileSync(file, 'old');
+      execFileSync('/bin/chmod', ['+a', 'everyone deny delete_child', dir]);
+      try {
+        expect(saveDocument(file, 'new', undefined)).toEqual({
+          ok: false,
+          error: `Quail could not save ${file}: an access list on its folder forbids replacing it. Run chmod -N "${dir}" in a terminal to remove that list, then save again.`,
+        });
+        expect(readFileSync(file, 'utf8')).toBe('old');
+        expect(readdirSync(dir)).toEqual(['kept.md']);
+        // A new file needs nothing deleted: a document that went comes back, without a copy beside it.
+        execFileSync('/bin/chmod', ['-N', dir]);
+        const back = saveAfter(
+          file,
+          () => {
+            unlinkSync(file);
+            execFileSync('/bin/chmod', ['+a', 'everyone deny delete_child', dir]);
+          },
+          'mine\n',
+        );
+        expect(back).toMatchObject({ ok: true });
+        expect(readdirSync(dir)).toEqual(['kept.md']);
+      } finally {
+        execFileSync('/bin/chmod', ['-RN', dir]);
+      }
+    },
+  );
+
   it('reads a save request field by field', () => {
     expect(asSaveRequest({ path: '/a.md', text: 'x', mtimeMs: 1, overReadOnly: true })).toEqual({
       path: '/a.md',
       text: 'x',
       mtimeMs: 1,
       overReadOnly: true,
+    });
+    expect(asSaveRequest({ path: '/a.md', text: 'x', overReadOnly: false, overFile: '/b.md' })).toEqual({
+      path: '/a.md',
+      text: 'x',
+      overReadOnly: false,
+      overFile: '/b.md',
     });
     expect(asSaveRequest({ path: '/a.md', text: 'x', overReadOnly: 'yes' })).toEqual({
       path: '/a.md',
@@ -556,6 +677,7 @@ describe('asSaveRequest', () => {
       { path: 1, text: 'x' },
       { path: '/a.md', text: 2 },
       { path: '/a.md', text: 'x', mtimeMs: 'n' },
+      { path: '/a.md', text: 'x', overFile: 1 },
     ])
       expect(asSaveRequest(bad)).toBeUndefined();
   });

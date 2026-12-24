@@ -159,6 +159,21 @@ describe('a save that must ask first', () => {
     expect(app.saves.at(-1)).toMatchObject({ text: 'mine again', mtimeMs: 2, overReadOnly: true });
   });
 
+  it('names the file it asked about when the path leads to another one now, and only then', async () => {
+    const answers: DocumentSaved[] = [
+      { ok: false, ask: { kind: 'changed', mtimeMs: 1, file: '/other.md' }, error: 'changed' },
+      { ok: true, mtimeMs: 2 },
+      { ok: true, mtimeMs: 3 },
+    ];
+    const app = fakeApp({ read: async () => onDisk('old'), save: () => answers.shift() as DocumentSaved });
+    const page = await openToEdit(app.bridge);
+    await page.type('mine');
+    await app.pressSave();
+    await page.press('Save anyway');
+    await app.pressSave();
+    expect(app.saves.map((s) => s.overFile)).toEqual([undefined, '/other.md', undefined]);
+  });
+
   it('saves over the version on disk it asked about, and asks again about a later one', async () => {
     const answers = [
       asks('changed', 5),
@@ -215,6 +230,14 @@ describe('coming back to the window after another app saved the file', () => {
     const page = await openToEdit(app.bridge);
     await app.comeBack();
     await app.answerWith(onDisk('theirs', 2));
+    expect(page.preview()).toBe('theirs');
+  });
+
+  it('shows it also when the file that took its place has the same time', async () => {
+    const app = slowReread();
+    const page = await openToEdit(app.bridge);
+    await app.comeBack();
+    await app.answerWith(onDisk('theirs', 1));
     expect(page.preview()).toBe('theirs');
   });
 
