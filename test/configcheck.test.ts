@@ -72,6 +72,13 @@ describe('validateConfig', () => {
     expect(issues[2].message).toContain('failClosed');
     expect((cleaned.hooks as Record<string, unknown>[])[1].failClosed).toBe('yes');
   });
+  it('names a hook timeout that is not a number of seconds above 0', () => {
+    const hook = (timeout: unknown) => ({ event: 'Stop', command: 'a', timeout });
+    const { issues } = check({ hooks: [hook(30), hook(0.5), hook(0), hook(-1), hook('30'), hook(Number.NaN)] });
+    expect(issues.map((i) => i.path)).toEqual([2, 3, 4, 5].map((n) => `hooks[${n}].timeout`));
+    expect(issues[0].message).toBe('is 0; write how many seconds the hook may run, such as 30. Using the default (60)');
+    expect(issues[2].message).toContain('is "30"');
+  });
 });
 
 import { parse } from 'smol-toml';

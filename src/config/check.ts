@@ -86,6 +86,18 @@ function nearest(key: string, keys: string[]): string | undefined {
 /** The keys a `[[hooks]]` table may have (src/config/index.ts Hook). */
 const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
 
+/** Seconds a hook may run when its table gives no usable `timeout`. */
+const HOOK_TIMEOUT_SEC = 60;
+
+/**
+ * The seconds a hook may run. Only a number above 0 is taken: 0 reads as "no limit" but stopped the hook at once, and
+ * with failClosed that blocked every call it matched. It also decides for a project's hooks, which hookIssues never
+ * sees.
+ */
+export function hookTimeout(timeout: unknown): number {
+  return typeof timeout === 'number' && timeout > 0 ? timeout : HOOK_TIMEOUT_SEC;
+}
+
 /**
  * Problems with a hook's `match`. It is a regular expression, and an invalid one makes the hook run for every tool
  * (see hookMatches in settings.ts), so that is reported. A glob such as `write_*` is a valid regex that means
@@ -120,6 +132,11 @@ function hookIssues(h: unknown, i: number): ConfigIssue[] {
     issues.push({ path: `${at}.${key}`, message: `unknown hook setting${near ? ` — did you mean \`${near}\`?` : ''}` });
   }
   if (typeof h.match === 'string') issues.push(...matchIssues(h.match, `${at}.match`));
+  if (h.timeout !== undefined && h.timeout !== hookTimeout(h.timeout))
+    issues.push({
+      path: `${at}.timeout`,
+      message: `is ${shown(h.timeout)}; write how many seconds the hook may run, such as 30. Using the default (${HOOK_TIMEOUT_SEC})`,
+    });
   if (h.failClosed === undefined) return issues;
   if (typeof h.failClosed !== 'boolean')
     issues.push({ path: `${at}.failClosed`, message: 'must be true or false; treating it as on (true)' });
