@@ -2,6 +2,7 @@ import {
   expandMentions,
   extractImages,
   inputBlock,
+  namedInPiped,
   namedPaths,
   notAttachedLine,
   noVisionNotice,
@@ -129,8 +130,11 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
   const ownWords = att.text + kept + input;
-  const text = withAttached(pipedAlone(ownWords) ?? ownWords, [...mentions.blocks, ...att.skipped.map(skippedNote)]);
-  const notAttached = notAttachedLine([...mentions.skipped, ...att.skipped]);
+  // An edit can type a name into the piped text it keeps. It isn't read there, and the owner has to know.
+  const inPiped = namedInPiped(kept, cwd, new Set([...unread, ...namedPaths(value)]), sender.barePaths);
+  const notes = [...att.skipped, ...inPiped].map(skippedNote);
+  const text = withAttached(pipedAlone(ownWords) ?? ownWords, [...mentions.blocks, ...notes]);
+  const notAttached = notAttachedLine([...mentions.skipped, ...att.skipped, ...inPiped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;

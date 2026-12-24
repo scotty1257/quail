@@ -208,7 +208,8 @@ export function planRevision(
 /**
  * The paths in an edit's `text` that the old message named without the owner writing them: what a custom command, a
  * web page or a hook put there stays unread when a typo is fixed. Only paths the edit adds, and the owner's own from
- * before, are attached.
+ * before, are attached. The names piped text came with are among them, which tells them from one typed into it
+ * (namedInPiped).
  */
 function notAdded(turn: UserTurn, text: string): string[] {
   const theirs = new Set(turn.unread);
@@ -216,7 +217,7 @@ function notAdded(turn: UserTurn, text: string): string[] {
   const owned = turn.own ? [...namedPaths(splitInput(turn.text).owned)].filter((p) => !theirs.has(p)) : [];
   const before = new Set([...namedPaths(turn.text), ...namedPaths(turn.shown ?? '')]);
   for (const p of owned) before.delete(p);
-  return [...namedPaths(splitInput(text).owned)].filter((p) => before.has(p));
+  return [...namedPaths(text)].filter((p) => before.has(p));
 }
 
 const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');

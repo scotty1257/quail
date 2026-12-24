@@ -1,6 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PIPED_NOTE, withPipedNote } from '../src/agent/contextnote';
-import { prepareMessage } from '../src/agent/ready';
+import { prepareMessage, type Sender } from '../src/agent/ready';
 import type { StoredMessage } from '../src/agent/request';
 import { planRevision, titleFrom } from '../src/agent/revise';
 import { hasInputBlock, inputBlock, pipedAlone, splitInput, stripContext, typedWords } from '../src/attachments';
@@ -226,5 +228,55 @@ describe('an edit of a message with piped text', () => {
   it('is still nobody’s in a language written without spaces', () => {
     const piped = '我对花生过敏，五月搬家';
     expect(edited({ typed: '', piped }, '我对花生过敏，六月搬家').typed).toBe('');
+  });
+});
+
+describe('a file named in an edit of piped text', () => {
+  const CODE = 'Ask @ann about @app.route, then read the plan we made for the launch';
+  const both = `look into this${inputBlock(CODE)}`;
+  const NOT_READ = '(it is inside text that was piped in)';
+
+  /** What the owner is told of the files `text` names, once the message piped with `typed` is edited to it. */
+  function told(typed: string, text: string, sender: Sender = {}) {
+    const cwd = tempDir('project');
+    writeFileSync(join(cwd, 'notes.md'), 'NOTES');
+    writeFileSync(join(cwd, 'notes'), 'NOTES');
+    writeFileSync(join(cwd, 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    const messages = [fromCommandLine({ typed, piped: CODE }), reply()];
+    const plan = planRevision({ messages, numbering: { turns: 0 } }, { action: 'edit', text });
+    if (!plan.ok) throw new Error(plan.message);
+    const draft = { text: plan.text, own: { unread: plan.unread } };
+    return prepareMessage(draft, { cwd, rules: { allow: [], deny: [], ask: [] } }, sender);
+  }
+
+  it.each([
+    ['in changed text', '', `${CODE.replace('launch', 'party')}, see @notes.md`],
+    ['inside the tags', 'look into this', both.replace('</input>', 'see @notes.md\n</input>')],
+    ['after the tags', 'look into this', `${both}\n\nsee @notes.md`],
+  ])('is said not to be attached when it is %s', (_where, typed, text) => {
+    const sent = told(typed, text);
+    expect(sent.notAttached).toBe(`Not attached: notes.md ${NOT_READ}`);
+    expect(sent.text).toContain('<skipped path="notes.md">it is inside text that was piped in</skipped>');
+    expect(sent.text).not.toContain('NOTES');
+  });
+
+  it('is not mentioned when it came with the piped text, or is a word like a name', () => {
+    expect(told('', CODE.replace('launch', 'party'))).not.toHaveProperty('notAttached');
+    expect(told('', `${CODE.replace('launch', 'party')} with @bob`)).not.toHaveProperty('notAttached');
+    expect(told('', `${CODE.replace('launch', 'party')} with @notes`).notAttached).toBe(
+      `Not attached: notes ${NOT_READ}`,
+    );
+  });
+
+  it('is a picture by its path alone only where such a path attaches one', () => {
+    const text = `${CODE.replace('launch', 'party')}, see shot.png and gone.png`;
+    expect(told('', text, { barePaths: true }).notAttached).toBe(`Not attached: shot.png ${NOT_READ}`);
+    expect(told('', text)).not.toHaveProperty('notAttached');
+  });
+
+  it('is attached, and nothing is said, when the typed words name it', () => {
+    const sent = told('look into this', both.replace('look into this', 'look into @notes.md'));
+    expect(sent).not.toHaveProperty('notAttached');
+    expect(sent.text).toContain('NOTES');
   });
 });

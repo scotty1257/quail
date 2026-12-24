@@ -1,7 +1,10 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userTaint } from '../src/agent/egress';
+import { prepareMessage } from '../src/agent/ready';
+import { commandLineDraft } from '../src/cli/draft';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
@@ -376,6 +379,22 @@ describe("only the owner's own words decide what a resend attaches (#231)", () =
       expect(sent()).toContain('the launch is on heron-seven');
       expect(sent()).not.toContain(SECRET);
     }
+  });
+
+  it('says that a file named in an edit of piped text was not attached', async () => {
+    const piped = 'the plan is to launch in May';
+    const reader = { cwd, rules: { allow: [], deny: [], ask: [] } };
+    const { text, ownWords, unread } = prepareMessage(commandLineDraft({ typed: '', piped }), reader, {});
+    const stored = { role: 'user', kind: 'owner', content: text, ownWords, unread } as Message;
+    const saved = [stored, { role: 'assistant', content: 'one' }];
+    store.saveSession({ id: 'piped-names', mode: 'chat', model: 'small', title: null, cwd }, saved);
+    const c = await conversation({ resume: 'piped-names' });
+    await c.turn('session.revise', { action: 'edit', turn: 1, text: 'the plan is to launch in June, see @notes.md' });
+    const said = 'Not attached: notes.md (it is inside text that was piped in)';
+    expect(c.notices().filter((n) => n.startsWith('Not attached'))).toEqual([said]);
+    expect(sent()).not.toContain('heron-seven');
+    await c.turn('session.revise', { action: 'retry' });
+    expect(c.notices().filter((n) => n.startsWith('Not attached'))).toEqual([said, said]);
   });
 
   it('hands a queued custom command back as the line that was typed', async () => {
