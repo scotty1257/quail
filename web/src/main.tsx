@@ -22,6 +22,7 @@ import {
   windowView,
 } from './desktop';
 import { sendWaitingFor } from './draft';
+import { keepDroppedFilesOffPage } from './filedrop';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
@@ -477,6 +478,7 @@ const documentPath = bridge && startRoute.page === 'document' ? startRoute.path 
 
 if (documentPath === undefined) connection.connect();
 trackViewport();
+if (!bridge) keepDroppedFilesOffPage(window);
 startTheme();
 markTitleBar(document.documentElement, bridge);
 // The window draws Liquid Glass behind the sidebar: tell it where the sidebar is (glass.ts).

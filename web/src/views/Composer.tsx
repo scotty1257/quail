@@ -51,6 +51,7 @@ import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
 import { watchEscape } from '../escape';
+import { carriesFiles } from '../filedrop';
 import { highlight } from '../highlight';
 import { Plus, Xmark } from '../icons';
 import {
@@ -881,8 +882,12 @@ export function Composer({
                 composer.blurred(menuRef.current?.contains(e.relatedTarget) ?? false);
               }}
               onFocus={(e) => composer.focused(e.currentTarget.selectionStart ?? text.length)}
-              onDragOver={(e: DragEvent) => e.preventDefault()}
+              onDragOver={(e: DragEvent) => {
+                if (carriesFiles(e.dataTransfer)) e.preventDefault();
+              }}
               onDrop={(e: DragEvent) => {
+                // Dropped text is the box's own to put in, at the drop point and with its undo.
+                if (!carriesFiles(e.dataTransfer)) return;
                 e.preventDefault();
                 void composer.attach(e.dataTransfer.files);
               }}

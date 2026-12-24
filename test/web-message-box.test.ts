@@ -516,6 +516,33 @@ describe('the message box on the page', () => {
     expect(p.stops()).toBe(0);
   });
 
+  it('leaves dropped text to the box, which puts it in at the drop point, and attaches dropped images', async () => {
+    vi.stubGlobal(
+      'FileReader',
+      class {
+        result = 'data:image/png;base64,iVBORw0KGgo=';
+        onload = () => {};
+        readAsDataURL = () => queueMicrotask(() => this.onload());
+      },
+    );
+    const p = await mount({});
+    const box = p.node.querySelector('.composer-text') as FakeNode;
+    const drag = async (type: string, types: string[], files: unknown[] = []) => {
+      const e = Object.assign(new FakeEvent(type), { dataTransfer: { types, files } });
+      await act(async () => void box.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    for (const type of ['dragover', 'drop']) {
+      expect(await drag(type, ['text/plain', 'text/html'])).toBe(false);
+      expect(await drag(type, ['text/uri-list', 'text/plain'])).toBe(false);
+      // Taken from the browser, which would open the file in place of the page.
+      expect(await drag(type, ['Files'], [new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' })])).toBe(true);
+    }
+    expect(p.node.querySelector('.attachment')).toBeNull();
+    expect(await drag('drop', ['Files'], [new File(['png'], 'shot.png', { type: 'image/png' })])).toBe(true);
+    expect(p.node.querySelector('.attachment')).not.toBeNull();
+  });
+
   it('says a queued message was not sent once the turn is stopped, and offers to send it', async () => {
     vi.useFakeTimers();
     const p = await mount({ busy: true, queue: ['then the tests'] });
