@@ -695,9 +695,14 @@ const NUMBER_SCAN = 40;
  * A match line of `rg --json` cut down to its head, rebuilt as a short valid line. The path comes first and the matched
  * text after it; the line number follows the text, so runRg finds it while streaming (`lineNumber`) instead of from a
  * tail, which the submatches of a line with many hits would push out. A line whose number was not found is shown as
- * line "?". Undefined only when the path can't be read from the head.
+ * line "?". Undefined only when the path can't be read from the head. `matchAt` is the byte the first match starts at:
+ * when the head doesn't reach it, the text says so (#508).
  */
-export function shrinkRgLine(head: string, lineNumber: string | undefined): string | undefined {
+export function shrinkRgLine(
+  head: string,
+  lineNumber: string | undefined,
+  matchAt: number | undefined = 0,
+): string | undefined {
   const start =
     /^\{"type":"match","data":\{"path":(\{"(?:text|bytes)":"(?:[^"\\]|\\.)*"\}),"lines":\{"(text|bytes)":"((?:[^"\\]|\\.)*)/.exec(
       head,
@@ -712,6 +717,10 @@ export function shrinkRgLine(head: string, lineNumber: string | undefined): stri
         break;
       } catch {}
     }
+  }
+  if (matchAt >= SHOWN_CHARS - SHOWN_BEFORE) {
+    const note = `… [the match is further along this line, at byte ${matchAt.toLocaleString('en-US')}]`;
+    text = headText(text, SHOWN_CHARS - note.length) + note;
   }
   const n = lineNumber ?? '"?"';
   return `{"type":"match","data":{"path":${start[1]},"lines":{"text":${JSON.stringify(text)}},"line_number":${n}}}`;
@@ -736,16 +745,18 @@ function runRg(
     let head: string | undefined;
     let scan = '';
     let lineNumber: string | undefined;
+    let matchAt: number | undefined;
     let dropped = 0;
     let stderr = '';
     const finishLine = () => {
       const long = head !== undefined || line.length > RG_LINE_CAP;
-      const whole = head !== undefined ? shrinkRgLine(head, lineNumber) : long ? shownRgLine(line) : line;
+      const whole = head !== undefined ? shrinkRgLine(head, lineNumber, matchAt) : long ? shownRgLine(line) : line;
       if (long && !whole) dropped++;
       line = '';
       head = undefined;
       scan = '';
       lineNumber = undefined;
+      matchAt = undefined;
       if (!whole) return;
       kept.push(whole);
       keptSize += whole.length + 1;
@@ -774,6 +785,11 @@ function runRg(
           // The line number follows the matched text: the first `"},"line_number":N` after it.
           if (!added) scan += part;
           if (lineNumber === undefined) lineNumber = /"\},"line_number":(\d+),/.exec(scan)?.[1];
+          // Then the matches. A quote inside the text of the line or of a match has a backslash, so neither fits here.
+          if (matchAt === undefined && lineNumber !== undefined) {
+            const start = /"start":(\d+),/.exec(scan)?.[1];
+            matchAt = start === undefined ? undefined : Number(start);
+          }
           scan = scan.slice(-NUMBER_SCAN);
         }
       }

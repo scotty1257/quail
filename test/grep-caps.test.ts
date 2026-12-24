@@ -58,6 +58,17 @@ describe.skipIf(!hasRg)('grep with a huge matching line (#251)', () => {
     expect(r.output).toContain('app.ts:1:export function needle() {}');
     expect(r.output).toMatch(/bundle\.js:1:var needle=1;x=1;/);
     expect(r.output.length).toBeLessThan(2000);
+    expect(r.output).not.toContain('further along');
+  });
+
+  it('says when the match is further along a line too long to be read whole', async () => {
+    const d = tempDir('far-match');
+    writeFileSync(join(d, 'bundle.js'), `var a=1;${'x=1;'.repeat(3_000_000)}needle=1;${'y=1;'.repeat(100)}\n`);
+    const { output } = await grep(d, { pattern: 'needle' });
+    expect(output).toMatch(
+      /^bundle\.js:1:var a=1;[x=1;]+… \[the match is further along this line, at byte 12,000,008\]$/,
+    );
+    expect(output.length).toBeLessThan(350);
   });
 
   it('keeps a long line with many hits, and a normal file beside it', async () => {
@@ -77,6 +88,8 @@ describe.skipIf(!hasRg)('grep with a huge matching line (#251)', () => {
     expect(line.data.line_number).toBe(42);
     expect(line.data.lines.text).toBe('var "q"=1;xxxx');
     expect(JSON.parse(shrinkRgLine(head, undefined) as string).data.line_number).toBe('?');
+    const far = JSON.parse(shrinkRgLine(head, '42', 9_000_000) as string).data.lines.text;
+    expect(far).toBe('var "q"=1;xxxx… [the match is further along this line, at byte 9,000,000]');
     expect(shrinkRgLine('garbage', '1')).toBeUndefined();
   });
 });
