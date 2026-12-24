@@ -98,9 +98,12 @@ export function Approval({
    * selected, and then its number, or Enter, takes it, as a new press after the usual moment to read it.
    */
   const press = (k: number, selected: number) => {
-    if (fit.folded && k !== selected && isAnswerCut(words.options[k], width)) show({ sel: k, list: {} });
+    if (k !== selected && isCut(k)) select(k);
     else choose(k);
   };
+  const isCut = (k: number) => fit.folded && isAnswerCut(words.options[k], width);
+  /** Moves to an answer. One that was cut gets its moment to be read, as if the list had just appeared. */
+  const select = (k: number) => show(isCut(k) ? { sel: k, list: {} } : { sel: k });
 
   const command = String(req.args.command);
   // Wrapped once per request: the box is drawn again with every frame of the busy animation.
@@ -148,9 +151,10 @@ export function Approval({
       // A text box may have opened on a key from this same read; what follows it is not for the list.
       if (now.typing) return;
       if (scrolled(key)) return;
-      if (key.upArrow) return show({ sel: (now.sel - 1 + options.length) % options.length });
-      if (key.downArrow) return show({ sel: (now.sel + 1) % options.length });
-      if (!canAnswerApproval(key, shownFor())) return;
+      if (key.upArrow) return select((now.sel - 1 + options.length) % options.length);
+      if (key.downArrow) return select((now.sel + 1) % options.length);
+      // An answer that a key from this same read moved to isn't drawn yet, so nobody has read it.
+      if (now.list !== list || !canAnswerApproval(key, shownFor())) return;
       if (key.return) choose(now.sel);
       else if (key.escape) onAnswer('no');
       else if (/^[1-9]$/.test(input) && Number(input) <= options.length) press(Number(input) - 1, now.sel);

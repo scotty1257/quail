@@ -96,6 +96,23 @@ describe('the number of an answer that is cut', () => {
     box.stop();
   });
 
+  it.each([
+    ['a command', command, 11, "Yes, and don't ask again for", 'this session', 'always'],
+    ['a question', question, 9, 'Two, which has a lot more', 'and ends here', { pick: 2 }],
+  ])('waits as long after the arrows: %s', async (_name, req, maxRows, start, end, answer) => {
+    const box = await show(req, maxRows);
+    // Down and Enter in one read, then Enter right after the frame: nobody can have read the answer.
+    await box.press('\x1b[B\r');
+    await box.press('\r');
+    expect(box.answers).toEqual([]);
+    expect(box.said()).toContain(`❯ 2. ${start}`);
+    expect(box.said()).toContain(end);
+    now += LET_GO_MS;
+    await box.press('\r');
+    expect(box.answers).toEqual([answer]);
+    box.stop();
+  });
+
   it('gives an answer that shows whole at once', async () => {
     const asked = await show(question, 9);
     await asked.press('3');

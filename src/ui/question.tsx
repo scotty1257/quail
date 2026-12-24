@@ -67,13 +67,16 @@ export function Question({
       if (!question || !fit || now.typing) return;
       const action = questionAction(input, key, now.sel, question);
       if (!action) return;
-      if ('move' in action) return show({ sel: action.move });
-      if (!canAnswerApproval(key, shownFor())) return;
+      /** Moves to a row. One that was cut gets its moment to be read, as if the list had just appeared. */
+      const select = (row: number) => show(isRowCut(question, row, fit, width) ? { sel: row, list: {} } : { sel: row });
+      if ('move' in action) return select(action.move);
+      // A row that a key from this same read moved to isn't drawn yet, so nobody has read it.
+      if (now.list !== list || !canAnswerApproval(key, shownFor())) return;
       // A number picks what has been read. An option that is cut shows whole once it is selected: then its number, or
       // Enter, picks it, as a new press after the usual moment to read it.
       if ('pick' in action && action.pick - 1 !== now.sel) {
         const row = action.pick - 1;
-        if (isRowCut(question, row, fit, width)) return show({ sel: row, list: {} });
+        if (isRowCut(question, row, fit, width)) return select(row);
       }
       if ('pick' in action) onAnswer({ pick: action.pick });
       else if ('other' in action) show({ sel: question.options.length, typing: true });
