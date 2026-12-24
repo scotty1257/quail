@@ -51,10 +51,19 @@ pane (web/src/views/Terminal.tsx)                 main process (electron/termina
   a closed one's memory with its text; the memory goes with the terminal. A character of several code points (an accent
   on its letter, ✔️, a flag, most of Hindi) is kept as a stand-in of one code point (`web/src/terminal/clusters.ts`),
   because some hundreds of the real ones made every write fail. When the library fails all the same, the pane keeps its
-  last picture and the shell, says so, and offers Restart, which asks first while a command runs.
+  last picture with the newest rows in view, and the shell, says so, and offers Restart, which asks first while a
+  command runs.
+- **Many colours and links:** ghostty has room for 103 styles in a page of rows and moves a page that needs more, and
+  its allocator hands the freed memory to the next page as it was. That gave wrong text, a failed write, or a new width
+  that never came back. So once a terminal may have used more (`styles.ts`), the freed memory is zeroed after each write
+  (`memory.ts`), and a new width reads the rows, empties the terminal and writes them again (`rewrap.ts`): 10 to 25 ms
+  for 1,000 rows, up to 0.4 s for 40,000. After a slow one, the next waits until the size has rested for 120 ms. The
+  same goes for accents that come apart from their letter. Every link gets the same short address (`codes.ts`), because
+  several in a row took hundreds of megabytes; the library can't give an address back anyway.
 - **Links:** a ⌘-click opens http and https addresses only, through the existing link handler. After the pane's width
-  changes, nobody can say which of the rows already in the scrollback ran on into the next, so an address that may or
-  may not go on past the pane's edge there is no link: a wrong address is worse than none.
+  changes, nobody can say which of the rows already in the scrollback ran on into the next (unless they were written
+  again, as above), so an address that may or may not go on past the pane's edge there is no link: a wrong address is
+  worse than none. A link that a program names itself (OSC 8) opens only if its text is an address.
 - **Reading it:** the pane's **Attach to message** button (⌘⇧A while it has focus) puts the selection, or the visible
   screen plus up to 200 lines of scrollback, into the composer as a fenced `text` block headed
   `Terminal (<cwd with ~>):`, escape codes and trailing blank lines stripped, capped at 16 KB (the start is cut and

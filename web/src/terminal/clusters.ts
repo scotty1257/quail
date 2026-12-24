@@ -32,6 +32,9 @@ const JOINED = String.raw`(?:[${JOINING}]|(?<=\u200d)[^${CONTROL}])`;
 const ANY = new RegExp(`[${JOINING}]|${STAND_IN}`, 'u');
 const CODES_AND_CLUSTERS = new RegExp(`${CODE}|(${BASE}${JOINED}+|${STAND_IN})`, 'gu');
 const EVERY_STAND_IN = new RegExp(STAND_IN, 'gu');
+const EVERY_JOINING = new RegExp(`[${JOINING}]`, 'gu');
+/** Finds a character that ghostty stores apart from the cells, in what it is given to write. */
+export const JOINS = new RegExp(`[${JOINING}]`, 'u');
 const IS_PLAIN = new RegExp(`^(?!${STAND_IN}).$`, 'u');
 /** The start of an escape code that the output ends in; of a title only its first two characters, however long it is. */
 const OPEN_CODE = /^\x1b(?:\[[0-?]*[ -/]*$|[ -/]*$|[\]P^_X](?=[^\x07]*$))/;
@@ -41,12 +44,27 @@ const LAST_CHARACTER = new RegExp(`${BASE}${JOINED}*$`, 'u');
 /** Longer than any character that a program prints in earnest, and quick to look through after each write. */
 const LONGEST = 32;
 
+/** What puts stand-ins into one terminal's output. */
+export interface ClusterWriter {
+  /** The output with stand-ins for the clusters. */
+  write(output: string): string;
+  /** The escape code that the output so far ends in the middle of, or nothing. Of a title, how it starts. */
+  unfinished(): string;
+  /**
+   * How many characters so far went to ghostty for it to join: an accent that came in a write after its letter, a
+   * cluster too long to lay out, and any once the stand-ins are used up.
+   */
+  leftOver(): number;
+}
+
 /** The stand-ins of a page. Every terminal in it may use the same ones. */
 export interface Clusters {
-  /** The way into one terminal: its output, in the order it comes, with stand-ins for the clusters. */
-  writer(): (output: string) => string;
+  /** The way into one terminal, for its output in the order it comes. */
+  writer(): ClusterWriter;
   /** Text of the grid with every stand-in changed back. */
   restore(text: string): string;
+  /** The text of a cell that ghostty joined itself, as a stand-in where it can have one. */
+  standIn(cell: string): string;
 }
 
 /**
@@ -80,11 +98,18 @@ export function clusterTable(layOut: (text: string) => LaidOut[] | undefined): C
     return packed;
   };
 
+  const restore = (text: string): string => {
+    // Nearly every text is one character, and drawn on every frame.
+    if ((text.codePointAt(0) ?? 0) < FIRST_STAND_IN && text.length <= 2) return text;
+    return text.replace(EVERY_STAND_IN, (standIn) => clusters.get(standIn) ?? standIn);
+  };
+
   return {
     writer() {
       /** What the output so far ends in, which the next may go on with: an open escape code, or a character. */
       let before = '';
-      return (output) => {
+      let leftOver = 0;
+      const written = (output: string): string => {
         const whole = before + output;
         const start = before.length;
         const lastCode = whole.slice(Math.max(0, whole.lastIndexOf('\x1b')));
@@ -96,13 +121,17 @@ export function clusterTable(layOut: (text: string) => LaidOut[] | undefined): C
           const cut = at < start || (at + match.length === whole.length && GOES_ON.test(match));
           return cluster === undefined || cut ? match : write(cluster);
         });
-        return packed.slice(start);
+        const added = packed.slice(start);
+        leftOver += added.match(EVERY_JOINING)?.length ?? 0;
+        return added;
+      };
+      return {
+        write: written,
+        unfinished: () => (before.startsWith('\x1b') ? before : ''),
+        leftOver: () => leftOver,
       };
     },
-    restore(text) {
-      // Nearly every text is one character, and drawn on every frame.
-      if ((text.codePointAt(0) ?? 0) < FIRST_STAND_IN && text.length <= 2) return text;
-      return text.replace(EVERY_STAND_IN, (standIn) => clusters.get(standIn) ?? standIn);
-    },
+    restore,
+    standIn: (cell) => write(restore(cell)),
   };
 }

@@ -23,6 +23,7 @@ import {
   coalescedResize,
   exitLine,
   PORT_NEVER_CAME,
+  pacedFit,
   portRendezvous,
   readPortMessage,
   TERMINAL_LOST,
@@ -50,8 +51,8 @@ function codeFont(el: Element): string {
 /**
  * Starts a shell in `cwd` and the emulator that draws it, in an element of its own that the pane showing it puts in
  * its box (liveTerminals keeps it, so it can move from home's pane to a conversation's). `before` holds the shell
- * back until the app will let it open there; `others` names where the window's other shells are. The element must be in the page before the first await is over, which
- * the pane sees to by placing it straight away.
+ * back until the app will let it open there; `others` names where the window's other shells are. The element must be in
+ * the page before the first await is over, which the pane sees to by placing it straight away.
  */
 function startTerminal(
   terminal: TerminalBridge,
@@ -162,14 +163,19 @@ function startTerminal(
       return action === 'app' ? 'app' : 'pane';
     });
     // The emulator refits every frame the box changes size (dragging the side column's handle, or moving to another
-    // page's column); the shell hears of it at most every RESIZE_WAIT_MS, and always of the last size.
+    // page's column), or less often when it is slow to; the shell hears of it at most every RESIZE_WAIT_MS, and always
+    // of the last size.
     const resize = coalescedResize(size, (next) => terminal.resize(opened.id, next.cols, next.rows));
-    const observer = new ResizeObserver(() => resize.push(emu.fit()));
+    const refit = pacedFit(() => resize.push(emu.fit()));
+    const observer = new ResizeObserver(() => refit.changed());
     observer.observe(element);
     undo.push(() => {
       observer.disconnect();
+      refit.dispose();
       resize.dispose();
     });
+    // The emulator may have failed since it was made.
+    if (!emulator) return;
     setPhase({ kind: 'running' });
     emu.focus();
   };

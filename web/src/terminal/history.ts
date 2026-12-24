@@ -7,7 +7,7 @@
  */
 
 /** What is read and wrapped of ghostty's terminal: only emulator.ts imports ghostty-web, whose grid fits this. */
-interface Grid {
+export interface Grid {
   readonly cols: number;
   readonly rows: number;
   write(data: string | Uint8Array): void;
@@ -31,8 +31,8 @@ export interface History {
   dropped(): number;
 }
 
-/** A code that could do more than colour text or erase a line: scroll by many rows, say. */
-const OTHER_CODE = /\x1b(?!\[[\d;]*[mK])/;
+/** A code that could do more than colour or link text or erase a line: scroll by many rows, say. A piece can cut one. */
+const OTHER_CODE = /\x1b(?!\[[\d;]*(?:[mK]|$)|\]8;|\\|$)/;
 
 /** Follows the rows of a new, empty terminal by standing in for its `write` and its `resize`. */
 export function followRows(grid: Grid): History {

@@ -9,16 +9,21 @@
  * binary loader) and instantiated directly, which needs only `script-src 'wasm-unsafe-eval'`.
  */
 
-import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
+import { FitAddon, Ghostty, type GhosttyTerminal, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { type Clusters, clusterTable, type LaidOut } from './clusters';
+import { wholeCodes } from './codes';
 import { colorSlots, themed } from './colors';
+import { frozenPicture } from './frozen';
 import { followRows, type History } from './history';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from './input';
 import { cellText, clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addLinks } from './links';
+import { type Allocator, zeroAsWritten } from './memory';
+import { rewrap, type StyledGrid } from './rewrap';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import { addSelection } from './selection';
+import { outgrowth } from './styles';
 import type { TerminalColors } from './theme';
 
 /** What the pane needs from an emulator. */
@@ -27,7 +32,7 @@ export interface Emulator {
   write(data: string): void;
   /** Calls `fn` with what the owner types or pastes, encoded for the shell; returns the way to stop. */
   onData(fn: (data: string) => void): () => void;
-  /** Sizes the grid to its element and returns the size, in cells. */
+  /** Sizes the grid to its element and returns the size, in cells. After a failure it brings the newest rows into view. */
   fit(): { cols: number; rows: number };
   hasSelection(): boolean;
   getSelection(): string;
@@ -65,25 +70,38 @@ export interface EmulatorOptions {
  */
 const BYTES_PER_LINE = 4000;
 
-let compiled: Promise<WebAssembly.Module> | undefined;
+/** Does `load` once in the page and keeps what it gives, but not its failure: Restart tries again. */
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loaded: Promise<T> | undefined;
+  return () => {
+    loaded ??= load().catch((e: unknown) => {
+      loaded = undefined;
+      throw e;
+    });
+    return loaded;
+  };
+}
+
+const compiled = once(() => WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>));
+
+/** An instance of the library's WASM, and what is used of its exports directly. */
+interface Library {
+  ghostty: Ghostty;
+  wasm: Allocator;
+}
 
 /**
  * The WASM, compiled once per page, in an instance for one terminal. In a shared one the library gives a new terminal
  * the memory of a closed one as it was: it showed the closed one's text, and failed for good on an emoji.
  */
-async function loadGhostty(): Promise<Ghostty> {
-  compiled ??= WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
+async function loadGhostty(): Promise<Library> {
   // The library's debug log, which a release build doesn't write; nothing reads it here.
-  return new Ghostty(await WebAssembly.instantiate(await compiled, { env: { log: () => {} } }));
+  const instance = await WebAssembly.instantiate(await compiled(), { env: { log: () => {} } });
+  return { ghostty: new Ghostty(instance), wasm: instance.exports as unknown as Allocator };
 }
-
-let clusters: Promise<Clusters> | undefined;
 
 /** The stand-ins for characters of several code points, the same for every terminal in the page (clusters.ts). */
-function loadClusters(): Promise<Clusters> {
-  clusters ??= loadGhostty().then((ghostty) => clusterTable(layOut(ghostty)));
-  return clusters;
-}
+const loadClusters = once(async () => clusterTable(layOut((await loadGhostty()).ghostty)));
 
 /** What ghostty makes of a few characters at the start of a row, tried in a small terminal that nobody sees. */
 function layOut(ghostty: Ghostty): (text: string) => LaidOut[] | undefined {
@@ -103,29 +121,26 @@ function layOut(ghostty: Ghostty): (text: string) => LaidOut[] | undefined {
 }
 
 /**
- * The WASM, making a terminal whose cells come in the colours `setColors` was last given (colors.ts) and whose rows
- * are followed into the scrollback (history.ts), and which gets stand-ins for some characters (clusters.ts). The
- * library can do none of it, but lets a page hand it the `Ghostty` that makes its terminal, which it does as it opens.
+ * The WASM, making a terminal whose cells come in the colours `setColors` was last given (colors.ts) and which is kept
+ * from the library's faults (`guarded`). The library can do neither, but lets a page hand it the `Ghostty` that makes
+ * its terminal, which it does as it opens.
  */
 function ownGrid(
-  library: Ghostty,
+  library: Library,
   clusters: Clusters,
   colors: TerminalColors,
 ): { ghostty: Ghostty; setColors(colors: TerminalColors): void; history(): History } {
   let recolor = themed(colors);
   let history: History | undefined;
-  const ghostty: Ghostty = Object.create(library);
+  const ghostty: Ghostty = Object.create(library.ghostty);
   ghostty.createTerminal = (cols, rows, config) => {
-    const grid = library.createTerminal(cols, rows, { ...config, ...colorSlots() });
+    const grid = library.ghostty.createTerminal(cols, rows, { ...config, ...colorSlots() });
+    history = guarded(grid, library.wasm, clusters);
     const getLine = grid.getLine.bind(grid);
     const getScrollbackLine = grid.getScrollbackLine.bind(grid);
     // Both answer cells of their own each time, so changing them changes nothing the grid keeps.
     grid.getLine = (y) => getLine(y)?.map(recolor) ?? null;
     grid.getScrollbackLine = (y) => getScrollbackLine(y)?.map(recolor) ?? null;
-    history = followRows(grid);
-    const write = grid.write;
-    const withStandIns = clusters.writer();
-    grid.write = (data) => write(typeof data === 'string' ? withStandIns(data) : data);
     return grid;
   };
   return {
@@ -137,6 +152,56 @@ function ownGrid(
     setColors(next) {
       recolor = themed(next);
     },
+  };
+}
+
+/**
+ * Stands in for a new grid's `write` and `resize`, and returns the history of its rows (history.ts). Some characters go
+ * to it as stand-ins (clusters.ts) and links without their addresses (codes.ts). Once a page may have outgrown its room
+ * (styles.ts), freed memory is zeroed after each write (memory.ts) and a new width writes the rows again (rewrap.ts).
+ */
+function guarded(grid: GhosttyTerminal, wasm: Allocator, clusters: Clusters): History {
+  const zeroFreed = zeroAsWritten(grid, wasm);
+  const history = followRows(grid);
+  const inner = styledGrid(grid, clusters);
+  const whole = wholeCodes();
+  const outgrowing = outgrowth();
+  const standIns = clusters.writer();
+  let outgrown = false;
+  grid.write = (data) => {
+    if (typeof data !== 'string') return inner.write(data);
+    const output = standIns.write(whole(data));
+    outgrown = outgrowing(output, standIns.leftOver());
+    if (outgrown) zeroFreed();
+    inner.write(output);
+  };
+  grid.resize = (cols, rows) => {
+    if (cols === grid.cols || !outgrown) inner.resize(cols, rows);
+    else rewrap(inner, history, { cols, rows }, standIns.unfinished());
+  };
+  return history;
+}
+
+/** The grid as it is now, whatever stands in for its methods later. Its joined characters come as stand-ins. */
+function styledGrid(grid: GhosttyTerminal, clusters: Clusters): StyledGrid {
+  return {
+    get cols() {
+      return grid.cols;
+    },
+    get rows() {
+      return grid.rows;
+    },
+    write: grid.write.bind(grid),
+    resize: grid.resize.bind(grid),
+    getLine: grid.getLine.bind(grid),
+    getScrollbackLine: grid.getScrollbackLine.bind(grid),
+    getCursor: () => grid.getCursor(),
+    getMode: (mode, ansi) => grid.getMode(mode, ansi),
+    isAlternateScreen: () => grid.isAlternateScreen(),
+    getScrollbackLength: () => grid.getScrollbackLength(),
+    isRowWrapped: (y) => grid.isRowWrapped(y),
+    getGraphemeString: (y, x) => clusters.standIn(grid.getGraphemeString(y, x)),
+    getScrollbackGraphemeString: (y, x) => clusters.standIn(grid.getScrollbackGraphemeString(y, x)),
   };
 }
 
@@ -159,6 +224,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   // The library makes the pane editable to hear the keyboard; the browser's caret in it is not the terminal's cursor.
   parent.style.caretColor = 'transparent';
   let failed = false;
+  let showFrozen = () => {};
   /** Does what the library may fail at. Once it has, its memory holds anything, so it is asked for nothing more. */
   const attempt = (what: () => void): void => {
     if (failed) return;
@@ -167,6 +233,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
     } catch (e) {
       failed = true;
       o.onFail(e);
+      showFrozen = frozenPicture(parent);
     }
   };
   const history = grid.history();
@@ -234,6 +301,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
           followDropped();
         });
       }
+      showFrozen();
       return { cols: term.cols, rows: term.rows };
     },
     hasSelection: () => selection.span() !== undefined,
@@ -426,9 +494,9 @@ function giveCopies(parent: HTMLElement, selected: () => string): void {
 }
 
 /**
- * Lets the renderer work only while `parent` is in the page, and through `attempt`. ghostty-web asks it to draw on every frame, and scrolled
- * up it draws every row each time, though the terminal of another conversation shows nowhere. Once back in the page,
- * everything is drawn, since only the rows that changed would be, and `shown` is called.
+ * Lets the renderer work only while `parent` is in the page, and through `attempt`. ghostty-web asks it to draw on
+ * every frame, and scrolled up it draws every row each time, though the terminal of another conversation shows nowhere.
+ * Once back in the page, everything is drawn, since only the rows that changed would be, and `shown` is called.
  */
 function drawOnlyWhileShown(
   term: Terminal,

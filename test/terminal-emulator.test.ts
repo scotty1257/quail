@@ -1,12 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { colorSlots, themed } from '../web/src/terminal/colors';
+import { wholeCodes } from '../web/src/terminal/codes';
+import { colorCode, colorSlots, themed } from '../web/src/terminal/colors';
+import { drawnRows } from '../web/src/terminal/frozen';
 import { piecesOf } from '../web/src/terminal/history';
 import { arrowKeys, encodeKey, pastedText, wheelRows } from '../web/src/terminal/input';
 import { cellText, clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
 import { linkAt } from '../web/src/terminal/links';
+import { type Allocator, zeroFreed } from '../web/src/terminal/memory';
 import { cellAt, inOrder, spanInView, wordAround } from '../web/src/terminal/selection';
+import { outgrowth, styleAfter } from '../web/src/terminal/styles';
 import { terminalColors } from '../web/src/terminal/theme';
-import { inTerminal } from './terminal-harness';
+import { inPage, inTerminal } from './terminal-harness';
 
 describe('joinRows', () => {
   it('glues soft-wrapped rows into one line, keeps real line breaks and drops trailing spaces', () => {
@@ -280,11 +285,141 @@ describe('the colours', () => {
     expect(recolor(cell(slots.palette[1], 0x123456))).toEqual(cell(0xaa0102, 0x123456));
   });
 
+  it("are written again as the terminal's own by their numbers, and a program's own as they are", () => {
+    const slots = colorSlots();
+    expect([slots.fgColor, slots.palette[1], slots.palette[9], 0x010203].map((c) => colorCode(c, 'color'))).toEqual([
+      '39',
+      '31',
+      '91',
+      '38;2;1;2;3',
+    ]);
+    expect([slots.bgColor, slots.palette[0], slots.palette[15]].map((c) => colorCode(c, 'background'))).toEqual([
+      '49',
+      '40',
+      '107',
+    ]);
+  });
+
   it('gives each of the colours a slot of its own, none of them 0, which the library reads as unset', () => {
     const { fgColor, bgColor, palette } = colorSlots();
     const all = [fgColor, bgColor, ...palette];
     expect(new Set(all).size).toBe(18);
     expect(all.every((c) => c > 0 && c <= 0xffffff)).toBe(true);
+  });
+});
+
+describe('wholeCodes', () => {
+  const link = (address: string, end: string) => `\x1b]8;id=a;${address}${end}`;
+  const output = `a\x1b[1;31mb\x1b]0;title\x07${link('https://example.com/1', '\x1b\\')}one${link('', '\x07')} é${link('file:///x', '\x07')}two\x1b]8;;\x1b\\\x1b(Bc`;
+
+  it('gives every link the same short address, and leaves all else as it came, wherever the output is cut', () => {
+    const wanted =
+      'a\x1b[1;31mb\x1b]0;title\x07\x1b]8;id=1;x:\x1b\\one\x1b]8;id=a;\x07 é\x1b]8;id=1;x:\x07two\x1b]8;;\x1b\\\x1b(Bc';
+    for (let cut = 0; cut <= output.length; cut++) {
+      const whole = wholeCodes();
+      expect(whole(output.slice(0, cut)) + whole(output.slice(cut))).toBe(wanted);
+    }
+    const whole = wholeCodes();
+    expect([...output].map((c) => whole(c)).join('')).toBe(wanted);
+  });
+
+  it('holds back the start of a code and nothing else, and no more of an endless one than it needs', () => {
+    const whole = wholeCodes();
+    expect(whole('text\x1b[38;5')).toBe('text');
+    expect(whole(';9mred')).toBe('\x1b[38;5;9mred');
+    expect(whole('\x1b]0;a title')).toBe('\x1b]0;a title');
+    expect(whole('\x07\x1b]8;;https://example.com/')).toBe('\x07');
+    for (let i = 0; i < 50; i++) expect(whole('x'.repeat(10_000))).toBe('');
+    expect(whole('\x07text')).toBe('\x1b]8;id=1;x:\x07text');
+  });
+});
+
+describe('outgrowth', () => {
+  const print = (codes: string[]) => {
+    const outgrown = outgrowth();
+    return codes.map((code) => outgrown(`${code}text\x1b[0m\r\n`, 0)).at(-1);
+  };
+  const every = (n: number, code: (i: number) => string) => Array.from({ length: n }, (_, i) => code(i));
+
+  it('stays with the few styles that most programs use, however often and however they end them', () => {
+    expect(print(every(5000, (i) => `\x1b[${30 + (i % 8)};${i % 5}m`))).toBe(false);
+    expect(print(every(5000, (i) => `\x1b[1m\x1b[${90 + (i % 8)}ma\x1b[39m\x1b[22mb\x1b[4mc\x1b[24m`))).toBe(false);
+    expect(print(every(5000, () => 'no codes at all'))).toBe(false);
+  });
+
+  it('comes with more styles than a page has room for, by their colours or by what is combined, and with a link', () => {
+    expect(print(every(100, (i) => `\x1b[38;5;${i}m`))).toBe(true);
+    expect(print(every(100, (i) => `\x1b[38;2;1;2;${i}m`))).toBe(true);
+    expect(print(every(100, (i) => `\x1b[48:2::1:2:${i}m`))).toBe(true);
+    expect(print(every(100, (i) => `\x1b[${30 + (i % 8)}m\x1b[${40 + ((i >> 3) % 8)}m\x1b[${i >> 6 ? 1 : 3}m`))).toBe(
+      true,
+    );
+    const outgrown = outgrowth();
+    expect(outgrown('text', 0)).toBe(false);
+    expect(outgrown(wholeCodes()('\x1b]8;;https://example.com/\x07text\x1b]8;;\x07'), 0)).toBe(true);
+    expect(outgrown('text', 0)).toBe(true);
+  });
+
+  it('comes with more accents than a page has room for, when the terminal has to join them itself', () => {
+    const outgrown = outgrowth();
+    expect(outgrown('text', 10)).toBe(false);
+    expect(outgrown('text', 100)).toBe(true);
+  });
+
+  it('reads a style as the terminal does', () => {
+    expect(styleAfter({}, '1;38;5;1;4')).toEqual({ bold: '1', color: '38;5;1', underline: '4' });
+    expect(styleAfter({ bold: '1', faint: '2', color: '31' }, '22;48;2;1;2;3')).toEqual({
+      color: '31',
+      background: '48;2;1;2;3',
+    });
+    expect(styleAfter({ bold: '1' }, '')).toEqual({});
+    expect(styleAfter({ bold: '1' }, '3;0;4:3;58:2::1:2:3')).toEqual({ underline: '4:3', lineColor: '58:2::1:2:3' });
+  });
+});
+
+describe("the library's memory", () => {
+  const load = async () => {
+    const module = await WebAssembly.compile(readFileSync('node_modules/ghostty-web/ghostty-vt.wasm'));
+    const instance = await WebAssembly.instantiate(module, { env: { log: () => {} } });
+    return instance.exports as unknown as Allocator;
+  };
+  /** Takes blocks, fills them as a page would, and gives them back; returns whether the next ones are zeroed. */
+  const reuse = (wasm: Allocator, bytes: number, zero: () => void): boolean => {
+    const take = () => [1, 2, 3].map(() => wasm.ghostty_wasm_alloc_u8_array(bytes));
+    const give = (blocks: number[]) => {
+      for (const at of blocks) wasm.ghostty_wasm_free_u8_array(at, bytes);
+    };
+    const used = take();
+    for (const at of used) new Uint8Array(wasm.memory.buffer, at, bytes).fill(0xff);
+    give(used);
+    zero();
+    const next = take();
+    const clean = next.every((at) => new Uint8Array(wasm.memory.buffer, at, bytes).every((byte) => byte === 0));
+    give(next);
+    return clean;
+  };
+  // What a page takes: 64 KB pieces, from the size of the first that outgrew its room.
+  const SIZES = [9, 13, 17, 30, 33, 50].map((n) => n * 65_536);
+
+  it('comes back as it was, which is what goes wrong', async () => {
+    const wasm = await load();
+    expect(SIZES.map((bytes) => reuse(wasm, bytes, () => {}))).toEqual(SIZES.map(() => false));
+  });
+
+  it('is zeroed in every size of block that a page can have', async () => {
+    const wasm = await load();
+    const zero = zeroFreed(wasm);
+    zero();
+    expect(SIZES.map((bytes) => reuse(wasm, bytes, zero))).toEqual(SIZES.map(() => true));
+  });
+});
+
+describe('drawnRows', () => {
+  it('counts the rows of a picture down to the last that is not all of one colour', () => {
+    const picture = (...rows: number[][]) => drawnRows(new Uint32Array(rows.flat()), 3);
+    expect(picture([7, 7, 7], [7, 1, 7], [7, 7, 7], [7, 7, 7])).toBe(2);
+    expect(picture([7, 7, 7], [7, 1, 7])).toBe(2);
+    expect(picture([7, 7, 7], [7, 7, 7])).toBe(0);
   });
 });
 
@@ -1040,6 +1175,69 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     60_000,
   );
 
+  it.each([
+    ['a full screen', 60],
+    ['three lines', 3],
+  ])(
+    'keeps the newest rows in view when it failed and its pane gets lower, with %s',
+    async (_name, lines) => {
+      const got = await inTerminal(`
+      const instantiate = WebAssembly.instantiate;
+      let broken = false;
+      WebAssembly.instantiate = async (...from) => {
+        const { exports } = await instantiate(...from);
+        const write = (...with_) => {
+          if (broken) throw new WebAssembly.RuntimeError('memory access out of bounds');
+          return exports.ghostty_terminal_write(...with_);
+        };
+        return { exports: { ...exports, ghostty_terminal_write: write } };
+      };
+      const { emu: next, box: at } = await another(() => {});
+      Object.assign(at.style, { overflow: 'hidden', paddingBottom: '4px' });
+      next.write(Array.from({ length: ${lines} }, (_, i) => 'line ' + i).join('\\r\\n'));
+      await wait();
+      broken = true;
+      next.write('x');
+      at.style.height = '296px';
+      const { rows } = next.fit();
+      const canvas = at.querySelector('canvas').getBoundingClientRect();
+      const pane = at.getBoundingClientRect();
+      const rowAt = (row) => canvas.top + (canvas.height / rows) * row;
+      const newest = Math.min(${lines}, rows);
+      return { below: rowAt(newest) > pane.bottom, firstShown: rowAt(0) >= pane.top, taller: canvas.height > pane.height };
+    `);
+      expect(got).toEqual({ below: false, firstShown: lines === 3, taller: true });
+    },
+    60_000,
+  );
+
+  it('starts after a first try that failed, as when there was no memory for the library', async () => {
+    const page = {
+      entry: { entryPoints: ['web/src/terminal/emulator.ts'] },
+      body: '<div id="term" style="width:640px;height:400px"></div>',
+    };
+    const got = await inPage({
+      ...page,
+      script: `
+        const instantiate = WebAssembly.instantiate;
+        let tries = 0;
+        WebAssembly.instantiate = async (...from) => {
+          if (++tries === 1) throw new RangeError('Out of memory');
+          return instantiate(...from);
+        };
+        const colors = new Proxy({}, { get: () => '#777777' });
+        const open = async () => {
+          const at = document.getElementById('term');
+          const emu = await T.createEmulator(at, { colors, fontFamily: 'Menlo', fontSize: 13, onFail() {} });
+          emu.fit();
+          emu.write('text');
+          return emu.text().screen[0];
+        };
+        return [await open().catch((e) => e.message), await open()];`,
+    });
+    expect(got).toEqual(['Out of memory', 'text']);
+  }, 60_000);
+
   it('lets go of the memory of a closed terminal', async () => {
     const got = await inTerminal(`
       const memories = [];
@@ -1112,6 +1310,206 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     },
     60_000,
   );
+
+  /** What gets no stand-in, as page code: the writes that line `i` comes in. */
+  const LEFT_OVER = {
+    'accents written after their letter': "['e', '\\u0301', 'te', '\\u0301', ' a', '\\u0300', ' ' + i + '\\r\\n']",
+    'thirty flags without a space': "['🇸🇪'.repeat(30) + ' ' + i + '\\r\\n']",
+    'a letter with 110 marks': "['e' + '\\u0301'.repeat(110) + ' ' + i + '\\r\\n']",
+  };
+
+  it.each(Object.entries(LEFT_OVER))(
+    'goes on after thousands of lines with %s, and in a pane of another width',
+    async (_name, writes) => {
+      const got = await inTerminal(`
+        const writes = (i) => ${writes};
+        const print = (from, to) => { for (let i = from; i < to; i++) for (const one of writes(i)) emu.write(one); };
+        // The library gives back 16 marks of a letter at most.
+        const few = (line) => line.replace(/(\\p{M}{10})\\p{M}+/gu, '$1').trimEnd();
+        /** Whether there are thousands of lines, the newest of the 'to' printed, and how many of them are wrong. */
+        const check = (to) => {
+          const { scrollback, screen } = emu.text();
+          const all = [...scrollback, ...screen].filter(Boolean);
+          const wrong = all.filter((line, i) => few(line) !== few(writes(to - all.length + i).join('')));
+          return [all.length >= 2000, wrong.length];
+        };
+        print(0, 3000);
+        const got = [check(3000)];
+        for (const width of [500, 700]) {
+          box.style.width = width + 'px';
+          emu.fit();
+          got.push(check(3000));
+        }
+        print(3000, 3500);
+        return [...got, check(3500)];
+      `);
+      expect(got).toEqual([0, 1, 2, 3].map(() => [true, 0]));
+    },
+    60_000,
+  );
+
+  /** Output that fills a page's room for colours or links many times over, as page code: a line's text and its codes. */
+  const RICH = {
+    'one of 256 colours a line': "(i) => '\\x1b[38;5;' + (i % 256) + 'm' + word(i) + '\\x1b[0m'",
+    'a 24-bit colour a line': "(i) => '\\x1b[38;2;' + rgb(i) + 'm' + word(i) + '\\x1b[0m'",
+    'a 24-bit colour a letter':
+      "(i) => [...word(i)].map((l, x) => '\\x1b[38;2;' + rgb(i * 40 + x) + 'm' + l).join('') + '\\x1b[0m'",
+    'a link a line': '(i) => link(i, word(i))',
+    'several links and colours a line':
+      "(i) => [0, 1, 2, 3, 4, 5].map((x) => '\\x1b[38;5;' + ((i * 7 + x) % 256) + 'm' + link(i + '/' + x, 'f' + ((i + x) % 10)) + '\\x1b[0m').join(' ')",
+  };
+  /** `print(from, to)` writes lines of `line`, `check()` counts those that read right, `toCols(n)` sizes the pane. */
+  const richPage = (line: string) => `
+    const word = (i) => 'word'.repeat(1 + (i * 7) % 9) + i;
+    const rgb = (n) => [n & 255, (n >> 3) & 255, (n * 7) & 255].join(';');
+    const link = (to, text) => '\\x1b]8;;https://example.com/a/longer/path/' + to + '\\x1b\\\\' + text + '\\x1b]8;;\\x1b\\\\';
+    const line = ${line};
+    const plain = (i) => line(i).replace(/\\x1b\\][^\\x1b]*\\x1b\\\\|\\x1b\\[[\\d;]*m/g, '');
+    const print = (from, to) => {
+      for (let i = from; i < to; i += 20)
+        emu.write(Array.from({ length: Math.min(20, to - i) }, (_, k) => line(i + k) + '\\r\\n').join(''));
+    };
+    const check = (e = emu) => {
+      const { scrollback, screen } = e.text();
+      const all = [...scrollback, ...screen].filter(Boolean);
+      return { lines: all.length, wrong: all.filter((text, i) => text !== plain(i)).length };
+    };
+    // The pane keeps some room beside the text: found on the empty terminal, by the narrowest box for its columns.
+    const cell = box.querySelector('canvas').getBoundingClientRect().width / size.cols;
+    let narrowest = 640;
+    while (((box.style.width = narrowest - 1 + 'px'), emu.fit().cols) === size.cols) narrowest--;
+    const beside = narrowest - size.cols * cell;
+    const toCols = (cols) => {
+      box.style.width = Math.ceil(cols * cell + beside) + 'px';
+      Object.assign(size, emu.fit());
+    };`;
+
+  it.each(Object.entries(RICH))(
+    'reads 6,000 lines with %s as the program wrote them, at 45, 80 and 200 columns and at a new width',
+    async (_name, line) => {
+      const got = await inTerminal(
+        `${richPage(line)}
+        const got = [];
+        for (const cols of [45, 80, 200]) {
+          emu.write('\\x1b[2J\\x1b[3J\\x1b[H');
+          toCols(cols);
+          print(0, 6000);
+          got.push({ cols: size.cols, ...check() });
+          for (const next of [cols - 9, cols + 30]) {
+            toCols(next);
+            got.push({ cols: size.cols, ...check() });
+          }
+          print(6000, 6100);
+          got.push({ cols: size.cols, ...check() });
+        }
+        return got;
+      `,
+      );
+      expect(got).toEqual(
+        [45, 80, 200].flatMap((cols) => [
+          { cols, lines: 6000, wrong: 0 },
+          { cols: cols - 9, lines: 6000, wrong: 0 },
+          { cols: cols + 30, lines: 6000, wrong: 0 },
+          { cols: cols + 30, lines: 6100, wrong: 0 },
+        ]),
+      );
+    },
+    60_000,
+  );
+
+  it('keeps the colours, the cursor, the unfinished code and what a full-screen program hides at a new width', async () => {
+    const got = await inTerminal(
+      `${richPage(RICH['several links and colours a line'])}
+      const context = box.querySelector('canvas').getContext('2d');
+      let drawn = [];
+      const record = (name) => {
+        const real = context[name];
+        context[name] = (...at) => {
+          if (at[0] !== ' ') drawn.push([name, ...at, context.fillStyle, context.font, context.globalAlpha].join(' '));
+          return real.apply(context, at);
+        };
+      };
+      record('fillText');
+      record('fillRect');
+      const picture = () => { drawn = []; emu.setColors(c); return drawn.slice(); };
+      const cursor = () => { sent.length = 0; emu.write('\\x1b[6n'); return sent.join(''); };
+      toCols(80);
+      print(0, 200);
+      emu.write('\\x1b[1;31mbold red\\x1b[0m \\x1b[3;4;9mitalic, lines\\x1b[0m \\x1b[7;32minverse\\x1b[0m \\x1b[2mfaint\\x1b[0m\\r\\n');
+      emu.write('\\x1b[44m\\x1b[K a bar to the edge\\x1b[0m\\r\\n漢字 e\\u0301 \\u2714\\ufe0f\\tafter a tab\\r\\n');
+      emu.write('$ ' + 'typed '.repeat(12) + '\\x1b[7D\\x1b[32m');
+      const before = { picture: picture(), cursor: cursor(), text: emu.text() };
+      toCols(50);
+      const narrow = { cursor: cursor(), last: emu.text().screen.at(-1) };
+      emu.write('\\x1b[?1049h\\x1b[2J\\x1b[5;3Hprogram\\x1b[?1h');
+      toCols(66);
+      const program = { cursor: cursor(), rows: emu.text().screen.map((row, y) => row && y + row).filter(Boolean) };
+      emu.write('\\x1b[?1049l');
+      toCols(80);
+      const after = { picture: picture(), cursor: cursor(), text: emu.text() };
+      const wrong = after.picture.findIndex((one, i) => one !== before.picture[i]);
+      // Half a code, then a new width, then the rest of it.
+      emu.write('\\x1b[3');
+      toCols(70);
+      emu.write('1mX');
+      drawn = [];
+      emu.setColors(c);
+      const red = drawn.filter((one) => one.startsWith('fillText X')).map((one) => /#cc0000|rgb\\(204, 0, 0\\)/.test(one));
+      const typed = emu.text().screen.at(-1);
+      return { narrow, program, before: { ...before, picture: before.picture.length }, after: { ...after, picture: after.picture.length }, wrong: wrong < 0 ? undefined : [before.picture[wrong], after.picture[wrong]], red, typed };
+    `,
+    );
+    expect(got.after).toEqual(got.before);
+    expect(got.wrong).toBeUndefined();
+    const typed = `$ ${'typed '.repeat(12)}`.trimEnd();
+    expect(got.narrow.last).toBe(typed);
+    expect(got.program.rows).toEqual(['4  program']);
+    expect(got.program.cursor).toBe('\x1b[5;10R');
+    expect(got.red).toEqual([true]);
+    expect(got.typed).toBe(`${typed.slice(0, 67)}X${typed.slice(68)}`);
+  }, 60_000);
+
+  it('keeps what was cleared away out of sight at a new width, and the cursor on its character', async () => {
+    const got = await inTerminal(`
+      ${richPage(RICH['a link a line'])}
+      toCols(80);
+      print(0, 100);
+      emu.write('\\x1b[2J\\x1b[Hone\\r\\ntwo\\r\\n$ ' + 'typed '.repeat(12));
+      const seen = [];
+      for (const cols of [45, 100, 80]) {
+        toCols(cols);
+        sent.length = 0;
+        emu.write('\\x1b[6n');
+        seen.push([emu.text().screen.filter(Boolean).map((line) => line.slice(0, 7)), sent.join('')]);
+      }
+      return seen;
+    `);
+    const text = ['one', 'two', '$ typed'];
+    expect(got).toEqual([
+      [text, '\x1b[4;30R'],
+      [text, '\x1b[3;75R'],
+      [text, '\x1b[3;75R'],
+    ]);
+  }, 60_000);
+
+  it('still tells lines apart when old rows go while a colour code is half written', async () => {
+    const got = await inTerminal(
+      `
+      const { cols } = emu.fit();
+      // Three rows each, the last one full to the edge, with codes in other places every time.
+      const line = (i) => ('line ' + i + ' ').padEnd(cols * 3, 'x');
+      const green = '\\x1b[32m';
+      const joined = [];
+      for (let i = 0; i < 4000; i++) {
+        emu.write(green.repeat(i % 16) + line(i).replace(/.{10}/g, '$&' + green) + '\\x1b[0m\\r\\n');
+        if (i % 20 === 19) joined.push(...emu.text(60).scrollback.filter((l) => l.length !== cols * 3).map(() => i));
+      }
+      return joined;
+    `,
+      { scrollback: 1 },
+    );
+    expect(got).toEqual([]);
+  }, 60_000);
 
   it('draws a character of several code points where it stands, scrolled up too', async () => {
     const got = await inTerminal(`

@@ -14,7 +14,7 @@ import {
   TRANSCRIPT_MIN,
   writeSideWidth,
 } from '../web/src/sidepane';
-import { coalescedResize } from '../web/src/terminal/pane';
+import { coalescedResize, FIT_REST_MS, pacedFit } from '../web/src/terminal/pane';
 import { SideRow } from '../web/src/views/SideRow';
 import { declaredAtTop, lengthPx } from './css';
 
@@ -149,6 +149,41 @@ describe("the terminal's resizes during a drag", () => {
     vi.advanceTimersByTime(1000);
     resize.push({ cols: 100, rows: 24 });
     expect(sent).toEqual([{ cols: 82, rows: 24 }]);
+  });
+
+  it('refits the text at every change while that is quick, and only once the drag rests when it is slow', () => {
+    vi.useFakeTimers();
+    let clock = 0;
+    let takes = 5;
+    let fits = 0;
+    const refit = pacedFit(
+      () => {
+        fits++;
+        clock += takes;
+      },
+      () => clock,
+    );
+    for (let i = 0; i < 3; i++) refit.changed();
+    expect(fits).toBe(3);
+    takes = 200;
+    for (let i = 0; i < 4; i++) refit.changed();
+    expect(fits).toBe(4);
+    vi.advanceTimersByTime(FIT_REST_MS - 1);
+    refit.changed();
+    vi.advanceTimersByTime(FIT_REST_MS - 1);
+    expect(fits).toBe(4);
+    takes = 5;
+    vi.advanceTimersByTime(1);
+    expect(fits).toBe(5);
+    // Quick again: the next change is followed at once.
+    refit.changed();
+    expect(fits).toBe(6);
+    takes = 200;
+    refit.changed();
+    refit.changed();
+    refit.dispose();
+    vi.advanceTimersByTime(1000);
+    expect(fits).toBe(7);
   });
 });
 

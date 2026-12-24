@@ -52,6 +52,18 @@ export function colorSlots(): { fgColor: number; bgColor: number; palette: numbe
   };
 }
 
+/**
+ * The code that sets a colour a cell has: one of the terminal's own by its number, so it goes on following the theme,
+ * and a program's own by its red, green and blue.
+ */
+export function colorCode(rgb: number, ground: 'color' | 'background'): string {
+  const first = ground === 'color' ? 30 : 40;
+  const slot = rgb - FIRST_SLOT - 2;
+  if (slot === -2 || slot === -1) return String(first + 9);
+  if (slot >= 0 && slot < PALETTE.length) return String(slot < 8 ? first + slot : first + 60 + slot - 8);
+  return `${first + 8};2;${rgb >> 16};${(rgb >> 8) & 0xff};${rgb & 0xff}`;
+}
+
 /** Changes the stand-ins in a cell for the colours of a theme, in place, and returns the cell. */
 export function themed(colors: TerminalColors): <T extends CellColors>(cell: T) => T {
   const slots = colorSlots();

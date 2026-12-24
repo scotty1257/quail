@@ -3,7 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COVEY, FJORD } from '../src/art/palette';
 import type { Connection } from '../web/src/connection';
-import type { DesktopBridge, DesktopCommand, TerminalBridge } from '../web/src/desktop';
+import {
+  type DesktopBridge,
+  type DesktopCommand,
+  TERMINAL_PORT_MESSAGE,
+  type TerminalBridge,
+} from '../web/src/desktop';
 import { filledText, setDraft, takeDraft } from '../web/src/draft';
 import type { Conversations } from '../web/src/store';
 import { emptyConversation } from '../web/src/store';
@@ -24,6 +29,7 @@ import {
   setTerminalOpen,
   sidePanes,
   subscribeTerminal,
+  TERMINAL_LOST,
   TERMINAL_MODULE,
   terminalKeyAction,
   terminalOpen,
@@ -384,6 +390,7 @@ const CONVERSATION_PAGE = {
       import { emptyConversation } from './web/src/store';
       import { liveTerminals } from './web/src/terminal/live';
       import { setTerminalOpen } from './web/src/terminal/pane';
+      export { setTerminalOpen };
       import { Conversation } from './web/src/views/Conversation';
       const never = () => new Promise(() => {});
       const parts = { request: never, offers: () => false, engineVersion: '0.4.0' };
@@ -490,5 +497,41 @@ describe.runIf(process.platform === 'darwin')('leaving a conversation and closin
       refused: false,
       ended: true,
     });
+  }, 60_000);
+
+  it('says so too when the emulator fails while the terminal is still starting', async () => {
+    const module = `let failed = false;
+      const fit = (onFail) => {
+        if (!failed) onFail(new Error('memory access out of bounds'));
+        failed = true;
+        return { cols: 80, rows: 24 };
+      };
+      export const createEmulator = async (_at, { onFail }) => ({
+        fit: () => fit(onFail), onData: () => () => {}, onKey() {}, write() {}, focus() {}, setColors() {}, dispose() {},
+      });`;
+    // The page loads the emulator's module by path (TERMINAL_MODULE); here that is a fake one.
+    const map = { imports: { [TERMINAL_MODULE]: `data:text/javascript,${encodeURIComponent(module)}` } };
+    const got = await inPage({
+      entry: CONVERSATION_PAGE,
+      body: `<script type="importmap">${JSON.stringify(map)}</script><div id="root" style="width:800px;height:600px"></div>`,
+      script: `
+        const { show } = T.start(document.getElementById('root'));
+        let opened = 0;
+        window.quailDesktop.terminal.open = async () => {
+          opened++;
+          const { port1 } = new MessageChannel();
+          // As the preload's message, which a page opened from a file can't post to itself.
+          const from = { origin: location.origin, source: window, ports: [port1] };
+          const data = { type: ${JSON.stringify(TERMINAL_PORT_MESSAGE)}, id: 'one' };
+          window.dispatchEvent(new MessageEvent('message', { data, ...from }));
+          return { ok: true, id: 'one' };
+        };
+        T.setTerminalOpen('new', true);
+        show('new');
+        await wait();
+        await wait();
+        return { opened, says: document.querySelector('.terminal-pane [role="alert"]')?.textContent };`,
+    });
+    expect(got).toEqual({ opened: 1, says: TERMINAL_LOST });
   }, 60_000);
 });

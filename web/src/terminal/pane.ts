@@ -224,3 +224,34 @@ export function coalescedResize(
     },
   };
 }
+
+/** A refit that takes longer than this is felt in a drag, which asks for one on every frame. */
+const SLOW_FIT_MS = 30;
+
+/** How long the size must have stayed the same before a slow refit. */
+export const FIT_REST_MS = 120;
+
+/**
+ * Calls `refit` at every change of size while that is quick, and once the size rests when the last one was slow: for a
+ * new width, a long scrollback in many colours is written again (rewrap.ts), which can take some tenths of a second.
+ */
+export function pacedFit(
+  refit: () => void,
+  now: () => number = () => performance.now(),
+): { changed(): void; dispose(): void } {
+  let took = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = (): void => {
+    const start = now();
+    refit();
+    took = now() - start;
+  };
+  return {
+    changed() {
+      clearTimeout(timer);
+      if (took <= SLOW_FIT_MS) run();
+      else timer = setTimeout(run, FIT_REST_MS);
+    },
+    dispose: () => clearTimeout(timer),
+  };
+}
