@@ -150,7 +150,7 @@ export function forgetSend(state: SentState, id: number): SentState {
  * the same words and images is the one.
  */
 export function recallSend(state: SentState, text: string, images: string[]): SentState {
-  const same = (s: Send) => s.queued && s.text === text && s.images.join('\n') === images.join('\n');
+  const same = (s: Send) => !s.turnId && s.text === text && s.images.join('\n') === images.join('\n');
   const index = state.pending.findLastIndex(same);
   return index < 0 ? state : { ...state, pending: state.pending.toSpliced(index, 1) };
 }

@@ -196,10 +196,11 @@ export interface ComposerController {
   replaceAttachment: (id: string, picture: Picture) => void;
   /**
    * Shows `held` in the box, unsent: its text in place of the box's or after it (`append`), its images after the
-   * box's or in their place (`replace`). A suggestion's … is selected.
+   * box's or in their place (`replace`), with the failed sends `returned` says are at its head. A suggestion's … is
+   * selected.
    */
   fill: (
-    held: { text: string; images: string[]; suggested?: boolean },
+    held: { text: string; images: string[]; suggested?: boolean; returned?: Unsent['returned'] },
     o?: { replace?: boolean; append?: boolean },
   ) => void;
   /** Dictated words that came once the box had gone: they follow the draft, wherever that is kept now. */
@@ -392,7 +393,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    */
   const editPicks = new Set<EditPick>();
   /** What onDraftChange last heard, so it hears each change once. */
-  let told = { text: EMPTY.text, attached: EMPTY.attached };
+  let told: Unsent = { text: EMPTY.text, attached: EMPTY.attached };
   /**
    * How many times the menu has been looked for. A look that waits on the engine (the command list, a path
    * search) is stale once a later one begins, and its answer is dropped: a pick, say, looks again for the line it put
@@ -407,10 +408,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let listed: { sessionId?: string; generation: number; list: Promise<CommandEntry[]> } | undefined;
   const listeners = new Set<() => void>();
 
+  /** What the box holds, as it is kept: with the failed sends back in it, so one that fails later finds its place. */
+  function unsentNow(): Unsent {
+    const { text, attached, returned } = snap;
+    return { text, attached, ...(returned ? { returned } : {}) };
+  }
+
   /** Tells the page about the change: onDraftChange first, when the box's words or images changed, then the view. */
   function notify() {
     if (snap.text !== told.text || snap.attached !== told.attached) {
-      told = { text: snap.text, attached: snap.attached };
+      told = unsentNow();
       // While a message is edited the box holds that message, not a draft: what the owner had written stays kept.
       // A composer that is gone keeps nothing: the box it wrote to may be another's now.
       if (!diverted && !disposed) deps.unsent?.keep(ctx.sessionId, told);
@@ -772,7 +779,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   }
 
   function fill(
-    held: { text: string; images: string[]; suggested?: boolean },
+    held: { text: string; images: string[]; suggested?: boolean; returned?: Unsent['returned'] },
     o: { replace?: boolean; append?: boolean } = {},
   ) {
     if (ctx.held) return;
@@ -782,6 +789,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const attached = filledImages(snap.attached, { replace: o.replace, images: made(held.images, first) });
     setText(filledText(snap.text, draft), {
       attached,
+      ...(o.replace ? { returned: held.returned } : {}),
       ...(held.suggested ? { suggestion: { text: held.text, append: o.append } } : {}),
     });
     view?.focus();
@@ -937,7 +945,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       restored = true;
       restoredAs = deps.unsent?.get(next.sessionId);
       if (restoredAs && snap.text === '' && snap.attached.length === 0) {
-        change({ text: restoredAs.text, attached: restoredAs.attached });
+        change({ text: restoredAs.text, attached: restoredAs.attached, returned: restoredAs.returned });
       }
     },
 
@@ -946,7 +954,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       disposed = false;
       // A send can fail between the first draw, which put back what was kept, and now.
       const kept = connected ? undefined : deps.unsent?.get(ctx.sessionId);
-      if (kept && kept !== restoredAs && kept !== told) change({ text: kept.text, attached: kept.attached });
+      if (kept && kept !== restoredAs && kept !== told) {
+        change({ text: kept.text, attached: kept.attached, returned: kept.returned });
+      }
       connected = true;
       let failure = '';
       const error = (message: string, refused?: boolean) => {
@@ -963,7 +973,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       const dropped = droppedLine(kept);
       if (dropped) {
         onError(`${failure}${dropped}`);
-        deps.unsent?.keep(ctx.sessionId, { text: snap.text, attached: snap.attached });
+        deps.unsent?.keep(ctx.sessionId, unsentNow());
       }
       // What was put back as the composer was first drawn is news to the page.
       if (snap.text !== told.text || snap.attached !== told.attached) notify();

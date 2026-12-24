@@ -8,9 +8,9 @@ import { failedText, filledText } from './draft';
  * for it, and on quail web a draft must not outlive a sign-out or be left on the machine's disk. It lasts as long as
  * the page (the app's window) does; a reload starts empty.
  */
-export interface Unsent {
+export interface Unsent<Image = Attachment> {
   text: string;
-  attached: Attachment[];
+  attached: Image[];
   /** How many images were let go to fit the cap (trim), until the box that shows this has said so. */
   dropped?: number;
   /** The failed sends that came back to the head of the text, in the order they were typed (mergeFailed). */
@@ -25,7 +25,7 @@ export interface Returned {
 }
 
 /** What the box says in place of images let go to fit the cap, or undefined when none were. */
-export function droppedLine(unsent: Unsent | undefined): string | undefined {
+export function droppedLine(unsent: Pick<Unsent, 'dropped'> | undefined): string | undefined {
   const n = unsent?.dropped ?? 0;
   if (n === 0) return undefined;
   const why = 'let go, because unsent images were taking up too much room.';
@@ -37,7 +37,7 @@ export function droppedLine(unsent: Unsent | undefined): string | undefined {
  * Words and images that reach a box later than the owner's typing: a send that failed, a queued message taken back,
  * an image that took a while to read. They go ahead of what the box holds, or after it.
  */
-export interface Late extends Unsent {
+export interface Late<Image = Attachment> extends Unsent<Image> {
   after?: boolean;
   /** A failed send's place among the sends: it goes between the ones typed before it and after it that failed too. */
   place?: number;
@@ -45,8 +45,11 @@ export interface Late extends Unsent {
   fromEdit?: boolean;
 }
 
-/** What a box holds once something late has joined it: neither side loses anything. */
-export function mergeLate(box: Unsent, late: Late): Unsent {
+/**
+ * What a box holds once something late has joined it: neither side loses anything. The images may be the box's own or,
+ * for a draft set aside, their data alone.
+ */
+export function mergeLate<Image>(box: Unsent<Image>, late: Late<Image>): Unsent<Image> {
   const gone = (box.dropped ?? 0) + (late.dropped ?? 0);
   const dropped = gone ? { dropped: gone } : {};
   if (late.place !== undefined) return { ...mergeFailed(box, late, late.place), ...dropped };
@@ -66,7 +69,7 @@ export function mergeLate(box: Unsent, late: Late): Unsent {
 const GAP = '\n\n';
 
 /** The failed sends still at the head of a box as they came back; none once the owner has changed or sent them. */
-function stillReturned({ text, returned = [] }: Unsent): Returned[] {
+function stillReturned({ text, returned = [] }: Pick<Unsent, 'text' | 'returned'>): Returned[] {
   const head = returned.map((r) => r.text).join(GAP);
   return text === head || text.startsWith(head + GAP) ? returned : [];
 }
@@ -75,7 +78,7 @@ function stillReturned({ text, returned = [] }: Unsent): Returned[] {
  * A box once a failed send is back in it: at its head, in its place among the failed sends already there. A dropped
  * connection fails every message on its way, and not always in the order they were typed.
  */
-function mergeFailed(box: Unsent, failed: Unsent, place: number): Unsent {
+function mergeFailed<Image>(box: Unsent<Image>, failed: Unsent<Image>, place: number): Unsent<Image> {
   const there = stillReturned(box);
   const before = there.filter((r) => r.place < place);
   const head = before.map((r) => r.text + GAP).join('');
@@ -184,13 +187,23 @@ function lighten(lighter: (unsent: Unsent) => Unsent): void {
   }
 }
 
+/** A draft that lets its images go, and says how many. The failed sends in it keep their order, now without images. */
+function withoutImages({ text, attached, dropped = 0, returned }: Unsent): Unsent {
+  return {
+    text,
+    attached: [],
+    dropped: dropped + attached.length,
+    ...(returned ? { returned: returned.map((r) => ({ ...r, images: 0 })) } : {}),
+  };
+}
+
 /**
  * Brings the drafts under the cap. The files that smaller copies were made from go first: the copies can still be
  * sent, they only can't be made larger again. Then the images go; the words stay, and how many images went.
  */
 function trim(): void {
   lighten((u) => ({ ...u, attached: u.attached.map(({ whole: _, ...image }) => image) }));
-  lighten(({ text, attached, dropped = 0 }) => ({ text, attached: [], dropped: dropped + attached.length }));
+  lighten(withoutImages);
 }
 
 /**

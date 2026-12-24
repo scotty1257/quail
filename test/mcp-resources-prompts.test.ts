@@ -5,9 +5,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { callTaint } from '../src/agent/egress';
 import type { Session } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
+import { parseSlash } from '../src/custom/commands';
 import { mcpPromptCommands, mcpReport, mcpTools, startMcp, stopMcp } from '../src/mcp';
 import { McpClient, type McpPrompt } from '../src/mcp/client';
-import { expandPromptCommand, parsePromptArgs, promptCommands } from '../src/mcp/prompts';
+import {
+  expandPromptCommand,
+  type PromptCommand,
+  parsePromptArgs,
+  promptCommandNamed,
+  promptCommands,
+} from '../src/mcp/prompts';
 import { LIST_RESOURCES, READ_RESOURCE, resourceTools } from '../src/mcp/resources';
 import { collectMcpTools } from '../src/mcp/tools';
 import { helpList, runSlash, type SlashHost } from '../src/ui/slash';
@@ -333,6 +340,12 @@ describe('parsePromptArgs', () => {
 });
 
 describe('MCP prompts as slash commands', () => {
+  /** What a typed line sends: undefined when it names no prompt command. */
+  const expanded = async (line: string, commands: PromptCommand[]) => {
+    const { cmd, args } = parseSlash(line);
+    const command = promptCommandNamed(cmd, commands);
+    return command && expandPromptCommand(command, args);
+  };
   const server = (getPrompt: McpClient['getPrompt']) =>
     ({ name: 'Fake', alive: true, prompts: [greet, { name: 'Plain' }], getPrompt }) as unknown as McpClient;
 
@@ -347,10 +360,10 @@ describe('MCP prompts as slash commands', () => {
   it("runs a prompt by its command, any case, and returns the prompt's text", async () => {
     const getPrompt = vi.fn(async () => 'Say hello to bob.');
     const cmds = promptCommands([server(getPrompt)]);
-    expect(await expandPromptCommand('/fake:GREET bob', cmds)).toEqual({ text: 'Say hello to bob.' });
+    expect(await expanded('/fake:GREET bob', cmds)).toEqual({ text: 'Say hello to bob.' });
     expect(getPrompt).toHaveBeenCalledWith('greet', { name: 'bob' }, undefined);
-    expect(await expandPromptCommand('/fake:other', cmds)).toBeUndefined();
-    expect(await expandPromptCommand('/help', cmds)).toBeUndefined();
+    expect(await expanded('/fake:other', cmds)).toBeUndefined();
+    expect(await expanded('/help', cmds)).toBeUndefined();
   });
 
   it("gives the usage line, or the server's error, without fetching twice", async () => {
@@ -358,15 +371,15 @@ describe('MCP prompts as slash commands', () => {
       throw new Error('upstream down');
     });
     const cmds = promptCommands([server(getPrompt)]);
-    expect(await expandPromptCommand('/fake:greet', cmds)).toEqual({ error: expect.stringContaining('Usage:') });
+    expect(await expanded('/fake:greet', cmds)).toEqual({ error: expect.stringContaining('Usage:') });
     expect(getPrompt).not.toHaveBeenCalled();
-    const failed = await expandPromptCommand('/fake:greet bob', cmds);
+    const failed = await expanded('/fake:greet bob', cmds);
     expect(failed).toEqual({ error: expect.stringContaining('upstream down') });
   });
 
   it('starts no turn when the server returns an empty prompt', async () => {
     const cmds = promptCommands([server(vi.fn(async () => '  \n'))]);
-    expect(await expandPromptCommand('/fake:greet bob', cmds)).toEqual({
+    expect(await expanded('/fake:greet bob', cmds)).toEqual({
       error: 'MCP server "Fake" returned an empty prompt for greet.',
     });
   });
@@ -395,6 +408,11 @@ describe('typing an MCP prompt command', () => {
       notice: vi.fn(),
       md: vi.fn(),
       enqueue: vi.fn(),
+      written: vi.fn(),
+      abortRef: { current: null },
+      setBusy: vi.fn(),
+      setPhase: vi.fn(),
+      drainQueue: vi.fn(),
       runTurn: vi.fn(async () => {}),
     } as unknown as SlashHost;
   }

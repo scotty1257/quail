@@ -24,6 +24,11 @@ export interface Followup {
   shell?: boolean;
   /** Not ready to be sent yet: it holds its place, and nothing behind it starts, until `settle`. */
   readying?: boolean;
+  /**
+   * A command whose message is still being written (a shell part runs, an MCP server answers): it keeps the command's
+   * place, and `text` is empty until then. Aborting it ends the writing.
+   */
+  writing?: AbortController;
 }
 
 /** The run options a follow-up carries into `runTurn`. */
@@ -76,7 +81,13 @@ export class FollowupQueue {
   /** The newest follow-up, removed, as the text to put back in the input box. */
   recall(): string | undefined {
     const f = this.items.pop();
+    f?.writing?.abort();
     return f && asTyped(f);
+  }
+
+  /** The message of the command that `writing` keeps a place for is ready: it takes the place, or gives it up. */
+  written(writing: AbortController, f?: Followup): void {
+    this.items = this.items.flatMap((item) => (item.writing !== writing ? [item] : f ? [f] : []));
   }
 
   /** The follow-ups still waiting as they were typed, oldest first. */
@@ -92,15 +103,21 @@ export class FollowupQueue {
 
 /**
  * Start the next follow-up, if any, once the current work has unwound: the shell for a `!cmd`, `runTurn` for
- * the rest. Returns whether one was started.
+ * the rest. A command still being written is waited for (`hold`), so nothing goes before it. Returns whether there was
+ * one.
  */
 export function drainNext(
   queue: FollowupQueue,
-  run: { turn: (text: string, opts: ReturnType<typeof turnOptions>) => void; shell: (cmd: string) => void },
+  run: {
+    turn: (text: string, opts: ReturnType<typeof turnOptions>) => void;
+    shell: (cmd: string) => void;
+    hold: (writing: AbortController) => void;
+  },
 ): boolean {
   const next = queue.take();
   if (!next) return false;
-  if (next.shell) run.shell(next.text);
+  if (next.writing) run.hold(next.writing);
+  else if (next.shell) run.shell(next.text);
   else run.turn(next.text, turnOptions(next));
   return true;
 }

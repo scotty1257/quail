@@ -110,6 +110,13 @@ describe('the images a page remembers sending', () => {
     expect(recallSend(state, 'a', ['OTHER'])).toBe(state);
   });
 
+  it('drops a command taken back while it was still being written, which is answered only after that', () => {
+    const slow = send('/describe it', ['ORIGINAL']);
+    let state = recallSend(rememberSend(EMPTY_SENT, slow), '/describe it', ['ORIGINAL']);
+    state = answerSend(state, slow.id, { ran: true, turn: true });
+    expect(state.pending).toEqual([]);
+  });
+
   it('forgets a send that failed, so its images do not land on a later message', () => {
     const s = send('hi', ['AAA']);
     const state = settleSent(forgetSend(rememberSend(EMPTY_SENT, s), s.id), [user('a', 'hi')]);

@@ -47,7 +47,7 @@ import { type Queued, QueuedRows } from './queuedrows';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
-import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from './slash';
+import { type EditPrompt, helpList, holdFor, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
@@ -248,6 +248,7 @@ export function App({
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
         shell: (cmd) => guarded(() => runBang(cmd), failed),
+        hold: (writing) => holdFor(slashHost(), writing, 'preparing'),
       });
     showQueue();
   };
@@ -377,6 +378,10 @@ export function App({
     abortRef,
     drainQueue,
     enqueue,
+    written: (writing, f) => {
+      queue.current.written(writing, f);
+      showQueue();
+    },
     runTurn,
     submitMessage: (text) => submitMessage(text),
     stdout,

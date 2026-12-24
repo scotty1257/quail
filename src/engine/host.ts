@@ -13,7 +13,7 @@ import {
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
-import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
+import { expandCommand, hasShellPart, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
@@ -29,7 +29,7 @@ import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
-import { expandPromptCommand } from '../mcp/prompts';
+import { expandPromptCommand, promptCommandNamed } from '../mcp/prompts';
 import {
   cancelCapture,
   captureNotice,
@@ -142,7 +142,7 @@ interface Live {
    * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
    * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
-  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
+  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void>; end: () => void }>;
   /** What to say of each copy a client was asked to make, by its id, until the client says its clipboard took it. */
   copies: Map<string, string>;
   /**
@@ -635,6 +635,7 @@ export class SessionHost {
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.recall'>({ text: null });
     const [input] = live.queue.splice(index, 1);
+    input.writing?.abort();
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
     const text = input.line ?? (input.mentions ? input.text : '');
     return ok<'queue.recall'>({ text, ...(input.images ? { images: input.images } : {}) }, () =>
@@ -651,6 +652,7 @@ export class SessionHost {
     if (held(live)) return busy('Quail is working. The message is sent when it is done.');
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
+    if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
     const { heldWith } = live.queue[index];
     // Sending one says nothing about the ones held back at another time, so those still wait.
     live.queue = live.queue.map((queued) =>
@@ -703,13 +705,11 @@ export class SessionHost {
     const skill = custom
       ? undefined
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
-    if (!custom && !skill) return this.invokePrompt(live, line, cmd, images);
-    let text: string;
-    if (custom) {
-      const expanded = await expandCommand(custom, args, cwd);
-      if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
-      text = expanded.text;
-    } else text = skillMessage(skill!, args);
+    if (skill) return this.startCommand(live, { text: skillMessage(skill, args), line, images });
+    if (!custom) return this.invokePrompt(live, line, images);
+    if (hasShellPart(custom))
+      return this.write(live, { line, images }, (signal) => expandCommand(custom, args, cwd, signal));
+    const { text } = await expandCommand(custom, args, cwd);
     return this.startCommand(live, { text, line, images });
   }
 
@@ -717,17 +717,83 @@ export class SessionHost {
    * Run an MCP prompt command (`/<server>:<prompt>`): the fetched prompt becomes a turn. A usage error or the server's
    * own error is the reply, and no turn starts.
    */
-  private async invokePrompt(live: Live, line: string, cmd: string, images?: string[]): Promise<Served> {
-    const prompt = await expandPromptCommand(line, mcpPromptCommands());
+  private async invokePrompt(live: Live, line: string, images?: string[]): Promise<Served> {
+    const { cmd, args } = parseSlash(line);
+    const prompt = promptCommandNamed(cmd, mcpPromptCommands());
+    if (prompt) return this.write(live, { line, images }, (signal) => expandPromptCommand(prompt, args, signal));
     // A project skill waiting for /trust is named, not unknown: /help may have listed it before it was edited.
     const cwd = live.session.cwd;
-    if (!prompt)
-      return failure(
-        'invalid',
-        waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`,
-      );
-    if ('error' in prompt) return failure('invalid', prompt.error);
-    return this.startCommand(live, { text: prompt.text, line, images });
+    return failure(
+      'invalid',
+      waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`,
+    );
+  }
+
+  /**
+   * Writes the message of a command that takes a moment, and runs it in the place the command was sent: what is sent
+   * meanwhile waits behind it. With nothing running the command holds the conversation, so quail is working and Stop
+   * ends it; else its line waits in the queue, and holds the conversation once its turn comes (runQueued). A command
+   * that fails or is stopped gives its place up, and its sender gets the line back with why.
+   */
+  private async write(
+    live: Live,
+    { line, images }: Pick<Input, 'images'> & { line: string },
+    work: (signal: AbortSignal) => Promise<Written>,
+  ): Promise<Served> {
+    const { cmd } = parseSlash(line);
+    const writing = new AbortController();
+    if (held(live)) {
+      live.queue.push(joining({ text: '', line, images, writing }));
+      this.queueChanged(live);
+    } else this.hold(live, writing, 'preparing');
+    const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e) => ({
+      error: messageOf(e),
+    }));
+    const next = live.working.has(writing);
+    this.release(live, writing);
+    if (live.closing) return failure('cancelled', `The conversation was closed before ${cmd} was ready.`);
+    const at = live.queue.findIndex((input) => input.writing === writing);
+    // It was taken back out of the queue, which ended the writing.
+    if (!next && at < 0) return ok<'command.invoke'>({ ran: true, turn: true });
+    if (written && 'text' in written) {
+      if (written.notice) this.emitEvent(live, undefined, { type: 'notice', text: written.notice });
+      if (next) return this.startCommand(live, { text: written.text, line, images });
+      const { writing: _done, ...waiting } = live.queue[at];
+      live.queue[at] = { ...waiting, text: written.text };
+      this.saveQueue(live);
+      return ok<'command.invoke'>({ ran: true, turn: true });
+    }
+    if (next) this.freed(live, writing.signal);
+    else {
+      live.queue.splice(at, 1);
+      this.queueChanged(live);
+    }
+    if (written) return failure('invalid', written.error);
+    return failure('cancelled', `You stopped ${cmd} before its message was ready, so it was not sent.`);
+  }
+
+  /** A command holds the conversation until `release`: a client shows quail working, and Stop aborts `stop`. */
+  private hold(live: Live, stop: AbortController, phase: WorkingPhase): void {
+    let end = () => {};
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    live.working.set(stop, { phase, ended, end });
+    // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
+    this.statusChanged(live, { busy: true });
+  }
+
+  private release(live: Live, stop: AbortController): void {
+    const command = live.working.get(stop);
+    live.working.delete(stop);
+    command?.end();
+  }
+
+  /** The command that held the conversation started no turn: what waits runs next, or after Stop waits for the owner. */
+  private freed(live: Live, stopped: AbortSignal): void {
+    this.statusChanged(live, { busy: held(live) });
+    if (stopped.aborted) this.holdQueue(live);
+    else this.runQueued(live);
   }
 
   /** Runs what a command of the owner's wrote as a turn, or queues it, and says which. */
@@ -873,24 +939,12 @@ export class SessionHost {
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
       working: async (phase, run) => {
         const stop = new AbortController();
-        let ended = () => {};
-        live.working.set(stop, {
-          phase,
-          ended: new Promise<void>((resolve) => {
-            ended = resolve;
-          }),
-        });
-        // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
-        this.statusChanged(live, { busy: true });
+        this.hold(live, stop, phase);
         try {
           return await run(stop.signal);
         } finally {
-          live.working.delete(stop);
-          ended();
-          this.statusChanged(live, { busy: held(live) });
-          // As after a turn: what was queued runs next, unless the owner stopped the command.
-          if (stop.signal.aborted) this.holdQueue(live);
-          else this.runQueued(live);
+          this.release(live, stop);
+          this.freed(live, stop.signal);
         }
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
@@ -1192,7 +1246,8 @@ export class SessionHost {
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
       const toSend = gather ? await unlessStopped(turn.controller.signal, gather) : text;
-      // Stopped while it was gathered: there is nothing to send.
+      // Stopped while it was gathered: there is nothing to send, and nothing of the turn is kept to say so.
+      if (toSend === undefined) this.emitEvent(live, turnId, { type: 'notice', text: BRIEFING_STOPPED, tone: 'info' });
       const ready = toSend === undefined ? undefined : await readied(session, { ...input, text: toSend });
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
       if (ready && 'refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
@@ -1251,14 +1306,18 @@ export class SessionHost {
     this.queueChanged(live);
   }
 
-  /** Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. */
+  /**
+   * Start the oldest message that waits for quail and not for the owner, when nothing holds the conversation. A command
+   * still being written holds it from now on, so nothing goes before it.
+   */
   private runQueued(live: Live): void {
     if (held(live) || this.live !== live || live.closing) return;
     const index = live.queue.findIndex((input) => !input.heldWith);
     if (index < 0) return;
     const [next] = live.queue.splice(index, 1);
     this.queueChanged(live);
-    this.startTurn(live, next);
+    if (next.writing) this.hold(live, next.writing, 'preparing');
+    else this.startTurn(live, next);
   }
 
   /**
@@ -1320,6 +1379,7 @@ export class SessionHost {
     running?.controller.abort();
     const commands = [...live.working];
     for (const [stop] of commands) stop.abort();
+    for (const { writing } of live.queue) writing?.abort();
     this.broker.cancelAll(live.session.id);
     await running?.done;
     await Promise.all(commands.map(([, { ended }]) => ended));
@@ -1443,12 +1503,20 @@ const SAY_ON_AN_OLD_PAGE =
 const SAY_NOT_HERE = 'Answers are read aloud only in the terminal, in the desktop app and on quail web.';
 const SAY_HELP = 'read finished answers aloud on this device: /say, /say stop';
 
-/** What a command that changes the conversation (CommandHost.working) can be doing. */
-type WorkingPhase = Parameters<CommandHost['working']>[0];
+/** What the conversation says of a briefing the owner stopped before there was anything to ask the model. */
+const BRIEFING_STOPPED =
+  "You stopped today's briefing while it gathered its data. To try again, choose Today's briefing on the New page.";
+
+/** What a command that holds the conversation can be doing: changing it (CommandHost.working), or writing a message. */
+type WorkingPhase = Parameters<CommandHost['working']>[0] | 'preparing';
+
+/** What a command wrote for the model, with what to tell the owner of it, or why it could not. */
+type Written = { text: string; notice?: string } | { error: string };
 
 /** Each phase in words: the command that starts it, and what quail is doing and will have done. */
 const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
   compacting: { command: '/compact', doing: 'summarizing this conversation', done: 'summarized this conversation' },
+  preparing: { command: '', doing: 'preparing a command', done: 'prepared a command' },
 };
 
 /**

@@ -1,4 +1,3 @@
-import { parseSlash } from '../custom/commands';
 import { aboutLine } from './about';
 import type { McpClient, McpPrompt } from './client';
 
@@ -123,19 +122,19 @@ function restOf(text: string, words: Token[], named: Token[]): string {
   return text.slice(start, end);
 }
 
+/** The prompt command a typed `/<server>:<prompt>` word names, if any. */
+export const promptCommandNamed = (cmd: string, commands: PromptCommand[]): PromptCommand | undefined =>
+  commands.find((c) => c.name.toLowerCase() === cmd.toLowerCase());
+
 /**
- * Run a typed `/<server>:<prompt> args` line: undefined when it names no prompt command, else the prompt's text for
- * the turn, or an error to show instead (a usage line, or the server's own error when prompts/get failed).
+ * What a prompt command sends for the arguments typed after it: the prompt's text for the turn, or an error to show
+ * instead (a usage line, or the server's own error when prompts/get failed). `signal` stops waiting for the server.
  */
 export async function expandPromptCommand(
-  line: string,
-  commands: PromptCommand[],
+  command: PromptCommand,
+  args: string,
   signal?: AbortSignal,
-): Promise<PromptExpansion | undefined> {
-  const { cmd, args } = parseSlash(line);
-  if (!cmd.includes(':')) return;
-  const command = commands.find((c) => c.name.toLowerCase() === cmd.toLowerCase());
-  if (!command) return;
+): Promise<PromptExpansion> {
   const parsed = parsePromptArgs(command.prompt, args, command.name);
   if ('error' in parsed) return parsed;
   try {

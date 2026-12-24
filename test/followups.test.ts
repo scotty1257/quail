@@ -8,14 +8,15 @@ describe('follow-up queue', () => {
     q.push({ text: 'review body', display: '/review', line: '/review', model: 'big:9b', think: true });
     const turn = vi.fn();
     const shell = vi.fn();
-    expect(drainNext(q, { turn, shell })).toBe(true);
+    const hold = vi.fn();
+    expect(drainNext(q, { turn, shell, hold })).toBe(true);
     expect(turn).toHaveBeenLastCalledWith('what is this?', {
       display: 'what is this?  📎 a.png',
       images: ['/tmp/a.png'],
       model: undefined,
       think: undefined,
     });
-    expect(drainNext(q, { turn, shell })).toBe(true);
+    expect(drainNext(q, { turn, shell, hold })).toBe(true);
     expect(turn).toHaveBeenLastCalledWith('review body', {
       display: '/review',
       images: undefined,
@@ -23,7 +24,7 @@ describe('follow-up queue', () => {
       model: 'big:9b',
       think: true,
     });
-    expect(drainNext(q, { turn, shell })).toBe(false);
+    expect(drainNext(q, { turn, shell, hold })).toBe(false);
     expect(shell).not.toHaveBeenCalled();
   });
   it('runs a queued !cmd in the shell instead of sending it to the model', () => {
@@ -32,12 +33,13 @@ describe('follow-up queue', () => {
     expect(q.labels()).toEqual(['! npm test']);
     const turn = vi.fn();
     const shell = vi.fn();
-    drainNext(q, { turn, shell });
+    const hold = vi.fn();
+    drainNext(q, { turn, shell, hold });
     expect(shell).toHaveBeenCalledWith('npm test');
     expect(turn).not.toHaveBeenCalled();
   });
   describe('a message that is still being readied', () => {
-    const run = () => ({ turn: vi.fn(), shell: vi.fn() });
+    const run = () => ({ turn: vi.fn(), shell: vi.fn(), hold: vi.fn() });
 
     it('keeps its place: nothing behind it starts first, and it starts as it was readied', () => {
       const q = new FollowupQueue();
@@ -80,6 +82,35 @@ describe('follow-up queue', () => {
       expect(q.takeBack()).toBeUndefined();
       expect(q.length).toBe(2);
     });
+  });
+
+  it('keeps the place of a command still being written, and lets nothing go before it', () => {
+    const q = new FollowupQueue();
+    const writing = new AbortController();
+    q.push({ text: '', display: '/diff', typed: '/diff', writing });
+    q.push({ text: 'after' });
+    expect(q.labels()).toEqual(['/diff', 'after']);
+    const run = { turn: vi.fn(), shell: vi.fn(), hold: vi.fn() };
+    drainNext(q, run);
+    expect(run.hold).toHaveBeenCalledWith(writing);
+    expect(run.turn).not.toHaveBeenCalled();
+    // Written before its turn came, it runs from its place; one that failed gives the place up.
+    const next = new AbortController();
+    q.push({ text: '', display: '/fails', writing: next });
+    q.written(next);
+    expect(q.labels()).toEqual(['after']);
+  });
+  it('fills the place with what was written, and ends the writing when it is taken back', () => {
+    const q = new FollowupQueue();
+    const [one, two] = [new AbortController(), new AbortController()];
+    q.push({ text: '', display: '/diff', writing: one });
+    q.push({ text: '', display: '/log', typed: '/log', writing: two });
+    q.written(one, { text: 'the diff', display: '/diff' });
+    expect(q.recall()).toBe('/log');
+    expect(two.signal.aborted).toBe(true);
+    const run = { turn: vi.fn(), shell: vi.fn(), hold: vi.fn() };
+    drainNext(q, run);
+    expect(run.turn).toHaveBeenCalledWith('the diff', expect.objectContaining({ display: '/diff' }));
   });
   it('gives the newest follow-up back to edit', () => {
     const q = new FollowupQueue();

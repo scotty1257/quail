@@ -12,6 +12,7 @@ import { RequestError } from '../web/src/connection';
 import { setDraft, suggest, takeDraft } from '../web/src/draft';
 import type { Shrink } from '../web/src/fitpictures';
 import { rememberSent, sentImages } from '../web/src/sent';
+import { forgetUnsent, MAX_UNSENT_CHARS, mergeLate, type Unsent, unsentStore } from '../web/src/unsent';
 
 /*
  * The composer's controller, driven as the page drives it but with no React and no document: a fake connection that
@@ -190,9 +191,9 @@ describe('sending a line', () => {
 
   describe('messages that all fail', () => {
     /** Three messages sent one after another, each with an image, and a way to refuse each. */
-    function three() {
+    function three(deps: Partial<ComposerDeps> = {}) {
       const engine = later();
-      const p = composer({ answer: engine.answer });
+      const p = composer({ answer: engine.answer, deps });
       const sends = ['one', 'two', 'three'].map((text) => {
         p.c.fill({ text, images: [text.toUpperCase()] });
         return p.c.submit();
@@ -216,6 +217,65 @@ describe('sending a line', () => {
         expect(p.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
       },
     );
+
+    it('come back in the order they were typed when the owner left the page between two of them', async () => {
+      const { p, refuse } = three({ unsent: unsentStore });
+      await refuse(1);
+      p.disconnect();
+      p.c.dispose();
+      await refuse(2, 0);
+      const back = composer({ deps: { unsent: unsentStore } });
+      expect(back.snap().text).toBe('one\n\ntwo\n\nthree');
+      expect(back.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
+      forgetUnsent();
+    });
+
+    it('come back in the order they were typed when the owner was back between two of them', async () => {
+      const { p, refuse } = three({ unsent: unsentStore });
+      p.disconnect();
+      p.c.dispose();
+      await refuse(1);
+      const back = composer({ deps: { unsent: unsentStore } });
+      await refuse(2, 0);
+      expect(back.snap().text).toBe('one\n\ntwo\n\nthree');
+      expect(back.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
+      forgetUnsent();
+    });
+
+    it('come back in the order they were typed when their images were too large to keep', async () => {
+      const { p, refuse } = three({ unsent: unsentStore });
+      p.disconnect();
+      p.c.dispose();
+      await refuse(1);
+      // Another conversation's draft takes all the room there is for images.
+      unsentStore.keep('s2', {
+        text: '',
+        attached: [{ id: 'b', name: 'b', mime: 'image/png', data: 'A'.repeat(MAX_UNSENT_CHARS) }],
+      });
+      expect(unsentStore.get('s1')).toMatchObject({ text: 'two', attached: [], dropped: 1 });
+      await refuse(2, 0);
+      expect(unsentStore.get('s1')?.text).toBe('one\n\ntwo\n\nthree');
+      forgetUnsent();
+    });
+
+    it('come back in the order they were typed when an edit was open for the first and over for the second', async () => {
+      const { p, refuse } = three();
+      let aside: Unsent = { text: '', attached: [] };
+      p.c.divert(
+        async () => {},
+        (late) => {
+          aside = mergeLate(aside, late);
+        },
+      );
+      p.c.fill({ text: 'an earlier message', images: [] }, { replace: true });
+      await refuse(0);
+      p.c.divert(undefined);
+      const { text, attached, returned } = aside;
+      p.c.fill({ text, images: attached.map((a) => a.data), returned }, { replace: true });
+      await refuse(2, 1);
+      expect(p.snap().text).toBe('one\n\ntwo\n\nthree');
+      expect(p.snap().images).toEqual(['ONE', 'TWO', 'THREE']);
+    });
 
     it('keeps what the owner did to the first when the second fails', async () => {
       const { p, refuse } = three();

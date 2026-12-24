@@ -118,13 +118,21 @@ export interface Expansion {
   notice?: string;
 }
 
+/** Whether a command's message takes a moment to write: it has a shell part to run. */
+export const hasShellPart = (c: CustomCommand): boolean => [...c.body.matchAll(PLACEHOLDER)].some((m) => m[1]);
+
 /**
  * The prompt a custom command sends. Placeholders come from the template only: the arguments go in as typed, never
  * scanned for `` !`…` `` or `$` patterns. A shell part sees them as the ARGUMENTS environment variable and as its
  * positional parameters, so `` !`git log "$1"` `` works without the arguments becoming shell code. A project
- * command's shell parts are left out until the project is trusted.
+ * command's shell parts are left out until the project is trusted. `signal` ends the shell part that runs.
  */
-export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<Expansion> {
+export async function expandCommand(
+  c: CustomCommand,
+  args: string,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<Expansion> {
   const shell = [...c.body.matchAll(PLACEHOLDER)].map((m) => m[1]).filter((s) => s !== undefined);
   // User and enabled plugin commands are the user's own; only a project's waits for /trust.
   const allowShell = !shell.length || c.source !== 'project' || shellTrusted(c, cwd);
@@ -137,7 +145,7 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
     usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
     text += c.body.slice(at, m.index);
     at = m.index + m[0].length;
-    text += await placeholderValue(m, args, words, cwd, allowShell);
+    text += await placeholderValue(m, args, words, cwd, allowShell && !signal?.aborted, signal);
   }
   text += c.body.slice(at);
   if (args && !usesArgs) text += `\n\n${args}`;
@@ -150,10 +158,11 @@ async function placeholderValue(
   words: string[],
   cwd: string,
   allowShell: boolean,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (m[1] !== undefined) {
     if (!allowShell) return '';
-    return `\n\`\`\`\n${(await runShellPart(m[1], args, words, cwd)).slice(0, 20000)}\n\`\`\`\n`;
+    return `\n\`\`\`\n${(await runShellPart(m[1], args, words, cwd, signal)).slice(0, 20000)}\n\`\`\`\n`;
   }
   if (m[2] !== undefined) return words[Number(m[2]) - 1] ?? '';
   if (m[0] === '$ARGUMENTS') return args;
@@ -185,13 +194,20 @@ const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
 
 const run = promisify(execFile);
 
-async function runShellPart(command: string, args: string, words: string[], cwd: string): Promise<string> {
+async function runShellPart(
+  command: string,
+  args: string,
+  words: string[],
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<string> {
   try {
     const r = await run(process.env.SHELL || '/bin/bash', ['-c', command, 'quail', ...words], {
       cwd,
       env: { ...process.env, ARGUMENTS: args },
       timeout: 30000,
       maxBuffer: 5_000_000,
+      signal,
     });
     return (r.stdout + r.stderr).trim();
   } catch (e) {

@@ -17,10 +17,12 @@ export function insertUndoable(
   const page = box.ownerDocument;
   box.setSelectionRange(start, end);
   if (insert.includes('\n')) {
-    const whole = box.value.slice(0, start) + insert + box.value.slice(end);
+    const before = box.value;
+    const whole = before.slice(0, start) + insert + before.slice(end);
     const done = page.execCommand('insertHTML', false, asMarkup(insert));
     if (done && box.value === whole) return true;
-    if (done) page.execCommand('undo');
+    // Only what it did is undone: a browser that says it did and changed nothing would undo the owner's typing.
+    if (box.value !== before) page.execCommand('undo');
     box.setSelectionRange(start, end);
   }
   return page.execCommand('insertText', false, insert);

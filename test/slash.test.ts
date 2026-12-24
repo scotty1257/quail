@@ -57,6 +57,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     abortRef: { current: null },
     drainQueue: vi.fn(),
     enqueue: vi.fn(),
+    written: vi.fn(),
     runTurn: vi.fn(async () => {}),
     submitMessage: vi.fn(async () => {}),
     stdout: process.stdout,

@@ -105,7 +105,9 @@ describe("today's briefing while it gathers its data", () => {
     gathered.resolve('BRIEFING DATA');
     await new Promise((r) => setTimeout(r, 20));
     expect(fake.requests).toHaveLength(0);
-    expect(page.notices()).toEqual([]);
+    expect(page.notices()).toEqual([
+      "You stopped today's briefing while it gathered its data. To try again, choose Today's briefing on the New page.",
+    ]);
     fake.script = [{ content: 'Hello.' }];
     await page.result('turn.submit', { sessionId, text: 'hi' });
     await ended(page, 2);

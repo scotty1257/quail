@@ -193,7 +193,7 @@ export function editEndsOn(text: string, sending: boolean): boolean {
 export interface Held {
   text: string;
   images: string[];
-  /** For a draft set aside, the failed sends that came back to its head (Unsent.returned). */
+  /** The failed sends that came back to its head (Unsent.returned), so one that fails later finds its place. */
   returned?: Unsent['returned'];
 }
 
@@ -345,13 +345,11 @@ function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, b
 
 /** The draft an edit set aside once something late has joined it, as it would have joined the box (mergeLate). */
 function joined(aside: Held, late: Late): Held {
-  const images = late.attached.map((a) => a.data);
-  const { text, returned } = mergeLate({ text: aside.text, attached: [], returned: aside.returned }, late);
-  return {
-    text,
-    images: late.after ? [...aside.images, ...images] : [...images, ...aside.images],
-    ...(returned ? { returned } : {}),
-  };
+  const { text, attached, returned } = mergeLate(
+    { text: aside.text, attached: aside.images, returned: aside.returned },
+    { ...late, attached: late.attached.map((a) => a.data) },
+  );
+  return { text, images: attached, ...(returned ? { returned } : {}) };
 }
 
 /**
@@ -359,7 +357,8 @@ function joined(aside: Held, late: Late): Held {
  * added during the edit after those (an edit can't send them, and they were not the owner's to lose).
  */
 function putBack(editing: Editing, held: Held): Held {
-  return { text: editing.aside.text, images: [...editing.aside.images, ...held.images] };
+  const { text, images, returned } = editing.aside;
+  return { text, images: [...images, ...held.images], ...(returned ? { returned } : {}) };
 }
 
 /** Whether Escape in the composer's dock leaves the edit: one is open and nothing nearer (a menu) used the key. */

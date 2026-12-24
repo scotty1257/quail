@@ -429,6 +429,12 @@ A `queue.updated` event names each of its `items` in `ids`, in the same order. `
 they take the nearest one with the same words, which may be another. An id is good for as long as the conversation stays
 open in the engine that gave it.
 
+A custom command with a shell part, or an MCP prompt, can take a while to write its message, and it keeps its place
+meanwhile. With nothing else running it holds the conversation, as `/compact` does (`busy` in `status.changed`), so a
+message sent after it waits; behind a turn it is in the queue under its line, and `queue.send` answers `busy` for it.
+`turn.interrupt` ends the writing, and the reply to `command.invoke` is then `cancelled`: nothing was sent. When it
+fails, the reply is `invalid` with why, and what waits behind it runs.
+
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those held back by a stop, or waiting when the conversation was last closed. It is
 left out when there are none. In `images` it says how many images each of them has, and leaves it out when none has any.

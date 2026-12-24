@@ -46,6 +46,11 @@ export interface Input {
    * value, and sending one of them lets just those follow it. Not saved: every message that comes back is held.
    */
   heldWith?: symbol;
+  /**
+   * In the queue: a command whose message is still being written (SessionHost.write). It keeps the command's place, and
+   * `text` is empty until then. Aborting it ends the writing.
+   */
+  writing?: AbortController;
 }
 
 /**
@@ -97,11 +102,13 @@ const savedInputSchema = z
 
 /**
  * The messages waiting in a conversation as its saved row holds them (store.saveQueue), or null when none wait. What
- * the hooks said of a message is not kept: they are asked again when it is sent.
+ * the hooks said of a message is not kept: they are asked again when it is sent. A command still being written has no
+ * message to keep.
  */
 export function queueToSave(queue: readonly Input[]): string | null {
-  return queue.length
-    ? JSON.stringify(queue.map(({ hooked: _asked, id: _id, heldWith: _held, ...input }) => input))
+  const written = queue.filter((input) => !input.writing);
+  return written.length
+    ? JSON.stringify(written.map(({ hooked: _asked, id: _id, heldWith: _held, ...input }) => input))
     : null;
 }
 

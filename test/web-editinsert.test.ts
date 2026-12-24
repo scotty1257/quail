@@ -55,6 +55,17 @@ describe('insertUndoable', () => {
     expect(f.box.value).toBe('before old after');
   });
 
+  it('takes nothing back that was typed before when the browser says it inserted the text and did not', () => {
+    const f = field('');
+    f.box.ownerDocument.execCommand('insertText', false, 'typed ');
+    const exec = f.box.ownerDocument.execCommand;
+    f.box.ownerDocument.execCommand = (command, ...rest) => command === 'insertHTML' || exec(command, ...rest);
+    expect(insertUndoable(f.box, { start: 6, end: 6, insert: 'a\nb' })).toBe(true);
+    expect(f.box.value).toBe('typed a\nb');
+    f.undo();
+    expect(f.box.value).toBe('typed ');
+  });
+
   it.each([
     ['changes the text', (text: string) => text.replace(/ {2}/g, ' ')],
     ['refuses it', () => undefined],

@@ -11,6 +11,7 @@ import {
   deleteQuestion,
   editingLine,
   editPlan,
+  type Held,
   leavesEdit,
   type Revising,
   type RevisingEvent,
@@ -221,7 +222,8 @@ export function useRevisions({
 
   /** What the composer holds changed. */
   const onDraftChange = useCallback(
-    (text: string, images: string[]) => step({ type: 'typed', held: { text, images } }),
+    (text: string, images: string[], returned?: Held['returned']) =>
+      step({ type: 'typed', held: { text, images, ...(returned ? { returned } : {}) } }),
     [step],
   );
 
@@ -229,12 +231,12 @@ export function useRevisions({
   // starts listening counts too (a draft can fill it as the page mounts).
   useEffect(() => {
     let last = composer.getSnapshot();
-    onDraftChange(last.text, last.images);
+    onDraftChange(last.text, last.images, last.returned);
     return composer.subscribe(() => {
       const now = composer.getSnapshot();
       if (now.text === last.text && now.images === last.images) return;
       last = now;
-      onDraftChange(now.text, now.images);
+      onDraftChange(now.text, now.images, now.returned);
     });
   }, [composer, onDraftChange]);
 

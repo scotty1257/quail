@@ -223,6 +223,47 @@ describe('an edit the conversation changed under', () => {
   });
 });
 
+describe('messages that fail while an earlier one is edited', () => {
+  const failed = (place: number, text: string): RevisingEvent => ({
+    type: 'late',
+    late: { place, text, attached: [{ id: text, name: text, mime: 'image/png', data: text.toUpperCase() }] },
+  });
+
+  /** Edit pressed, and the box saying it now holds the message's words. */
+  const editOpen = [edit(TWO, 'u1'), typed('Fix the parser')];
+
+  it('come back to the draft in the order they were typed, their pictures too', () => {
+    const { fill } = run([
+      typed('a draft', ['MINE']),
+      ...editOpen,
+      failed(3, 'three'),
+      failed(1, 'one'),
+      failed(2, 'two'),
+      { type: 'cancel' },
+    ]);
+    expect(fill).toMatchObject({
+      text: 'one\n\ntwo\n\nthree\n\na draft',
+      images: ['ONE', 'TWO', 'THREE', 'MINE'],
+    });
+  });
+
+  it('go around one that was back in the box before the edit, and the box knows them all afterwards', () => {
+    const two = { place: 2, text: 'two', images: 1 };
+    const { fill } = run([
+      { type: 'typed', held: { text: 'two', images: ['TWO'], returned: [two] } },
+      ...editOpen,
+      failed(3, 'three'),
+      failed(1, 'one'),
+      { type: 'cancel' },
+    ]);
+    expect(fill).toEqual({
+      text: 'one\n\ntwo\n\nthree',
+      images: ['ONE', 'TWO', 'THREE'],
+      returned: [{ place: 1, text: 'one', images: 1 }, two, { place: 3, text: 'three', images: 1 }],
+    });
+  });
+});
+
 describe('Escape in the composer', () => {
   const editing = run([edit(TWO, 'u1')]).state;
   it('leaves an open edit, unless something nearer used it', () => {

@@ -1,16 +1,18 @@
 import { writeFileSync } from 'node:fs';
-import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../custom/commands';
+import { type CustomCommand, expandCommand, hasShellPart, loadCommands, parseSlash } from '../custom/commands';
 import { ownHelpRows } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../custom/skills';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
+import { INTERRUPTED } from '../interaction/strip';
 import { mcpPromptCommands } from '../mcp';
-import { expandPromptCommand, type PromptCommand } from '../mcp/prompts';
+import { expandPromptCommand, type PromptCommand, promptCommandNamed } from '../mcp/prompts';
 import { flushCapture } from '../memory/capture';
 import { resolvePath } from '../pathutil';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { tildify } from '../util/format';
 import { saveFailure } from '../util/savefailure';
+import { unlessStopped } from '../util/unlessstopped';
 import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
 import type { ConflictChoice, ConflictOption } from './conflict';
@@ -19,6 +21,7 @@ import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
+import type { Phase } from './turn';
 
 export {
   type EditPrompt,
@@ -155,14 +158,11 @@ export function commandHostFor(
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
     working: async (phase, run) => {
       const stop = new AbortController();
-      h.abortRef.current = stop;
-      h.setBusy(true);
-      h.setPhase(phase);
+      holdFor(h, stop, phase);
       try {
         return await run(stop.signal);
       } finally {
-        if (h.abortRef.current === stop) h.abortRef.current = null;
-        h.setBusy(false);
+        release(h, stop);
         h.drainQueue();
       }
     },
@@ -238,32 +238,19 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const arg = args.trim();
   const rest = arg ? arg.split(/\s+/) : [];
   const { s, notice } = host;
-  /** Starts the turn a command's text makes, or queues it if quail is busy now, when the text is ready. */
-  const send = (run: Followup) => {
-    if (host.busy()) host.enqueue(run);
-    else void host.runTurn(run.text, run);
-  };
 
+  const typed = { display: line, typed: line, line };
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
   if (customCmd && !findCommand(cmd)) {
-    const expanded = await expandCommand(customCmd, args, s.cwd);
-    if (expanded.notice) notice(expanded.notice, 'warn');
-    const { model, think } = customCmd;
-    return send({ text: expanded.text, display: line, typed: line, line, model, think });
+    const run = { ...typed, model: customCmd.model, think: customCmd.think };
+    if (hasShellPart(customCmd)) return write(host, run, (signal) => expandCommand(customCmd, args, s.cwd, signal));
+    return send(host, { ...run, text: (await expandCommand(customCmd, args, s.cwd)).text });
   }
   const skill = slashSkill(cmd, s.cwd);
-  if (skill) {
-    return send({ text: skillMessage(skill, args), display: line, typed: line, line });
-  }
-  const prompt = await expandPromptCommand(line, mcpPromptCommands());
-  if (prompt) {
-    if ('error' in prompt) {
-      notice(prompt.error, 'warn');
-      return;
-    }
-    return send({ text: prompt.text, display: line, typed: line, line });
-  }
+  if (skill) return send(host, { ...typed, text: skillMessage(skill, args) });
+  const prompt = promptCommandNamed(cmd, mcpPromptCommands());
+  if (prompt) return write(host, typed, (signal) => expandPromptCommand(prompt, args, signal));
 
   const command = findCommand(cmd);
   if (host.busy() && command?.waitsForIdle) {
@@ -275,6 +262,54 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     return;
   }
   await command.run({ ...host, cmd, args, arg, rest });
+}
+
+type Held = Pick<SlashHost, 'abortRef' | 'setBusy' | 'setPhase'>;
+
+/** A command holds the conversation while it works, until `release`: quail is busy, and Esc aborts `stop`. */
+export function holdFor(host: Held, stop: AbortController, phase: Phase): void {
+  host.abortRef.current = stop;
+  host.setBusy(true);
+  host.setPhase(phase);
+}
+
+function release(host: Held, stop: AbortController): void {
+  if (host.abortRef.current === stop) host.abortRef.current = null;
+  host.setBusy(false);
+}
+
+/** Runs a command's message as a turn, after whatever runs now. */
+function send(host: SlashHost, f: Followup): void {
+  if (host.busy()) host.enqueue(f);
+  else void host.runTurn(f.text, f);
+}
+
+/**
+ * Writes the message of a command that takes a moment, and runs it in the place the command was typed: what is typed
+ * meanwhile waits behind it. With nothing running the command holds the conversation, so Esc stops it; else its line
+ * waits among the follow-ups, and holds the conversation once its turn comes (drainNext). A command that fails or is
+ * stopped gives its place up, and what waits goes on, as after a turn.
+ */
+async function write(
+  host: SlashHost,
+  typed: Omit<Followup, 'text'>,
+  work: (signal: AbortSignal) => Promise<{ text: string; notice?: string } | { error: string }>,
+): Promise<void> {
+  const writing = new AbortController();
+  if (host.busy()) host.enqueue({ ...typed, text: '', writing });
+  else holdFor(host, writing, 'preparing');
+  const written = await unlessStopped(writing.signal, () => work(writing.signal)).catch((e: Error) => ({
+    error: e.message,
+  }));
+  const f = written && 'text' in written ? { ...typed, text: written.text } : undefined;
+  const next = host.abortRef.current === writing;
+  if (written && 'error' in written) host.notice(written.error, 'warn');
+  else if (written?.notice) host.notice(written.notice, 'warn');
+  else if (!written && next) host.notice(INTERRUPTED, 'warn');
+  if (!next) return host.written(writing, f);
+  release(host, writing);
+  if (f) void host.runTurn(f.text, f);
+  else host.drainQueue();
 }
 
 /** The skill a typed word runs, unless a built-in or custom command takes its name. */

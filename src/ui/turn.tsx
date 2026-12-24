@@ -24,7 +24,7 @@ import type { Transcript } from './transcript';
 import { rowsNear } from './viewport';
 
 /** What the running turn is doing, for the spinner's label. */
-export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering';
+export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'preparing' | 'remembering';
 
 /** The tool call in progress, shown as a live line with its latest output. */
 export interface RunningTool {
@@ -86,6 +86,7 @@ export function spinnerLabel(phase: Phase, verb: string): string {
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
+  if (phase === 'preparing') return 'Preparing the command';
   if (phase === 'remembering') return 'Looking for things worth remembering';
   return verb;
 }
@@ -176,6 +177,15 @@ export function useTurn({
   const [verbNote, setVerbNote] = useState<string | undefined>(undefined);
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  /** Quail starts or ends work that is no turn (/compact, a command being prepared): the clock starts from now. */
+  function setWorking(on: boolean) {
+    if (on) {
+      setTurnStart(Date.now());
+      setTurnOut({ tokens: 0, tools: 0 });
+    }
+    setBusy(on);
+  }
 
   // ── one conversation turn ─────────────────────────────────────────────────
   async function runTurn(text: string, opts: TurnOptions = {}) {
@@ -459,7 +469,7 @@ export function useTurn({
   return {
     busy,
     isBusy,
-    setBusy,
+    setBusy: setWorking,
     phase,
     setPhase,
     approval,

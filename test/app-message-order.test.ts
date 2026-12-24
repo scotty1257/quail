@@ -185,18 +185,19 @@ describe('what is sent in the moment between a turn and the queued message after
     }
   });
 
-  it('starts no second turn when a custom command is ready while another message is answered', async () => {
+  it('starts no second turn when a custom command is ready while the message before it is answered', async () => {
     mkdirSync(`${dir}/commands`, { recursive: true });
     writeFileSync(`${dir}/commands/slow.md`, 'Do !`until [ -f gate ]; do sleep 0.05; done; echo first`');
     const answer = held();
     fake.responder = () => ({ content: 'Done.', until: answer.until });
     const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
     try {
-      await a.press('/slow\r');
       await a.press('second\r');
       await until(() => !!said('second'), 'the message');
-      writeFileSync(`${a.cwd}/gate`, '');
+      await a.press('/slow\r');
       await until(() => a.has('queued: /slow'), 'the command to wait');
+      writeFileSync(`${a.cwd}/gate`, '');
+      await wait(200);
       expect(said('first')).toBeUndefined();
       answer.release();
       await until(() => !!said('first'), 'the command');
