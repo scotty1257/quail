@@ -697,6 +697,50 @@ describe('session host', () => {
     expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['aGVsbG8=']);
   });
 
+  describe('images sent with a custom command (protocol 1.25)', () => {
+    const lastImages = (request: unknown) =>
+      (request as { messages: { role: string; images?: string[] }[] }).messages.filter((m) => m.role === 'user').at(-1)
+        ?.images;
+
+    beforeEach(() => {
+      const config = mkdtempSync(join(tmpdir(), 'quail-desktop-command-'));
+      vi.stubEnv('QUAIL_CONFIG_DIR', config);
+      mkdirSync(join(config, 'commands'));
+      writeFileSync(join(config, 'commands', 'describe.md'), 'Describe what you see. $ARGUMENTS');
+      fake.capabilities = ['completion', 'tools', 'vision'];
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('go to the model with the turn the command starts, which the reply names', async () => {
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      fake.script = [{ content: 'A cat.' }];
+      const inv = request('command.invoke', { sessionId, line: '/describe in detail', images: ['aGVsbG8='] });
+      await host.handle(inv);
+      const started = (await waitForController('turn.started')) as { turnId: string };
+      expect(replyFor(inv.requestId)).toMatchObject({
+        ok: true,
+        result: { ran: true, turn: true, turnId: started.turnId },
+      });
+      await waitForController('turn.ended');
+      expect(lastImages(fake.requests[0])).toEqual(['aGVsbG8=']);
+    });
+
+    it('wait in the queue with it, and come back with it when it is taken back', async () => {
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      fake.script = [{ content: 'one two three four five', delayMs: 20 }];
+      await submit(sessionId, 'first');
+      const inv = request('command.invoke', { sessionId, line: '/describe', images: ['aGVsbG8='] });
+      await host.handle(inv);
+      expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
+      const recall = request('queue.recall', { sessionId });
+      await host.handle(recall);
+      expect(replyFor(recall.requestId)).toMatchObject({
+        ok: true,
+        result: { text: '/describe', images: ['aGVsbG8='] },
+      });
+    });
+  });
+
   it('tells the client the status changed when command.invoke runs /model <id>, so its model button follows', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const before = controllers('status.changed').length;

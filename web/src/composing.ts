@@ -1,7 +1,14 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { routeInput } from '../../src/interaction/input';
 import { type Attachment, attachmentFrom, type Picture } from './attachment';
-import { type CommandEntry, completeMention, mentionAt, queuedRecall, recalledFrom, sendLine } from './composer';
+import {
+  type CommandEntry,
+  completeMention,
+  mentionAt,
+  queuedRecall,
+  recalledFrom,
+  sendLine,
+  takesNoImages,
+} from './composer';
 import { type Connection, untilAnswered } from './connection';
 import { type Draft, filledImages, filledText, subscribeDraft, takeDraft } from './draft';
 import { recalledSent, rememberSent, type SentHandle } from './sent';
@@ -363,8 +370,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const editing = diverted !== undefined;
     const to = diverted ?? ctx.onSend;
     const taken = deps.onSending?.();
-    const remembers = sessionId && !to && images.length > 0 && routeInput(line).kind === 'message';
-    const remembered = remembers ? sent.remember(sessionId, line, images) : undefined;
+    const remembered = sessionId && !to && images.length > 0 ? sent.remember(sessionId, line, images) : undefined;
     let reply: Record<string, unknown>;
     try {
       if (to) {
@@ -418,9 +424,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async submit() {
       const line = snap.text.trim();
       if (!line || ctx.held) return;
-      const images = snap.images;
+      // Home and Edit take the line themselves, images included.
+      const keepsImages = !diverted && !ctx.onSend && takesNoImages(line);
+      const images = keepsImages ? [] : snap.images;
       // Cleared before anything else, so a second Enter finds the box empty and sends nothing.
-      change({ text: '', attached: [], menu: 'none', sends: snap.sends + 1 });
+      change({ text: '', attached: keepsImages ? snap.attached : [], menu: 'none', sends: snap.sends + 1 });
       looks += 1;
       // The send starts first: a divert (Edit) hears it before it hears the box empty.
       const delivering = deliver(line, images, ctx.busy);
@@ -567,7 +575,9 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         if (!draft) return;
         if (!draft.send) return fill(draft, draft);
         shown.focus();
-        defer(() => void deliver(draft.text, draft.images, ctx.busy));
+        const keepsImages = takesNoImages(draft.text);
+        if (keepsImages) join({ text: '', attached: made(draft.images, snap.attached.length), after: true });
+        defer(() => void deliver(draft.text, keepsImages ? [] : draft.images, ctx.busy));
       };
       take();
       const stop = drafts.subscribe(take);

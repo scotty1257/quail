@@ -107,16 +107,34 @@ describe('sending a line', () => {
     ]);
   });
 
-  it('sends its images with a message, and none with a command', async () => {
+  it('sends its images with a message, and with a command of your own', async () => {
     const p = composer();
     p.c.fill({ text: 'look', images: ['aGk='] });
     await p.c.submit();
-    p.c.fill({ text: '/model', images: ['aGk='] });
+    p.c.fill({ text: '/describe in detail', images: ['aGk='] });
     await p.c.submit();
     expect(p.calls.filter(([m]) => m !== 'command.list')).toEqual([
       ['turn.submit', { sessionId: 's1', text: 'look', images: ['aGk='] }],
-      ['command.invoke', { sessionId: 's1', line: '/model' }],
+      ['command.invoke', { sessionId: 's1', line: '/describe in detail', images: ['aGk='] }],
     ]);
+    expect(p.snap().images).toEqual([]);
+  });
+
+  it('keeps its images in the box when the command is one of quail’s own, which takes none', async () => {
+    const p = composer();
+    p.c.fill({ text: '/model', images: ['aGk='] });
+    const sending = p.c.submit();
+    expect(p.snap()).toMatchObject({ text: '', images: ['aGk='] });
+    await sending;
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/model' }]);
+    expect(p.snap().images).toEqual(['aGk=']);
+  });
+
+  it('gives a command of your own back with its images when it is refused', async () => {
+    const p = composer({ answer: () => Promise.reject(new Error('Unknown command /descibe.')) });
+    p.c.fill({ text: '/descibe', images: ['aGk='] });
+    await p.c.submit();
+    expect(p.snap()).toMatchObject({ text: '/descibe', images: ['aGk='] });
   });
 
   it("hands the line to the page's own send when it has one, and sends nothing to a conversation", async () => {
@@ -238,7 +256,14 @@ describe("a message's images on their way to the transcript", () => {
     expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).get('a:1')).toBeUndefined();
   });
 
-  it("are not remembered for a command, or when the page's own send takes the line", async () => {
+  it('are bound to the turn a command of your own started, though the message shows other words', async () => {
+    const p = composer({ ctx: { sessionId: 'c-own' }, answer: () => ({ ran: true, turn: true, turnId: 't3' }) });
+    p.c.fill({ text: '/describe', images: ['AAA'] });
+    await p.c.submit();
+    expect(sentImages('c-own', [user('t3:1', 'Describe what you see.', 't3')]).get('t3:1')).toEqual(['AAA']);
+  });
+
+  it("are not remembered for one of quail's own commands, or when the page's own send takes the line", async () => {
     const p = composer({ ctx: { sessionId: 'c-cmd' }, answer: () => ({ turnId: 't1' }) });
     p.c.fill({ text: '/model', images: ['AAA'] });
     await p.c.submit();
@@ -290,6 +315,14 @@ describe('a draft waiting for the composer', () => {
     connected.push(p.c.connect({ focus: () => {} }));
     await tick();
     expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it("leaves its images in the box when home's first line is one of quail's own commands", async () => {
+    setDraft('/model', 's1', { send: true, images: ['aGk='] });
+    const p = composer();
+    await tick();
+    expect(p.sent('command.invoke')).toEqual([{ sessionId: 's1', line: '/model' }]);
+    expect(p.snap()).toMatchObject({ text: '', images: ['aGk='] });
   });
 
   it("is left for its own conversation's composer, and a suggestion fills whichever box takes it", async () => {

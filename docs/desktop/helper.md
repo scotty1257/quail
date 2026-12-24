@@ -361,6 +361,13 @@ many memories as fit in one frame, newest first, and says in `more` how many old
 them all has no `more`. `after`, the uid of the last memory a reply gave, asks for the ones that follow it, with the same
 `kind`, `query` and `entity`. A uid no memory has is `notFound`.
 
+## Protocol 1.25
+
+1.25 adds one optional parameter and one optional field to `command.invoke`, and changes no earlier shape. `images` go
+to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
+commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
+names it in `turnId`; without one, the command waits in the queue.
+
 A `queue.updated` event says in `forOwner` which of its `items`, by their places from 0, go only when a client sends one
 (`queue.send`), whatever turn ends: those that were waiting when the conversation was last closed. It is left out when
 there are none.

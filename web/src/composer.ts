@@ -1,3 +1,4 @@
+import { descriptorFor } from '../../src/interaction/commands';
 import { routeInput } from '../../src/interaction/input';
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
@@ -271,9 +272,17 @@ export const BANG_REFUSAL =
   'Running a shell command with ! works in the terminal, not in the browser. Your text is still in the box. Ask Quail to run it instead, and you will get to approve it.';
 
 /**
+ * Whether a line runs one of quail's own commands (/model), which take no images: what is attached stays in the box for
+ * the next message. A custom command, a skill or an MCP prompt starts a turn, and the images go with it.
+ */
+export function takesNoImages(line: string): boolean {
+  return routeInput(line).kind === 'slash' && descriptorFor(line.trim().split(/\s/)[0]) !== undefined;
+}
+
+/**
  * Sends a line to a conversation as the terminal reads it (routeInput): a command runs as a command, a path or `//`
- * line is a message like any other, and a message goes to the model with its images and, while a turn runs, the flag
- * that queues it. `!cmd` is refused: the engine has no way to run an owner's shell line, and sending it to the model
+ * line is a message like any other, and either goes with its images (see takesNoImages); a message sent while a turn
+ * runs has the flag that queues it. `!cmd` is refused: the engine has no way to run an owner's shell line, and sending it to the model
  * as text would pass it off as a message; the error keeps the text in the box. The home page's first line goes through
  * here too, so both split a line the same way.
  */
@@ -284,16 +293,17 @@ export function sendLine(
   o: { images?: string[]; queue?: boolean } = {},
 ): Promise<Record<string, unknown>> {
   const route = routeInput(line);
+  const images = o.images?.length ? { images: o.images } : {};
   if (route.kind === 'shell') return Promise.reject(new Error(BANG_REFUSAL));
   if (route.kind === 'slash') {
     // /model save moves a mode's default, so the list home remembers (with each mode's default) is read again.
     if (changesDefaults(line)) forgetModels();
-    return connection.request('command.invoke', { sessionId, line });
+    return connection.request('command.invoke', { sessionId, line, ...images });
   }
   return connection.request('turn.submit', {
     sessionId,
     text: line,
-    ...(o.images?.length ? { images: o.images } : {}),
+    ...images,
     ...(o.queue ? { queue: true } : {}),
   });
 }

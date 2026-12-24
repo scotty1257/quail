@@ -121,7 +121,11 @@ export const methodSchemas = {
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   /** With a `sessionId` (1.16), the reply's `own` list adds that conversation's project commands and skills. */
   'command.list': z.strictObject({ sessionId: sessionId.optional() }),
-  'command.invoke': z.strictObject({ sessionId, line: z.string() }),
+  /**
+   * `images` (1.25) go with the turn a custom command, a skill or an MCP prompt starts. Quail's own commands take none,
+   * so a client keeps them for the message after one of those.
+   */
+  'command.invoke': z.strictObject({ sessionId, line: z.string(), images: z.array(z.string()).optional() }),
   /**
    * Hub (1.1): follow a conversation the hub is running, from the frame after `afterSeq`. The reply is a snapshot;
    * the missed frames follow it, or, when the hub no longer holds them, `reset: true` and a replay of the saved

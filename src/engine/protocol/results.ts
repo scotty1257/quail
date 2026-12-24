@@ -304,8 +304,11 @@ export type MethodResults = {
    * terminal's /help order: the user's and plugins' always, and the project's for the conversation `sessionId` names.
    */
   'command.list': { commands: CommandEntry[]; own?: OwnCommand[] };
-  /** `turn` when the command became a turn (a custom command, a skill, an MCP prompt). */
-  'command.invoke': { ran: true; turn?: true };
+  /**
+   * `turn` when the command became a turn (a custom command, a skill, an MCP prompt), and `turnId` (1.25) that turn's
+   * id, unless it waits in the queue.
+   */
+  'command.invoke': { ran: true; turn?: true; turnId?: string };
   'session.attach': AttachResult;
   /** `userName` (1.22) is what the owner's config says to call them; left out when it is not set. */
   'session.live': { sessions: LiveSession[]; roots: string[]; userName?: string };

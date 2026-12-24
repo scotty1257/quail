@@ -360,7 +360,7 @@ export class SessionHost {
       case 'queue.send':
         return this.sendQueued(live, frame.params, sender);
       case 'command.invoke':
-        return this.invoke(live, frame.params.line, sender, frame.requestId);
+        return this.invoke(live, frame.params, sender, frame.requestId);
       case 'prompt.answer':
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
       case 'viewer.snapshot':
@@ -580,8 +580,11 @@ export class SessionHost {
     return turn;
   }
 
-  /** Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. */
-  private startTurn(live: Live, input: Input): void {
+  /**
+   * Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. Returns the
+   * turn's id, or undefined when the message waits.
+   */
+  private startTurn(live: Live, input: Input): string | undefined {
     if (held(live)) {
       live.queue.push(input);
       this.queueChanged(live);
@@ -589,6 +592,7 @@ export class SessionHost {
     }
     const turn = this.newTurn(live);
     turn.done = this.runTurn(live, turn, input);
+    return turn.turnId;
   }
 
   /**
@@ -645,9 +649,15 @@ export class SessionHost {
   /**
    * Run a slash command typed in a client. Built-ins run against a CommandHost made of protocol frames; a custom
    * command, a skill or an MCP prompt becomes a turn, as in the terminal. The reply comes when the command is done, so
-   * a command that asks (prompt.requested) replies after the owner answers.
+   * a command that asks (prompt.requested) replies after the owner answers. Images go with the turn; a built-in takes
+   * none.
    */
-  private async invoke(live: Live, line: string, sender: Sender, requestId: string): Promise<Served> {
+  private async invoke(
+    live: Live,
+    { line, images }: Pick<Input, 'images'> & { line: string },
+    sender: Sender,
+    requestId: string,
+  ): Promise<Served> {
     const { cmd, args } = parseSlash(line);
     // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
     if (cmd === '/resume' || cmd === '/sessions')
@@ -661,22 +671,21 @@ export class SessionHost {
     const skill = custom
       ? undefined
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
-    if (!custom && !skill) return this.invokePrompt(live, line, cmd);
+    if (!custom && !skill) return this.invokePrompt(live, line, cmd, images);
     let text: string;
     if (custom) {
       const expanded = await expandCommand(custom, args, cwd);
       if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
       text = expanded.text;
     } else text = skillMessage(skill!, args);
-    this.startTurn(live, { text, line });
-    return ok<'command.invoke'>({ ran: true, turn: true });
+    return this.startCommand(live, { text, line, images });
   }
 
   /**
    * Run an MCP prompt command (`/<server>:<prompt>`): the fetched prompt becomes a turn. A usage error or the server's
    * own error is the reply, and no turn starts.
    */
-  private async invokePrompt(live: Live, line: string, cmd: string): Promise<Served> {
+  private async invokePrompt(live: Live, line: string, cmd: string, images?: string[]): Promise<Served> {
     const prompt = await expandPromptCommand(line, mcpPromptCommands());
     // A project skill waiting for /trust is named, not unknown: /help may have listed it before it was edited.
     const cwd = live.session.cwd;
@@ -686,8 +695,13 @@ export class SessionHost {
         waitingSkillNotice(cmd, scanSkills(cwd).waiting, cwd) ?? `Unknown command ${cmd}. Type /help for the list.`,
       );
     if ('error' in prompt) return failure('invalid', prompt.error);
-    this.startTurn(live, { text: prompt.text, line });
-    return ok<'command.invoke'>({ ran: true, turn: true });
+    return this.startCommand(live, { text: prompt.text, line, images });
+  }
+
+  /** Runs what a command of the owner's wrote as a turn, or queues it, and says which. */
+  private startCommand(live: Live, input: Input): Served {
+    const turnId = this.startTurn(live, input);
+    return ok<'command.invoke'>({ ran: true, turn: true, ...optional({ turnId }) });
   }
 
   /** Settle a waiting prompt with the owner's choice. Only an offered value is accepted; null cancels. */
@@ -771,7 +785,7 @@ export class SessionHost {
         if (how === 'replay') this.replayInto(live);
       },
       refresh: () => this.statusChanged(live),
-      submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
+      submit: async (text, o) => void this.startTurn(live, { text, images: o?.images }),
       prepare: async (text, o) => {
         // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
@@ -781,7 +795,7 @@ export class SessionHost {
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords } = ready;
         const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread };
-        return { send: () => this.startTurn(live, input) };
+        return { send: () => void this.startTurn(live, input) };
       },
       setAuto: (on) => {
         live.session.auto = on;
