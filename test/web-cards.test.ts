@@ -21,7 +21,7 @@ import {
 } from '../web/src/cards';
 import { type Connection, type EventFrame, RequestError } from '../web/src/connection';
 import { type TickTodo, tickTodo } from '../web/src/ticks';
-import { declared } from './css';
+import { CSS, declared, decls, rulesOf } from './css';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
 /** Thursday 24 December 2026, 20:42:45 UTC: 45 seconds in, which a zone's difference must not turn into a minute. */
@@ -517,6 +517,20 @@ describe('the cards as drawn', () => {
     expect(node.querySelectorAll('tr')[1].textContent).toContain('Ohio');
   });
 
+  it('brings a column’s button wholly into view when the keyboard reaches it, and not under a press', async () => {
+    const node = await mount(STATES);
+    const birds = button(node, 'Birds');
+    const shown = vi.spyOn(birds, 'scrollIntoView');
+    const keyboard = vi.spyOn(birds, 'matches').mockReturnValue(false);
+    // A press that moved the button from under the pointer would be lost.
+    await act(async () => birds.focus());
+    expect(shown).not.toHaveBeenCalled();
+    await act(async () => birds.blur());
+    keyboard.mockRestore();
+    await act(async () => birds.focus());
+    expect(shown).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' });
+  });
+
   it('opens a long table and folds it back, on one button', async () => {
     const node = await mount(many(30));
     const toggle = button(node, 'Show all 30 rows');
@@ -602,6 +616,39 @@ describe('the cards as drawn', () => {
     expect(box.getAttribute('aria-disabled')).toBe('true');
     await press(box);
     expect(onTick).toHaveBeenCalledTimes(2);
+  });
+
+  it('announces a todo that is gone once, on the card that was pressed, and only shows it on the others', async () => {
+    const onTick: TickTodo = async () => 'gone';
+    const [pressed, other] = [await mount({ ...FEED }, { onTick }), await mount({ ...FEED }, { onTick })];
+    await press(boxOf(pressed));
+    const announced = (node: FakeNode) => node.querySelector('[role="status"]')?.textContent;
+    expect([announced(pressed), announced(other)]).toEqual([TODO_GONE, '']);
+    // Drawn again, as after an Edit or a fold: the words are there and there is nothing new to announce.
+    const again = await mount({ ...FEED }, { onTick });
+    expect(announced(again)).toBe('');
+    for (const node of [pressed, other, again]) {
+      expect(node.textContent.split(TODO_GONE)).toHaveLength(2);
+      expect(boxOf(node).getAttribute('aria-disabled')).toBe('true');
+    }
+  });
+
+  it('gives every list whose markers are styled away its role, which Safari drops with them', () => {
+    const line = { expression: '1+1', result: '2' };
+    const cards: CardProps['card'][] = [
+      FEED,
+      { ...FEED, of: 'notes' },
+      { kind: 'pages', pages: [PAGE, PAGE] },
+      { kind: 'calc', lines: [line, line] },
+      { kind: 'matches', files: [{ path: 'a.ts', hits: [{ line: 1, text: 'x' }] }], total: 1 },
+      { kind: 'problems', items: [{ file: 'a', severity: 'error', message: 'No' }] },
+      { kind: 'clock', at: AT, zones: [{ label: 'Portland', timeZone: 'America/Los_Angeles' }] },
+    ];
+    for (const card of cards) {
+      const lists = draw(card).match(/<[uo]l[^>]*>/g) ?? [];
+      expect(lists, card.kind).toHaveLength(1);
+      expect(lists[0], card.kind).toContain('role="list"');
+    }
   });
 
   it('puts a tick back when the engine refuses it, says why, and keeps the focus on the box', async () => {
@@ -933,6 +980,39 @@ describe('the cards’ stylesheet', () => {
     expect(declared(`${shell} ${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBe('0');
     expect(declared(`${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBeUndefined();
     expect(declared(`${shell} ${search} .tool-detail`, 'flex-shrink')).toBeUndefined();
+  });
+
+  it('caps a narrow table’s held column, header and cells alike, and keeps the focus clear of all of it', () => {
+    const narrow = '.tool-card[data-narrow]';
+    const widest = 'calc(var(--spacing-8) * 4)';
+    for (const part of [`${narrow} .card-table-first`, `${narrow} .card-table th:first-child .card-sort-name`]) {
+      expect(declared(part, 'max-width'), part).toBe(widest);
+      expect(declared(part, 'width'), part).toBe('max-content');
+    }
+    // The cap, the padding on either side of it and the line at its end.
+    expect(declared(`${narrow} .card-table`, 'scroll-padding-inline-start')).toBe(
+      'calc(var(--spacing-8) * 4 + var(--card-inset) + var(--spacing-3) + var(--border-width))',
+    );
+  });
+
+  it('draws a todo’s box in the system’s colours when those are forced, where its own three become one', () => {
+    const forced = rulesOf(CSS).filter((r) => r.at.includes('@media (forced-colors: active)'));
+    const colourOf = (selector: string) =>
+      forced.filter((r) => r.selectors.includes(selector)).flatMap((r) => decls(r.body).map(([, v]) => v));
+    for (const box of ['.card-tick', '.card-tick[data-done]']) {
+      expect(colourOf(box), box).toEqual(['CanvasText']);
+      expect(colourOf(`${box}::before`), box).toEqual(['Canvas']);
+    }
+    expect(colourOf('.card-tick > svg')).toEqual(['auto']);
+  });
+
+  it('draws a line on the start of every clock on both axes, and clips those at the card’s edge', () => {
+    // However many clocks fit on a row, only the lines between two of them are left.
+    for (const side of ['block', 'inline']) {
+      expect(declared('.card-clock-zone', `border-${side}-start`), side).toBe('var(--card-line)');
+      expect(declared('.card-clock-zone', `margin-${side}-start`), side).toBe('calc(var(--border-width) * -1)');
+    }
+    expect(declared('.card-clock', 'overflow')).toBe('hidden');
   });
 
   it('fades the end of what scrolls sideways only while it is marked as having more', () => {

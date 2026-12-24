@@ -4,7 +4,7 @@ import { type ListItemView, listView, TODO_GONE } from '../cards';
 import { Check, WarningTriangle } from '../icons';
 import { type Ticks, type TickTodo, type TodoTick, TodoTicks, ticksOf } from '../ticks';
 import type { CardClock } from '../weather';
-import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
+import { CardFrame, CardHead, type CardSlot, LeftOut, LIST_ROLE } from './CardFrame';
 
 /** The card with what became of its todos since. One the reader ticked last is not the one quail just touched any more. */
 function withTicks(card: ListCard, ticks: Ticks): ListCard {
@@ -56,19 +56,21 @@ function TodoBox({ item, gone, onTick }: { item: ListItemView; gone: boolean; on
 /**
  * A todo's row. One whose box can be pressed always has its status, empty until a tick went wrong or the todo turned
  * out to be gone: a screen reader announces a change to an element it already knows, and may miss one that arrives
- * with its text. "Saving…" is there from the start too, unseen, so its row keeps its shape when it shows.
+ * with its text. A todo found to be gone is announced on the card that was `pressed`; every other card that has it
+ * shows the same words without a status, or they would be read out once for each. "Saving…" is there from the start
+ * too, unseen, so its row keeps its shape when it shows.
  */
 function TodoRow({
   item,
   gone,
   tick,
-  problem,
+  pressed,
   onTick,
 }: {
   item: ListItemView;
   gone: boolean;
   tick?: TodoTick;
-  problem?: string;
+  pressed: boolean;
   onTick?: () => void;
 }): ReactNode {
   return (
@@ -92,8 +94,9 @@ function TodoRow({
         <>
           <span className="card-todo-saving">Saving…</span>
           <span className="card-todo-gone" role="status">
-            {gone ? TODO_GONE : problem}
+            {pressed && (gone ? TODO_GONE : tick?.problem)}
           </span>
+          {gone && !pressed && <span className="card-todo-gone">{TODO_GONE}</span>}
         </>
       )}
     </li>
@@ -138,7 +141,7 @@ export function ListCardView({
     <CardFrame name={view.title} slot={slot} foot={view.left && <LeftOut text={view.left} />}>
       <CardHead title={view.title} count={now.count} />
       {view.none && <p className="card-list-none">{view.none}</p>}
-      <ul className="card-list">
+      <ul className="card-list" role={LIST_ROLE}>
         {view.items.map((given) => {
           const item = drawn.get(given.id) ?? given;
           if (card.of !== 'todos') return <SavedRow key={given.id} item={item} />;
@@ -150,7 +153,7 @@ export function ListCardView({
               item={item}
               gone={gone}
               tick={tick}
-              problem={tick?.on === card ? tick.problem : undefined}
+              pressed={tick?.on === card}
               onTick={onTick && (() => void kept.toggle(item.id, item.done, card))}
             />
           );

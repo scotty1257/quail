@@ -48,8 +48,9 @@ export interface TodoTick {
   waiting?: true;
   /** The answer is taking long enough to say so. */
   slow?: true;
-  /** Why the last tick was taken back, in a sentence or two for the owner, and the card it was made on. */
+  /** Why the last tick was taken back, in a sentence or two for the owner. */
   problem?: string;
+  /** The card pressed, when the tick was taken back or its todo is gone: that card alone announces it. */
   on?: ListCard;
 }
 
@@ -94,7 +95,7 @@ export class TodoTicks {
     const slow = setTimeout(() => this.put(id, { ...this.ticks.get(id), slow: true }), SLOW_MS);
     try {
       const answer = await this.tick(id, !was);
-      this.put(id, answer === 'gone' ? { done: answer } : this.latest(id, answer));
+      this.put(id, answer === 'gone' ? { done: answer, on } : this.latest(id, answer));
     } catch (e) {
       const { done, at, told } = this.latest(id, before);
       this.put(id, { done, at, told, problem: tickProblem(e), on });

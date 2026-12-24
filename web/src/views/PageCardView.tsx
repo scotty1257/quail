@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { PageCard } from '../../../src/interaction/card';
 import { type PageView, pageView } from '../cards';
-import { CardFrame, CardHead, type CardSlot } from './CardFrame';
+import { CardFrame, CardHead, type CardSlot, LIST_ROLE } from './CardFrame';
 
 /** One page: its title, which opens it, what it is about, and its site, length and date. */
 function PageRow({ page }: { page: PageView }): ReactNode {
@@ -50,7 +50,7 @@ export function PageCardView({
   return (
     <CardFrame name={title} slot={slot}>
       <CardHead title={title} />
-      <ul className="card-pages">
+      <ul className="card-pages" role={LIST_ROLE}>
         {views.map((page, i) => (
           <li key={i} className="card-page">
             <PageRow page={page} />

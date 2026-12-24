@@ -3,7 +3,7 @@ import type { CalcCard } from '../../../src/interaction/card';
 import { calcView } from '../cards';
 import { MathView } from '../math';
 import { useSidewaysRoom } from '../usemore';
-import { CardFrame, type CardSlot, LeftOut } from './CardFrame';
+import { CardFrame, type CardSlot, LeftOut, LIST_ROLE } from './CardFrame';
 
 /** What was worked out, on one line: one wider than its card scrolls, and then the keyboard can reach it too. */
 function Expression({ tex }: { tex: string }): ReactNode {
@@ -27,7 +27,7 @@ export function CalcCardView({ card, slot }: { card: CalcCard; slot: CardSlot })
   const view = useMemo(() => calcView(card), [card]);
   return (
     <CardFrame name={view.name} slot={slot} foot={view.left && <LeftOut text={view.left} />}>
-      <ol className="card-calc" data-many={view.lines.length > 1 ? '' : undefined}>
+      <ol className="card-calc" role={LIST_ROLE} data-many={view.lines.length > 1 ? '' : undefined}>
         {view.lines.map((line, i) => (
           <li key={i} className="card-calc-line">
             <Expression tex={line.expression} />
