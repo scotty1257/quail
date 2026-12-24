@@ -91,7 +91,7 @@ describe('deleting a conversation in which messages still wait (#514)', () => {
     );
     expect(await printed('rm', 'aaaa')).toBe(
       'Deleted 1 session.\n4 messages were still waiting there, not sent:\n' +
-        '/review staged\nWhat is this? (with 1 image)\n(2 images)\nred [31mtext\n',
+        '/review staged\nWhat is this? (with 1 image)\n(2 images)\nred text\n',
     );
   });
 

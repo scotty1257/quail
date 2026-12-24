@@ -1,4 +1,5 @@
 import type { Think } from '../llm/backend';
+import { promptText } from '../util/text';
 
 /** What a follow-up waits for before it can be sent. */
 export interface Readying {
@@ -159,11 +160,11 @@ export function drainNext(
 
 /**
  * What quail says as it exits about follow-ups it never sent, or undefined when there were none: the whole text of
- * each, unshortened, since this is the last place it can be copied from. Control characters a paste brought in are left
- * out: this goes straight to the terminal, not through Ink.
+ * each, unshortened, since this is the last place it can be copied from. It goes straight to the terminal, not through
+ * Ink, and a text can come from the history or a saved message, so it is read as a paste into the prompt is (promptText).
  */
 export function unsentNote(waiting: readonly string[]): string | undefined {
   if (!waiting.length) return undefined;
-  const text = waiting.join('\n').replace(/[^\P{Cc}\n\t]/gu, '');
+  const text = promptText(waiting.join('\n'));
   return text.includes('\n') ? `not sent:\n${text}` : `not sent: ${text}`;
 }

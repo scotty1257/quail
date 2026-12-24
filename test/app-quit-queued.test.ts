@@ -171,6 +171,10 @@ describe('unsentNote', () => {
     expect(unsentNote([])).toBeUndefined();
     expect(unsentNote(['and then book the train'])).toBe('not sent: and then book the train');
     expect(unsentNote(['one', '/review src', 'two\nlines'])).toBe('not sent:\none\n/review src\ntwo\nlines');
-    expect(unsentNote(['a\x1b[31mred\x07'])).toBe('not sent: a[31mred');
+  });
+
+  it('holds what a paste into the prompt would keep, for a text that came another way', () => {
+    expect(unsentNote(['a\x1b[31mred\x07'])).toBe('not sent: ared');
+    expect(unsentNote(['one\rtwo \x1b]0;x\x07three \u202efour'])).toBe('not sent:\none\ntwo three four');
   });
 });
