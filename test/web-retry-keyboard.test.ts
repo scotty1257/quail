@@ -27,6 +27,7 @@ beforeAll(async () => {
     ...(await import('../web/src/views/Health')),
     ...(await import('../web/src/views/Settings')),
   };
+  (await import('../web/src/focus')).keepHeldEnter(page.win as never);
 });
 afterEach(() => page.close());
 afterAll(() => vi.unstubAllGlobals());
@@ -206,6 +207,26 @@ describe('Retry, once the load works', () => {
     await page.press(answer);
     expect(page.controls(answer)).toHaveLength(0);
     expect(page.focused()).toBe('Edit notes.md');
+  });
+
+  it('adds no lines from the Enter that answered, still held down, and any from one pressed in the editor', async () => {
+    const save = await documentWindow([
+      { ok: false, ask: { kind: 'readOnly', mtimeMs: 5 } },
+      { ok: true, mtimeMs: 6 },
+    ]);
+    const adds = async (repeat: boolean) => !(await page.key('Enter', repeat)).defaultPrevented;
+    await page.press('Edit');
+    // Held from the press on Edit, which opened the editor under the key.
+    expect(await adds(true)).toBe(false);
+    expect([await adds(false), await adds(true)]).toEqual([true, true]);
+    await save();
+    page.controls('Save anyway')[0].focus();
+    await page.key('Enter');
+    await page.press('Save anyway');
+    expect(page.focused()).toBe('Edit notes.md');
+    expect([await adds(true), await adds(true)]).toEqual([false, false]);
+    expect((await page.key('x', true)).defaultPrevented).toBe(false);
+    expect([await adds(false), await adds(true)]).toEqual([true, true]);
   });
 
   it('keeps the focus while the load goes on failing', async () => {

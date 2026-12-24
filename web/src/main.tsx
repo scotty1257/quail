@@ -25,6 +25,7 @@ import {
 } from './desktop';
 import { sendWaitingFor } from './draft';
 import { catchDroppedFiles } from './filedrop';
+import { keepHeldEnter } from './focus';
 import { leave } from './foot';
 import { watchSidebarGlass } from './glass';
 import { rememberHomeStart } from './homestart';
@@ -567,6 +568,7 @@ const documentPath = bridge && startRoute.page === 'document' ? startRoute.path 
 
 if (documentPath === undefined) connection.connect();
 trackViewport();
+keepHeldEnter(window);
 catchDroppedFiles(window, { app: bridge !== undefined });
 startTheme();
 markTitleBar(document.documentElement, bridge);

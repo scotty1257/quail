@@ -16,6 +16,24 @@ type Part = RefObject<HTMLElement | null>;
 /** The conversation's message box, where the owner's next words go: what takes over when there is nothing nearer. */
 export const messageBox: Next = () => document.querySelector<HTMLElement>('.composer-text');
 
+/**
+ * Keeps an Enter that is held down to the control it was pressed on. The browser sends its repeats to whatever has the
+ * focus, so when that control hands the focus on, the rest of the press would add lines to an editor, send a form
+ * again, or press a button the owner has not read.
+ */
+export function keepHeldEnter(page: Pick<Window, 'addEventListener'>): void {
+  let pressedOn: EventTarget | null = null;
+  page.addEventListener(
+    'keydown',
+    (key) => {
+      if (key.key !== 'Enter') return;
+      if (!key.repeat) pressedOn = key.target;
+      else if (key.target !== pressedOn) key.preventDefault();
+    },
+    true,
+  );
+}
+
 /** The first field of a form, for an error about what was typed in it. */
 export const firstField =
   (form: Part): Next =>

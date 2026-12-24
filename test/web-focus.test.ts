@@ -10,6 +10,7 @@ let ErrorLine: typeof import('../web/src/views/page').ErrorLine;
 beforeAll(async () => {
   ({ ErrorLine } = await import('../web/src/views/page'));
   focus = await import('../web/src/focus');
+  focus.keepHeldEnter(page.win as never);
 });
 afterEach(async () => {
   page.win.matching.delete('(pointer: coarse)');
@@ -30,6 +31,39 @@ function Part({ next, gone, inside = 'Inside' }: { next: string; gone?: boolean;
 
 const show = (...parts: ReactNode[]) => page.show(createElement(Fragment, null, ...parts));
 const part = (props: Parameters<typeof Part>[0]) => createElement(Part, { key: 'part', ...props });
+
+describe('an Enter held down', () => {
+  /** Whether a press of Enter where the focus is, or a repeat of one held down, does what the key does there. */
+  const acts = async (repeat = false) => !(await page.key('Enter', repeat)).defaultPrevented;
+
+  it('goes on in the control it was pressed on, and does nothing in the one that takes the focus', async () => {
+    await show(part({ next: 'Next' }), field('Next'));
+    page.controls('Inside')[0].focus();
+    expect([await acts(), await acts(true)]).toEqual([true, true]);
+    await show(null, field('Next'));
+    expect(page.focused()).toBe('Next');
+    expect([await acts(true), await acts(true)]).toEqual([false, false]);
+    expect((await page.key('x', true)).defaultPrevented).toBe(false);
+    // Pressed again, it is the field's own.
+    expect([await acts(), await acts(true)]).toEqual([true, true]);
+  });
+
+  it('on Dismiss sends nothing from the field that takes the focus', async () => {
+    const line = (text?: string) =>
+      createElement(ErrorLine, {
+        key: 'line',
+        text,
+        onDismiss: () => {},
+        next: () => page.controls('Name')[0] as never,
+      });
+    await show(line('That name is taken.'), field('Name'));
+    page.controls('Dismiss')[0].focus();
+    expect(await acts()).toBe(true);
+    await show(line(), field('Name'));
+    expect(page.focused()).toBe('Name');
+    expect(await acts(true)).toBe(false);
+  });
+});
 
 describe('a part that goes away', () => {
   it('hands on the focus it held', async () => {
