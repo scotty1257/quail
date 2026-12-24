@@ -180,6 +180,7 @@ export class ToolRunner {
       if (shown?.sources) message.sources = shown.sources;
       if (shown?.shownImages) message.shownImages = shown.shownImages;
       if (shown?.weather) message.weather = shown.weather;
+      if (shown?.finance) message.finance = shown.finance;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -384,15 +385,23 @@ export class ToolRunner {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    // A failed call has no places, sources, pictures or forecast to show, whatever it attached.
-    if (result.isError && (result.map || result.sources || result.shownImages || result.weather))
-      result = { ...result, map: undefined, sources: undefined, shownImages: undefined, weather: undefined };
+    // A failed call has no places, sources, pictures, forecast or prices to show, whatever it attached.
+    if (result.isError && (result.map || result.sources || result.shownImages || result.weather || result.finance))
+      result = {
+        ...result,
+        map: undefined,
+        sources: undefined,
+        shownImages: undefined,
+        weather: undefined,
+        finance: undefined,
+      };
     if (salvaged) result = { ...result, output: `${result.output}\n\n${salvageNote(salvaged, !result.isError)}` };
     answer.answer(editedNote + result.output, result.images, {
       map: result.map,
       sources: result.sources,
       shownImages: result.shownImages,
       weather: result.weather,
+      finance: result.finance,
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);

@@ -8,7 +8,7 @@ import { RepeatedCalls } from './repeats';
 import { unwrapCall } from './request';
 
 /** What a stored tool result keeps for the transcript only (see StoredMessage): never sent to the model. */
-export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather'>;
+export type ShownBeside = Pick<ToolResult, 'map' | 'sources' | 'shownImages' | 'weather' | 'finance'>;
 
 /**
  * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a

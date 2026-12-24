@@ -17,11 +17,13 @@ export const FINANCE_RANGES: readonly FinanceRange[] = ['1d', '5d', '1mo', '6mo'
 
 /** What kind of thing a symbol is. */
 export type AssetKind = 'stock' | 'etf' | 'fund' | 'index' | 'future' | 'currency' | 'crypto';
-const ASSET_KINDS: readonly AssetKind[] = ['stock', 'etf', 'fund', 'index', 'future', 'currency', 'crypto'];
+/** Every kind of asset. */
+export const ASSET_KINDS: readonly AssetKind[] = ['stock', 'etf', 'fund', 'index', 'future', 'currency', 'crypto'];
 
 /** Whether the market was trading when the price was fetched. */
 export type MarketState = 'open' | 'pre' | 'post' | 'closed';
-const MARKET_STATES: readonly MarketState[] = ['open', 'pre', 'post', 'closed'];
+/** Every state of a market. */
+export const MARKET_STATES: readonly MarketState[] = ['open', 'pre', 'post', 'closed'];
 
 /** The most points one series holds: more than a card has columns or pixels to show. */
 export const FINANCE_MAX_POINTS = 300;
@@ -33,9 +35,9 @@ export const FINANCE_MAX_SERIES = 5;
 export const FINANCE_MAX_PERIODS = 4;
 /** The most digits after the decimal point. */
 export const FINANCE_MAX_DECIMALS = 6;
-/** The longest name, sector, industry or country, in UTF-16 units, as a map label is measured. */
+/** The longest name (never empty), sector, industry or country, in UTF-16 units, as a map label is measured. */
 export const FINANCE_MAX_NAME = 80;
-/** The longest exchange name or period label. */
+/** The longest exchange name or period label; neither may be empty. */
 export const FINANCE_MAX_EXCHANGE = 40;
 /** The longest description of a company. */
 export const FINANCE_MAX_SUMMARY = 600;
@@ -159,15 +161,18 @@ const isAsset = oneOf(ASSET_KINDS);
 const isState = oneOf(MARKET_STATES);
 const isSymbol = (v: unknown): v is string => typeof v === 'string' && FINANCE_SYMBOL_PATTERN.test(v);
 const isCurrency = (v: unknown): v is string => typeof v === 'string' && FINANCE_CURRENCY_PATTERN.test(v);
-const isName = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_NAME);
-const isExchange = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_EXCHANGE);
+const isName = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_NAME) && v !== '';
+/** A company's sector, industry or country. */
+const isDetail = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_NAME);
+/** An exchange's name, or the label of a year or a quarter. */
+const isShortLabel = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_EXCHANGE) && v !== '';
 const isSummary = (v: unknown): v is string => isPlainLine(v, FINANCE_MAX_SUMMARY);
 
 /**
  * Whether an address can be the card's link: https, with no user name or password, because
- * `https://bank.example@evil.example/` reads as one site and goes to another.
+ * `https://bank.example@evil.example/` reads as one site and goes to another. The hub frame's schema uses it too.
  */
-function isWebsite(v: unknown): v is string {
+export function isFinanceWebsite(v: unknown): v is string {
   if (!isPlainLine(v, FINANCE_MAX_URL)) return false;
   try {
     const url = new URL(v);
@@ -225,7 +230,7 @@ function readQuote(v: unknown): Quote | undefined {
   if (!isRecord(v) || !onlyKeys(v, QUOTE_KEYS)) return undefined;
   const { symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, state } = v;
   const { dayLow, dayHigh, yearLow, yearHigh, volume } = v;
-  if (!isSymbol(symbol) || !isName(name) || !isExchange(exchange) || !isAsset(asset)) return undefined;
+  if (!isSymbol(symbol) || !isName(name) || !isShortLabel(exchange) || !isAsset(asset)) return undefined;
   if (!isCurrency(currency) || !isDecimals(decimals) || !isCount(marketTime) || !isState(state)) return undefined;
   const isPrice = asset === 'future' ? isNumber : isPositive;
   const isBound = optional(isPrice);
@@ -282,7 +287,7 @@ function readFacts(v: unknown): CompanyFacts | undefined {
 function readPeriod(v: unknown): CompanyPeriod | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['label', 'revenue', 'earnings'])) return undefined;
   const { label, revenue, earnings } = v;
-  if (!isExchange(label) || !isNumber(revenue) || !isNumber(earnings)) return undefined;
+  if (!isShortLabel(label) || !isNumber(revenue) || !isNumber(earnings)) return undefined;
   return { label, revenue, earnings };
 }
 
@@ -312,11 +317,12 @@ function readCompanyDisplay(v: Record<string, unknown>): CompanyDisplay | undefi
   if (!onlyKeys(v, COMPANY_KEYS)) return undefined;
   const { at, symbol, name, exchange, currency, price, previousClose } = v;
   const { sector, industry, country, employees, summary, website, nextEarnings, financialCurrency } = v;
-  if (!isCount(at) || !isSymbol(symbol) || !isName(name) || !isExchange(exchange)) return undefined;
+  if (!isCount(at) || !isSymbol(symbol) || !isName(name) || !isShortLabel(exchange)) return undefined;
   if (!isCurrency(currency) || !isPositive(price) || !isPositive(previousClose)) return undefined;
-  const isDetail = optional(isName);
-  if (!isDetail(sector) || !isDetail(industry) || !isDetail(country)) return undefined;
-  if (!optional(isCount)(employees) || !optional(isSummary)(summary) || !optional(isWebsite)(website)) return undefined;
+  const isOptionalDetail = optional(isDetail);
+  if (!isOptionalDetail(sector) || !isOptionalDetail(industry) || !isOptionalDetail(country)) return undefined;
+  if (!optional(isCount)(employees) || !optional(isSummary)(summary) || !optional(isFinanceWebsite)(website))
+    return undefined;
   if (!optional(isCalendarDate)(nextEarnings) || !optional(isCurrency)(financialCurrency)) return undefined;
   const facts = readFacts(v.facts);
   const years = readList(v.years, FINANCE_MAX_PERIODS, readPeriod);
@@ -425,15 +431,17 @@ export function rangeChange(q: Quote, range: FinanceRange): { from: number; abs:
   return { from, abs, pct: (abs / Math.abs(from)) * 100 };
 }
 
+/** Written digits without the sign of a tiny fall: it rounds to "-0.00", which reads as a fall of nothing. */
+const withoutMinusZero = (text: string) => text.replace(/^-(?=[0.]+$)/, '');
+
 /** A price with exactly `decimals` digits after the point and its thousands grouped: 3565 with 0 is "3,565". */
 export function formatPrice(n: number, decimals: number): string {
-  const text = n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
-  // A tiny fall rounds to "-0.00", which reads as a fall of nothing.
-  return text.replace(/^-(?=[0.]+$)/, '');
+  const digits = { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
+  return withoutMinusZero(n.toLocaleString('en-US', digits));
 }
 
 /** A large amount in short, to two digits at most: "4.98T", "391.04B", "-2.1M". Under a million it is written out. */
 export function formatBig(n: number): string {
   const notation = Math.abs(n) < 1_000_000 ? 'standard' : 'compact';
-  return n.toLocaleString('en-US', { notation, maximumFractionDigits: 2 });
+  return withoutMinusZero(n.toLocaleString('en-US', { notation, maximumFractionDigits: 2 }));
 }

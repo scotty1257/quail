@@ -2,6 +2,7 @@ import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
 import type { Source } from '../interaction/citations';
+import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
 import type { WeatherDisplay } from '../interaction/weather';
 import type { Mockups } from '../mockup/mockups';
@@ -133,6 +134,11 @@ export interface ToolResult {
    * the model never sees it.
    */
   weather?: WeatherDisplay;
+  /**
+   * The prices or company figures a finance tool fetched, for the clients' finance card, built with buildQuoteDisplay
+   * or buildCompanyDisplay. Like `map`, the model never sees it.
+   */
+  finance?: FinanceDisplay;
 }
 
 /** A picture a tool saved for the user to see: its absolute path, and its type from its bytes. */

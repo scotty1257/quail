@@ -1,9 +1,26 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
 import { isSourceTitle, isSourceUrl, SOURCES_MAX } from '../../interaction/citations';
+import {
+  ASSET_KINDS,
+  FINANCE_CURRENCY_PATTERN,
+  FINANCE_MAX_DECIMALS,
+  FINANCE_MAX_EXCHANGE,
+  FINANCE_MAX_NAME,
+  FINANCE_MAX_PERIODS,
+  FINANCE_MAX_POINTS,
+  FINANCE_MAX_QUOTES,
+  FINANCE_MAX_SERIES,
+  FINANCE_MAX_SUMMARY,
+  FINANCE_RANGES,
+  FINANCE_SYMBOL_PATTERN,
+  isFinanceWebsite,
+  MARKET_STATES,
+} from '../../interaction/finance';
 import { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { type PlaceDetails, readPlaceDetails } from '../../interaction/placedetails';
+import { isPlainLine } from '../../interaction/plainline';
 import { QUESTION_LIMITS } from '../../interaction/question';
 import {
   isWeatherDate,
@@ -168,6 +185,108 @@ const weatherDisplaySchema = z.strictObject({
     .max(WEATHER_MAX_DAYS),
 });
 
+/** One line of plain text on a finance card, by the check its reader uses. */
+const financeText = (max: number) => z.string().refine((text) => isPlainLine(text, max));
+const financeName = financeText(FINANCE_MAX_NAME).min(1);
+/** An exchange's name, or the label of a year or a quarter. */
+const financeShortLabel = financeText(FINANCE_MAX_EXCHANGE).min(1);
+const financeSymbol = z.string().regex(FINANCE_SYMBOL_PATTERN);
+const financeCurrency = z.string().regex(FINANCE_CURRENCY_PATTERN);
+const financeRange = z.enum(FINANCE_RANGES);
+const positivePrice = z.number().positive();
+
+/** One quote of the assets in `asset`, whose every price (its closes and its bounds included) is a `price`. */
+const quoteSchema = <A extends z.ZodEnum | z.ZodLiteral>(asset: A, price: z.ZodNumber) =>
+  z.strictObject({
+    symbol: financeSymbol,
+    name: financeName,
+    exchange: financeShortLabel,
+    asset,
+    currency: financeCurrency,
+    decimals: count.max(FINANCE_MAX_DECIMALS),
+    price,
+    previousClose: price,
+    marketTime: count,
+    state: z.enum(MARKET_STATES),
+    dayLow: price.optional(),
+    dayHigh: price.optional(),
+    yearLow: price.optional(),
+    yearHigh: price.optional(),
+    volume: z.number().nonnegative().optional(),
+    series: z
+      .array(
+        z
+          .strictObject({
+            range: financeRange,
+            t: z.array(z.number()).min(2).max(FINANCE_MAX_POINTS),
+            c: z.array(price).min(2).max(FINANCE_MAX_POINTS),
+          })
+          .refine((series) => series.t.length === series.c.length),
+      )
+      .max(FINANCE_MAX_SERIES),
+  });
+
+const quoteDisplaySchema = z.strictObject({
+  kind: z.literal('quote'),
+  at: count,
+  range: financeRange,
+  quotes: z
+    .array(
+      z.discriminatedUnion('asset', [
+        // Only a future's price may be zero or below, as oil's was in April 2020.
+        quoteSchema(z.literal('future'), z.number()),
+        quoteSchema(z.enum(ASSET_KINDS).exclude(['future']), positivePrice),
+      ]),
+    )
+    .min(1)
+    .max(FINANCE_MAX_QUOTES),
+});
+
+const companyPeriods = z
+  .array(z.strictObject({ label: financeShortLabel, revenue: z.number(), earnings: z.number() }))
+  .max(FINANCE_MAX_PERIODS);
+
+const companyDisplaySchema = z.strictObject({
+  kind: z.literal('company'),
+  at: count,
+  symbol: financeSymbol,
+  name: financeName,
+  exchange: financeShortLabel,
+  currency: financeCurrency,
+  price: positivePrice,
+  previousClose: positivePrice,
+  sector: financeText(FINANCE_MAX_NAME).optional(),
+  industry: financeText(FINANCE_MAX_NAME).optional(),
+  country: financeText(FINANCE_MAX_NAME).optional(),
+  employees: count.optional(),
+  summary: financeText(FINANCE_MAX_SUMMARY).optional(),
+  website: z.string().refine(isFinanceWebsite).optional(),
+  facts: z.strictObject({
+    marketCap: z.number().optional(),
+    pe: z.number().optional(),
+    forwardPe: z.number().optional(),
+    eps: z.number().optional(),
+    dividendYield: z.number().optional(),
+    beta: z.number().optional(),
+    profitMargin: z.number().optional(),
+    revenueGrowth: z.number().optional(),
+    yearLow: positivePrice.optional(),
+    yearHigh: positivePrice.optional(),
+  }),
+  nextEarnings: z.string().refine(isWeatherDate).optional(),
+  financialCurrency: financeCurrency.optional(),
+  years: companyPeriods,
+  quarters: companyPeriods,
+});
+
+/**
+ * The prices or company figures a finance result carries for the clients' finance card (1.23;
+ * src/interaction/finance.ts FinanceDisplay, whose readFinanceDisplay applies the same rules by hand for the page).
+ * Strict like the map: a client draws this, so an unknown key, a number that is not finite, a label with a control
+ * character or a website that is not https refuses the frame.
+ */
+const financeDisplaySchema = z.discriminatedUnion('kind', [quoteDisplaySchema, companyDisplaySchema]);
+
 /**
  * The sources a search result carries for the clients (src/interaction/citations.ts Source), numbered by position.
  * Strict like the map, and by the same predicates readSources uses, so the two never disagree: a client links to
@@ -182,8 +301,8 @@ const sourcesSchema = z
 const shownImagesSchema = z.array(z.strictObject({ path: z.string().min(1), mime: z.enum(SHOWN_IMAGE_MIMES) }));
 
 /**
- * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources, pictures and forecast
- * (`weather`, 1.18) it found for the clients.
+ * What a tool returned to the model (tools/registry.ts ToolResult), and the map, sources, pictures, forecast
+ * (`weather`, 1.18) and prices or company figures (`finance`, 1.23) it found for the clients.
  */
 const toolResultSchema = z.looseObject({
   output: z.string(),
@@ -192,6 +311,7 @@ const toolResultSchema = z.looseObject({
   sources: sourcesSchema.optional(),
   shownImages: shownImagesSchema.optional(),
   weather: weatherDisplaySchema.optional(),
+  finance: financeDisplaySchema.optional(),
 });
 
 /**

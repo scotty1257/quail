@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { decodeFrame, MAX_FRAME_BYTES } from '../src/engine/protocol';
+import { agentEventSchema } from '../src/engine/protocol/events';
 import {
   buildCompanyDisplay,
   buildQuoteDisplay,
   type CompanyDisplay,
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
+  FINANCE_MAX_SERIES,
   FINANCE_RANGES,
   formatBig,
   formatPrice,
@@ -76,6 +79,16 @@ const withSeries = (change: Record<string, unknown>) => withQuote({ series: [{ .
 const points = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 const { sector: _sector, summary: _summary, website: _website, nextEarnings: _next, ...bareCompany } = company;
 
+/** A tool_end event carrying `finance`, as the hub would frame it. */
+const toolEnd = (finance: unknown) => ({
+  type: 'tool_end',
+  id: 'c1',
+  name: 'quote',
+  label: 'AAPL',
+  ms: 12,
+  result: { output: 'text', summary: 'AAPL 342.43', finance },
+});
+
 describe('reading a finance value', () => {
   const VALID: Record<string, unknown> = {
     'a quote': quote,
@@ -93,6 +106,35 @@ describe('reading a finance value', () => {
       dayLow: -40.32,
       series: [{ ...day, c: [18.27, 1, -37.63] }],
     }),
+    'a future at zero, with every bound below it': withQuote({
+      asset: 'future',
+      price: 0,
+      previousClose: 0,
+      dayLow: -4,
+      dayHigh: -3,
+      yearLow: -2,
+      yearHigh: -1,
+      series: [{ ...day, c: [0, 0, 0] }],
+    }),
+    'a quote without its optional figures': withQuote({
+      dayLow: undefined,
+      dayHigh: undefined,
+      yearLow: undefined,
+      yearHigh: undefined,
+      volume: undefined,
+    }),
+    'every kind of asset': { ...quote, quotes: ['etf', 'fund', 'crypto'].map((asset) => ({ ...apple, asset })) },
+    'every other market state': { ...quote, quotes: ['pre', 'post', 'closed'].map((state) => ({ ...apple, state })) },
+    'no decimals and six': { ...quote, quotes: [0, 6].map((decimals) => ({ ...apple, decimals })) },
+    'the longest labels': withQuote({ symbol: 'A'.repeat(16), name: '😀'.repeat(40), exchange: 'x'.repeat(40) }),
+    'the longest summary': { ...company, summary: 'x'.repeat(600) },
+    'a sector that is empty': { ...company, sector: '' },
+    'the most years and quarters': {
+      ...company,
+      years: Array(4).fill(company.years[0]),
+      quarters: Array(4).fill(company.quarters[0]),
+    },
+    'fetched at the epoch': { ...quote, at: 0 },
     'a currency pair': withQuote({ symbol: 'EURUSD=X', asset: 'currency', decimals: 4, price: 1.0689 }),
     'an index': withQuote({ symbol: '^GSPC', asset: 'index', volume: 0 }),
     'pence, whose code ends in a small letter': withQuote({ symbol: 'BP.L', currency: 'GBp' }),
@@ -112,7 +154,20 @@ describe('reading a finance value', () => {
     'a range that is an object property': { ...quote, range: 'toString' },
     'no quotes': { ...quote, quotes: [] },
     'five quotes': { ...quote, quotes: Array(5).fill(apple) },
+    'quotes that are not a list': { ...quote, quotes: apple },
+    'a quote that is a list': { ...quote, quotes: [[]] },
     'an empty symbol': withQuote({ symbol: '' }),
+    'an empty name': withQuote({ name: '' }),
+    'an empty exchange': withQuote({ exchange: '' }),
+    'a name of 41 emoji': withQuote({ name: '😀'.repeat(41) }),
+    'no series list': withQuote({ series: undefined }),
+    'a negative market time': withQuote({ marketTime: -1 }),
+    'a day low of zero': withQuote({ dayLow: 0 }),
+    'a day high below zero': withQuote({ dayHigh: -1 }),
+    'a year low below zero': withQuote({ yearLow: -1 }),
+    'a year high of zero': withQuote({ yearHigh: 0 }),
+    'a future whose price is not finite': withQuote({ asset: 'future', price: Number.NaN }),
+    'a figure that is null': withQuote({ volume: null }),
     'a symbol over 16 characters': withQuote({ symbol: 'A'.repeat(17) }),
     'a symbol in small letters': withQuote({ symbol: 'aapl' }),
     'a symbol with a line break after it': withQuote({ symbol: 'AAPL\n' }),
@@ -147,6 +202,13 @@ describe('reading a finance value', () => {
     'a company without facts': { ...company, facts: undefined },
     'a fact that is not finite': { ...company, facts: { pe: Number.POSITIVE_INFINITY } },
     'a company price below zero': { ...company, price: -1 },
+    'a company with an empty symbol': { ...company, symbol: '' },
+    'a company with an empty name': { ...company, name: '' },
+    'a company with an empty exchange': { ...company, exchange: '' },
+    'a company previous close of zero': { ...company, previousClose: 0 },
+    'a company year low below zero': { ...company, facts: { yearLow: -1 } },
+    'a company year high of zero': { ...company, facts: { yearHigh: 0 } },
+    'a financial currency that is a word': { ...company, financialCurrency: 'dollars' },
     'half an employee': { ...company, employees: 1.5 },
     'a sector with a control character': { ...company, sector: 'Tech\u001b[31m' },
     'a summary over 600 characters': { ...company, summary: 'x'.repeat(601) },
@@ -155,20 +217,49 @@ describe('reading a finance value', () => {
     'a javascript website': { ...company, website: 'javascript:alert(1)' },
     'a website that is not an address': { ...company, website: 'apple.com' },
     'a website that hides its host behind a user name': { ...company, website: 'https://apple.com@evil.example/' },
+    'a website over 2048 characters': { ...company, website: `https://apple.com/${'x'.repeat(2048)}` },
+    'a website with a line break': { ...company, website: 'https://apple.com/\n' },
     'an earnings date that is not a day': { ...company, nextEarnings: '2027-02-30' },
     'an earnings date with a time': { ...company, nextEarnings: '2027-01-28T21:00' },
     'five years': { ...company, years: Array(5).fill(company.years[0]) },
     'five quarters': { ...company, quarters: Array(5).fill(company.quarters[0]) },
     'a year without its earnings': { ...company, years: [{ label: '2024', revenue: 1 }] },
+    'a year with an empty label': { ...company, years: [{ ...company.years[0], label: '' }] },
+    'a quarter with an empty label': { ...company, quarters: [{ ...company.quarters[0], label: '' }] },
+    'a year label over 40 characters': { ...company, years: [{ ...company.years[0], label: 'x'.repeat(41) }] },
     'a year with an unknown key': { ...company, years: [{ ...company.years[0], margin: 1 }] },
   };
 
-  it.each(Object.entries(VALID))('accepts %s', (_name, value) => {
+  it.each(Object.entries(VALID))('accepts %s, and so does the hub frame', (_name, value) => {
     expect(readFinanceDisplay(value)).toEqual(value);
+    expect(agentEventSchema.safeParse(toolEnd(value)).success).toBe(true);
   });
 
-  it.each(Object.entries(INVALID))('refuses %s', (_name, value) => {
+  it.each(Object.entries(INVALID))('refuses %s, and so does the hub frame', (_name, value) => {
     expect(readFinanceDisplay(value)).toBeUndefined();
+    expect(agentEventSchema.safeParse(toolEnd(value)).success).toBe(false);
+  });
+
+  it('lets a tool result without a card through the hub frame as before', () => {
+    expect(agentEventSchema.safeParse(toolEnd(undefined)).success).toBe(true);
+  });
+
+  it.each([1, FINANCE_MAX_SERIES])('fits four symbols with %s series of 300 points in one frame', (count) => {
+    // Closes with every digit a double can have, as Yahoo sends them.
+    const t = points(FINANCE_MAX_POINTS).map((n) => 1_798_036_200 + n * 300);
+    const c = points(FINANCE_MAX_POINTS).map((n) => 100_000 + n / 7);
+    const series = FINANCE_RANGES.slice(0, count).map((range) => ({ range, t, c }));
+    const finance = { ...quote, quotes: Array(FINANCE_MAX_QUOTES).fill({ ...apple, series }) };
+    const line = JSON.stringify({
+      kind: 'event',
+      sessionId: 's1',
+      seq: 1,
+      turnId: 't1',
+      at: AT,
+      event: toolEnd(finance),
+    });
+    expect(Buffer.byteLength(line)).toBeLessThan(MAX_FRAME_BYTES);
+    expect(decodeFrame(line).ok).toBe(true);
   });
 
   it('leaves out an optional value that is undefined', () => {
@@ -288,6 +379,8 @@ describe('writing numbers', () => {
     [164_000, '164,000'],
     [-1234.5, '-1,234.5'],
     [0, '0'],
+    [-0.001, '0'],
+    [-0.01, '-0.01'],
   ])('writes %s as %s', (n, text) => {
     expect(formatBig(n)).toBe(text);
   });

@@ -3,6 +3,7 @@ import type { AgentEvent, NoticeTone, NoticeTopic } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
 import { readSources } from './citations';
+import { readFinanceDisplay } from './finance';
 import { readShownImages } from './images';
 import { readMapDisplay } from './map';
 import { stripContext } from './strip';
@@ -377,6 +378,7 @@ function endTool(
       sources?: unknown;
       shownImages?: unknown;
       weather?: unknown;
+      finance?: unknown;
     };
     ms: number;
   },
@@ -393,6 +395,7 @@ function endTool(
   const sources = end.result?.isError ? undefined : readSources(end.result?.sources);
   const shownImages = end.result?.isError ? undefined : readShownImages(end.result?.shownImages);
   const weather = end.result?.isError ? undefined : readWeatherDisplay(end.result?.weather);
+  const finance = end.result?.isError ? undefined : readFinanceDisplay(end.result?.finance);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -405,6 +408,7 @@ function endTool(
       ...(sources ? { sources } : {}),
       ...(shownImages ? { shownImages } : {}),
       ...(weather ? { weather } : {}),
+      ...(finance ? { finance } : {}),
     }),
   );
 }

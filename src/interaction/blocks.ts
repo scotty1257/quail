@@ -1,6 +1,7 @@
 import type { AgentEvent, ApprovalAnswer, NoticeTone, NoticeTopic } from '../agent/events';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { Source } from './citations';
+import type { FinanceDisplay } from './finance';
 import type { MapDisplay } from './map';
 import type { Question } from './question';
 import type { WeatherDisplay } from './weather';
@@ -67,6 +68,8 @@ export type Block =
       shownImages?: ShownImage[];
       /** The forecast a finished weather call fetched, checked by readWeatherDisplay; the page draws its card. */
       weather?: WeatherDisplay;
+      /** The prices or company a finished finance call fetched, checked by readFinanceDisplay, for a client's card. */
+      finance?: FinanceDisplay;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   /**
