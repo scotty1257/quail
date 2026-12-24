@@ -40,9 +40,17 @@ export function isLineBreak(html: string): boolean {
 export const isReference = (token: Token): boolean =>
   (token.type === 'link' || token.type === 'image') && /^!?\[.*\]$/s.test(token.raw);
 
-/** Whether link definitions right under this block are a list for the reader: under a heading, or "Sources:". */
+/** Whether a paragraph is one run of bold words, as a model writes a title: `**Sources**`. */
+const isBoldTitle = (token: Token): boolean =>
+  'tokens' in token && token.tokens?.length === 1 && token.tokens[0].type === 'strong';
+
+/**
+ * Whether link definitions right under this block are a list for the reader: under a heading, `**Sources**` or
+ * "Sources:".
+ */
 export const introducesDefinitions = (token: Token): boolean =>
-  token.type === 'heading' || (token.type === 'paragraph' && /:[*_]*$/.test(token.raw.trimEnd()));
+  token.type === 'heading' ||
+  (token.type === 'paragraph' && (/[:：][*_]*$/.test(token.raw.trimEnd()) || isBoldTitle(token)));
 
 /** The definitions among an answer's outermost `tokens` that stand right under a block that introduces them. */
 export function listedDefinitions(tokens: Token[]): Set<Token> {

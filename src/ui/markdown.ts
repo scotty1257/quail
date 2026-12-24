@@ -528,6 +528,12 @@ function waitsForMore(block: Token): boolean {
 }
 
 /**
+ * Whether the last block is a definition so far without its address, which can be on the next line: `[1]:`. When a
+ * part before defines that number, it reads as a link, and waits for nothing else.
+ */
+const lacksAddress = (block: Token): boolean => block.type === 'paragraph' && /^ {0,3}\[[^\]]+\]:\s*$/.test(block.raw);
+
+/**
  * How many lines a block that waits (waitsForMore) stays live for. A model puts its definitions at the end, so nearly
  * every answer fits. Without a limit a very long answer with a `[1]` near its top would never be committed in pieces,
  * and all of it would be drawn again on every chunk, for a definition that rarely comes.
@@ -615,13 +621,21 @@ export function splitStable(text: string, links: Links = {}): [stable: string, r
   // Counted in lines: detab changes how long a line is, never how many there are.
   let line = 0;
   let cut: { end: number; next: number } | undefined;
+  // The cut for when the next block waits. A title or a definition goes with it: `[1]:` with its address on the line
+  // after is a definition once that line is there, and what stands above it decides whether it is shown.
+  let beforeWait = cut;
   for (const [i, t] of tokens.entries()) {
-    if (lines.length - line <= DEFINITION_WAIT && waitsForMore(t)) break;
+    const last = i === tokens.length - 1;
+    if (lines.length - line <= DEFINITION_WAIT && (waitsForMore(t) || (last && lacksAddress(t)))) {
+      cut = beforeWait;
+      break;
+    }
     const end = line + count(t.raw);
     // A block that runs to the end of the text (an open fence) has no space after it.
     const next = tokens[i + 1];
     if (t.type !== 'space' && !tied[i] && next?.type === 'space' && (i < lastBlock || !staysOpen(t)))
       cut = { end, next: end + count(next.raw) };
+    if (t.type !== 'space' && t.type !== 'def' && !introducesDefinitions(t)) beforeWait = cut;
     line = end;
   }
   if (!cut) return ['', text, links];

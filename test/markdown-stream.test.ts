@@ -26,6 +26,16 @@ const SAMPLES: Record<string, string> = {
   'sources under their title, used after them':
     'Two sources.\n\nSources:\n\n[1]: https://example.com/1\n[2]: https://example.com/2\n\nSee [one][1].\n',
   'sources under a heading': 'See [1].\n\n## Sources\n\n[1]: https://example.com/1\n[2]: https://example.com/2\n',
+  'sources with the address on the next line, used after them':
+    'Two sources.\n\nSources:\n\n[1]:\nhttps://example.com/1\n\nSee [one][1].\n',
+  'sources under a bold title, used after them':
+    'Two sources.\n\n**Sources**\n\n[1]: https://example.com/1\n\nSee [one][1].\n',
+  'sources with a blank line between them, the last with its address on the next line':
+    'Sources:\n\n[1]: https://example.com/1\n\n[2]:\nhttps://example.com/2\n\nSee [one][1] and [two][2].\n',
+  'a definition before its link': 'One.\n\n[1]: https://example.com/1\n\nTwo.\n\nSee [one][1].\n\nMore.\n',
+  'an address defined twice':
+    'See [one][1].\n\n[1]: https://example.com/1\n\nMore.\n\n[1]: https://example.com/1\n\nEnd.\n',
+  'a picture with its address after it': '![the bird][pic]\n\nMore.\n\n[pic]: https://example.com/quail.png\n\nEnd.\n',
   'sources as bullets, used after them': 'Sources:\n\n- [1]: https://example.com/1\n\nThat is [one][1].\n',
   'html details': '<details>\n<summary>More</summary>\n\nInside **bold**.\n\n</details>\n',
   'display math with a blank line': 'Text\n\n$$\na = b\n\n+ c\n$$\n\nAfter\n',
@@ -53,7 +63,9 @@ const FRAGMENTS = [
   'See [Docs] or ![the bird][pic].\n',
   '[docs]: https://example.com/d "Docs"\n',
   '[1]: https://example.com/1\n',
+  '[1]:\nhttps://example.com/1\n',
   'Sources:\n',
+  '**Sources**\n',
   '## Sources\n',
   '- [1]: https://example.com/1\n',
   '- [ ] to do\n- [x] done\n',

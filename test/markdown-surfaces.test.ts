@@ -154,7 +154,7 @@ describe.each(SURFACES)('a link definition no link uses, on %s', (_, read) => {
 describe.each(SURFACES)('a list of sources written as link definitions, on %s', (_, read) => {
   const SOURCES = '[1]: https://example.com/one\n[2]: https://example.com/two';
 
-  it.each(['Sources:', '**Sources:**', '**Sources**:', '## Sources', 'Sources\n-------'])(
+  it.each(['Sources:', '**Sources:**', '**Sources**:', '**Sources**', '来源：', '## Sources', 'Sources\n-------'])(
     'is shown under %j, used or not',
     (title) => {
       const text = read(`Quail is small [1].\n\n${title}\n\n${SOURCES}`);
