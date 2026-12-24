@@ -129,9 +129,12 @@ function commandProblems(output: string, failed: boolean): ProblemsCard | undefi
 
 // ── what the command does ───────────────────────────────────────────────────
 
-/** Programs whose output is what they were given to read, so an error in it is a quotation. */
+/**
+ * Programs whose output is what they were given to read, so an error in it is a quotation. `test` is left out: behind a
+ * wrapper with an option the parser does not know, the last word of `make test` would count as it.
+ */
 const READERS = new Set(
-  'cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd sort uniq cut tr wc tee nl column pwd true test [ export sleep'.split(
+  'cat head tail less more bat sed awk grep rg find ls echo printf jq curl cd sort uniq cut tr wc tee nl column pwd true [ export sleep'.split(
     ' ',
   ),
 );

@@ -283,7 +283,7 @@ describe('text that only quotes a compiler error', () => {
       'git stash show -p',
       'cat a | sort | uniq -c | tr a b | wc -l | nl | column -t | tee out',
       'git log -p | cut -c1-80',
-      'export A=1 && sleep 1 && pwd && true && test -f a && [ -f a ] && cat a',
+      'export A=1 && sleep 1 && pwd && true && [ -f a ] && cat a',
       'for f in *; do cat $f; done',
       'for F in a b\ndo grep error "$F"\ndone',
       'grep -rn "error:" src test',
@@ -307,6 +307,8 @@ describe('text that only quotes a compiler error', () => {
       "sh -c 'tsc | head'",
       'export A=1 && tsc | sort',
       'for f in a; do tsc $f; done',
+      // An option the parser does not know makes every later word a possible program, `test` included.
+      'caffeinate -di make test',
     ])
       expect(outputCard(command, quoted, false)?.kind, command).toBe('problems');
   });
