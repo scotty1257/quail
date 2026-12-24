@@ -472,12 +472,12 @@ The reply's `reply` is `{ "ok": true, "result": … }` or `{ "ok": false, "error
 or `null` when the hub knows of no such request in that conversation: it never arrived, or the engine has restarted
 since. It only reads: it never runs the request, and it waits for one that is still at work.
 
-The hub remembers the last 64 requests of the kinds that would do something again if they were made again:
-`turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`, with `decision.answer` and
-`turn.interrupt`, whose reply says whether an answer or a Stop took. It finds them by `requestId`, so a
-client that asks must give every request an id no other client and no earlier connection of its own has used. A client
-must follow the conversation to ask. The replies it keeps hold at most 8 MiB together, the oldest going first, and a
-deleted conversation's go with it. A request still at work is never forgotten.
+The hub remembers the last 4096 requests, in every conversation together, of the kinds that would do something again if
+they were made again: `turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`, with
+`decision.answer` and `turn.interrupt`, whose reply says whether an answer or a Stop took. It finds them by `requestId`,
+so a client that asks must give every request an id no other client and no earlier connection of its own has used. A
+client must follow the conversation to ask. The replies it keeps hold at most 8 MiB together: the oldest with pictures
+go first, then the oldest. A deleted conversation's go with it, and a request still at work is never forgotten.
 
 A `null` is a promise: the client may make the request again, so the hub refuses that `requestId` with `cancelled` if it
 arrives afterwards, as it can on a socket the server has not seen the end of.

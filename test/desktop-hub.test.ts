@@ -1049,11 +1049,10 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
     expect(r.ok === false && r.error.code).toBe('notFound');
   });
 
-  it('lets the oldest go, so a long day of messages does not pile up', async () => {
+  it('still knows the first of a long day of requests', async () => {
     const { a, sessionId, send } = await chat();
-    for (let i = 0; i < 65; i++) await send(`page-${i}`, 'queue.recall', {});
-    expect(await a.result('request.outcome', { sessionId, asked: 'page-0' })).toEqual({ reply: null });
-    expect(await a.result('request.outcome', { sessionId, asked: 'page-1' })).not.toEqual({ reply: null });
+    for (let i = 0; i < 200; i++) await send(`page-${i}`, 'queue.recall', {});
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-0' })).not.toEqual({ reply: null });
   });
 });
 

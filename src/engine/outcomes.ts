@@ -1,13 +1,20 @@
 import type { RequestOutcome } from './protocol/results';
 
-/** How many requests that change a conversation the hub keeps the reply to (request.outcome). */
-const MAX_REQUESTS = 64;
+/**
+ * How many requests that change a conversation the hub keeps the reply to (request.outcome), in every conversation
+ * together: enough that a busy day on one device pushes out nothing a phone that slept through it will ask about. A
+ * reply pushed out reads as a message that never came, and is sent twice.
+ */
+export const MAX_REQUESTS = 4096;
 
 /**
  * The most those replies may hold together, in characters of their JSON. A message taken back brings its pictures, up
  * to a megabyte a reply, and the server on Fly has 2 GB for everything.
  */
 export const MAX_REPLY_CHARS = 8 * 1024 * 1024;
+
+/** A reply over this holds pictures. Those go before the rest, which are about a hundred characters each. */
+const LARGE_REPLY_CHARS = 16 * 1024;
 
 /** How many requests a client was told never came are remembered, so none of them runs when it does. */
 const MAX_GIVEN_BACK = 256;
@@ -28,8 +35,9 @@ export interface Asked {
 const placeOf = (sessionId: string, requestId: string) => `${sessionId}\n${requestId}`;
 
 /**
- * What became of the requests that must not be made twice (ONCE_METHODS), by the id the client gave each. The oldest
- * replies go first once there are too many or they hold too much; a request still running is never let go.
+ * What became of the requests that must not be made twice (ONCE_METHODS), by the id the client gave each. Once the
+ * replies hold too much the oldest with pictures go first, and once there are too many the oldest go; a request still
+ * running is never let go.
  */
 export class RequestMemory {
   private readonly asked = new Map<string, Asked>();
@@ -95,11 +103,16 @@ export class RequestMemory {
   private trim(): void {
     let chars = 0;
     for (const asked of this.asked.values()) chars += asked.chars;
-    for (const [place, asked] of this.asked) {
-      if (this.asked.size <= MAX_REQUESTS && chars <= MAX_REPLY_CHARS) return;
-      if (asked.running) continue;
-      this.asked.delete(place);
-      chars -= asked.chars;
-    }
+    const letGo = (enough: () => boolean, least = 0) => {
+      for (const [place, asked] of this.asked) {
+        if (enough()) return;
+        if (asked.running || asked.chars < least) continue;
+        this.asked.delete(place);
+        chars -= asked.chars;
+      }
+    };
+    const light = () => chars <= MAX_REPLY_CHARS;
+    letGo(light, LARGE_REPLY_CHARS);
+    letGo(() => light() && this.asked.size <= MAX_REQUESTS);
   }
 }

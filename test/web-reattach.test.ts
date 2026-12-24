@@ -540,6 +540,24 @@ describe('a connection that drops around a message', () => {
     expect(await waitFor(() => p.conversations.get(id)?.ended?.outcome, 'the turn to end')).toBe('done');
   });
 
+  it('knows a message arrived after hours of requests from another device', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('buy milk');
+    await waitFor(() => (late.length ? 1 : undefined), 'the drop');
+    const laptop = page();
+    const other = await laptop.conversations.open({ cwd: project(), mode: 'chat' });
+    for (let i = 0; i < 100; i++) await laptop.connection.request('queue.recall', { sessionId: other });
+    for (const fn of late.splice(0)) fn();
+    await sending;
+    await waitFor(() => (w.words().length ? 1 : undefined), 'the message on the page');
+    expect(w.words()).toEqual(['buy milk']);
+    expect(w.composer.getSnapshot().text).toBe('');
+    await settled();
+  });
+
   describe('a Stop', () => {
     /** Two messages, the second queued behind the first, on a page that is back only when `online` says so. */
     async function twoTurns() {

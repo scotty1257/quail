@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_REPLY_CHARS, RequestMemory } from '../src/engine/outcomes';
+import { MAX_REPLY_CHARS, MAX_REQUESTS, RequestMemory } from '../src/engine/outcomes';
 import type { RequestOutcome } from '../src/engine/protocol/results';
 
 /*
@@ -17,12 +17,12 @@ async function done(memory: RequestMemory, id: string, reply = ok(), sessionId =
 }
 
 describe('the replies the hub remembers', () => {
-  it('lets the oldest go past 64, and never one that is still running', async () => {
+  it('lets the oldest go past its count, and never one that is still running', async () => {
     const memory = new RequestMemory();
     let finish = () => {};
     const slow = memory.remember('s', 'slow');
     const serving = memory.serve(slow, new Promise((r) => (finish = r)));
-    for (let i = 0; i < 65; i++) await done(memory, `r${i}`);
+    for (let i = 0; i <= MAX_REQUESTS; i++) await done(memory, `r${i}`);
     expect(await memory.outcome('s', 'r1')).toBeNull();
     expect(await memory.outcome('s', 'r2')).toEqual(ok());
     const told = memory.outcome('s', 'slow');
@@ -30,6 +30,23 @@ describe('the replies the hub remembers', () => {
     finish();
     await serving;
     expect(await told).toEqual(ok({ ran: true }));
+  });
+
+  it('keeps a message’s reply through a day of other requests, in every conversation together', async () => {
+    const memory = new RequestMemory();
+    await done(memory, 'message', ok({ turnId: 't1' }));
+    for (let i = 0; i < 2000; i++) await done(memory, `r${i}`, ok({ turnId: 't2' }), `other${i % 7}`);
+    expect(await memory.outcome('s', 'message')).toEqual(ok({ turnId: 't1' }));
+  });
+
+  it('lets pictures go before any message’s reply, however old that is', async () => {
+    const memory = new RequestMemory();
+    await done(memory, 'message', ok({ turnId: 't1' }));
+    const taken = ok({ text: 'look', images: ['A'.repeat(MAX_REPLY_CHARS / 4)] });
+    for (let i = 0; i < 6; i++) await done(memory, `p${i}`, taken);
+    expect(await memory.outcome('s', 'message')).toEqual(ok({ turnId: 't1' }));
+    expect(await memory.outcome('s', 'p2')).toBeNull();
+    expect(await memory.outcome('s', 'p5')).toEqual(taken);
   });
 
   it('holds no more than its cap of pictures, letting the oldest go first', async () => {
