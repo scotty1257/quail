@@ -207,8 +207,8 @@ export function ErrorLine({
   );
 }
 
-/** A failed load's Retry. It goes once the load works, so it hands the focus on (LoadError has where to). */
-function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
+/** The Retry of a load or a save that failed. It goes once that works, so it hands the focus on to `next`. */
+export function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   const firstLoaded = useFirstLoaded(button);
   useFocusAfter(button, next ?? firstLoaded);

@@ -153,6 +153,61 @@ describe('Retry, once the load works', () => {
     expect(page.focused()).toBe('Edit');
   });
 
+  /** A document's window whose saves are answered with `answers`, in turn; it gives ⌘S. */
+  async function documentWindow(answers: object[]) {
+    let command: (c: { kind: string }) => void = nothing;
+    const desktop = {
+      readDocument: async () => ({ ok: true, text: '# Notes', mtimeMs: 1 }),
+      saveDocument: async () => answers.shift(),
+      state: nothing,
+      onCommand: (fn: typeof command) => {
+        command = fn;
+        return nothing;
+      },
+      documentEdited: nothing,
+    };
+    await page.show(createElement(views.DocumentPage, { path: '/a/notes.md', desktop: desktop as never }));
+    const { act } = await import('react');
+    return () => act(async () => command({ kind: 'save' }));
+  }
+
+  it.each([
+    ['the editor', true, 'Edit notes.md'],
+    ['Edit, when the document is only read', false, 'Edit'],
+  ])('goes to %s once a document that could not be saved is', async (_where, editing, next) => {
+    const save = await documentWindow([
+      { ok: false, error: 'The disk is full.' },
+      { ok: false, error: 'The disk is still full.' },
+      { ok: true, mtimeMs: 2 },
+    ]);
+    if (editing) await page.press('Edit');
+    await save();
+    expect(page.text()).toContain('The disk is full.');
+    await page.press('Retry');
+    expect(page.text()).toContain('The disk is still full.');
+    expect(page.focused()).toBe('Retry');
+    await page.press('Retry');
+    expect(page.controls('Retry')).toHaveLength(0);
+    expect(page.focused()).toBe(next);
+  });
+
+  it.each([
+    ['readOnly', 'Cancel'],
+    ['readOnly', 'Save anyway'],
+    ['changed', 'Reload from disk'],
+    ['changed', 'Save anyway'],
+  ])('goes to the editor once the question about a %s document is answered with %s', async (kind, answer) => {
+    const save = await documentWindow([
+      { ok: false, ask: { kind, mtimeMs: 5 } },
+      { ok: true, mtimeMs: 6 },
+    ]);
+    await page.press('Edit');
+    await save();
+    await page.press(answer);
+    expect(page.controls(answer)).toHaveLength(0);
+    expect(page.focused()).toBe('Edit notes.md');
+  });
+
   it('keeps the focus while the load goes on failing', async () => {
     await page.show(createElement(views.ProjectsPage, { ...engine('projects.list', 2), onOpen: async () => {} }));
     await page.press('Retry');

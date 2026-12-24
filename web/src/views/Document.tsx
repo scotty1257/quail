@@ -2,13 +2,25 @@ import { Button } from '@astryxdesign/core/Button';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopBridge, SaveQuestion } from '../desktop';
 import { documentTitle, documentView, splitMode } from '../document';
+import { type Next, useFocusAfter } from '../focus';
 import { Markdown } from '../markdown';
-import { LoadError, Loading, RisingBanner } from './page';
+import { LoadError, Loading, Retry, RisingBanner } from './page';
 
 /** What the window knows about its file: the text on disk when last read or saved, and that moment's mtime. */
 interface OnDisk {
   saved: string;
   mtimeMs: number;
+}
+
+/** The answers to a question about a save. They go with the question, so they hand the focus on to `next`. */
+function Answers({ next, children }: { next: Next; children: ReactNode }): ReactNode {
+  const row = useRef<HTMLDivElement>(null);
+  useFocusAfter(row, next);
+  return (
+    <div className="row-actions" ref={row}>
+      {children}
+    </div>
+  );
 }
 
 /**
@@ -113,6 +125,8 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
 
   const folder = path.slice(0, path.lastIndexOf('/')) || '/';
   const layout = editing ? splitMode(width) : 'read';
+  /** Where the owner goes on once a banner's button did its work: the editor, or the button that opens it. */
+  const goOn: Next = () => document.querySelector<HTMLElement>('.doc-editor') ?? editButton.current;
   return (
     <div className="doc-window">
       <header className="doc-bar">
@@ -144,10 +158,10 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           description="Save anyway to replace what it holds. The file stays read-only."
           collapsible={false}
           endContent={
-            <>
+            <Answers next={goOn}>
               <Button variant="ghost" size="sm" label="Cancel" onClick={() => setQuestion(undefined)} />
               <Button variant="secondary" size="sm" label="Save anyway" onClick={() => saveAnyway(question)} />
-            </>
+            </Answers>
           }
         />
       )}
@@ -158,10 +172,10 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           description="Save anyway to keep your version, or reload to take the one on disk and lose your changes here."
           collapsible={false}
           endContent={
-            <>
+            <Answers next={goOn}>
               <Button variant="ghost" size="sm" label="Reload from disk" onClick={() => void load()} />
               <Button variant="secondary" size="sm" label="Save anyway" onClick={() => saveAnyway(question)} />
-            </>
+            </Answers>
           }
         />
       )}
@@ -172,15 +186,10 @@ export function DocumentPage({ path, desktop }: { path: string; desktop: Desktop
           description="Your changes are still in this window."
           role="alert"
           collapsible={false}
-          endContent={<Button variant="ghost" size="sm" label="Retry" onClick={() => void save()} />}
+          endContent={<Retry onRetry={() => void save()} next={goOn} />}
         />
       )}
-      <LoadError
-        what="this document"
-        error={loadError}
-        onRetry={() => void load()}
-        next={() => document.querySelector<HTMLElement>('.doc-editor') ?? editButton.current}
-      />
+      <LoadError what="this document" error={loadError} onRetry={() => void load()} next={goOn} />
       {!disk && !loadError && <Loading text="Opening…" />}
       {disk && (
         <div className={`doc-body doc-${layout}`}>
