@@ -590,6 +590,26 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - In a document's window, Retry, Cancel, Save anyway and Reload from disk return the keyboard to the editor.
 - `/say` in the app and on quail web turns reading aloud on or off on the device you type it on, and says so when Quail can't speak yet.
 - Health on quail web names steps that work there: a secret or a config.toml line on the server, or a setting on the page. The page is headed "Health" in the app and on quail web.
+- After a dropped connection a message is neither lost nor sent twice. Stop stops only the turn you pressed it for and says when it is waiting, and a `/copy` or `/export` that was cut off says to run it again.
+- A conversation that brings the engine down is let go after a few tries, and pages reload quietly after a dropped connection.
+- When a conversation is deleted on another device, its page says so and what you had not sent goes to New's message box. It also says if any images stayed behind. Pins, renames and deletes show on your other devices at once.
+- A conversation whose folder is gone, or outside the folders quail may use, names the folder and the steps to go on. One that won't open offers a way to Conversations, and Memory links only to conversations that are still there.
+- Recent keeps the open conversation and some recent ones, however many are pinned.
+- An answer given while offline can no longer settle a different question after a restart, and quail says when it can't tell whether a message arrived.
+- Deleting a conversation turns the microphone off and no longer loses what you were saying or had left unsent in it: words from Talk or the mic button, drafts and messages still waiting there move to the message box on New, and the question before the delete says so. If its project was removed, the page says so and keeps what you typed.
+- Deleting a conversation while the connection drops no longer loses the messages waiting in it, and a delete is never repeated or sent more than a minute after you pressed it.
+- Leaving a conversation while Talk is still writing down what you said no longer loses it: the words wait in that conversation's message box.
+- Stop pressed for a slow command such as `/compact` no longer stops the message that runs after it.
+- A message that could not be sent because its conversation was deleted goes below what you have written on New.
+- A picture that was refused while you were in another conversation is mentioned again when you come back, and an Enter pressed at once no longer sends the message without it. When several were refused, each is named.
+- A picture you added to an edit stays with your draft when you cancel, and the draft is no longer sent with it before you have seen it there.
+- Web: a file you name outside the folders quail may use always reads as outside them, whether or not it exists. Name a file by its path from the conversation's folder, or by its full path exactly as the folder is written.
+- Terminal: a picture quail has no permission to read is listed under "Not attached". A missing file is listed there once, also when you name it by its full path.
+- A mistake in config.toml or a project's settings.toml is reported by line number and setting name, never with the value, and an environment variable pasted into any table is left out with advice on where it belongs.
+- When a project's `.quail/settings.toml` can't be read, the terminal, the page and the app say that its deny and ask rules are off and which line to fix. Once it is fixed, the rules cover the very message that brings them back, files named with `@` included.
+- A small mistake in `[permissions]`, such as `deny = "…"` without a list, `DENY`, or `[permission]`, no longer drops your deny and ask rules without a word. The same goes for a rule or a hook for a tool quail doesn't have (`Bash(rm *)`): quail names the setting and the line and says what to write.
+- `--deny` with a rule quail can't use, or for a tool it doesn't have, stops quail at the start. The same mistake in `--allow` is reported, and the rule doesn't apply.
+- Mistakes in the hooks and checks of config.toml and of a project's settings.toml are named with their line on every surface, and `quail serve` returns them as `settingsProblems`. A large settings file no longer slows down each message.
 
 ## [0.4.0] - 2026-12-11
 
