@@ -21,8 +21,11 @@ const approval = (over: Partial<Extract<Block, { kind: 'approval' }>>) =>
     choices: ['yes', 'edit', 'no'],
     ...over,
   });
+/** The card, once it has been in sight for long enough that it takes a click (APPROVAL_GRACE_MS). */
 const card = (block: string) =>
-  `T.draw('ApprovalCard', { block: ${block}, onAnswer: async () => true, autoFocus: false })`;
+  `T.draw('ApprovalCard', { block: ${block}, onAnswer: async () => true, autoFocus: false });
+   await wait();
+   await wait()`;
 
 describe.runIf(process.platform === 'darwin')('a box that holds a command', { timeout: 60_000 }, () => {
   it('shows it in the order it runs, also when it starts with a letter of a right-to-left script', async () => {
