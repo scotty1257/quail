@@ -128,31 +128,49 @@ function undoneWhat(e: MemoryEvent): string {
  */
 const named = new Map<string, string>();
 
-/** How to undo a change made under another name, which `/memory undo` alone leaves as it is. */
-function offerToUndo(e: MemoryEvent, where: string): string {
+/** What to type to undo the last change to memory `id`, where the answer is read. */
+export type UndoCommand = (id: number | undefined) => string;
+const typeUndo: UndoCommand = (id) => `type /memory undo #${id}`;
+
+/** Names a change, so that `/memory undo #12` undoes that one, and returns the command that does. */
+function commandFor(e: MemoryEvent, command: UndoCommand): string {
   named.set(e.memoryUid, e.uid);
-  return `was made under the name ${e.origin}. To undo it, type /memory undo #${recordByUid(e.memoryUid)?.id}${where}.`;
+  return command(recordByUid(e.memoryUid)?.id);
 }
+
+/** How to undo a change made under another name, which `/memory undo` alone leaves as it is. */
+const offerToUndo = (e: MemoryEvent, command: UndoCommand): string =>
+  `was made under the name ${e.origin}. To undo it, ${commandFor(e, command)}.`;
 
 /**
  * Undo the newest change made under this device's name. Changes from before the database kept one name (#380) can carry
  * another hostname of this Mac. They look like another device's, so the answer names the newest of those, and the
- * owner says whether to undo it (#495). `where` ends that sentence on a page that takes no commands itself.
+ * owner says whether to undo it (#495).
  */
-export function undoOwnChange(where = ''): MemoryCommandResult {
+export function undoOwnChange(command = typeUndo): MemoryCommandResult {
   const own = undoLastEvent(deviceName());
   const other = newestUndoable();
   if (own && other && other.seq > own.seq)
-    return ok(`Undid ${undoneWhat(own)}. A newer change, ${undoneWhat(other)}, ${offerToUndo(other, where)}`);
+    return ok(`Undid ${undoneWhat(own)}. A newer change, ${undoneWhat(other)}, ${offerToUndo(other, command)}`);
   if (own) return ok(`Undid ${undoneWhat(own)}`);
   if (!other) return info('Nothing to undo.');
   return info(
-    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, ${offerToUndo(other, where)}`,
+    `Nothing to undo under this device's name, ${deviceName()}. The last change, ${undoneWhat(other)}, ${offerToUndo(other, command)}`,
   );
 }
 
-/** Undo the newest change to one memory, whichever device made it. */
-function undoChangeTo(r: MemoryRecord): MemoryCommandResult {
+/** The newest change to the memory that replaced this one in `e`, when that came after `e`. */
+function laterChange(e: MemoryEvent): MemoryEvent | undefined {
+  if (e.op !== 'supersede' || !e.record.supersededBy) return;
+  const last = newestUndoable({ memoryUid: e.record.supersededBy });
+  return last && last.seq > e.seq ? last : undefined;
+}
+
+/**
+ * Undo the newest change to one memory, whichever device made it. When a replacement has changed since, that goes first:
+ * undoing the older one alone would bring "Lives in Porto." back beside "Lives in Madrid.".
+ */
+function undoChangeTo(r: MemoryRecord, command: UndoCommand): MemoryCommandResult {
   const only = { memoryUid: r.uid };
   const e = newestUndoable(only);
   if (!e) return info(`Nothing to undo for #${r.id}.`);
@@ -160,7 +178,12 @@ function undoChangeTo(r: MemoryRecord): MemoryCommandResult {
   named.set(r.uid, e.uid);
   if (isAnother)
     return info(
-      `Nothing was undone: the last change to #${r.id} is now ${undoneWhat(e)}. To undo that one, type /memory undo #${r.id} again.`,
+      `Nothing was undone: the last change to #${r.id} is now ${undoneWhat(e)}. To undo that one, ${command(r.id)} again.`,
+    );
+  const later = laterChange(e);
+  if (later)
+    return info(
+      `Nothing was undone: after ${undoneWhat(e)} came ${undoneWhat(later)}. To undo that one first, ${commandFor(later, command)}.`,
     );
   undoNewest(only);
   return ok(`Undid ${undoneWhat(e)}`);
@@ -181,9 +204,13 @@ function people(): MemoryCommandResult {
 
 /**
  * /memory and its subcommands, shared by the terminal, the CLI and (through the command host) the browser. `args` are
- * the words after /memory.
+ * the words after /memory, and `undoCommand` is how an undo is typed where the answer is read.
  */
-export async function runMemoryCommand(c: Config, args: string[]): Promise<MemoryCommandResult> {
+export async function runMemoryCommand(
+  c: Config,
+  args: string[],
+  undoCommand = typeUndo,
+): Promise<MemoryCommandResult> {
   const [sub = '', ...rest] = args;
   switch (sub) {
     case '':
@@ -206,9 +233,9 @@ export async function runMemoryCommand(c: Config, args: string[]): Promise<Memor
       return ok(`Forgot #${r.id}. /memory undo brings it back.`);
     }
     case 'undo': {
-      if (!rest[0]) return undoOwnChange();
+      if (!rest[0]) return undoOwnChange(undoCommand);
       const r = byId(rest[0]);
-      return r ? undoChangeTo(r) : error(`No memory ${rest[0]}. /memory lists them.`);
+      return r ? undoChangeTo(r, undoCommand) : error(`No memory ${rest[0]}. /memory lists them.`);
     }
     case 'history':
       return history(rest[0]);

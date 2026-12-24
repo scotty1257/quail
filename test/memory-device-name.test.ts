@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { memoryCommand } from '../src/cli/memory';
 import type { Config } from '../src/config';
 import { runMemoryCommand } from '../src/memory/commands';
 import * as store from '../src/store/db';
@@ -105,6 +106,28 @@ describe('the device name in the memory journal', () => {
     supersedeRecord(old.uid, { text: 'Lives in Lisbon.', source: 'auto' });
     expect(await undo('#2')).toBe('Undid the update to "Lives in Porto."');
     expect(texts()).toEqual(['Lives in Porto.']);
+  });
+
+  it('undoes the later change first when the memory that replaced this one has changed since', async () => {
+    const porto = addRecord({ text: 'Lives in Porto.', source: 'user' });
+    const lisbon = supersedeRecord(porto.uid, { text: 'Lives in Lisbon.', source: 'auto' });
+    supersedeRecord(lisbon.uid, { text: 'Lives in Madrid.', source: 'auto' });
+    expect(await undo('#1')).toBe(
+      'Nothing was undone: after the update to "Lives in Porto." came the update to "Lives in Lisbon.". To undo that one first, type /memory undo #2.',
+    );
+    expect(texts()).toEqual(['Lives in Madrid.']);
+    expect(await undo('#2')).toBe('Undid the update to "Lives in Lisbon."');
+    expect(await undo('#1')).toBe('Undid the update to "Lives in Porto."');
+    expect(texts()).toEqual(['Lives in Porto.']);
+  });
+
+  it('gives the command as a shell takes it: # would start a comment, and undo another change', async () => {
+    addRecord({ text: 'Lives in Porto.', source: 'user' });
+    madeUnder('cloud');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await memoryCommand({} as Config, { rest: ['undo'] } as never);
+    expect(log.mock.calls.join('\n')).toMatch(/To undo it, run quail memory undo 1\.$/);
+    log.mockRestore();
   });
 
   it('says so when a newer change stands under another name than the one it undid', async () => {
