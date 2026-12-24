@@ -484,6 +484,8 @@ export const MAX_TIMER_MS = 2 ** 31 - 1;
 /** Options for spawnSandboxed. */
 export interface SandboxedOptions {
   cwd: string;
+  /** What the shell gets after the command: `$0`, then the positional parameters `$1`… */
+  args?: string[];
   /** Run inside sandboxProfile(cwd); ignored where canSandbox is false. */
   sandbox?: boolean;
   /** With sandbox: the network off as well (see offlineRules). */
@@ -515,7 +517,7 @@ export interface SandboxedRun extends GuardedProcess {
 export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
   const shell = process.env.SHELL || '/bin/bash';
   const sandboxed = o.sandbox && canSandbox ? ['/usr/bin/sandbox-exec', '-p', sandboxProfile(o.cwd, o.offline)] : [];
-  const [program, ...args] = [...sandboxed, shell, '-c', command];
+  const [program, ...args] = [...sandboxed, shell, '-c', command, ...(o.args ?? [])];
   const { child, group, onEnded } = spawnGuarded(program!, args, { cwd: o.cwd, env: childEnv(o.env), stdin: o.stdin });
   // One decoder per pipe: 'data' then delivers text, and a multi-byte character that a chunk boundary splits comes
   // through whole. Decoding each chunk on its own turned both halves into U+FFFD (é, ✓ and emoji in long output).

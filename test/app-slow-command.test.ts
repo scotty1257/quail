@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -202,6 +202,22 @@ describe('a command whose shell part takes a moment, in the terminal', () => {
     expect(asked()).toEqual(['after']);
     expect(app.screen()).toContain('› /slow');
     expect(app.screen()).not.toContain(PREPARING);
+  });
+
+  it('ends all its shell part started, when it comes back', { timeout: 20_000 }, async () => {
+    // As WAITS_FOR_GATE, but in a child of the shell, which goes on when only the shell is ended.
+    const counts = `(${WAITS_FOR_GATE.replace('sleep', 'echo x >> ticks; sleep')}) | cat`;
+    writeFileSync(join(process.env.QUAIL_CONFIG_DIR ?? '', 'commands', 'piped.md'), `Slow command. !\`${counts}\``);
+    const ticks = () => readFileSync(join(cwd, 'ticks'), 'utf8').length;
+    const app = await openApp();
+    await app.type('/piped ');
+    await until(() => existsSync(join(cwd, 'ticks')), 'the shell part');
+    app.press('\x1b');
+    await until(() => app.screen().includes('› /piped'), 'the command in the prompt');
+    await wait(100);
+    const before = ticks();
+    await wait(300);
+    expect(ticks()).toBe(before);
   });
 
   it('stays out of a new conversation, which has to wait for it', { timeout: 20_000 }, async () => {

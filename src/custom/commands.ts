@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { promisify } from 'node:util';
 import { enabledPlugins, readPluginFile } from '../extensions/plugins';
 import { commandsDir } from '../paths';
+import { type SandboxedRun, spawnSandboxed } from '../sandbox';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { readSmallFile } from '../util/smallfile';
 import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './skills';
@@ -162,7 +161,7 @@ async function placeholderValue(
 ): Promise<string> {
   if (m[1] !== undefined) {
     if (!allowShell) return '';
-    return `\n\`\`\`\n${(await runShellPart(m[1], args, words, cwd, signal)).slice(0, 20000)}\n\`\`\`\n`;
+    return `\n\`\`\`\n${await runShellPart(m[1], args, words, cwd, signal)}\n\`\`\`\n`;
   }
   if (m[2] !== undefined) return words[Number(m[2]) - 1] ?? '';
   if (m[0] === '$ARGUMENTS') return args;
@@ -192,8 +191,17 @@ function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
 /** A shell part that reads the arguments: `$ARGUMENTS`, `${ARGUMENTS}`, `$1`…`$9` or `${1}`…`${9}`. */
 const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
 
-const run = promisify(execFile);
+/** How long a shell part may run. */
+const SHELL_PART_MS = 30_000;
+/** How much of what a shell part prints goes in the message, in characters. */
+const SHELL_PART_CHARS = 20_000;
 
+const failed = (why: string) => `(command failed: ${why})`;
+
+/**
+ * What a shell part prints, or why it failed. It is a process group of its own, so a stop or the time limit ends all
+ * it started, also what ignores the signal: ended alone, the shell of `npm test | tail` left the tests running.
+ */
 async function runShellPart(
   command: string,
   args: string,
@@ -202,15 +210,35 @@ async function runShellPart(
   signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const r = await run(process.env.SHELL || '/bin/bash', ['-c', command, 'quail', ...words], {
+    const run = spawnSandboxed(command, {
       cwd,
-      env: { ...process.env, ARGUMENTS: args },
-      timeout: 30000,
-      maxBuffer: 5_000_000,
+      args: ['quail', ...words],
+      env: { ARGUMENTS: args },
+      timeoutMs: SHELL_PART_MS,
       signal,
     });
-    return (r.stdout + r.stderr).trim();
+    return await output(run);
   } catch (e) {
-    return `(command failed: ${(e as Error).message.split('\n')[0]})`;
+    return failed((e as Error).message);
   }
+}
+
+/** What a started shell part prints, once it has ended. */
+function output(run: SandboxedRun): Promise<string> {
+  const { child } = run;
+  const printed = { stdout: '', stderr: '' };
+  for (const name of ['stdout', 'stderr'] as const)
+    child[name].on('data', (text: string) => {
+      if (printed[name].length < SHELL_PART_CHARS) printed[name] += text;
+    });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    run.onEnded((code, endedBy) => {
+      // What it started in the background is its owner's, and runs on, as with a hook.
+      run.group?.leave();
+      if (run.timedOut) resolve(failed(`it took longer than ${SHELL_PART_MS / 1000} seconds`));
+      else if (code !== 0) resolve(failed(endedBy ? `ended by ${endedBy}` : `exit code ${code}`));
+      else resolve((printed.stdout + printed.stderr).trim().slice(0, SHELL_PART_CHARS));
+    });
+  });
 }
