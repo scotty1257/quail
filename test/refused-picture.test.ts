@@ -159,9 +159,9 @@ describe('a conversation with pictures on a model that can’t see them', TURNS,
 });
 
 describe('what a refusal says about the pictures', () => {
-  const error = (message: string, status: number, kind?: BackendError['kind']) =>
+  const error = (message: string, status: number, kind?: BackendError['kind'], provider = 'x') =>
     new BackendError(
-      `x ${status}: ${message}`,
+      `${provider} ${status}: ${message}`,
       kind ?? (status === 404 ? 'model_not_found' : status < 500 ? 'bad_request' : 'server'),
       status,
     );
@@ -175,10 +175,16 @@ describe('what a refusal says about the pictures', () => {
     ["Invalid type for 'messages[1].content[1].image_url.url': expected a string", 400, 'refused'],
     ['Unsupported MIME type: image/heic', 400, 'refused'],
     ['The model `acme/flash` does not support images', 400, 'refused'],
+    ['acme/model-8b is not a multimodal model', 400, 'refused'],
     ['Provider returned error', 400, 'unexplained'],
     ['Bad Request', 400, 'unexplained'],
     ['', 422, 'unexplained'],
     ['Payload Too Large', 413, 'unexplained'],
+    ['Request exceeds the maximum allowed number of bytes', 413, 'unexplained'],
+    ['Request exceeds the maximum size', 413, 'unexplained'],
+    ['Request payload size exceeds the limit: 20971520 bytes.', 400, 'unexplained'],
+    ['Request contains an invalid argument.', 400, 'unexplained'],
+    ['Input validation error', 422, 'unexplained'],
     // About something else, though some of it names an image.
     ['acme/flash-image is not a valid model ID', 400, undefined],
     ['The model `flash-image` does not exist', 404, undefined],
@@ -187,6 +193,11 @@ describe('what a refusal says about the pictures', () => {
     ['tools.3.input_schema: JSON schema is invalid', 400, undefined],
     ["Unsupported parameter: 'top_k' is not supported with this model.", 400, undefined],
     ['Extra inputs are not permitted', 400, undefined],
+    ['Input is too long', 400, undefined],
+    ['The maximum number of messages is 2048', 400, undefined],
+    ['Invalid API argument: messages', 400, undefined],
+    // llama-server, quoting the reply it could not parse.
+    ['Failed to parse input at pos 0: The image shows a cat on a chair.', 500, undefined],
     ['Request too large for model `m` on tokens per minute (TPM): Limit 6000, Requested 9000', 413, undefined],
     ['image tokens per day: quota exceeded', 400, undefined],
     ['exceeds the available context size', 400, undefined],
@@ -196,6 +207,14 @@ describe('what a refusal says about the pictures', () => {
     ['Internal Server Error', 500, undefined],
   ])('%s (%i)', (message, status, fault) => {
     expect(pictureFault(error(message, status))).toBe(fault);
+  });
+
+  it.each([
+    ['vision', "Unsupported parameter: 'top_k' is not supported with this model.", 400],
+    ['vision', 'out of memory', 500],
+    ['images', 'Bad gateway', 502],
+  ])('is not read from the name of a provider: %s, %s', (provider, message, status) => {
+    expect(pictureFault(error(message, status, undefined, provider))).toBeUndefined();
   });
 
   it('is read from the whole answer when that is a proxy’s web page, and never from a key or a stop', () => {

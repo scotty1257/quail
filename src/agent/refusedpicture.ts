@@ -18,10 +18,14 @@ export type PictureFault = 'refused' | 'unexplained';
  */
 export type PicturesLeftOut = PictureFault | { unseenBy: string };
 
-/** Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image. */
+/**
+ * Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image,
+ * a reply llama-server could not parse and quotes.
+ */
 const ABOUT_ELSE = [
   /rate.?limit|quota|credits?\b|billing|\bper (?:minute|hour|day)\b/i,
   /\b(?:tools?|functions?|schema)\b/i,
+  /\bfailed to parse input at pos\b/i,
   /\bmodel\b.{0,80}\b(?:not (?:found|available)|does(?:n't| not) exist|not a valid)|\b(?:no such|unknown|valid) model\b/i,
 ];
 
@@ -31,14 +35,15 @@ const NAMES = /(['"`“‘])\S*?['"`”’]|\S*\w[-/_:]\w\S*/g;
 /** A picture's own field or type, which NAMES would take for a name. */
 const PICTURE_FIELD = /\bimage_url\b|\bimage\/(?:\*|\w)/i;
 
-const PICTURE = /\b(?:images?|pictures?|photos?|vision|mime|media type|base64|mmproj)\b/i;
+const PICTURE = /\b(?:images?|pictures?|photos?|vision|multi-?modal|mime|media type|base64|mmproj)\b/i;
 
 /** The words of an error that gives no reason: "Provider returned error", "Bad Request", an empty JSON error. */
 const SAYS_NOTHING = new Set(
   (
-    'a an the your api bad client code content entity error errors failed http invalid json large message null occurred ' +
-    'param payload please processing provider request returned server something status the too try again type ' +
-    'unexpected unknown unprocessable upstream was went while wrong'
+    'a an the your allowed api argument bad body bytes client code contains content entity error errors exceeds failed ' +
+    'http input invalid is json large limit maximum message null number occurred of param payload please processing ' +
+    'provider request returned server size something status too try again type unexpected unknown unprocessable ' +
+    'upstream validation was went while wrong'
   ).split(' '),
 );
 
@@ -48,17 +53,20 @@ const WEB_PAGE = /with an HTML error page/;
 /** Statuses that say the request itself was at fault. Not 402 (no credit), 401 or 403 (the key) or 429 (the rate). */
 const AT_FAULT = new Set([400, 413, 415, 422]);
 
-/** Whether an error's own words, past the "provider 400:" quail puts first, give no reason. */
+/** An error's own words, past the "provider 400:" quail puts first: a provider may be called "vision". */
+const ownWords = (message: string) => message.replace(/^\S+ \d{3}: ?/, '');
+
+/** Whether an error's own words give no reason. */
 function givesNoReason(message: string): boolean {
   if (WEB_PAGE.test(message)) return true;
-  const words = message.replace(/^\S+ \d{3}: ?/, '').match(/[a-z]+/gi) ?? [];
+  const words = ownWords(message).match(/[a-z]+/gi) ?? [];
   return words.every((word) => SAYS_NOTHING.has(word.toLowerCase()));
 }
 
 /** Whether an error's own words are about a picture, not only a name with "image" in it. */
 function namesPicture(message: string): boolean {
   if (WEB_PAGE.test(message) || ABOUT_ELSE.some((reason) => reason.test(message))) return false;
-  return PICTURE_FIELD.test(message) || PICTURE.test(message.replace(NAMES, ' '));
+  return PICTURE_FIELD.test(message) || PICTURE.test(ownWords(message).replace(NAMES, ' '));
 }
 
 /**
