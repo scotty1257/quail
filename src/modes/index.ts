@@ -594,23 +594,19 @@ const CHANGED_FILES_SHOWN = 20;
  *
  * A path in only one of them may have been there all along. Outside git a list can stop early or lack a folder's
  * files (#341), and `git init` turns a list with folders and ignored files into git's, which has neither (#381). So a
- * path is called deleted only when `gone` finds nothing there, and created only when `before` covered it.
+ * path is called deleted only when `gone` finds nothing there or only its case changed, and created only when `before`
+ * covered it.
  */
 export function filesChanged(before: Listing, now: readonly string[], gone: (file: string) => boolean): string {
-  const old = new Set(before.paths);
-  const current = new Set(now);
-  // Git names a repository inside the project `lib/`; outside git the same folder is `lib`.
-  const wasListed = (f: string) => old.has(f) || (f.endsWith('/') && old.has(f.slice(0, -1)));
-  const lines = [
-    ...[...current]
-      .filter((f) => !wasListed(f) && before.covers(f))
-      .sort()
-      .map((f) => `+ ${f}`),
-    ...[...old]
-      .filter((f) => !current.has(f) && gone(f))
-      .sort()
-      .map((f) => `- ${f}`),
-  ];
+  // Git composes accents (NFC) the disk may hold decomposed, and names a repository inside the project `lib/`.
+  const key = (f: string) => f.normalize('NFC').replace(/\/$/, '');
+  const old = new Set(before.paths.map(key));
+  const current = new Set(now.map(key));
+  const created = [...new Set(now)].filter((f) => !old.has(key(f)) && before.covers(f));
+  // On a disk that ignores case, as the Mac's does, the old name of `Button.tsx` → `button.tsx` still finds the file.
+  const recased = new Set(created.map((f) => key(f).toLowerCase()));
+  const deleted = before.paths.filter((f) => !current.has(key(f)) && (recased.has(key(f).toLowerCase()) || gone(f)));
+  const lines = [...created.sort().map((f) => `+ ${f}`), ...[...new Set(deleted)].sort().map((f) => `- ${f}`)];
   const more = lines.length - CHANGED_FILES_SHOWN;
   return [...lines.slice(0, CHANGED_FILES_SHOWN), ...(more > 0 ? [`… ${more} more`] : [])].join('\n');
 }

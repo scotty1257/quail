@@ -42,12 +42,15 @@ export function projectFiles(cwd: string): string[] {
   return listProjectFiles(cwd)?.paths ?? [];
 }
 
-/** Whether nothing is at `path` any more. A path quail may not look at counts as still there. */
+/**
+ * Whether nothing is at `path` any more, also when a file took the place of a folder on the way to it (ENOTDIR). A
+ * path quail may not look at counts as still there.
+ */
 export function isGone(path: string): boolean {
   try {
     return lstatSync(path, { throwIfNoEntry: false }) === undefined;
-  } catch {
-    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOTDIR';
   }
 }
 

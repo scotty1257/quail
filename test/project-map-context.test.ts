@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +54,7 @@ describe('the project map in the first message', () => {
     const config: Config = {
       ...structuredClone(DEFAULTS),
       host: fake.host,
+      local: { ...DEFAULTS.local, start: false },
       grounding: 'off',
       checkpoints: false,
       watchdog: { requestSec: 0, maxTokens: 1000 },
@@ -273,6 +283,41 @@ describe('the project map in the first message', () => {
     expect(lastSent()).toContain(
       'Files changed this session:\n+ .gitignore\n+ src/new.js\n- old.txt\n</project_files>',
     );
+  });
+
+  const changesAfter = async (files: Record<string, string>, repository: boolean, change: (cwd: string) => void) => {
+    const s = await session(files);
+    if (repository) execFileSync('git', ['init', '-q'], { cwd: s.cwd });
+    await go(s, 'one');
+    change(s.cwd);
+    await go(s, 'two');
+    return lastSent().match(/Files changed this session:\n([\s\S]*)\n<\/project_files>/)?.[1];
+  };
+  const LIB = { 'app.js': 'x\n', 'lib/a.js': 'a\n', 'lib/b.js': 'b\n' };
+
+  it('reports the files of a folder that a file took the place of', async () => {
+    const replace = (cwd: string) => {
+      rmSync(join(cwd, 'lib'), { recursive: true });
+      writeFileSync(join(cwd, 'lib'), 'now a file\n');
+    };
+    expect(await changesAfter(LIB, true, replace)).toBe('+ lib\n- lib/a.js\n- lib/b.js');
+    expect(await changesAfter(LIB, false, replace)).toBe('- lib/a.js\n- lib/b.js');
+  });
+
+  // The Mac's disk ignores case, so the old name still finds the file.
+  it('reports both names of a rename that only changes case', async () => {
+    const button = await changesAfter({ 'src/Button.tsx': 'x\n' }, true, (cwd) =>
+      renameSync(join(cwd, 'src', 'Button.tsx'), join(cwd, 'src', 'button.tsx')),
+    );
+    expect(button).toBe('+ src/button.tsx\n- src/Button.tsx');
+    const folder = await changesAfter(LIB, false, (cwd) => renameSync(join(cwd, 'lib'), join(cwd, 'Lib')));
+    expect(folder).toBe('+ Lib\n+ Lib/a.js\n+ Lib/b.js\n- lib\n- lib/a.js\n- lib/b.js');
+  });
+
+  // Git on a Mac lists accents composed (NFC), whichever way the disk holds them.
+  it('takes both spellings of an accented name for one file', async () => {
+    const init = (cwd: string) => execFileSync('git', ['init', '-q'], { cwd });
+    expect(await changesAfter({ ['résumé.md'.normalize('NFD')]: 'x\n' }, false, init)).toBeUndefined();
   });
 
   it("starts a subagent's first message with the parent's block, so it shares the parent's cached prefix", async () => {
