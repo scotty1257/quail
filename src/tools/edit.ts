@@ -13,6 +13,7 @@ import { countOf } from '../util/count';
 import { textEncoding } from '../util/filetext';
 import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
+import { breaksBlocks } from './blocks';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { isStubBody } from './pystub';
@@ -521,7 +522,8 @@ export function renderDiff(
 // ── matching ────────────────────────────────────────────────────────────────
 
 type Match =
-  | { ok: true; result: string; fuzzy: boolean; count: number }
+  /** `written`: new_string as it went in the file, which has other indents when the match ignored whitespace. */
+  | { ok: true; result: string; fuzzy: boolean; count: number; written: string }
   /** `recopy`: old_string isn't what the file has, so the answer shows the lines to copy it from. */
   | { ok: false; error: string; recopy?: boolean };
 
@@ -617,13 +619,25 @@ function replaceCopies(
   return out + text.slice(at);
 }
 
-/** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
-export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
+/** Whether a file is Python, where an indent says which block a line is in and `...` can be a whole body. */
+const isPython = (path: string) => /\.pyi?$/i.test(path);
+
+/**
+ * Exact match first; then a whitespace-tolerant line match (small models drift on indentation). `path` says whether
+ * the text is Python: there a change that was moved to the file's indents must leave every block whole.
+ */
+export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false, path = ''): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
   const copies = copiesOf(text, oldStr);
   const count = copies.length;
   if (count === 1 || (count > 1 && replaceAll))
-    return { ok: true, result: replaceCopies(text, copies, linesOf(oldStr), linesOf(newStr)), fuzzy: false, count };
+    return {
+      ok: true,
+      result: replaceCopies(text, copies, linesOf(oldStr), linesOf(newStr)),
+      fuzzy: false,
+      count,
+      written: newStr,
+    };
   if (count > 1)
     return {
       ok: false,
@@ -653,18 +667,21 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const at = spanOfLines(lines, hits[0], want.length);
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
-  if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1 };
+  if (body === '') return { ok: true, result: withoutLines(text, at), fuzzy: true, count: 1, written: '' };
   const oldLines = linesOf(oldStr.replace(/\r?\n$/, ''));
   const newLines = linesOf(body);
-  const indented = fitIndents(oldLines, linesOf(text.slice(at.from, at.to)), newLines);
-  if (!indented)
+  const fileLines = linesOf(text.slice(at.from, at.to));
+  const indented = fitIndents(oldLines, fileLines, newLines);
+  const result = indented && replaceCopies(text, [at], oldLines, newLines, indented);
+  const moved = oldLines.some((l, k) => l.trim() && indentOf(l) !== indentOf(fileLines[k]));
+  if (!indented || result === undefined || (moved && isPython(path) && breaksBlocks(text, result)))
     return {
       ok: false,
       error:
         "old_string matches only when ignoring whitespace, and its lines are not indented like the file's, so quail can't tell how far to indent the new ones. Nothing was changed.",
       recopy: true,
     };
-  return { ok: true, result: replaceCopies(text, [at], oldLines, newLines, indented), fuzzy: true, count: 1 };
+  return { ok: true, result, fuzzy: true, count: 1, written: indented.join('\n') };
 }
 
 /** Where `count` of a file's `lines` (split at \n) are in its text from line `first`, without the last one's line end. */
@@ -713,13 +730,65 @@ function placeLines(oldLines: string[], fileLines: string[], newLines: string[])
   const code: Indent[] = oldLines.flatMap((l, k) =>
     isCode(k) ? [{ sent: indentOf(l), real: indentOf(fileLines[k]) }] : [],
   );
+  const asSent = moveLines(newLines, (indent) => indent);
+  if (code.every((c) => c.sent === c.real)) return asSent;
+  const indents = whoseIndents(oldLines, fileLines, newLines);
+  if (indents === 'file') return asSent;
+  const likeOld = placeLikeOld(code, isCode, oldLines, fileLines, newLines);
+  return indents === 'old' ? likeOld : likeOld.map((l, j) => (l === asSent[j] ? l : undefined));
+}
+
+/**
+ * Whether the model indented `newLines` as the file is or as it sent `oldLines`, when those differ: it often drops
+ * the indents of the text it looks for and writes the right ones in the text it wants. The first new line tells, by the
+ * old one it stands for, or else by the first one; when it doesn't, the other lines do if they agree.
+ */
+function whoseIndents(oldLines: string[], fileLines: string[], newLines: string[]): 'file' | 'old' | undefined {
+  const isText = (l: string) => l.trim() !== '';
+  const [sent, real, now] = [oldLines, fileLines, newLines].map((lines) => lines.map(indentOf));
+  const vote = (k: number | undefined, j: number) => {
+    if (k === undefined || sent[k] === real[k]) return undefined;
+    return now[j] === real[k] ? 'file' : now[j] === sent[k] ? 'old' : undefined;
+  };
+  const standsFor = counterparts(oldLines, newLines);
+  const first = newLines.findIndex(isText);
+  // A new line at an indent that some old line was sent with and another has in the file could be either's.
+  const has = (indents: string[]) => indents.some((indent, k) => isText(oldLines[k]) && indent === now[first]);
+  const start = has(sent) && has(real) ? undefined : oldLines.findIndex(isText);
+  const byFirst = vote(standsFor[first] ?? start, first);
+  if (byFirst) return byFirst;
+  const votes = new Set(standsFor.map(vote).filter((v) => v !== undefined));
+  return votes.size === 1 ? [...votes][0] : undefined;
+}
+
+/** The old line each new one stands for: the same text, found once in both, or the line it replaces. */
+function counterparts(oldLines: string[], newLines: string[]): (number | undefined)[] {
+  const [old, now] = [oldLines, newLines].map((lines) => lines.map((l) => l.trim()));
+  const oneForOne = isLineForLine(oldLines, newLines);
+  return now.map((l, j) => {
+    if (l === '') return undefined;
+    if (oneForOne) return j;
+    const k = old.indexOf(l);
+    return k >= 0 && old.lastIndexOf(l) === k && now.indexOf(l) === now.lastIndexOf(l) ? k : undefined;
+  });
+}
+
+/** placeLines for `newLines` indented as `oldLines` were sent. */
+function placeLikeOld(
+  code: Indent[],
+  isCode: (k: number) => boolean,
+  oldLines: string[],
+  fileLines: string[],
+  newLines: string[],
+): (string | undefined)[] {
   const shift = evenShift(code);
   if (shift) return moveLines(newLines, shift);
   // The model's spaces for the file's tabs: right for the new lines when it gives the old ones their real indents.
-  const inTabs = (lines: string[]) => indentLines(code[0].real, code[0].sent, oldLines, lines);
-  if (inTabs(oldLines).every((l, k) => !isCode(k) || indentOf(l) === indentOf(fileLines[k]))) return inTabs(newLines);
+  const inTabs = (lines: string[], others: string[]) => indentLines(code[0].real, code[0].sent, others, lines);
+  if (inTabs(oldLines, newLines).every((l, k) => !isCode(k) || indentOf(l) === indentOf(fileLines[k])))
+    return inTabs(newLines, oldLines);
   // A copy that starts at the first word loses that line's indent only; the other lines still tell the rest.
-  const shiftOfRest = evenShift(code.slice(1));
+  const shiftOfRest = code[0].sent === code[0].real ? undefined : evenShift(code.slice(1));
   const oneForOne = isLineForLine(oldLines, newLines);
   return moveLines(newLines, (indent, j) => {
     // A line sent like the one it replaces belongs where that one is, even if every line lost its indent.
@@ -938,29 +1007,28 @@ function isPlaceholderLine(line: string): boolean {
 }
 
 /**
- * A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). `path`
- * says whether the text is Python, where `...` can be a whole body.
+ * A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). In a
+ * Python `path` a `...` can be a whole body.
  */
 export function lazyPlaceholder(newText: string, oldText = '', path = ''): string | undefined {
   const before = new Set(oldText.split('\n').map((l) => l.trim()));
-  const python = /\.pyi?$/i.test(path);
   return newText
     .split('\n')
     .find(
       (l, i, lines) =>
         isPlaceholderLine(l) &&
         !before.has(l.trim()) &&
-        !(python && l.trim() === '...' && isStubBody(lines, i, oldText)),
+        !(isPython(path) && l.trim() === '...' && isStubBody(lines, i, oldText)),
     )
     ?.trim();
 }
 
 /** Show the edited region with line numbers, so the next edit can be made without another read. */
-function echoRegion(result: string, newStr: string): string {
-  if (!newStr.trim()) return '';
+function echoRegion(result: string, written: string): string {
+  if (!written.trim()) return '';
   // Compared and shown with LF, so a CRLF file's edit is found and no stray \r reaches the output.
   const text = result.replace(/\r\n/g, '\n');
-  const wanted = newStr.replace(/\r\n/g, '\n');
+  const wanted = written.replace(/\r\n/g, '\n');
   const at = text.indexOf(wanted);
   const lines = wanted.replace(/\n$/, '').split('\n');
   if (at < 0 || lines.length > 15) return '';
@@ -1061,7 +1129,8 @@ function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; 
 }
 
 type Applied =
-  | { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string }
+  /** `lastNew` is the last change's new_string, and `written` what it is in the file. */
+  | { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string; written: string }
   | { ok: 'already'; line: number }
   | { ok: false; error: string };
 
@@ -1073,6 +1142,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
   let cur = text;
   let fuzzy = false;
   let count = 0;
+  let written = '';
   for (const [i, e] of edits.entries()) {
     if (e.old_string !== '' && e.old_string === e.new_string) continue; // nothing to change, wherever it is
     const lazy = lazyPlaceholder(e.new_string, e.old_string, a.path);
@@ -1081,7 +1151,7 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
         ok: false,
         error: `new_string contains a placeholder ("${lazy}") instead of real code. Never elide code: replace only the exact lines you are changing, and write them out in full.`,
       };
-    const m = applyEdit(cur, e.old_string, e.new_string, e.replace_all);
+    const m = applyEdit(cur, e.old_string, e.new_string, e.replace_all, a.path);
     if (!m.ok) {
       const missing = m.error.startsWith('old_string not found');
       // Small models re-send an edit that already worked; "not found, copy it exactly" sends them round again.
@@ -1099,8 +1169,9 @@ function applyAll(text: string, a: EditArgs, wasApplied: (newStr: string) => boo
     cur = m.result;
     fuzzy ||= m.fuzzy;
     count += m.count;
+    written = m.written;
   }
-  return { ok: true, result: cur, fuzzy, count, lastNew: edits.at(-1)!.new_string };
+  return { ok: true, result: cur, fuzzy, count, lastNew: edits.at(-1)!.new_string, written };
 }
 
 export const editFileTool = defineTool({
@@ -1162,7 +1233,7 @@ export const editFileTool = defineTool({
     noteWritten(ctx.conversation, abs, m.lastNew);
     const d = renderDiff(a.path, before, m.result);
     return {
-      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}${saved.note}`,
+      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.written)}${saved.note}`,
       summary: changedLines(d),
       display: d.text,
     };

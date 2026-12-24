@@ -73,9 +73,9 @@ describe('edit_file indentation when old_string is sent with different whitespac
 
   it('converts nothing when an indent is not a whole number of steps', async () => {
     const d = tempDir('ragged');
-    writeFileSync(join(d, 'a.py'), 'def f():\n\tx = 1\n');
-    await edit(d, { path: 'a.py', old_string: '    x = 1', new_string: '    x = 1\n        if x:\n          y = 2' });
-    expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('def f():\n\tx = 1\n\t    if x:\n\t      y = 2\n');
+    writeFileSync(join(d, 'a.rb'), 'def f\n\tx = 1\nend\n');
+    await edit(d, { path: 'a.rb', old_string: '    x = 1', new_string: '    x = 1\n        if x\n          y = 2' });
+    expect(readFileSync(join(d, 'a.rb'), 'utf8')).toBe('def f\n\tx = 1\n\t    if x\n\t      y = 2\nend\n');
   });
 
   it.each([
@@ -176,5 +176,65 @@ describe('edit_file indentation when old_string lost some of its own (#364)', ()
     expect(r.output).toMatch(/^old_string matches only when ignoring whitespace/);
     expect(r.output).toContain('3          a = 1');
     expect(r.text).toBe(text);
+  });
+
+  it.each([
+    ['its indents', 'def f(x):\na = 8', 'def f(x):\n    a = 9', 'def f(x):\n    a = 9\n    b = 2\n    return a\n'],
+    [
+      'one of its indents',
+      'def f(x):\n    a = 8\nb = 2',
+      'def f(x):\n    a = 8\n    b = 3',
+      'def f(x):\n    a = 8\n    b = 3\n    return a\n',
+    ],
+  ])('takes new_string as it stands when only old_string lost %s', async (_, old_string, new_string, want) => {
+    const r = await change('def f(x):\n    a = 8\n    b = 2\n    return a\n', old_string, new_string);
+    expect(r.text).toBe(want);
+  });
+
+  it('keeps the line after a removed one in its own block when only old_string was dedented', async () => {
+    const r = await change(
+      'if x:\n    if y:\n        a = 8\n        b = 1\n    c = 2  \n',
+      '    b = 1\nc = 2',
+      '    c = 3',
+    );
+    expect(r.isError).toBe(true);
+    const kept = await change(
+      'if x:\n    if y:\n        a = 8\n        b = 1\n    c = 2  \n',
+      '    b = 1\nc = 2',
+      '    c = 2',
+    );
+    expect(kept.text).toBe('if x:\n    if y:\n        a = 8\n    c = 2\n');
+  });
+
+  it('keeps lines after a loop out of it when only old_string lost its indent', async () => {
+    const loop = 'def f(x):\n    t = 0\n    while x:\n        t += x\n        x -= 1\n\n';
+    const r = await change(`${loop}    return t\n`, '\nreturn t', '\n    print(t)\n    return t');
+    expect(r.text).toBe(`${loop}    print(t)\n    return t\n`);
+  });
+
+  it('writes tabs at both levels for a model that indents with two spaces', async () => {
+    const r = await change(
+      'while a:\n\tif b:\n\t\tc = 1\nd = 8\n',
+      '    c = 1\nd = 8',
+      '    if w:\n      c = 1\nd = 8',
+    );
+    expect(r.text).toBe('while a:\n\tif b:\n\t\tif w:\n\t\t\tc = 1\nd = 8\n');
+  });
+
+  it('refuses a dedent to an indent the file does not have', async () => {
+    const text = 'while a:\n    b = 1\n    c = 7\n';
+    const r = await change(text, '  b = 1\n  c = 7', '  b = 1\n  c = 7\nd = 3');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/^old_string matches only when ignoring whitespace/);
+    expect(r.text).toBe(text);
+  });
+
+  it('shows the lines as they are in the file after moving them to its indents', async () => {
+    const r = await change(
+      'class A:\n    def f(self):\n        a()\n',
+      'def f(self):\n    a()',
+      'def f(self):\n    b()',
+    );
+    expect(r.output).toContain('Lines 1-4 now read:\n    1  class A:\n    2      def f(self):\n    3          b()');
   });
 });
