@@ -58,7 +58,10 @@ function unreadDoc(path: string): string | undefined {
     if (statSync(path).size > MAX_DOC_BYTES)
       return `${named} is over ${MAX_DOC_BYTES / 1024 / 1024} MB: split it into smaller files`;
     accessSync(path, constants.R_OK);
-  } catch {
+  } catch (e) {
+    // The folder's list has it, so the file a link leads to is what is missing.
+    const { code } = e as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ELOOP') return `${named} is a link to nothing: fix the link or delete it`;
     return `${named} can't be read: check its permissions`;
   }
 }
@@ -68,11 +71,21 @@ const LEFT_OUT_SHOWN = 3;
 
 /**
  * What of the API docs quail didn't read, why, and what to do about it; undefined when it read them all. Without it,
- * an API that is in the docs was reported as unknown (#517). It looks at every doc file, so it is for the start of a
- * conversation and a lookup that found nothing, not for every turn. The names go in quail's own words, and a project
- * nobody trusted yet can choose them, so each is made one plain line (displayText).
+ * an API that is in the docs was reported as unknown (#517). It looks at every doc file, over a second for 60,000, so
+ * the answer is kept for `conversation`. The names go in quail's own words, and a project nobody trusted yet can choose
+ * them, so each is made one plain line (displayText).
  */
-export function docsLeftOut(config: Config, cwd: string): string | undefined {
+export function docsLeftOut(config: Config, cwd: string, conversation?: string): string | undefined {
+  if (conversation === undefined) return lookForUnreadDocs(config, cwd);
+  const key = `${conversation}\0${cwd}`;
+  if (!leftOutOf.has(key)) leftOutOf.set(key, lookForUnreadDocs(config, cwd));
+  return leftOutOf.get(key);
+}
+
+/** docsLeftOut's answers, by conversation and folder. */
+const leftOutOf = new Map<string, string | undefined>();
+
+function lookForUnreadDocs(config: Config, cwd: string): string | undefined {
   const { files, cut } = docSources(config, cwd);
   const limit = MAX_DOC_TREE.toLocaleString('en-US');
   const why = [

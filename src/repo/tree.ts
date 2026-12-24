@@ -103,3 +103,27 @@ export function listTree(
   }
   return { paths, covers };
 }
+
+/**
+ * Files git listed (sorted by the bytes of their paths, and without the names in `skip`) as a Listing of at most
+ * `limit`: the ones nearest to the top, which say most about a project, as in listTree.
+ */
+export function nearestFiles(files: string[], limit: number, skip: ReadonlySet<string>): Listing {
+  const depth = (path: string) => path.split('/').length;
+  const paths = files
+    .map((path) => ({ path, depth: depth(path) }))
+    .sort((a, b) => a.depth - b.depth)
+    .slice(0, limit)
+    .map(({ path }) => path);
+  const hasRoomFor = (path: string) => {
+    const last = paths[paths.length - 1];
+    const deeper = depth(path) - depth(last);
+    return deeper < 0 || (deeper === 0 && Buffer.compare(Buffer.from(path), Buffer.from(last)) <= 0);
+  };
+  const isCut = files.length > limit;
+  return {
+    paths,
+    covers: (path) => !path.split('/').some((name) => skip.has(name)) && (!isCut || hasRoomFor(path)),
+    ...(isCut ? { cut: true } : {}),
+  };
+}

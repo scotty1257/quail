@@ -543,7 +543,7 @@ export const codeNavTool: typeof codeNav = {
 
 /** For a lookup that found nothing: the docs quail didn't read, so the model doesn't take an API in them for unknown. */
 function unreadDocsNote(ctx: ToolContext): string {
-  const why = docsLeftOut(ctx.config, ctx.cwd);
+  const why = docsLeftOut(ctx.config, ctx.cwd, ctx.conversation);
   return why ? `\n\n${why} What you asked for may still exist.` : '';
 }
 

@@ -572,10 +572,13 @@ function instructionsFor(s: Session): Instructions[] {
 /** The most characters of one instruction file a prompt carries: they are read again with every new conversation. */
 const INSTRUCTION_CHARS = 6000;
 
+/** A file longer than that by no more than this is given whole: a step to read the rest costs more than these do. */
+const INSTRUCTION_SLACK = 2000;
+
 /** What the model is given of an instruction file, and a line in brackets for what it isn't given. */
 function instructionText(f: Instructions): string {
   if ('problem' in f) return `(left out: ${f.problem}, so you don't know the rules in it)`;
-  if (f.text.length <= INSTRUCTION_CHARS) return f.text;
+  if (f.text.length <= INSTRUCTION_CHARS + INSTRUCTION_SLACK) return f.text;
   const shown = headText(f.text, INSTRUCTION_CHARS);
   const line = shown.replace(/\n$/, '').split('\n').length;
   // With the offset named, a small model reads on from there and not the whole file a second time.
@@ -597,7 +600,7 @@ function leftOutNotices(s: Session): string[] {
         ]
       : [],
   );
-  const docs = s.mode === 'code' && docsLeftOut(s.config, s.cwd);
+  const docs = s.mode === 'code' && docsLeftOut(s.config, s.cwd, s.history.conversation);
   return docs ? [...unread, docs] : unread;
 }
 

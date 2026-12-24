@@ -98,7 +98,39 @@ describe("a folder that a parent folder's .gitignore covers", () => {
 
   it('is listed too when the .gitignore names a folder further up than the project', () => {
     const app = join(inRepo('proj/\n', { 'app/src/app.js': 'x\n' }), 'app');
-    expect(listProjectFiles(app)).toMatchObject({ paths: ['src', 'src/app.js'], ignored: true });
+    expect(listProjectFiles(app)).toMatchObject({ paths: ['src/app.js'], ignored: true });
+  });
+
+  it("leaves out what the project's own .gitignore names", () => {
+    const files = {
+      '.gitignore': 'target/\n*.log\n',
+      'src/app.js': 'x\n',
+      'src/debug.log': 'x\n',
+      'target/a.o': 'x\n',
+    };
+    const cwd = inRepo('proj/\n', { ...files, 'node_modules/x/index.js': 'x\n', 'café "1".js': 'x\n' });
+    const listed = listProjectFiles(cwd)!;
+    expect(listed).toMatchObject({ paths: ['.gitignore', 'café "1".js', 'src/app.js'], ignored: true });
+    expect(listed.covers('src/new.js')).toBe(true);
+    expect(listed.covers('node_modules/y.js')).toBe(false);
+  });
+
+  it('lists no more of it than of a folder outside a repository, the files near the top first', () => {
+    const deep = Object.fromEntries(
+      Array.from({ length: 2000 }, (_, i) => [`a/f${String(i).padStart(4, '0')}.js`, '']),
+    );
+    const cwd = inRepo('proj/\n', { ...deep, 'z.js': '' });
+    const listed = listProjectFiles(cwd)!;
+    expect(listed.paths).toHaveLength(2000);
+    expect(listed.paths.slice(0, 2)).toEqual(['z.js', 'a/f0000.js']);
+    expect(listed.cut).toBe(true);
+    expect([listed.covers('a/f1999.js'), listed.covers('b.js')]).toEqual([false, true]);
+  });
+
+  it('is read from the disk when git ignores everything for a reason that is not in a .gitignore', () => {
+    const cwd = inRepo('', FILES);
+    writeFileSync(join(cwd, '..', '.git', 'info', 'exclude'), '*\n');
+    expect(listProjectFiles(cwd)).toMatchObject({ paths: ['src', 'src/app.js'], ignored: true });
   });
 
   it('an empty folder is empty, and a repository of its own keeps its own .gitignore', () => {

@@ -3,7 +3,7 @@ import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { realRoot } from '../pathutil';
 import { secretsIn } from '../tools/sensitive';
-import { type Listing, listTree } from './tree';
+import { type Listing, listTree, nearestFiles } from './tree';
 
 /**
  * Room for git's output. execFileSync's default is 1 MiB: a repository whose file names pass that made the call throw,
@@ -16,10 +16,17 @@ export function sh(cwd: string, cmd: string, args: string[], trim = true): strin
 }
 
 /** A command's output, or undefined when it failed, timed out (3 s) or could not start. */
-function run(cwd: string, cmd: string, args: string[], trim: boolean): string | undefined {
+function run(
+  cwd: string,
+  cmd: string,
+  args: string[],
+  trim: boolean,
+  env?: Record<string, string>,
+): string | undefined {
   try {
     const out = execFileSync(cmd, args, {
       cwd,
+      env: env && { ...process.env, ...env },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 3000,
@@ -79,8 +86,8 @@ function ignoredFromAbove(cwd: string): boolean {
  * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
  * failed or timed out inside a repository, or a folder outside one could not be read. A caller comparing two lists
  * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path only one
- * of them has as created or deleted (see filesChanged). A project that a parent folder's .gitignore hides is walked
- * like a folder outside a repository: git gives an empty list for it, and the model took the folder for empty (#517).
+ * of them has as created or deleted (see filesChanged). For a project that a parent folder's .gitignore hides git gives
+ * an empty list, and the model took the folder for empty (#517): it is listed by its own rules, or as the disk has it.
  *
  * The model is shown this list, and code_nav reads what is on it, without a question. So when the project is the home
  * folder, or links to it, what is in ~/.ssh and the other secret folders is left out, as list_dir does.
@@ -92,8 +99,8 @@ export function listProjectFiles(cwd: string): Listing | undefined {
     const paths = listed.split('\0').filter(Boolean);
     if (paths.length || !ignoredFromAbove(cwd))
       return { paths: withoutSecrets(cwd, paths, isSecret), covers: () => true };
-    const walked = walkProject(cwd, isSecret);
-    return walked && { ...walked, ignored: true };
+    const found = listByOwnRules(cwd, isSecret) ?? walkProject(cwd, isSecret);
+    return found && { ...found, ignored: true };
   }
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
   return insideGitWorkTree(cwd) ? undefined : walkProject(cwd, isSecret);
@@ -108,6 +115,22 @@ function withoutSecrets(cwd: string, paths: string[], isSecret: (real: string) =
     if (!known.has(folder)) known.set(folder, isSecret(join(root, folder)));
     return !known.get(folder);
   });
+}
+
+/**
+ * The files of a folder that a .gitignore further up covers, without what its own .gitignore names. Git is asked as if
+ * the folder were the top of the repository, with an index that isn't there, as no file here is tracked. Undefined when
+ * that gives none, because an exclude file of the repository or of the user covers everything as well.
+ */
+function listByOwnRules(cwd: string, isSecret: (real: string) => boolean): Listing | undefined {
+  const gitDir = sh(cwd, 'git', ['rev-parse', '--absolute-git-dir']);
+  if (!gitDir) return undefined;
+  const asTop = ['-c', 'core.fsmonitor=false', `--git-dir=${gitDir}`, '--work-tree=.'];
+  const skipped = [...NOT_PROJECT_FILES].flatMap((name) => ['-x', name]);
+  const args = [...asTop, 'ls-files', '-z', '--others', '--exclude-standard', ...skipped];
+  const listed = run(cwd, 'git', args, false, { GIT_INDEX_FILE: join(gitDir, 'quail-no-index') });
+  const files = withoutSecrets(cwd, listed?.split('\0').filter(Boolean) ?? [], isSecret);
+  return files.length ? nearestFiles(files, MAX_WALKED_PATHS, NOT_PROJECT_FILES) : undefined;
 }
 
 /** The files and folders on the disk, for a folder git can't list; undefined when it can't be read. */

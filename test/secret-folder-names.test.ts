@@ -96,9 +96,17 @@ describe('the list of project files when the project holds a secret folder (#366
     expect(projectFiles(home).sort()).toEqual(['.config/app.toml', '.zshrc', 'proj/src/a.ts']);
   });
 
-  it('leaves it out below a repository that ignores everything, where the disk is listed', () => {
+  it('leaves it out below a repository that ignores everything, where the project is listed by its own rules', () => {
     inRepo();
     writeFileSync(join(home, '.gitignore'), '*\n');
+    symlinkSync(home, join(proj, 'up'));
+    expect(projectFiles(proj)).toEqual(['up', 'src/a.ts']); // git names a link and doesn't follow it
+    expect(projectFiles(join(home, '.config'))).toEqual(['app.toml']); // and not gh/hosts.yml
+  });
+
+  it('leaves it out there too when the disk is listed', () => {
+    inRepo();
+    writeFileSync(join(home, '.git', 'info', 'exclude'), '*\n');
     symlinkSync(home, join(proj, 'up'));
     const files = projectFiles(proj);
     expect(files).toEqual(expect.arrayContaining(['src/a.ts', 'up/.ssh']));
