@@ -126,14 +126,36 @@ export function watchSystemTheme(matchMedia: MatchMedia | undefined = browserMat
 }
 
 /**
- * Applies the stored choice to the page, tells the desktop app, and starts following the device. main.tsx calls it
- * once.
+ * Follows a choice made in another window or tab, which shares this page's storage: browsers send `storage` to every
+ * page but the one that wrote. The app isn't told again, since that page told it. Returns a function that stops
+ * following.
+ */
+function watchStoredTheme(): () => void {
+  if (typeof globalThis.addEventListener !== 'function') return () => {};
+  const onStorage = ({ key }: StorageEvent) => {
+    // A null key is the whole storage cleared, the theme with it.
+    if (key !== THEME_KEY && key !== null) return;
+    choice = readTheme(browserStorage());
+    system = systemTheme();
+    applyTheme(choice, getTheme());
+    notify();
+  };
+  globalThis.addEventListener('storage', onStorage);
+  return () => globalThis.removeEventListener('storage', onStorage);
+}
+
+/**
+ * Applies the stored choice to the page, tells the desktop app, and starts following the device and the other windows.
+ * main.tsx calls it once.
  */
 export function startTheme(): () => void {
   system = systemTheme();
   applyTheme(choice, getTheme());
   tellDesktop(choice);
-  return watchSystemTheme();
+  const stops = [watchSystemTheme(), watchStoredTheme()];
+  return () => {
+    for (const stop of stops) stop();
+  };
 }
 
 export function subscribeTheme(fn: () => void): () => void {

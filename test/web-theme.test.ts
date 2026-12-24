@@ -228,6 +228,59 @@ describe('watchSystemTheme', () => {
   });
 });
 
+describe('the choice made in another window or tab', () => {
+  /** This page, started on a stored choice, with a second page that shares its storage. */
+  function twoPages(first: ThemeChoice) {
+    const { doc, meta, dataset } = fakeDocument();
+    let stored: string | null = null;
+    const theme = vi.fn();
+    const events = new EventTarget();
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('localStorage', { getItem: () => stored, setItem: (_: string, v: string) => (stored = v) });
+    vi.stubGlobal('matchMedia', fakeMedia(false).matchMedia);
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events));
+    vi.stubGlobal('removeEventListener', events.removeEventListener.bind(events));
+    vi.stubGlobal('quailDesktop', { theme });
+    setTheme(first);
+    const stop = startTheme();
+    theme.mockClear();
+    /** The other page stores `value` under `key`, which browsers report to every page but the one that did it. */
+    const storedElsewhere = (value: string | null, key: string | null = THEME_KEY) => {
+      if (key !== 'quail.other') stored = value;
+      events.dispatchEvent(Object.assign(new Event('storage'), { key, newValue: value }));
+    };
+    return { dataset, meta, theme, stop, storedElsewhere };
+  }
+
+  it('is followed here at once, and back to System', () => {
+    const page = twoPages('dark');
+    const seen: string[] = [];
+    const off = subscribeTheme(() => seen.push(`${getThemeChoice()} ${getTheme()}`));
+    page.storedElsewhere('light');
+    expect(page.dataset.theme).toBe('light');
+    expect(page.meta.content).toBe(THEME_COLOR.light);
+    page.storedElsewhere('dark');
+    page.storedElsewhere('system');
+    expect('theme' in page.dataset).toBe(false);
+    expect(seen).toEqual(['light light', 'dark dark', 'system light']);
+    // The page where it was chosen told the app; hearing it again from here could undo a later choice.
+    expect(page.theme).not.toHaveBeenCalled();
+    page.stop();
+    page.storedElsewhere('dark');
+    expect(getThemeChoice()).toBe('system');
+    off();
+  });
+
+  it('is System again when the storage is cleared, and other keys change nothing', () => {
+    const page = twoPages('dark');
+    page.storedElsewhere('x', 'quail.other');
+    expect(getThemeChoice()).toBe('dark');
+    page.storedElsewhere(null, null);
+    expect(getThemeChoice()).toBe('system');
+    page.stop();
+  });
+});
+
 describe('web/theme.js, the script that runs before the first paint', () => {
   const source = readFileSync(join(__dirname, '..', 'web', 'theme.js'), 'utf8');
   const stored = ['light', 'dark', 'system', 'purple', null, 'blocked'] as const;

@@ -113,6 +113,7 @@ already holds is skipped, with a line in engine.log; free it there and reopen Qu
 
 **Theme.** Settings' theme (System, Light or Dark) sets the whole app's, not just the page's: title bars, menus,
 dialogs, the sidebar's glass and the menu-bar icon's menu follow a forced Light or Dark, and System follows the Mac.
+Every open window changes with it, whichever one you chose it in.
 The app remembers the choice in `theme.json`, so the next launch opens its windows in it, and a new window shows the
 page's own colour before it draws, with no flash of the other scheme.
 
