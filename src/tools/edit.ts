@@ -13,7 +13,6 @@ import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainf
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, type ToolContext, traitsFor } from './registry';
-import { escapeRegex } from './sensitive';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -471,11 +470,35 @@ export function renderDiff(
 
 type Match = { ok: true; result: string; fuzzy: boolean; count: number } | { ok: false; error: string };
 
+/** Where a piece of the file's text starts and ends. */
+type Span = { from: number; to: number };
+
+/** Where each copy of `part` is in `text`, one after the other. */
+function placesOf(text: string, part: string): Span[] {
+  const places: Span[] = [];
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length))
+    places.push({ from: at, to: at + part.length });
+  return places;
+}
+
 /**
- * Matches every copy of `oldStr`, whichever line ends the file has there: the model writes \n, while a file can hold
- * \r\n (#300) or a mix of the two (#320).
+ * Where each copy of `oldStr` is, whichever line ends the file has there: the model writes \n, while a file can hold
+ * \r\n (#300) or a mix of the two (#320). Both texts are searched with \n, and the places are mapped back to the
+ * file's own text. (One regex with \r?\n for each line end overflows V8's stack at about 800 lines.)
  */
-const copiesOf = (oldStr: string) => new RegExp(oldStr.split(/\r?\n/).map(escapeRegex).join('\\r?\\n'), 'g');
+function copiesOf(text: string, oldStr: string): Span[] {
+  const found = placesOf(text.replace(/\r\n/g, '\n'), oldStr.replace(/\r\n/g, '\n'));
+  // An old_string that ends in a \r on its own is only in the file's own text.
+  if (!found.length) return placesOf(text, oldStr);
+  // Where each \r that was taken out would be in the searched text.
+  const dropped = [...text.matchAll(/\r\n/g)].map((m, before) => m.index - before);
+  let passed = 0;
+  const inFile = (at: number) => {
+    while (passed < dropped.length && dropped[passed] < at) passed++;
+    return at + passed;
+  };
+  return found.map(({ from, to }) => ({ from: inFile(from), to: inFile(to) }));
+}
 
 /**
  * The text that goes in the file in place of `found`. The lines `newStr` repeats from the start and end of `found` are
@@ -499,19 +522,25 @@ function replacementFor(found: string, newStr: string, eol: LineEnd): string {
   return lines.join('\n');
 }
 
+/** `text` with `newStr` in place of each of `copies`. */
+function replaceCopies(text: string, copies: Span[], newStr: string, eol: LineEnd): string {
+  let out = '';
+  let at = 0;
+  for (const { from, to } of copies) {
+    out += text.slice(at, from) + replacementFor(text.slice(from, to), newStr, eol);
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
 /** Exact match first; then a whitespace-tolerant line match (small models drift on indentation). */
 export function applyEdit(text: string, oldStr: string, newStr: string, replaceAll = false): Match {
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
   const eol = lineEnd(text);
-  const copies = copiesOf(oldStr);
-  const count = text.match(copies)?.length ?? 0;
+  const copies = copiesOf(text, oldStr);
+  const count = copies.length;
   if (count === 1 || (count > 1 && replaceAll))
-    return {
-      ok: true,
-      result: text.replace(copies, (found) => replacementFor(found, newStr, eol)),
-      fuzzy: false,
-      count,
-    };
+    return { ok: true, result: replaceCopies(text, copies, newStr, eol), fuzzy: false, count };
   if (count > 1)
     return {
       ok: false,

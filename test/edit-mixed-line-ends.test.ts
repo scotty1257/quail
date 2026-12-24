@@ -14,6 +14,8 @@ function project(text: string) {
   return {
     edit: async (args: Record<string, unknown>) =>
       (await editFileTool.run({ path: 'a.txt', ...args } as never, ctx)) as ToolResult,
+    preview: async (args: Record<string, unknown>) =>
+      (await editFileTool.preview?.({ path: 'a.txt', ...args } as never, ctx)) as string | undefined,
     write: async (args: Record<string, unknown>) =>
       (await writeFileTool.run({ path: 'a.txt', ...args } as never, ctx)) as ToolResult,
     undo: () => undoLast(dir),
@@ -73,7 +75,29 @@ describe('a file with both LF and CRLF lines (#320)', () => {
   });
 });
 
+describe('edit_file with a long old_string', () => {
+  const block = (eol: string) => Array.from({ length: 1500 }, (_, i) => `  line ${i} (a.b)*`).join(eol);
+
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+  ])('replaces 1500 lines of a %s file, and previews it', async (_, eol) => {
+    const p = project(`head${eol}${block(eol)}${eol}tail${eol}`);
+    const change = { old_string: block('\n'), new_string: 'gone' };
+    expect(await p.preview(change)).toContain('line 0 (a.b)*');
+    const r = await p.edit(change);
+    expect(r.isError).toBeFalsy();
+    expect(p.text()).toBe(`head${eol}gone${eol}tail${eol}`);
+  });
+});
+
 describe('edit_file on a CRLF file', () => {
+  it('replaces every copy at its own place when the lines before it end in CRLF', async () => {
+    const p = project('a\r\nb\r\nx y\r\nc\nx y\r\nx y');
+    await p.edit({ old_string: 'x y', new_string: 'z', replace_all: true });
+    expect(p.text()).toBe('a\r\nb\r\nz\r\nc\nz\r\nz');
+  });
+
   it('does not leave a stray carriage return when old_string starts with a line break', async () => {
     const p = project('a\r\nb\r\nc\r\n');
     await p.edit({ old_string: '\nb', new_string: '' });
