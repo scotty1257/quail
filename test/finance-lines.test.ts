@@ -2,7 +2,15 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CompanyDisplay, FinanceDisplay, FinanceRange, Quote, QuoteDisplay } from '../src/interaction/finance';
+import {
+  type CompanyDisplay,
+  FINANCE_MAX_TIME,
+  type FinanceDisplay,
+  type FinanceRange,
+  type Quote,
+  type QuoteDisplay,
+  readFinanceDisplay,
+} from '../src/interaction/finance';
 import { ToolLine } from '../src/ui/components';
 import { brailleChart, type FinanceLine, financeCard } from '../src/ui/financelines';
 
@@ -377,6 +385,31 @@ describe('when the numbers are from', () => {
       expect(last(comparison, plain, now)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
       expect(last(company, plain, now)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
     }
+  });
+});
+
+describe('a card from the last moment a Date holds', () => {
+  const end = FINANCE_MAX_TIME / 1000;
+  const last = {
+    ...apple,
+    marketTime: FINANCE_MAX_TIME,
+    series: [{ range: '1d' as const, t: [-end, end], c: [1, 2] }],
+  };
+  const cards: FinanceDisplay[] = [
+    { ...quote(), at: FINANCE_MAX_TIME, quotes: [last] },
+    { ...quote({}, 'ytd'), at: FINANCE_MAX_TIME, quotes: [last] },
+    { ...comparison, at: FINANCE_MAX_TIME, quotes: [last, last] },
+    { ...company, at: FINANCE_MAX_TIME, nextEarnings: '9999-12-31' },
+  ];
+
+  it.each(cards)('is drawn and said without NaN or undefined ($kind, $range)', (d) => {
+    expect(readFinanceDisplay(d)).toBeDefined();
+    for (const plain of [false, true])
+      for (const now of [AT, FINANCE_MAX_TIME]) {
+        const said = lines(d, 80, plain, now).join('\n');
+        if (now === AT) expect(said).toContain('275760');
+        expect(said).not.toMatch(/NaN|undefined/);
+      }
   });
 });
 

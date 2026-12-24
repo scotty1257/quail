@@ -342,7 +342,9 @@ country?, employees?, summary?, website?, facts, nextEarnings?, financialCurrenc
 `revenueGrowth`, `yearLow` and `yearHigh`; yields, margins and growth are fractions, so 0.27 is 27%. `years` and
 `quarters` are each 0 to 4 of `{ label, revenue, earnings }`, in `financialCurrency`.
 
-`at`, `marketTime` and `employees` are whole numbers of zero or more.
+`at`, `marketTime` and `employees` are whole numbers of zero or more. `at` and `marketTime` are at most
+8640000000000000, the last millisecond a JavaScript Date holds, and a series' times are within 8640000000000 seconds of
+1970 either way.
 
 Text is one line held to the map label's rules, in UTF-16 units: `name`, `sector`, `industry` and `country` at most 80,
 `exchange` and a period's `label` at most 40, `summary` at most 600. `name`, `exchange` and `label` are never empty.

@@ -15,6 +15,7 @@ import {
   FINANCE_MAX_PERIODS,
   FINANCE_MAX_SUMMARY,
   type FinanceRange,
+  isFinanceSeconds,
   isFinanceWebsite,
   isFinanceZone,
   type MarketState,
@@ -22,6 +23,7 @@ import {
   thinSeries,
 } from '../../interaction/finance';
 import { plainLabel } from '../../interaction/plainline';
+import { isWeatherDate as isCalendarDate } from '../../interaction/weather';
 import { headText } from '../../util/text';
 
 const API = 'https://query1.finance.yahoo.com';
@@ -236,7 +238,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
   const symbol = label(at(meta, 'symbol'));
   const currency = label(at(meta, 'currency'));
   const zone = at(meta, 'exchangeTimezoneName');
-  if (!asset || price === undefined || !seconds || !symbol || !currency) throw unreadable();
+  if (!asset || price === undefined || !isFinanceSeconds(seconds) || !symbol || !currency) throw unreadable();
   return {
     symbol,
     name: label(at(meta, 'longName')) ?? label(at(meta, 'shortName')) ?? symbol,
@@ -273,8 +275,7 @@ export async function fetchChart(symbol: string, range: FinanceRange, signal: Ab
   const isClose = meta.asset === 'future' ? finite : positive;
   const closes = listAt(result, 'indicators', 'quote', 0, 'close');
   const points = listAt(result, 'timestamp').flatMap((v, i) => {
-    const time = finite(v);
-    return time === undefined ? [] : [{ time, close: isClose(closes[i]) ?? null }];
+    return isFinanceSeconds(v) ? [{ time: v, close: isClose(closes[i]) ?? null }] : [];
   });
   const series = thinSeries(
     points.map((p) => p.time),
@@ -362,13 +363,16 @@ function readPeriods(list: unknown[]): CompanyPeriod[] {
   return periods.slice(-FINANCE_MAX_PERIODS);
 }
 
-/** The next earnings date as YYYY-MM-DD, or undefined when the one Yahoo still lists has passed. */
+/**
+ * The next earnings date as YYYY-MM-DD, or undefined when the one Yahoo still lists has passed. A year past 9999, which
+ * is not written that way, is no date either.
+ */
 function nextEarnings(result: unknown): string | undefined {
   const seconds = positive(at(result, 'calendarEvents', 'earnings', 'earningsDate', 0, 'raw'));
   const date = new Date((seconds ?? Number.NaN) * 1000);
   if (Number.isNaN(date.getTime())) return undefined;
   const day = date.toISOString().slice(0, 10);
-  return day >= new Date().toISOString().slice(0, 10) ? day : undefined;
+  return isCalendarDate(day) && day >= new Date().toISOString().slice(0, 10) ? day : undefined;
 }
 
 /** A company's profile and figures. Throws NotACompany for a symbol that is something else. */

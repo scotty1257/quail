@@ -1,7 +1,15 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { CompanyDisplay, FinanceRange, Quote, QuoteDisplay } from '../src/interaction/finance';
+import {
+  type CompanyDisplay,
+  FINANCE_MAX_TIME,
+  FINANCE_RANGES,
+  type FinanceRange,
+  type Quote,
+  type QuoteDisplay,
+  readFinanceDisplay,
+} from '../src/interaction/finance';
 import {
   axisIndexes,
   keyedIndex,
@@ -359,6 +367,27 @@ describe('a card reopened in another year', () => {
     const said = (timeZone: string) => quoteCard(one(), { now, locale: 'en-US', timeZone }, '1d').asOf;
     expect(said('America/New_York')).not.toContain('2026');
     expect(said('Europe/London')).toContain('2026');
+  });
+});
+
+describe('a card from the last moment a Date holds', () => {
+  const end = FINANCE_MAX_TIME / 1000;
+  const at = FINANCE_MAX_TIME;
+  const last = (range: FinanceRange) =>
+    other('LAST', { marketTime: at, series: [{ range, t: [-end, end], c: [341, 342.43] }] });
+
+  it.each(FINANCE_RANGES)('draws a quote and a comparison over %s', (range) => {
+    for (const quotes of [[last(range)], [last(range), last(range)]]) {
+      const d = { ...many(quotes, range), at };
+      expect(readFinanceDisplay(d)).toBeDefined();
+      for (const now of [SOON, at]) expect(drawQuote(d, now)).not.toMatch(/NaN|undefined|Invalid/);
+    }
+  });
+
+  it('draws a company', () => {
+    const d = { ...INTEL, at, nextEarnings: '9999-12-31' };
+    expect(readFinanceDisplay(d)).toBeDefined();
+    for (const now of [SOON, at]) expect(drawCompany(d, now)).not.toMatch(/NaN|undefined|Invalid/);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
   FINANCE_MAX_SERIES,
+  FINANCE_MAX_TIME,
   FINANCE_MAX_ZONE,
   FINANCE_RANGES,
   formatBig,
@@ -22,6 +23,8 @@ import {
 } from '../src/interaction/finance';
 
 const AT = Date.UTC(2026, 11, 23, 17, 14);
+/** A series is in seconds, so its times end a thousand times sooner. */
+const MAX_SECONDS = FINANCE_MAX_TIME / 1000;
 const day = { range: '1d' as const, t: [1_798_036_200, 1_798_036_500, 1_798_036_800], c: [341.5, 342, 342.43] };
 const apple: Quote = {
   symbol: 'AAPL',
@@ -148,6 +151,11 @@ describe('reading a finance value', () => {
       quarters: Array(4).fill(company.quarters[0]),
     },
     'fetched at the epoch': { ...quote, at: 0 },
+    'the last moment a Date holds': { ...withQuote({ marketTime: FINANCE_MAX_TIME }), at: FINANCE_MAX_TIME },
+    'a price from the epoch': withQuote({ marketTime: 0 }),
+    'points at both ends of what a Date holds': withSeries({ t: [-MAX_SECONDS, 0, MAX_SECONDS] }),
+    'a company fetched at the last moment a Date holds': { ...company, at: FINANCE_MAX_TIME },
+    'the last earnings date that can be written': { ...company, nextEarnings: '9999-12-31' },
     'a currency pair': withQuote({ symbol: 'EURUSD=X', asset: 'currency', decimals: 4, price: 1.0689 }),
     'an index': withQuote({ symbol: '^GSPC', asset: 'index', volume: 0 }),
     'pence, whose code ends in a small letter': withQuote({ symbol: 'BP.L', currency: 'GBp' }),
@@ -160,6 +168,14 @@ describe('reading a finance value', () => {
     null: null,
     'another kind': { ...quote, kind: 'weather' },
     'a time with a fraction': { ...quote, at: 1.5 },
+    'fetched later than a Date holds': { ...quote, at: FINANCE_MAX_TIME + 1 },
+    'fetched before 1970': { ...quote, at: -1 },
+    'a company fetched later than a Date holds': { ...company, at: FINANCE_MAX_TIME + 1 },
+    'a market time later than a Date holds': withQuote({ marketTime: FINANCE_MAX_TIME + 1 }),
+    'a point later than a Date holds': withSeries({ t: [1, 2, MAX_SECONDS + 0.01] }),
+    'a point earlier than a Date holds': withSeries({ t: [-MAX_SECONDS - 0.01, 1, 2] }),
+    'a point in the far future': withSeries({ t: [1, 2, 1e300] }),
+    'an earnings date in a year of six digits': { ...company, nextEarnings: '+010000-01-01' },
     'an unknown key': { ...quote, logo: 'https://example.com/a.png' },
     'an unknown key in a quote': withQuote({ rating: 'buy' }),
     'an unknown key in a series': withSeries({ v: [1, 2, 3] }),

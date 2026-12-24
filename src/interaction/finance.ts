@@ -41,6 +41,13 @@ export const FINANCE_MAX_NAME = 80;
 export const FINANCE_MAX_EXCHANGE = 40;
 /** The longest description of a company. */
 export const FINANCE_MAX_SUMMARY = 600;
+/**
+ * The last millisecond a JS Date holds. A later time is a finite number too, but `Intl` throws on it and a Date's fields
+ * are NaN, so one saved with a conversation would break the page each time it is opened.
+ */
+export const FINANCE_MAX_TIME = 8.64e15;
+/** The same moment in seconds, which a series' times are in. They can also be this far before 1970. */
+export const FINANCE_MAX_SECONDS = FINANCE_MAX_TIME / 1000;
 /** The longest website address, the same as a source's (SOURCE_URL_MAX). */
 export const FINANCE_MAX_URL = 2048;
 /** A symbol as Yahoo writes it: AAPL, 7203.T, ^GSPC, GC=F, BRK-B. */
@@ -52,7 +59,7 @@ export const FINANCE_ZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]
 /** The longest time zone name; the longest real one is half of it. */
 export const FINANCE_MAX_ZONE = 64;
 
-/** Closing prices over a range: `t` in seconds since 1970 and `c`, the same length, 2 to FINANCE_MAX_POINTS. */
+/** Closing prices over a range: `t` in seconds since 1970, within FINANCE_MAX_SECONDS, and `c`, the same length, 2 to FINANCE_MAX_POINTS. */
 export interface PriceSeries {
   range: FinanceRange;
   t: number[];
@@ -70,7 +77,7 @@ export interface Quote {
   decimals: number;
   price: number;
   previousClose: number;
-  /** The price's own time, ms since 1970. */
+  /** The price's own time, ms since 1970, at most FINANCE_MAX_TIME. */
   marketTime: number;
   /** The exchange's IANA time zone, which its daily closes are dated in: read it with marketZone. */
   zone?: string;
@@ -87,7 +94,7 @@ export interface Quote {
 /** What a quote result shows on a card: one symbol, or up to FINANCE_MAX_QUOTES compared over the asked `range`. */
 export interface QuoteDisplay {
   kind: 'quote';
-  /** When it was fetched, ms since 1970, so a reopened conversation can say how old it is. */
+  /** When it was fetched, ms since 1970 and at most FINANCE_MAX_TIME, so a reopened conversation can say how old it is. */
   at: number;
   range: FinanceRange;
   quotes: Quote[];
@@ -117,7 +124,7 @@ export interface CompanyFacts {
 /** What a company result shows on a card. */
 export interface CompanyDisplay {
   kind: 'company';
-  /** When it was fetched, ms since 1970. */
+  /** When it was fetched, ms since 1970 and at most FINANCE_MAX_TIME. */
   at: number;
   symbol: string;
   name: string;
@@ -161,6 +168,10 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 const isPositive = (v: unknown): v is number => isNumber(v) && v > 0;
 const isAmount = (v: unknown): v is number => isNumber(v) && v >= 0;
 const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && isAmount(v);
+/** A moment in milliseconds that a Date holds, from 1970 on. */
+const isTime = (v: unknown): v is number => isCount(v) && v <= FINANCE_MAX_TIME;
+/** Whether a series' time, in seconds, is one a Date holds. */
+export const isFinanceSeconds = (v: unknown): v is number => isNumber(v) && Math.abs(v) <= FINANCE_MAX_SECONDS;
 const isDecimals = (v: unknown): v is number => isCount(v) && v <= FINANCE_MAX_DECIMALS;
 const isRange = oneOf(FINANCE_RANGES);
 const isAsset = oneOf(ASSET_KINDS);
@@ -210,7 +221,7 @@ function readList<T>(v: unknown, max: number, read: (item: unknown) => T | undef
 
 function readSeries(v: unknown, isPrice: Check<number>): PriceSeries | undefined {
   if (!isRecord(v) || !onlyKeys(v, ['range', 't', 'c']) || !isRange(v.range)) return undefined;
-  const t = readList(v.t, FINANCE_MAX_POINTS, (n) => (isNumber(n) ? n : undefined));
+  const t = readList(v.t, FINANCE_MAX_POINTS, (n) => (isFinanceSeconds(n) ? n : undefined));
   const c = readList(v.c, FINANCE_MAX_POINTS, (n) => (isPrice(n) ? n : undefined));
   if (!t || !c || t.length !== c.length || t.length < 2) return undefined;
   return { range: v.range, t, c };
@@ -241,7 +252,7 @@ function readQuote(v: unknown): Quote | undefined {
   const { symbol, name, exchange, asset, currency, decimals, price, previousClose, marketTime, zone, state } = v;
   const { dayLow, dayHigh, yearLow, yearHigh, volume } = v;
   if (!isSymbol(symbol) || !isName(name) || !isShortLabel(exchange) || !isAsset(asset)) return undefined;
-  if (!isCurrency(currency) || !isDecimals(decimals) || !isCount(marketTime) || !isState(state)) return undefined;
+  if (!isCurrency(currency) || !isDecimals(decimals) || !isTime(marketTime) || !isState(state)) return undefined;
   if (!optional(isFinanceZone)(zone)) return undefined;
   const isPrice = asset === 'future' ? isNumber : isPositive;
   const isBound = optional(isPrice);
@@ -271,7 +282,7 @@ function readQuote(v: unknown): Quote | undefined {
 }
 
 function readQuoteDisplay(v: Record<string, unknown>): QuoteDisplay | undefined {
-  if (!onlyKeys(v, ['kind', 'at', 'range', 'quotes']) || !isCount(v.at) || !isRange(v.range)) return undefined;
+  if (!onlyKeys(v, ['kind', 'at', 'range', 'quotes']) || !isTime(v.at) || !isRange(v.range)) return undefined;
   const quotes = readList(v.quotes, FINANCE_MAX_QUOTES, readQuote);
   return quotes?.length ? { kind: 'quote', at: v.at, range: v.range, quotes } : undefined;
 }
@@ -329,7 +340,7 @@ function readCompanyDisplay(v: Record<string, unknown>): CompanyDisplay | undefi
   if (!onlyKeys(v, COMPANY_KEYS)) return undefined;
   const { at, symbol, name, exchange, currency, price, previousClose } = v;
   const { sector, industry, country, employees, summary, website, nextEarnings, financialCurrency } = v;
-  if (!isCount(at) || !isSymbol(symbol) || !isName(name) || !isShortLabel(exchange)) return undefined;
+  if (!isTime(at) || !isSymbol(symbol) || !isName(name) || !isShortLabel(exchange)) return undefined;
   if (!isCurrency(currency) || !isPositive(price) || !isPositive(previousClose)) return undefined;
   const isOptionalDetail = optional(isDetail);
   if (!isOptionalDetail(sector) || !isOptionalDetail(industry) || !isOptionalDetail(country)) return undefined;

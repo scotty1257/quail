@@ -10,8 +10,10 @@ import {
   FINANCE_MAX_PERIODS,
   FINANCE_MAX_POINTS,
   FINANCE_MAX_QUOTES,
+  FINANCE_MAX_SECONDS,
   FINANCE_MAX_SERIES,
   FINANCE_MAX_SUMMARY,
+  FINANCE_MAX_TIME,
   FINANCE_MAX_ZONE,
   FINANCE_RANGES,
   FINANCE_SYMBOL_PATTERN,
@@ -195,6 +197,8 @@ const financeShortLabel = financeText(FINANCE_MAX_EXCHANGE).min(1);
 const financeSymbol = z.string().regex(FINANCE_SYMBOL_PATTERN);
 const financeCurrency = z.string().regex(FINANCE_CURRENCY_PATTERN);
 const financeRange = z.enum(FINANCE_RANGES);
+/** A moment in milliseconds that a Date holds: a client's date formatter throws on a later one. */
+const financeTime = count.max(FINANCE_MAX_TIME);
 const positivePrice = z.number().positive();
 
 /** One quote of the assets in `asset`, whose every price (its closes and its bounds included) is a `price`. */
@@ -208,7 +212,7 @@ const quoteSchema = <A extends z.ZodEnum | z.ZodLiteral>(asset: A, price: z.ZodN
     decimals: count.max(FINANCE_MAX_DECIMALS),
     price,
     previousClose: price,
-    marketTime: count,
+    marketTime: financeTime,
     zone: z.string().max(FINANCE_MAX_ZONE).regex(FINANCE_ZONE_PATTERN).optional(),
     state: z.enum(MARKET_STATES),
     dayLow: price.optional(),
@@ -221,7 +225,7 @@ const quoteSchema = <A extends z.ZodEnum | z.ZodLiteral>(asset: A, price: z.ZodN
         z
           .strictObject({
             range: financeRange,
-            t: z.array(z.number()).min(2).max(FINANCE_MAX_POINTS),
+            t: z.array(z.number().min(-FINANCE_MAX_SECONDS).max(FINANCE_MAX_SECONDS)).min(2).max(FINANCE_MAX_POINTS),
             c: z.array(price).min(2).max(FINANCE_MAX_POINTS),
           })
           .refine((series) => series.t.length === series.c.length),
@@ -231,7 +235,7 @@ const quoteSchema = <A extends z.ZodEnum | z.ZodLiteral>(asset: A, price: z.ZodN
 
 const quoteDisplaySchema = z.strictObject({
   kind: z.literal('quote'),
-  at: count,
+  at: financeTime,
   range: financeRange,
   quotes: z
     .array(
@@ -251,7 +255,7 @@ const companyPeriods = z
 
 const companyDisplaySchema = z.strictObject({
   kind: z.literal('company'),
-  at: count,
+  at: financeTime,
   symbol: financeSymbol,
   name: financeName,
   exchange: financeShortLabel,

@@ -4,6 +4,7 @@ import {
   buildCompanyDisplay,
   buildQuoteDisplay,
   FINANCE_MAX_POINTS,
+  FINANCE_MAX_TIME,
   FINANCE_RANGES,
   type FinanceRange,
 } from '../src/interaction/finance';
@@ -230,6 +231,24 @@ describe('fetchChart', () => {
     );
     const { t, c } = await fetchChart('AAPL', '1d', signal);
     expect([t.length, c.length, c.at(-1)]).toEqual([FINANCE_MAX_POINTS, FINANCE_MAX_POINTS, 900]);
+  });
+
+  it('drops a point whose time no Date holds, and keeps the last that one does', async () => {
+    const body = fixture('chart-aapl-1d');
+    const [last, past] = [FINANCE_MAX_TIME / 1000, FINANCE_MAX_TIME / 1000 + 1];
+    body.chart.result[0].timestamp = [-past, 1, 1e300, last, past];
+    body.chart.result[0].indicators.quote[0].close = [1, 2, 3, 4, 5];
+    chart = () => json(body);
+    expect(await fetchChart('AAPL', '1d', signal)).toMatchObject({ t: [1, last], c: [2, 4] });
+  });
+
+  it('treats a price time no Date holds as a missing one', async () => {
+    for (const regularMarketTime of [undefined, 1e300, FINANCE_MAX_TIME / 1000 + 1]) {
+      chartWith({ regularMarketTime });
+      await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREADABLE);
+    }
+    chartWith({ regularMarketTime: FINANCE_MAX_TIME / 1000 });
+    expect((await fetchChart('AAPL', '1d', signal)).meta.marketTime).toBe(FINANCE_MAX_TIME);
   });
 
   it('gives an empty series when there is nothing to chart', async () => {
@@ -515,6 +534,18 @@ describe('fetchSummary', () => {
     vi.setSystemTime(new Date('2027-01-29T01:00:00Z'));
     expect((await fetchSummary('AAPL', signal)).nextEarnings).toBeUndefined();
   });
+
+  it.each([FINANCE_MAX_TIME, Date.UTC(10_000, 0, 1), 1e300])(
+    'leaves out an earnings date too far off to be written as a day (%s)',
+    async (ms) => {
+      summaryWith((r) => {
+        r.calendarEvents.earnings.earningsDate[0].raw = ms / 1000;
+      });
+      const company = await fetchSummary('AAPL', signal);
+      expect(company.nextEarnings).toBeUndefined();
+      expect(buildCompanyDisplay({ ...company, at: Date.now() })).toBeDefined();
+    },
+  );
 
   it('says what kind of thing it is when it is not a company', async () => {
     summaryWith((r) => {
