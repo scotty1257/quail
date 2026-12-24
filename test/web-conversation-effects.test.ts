@@ -96,7 +96,7 @@ describe('a todo on its card', () => {
     const empty = emptyConversation();
     const state = { ...empty, caughtUp: true, transcript: { ...empty.transcript, blocks } };
     const request = vi.fn(async (method: string) =>
-      method === 'todos.set' ? { todo: { id: 7, text: 'Feed', done: true } } : {},
+      method === 'todos.set' ? { todo: { id: 7, text: 'Feed', done: true }, at: 1 } : {},
     );
     const listen = () => () => {};
     const connection = { onEvent: listen, onState: listen, offers: () => false, capabilities: [], request } as never;

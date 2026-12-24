@@ -444,10 +444,13 @@ function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataRes
  * next time it lists). An id not on the list changes nothing, and no reply quotes a todo that is gone.
  */
 function todosSet(id: number, done: boolean): DataResult {
-  const todo = store.setTodoDone(id, done) ? store.todoById(id) : undefined;
+  const set = store.setTodoDone(id, done);
+  // Taken here, by the clock the frames are stamped with, so a page can tell a card made before this from a later one.
+  const at = Date.now();
+  const todo = set ? store.todoById(id) : undefined;
   if (!todo) return failure('notFound', 'This todo is no longer on your list.');
   const { text, due } = todo;
-  return ok<'todos.set'>({ todo: { id, text, ...(due ? { due } : {}), done: todo.done === 1 } });
+  return ok<'todos.set'>({ todo: { id, text, ...(due ? { due } : {}), done: todo.done === 1 }, at });
 }
 
 /** A setting as the settings page shows it: its value, and whether this client may change it. */

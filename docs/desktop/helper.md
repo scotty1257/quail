@@ -392,8 +392,9 @@ needs; and `climb` and `descent`, in metres, zero or more.
 
 `todos.set` (hub only, as the other data methods) ticks a todo of the user's list or unticks it, for the boxes of a
 `list` card of `todos`. It takes `id`, the card item's, a whole number of one or more, and `done`, true or false; both
-are required and no other key is taken. The reply is `{ todo: { id, text, due?, done } }`, the todo as the list has it
-now: show that `done`, not the one that was asked for. Asking for the state a todo is already in succeeds. An `id` that
-is not on the list is `notFound` and changes nothing. An id is not used again after its todo is deleted by a quail of
-this version or later; an older one, on the same list, may give it to the next todo. No event follows, and the model is
-not told: it sees the change the next time it lists the todos.
+are required and no other key is taken. The reply is `{ todo: { id, text, due?, done }, at }`, the todo as the list has
+it now: show that `done`, not the one that was asked for. `at` is when the change was made, in whole milliseconds since
+1970, by the clock of the event frames' `at`: a `list` card in a frame with a later one knows better. Asking for the
+state a todo is already in succeeds. An `id` that is not on the list is `notFound` and changes nothing. An id is not
+used again after its todo is deleted by a quail of this version or later; an older one, on the same list, may give it to
+the next todo. No event follows, and the model is not told: it sees the change the next time it lists the todos.

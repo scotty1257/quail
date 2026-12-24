@@ -130,7 +130,7 @@ describe('a todo list in the transcript', () => {
 
   it('has boxes that work, in a finished conversation too, and only drawn ones where nothing can answer', async () => {
     for (const mode of ['chat', 'work']) {
-      const onTick = vi.fn<TickTodo>(async () => true);
+      const onTick = vi.fn<TickTodo>(async () => ({ done: true, at: 1 }));
       const node = await transcript([user, list(), reply], { mode, onTick });
       await press(boxes(node)[0]);
       expect(onTick).toHaveBeenLastCalledWith(7, true);
@@ -142,7 +142,12 @@ describe('a todo list in the transcript', () => {
   it('keeps what was ticked while quail worked once the turn ends and its steps fold', async () => {
     const steps = ['a', 'b', 'c', 'd', 'e'].map((id) => tool(id, 'read_file', {}));
     const blocks = [user, list(), ...steps];
-    const props = { onAnswer: async () => true, mode: 'work', session: 's1', onTick: async () => true };
+    const props = {
+      onAnswer: async () => true,
+      mode: 'work',
+      session: 's1',
+      onTick: async () => ({ done: true, at: 1 }),
+    };
     const node = win.document.createElement('div');
     win.document.body.appendChild(node);
     const root = createRoot(node as unknown as Element);

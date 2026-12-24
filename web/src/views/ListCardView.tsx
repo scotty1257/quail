@@ -12,7 +12,7 @@ function withTicks(card: ListCard, ticks: Ticks): ListCard {
   const touched = card.changed === undefined ? undefined : ticks.get(card.changed);
   return {
     ...card,
-    changed: touched && !touched.told ? undefined : card.changed,
+    changed: touched?.done !== undefined && !touched.told ? undefined : card.changed,
     items: card.items
       .filter((item) => ticks.get(item.id)?.done !== 'gone')
       .map(({ done, ...item }) => ((ticks.get(item.id)?.done ?? done) ? { ...item, done: true as const } : item)),
@@ -62,11 +62,13 @@ function TodoRow({
   item,
   gone,
   tick,
+  problem,
   onTick,
 }: {
   item: ListItemView;
   gone: boolean;
   tick?: TodoTick;
+  problem?: string;
   onTick?: () => void;
 }): ReactNode {
   return (
@@ -76,7 +78,7 @@ function TodoRow({
       data-changed={item.changed ? '' : undefined}
       data-gone={gone ? '' : undefined}
       data-saving={tick?.slow ? '' : undefined}
-      aria-busy={tick?.was !== undefined || undefined}
+      aria-busy={tick?.waiting}
     >
       <TodoBox item={item} gone={gone} onTick={onTick} />
       <span className="card-todo-text">{item.text}</span>
@@ -90,7 +92,7 @@ function TodoRow({
         <>
           <span className="card-todo-saving">Saving…</span>
           <span className="card-todo-gone" role="status">
-            {gone ? TODO_GONE : tick?.problem}
+            {gone ? TODO_GONE : problem}
           </span>
         </>
       )}
@@ -99,7 +101,7 @@ function TodoRow({
 }
 
 /** For a card whose boxes can't be pressed, and for notes and memories, whose ids are not a todo's. */
-const NO_TICKS = new TodoTicks(async (_, done) => done);
+const NO_TICKS = new TodoTicks(async () => 'gone');
 
 /** A note or a memory: its words and the day it was saved. */
 function SavedRow({ item }: { item: ListItemView }): ReactNode {
@@ -141,13 +143,15 @@ export function ListCardView({
           const item = drawn.get(given.id) ?? given;
           if (card.of !== 'todos') return <SavedRow key={given.id} item={item} />;
           const gone = !drawn.has(given.id);
+          const tick = ticks.get(given.id);
           return (
             <TodoRow
               key={given.id}
               item={item}
               gone={gone}
-              tick={ticks.get(given.id)}
-              onTick={onTick && (() => void kept.toggle(item.id, item.done))}
+              tick={tick}
+              problem={tick?.on === card ? tick.problem : undefined}
+              onTick={onTick && (() => void kept.toggle(item.id, item.done, card))}
             />
           );
         })}

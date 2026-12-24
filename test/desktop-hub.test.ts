@@ -1287,9 +1287,15 @@ describe('todos.set (protocol 1.24)', () => {
     const id = store.addTodo('Order seed', '2026-12-26');
     const plain = store.addTodo('Clean the gutters');
     const [a, b] = [client(), client()];
-    expect(await a.result('todos.set', { id, done: true })).toEqual({
+    const before = Date.now();
+    const answer = await a.result('todos.set', { id, done: true });
+    expect(answer).toEqual({
       todo: { id, text: 'Order seed', due: '2026-12-26', done: true },
+      at: expect.any(Number),
     });
+    // The engine's own time of the change, for a page to set beside the times of the frames.
+    expect(answer.at).toBeGreaterThanOrEqual(before);
+    expect(answer.at).toBeLessThanOrEqual(Date.now());
     // A second window whose card still shows it open.
     expect(await b.result('todos.set', { id, done: true })).toMatchObject({ todo: { done: true } });
     expect(doneOf(id)).toBe(1);
@@ -1297,6 +1303,7 @@ describe('todos.set (protocol 1.24)', () => {
     expect(doneOf(id)).toBe(0);
     expect(await a.result('todos.set', { id: plain, done: false })).toEqual({
       todo: { id: plain, text: 'Clean the gutters', done: false },
+      at: expect.any(Number),
     });
     // Nothing is said in any conversation: the model sees the change the next time it lists.
     expect([...a.events(), ...b.events()]).toEqual([]);
