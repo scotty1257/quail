@@ -7,6 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
+import { NO_LOCAL_SERVER } from './helpers';
 
 const fake = new FakeOllama();
 let hub: SessionHub;
@@ -23,6 +24,7 @@ function testConfig(): Config {
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    local: NO_LOCAL_SERVER,
     models,
     memory: { capture: 'off', remote: '' },
   };

@@ -25,6 +25,9 @@ export const toolCtx = (cwd: string, config: Config = structuredClone(DEFAULTS))
   signal: new AbortController().signal,
 });
 
+/** The `[local]` table with no server behind it, for a test that lists models: the default port is the developer's. */
+export const NO_LOCAL_SERVER: Config['local'] = { ...DEFAULTS.local, port: 1, start: false };
+
 /** Make `home` the home folder, with quail's config directory inside it (undo with vi.unstubAllEnvs). */
 export function stubHome(home: string) {
   vi.stubEnv('HOME', home);

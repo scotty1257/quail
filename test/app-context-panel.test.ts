@@ -11,7 +11,7 @@ import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { FakeOllama, held } from './fake-ollama';
-import { watchWrites } from './helpers';
+import { NO_LOCAL_SERVER, watchWrites } from './helpers';
 
 /*
  * /context in the running terminal app: the panel takes the keys where the /model picker does, in place of the prompt
@@ -92,6 +92,7 @@ function app(
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    local: NO_LOCAL_SERVER,
     memory: { ...DEFAULTS.memory, capture: 'off' },
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
   };

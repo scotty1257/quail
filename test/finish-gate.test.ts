@@ -50,7 +50,8 @@ const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ?
 const noticeStarting = (evs: AgentEvent[], start: string) =>
   evs.find((e) => e.type === 'notice' && e.text.startsWith(start));
 
-describe('finish gate (checks.finishGate)', () => {
+// Whole turns in code mode, some followed by a check command: over 5 s on a busy Mac.
+describe('finish gate (checks.finishGate)', { timeout: 20_000 }, () => {
   it('sends an editing turn back once to check its work, then lets it finish', async () => {
     const s = await session('code', { finishGate: true });
     fake.script = [
@@ -154,7 +155,7 @@ describe('finish gate (checks.finishGate)', () => {
   });
 });
 
-describe('continue after an announced step (checks.continueOnAnnounce)', () => {
+describe('continue after an announced step (checks.continueOnAnnounce)', { timeout: 20_000 }, () => {
   it('sends a reply that announces a step it did not take back to do it', async () => {
     const s = await session('code', { continueOnAnnounce: true });
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');

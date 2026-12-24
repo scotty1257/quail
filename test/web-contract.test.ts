@@ -7,6 +7,7 @@ import { SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { surfaceAction } from '../web/src/surface';
 import { FakeOllama } from './fake-ollama';
+import { NO_LOCAL_SERVER } from './helpers';
 import { buildInventory, WEB_SEARCH_ENV } from './parity/inventory';
 
 for (const key of WEB_SEARCH_ENV) vi.stubEnv(key, undefined);
@@ -64,6 +65,7 @@ describe('slash commands in the browser', () => {
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    local: NO_LOCAL_SERVER,
     models: Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'],
     memory: { capture: 'off', remote: '' },
   });

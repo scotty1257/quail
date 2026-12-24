@@ -11,6 +11,7 @@ import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } fr
 import { liveActivity } from '../web/src/live';
 import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
 import { FakeOllama, held } from './fake-ollama';
+import { NO_LOCAL_SERVER } from './helpers';
 
 type EventFrame = Extract<Frame, { kind: 'event' }>;
 
@@ -30,6 +31,7 @@ function testConfig(): Config {
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    local: NO_LOCAL_SERVER,
     models,
     memory: { capture: 'off', remote: '' },
   };
@@ -206,7 +208,10 @@ describe('Connection', () => {
 
     const { until, release } = held();
     fake.script = [{ first: 'one ', content: 'two three four five six seven eight nine ten', until }];
-    const { connection, sockets, states } = connect();
+    let reconnect: (() => void) | undefined;
+    const { connection, sockets, states } = connect((_ms, fn) => {
+      reconnect = fn;
+    });
     const conversations = new Conversations(connection);
     const id = await conversations.open({ cwd: project(), mode: 'chat' });
     await conversations.submit(id, 'count');
@@ -214,11 +219,19 @@ describe('Connection', () => {
       () => (conversations.get(id)?.transcript.blocks.some((b) => b.kind === 'assistant') ? 1 : undefined),
       'text',
     );
+    const before = conversations.get(id)?.transcript.blocks.length;
     sockets[0].drop();
-    await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'the reconnect');
+    // The rest of the reply is sent while the page is away: it has to be asked for again, not just waited for.
     release();
-    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+    const busy = () => hub.live().find((s) => s.sessionId === id)?.busy;
+    await waitFor(() => (busy() === false ? 1 : undefined), 'the turn to end on the server');
+    expect(ended(conversations.get(id))).toBeUndefined();
+    expect(conversations.get(id)?.transcript.blocks).toHaveLength(before ?? 0);
+    (await waitFor(() => reconnect, 'the retry to be scheduled'))();
+    const after = await waitFor(() => ended(conversations.get(id)), 'the missed end of the turn');
     expect(states).toContain('offline');
+    // Resumed from where it was, not built again from a snapshot.
+    expect(conversations.resets(id)).toBe(0);
     expect(shape(after)).toEqual(shape(reference));
     const ids = after.transcript.blocks.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);

@@ -16,6 +16,7 @@ import { trustProject } from '../src/settings';
 import * as store from '../src/store/db';
 import { FakeOllama, held } from './fake-ollama';
 import { FakeViewer } from './fake-viewer';
+import { NO_LOCAL_SERVER } from './helpers';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -41,6 +42,7 @@ function testConfig(): Config {
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    local: NO_LOCAL_SERVER,
     models,
     memory: { capture: 'off', remote: '' },
   };

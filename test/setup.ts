@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { refusingRealServers } from './real-servers';
+import { afterAll, afterEach } from 'vitest';
+import { refuseRealSockets, refusingRealServers, takeRefusals } from './real-servers';
 
 /**
  * Runs before every test file: a fresh temp HOME with quail's config and data directories inside it, so no test can
@@ -30,5 +31,13 @@ delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;
 delete process.env.QUAIL_VOICE_DIR;
 
-// No test asks the developer's own model servers, or openrouter.ai, for anything.
+// No test asks the developer's own model servers, or a hosted one, for anything. quail catches some of these errors (a
+// server that doesn't answer is a normal thing to meet), so the test that asked fails here, whatever came of it.
 globalThis.fetch = refusingRealServers(globalThis.fetch);
+refuseRealSockets();
+const failOnRefusals = () => {
+  const refusals = takeRefusals();
+  if (refusals.length) throw new Error([...new Set(refusals)].join('\n'));
+};
+afterEach(failOnRefusals);
+afterAll(failOnRefusals); // asked after the last test had ended

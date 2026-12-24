@@ -194,7 +194,9 @@ describe('whether a stretch of conversation wrote files', () => {
   });
 });
 
-describe('cutting a session', () => {
+// Git-heavy: about 1s alone, but well past vitest's 5s default when other checks share the machine. A test that
+// times out keeps running and scribbles on the shared fake, failing its neighbours too.
+describe('cutting a session', { timeout: 20_000 }, () => {
   const fake = new FakeOllama();
   beforeAll(async () => {
     process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-revise-'));
@@ -681,9 +683,7 @@ describe('cutting a session', () => {
 
     // The hub reopens a conversation it closed for being idle, and /resume and `quail -r` open saved ones: the
     // positions checkpoints recorded must still name the same turns there (#211).
-    // Git-heavy: about 1s alone, but well past vitest's 5s default when other checks share the machine. A test that
-    // times out keeps running and scribbles on the shared fake, failing its neighbours too.
-    describe('reopened from its saved copy', { timeout: 20_000 }, () => {
+    describe('reopened from its saved copy', () => {
       const writes = (path: string, times = 1) => ({
         tool_calls: [{ function: { name: 'write_file', arguments: { path, content: `${path} `.repeat(times) } } }],
       });
