@@ -312,7 +312,8 @@ describe("quote, a company's full name", () => {
     const found = (symbol: string) => ({ quotes: [{ symbol, quoteType: 'EQUITY' }] });
     yahoo.searches['Tesla, Inc.'] = found('TSLA');
     yahoo.searches['Toyota Motor Co., Ltd.'] = found('TM');
-    for (const symbol of ['TSLA', 'TM', 'AMD', 'NVDA', 'SE']) yahoo.charts[symbol] = chartReply({ symbol });
+    for (const symbol of ['TSLA', 'TM', 'AMD', 'NVDA', 'SE', 'ASA', 'BV', 'CORP'])
+      yahoo.charts[symbol] = chartReply({ symbol });
   });
 
   it('is one symbol, with every range', async () => {
@@ -337,8 +338,16 @@ describe("quote, a company's full name", () => {
     },
   );
 
-  it('takes a suffix that is also a ticker for one after another ticker', async () => {
-    expect(quotesOf(await quote('NVDA, SE')).map((q) => q.symbol)).toEqual(['NVDA', 'SE']);
+  it.each(['SE', 'ASA', 'BV', 'CORP'])(
+    'takes "%s", a suffix that is also a ticker, for one after another ticker',
+    async (ticker) => {
+      expect(quotesOf(await quote(`NVDA, ${ticker}`)).map((q) => q.symbol)).toEqual(['NVDA', ticker]);
+    },
+  );
+
+  it('takes the same letters for a suffix after a name', async () => {
+    yahoo.searches['nvidia, SE'] = { quotes: [{ symbol: 'NVDA', quoteType: 'EQUITY' }] };
+    expect(quotesOf(await quote('nvidia, SE')).map((q) => q.symbol)).toEqual(['NVDA']);
   });
 });
 
@@ -453,6 +462,11 @@ describe('company', () => {
     yahoo.searches.APPLE = financeFixture('search-apple');
     expect((await company('APPLE')).summary).toBe('Apple Inc. (AAPL)');
     expect(yahoo.searched).toEqual(['APPLE']);
+  });
+
+  it('names what was asked for and the symbol tried when Yahoo has no such company', async () => {
+    yahoo.companies.AAPL = 404;
+    await expect(company('apple')).rejects.toThrow('No market symbol found for "apple" (tried AAPL). Try the ticker.');
   });
 
   it('is an error that names Yahoo when it refuses', async () => {

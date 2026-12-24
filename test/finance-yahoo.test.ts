@@ -35,7 +35,7 @@ let asked: { url: URL; headers: Headers }[] = [];
 let chart: () => Response | Promise<Response>;
 let search: () => Response | Promise<Response>;
 let summary: () => Response | Promise<Response>;
-let crumb: () => Response;
+let crumb: () => Response | Promise<Response>;
 /** How many crumbs have been given out: each is numbered, so a test sees which one a request carried. */
 let crumbs = 0;
 
@@ -379,6 +379,21 @@ describe('a request that gets no answer', () => {
       interrupt.abort(reason);
       await expect(waiting).rejects.toBe(reason);
     }
+  });
+});
+
+describe('an interrupt while company figures are fetched', () => {
+  it.each(['/v1/test/getcrumb', '/v10/finance/quoteSummary/'])('is passed on unchanged during %s', async (path) => {
+    const never = () => new Promise<Response>(() => {});
+    if (path === '/v1/test/getcrumb') crumb = never;
+    else summary = never;
+    const reason = new DOMException('Interrupted', 'AbortError');
+    const interrupt = new AbortController();
+    const waiting = fetchSummary('AAPL', interrupt.signal);
+    // The requests go one after another, so the interrupt has to wait for the one it is to stop.
+    await vi.waitFor(() => expect(askedFor(path)).toHaveLength(1));
+    interrupt.abort(reason);
+    await expect(waiting).rejects.toBe(reason);
   });
 });
 

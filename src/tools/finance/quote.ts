@@ -123,8 +123,12 @@ async function fetchQuotes(names: string[], ranges: readonly FinanceRange[], sig
 /** A piece that is only the kind of company, without its dots: the "Inc." of "Tesla, Inc.". */
 const COMPANY_SUFFIX =
   /^(?:inc|incorporated|corp|corporation|co|company|ltd|limited|llc|lp|llp|plc|nv|bv|sa|spa|ag|se|ab|asa|oyj|kgaa|gmbh)$/i;
-/** Suffixes that are tickers too (Seabridge, First Majestic, Sea, AllianceBernstein) when written as one. */
-const TICKER_SUFFIX = /^(?:SA|AG|SE|AB)$/;
+/**
+ * Suffixes that are tickers too (Seabridge, First Majestic, Sea, AllianceBernstein, ASA Gold, BrightView, a PIMCO bond
+ * fund) when written as one after a symbol. After text that is not written as a symbol ("nvidia, SE") the piece is read
+ * as a suffix.
+ */
+const TICKER_SUFFIX = /^(?:SA|AG|SE|AB|ASA|BV|CORP)$/;
 
 /**
  * The names in a comma-separated list. A company's full name has a comma of its own, and the model copies it from this

@@ -72,7 +72,11 @@ export function currencyPair(text: string): string | undefined {
   return `${from}${to}=X`;
 }
 
-/** Whether text is written as a symbol, so resolveSymbol takes it as typed. "NVIDIA" is, though its symbol is NVDA. */
+/**
+ * Whether text is written as a symbol: "NVIDIA" is, though its symbol is NVDA. resolveSymbol takes such text as typed,
+ * except a name quail knows ("GOLD") or a currency pair ("EURUSD"), which it looks for first. Text is not trimmed here,
+ * so a space at either end makes it no symbol.
+ */
 export const looksLikeSymbol = (text: string): boolean => FINANCE_SYMBOL_PATTERN.test(text);
 
 /** The symbol of Yahoo's best search match for a name. Throws SymbolNotFound when there is none. */
