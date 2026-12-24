@@ -1525,6 +1525,23 @@ describe('how full the context is', () => {
     });
   });
 
+  it('names the first model again before it answers when the heavy one sends nothing (#474)', async () => {
+    host = hostWith(WINDOWS, {
+      escalateAfter: 2,
+      escalation: 'handover',
+      models: { ...testConfig().models, heavy: 'big' },
+    });
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: '' }, { content: '' }, { content: 'Hello.' }];
+    await submit(sessionId, 'Say hello.');
+    await waitForController('turn.ended');
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'big', 'small']);
+    const line = contextLine();
+    const last = line.lastIndexOf('request');
+    expect(line.slice(0, last).findLast((l) => l.startsWith('status'))).toMatch(/^status big /);
+    expect(line[last + 1]).toMatch(/^status small /);
+  });
+
   it('/retry cuts the count to nothing, then says what the second attempt measured', async () => {
     host = hostWith(WINDOWS);
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });

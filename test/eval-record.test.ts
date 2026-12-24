@@ -267,10 +267,26 @@ describe('toolCallsOf', () => {
 
 describe('endReason', () => {
   it('names what ended the turn', () => {
-    expect(endReason({ aborted: false, stepLimit: false })).toBe('finished');
-    expect(endReason({ aborted: false, stepLimit: true })).toBe('step-limit');
-    expect(endReason({ aborted: true, stepLimit: false, error: 'timed out' })).toBe('timeout');
-    expect(endReason({ aborted: false, stepLimit: false, error: 'boom' })).toBe('error');
+    expect(endReason({ aborted: false })).toBe('finished');
+    expect(endReason({ aborted: false, stoppedBy: 'step-limit' })).toBe('step-limit');
+    expect(endReason({ aborted: true, error: 'timed out' })).toBe('timeout');
+    expect(endReason({ aborted: false, error: 'boom' })).toBe('error');
+  });
+
+  const read = (path: string) => ({ tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] });
+  const LOOP = { content: 'I need to check the file again to be sure about what the function returns. '.repeat(60) };
+  it.each([
+    ['step-limit', [read('a'), read('b'), read('c')], { maxSteps: 3 }],
+    ['refused-calls', Array.from({ length: 12 }, () => read('greet.js')), {}],
+    ['watchdog', [LOOP, LOOP], {}],
+    ['empty-reply', [{ content: '' }], {}],
+    ['cut-off', [{ content: 'The greeting is', doneReason: 'length' }], {}],
+  ])('a run stopped by a guard is recorded as %s, not as finished', async (ended, script, limits) => {
+    const { dir, config } = setup();
+    ollama.script = [...script];
+    const record = join(dir, 'records');
+    await runEval(config, ['small'], [{ ...task, ...limits }], () => {}, 1, record);
+    expect(readRecord(record, task.id).ended).toBe(ended);
   });
 });
 

@@ -128,7 +128,7 @@ import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import { abortableDelay, hostedBusy, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
-import { TurnState } from './turnstate';
+import { type TurnGuard, TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
 export { type Approval, approvalFor } from './approval';
@@ -299,6 +299,8 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  /** What ended the last turn before the model did; undefined when it finished, was interrupted or is running. */
+  stoppedBy?: TurnGuard;
   /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
   perf = new SessionPerf();
   /** User turns run in this session. */
@@ -1109,6 +1111,7 @@ export class Session {
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
     this.turn = {};
+    this.stoppedBy = undefined;
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     await this.learnContextWindows();
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
@@ -1196,7 +1199,7 @@ export class Session {
           if ((yield* this.finishStep(assistant, state, opts)) === 'done') {
             // An event, not a history message: the stored answer is what the model wrote, and the prefix stays put.
             if (answered.hitLimit && assistant?.content.trim())
-              yield { type: 'notice', text: this.cutOffAnswerNotice(answered.stop), ends: true };
+              yield this.stopped('cut-off', this.cutOffAnswerNotice(answered.stop));
             return;
           }
           continue;
@@ -1211,14 +1214,14 @@ export class Session {
         if (unsaved) yield unsaved;
         const refused = state.refused.endStep(calls.length);
         if (refused) {
-          yield { type: 'notice', text: refusedStepsNotice(refused, opts), ends: true };
+          yield this.stopped('refused-calls', refusedStepsNotice(refused, opts));
           return;
         }
         // A subagent's requests have since displaced this conversation from the server's cache.
         if (ranTask) state.lastThink = undefined;
         this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
-      yield { type: 'notice', text: this.stepLimitNotice(opts), ends: true };
+      yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
       throw this.afterRefusal(e);
     } finally {
@@ -1536,6 +1539,12 @@ export class Session {
     this.think = thinkOf(clampLevel(levelOf(this.think), offeredLevels(this.config, this.model)));
   }
 
+  /** The notice that ends a turn the model didn't finish, and the record of which guard ended it. */
+  private stopped(by: TurnGuard, text: string): AgentEvent {
+    this.stoppedBy = by;
+    return { type: 'notice', text, ends: true };
+  }
+
   /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */
   private async *afterTrip(
     tripped: Trip,
@@ -1554,11 +1563,10 @@ export class Session {
             : 'hit its output limit while thinking';
     if (state.watchdogRetried) {
       if (state.handedOverFrom !== undefined) return yield* this.handBack(state, `it ${what} again`);
-      yield {
-        type: 'notice',
-        text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
-        ends: true,
-      };
+      yield this.stopped(
+        'watchdog',
+        `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
+      );
       return 'stop';
     }
     state.watchdogRetried = true;
@@ -1632,8 +1640,8 @@ export class Session {
 
   /**
    * The model answered without tool calls. The turn is done unless something sends it back for another step: an empty
-   * reply (retried once on the heavy model), a plan written as text in plan mode, a failing automatic check after
-   * edits, or a Stop hook. 'again' means the next step's request is set up.
+   * reply (retried once on the heavy model, or on the small one when the heavy one sent it), a plan written as text in
+   * plan mode, a failing automatic check after edits, or a Stop hook. 'again' means the next step's request is set up.
    */
   private async *finishStep(
     assistant: Message | undefined,
@@ -1641,8 +1649,8 @@ export class Session {
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
     const empty = !assistant?.content.trim();
-    // An empty reply is a failure mode of small models: it is retried once on the heavy model. Otherwise (no heavy
-    // model, or the heavy model also replied empty) the empty message is dropped.
+    // An empty reply is a failure mode of small models: it is retried once on the heavy model. A heavy model that has
+    // the turn and sends one gives the turn back, once. Otherwise the empty message is dropped.
     if (empty) {
       // The reply was never sent: taking it back changes nothing the server has cached.
       this.conversation.apply({ kind: 'dropLast' });
@@ -1655,13 +1663,16 @@ export class Session {
           this.nextStep = 'retry';
           return 'again';
         }
+      } else if (state.handedOverFrom !== undefined && !opts.signal.aborted) {
+        yield* this.handBack(state, 'it sent an empty reply');
+        return 'again';
       }
     }
     const outcome = yield* this.finishChecks(assistant, state, opts);
     // Said last: a failing check or a Stop hook sends an empty reply back to work like any other, and that run may
     // still finish. `ends` is a headless run's error, so it is only for a turn that is over.
     if (empty && outcome === 'done' && !opts.signal.aborted)
-      yield { type: 'notice', text: await this.emptyReplyNotice(), ends: true };
+      yield this.stopped('empty-reply', await this.emptyReplyNotice());
     return outcome;
   }
 

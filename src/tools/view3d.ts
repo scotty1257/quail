@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { PRESETS } from '../model3d/camera';
 import { ModelError } from '../model3d/mesh';
@@ -21,6 +22,7 @@ import {
   setClip,
   setColor,
   setView,
+  showsPart,
   zoom,
 } from '../model3d/scene';
 import type { ReadPartFile, Viewer3d } from '../model3d/viewer';
@@ -216,7 +218,9 @@ function unknownColor(color: string): ModelError {
 async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ctx: ToolContext): Promise<ToolResult> {
   const changed = (next: Scene, said: string): ToolResult => {
     viewer.update(next);
-    return { output: `${said}\n${describeView(next, part)}`, summary: said };
+    // From one picture without the part to another, nothing the model could see has changed.
+    const moved = !isDeepStrictEqual(next, scene) && (showsPart(scene, part) || showsPart(next, part));
+    return { output: `${said}\n${describeView(next, part)}`, summary: said, moved };
   };
   switch (a.action) {
     case 'open':

@@ -49,7 +49,7 @@ interface Frame {
  * The camera's frame. `up` is the direction in which elevation grows, so it never lines up with the view, even
  * looking straight down: the top view then has +Y up on screen, as a drawing does.
  */
-function frameOf(c: Camera): Frame {
+export function frameOf(c: Camera): Frame {
   const az = c.azimuth * RADIANS;
   const el = c.elevation * RADIANS;
   const back: Vec3 = [Math.sin(az) * Math.cos(el), -Math.cos(az) * Math.cos(el), Math.sin(el)];

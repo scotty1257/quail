@@ -141,10 +141,55 @@ describe('view3d', () => {
       expect(refused(await turn(await session(), ...rounds))).toEqual([12, 13]);
     });
 
+    const zoom = (factor: number) => ({ action: 'zoom', factor });
+    const pan = (direction: string) => ({ action: 'pan', direction });
+    const times = <T>(n: number, ...steps: T[]) => Array.from({ length: n }, () => steps).flat();
+
+    it('lets it take the same step again and again while each one moves the view', async () => {
+      const s = await session();
+      const away = async () => s.viewer3d!.scene!.camera.distance;
+      await turn(s, open('cube.stl'));
+      const before = await away();
+      expect(refused(await turn(s, ...times(8, zoom(2))))).toEqual([]);
+      expect(before / (await away())).toBeCloseTo(256);
+      expect(refused(await turn(s, { action: 'reset' }, zoom(4), ...times(8, pan('left'))))).toEqual([]);
+    });
+
+    it.each([
+      ['the same preset', { action: 'view', preset: 'front' }],
+      ['the same angles', { action: 'view', azimuth: 30, elevation: 20 }],
+      ['the same fit', { action: 'zoom', target: 'f1' }],
+      ['a zoom that moves nothing', { action: 'zoom', factor: 1 }],
+    ])('stops %s asked for a third time', async (_, step) => {
+      const s = await session();
+      expect(refused(await turn(s, open('cube.stl'), step, step, step))).toEqual([3]);
+    });
+
+    it('stops two steps that undo each other, however often the view moves', async () => {
+      const inAndOut = await turn(await session(), open('cube.stl'), ...times(7, zoom(2), zoom(0.5)));
+      expect(refused(inAndOut)).toEqual([13, 14]);
+    });
+
+    it.each([
+      ['left', pan('left')],
+      ['up', pan('up')],
+      ['closer', zoom(4)],
+      ['farther', zoom(0.25)],
+    ])('stops the same step %s once the picture no longer shows the part, and ends the turn', async (_, step) => {
+      const s = await session();
+      fake.script = [open('cube.stl'), ...times(20, step)].map(call);
+      const evs = await collect(s.run('look at the part', yes));
+      const outs = s.conversation.view.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+      const stopped = refused(outs);
+      expect(stopped[0]).toBeGreaterThan(3);
+      expect(stopped).toEqual([outs.length - 3, outs.length - 2, outs.length - 1]);
+      expect(evs.at(-1)).toMatchObject({ type: 'notice', ends: true });
+    });
+
     it('does not count for other tools: listing the folder between parts is still a repeat', async () => {
       const s = await session('code');
       const list = { tool_calls: [{ function: { name: 'list_dir', arguments: { path: '.' } } }] };
-      fake.script = [list, call(open('cube.stl')), list, call(open('wedge.stl')), list, { content: 'done' }];
+      fake.script = [list, call(open('cube.stl')), list, call(zoom(2)), list, { content: 'done' }];
       await collect(s.run('look around', yes));
       const lists = fake.requests.at(-1)!.messages.filter((m) => m.role === 'tool' && m.tool_name === 'list_dir');
       expect(refused(lists.map((m) => m.content))).toEqual([2]);

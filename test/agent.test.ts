@@ -249,9 +249,9 @@ describe('agent loop', () => {
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ content: 'here is what I found' });
   });
 
-  it('says why the turn ended when the heavy model also replies empty, and keeps no empty message', async () => {
+  it('says why the turn ended when every reply was empty, and keeps no empty message', async () => {
     const s = await session('chat', { escalateAfter: 3 });
-    fake.script = [{ content: '' }, { content: '' }];
+    fake.script = [{ content: '' }, { content: '' }, { content: '' }];
     const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'escalated')).toBe(true);
     expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(true);

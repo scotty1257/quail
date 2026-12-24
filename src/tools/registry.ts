@@ -101,6 +101,11 @@ export interface ToolResult {
   progressed?: boolean;
   /** With `progressed`: only because the job is still running; it printed nothing new. */
   idle?: boolean;
+  /**
+   * With ToolDef.changes: the call left what this tool shows different from before it (view3d zoomed in by 2), so the
+   * same call again goes further. The repeated-call guard then counts it afresh, and no other tool's calls.
+   */
+  moved?: boolean;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**

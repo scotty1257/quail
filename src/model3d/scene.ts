@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { type Camera, fitDistance, halfHeight, PRESETS } from './camera';
+import { type Camera, fitDistance, frameOf, halfHeight, PRESETS } from './camera';
 import { ModelError } from './mesh';
 import { type Edge, type Face, kindOf, type Part, pieceOf, type Vertex } from './part';
 import { SNAPSHOT } from './pick';
-import { add, cross, normalize, scale, type Vec3 } from './vec';
+import { add, cross, distance, dot, normalize, scale, sub, type Vec3 } from './vec';
 
 /** A note pinned to a piece of the part. Its id is never reused in a scene, so "flag 3" always means one note. */
 export interface Flag {
@@ -255,6 +255,24 @@ export function pan(s: Scene, direction: 'left' | 'right' | 'up' | 'down', amoun
     down: scale(up, -amount * height),
   };
   return { ...s, camera: { ...s.camera, target: add(s.camera.target, step[direction]) } };
+}
+
+/** The smallest share of the part a picture is worth taking of: 1 mm of a part 10 m long. */
+const CLOSEST_SHARE = 1e-4;
+
+/**
+ * Whether a picture of the scene can still show something of the part: the part reaches into it, is bigger than a
+ * pixel, and is not magnified past CLOSEST_SHARE. Zoom and pan have no end of their own, but past this one more step
+ * leaves the picture as it was. The part is taken as the ball around its bounds, so one near the edge counts as shown.
+ */
+export function showsPart(s: Scene, part: Part): boolean {
+  const { min, max } = part.bounds;
+  const radius = distance(min, max) / 2;
+  const height = halfHeight(s.camera);
+  if (radius * SNAPSHOT.height < height || height < radius * CLOSEST_SHARE) return false;
+  const { right, up } = frameOf(s.camera);
+  const off = sub(centreOf(part.bounds), s.camera.target);
+  return Math.abs(dot(off, right)) < height * SNAPSHOT_ASPECT + radius && Math.abs(dot(off, up)) < height + radius;
 }
 
 /** Sets or (undefined) removes the cutting plane; the position is kept between 0 and 1. */

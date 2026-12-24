@@ -115,11 +115,14 @@ export class RepeatedCalls {
   /**
    * A call that `ran` just recorded changed what its own tool reads (ToolDef.changes): the tool's other calls start
    * counting again, as they all do after a change to the project. Its own repeats keep counting, and so do other
-   * tools' calls: a 3D part opened in between doesn't make `npm test` new.
+   * tools' calls: a 3D part opened in between doesn't make `npm test` new. With `moved` (ToolResult.moved) the call
+   * went a step further than its last run, so this one is its first. The per-turn total still stops two such calls
+   * that undo each other: they say again what they said before.
    */
-  changedOwn(name: string, args: unknown) {
+  changedOwn(name: string, args: unknown, moved = false) {
     const own = (k: string) => k.startsWith(`${name}:`);
     for (const k of this.runs.keys()) if (own(k) && k !== key(name, args)) this.runs.delete(k);
+    if (moved) this.runs.set(key(name, args), 1);
     for (const k of this.rereaders) if (own(k)) this.totals.delete(k);
   }
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import chalk from 'chalk';
 import type { Message } from 'ollama';
+import type { TurnGuard } from '../agent/turnstate';
 import type { Config, Mode } from '../config';
 import { createSession } from '../modes';
 import { dataDir, dbPath } from '../paths';
@@ -245,8 +246,11 @@ export function clearScratchTables(): void {
   db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
 }
 
-/** What ended a run's turn: the model answered, it hit the step limit, the time limit fired, or a request failed. */
-export type RunEnd = 'finished' | 'step-limit' | 'timeout' | 'error';
+/**
+ * What ended a run's turn: the model answered, one of quail's guards stopped it (named), the time limit fired, or a
+ * request failed.
+ */
+export type RunEnd = 'finished' | TurnGuard | 'timeout' | 'error';
 
 /** `--record`: everything needed to read a run back and sort its failure, one JSON file per (model, task, run). */
 export interface RunRecord {
@@ -280,10 +284,10 @@ export interface RunRecord {
 }
 
 /** Name the end of a turn from what the run saw. A timeout aborts the turn, which may or may not throw. */
-export function endReason(o: { aborted: boolean; stepLimit: boolean; error?: string }): RunEnd {
+export function endReason(o: { aborted: boolean; stoppedBy?: TurnGuard; error?: string }): RunEnd {
   if (o.aborted) return 'timeout';
   if (o.error) return 'error';
-  return o.stepLimit ? 'step-limit' : 'finished';
+  return o.stoppedBy ?? 'finished';
 }
 
 /** Where `--record` writes one run: `<dir>/<model>/<task>/run-<i>.json`, the model name made safe for one folder. */
@@ -385,7 +389,6 @@ async function runTask(
   let answer = '';
   let tokens = 0;
   let steps = 0;
-  let stepLimit = false;
   let error: string | undefined;
   try {
     for await (const ev of s.run(task.prompt, { signal: ac.signal, approve: async (r) => (r.reason ? 'no' : 'yes') })) {
@@ -393,7 +396,7 @@ async function runTask(
         steps++;
         tokens += ev.stats.evalTokens;
         if (ev.message.content.trim()) answer = ev.message.content.trim();
-      } else if (ev.type === 'notice' && ev.text.startsWith('Reached the step limit')) stepLimit = true;
+      }
     }
   } catch (e) {
     error = ac.signal.aborted ? 'timed out' : (e as Error).message;
@@ -421,7 +424,7 @@ async function runTask(
       seconds,
       tokens,
       steps,
-      ended: endReason({ aborted: ac.signal.aborted, stepLimit, error }),
+      ended: endReason({ aborted: ac.signal.aborted, stoppedBy: s.stoppedBy, error }),
       prompt: task.prompt,
       systemPrompt: 'omitted',
       messages: s.conversation.view.messages,

@@ -22,6 +22,7 @@ import {
   setClip,
   setColor,
   setView,
+  showsPart,
   zoom,
 } from '../src/model3d/scene';
 import { add, dot, scale, type Vec3 } from '../src/model3d/vec';
@@ -137,6 +138,21 @@ describe('scene', () => {
     expect(right.camera.target[0]).toBeGreaterThan(s.camera.target[0]);
     expect(right.camera.target[2]).toBeCloseTo(s.camera.target[2], 12);
     expect(pan(s, 'up', 0.5).camera.target[2]).toBeGreaterThan(s.camera.target[2]);
+  });
+
+  it('showsPart until the part is out of the picture, smaller than a pixel or magnified past use', () => {
+    const s = setView(newScene(FILE, cube), { preset: 'front' }, cube);
+    expect(showsPart(s, cube)).toBe(true);
+    for (const direction of ['left', 'right', 'up', 'down'] as const) {
+      expect(showsPart(pan(s, direction, 0.5), cube), direction).toBe(true);
+      expect(showsPart(pan(s, direction, 2), cube), direction).toBe(false);
+      // Close up, the same share of the picture is a small step across the part.
+      expect(showsPart(pan(zoom(s, cube, { factor: 20 }), direction, 2), cube), direction).toBe(true);
+    }
+    expect(showsPart(zoom(s, cube, { factor: 0.01 }), cube)).toBe(true);
+    expect(showsPart(zoom(s, cube, { factor: 0.0001 }), cube)).toBe(false);
+    expect(showsPart(zoom(s, cube, { factor: 1000 }), cube)).toBe(true);
+    expect(showsPart(zoom(s, cube, { factor: 100_000 }), cube)).toBe(false);
   });
 
   it('scene functions do not mutate their input', () => {

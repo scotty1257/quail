@@ -44,6 +44,7 @@ const failures = (from: number, count = 3): Reply[] =>
   }));
 const error = (status: number, message: string): Reply => ({ error: { status, message } });
 const DONE = { content: 'done' };
+const EMPTY = { content: '' };
 const LOOP = { content: 'I need to check the file again to be sure about what the function returns. '.repeat(60) };
 
 /** Runs a code-mode turn on fake/small with hosted/heavy; `replies` are given in order, whichever model asks. */
@@ -115,6 +116,25 @@ describe('a handover to a heavy model that fails', { timeout: 20_000 }, () => {
       "hosted/heavy couldn't answer: it started repeating itself again. fake/small carries on with the turn.",
     );
     expect(t.last).toBe('done');
+  });
+
+  it('goes back when it sends an empty reply (#474)', async () => {
+    const t = await turn([...failures(1), EMPTY, DONE]);
+    expect(t.asked).toEqual([...small(3), 'heavy', 'small']);
+    expect(t.notices).toEqual([
+      "hosted/heavy couldn't answer: it sent an empty reply. fake/small carries on with the turn.",
+    ]);
+    expect(t.last).toBe('done');
+    expect(t.model).toBe('fake/small');
+  });
+
+  it('goes back once: a small model that is empty before and after ends the turn', async () => {
+    const t = await turn([EMPTY, EMPTY, EMPTY, DONE]);
+    expect(t.asked).toEqual(['small', 'heavy', 'small']);
+    expect(t.handovers).toBe(1);
+    expect(t.notices).toHaveLength(2);
+    expect(t.notices[0]).toMatch(/^hosted\/heavy couldn't answer/);
+    expect(t.notices[1]).toMatch(/^fake\/small sent an empty reply\./);
   });
 
   it('goes back later in the turn too, and keeps what it did', async () => {

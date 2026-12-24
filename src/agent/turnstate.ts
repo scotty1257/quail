@@ -12,6 +12,12 @@ import { StuckWatch } from './stuck';
 export const PLAN_REMINDER_GAP = 4;
 
 /**
+ * What can end a turn before the model finishes it: the step limit, steps whose calls were all refused, the watchdog (a
+ * reply that stalls, repeats itself or never stops thinking), an empty reply, or an answer cut off at a token limit.
+ */
+export type TurnGuard = 'step-limit' | 'refused-calls' | 'watchdog' | 'empty-reply' | 'cut-off';
+
+/**
  * What one user turn keeps across its steps: the retries it has already spent (each kind is allowed once), failure
  * strikes towards the heavy model, and the rounds of automatic checks and Stop hooks. It lives for one call of
  * Session.run(); the session's own fields hold only what outlasts a turn.

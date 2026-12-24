@@ -200,6 +200,8 @@ export function useTurn({
     let tps = 0;
     let turnStats = EMPTY_TURN_STATS;
     let model = s.model;
+    /** The heavy model this turn was handed to, for as long as it has it. */
+    let calledIn: string | undefined;
 
     const commitThought = () => {
       if (thinking$ && !thoughtCommitted) {
@@ -310,6 +312,7 @@ export function useTurn({
               `The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`,
               'warn',
             );
+            calledIn = ev.to;
             setVerbNote('Calling in the big bird');
             rerender();
             break;
@@ -323,6 +326,11 @@ export function useTurn({
             );
             break;
           case 'notice':
+            if (calledIn && s.model !== calledIn) {
+              // The heavy model couldn't answer and gave the turn back: this notice says so.
+              calledIn = undefined;
+              setVerbNote(undefined);
+            }
             if (ev.discard) {
               // The step is redone: close off what was streamed so the retry starts its own block.
               commitThought();
