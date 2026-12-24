@@ -489,6 +489,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Ctrl-C or `kill` saves every conversation and quits the app without a question.
 - In the app's terminal, several pasted lines wait for Return, only ⌘C and Edit ▸ Copy change your clipboard, and copied text keeps its columns.
 - The app's terminal keeps running, with its scrollback, while you look at another page. Closing the pane or the window, or quitting, asks first while a command runs.
+- On a phone, an answered question stays on the screen, a remembered fact has the full width with its buttons under it, and the "/ commands" hint is no longer cut in half. With the phone on its side, the image viewer's bottom row can be reached.
+- Tables in an answer keep their words whole on the page, and a wide one scrolls sideways.
+- A conversation's heading shows the whole project name when there is room for it.
 
 ## [0.4.0] - 2026-12-11
 
