@@ -813,7 +813,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
     : '';
   return {
     output: notes + (shown.join('\n') || 'No matches.') + note + blocked.note(),
-    summary: countOf(shown.length, 'match', 'matches', !!cut),
+    summary: shown.length ? countOf(shown.length, 'match', 'matches', !!cut) : 'no matches',
     card: matchesCard(pattern, found.slice(0, shown.length), { partial: cut || skipped }),
   };
 }

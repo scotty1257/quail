@@ -67,4 +67,12 @@ describe('grep that finds nothing with the exact case', () => {
     expect(r.output.split('\n')[0]).toBe(CASE_NOTE);
     expect(r.output).toMatch(/a\.ts:1:/);
   });
+
+  it('sums up an empty search in the same words when rg is not installed', async () => {
+    const proj = realTempDir('grep-ignore-case');
+    writeFileSync(join(proj, 'a.ts'), 'const userId = 1;\n');
+    vi.stubEnv('PATH', '/nonexistent');
+    const r = (await grepTool.run({ pattern: 'nothinghere' } as never, toolCtx(proj) as never)) as { summary?: string };
+    expect(r.summary).toBe('no matches');
+  });
 });
