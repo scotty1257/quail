@@ -21,7 +21,7 @@ export type Block =
       kind: 'user';
       turnId: string;
       text: string;
-      /** The slash command that wrote `text`, as it was typed; a replayed message doesn't say. */
+      /** The slash command that started the turn, as it was typed; a replayed message doesn't say. */
       line?: string;
       at?: number;
       /**

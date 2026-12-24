@@ -580,7 +580,8 @@ describe('a queued message when its conversation closes', () => {
 describe('queueToSave and savedQueue', () => {
   it('keep everything a message was queued with, but hook answers, which are asked for again', () => {
     const typed: Input = { text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
-    const command: Input = { text: 'Quail wrote this.', line: '/standup', label: 'Standup' };
+    const pins = { model: 'big', think: true };
+    const command: Input = { text: 'Quail wrote this.', line: '/standup', label: '/standup', pins };
     const retry: Input = { text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'], hooked: {} as never };
     const { hooked: _asked, ...retried } = retry;
     expect(savedQueue(queueToSave([typed, command, retry]))).toEqual([typed, command, retried]);
@@ -604,5 +605,6 @@ describe('queueToSave and savedQueue', () => {
     expect(savedQueue('{')).toEqual([]);
     expect(savedQueue('{"text":"a"}')).toEqual([]);
     expect(savedQueue('[1, {"text": 2}, {"text": "kept"}]')).toEqual([{ text: 'kept' }]);
+    expect(savedQueue('[{"text": "kept", "pins": {"model": 7}}]')).toEqual([{ text: 'kept' }]);
   });
 });

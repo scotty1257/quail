@@ -97,8 +97,11 @@ export interface CommandHost {
    */
   prepare?(
     text: string,
-    /** `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. */
-    opts?: { images?: string[]; own?: boolean; unread?: string[] },
+    /**
+     * `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. `label`:
+     * what the transcript shows for text quail wrote (StoredMessage.label), which a retry keeps.
+     */
+    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string },
   ): Promise<{ send: () => void } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined

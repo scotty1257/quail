@@ -422,8 +422,9 @@ the open todos, or the next time it lists them.
 to the model with the turn a custom command, a skill or an MCP prompt starts, as they do in a `turn.submit`. Quail's own
 commands take none, so a client keeps them for the message after one of those. When a turn started at once, the reply
 names it in `turnId`; without one, the command waits in the queue. `turn.started` also gets an optional `line`: the
-slash command that wrote its `input`, as it was typed. A client that sent a command which waited knows its message by
-it, since the message says what the command wrote. A message the owner typed has none, and neither has a replayed one.
+slash command that started the turn, as it was typed, which `input` shows in place of the prompt it stands for. A client
+that sent a command which waited knows its message by it. A message the owner typed has none, and neither has a
+replayed one.
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it

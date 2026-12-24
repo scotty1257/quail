@@ -52,6 +52,12 @@ describe('which revisions a message offers', () => {
     expect(revisionsFor(at(TWO, 'u2'), TWO, IDLE).every((o) => o.turn === 2)).toBe(true);
   });
 
+  it('offers no Edit for a command, whose typed line is not what the model got', () => {
+    const blocks = [user('u1', 't1', '/recipe pancakes', 1), answer('a1', 't1', 'Flour, eggs, milk.')];
+    expect(names(revisionsFor(at(blocks, 'u1'), blocks, IDLE))).toEqual(['delete']);
+    expect(names(revisionsFor(at(blocks, 'a1'), blocks, IDLE))).toEqual(['retry']);
+  });
+
   it("offers Retry under quail's last answer only, naming the last message", () => {
     expect(revisionsFor(at(TWO, 'a2'), TWO, IDLE)).toEqual([{ action: 'retry', id: 'a2', turn: 2, label: 'Retry' }]);
     expect(revisionsFor(at(TWO, 'a1'), TWO, IDLE)).toEqual([]);

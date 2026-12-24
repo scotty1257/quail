@@ -13,6 +13,8 @@ export interface Followup {
   images?: string[];
   /** The owner's own words in the message (StoredMessage.ownWords). */
   ownWords?: string;
+  /** What the saved conversation shows for a prompt a command wrote (StoredMessage.label). */
+  label?: string;
   model?: string;
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
@@ -21,7 +23,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  return { display: f.display, images: f.images, ownWords: f.ownWords, model: f.model, think: f.think };
+  const { display, images, ownWords, label, model, think } = f;
+  return { display, images, ownWords, label, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;

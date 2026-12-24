@@ -48,6 +48,8 @@ export interface UserTurn {
    * still counts as piped (pipedAlone).
    */
   piped?: string;
+  /** What a transcript shows for it in place of a prompt quail wrote (StoredMessage.label). */
+  label?: string;
 }
 
 /**
@@ -59,7 +61,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
-    const { ownWords, unread } = m as StoredMessage;
+    const { ownWords, unread, label } = m as StoredMessage;
     const shown = stripContext(m.content);
     const alone = typeof ownWords === 'string' ? pipedAlone(ownWords) : undefined;
     const own = typeof ownWords === 'string' && alone === undefined;
@@ -72,6 +74,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
       ...(own ? { own } : {}),
       ...(unread?.length ? { unread } : {}),
       ...(alone !== undefined ? { piped: ownWords } : {}),
+      ...(label ? { label } : {}),
     });
   });
   return turns;

@@ -6,6 +6,7 @@ import { shellRunMessages } from '../attachments';
 import { type Source, sourcesForItems } from '../interaction/citations';
 import { codeSpans } from '../interaction/codespans';
 import { INTERRUPTED } from '../interaction/strip';
+import { pinForTurn } from '../interaction/turnpins';
 import { addRequest, EMPTY_TURN_STATS } from '../interaction/turnstats';
 import { cancelCapture, captureNotice, liveSource, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
@@ -42,6 +43,8 @@ export interface TurnOptions {
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** What the saved conversation and its title show for a prompt a command wrote (StoredMessage.label). */
+  label?: string;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -188,9 +191,7 @@ export function useTurn({
     let outChars = 0;
 
     // Per-command overrides (custom commands can pin a model or thinking).
-    const restore = { model: s.model, think: s.think };
-    if (opts.model) s.model = opts.model;
-    if (opts.think !== undefined) s.think = opts.think;
+    const unpin = pinForTurn(s, opts);
 
     let text$ = '';
     let spoken = ''; // this turn's last answer, for /say
@@ -265,6 +266,7 @@ export function useTurn({
         ...(opts.hooked ? { hooked: opts.hooked } : {}),
         ownWords: opts.ownWords,
         unread: opts.unread,
+        ...(opts.label ? { label: opts.label } : {}),
       })) {
         switch (ev.type) {
           case 'request':
@@ -371,8 +373,7 @@ export function useTurn({
       if (err.name === 'AbortError' || ac.signal.aborted) notice(INTERRUPTED, 'warn');
       else notice(err.message, 'error');
     } finally {
-      if (opts.model) s.model = restore.model;
-      if (opts.think !== undefined) s.think = restore.think;
+      unpin();
       live.stop();
       setLiveText('');
       setLiveThinking('');

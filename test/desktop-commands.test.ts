@@ -1,13 +1,15 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
+import { commandsDir, skillsDir } from '../src/paths';
 import { autoModeWarning } from '../src/startup';
+import { loadSessionById } from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
 /**
@@ -587,6 +589,126 @@ describe("a command's notices and /help on a page (#415)", () => {
       expect(help, key).not.toContain(key);
     for (const key of ['**Shortcuts**', '`enter`', '`shift+enter`', '`esc`', '`shift+tab`', '`@path`', '`/rewind`'])
       expect(help, key).toContain(key);
+  });
+});
+
+describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
+  beforeEach(() => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(
+      join(commandsDir(), 'recipe.md'),
+      '---\ndescription: A recipe\nmodel: big\nthink: true\n---\nWrite a recipe for: $ARGUMENTS\nLong house rules.\n',
+    );
+    mkdirSync(join(skillsDir(), 'demo'), { recursive: true });
+    writeFileSync(join(skillsDir(), 'demo', 'SKILL.md'), '---\nname: demo\ndescription: A demo.\n---\nDo it.\n');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** An idle conversation that does not think, so a command's `think: true` can be told from its own level. */
+  async function openQuiet() {
+    const { sessionId } = await openProject();
+    await call('command.invoke', { sessionId, line: '/think off' });
+    fake.script = [{ content: 'A recipe.' }];
+    return sessionId;
+  }
+  const asked = () => fake.requests.map((r) => ({ model: r.model, think: r.think }));
+  const COMMANDS = { model: 'big', think: true };
+  const OWN = { model: 'small', think: false };
+
+  it('runs a command on the model and thinking its file names, and the next message on the conversation’s', async () => {
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    fake.script = [{ content: 'Yes.' }];
+    await call('turn.submit', { sessionId, text: 'thanks' });
+    await turnsEnded(2);
+    expect(asked()).toEqual([COMMANDS, OWN]);
+  });
+
+  it('does the same for a command that waited in the queue, and gives the model back to the message behind it', async () => {
+    const sessionId = await openQuiet();
+    await turnUnderWay(sessionId, 'something long');
+    await call('command.invoke', { sessionId, line: '/recipe crepes' });
+    await call('turn.submit', { sessionId, text: 'thanks', queue: true });
+    fake.responder = undefined;
+    fake.script = [{ content: 'A recipe.' }, { content: 'Yes.' }];
+    await turnsEnded(3);
+    expect(asked()).toEqual([OWN, COMMANDS, OWN]);
+  });
+
+  it('gives the model back after a stop', async () => {
+    const sessionId = await openQuiet();
+    fake.responder = () => ({ content: 'Whisking. '.repeat(40), delayMs: 20 });
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await waitFor(() => fake.requests.length === 1, 'the command to ask the model');
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(1);
+    fake.responder = undefined;
+    fake.script = [{ content: 'Yes.' }];
+    await call('turn.submit', { sessionId, text: 'thanks' });
+    await turnsEnded(2);
+    expect(asked()).toEqual([COMMANDS, OWN]);
+  });
+
+  it("names the command's model while it answers and the conversation's afterwards, to the page and in the save", async () => {
+    const sessionId = await openQuiet();
+    frames = [];
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    // A page puts under an answer the model of the last status before its turn ended.
+    const told = frames.flatMap((f) => {
+      if (f.kind !== 'event') return [];
+      if (f.controller?.kind === 'status.changed') return [f.controller.model];
+      return f.controller?.kind === 'turn.started' || f.controller?.kind === 'turn.ended' ? [f.controller.kind] : [];
+    });
+    const ended = told.indexOf('turn.ended');
+    expect(told.slice(told.indexOf('turn.started') + 1, ended).at(-1)).toBe('big');
+    expect(told.slice(ended + 1).at(-1)).toBe('small');
+    // Reopened, the conversation comes up on the model its row names.
+    expect(loadSessionById(sessionId)?.model).toBe('small');
+  });
+
+  it.each([
+    ['a command', '/recipe pancakes'],
+    ['a skill', '/demo the garden'],
+  ])(
+    'shows %s as the line that was typed, live, in the title and when the conversation is read back',
+    async (_, line) => {
+      const sessionId = await openQuiet();
+      await call('command.invoke', { sessionId, line });
+      await turnsEnded(1);
+      expect(controllers('turn.started').map((c) => c.input)).toEqual([line]);
+      expect(loadSessionById(sessionId)?.title).toBe(line);
+      const reopened = newHost();
+      frames = [];
+      await reopened.handle({
+        kind: 'request',
+        requestId: 'again',
+        method: 'session.open',
+        params: { cwd: homedir(), mode: 'code', resume: sessionId },
+      } as RequestFrame);
+      expect(controllers('turn.started').map((c) => c.input)).toEqual([line]);
+      await reopened.closeAll();
+    },
+  );
+
+  it('still sends the model what the command stands for', async () => {
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    expect(userTexts()).toEqual(['Write a recipe for: pancakes\nLong house rules.']);
+  });
+
+  it('still shows the typed line after Retry, which sends the same words again', async () => {
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    fake.script = [{ content: 'Another recipe.' }];
+    await call('session.revise', { sessionId, action: 'retry' });
+    await turnsEnded(2);
+    expect(controllers('turn.started').at(-1)?.input).toBe('/recipe pancakes');
+    expect(userTexts()).toEqual(['Write a recipe for: pancakes\nLong house rules.']);
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
+import type { TurnPins } from '../interaction/turnpins';
 import { isInside } from '../tools/fs';
 
 /**
@@ -33,8 +34,10 @@ export interface Input {
   notAttached?: string;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
-  /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
+  /** What the transcript and the title show in place of `text`: a command as typed, a briefing's name (StoredMessage). */
   label?: string;
+  /** The model and thinking a custom command names for this turn alone. */
+  pins?: TurnPins;
   /**
    * In the queue: its name for the clients (queue.updated), so that what one asks of it never falls to another message
    * with the same words. Random and not saved: a name from before a restart is nobody's.
@@ -86,6 +89,7 @@ const savedInputSchema = z
     unread: z.array(z.string()).nullish().catch(null),
     line: z.string().optional().catch(undefined),
     label: z.string().optional().catch(undefined),
+    pins: z.object({ model: z.string().optional(), think: z.boolean().optional() }).optional().catch(undefined),
   })
   .transform(
     ({ unread, ownWords, ...input }): Input => ({

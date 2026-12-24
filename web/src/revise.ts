@@ -87,12 +87,13 @@ function newestAnswer(blocks: Block[], turnId: string | undefined): Block | unde
 }
 
 /**
- * The revisions a message offers, in the order its row draws them. Under the owner's message: Edit (when it has
- * words), Delete. Under quail's last answer to the newest message: Retry, which redoes that answer; Edit is the way to
- * change what was asked. Only when the newest turn has no answer to carry it (it failed or was declined before quail
- * said anything) is Retry under the newest message, between Edit and Delete. A message
- * gets them only once the engine has numbered it (turn.ended), as the terminal's /edit and /delete count; one still
- * running, blocked by a hook or run with `!` has none.
+ * The revisions a message offers, in the order its row draws them. Under the owner's message: Edit (when its words
+ * can be sent as a message: a command is shown as it was typed, and the model got what it stands for), Delete. Under
+ * quail's last answer to the newest message: Retry, which redoes that answer; Edit is the way to change what was
+ * asked. Only when the newest turn has no answer to carry it (it failed or was declined before quail said anything) is
+ * Retry under the newest message, between Edit and Delete. A message gets them only once the engine has numbered it
+ * (turn.ended), as the terminal's /edit and /delete count; one still running, blocked by a hook or run with `!` has
+ * none.
  *
  * While quail works, or while a change this page asked for is unanswered, the buttons stay, each off with the
  * reason, so the row does not jump about as turns start and end.
@@ -117,7 +118,7 @@ export function revisionsFor(
     const turn = message.turn;
     if (turn === undefined) return [];
     const actions: Revision[] = [];
-    if (message.text.trim() !== '') actions.push('edit');
+    if (message.text.trim() !== '' && routeInput(message.text).kind === 'message') actions.push('edit');
     if (last?.turn === turn && !answered) actions.push('retry');
     actions.push('delete');
     return actions.map((action) => offer(action, turn));

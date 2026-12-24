@@ -253,14 +253,15 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   if (customCmd && !findCommand(cmd)) {
     const expanded = await expandCommand(customCmd, args, s.cwd);
     if (expanded.notice) notice(expanded.notice, 'warn');
-    const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
+    const { model, think } = customCmd;
+    const run = { text: expanded.text, display: line, typed: line, label: line, model, think };
     if (busy) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;
   }
   const skill = slashSkill(cmd, s.cwd);
   if (skill) {
-    const run = { text: skillMessage(skill, args), display: line, typed: line };
+    const run = { text: skillMessage(skill, args), display: line, typed: line, label: line };
     if (busy) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;
@@ -271,7 +272,7 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
       notice(prompt.error, 'warn');
       return;
     }
-    const run = { text: prompt.text, display: line, typed: line };
+    const run = { text: prompt.text, display: line, typed: line, label: line };
     if (busy) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;

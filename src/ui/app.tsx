@@ -427,16 +427,21 @@ export function App({
    * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
    * the conversation is cut: a message that would not be sent is refused while nothing has changed.
    */
-  async function prepareSend(v: string, o: { images?: string[]; own?: boolean; unread?: string[] } = {}) {
+  async function prepareSend(
+    v: string,
+    o: { images?: string[]; own?: boolean; unread?: string[]; label?: string } = {},
+  ) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
     const ready = await readyMessage(s, draft, TERMINAL);
     if ('refused' in ready) return ready;
     const hooked = await s.promptHook(ready.text);
     if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-    const { text, display, images, ownWords } = ready;
+    const { text, images, ownWords } = ready;
+    const { label, unread } = o;
+    const display = label ?? ready.display;
     const send = () => {
-      void runTurn(text, { display, images, hooked, ownWords, unread: o.unread });
+      void runTurn(text, { display, images, hooked, ownWords, unread, label });
       sayNotAttached(ready);
     };
     return { send };

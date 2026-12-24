@@ -9,7 +9,7 @@ import { isReplayedTurn } from '../../src/interaction/blocks';
  * thing, and a queued one recalled to the composer never shows. A send the engine started at once is bound to the
  * `turnId` its `turn.submit` reply names, and takes the user message of that turn. Only a send the engine queued
  * behind a running turn, which has no turn yet, is matched by its words, to the first new message that says them. A
- * queued command's message says what the command wrote, so it is matched by the line it was typed as.
+ * queued command's message is matched by the line it was typed as.
  *
  * Every Edit, Retry and Delete, /compact and a reconnect that finds the conversation rebuilt reset the transcript: the
  * engine replays what is left as new blocks. Over a reset the page heard in order (a `transcript.reset` frame), the
@@ -91,7 +91,7 @@ export interface SentBlock {
   id: string;
   kind: string;
   text?: string;
-  /** The slash command that wrote `text`, as it was typed. */
+  /** The slash command that started the turn, as it was typed. */
   line?: string;
   turnId?: string;
   /** The owner's message's number, once its turn has ended. */

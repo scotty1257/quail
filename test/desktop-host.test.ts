@@ -752,7 +752,7 @@ describe('session host', () => {
       });
     });
 
-    it('leave the queue with a turn that names the line, since its message is what the command wrote', async () => {
+    it('leave the queue with a turn that names the line, and shows it in place of what the command wrote', async () => {
       const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
       fake.script = [{ content: 'one two three', delayMs: 20 }, { content: 'A cat.' }];
       await submit(sessionId, 'first');
@@ -760,7 +760,7 @@ describe('session host', () => {
       await vi.waitFor(() => expect(controllers('turn.ended')).toHaveLength(2), { timeout: 10_000 });
       expect(controllers('turn.started')).toEqual([
         { kind: 'turn.started', turnId: 't1', input: 'first' },
-        { kind: 'turn.started', turnId: 't2', input: expect.stringContaining('Describe what'), line: '/describe' },
+        { kind: 'turn.started', turnId: 't2', input: '/describe', line: '/describe' },
       ]);
       expect(lastImages(fake.requests.at(-1))).toEqual(['iVBORw0KGgo=']);
     });
@@ -1645,8 +1645,9 @@ describe('session host: MCP prompts', () => {
     await host.handle(inv);
     expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
     const started = (await waitForController('turn.started')) as { input: string };
-    expect(started.input).toBe('Say hello to bob.');
+    expect(started.input).toBe('/fake:greet bob');
     await waitForController('turn.ended');
+    expect(fake.requests[0].messages.at(-1)?.content).toContain('Say hello to bob.');
   });
 
   it('answers a missing argument with the usage line and starts no turn', async () => {

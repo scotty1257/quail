@@ -100,8 +100,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
  * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
  *
- * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
- * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
+ * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner:
+ * Today's briefing by its name, a custom command, skill or MCP prompt as the line that was typed. The prompt itself,
+ * shown as a message, read as one the owner had sent.
  *
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.

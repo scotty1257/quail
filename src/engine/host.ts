@@ -27,6 +27,7 @@ import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand, type Tone } from '../interaction/slash';
+import { pinForTurn } from '../interaction/turnpins';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -705,7 +706,8 @@ export class SessionHost {
       if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
       text = expanded.text;
     } else text = skillMessage(skill!, args);
-    return this.startCommand(live, { text, line, images });
+    const pins = custom && { model: custom.model, think: custom.think };
+    return this.startCommand(live, { text, line, images, pins });
   }
 
   /**
@@ -725,9 +727,9 @@ export class SessionHost {
     return this.startCommand(live, { text: prompt.text, line, images });
   }
 
-  /** Runs what a command of the owner's wrote as a turn, or queues it, and says which. */
-  private startCommand(live: Live, input: Input): Served {
-    const turnId = this.startTurn(live, input);
+  /** Runs what a command of the owner's wrote as a turn shown as the typed line, or queues it, and says which. */
+  private startCommand(live: Live, input: Input & { line: string }): Served {
+    const turnId = this.startTurn(live, { ...input, label: input.line });
     return ok<'command.invoke'>({ ran: true, turn: true, ...optional({ turnId }) });
   }
 
@@ -837,7 +839,8 @@ export class SessionHost {
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
-        const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread, notAttached };
+        const sent = { unread: o?.unread, label: o?.label, notAttached };
+        const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
         return { send: () => void this.startTurn(live, input) };
       },
       // The switch's own request, so a typed /auto is refused and warns as the switch does.
@@ -1181,8 +1184,11 @@ export class SessionHost {
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
+    const unpin = pinForTurn(session, input.pins ?? {});
     const shown = label ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
+    // The model this turn answers with, when the command that started it names one.
+    this.contextChanged(live);
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
     // client heard of that before the model's first step ended, and it sat in the list as untitled until then.
     const firstTitle = session.title === null ? titleFromText(label ?? text) : null;
@@ -1228,6 +1234,8 @@ export class SessionHost {
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored });
     // A first message that was refused or blocked was never stored, so there is nothing for its title to name.
     if (firstTitle && live.session.title === null) this.statusChanged(live, { title: '' });
+    // Only after turn.ended: a page puts the model of the last status before it under the answer.
+    unpin();
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
     // output without another request to follow.
     this.contextChanged(live);

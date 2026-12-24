@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,6 +10,8 @@ import { LET_GO_MS } from '../src/interaction/heldkey';
 import type * as ModelList from '../src/interaction/modellist';
 import { stripContext } from '../src/interaction/strip';
 import { createSession } from '../src/modes';
+import { commandsDir } from '../src/paths';
+import { loadSessionById } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
 
@@ -170,6 +172,50 @@ describe('the terminal, for what the page has to match', { timeout: 30_000 }, ()
       expect(a.plain()).toContain('!cmd');
     } finally {
       a.stop();
+    }
+  });
+});
+
+describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 }, () => {
+  it('runs one on the model and thinking its file names, queued or not, then gives the conversation its own back', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-app-commands-own-')));
+    mkdirSync(commandsDir(), { recursive: true });
+    writeFileSync(
+      join(commandsDir(), 'recipe.md'),
+      '---\nmodel: big\nthink: true\n---\nWrite a recipe for: $ARGUMENTS',
+    );
+    const a = await app();
+    try {
+      a.session.think = false;
+      fake.responder = () => ({ content: 'Whisking. '.repeat(20), delayMs: 20 });
+      await a.type('/recipe pancakes');
+      await until(() => fake.requests.length === 1, 'the command to ask the model');
+      await a.type('/recipe crepes');
+      await a.type('thanks');
+      await until(() => fake.requests.length === 3, 'the queue to run');
+      await until(() => a.plain().includes('Ask quail to build'), 'the last turn to end');
+      expect(fake.requests.map((r) => [r.model, r.think])).toEqual([
+        ['big', true],
+        ['big', true],
+        ['small', false],
+      ]);
+      expect(a.plain()).toContain('/recipe pancakes');
+      expect(a.plain()).not.toContain('Write a recipe for');
+      // Reopened after a command, the conversation comes up on its own model, not on the command's.
+      await a.type('/recipe waffles');
+      await until(() => fake.requests.length === 4, 'the command to ask the model');
+      await until(() => a.plain().includes('Ask quail to build'), 'the command to end');
+      expect(loadSessionById(a.session.id)?.model).toBe('small');
+      // The title and a transcript drawn again (/retry) say what was typed too.
+      expect(a.session.title).toBe('/recipe pancakes');
+      await a.type('/retry');
+      await until(() => fake.requests.length === 5, 'the retry');
+      await until(() => a.plain().includes('Ask quail to build'), 'the retry to end');
+      expect(a.plain()).toContain('/recipe waffles');
+      expect(a.plain()).not.toContain('Write a recipe for');
+    } finally {
+      a.stop();
+      vi.stubEnv('QUAIL_CONFIG_DIR', undefined);
     }
   });
 });

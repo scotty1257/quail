@@ -68,7 +68,8 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
     name,
     description: onOneLine(meta.description ?? '') || body.split('\n')[0].slice(0, 60),
     body,
-    model: withoutComment(meta.model ?? '') || undefined,
+    // A plugin's file is written for Claude and names one of its models (opus), which no server here has.
+    model: source === 'plugin' ? undefined : withoutComment(meta.model ?? '') || undefined,
     think: frontmatterFlag(meta.think),
     source,
     file,

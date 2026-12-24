@@ -603,8 +603,8 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     turnId: z.string(),
     input: z.string(),
     /**
-     * 1.25: the slash command that wrote `input`, as it was typed. A client that sent a command which waited in the
-     * queue knows its message by it. Absent for a message the owner typed, and in a replay.
+     * 1.25: the slash command that started the turn, as it was typed; `input` shows it too, not the prompt it stands
+     * for. A client that sent a command which waited in the queue knows its message by it. Absent for a message the owner typed, and in a replay.
      */
     line: z.string().optional(),
   }),
