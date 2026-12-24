@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { markdownToHtml } from '../src/interaction/share';
-import { renderMarkdown } from '../src/ui/markdown';
+import { renderMarkdown, splitStable } from '../src/ui/markdown';
 import type { Cut } from '../web/src/arrive';
 import { Markdown } from '../web/src/markdown';
 
@@ -109,5 +109,63 @@ describe('an answer that streams in with entities and line breaks', () => {
     const at = shown(page(before)).replace('\n', '').length;
     const out = page(`${before} now`, [{ at, t: Date.now() }]);
     expect(out).toMatch(/is &lt;here&gt;<span class="arrive"[^>]*> now<\/span>/);
+  });
+});
+
+describe.each(SURFACES)('a link definition no link uses, on %s', (_, read) => {
+  it('is shown as written, since its address is nowhere else', () => {
+    const list = read('Sources:\n\n[1]: https://example.com/one\n[2]: https://example.com/two "Two"');
+    expect(list).toContain('[1]: https://example.com/one');
+    expect(list).toContain('[2]: https://example.com/two "Two"');
+    expect(read('[d]: https://example.com/docs')).toBe('[d]: https://example.com/docs');
+  });
+
+  it('is told apart from one that a link or an image uses, wherever that link is', () => {
+    const uses = [
+      'See [the docs][d].',
+      '- a list: [the docs][d]',
+      '| a |\n|---|\n| [the docs][d] |',
+      '> ![the docs][d]',
+    ];
+    for (const use of uses) {
+      const text = read(`${use}\n\n[d]: https://example.com/docs\n[e]: https://example.com/more`);
+      expect(text, use).not.toContain('[d]');
+      expect(text, use).toContain('[e]: https://example.com/more');
+    }
+  });
+
+  it('is not taken for used by an inline link that only names it in code', () => {
+    expect(read('Write `[the docs][d]`.\n\n[d]: https://example.com/docs')).toContain('[d]: https://example.com/docs');
+  });
+});
+
+describe('an answer with its link definitions at the end, as it streams in', () => {
+  const ANSWER =
+    'See [the docs][d] first.\n\nThen [the guide][g].\n\n[d]: https://example.com/docs\n[g]: https://example.com/guide';
+
+  /** The terminal's scrollback for an answer that comes `size` characters at a time: whole blocks, as they are done. */
+  const printed = (answer: string, size: number) => {
+    const blocks: string[] = [];
+    let waiting = '';
+    for (let at = 0; at < answer.length; at += size) {
+      waiting += answer.slice(at, at + size);
+      const [stable, rest] = splitStable(waiting);
+      if (stable) blocks.push(renderMarkdown(stable, 80));
+      waiting = stable ? rest : waiting;
+    }
+    blocks.push(renderMarkdown(waiting.trim(), 80));
+    return stripVTControlCharacters(blocks.join('\n\n'));
+  };
+
+  it.each([1, 7, 40, 1000])('keeps every address in the terminal, %i characters at a time', (size) => {
+    const text = printed(ANSWER, size);
+    for (const word of ['the docs', 'the guide', 'https://example.com/docs', 'https://example.com/guide'])
+      expect(text, word).toContain(word);
+  });
+
+  it('ends on the page as links, with no definition left', () => {
+    const cuts = [{ at: 5, t: Date.now() }];
+    expect(shown(page(ANSWER, cuts))).toBe('See the docs first.Then the guide.');
+    expect(page(ANSWER, cuts)).toContain('href="https://example.com/guide"');
   });
 });

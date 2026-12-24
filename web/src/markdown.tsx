@@ -2,7 +2,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
-import { decodeEntities, isLineBreak } from '../../src/util/mdtext';
+import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../../src/util/mdtext';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
@@ -65,7 +65,7 @@ export function Markdown({
   sources?: readonly Source[];
 }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
-  return <div className="md">{blocks(LEXER.lexer(text), draw)}</div>;
+  return <div className="md">{blocks(keepUnusedDefinitions(LEXER.lexer(text), LEXER), draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {

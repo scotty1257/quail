@@ -89,7 +89,7 @@ function random(seed: number) {
   };
 }
 
-/** A part of a reply, with the links that were defined when it was cut off. */
+/** A part of a reply, with the links that are defined in the parts before it. */
 interface Part {
   text: string;
   links?: Links;
@@ -110,7 +110,7 @@ function* stream(chunks: string[]) {
   for (const chunk of chunks) {
     soFar += chunk;
     const [stable, rest, links] = md.splitStable(live.text + chunk, live.links);
-    if (stable) committed.push({ text: stable, links });
+    if (stable) committed.push({ text: stable, links: live.links });
     live = { text: rest, links };
     yield { committed, live, soFar };
   }

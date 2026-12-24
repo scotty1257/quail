@@ -34,7 +34,7 @@ export type Item =
       source?: string;
       width?: number;
       sources?: readonly Source[];
-      /** Links that another part of the same answer defines (see splitStable). */
+      /** Links that the parts of the same answer before this one define (see splitStable). */
       links?: Links;
     }
   | { id: number; kind: 'thought'; seconds: number; text?: string }

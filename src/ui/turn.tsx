@@ -160,7 +160,7 @@ export function useTurn({
   // `isBusy` for what a key starts: two messages can arrive in one read, before the first one's turn is on screen.
   const [busy, isBusy, setBusy] = useKeyState(false);
   const [liveText, setLiveText] = useState('');
-  // The links defined so far in the answer that is streaming, some of them in a part that is already printed.
+  // The links defined in the parts of the streaming answer that are printed already.
   const [liveLinks, setLiveLinks] = useState<Links | undefined>();
   // What the turn's answer cites: the latest search's sources so far (sourcesForItems' rule, a turn at a time).
   const [liveSources, setLiveSources] = useState<readonly Source[] | undefined>();
@@ -237,7 +237,7 @@ export function useTurn({
     const commitText = (all: boolean) => {
       // The rest is not trimmed: what is left of an answer can start with the indent that makes it code.
       const [stable, rest, defined] = all ? [text$, '', links] : splitStable(text$, links);
-      const rendered = stable ? renderMarkdown(stable, width, { collapse: true, sources, links: defined }) : '';
+      const rendered = stable ? renderMarkdown(stable, width, { collapse: true, sources, links }) : '';
       if (rendered) {
         push({
           kind: 'md',
@@ -247,7 +247,7 @@ export function useTurn({
           source: stable,
           width,
           ...(sources ? { sources } : {}),
-          links: defined,
+          links,
         });
         firstBlock = false;
         afterTool = false;

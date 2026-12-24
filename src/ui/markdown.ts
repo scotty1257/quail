@@ -7,7 +7,7 @@ import wrapAnsi from 'wrap-ansi';
 import { citationPieces, findCitations, type Source } from '../interaction/citations';
 import { linksEnabled, quietWebLink } from '../links';
 import { isMathToken, MATH_SYNTAX } from '../util/mathsyntax';
-import { decodeEntities, isLineBreak } from '../util/mdtext';
+import { decodeEntities, isLineBreak, isLinkOrImage, keepUnusedDefinitions } from '../util/mdtext';
 import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
@@ -165,7 +165,7 @@ export interface RenderOptions {
   live?: LiveHighlight;
   /** The sources an answer's `[n]` link to (sourcesForItems); none for anything but an answer. */
   sources?: readonly Source[];
-  /** The links defined in the rest of a text that this is a part of (see splitStable). */
+  /** The links defined in the parts of a text before this one (see splitStable). */
   links?: Links;
 }
 
@@ -486,6 +486,7 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
   const w = Math.max(30, width);
   try {
     const tokens = lex(src, o.links);
+    keepUnusedDefinitions(tokens, LEXER, o.links);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
     const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];
@@ -528,6 +529,41 @@ function lexed(src: string, links?: Links) {
   }
 }
 
+/** Where an address is defined and first used, as the numbers of the blocks. */
+interface DefinedAt {
+  block: number;
+  /** Whether a link still to come may use it: as long as a link waits for its definition (DEFINITION_WAIT). */
+  waits: boolean;
+}
+
+/**
+ * For each block, whether a cut after it would part a definition from the first link that uses it. The link needs the
+ * address, and a definition is a line of its own only when no link uses it (keepUnusedDefinitions). `above` are the
+ * links defined in the parts before, which need nothing more.
+ */
+function tiedToNext(tokens: TokensList, above: Links, lineCount: number): boolean[] {
+  const tied = tokens.map(() => false);
+  if (Object.keys(tokens.links).length === Object.keys(above).length) return tied;
+  const given = new Set(Object.values(above).map((link) => link.href));
+  const defined = new Map<string, DefinedAt>();
+  const firstUse = new Map<string, number>();
+  let line = 0;
+  for (const [block, top] of tokens.entries()) {
+    const waits = lineCount - line <= DEFINITION_WAIT;
+    LEXER.walkTokens([top], (t) => {
+      const { href } = t as Tokens.Link;
+      if (isLinkOrImage(t) && !firstUse.has(href)) firstUse.set(href, block);
+      else if (t.type === 'def' && !given.has(href) && !defined.has(href)) defined.set(href, { block, waits });
+    });
+    line += count(top.raw);
+  }
+  for (const [href, { block, waits }] of defined) {
+    const use = firstUse.get(href) ?? (waits ? tokens.length : block);
+    tied.fill(true, Math.min(block, use), Math.max(block, use));
+  }
+  return tied;
+}
+
 /** An escape sequence can run on to the end of the text (see displaySafe), whatever blocks it crosses. */
 const ESCAPES = /[\x1b\x80-\x9f]/;
 
@@ -537,8 +573,9 @@ const ESCAPES = /[\x1b\x80-\x9f]/;
  * a link defined more than DEFINITION_WAIT lines after its use). So the cut is at a blank line between two top-level
  * blocks as the lexer reads them, after a block that nothing can add to any more.
  *
- * What uses a link can be cut apart from its definition, so `links` go along: pass in what the last call returned, and
- * draw both parts with what this one returns.
+ * A definition is never cut apart from the first link that uses it (tiedToNext). Those after it can be, so `links` go
+ * along: draw the stable part with what the last call returned, which this one takes, and the rest with what this one
+ * returns.
  */
 export function splitStable(text: string, links: Links = {}): [stable: string, rest: string, links: Links] {
   // The last line may still grow into something else ("2" into "2. next item"), so only whole lines are read.
@@ -547,6 +584,7 @@ export function splitStable(text: string, links: Links = {}): [stable: string, r
   const tokens = lexed(detab(complete), links);
   if (!tokens) return ['', text, links];
   const lines = complete.split('\n');
+  const tied = tiedToNext(tokens, links, lines.length);
   const lastBlock = tokens.findLastIndex((t) => t.type !== 'space');
   // Counted in lines: detab changes how long a line is, never how many there are.
   let line = 0;
@@ -556,11 +594,12 @@ export function splitStable(text: string, links: Links = {}): [stable: string, r
     const end = line + count(t.raw);
     // A block that runs to the end of the text (an open fence) has no space after it.
     const next = tokens[i + 1];
-    if (t.type !== 'space' && next?.type === 'space' && (i < lastBlock || !staysOpen(t)))
+    if (t.type !== 'space' && !tied[i] && next?.type === 'space' && (i < lastBlock || !staysOpen(t)))
       cut = { end, next: end + count(next.raw) };
     line = end;
   }
   if (!cut) return ['', text, links];
   const partial = text.slice(text.lastIndexOf('\n') + 1);
-  return [lines.slice(0, cut.end + 1).join('\n'), lines.slice(cut.next).join('\n') + partial, tokens.links];
+  const stable = lines.slice(0, cut.end + 1).join('\n');
+  return [stable, lines.slice(cut.next).join('\n') + partial, lexed(detab(stable), links)?.links ?? links];
 }
