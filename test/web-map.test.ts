@@ -43,6 +43,7 @@ import {
   type View,
   zoomAbout,
 } from '../web/src/map';
+import { climbView, FLAT_SPAN, stepsView } from '../web/src/maproute';
 
 const PORTLAND = { lat: 45.5202, lon: -122.6742 };
 const SIZE = { width: 640, height: 360 };
@@ -758,6 +759,124 @@ describe("a route's own length and time", () => {
     expect(legend.rows.every((row) => row.detail === undefined)).toBe(true);
     // Without its own distance a route is measured as before.
     expect(legendRows({ ...route, distance: undefined }, false)).toMatchObject({ from: 'Portland' });
+  });
+});
+
+describe("a route's climb", () => {
+  const ride = (over: Partial<MapDisplay> = {}): MapDisplay => ({
+    kind: 'map',
+    points: [],
+    route: [
+      [45.55, -122.57],
+      [45.51, -122.59],
+    ],
+    distance: 4444,
+    profile: [60, 185, 55, 170, 120],
+    climb: 240,
+    descent: 180,
+    ...over,
+  });
+  /** The heights a line is drawn at, down from the top of the plot. */
+  const heights = (line = '') => [...line.matchAll(/ ([\d.]+)/g)].map(([, y]) => Number(y));
+
+  it('is said in metres, with its ends on the scale and the same in words', () => {
+    expect(climbView(ride(), false)).toMatchObject({
+      climb: '240 m',
+      descent: '180 m',
+      top: '185 m',
+      bottom: '55 m',
+      length: '4.4 km',
+      words: 'Climbs 240 metres and drops 180 metres. The lowest point is at 55 metres and the highest at 185 metres.',
+    });
+  });
+
+  it('is said in feet for a reader who uses them', () => {
+    expect(climbView(ride({ climb: 1000 }), true)).toMatchObject({
+      climb: '3,281 ft',
+      descent: '591 ft',
+      top: '607 ft',
+      bottom: '180 ft',
+      length: '2.8 mi',
+      words: 'Climbs 3,281 feet and drops 591 feet. The lowest point is at 180 feet and the highest at 607 feet.',
+    });
+  });
+
+  it('is drawn from edge to edge, the highest sample at the top and the lowest at the bottom', () => {
+    const view = climbView(ride(), false);
+    expect(view?.line).toMatch(/^M0 [\d.]+L25 [\d.]+L50 [\d.]+L75 [\d.]+L100 [\d.]+$/);
+    const [, high, low] = heights(view?.line);
+    expect(Math.min(...heights(view?.line))).toBe(high);
+    expect(Math.max(...heights(view?.line))).toBe(low);
+    expect(view?.area).toBe(`${view?.line}L100 56L0 56Z`);
+  });
+
+  it('is a level line for flat ground, with no number that is not one', () => {
+    const view = climbView(ride({ profile: [12, 12, 12], climb: 0, descent: 0 }), false);
+    expect(new Set(heights(view?.line)).size).toBe(1);
+    expect(JSON.stringify(view)).not.toMatch(/NaN|Infinity|null/);
+    expect(view).toMatchObject({ climb: '0 m', descent: '0 m', bottom: '12 m', top: `${12 + FLAT_SPAN} m` });
+    expect(view?.words).toContain('The lowest point is at 12 metres and the highest at 12 metres.');
+  });
+
+  it('draws a wobble of a few metres as nearly flat, not as mountains', () => {
+    const drawn = heights(climbView(ride({ profile: [10, 13, 10, 12] }), false)?.line);
+    expect(Math.max(...drawn) - Math.min(...drawn)).toBeLessThan(10);
+  });
+
+  it('is drawn below the sea too, and without a climb the map does not state', () => {
+    const view = climbView(
+      ride({ profile: [-427, -300], climb: undefined, descent: undefined, distance: undefined }),
+      false,
+    );
+    expect(view).toMatchObject({ bottom: '-427 m', top: '-300 m', length: 'End' });
+    expect(view?.climb).toBeUndefined();
+    expect(view?.words).toBe('The lowest point is at -427 metres and the highest at -300 metres.');
+  });
+
+  it('is nothing for a route without a profile', () => {
+    expect(climbView(ride({ profile: undefined }), false)).toBeUndefined();
+  });
+});
+
+describe("a route's steps", () => {
+  const step = (text: string, distance: number, turn: 'left' | 'arrive' = 'left') => ({ text, distance, turn });
+  const drive = (steps: MapDisplay['steps'], distance?: number): MapDisplay => ({
+    kind: 'map',
+    points: [],
+    steps,
+    distance,
+  });
+
+  it("are listed with their distance in the reader's units, and none for arriving", () => {
+    const view = stepsView(drive([step('Turn left', 1300), step('Arrive', 0, 'arrive')], 1300), false);
+    expect(view).toEqual({
+      name: '2 steps',
+      rows: [
+        { text: 'Turn left', turn: 'left', distance: '1.3 km' },
+        { text: 'Arrive', turn: 'arrive' },
+      ],
+    });
+    expect(stepsView(drive([step('Turn left', 1300)]), true)?.rows[0].distance).toBe('0.8 mi');
+  });
+
+  it('say how far is left when they stop before the end, never that you have arrived', () => {
+    const first = Array.from({ length: 25 }, () => step('Turn left', 100));
+    expect(stepsView(drive(first, 12_500), false)).toMatchObject({
+      name: 'the first 25 steps',
+      rest: 'The last 10 km are not listed here. Open the route in Maps for the rest.',
+    });
+    expect(stepsView(drive(first), false)?.rest).toBe(
+      'The rest of the way is not listed here. Open the route in Maps for it.',
+    );
+    // Twenty-five that end by arriving are all there are.
+    const whole = [...first.slice(1), step('Arrive', 0, 'arrive')];
+    expect(stepsView(drive(whole, 2400), false)).toMatchObject({ name: '25 steps' });
+    expect(stepsView(drive(whole, 2400), false)).not.toHaveProperty('rest');
+  });
+
+  it('are nothing for a route that lists none', () => {
+    expect(stepsView(drive(undefined), false)).toBeUndefined();
+    expect(stepsView(drive([]), false)).toBeUndefined();
   });
 });
 

@@ -7013,6 +7013,173 @@ button.row-title:disabled {
 }
 
 /*
+ * A route's climb and steps (RouteExtras). The climb is a small chart in a box of its own under the drawing, in the
+ * route line's accent, so the two read as one line seen from above and from the side.
+ */
+.route-climb {
+  padding: var(--spacing-2) var(--spacing-3);
+  border: var(--map-hairline) solid var(--color-border);
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-surface);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-climb-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--spacing-3);
+  margin: 0 0 var(--spacing-1);
+}
+
+.route-climb-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--spacing-0-5) var(--spacing-2);
+  color: var(--color-text-secondary);
+  font-size: var(--quail-secondary-size);
+}
+
+.route-climb-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: end;
+  line-height: 1;
+}
+
+/* The drawing is stretched to the box's width; its strokes are not (vector-effect). */
+.route-climb-drawing {
+  display: block;
+  width: 100%;
+  height: calc(var(--spacing-8) + var(--spacing-6));
+  overflow: visible;
+}
+
+.route-climb-line {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.route-climb-area {
+  fill: var(--color-accent);
+  fill-opacity: 0.14;
+}
+
+.route-climb-base {
+  stroke: var(--color-border);
+  vector-effect: non-scaling-stroke;
+}
+
+.route-climb-ends {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+}
+
+/* The steps' own button is a details' summary, set as the ghost button under a long legend is. */
+.route-steps-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  width: fit-content;
+  min-block-size: var(--size-element-sm);
+  margin-inline-start: calc(var(--spacing-2) * -1);
+  padding-inline: var(--spacing-3);
+  border-radius: var(--radius-element);
+  font-weight: var(--font-weight-medium);
+  list-style: none;
+  cursor: pointer;
+}
+
+.route-steps-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.route-steps-toggle:hover {
+  background-color: var(--color-overlay-hover);
+}
+
+.route-steps-toggle:active {
+  background-color: var(--color-overlay-pressed);
+}
+
+.route-steps-toggle:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+.route-steps-arrow {
+  width: var(--spacing-5);
+  height: var(--spacing-5);
+}
+
+.route-steps[open] .route-steps-arrow {
+  transform: rotate(180deg);
+}
+
+.route-steps[open] .route-steps-show,
+.route-steps:not([open]) .route-steps-hide {
+  display: none;
+}
+
+/* A step is its turn, its words and how far it goes, the distances in a column of their own at the end. */
+.route-steps-list {
+  display: grid;
+  grid-template-columns: var(--spacing-5) minmax(0, 1fr) auto;
+  column-gap: var(--spacing-2);
+  max-width: calc(var(--spacing-8) * 16);
+  margin: var(--spacing-1) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--quail-weather-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-step {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  padding: var(--spacing-1-5) var(--spacing-1);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.route-step + .route-step {
+  border-block-start: var(--map-hairline) solid var(--color-border);
+}
+
+.route-step-turn {
+  width: var(--spacing-5);
+  height: var(--spacing-5);
+}
+
+.route-step-distance {
+  text-align: end;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+.route-steps-rest {
+  margin: var(--spacing-1) 0 0;
+  padding-inline: var(--spacing-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* Under a finger the steps' button is as tall as the page's other touch targets. */
+@media (pointer: coarse) {
+  .route-steps-toggle {
+    min-block-size: var(--spacing-10);
+  }
+}
+
+/*
  * Motion through the conversation. Only what arrives while the page watches live moves: the transcript puts these
  * classes on (web/src/arrive.ts says when), never on what a replay or a rebuild brings, nor on what was there when the
  * page started watching. Round things glide on the soft ease; under Reduce Motion nothing moves.

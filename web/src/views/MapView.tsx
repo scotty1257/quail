@@ -51,6 +51,7 @@ import {
 } from '../map';
 import { canReset, claim, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
 import { PlaceFacts } from './PlaceFacts';
+import { RouteClimb, RouteSteps } from './RouteExtras';
 
 /** The credit OpenStreetMap's tile policy requires wherever its tiles are shown. */
 export const OSM_CREDIT = '© OpenStreetMap contributors';
@@ -226,7 +227,8 @@ const markerOf = (event: { target: EventTarget }) =>
 /**
  * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a street map, a scale
  * bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and what a
- * search knows about it (PlaceFacts), and opens each in Apple Maps.
+ * search knows about it (PlaceFacts), and opens each in Apple Maps. A route's climb stands under the drawing and its
+ * steps under the legend (RouteExtras).
  *
  * The street map is OpenStreetMap's tiles, asked of the engine at /tiles/ (src/web/tiles.ts fetches and keeps them),
  * so the page talks to no other site and its Content-Security-Policy stays `img-src 'self'`. Until a tile draws, and
@@ -554,6 +556,7 @@ export function MapView({
           />
         </div>
       </div>
+      <RouteClimb map={map} miles={miles} />
       {legend.trip && <p className="map-caption">{legend.trip}</p>}
       {legend.from && <p className="map-caption">Distances are straight lines from {legend.from}.</p>}
       <ul className="map-legend" id={legendId} ref={legendList}>
@@ -610,6 +613,7 @@ export function MapView({
           />
         </div>
       )}
+      <RouteSteps map={map} miles={miles} />
       <p className="map-foot">
         {map.route && (
           <a className="page-link" href={target.url} target="_blank" rel="noreferrer noopener">

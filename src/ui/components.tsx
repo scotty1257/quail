@@ -6,11 +6,12 @@ import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { type CardDisplay, cardPlacement } from '../interaction/card';
 import { readFinanceDisplay } from '../interaction/finance';
 import { readShownImages } from '../interaction/images';
-import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
+import { climbText, mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
 import { cacheTone, formatRequestRows, summarizeTurn, type TurnStats, turnLineParts } from '../interaction/turnstats';
 import { readWeatherDisplay } from '../interaction/weather';
 import { fileLink, linksEnabled, webLink } from '../links';
 import { ASK_USER } from '../tools/ask';
+import { imperial } from '../tools/location/units';
 import { type Risk, type ToolResult, traitsByName } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { type CardTone, cardLines, terminalCard } from './cardlines';
@@ -432,15 +433,18 @@ export function compactSummary(result: ToolResult): string {
 
 /**
  * The line under a place or route result that opens it in Apple Maps: a terminal cannot draw the map the page does.
- * It follows `ui.links` as file links do (see webLink). The map is read again here, so a result replayed from a
+ * A bike or foot route has its climb on a line below; its steps stay in the text the model read.
+ * The link follows `ui.links` as file links do (see webLink). The map is read again here, so a result replayed from a
  * saved conversation is checked like a live one, and a failed call has no line.
  */
 function MapsLink({ result }: { result: ToolResult }) {
   const map = result.isError ? undefined : readMapDisplay(result.map);
   if (!map) return null;
+  const climb = climbText(map, imperial());
   return (
-    <Box paddingLeft={2}>
+    <Box paddingLeft={2} flexDirection="column">
       <Text color={theme.faint}>{webLink(mapsTarget(map).url, mapsLinkText(map))}</Text>
+      {climb ? <Text color={theme.faint}>{climb}</Text> : null}
     </Box>
   );
 }

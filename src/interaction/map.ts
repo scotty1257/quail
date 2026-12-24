@@ -445,3 +445,16 @@ export function mapsLinkText(map: MapDisplay): string {
   const several = !map.route && map.points.length > 1 ? ` (first of ${map.points.length})` : '';
   return `Open in Maps: ${mapsTarget(map).name}${several}`;
 }
+
+/** A height in whole feet or metres, as the terminal and the page write it: "1,240 m". */
+export function heightText(metres: number, feet: boolean): string {
+  // Adding 0 turns a height a little under sea level from "-0" into "0".
+  const whole = Math.round(feet ? metres * 3.281 : metres) + 0;
+  return `${whole.toLocaleString('en')} ${feet ? 'ft' : 'm'}`;
+}
+
+/** The terminal's line for a route's climb ("↑ 240 m ↓ 180 m"), or undefined for a map that does not state both. */
+export function climbText(map: MapDisplay, feet: boolean): string | undefined {
+  if (map.climb === undefined || map.descent === undefined) return undefined;
+  return `↑ ${heightText(map.climb, feet)} ↓ ${heightText(map.descent, feet)}`;
+}
