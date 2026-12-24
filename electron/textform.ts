@@ -13,7 +13,7 @@ const MARK = '\ufeff';
 /** Every way a line ends in a file: Windows, old Mac and Unix. */
 const LINE_ENDING = /\r\n|\r|\n/;
 
-/** Past this many changed lines the lines are paired by position instead of diffed, which would take seconds. */
+/** Past this many changed lines in one place they are paired by position instead of diffed, which would take seconds. */
 const MAX_CHANGED_LINES = 2_000;
 
 /** A file's text as the page holds it: every line ending is LF, with no byte-order mark. */
@@ -35,7 +35,7 @@ export function fileText(text: string, onDisk: string): string {
 function withEndingsOf(text: string, onDisk: string): string {
   const lines = pageText(text).split('\n');
   const old = linesOf(onDisk);
-  const kinds = new Set(old.endings);
+  const kinds = new Set(old.endings.slice(0, -1));
   if (kinds.size === 0) return lines.join('\n');
   if (kinds.size === 1) return lines.join(old.endings[0]);
   const kept = keptEndings(old, lines);
@@ -51,21 +51,80 @@ function withEndingsOf(text: string, onDisk: string): string {
     .join('');
 }
 
-/** A text's lines and the ending after each; the last line has none, so there is one ending fewer. */
+/** A text's lines and the ending after each, which is undefined after the last. */
 interface Lines {
   lines: string[];
-  endings: string[];
+  endings: (string | undefined)[];
 }
 
 function linesOf(text: string): Lines {
   const parts = text.split(/(\r\n|\r|\n)/);
-  return { lines: parts.filter((_, i) => i % 2 === 0), endings: parts.filter((_, i) => i % 2 === 1) };
+  const lines = parts.filter((_, i) => i % 2 === 0);
+  return { lines, endings: lines.map((_, i) => parts[2 * i + 1]) };
 }
 
-/** For each of `lines`, the ending of the old line it is or replaces; undefined for one that is new. */
+/**
+ * For each of `lines`, the ending of the old line it is or replaces; undefined for one that is new. The lines each text
+ * has exactly once pair up first, so that a paste of any size leaves the lines around it paired with themselves, and
+ * the lines between two of those pairs are compared with each other.
+ */
 function keptEndings(old: Lines, lines: string[]): (string | undefined)[] {
+  const kept: (string | undefined)[] = [];
+  let from = 0;
+  for (const [was, is] of [...pairedLines(old.lines, lines), [old.lines.length, lines.length]]) {
+    const between = { lines: old.lines.slice(from, was), endings: old.endings.slice(from, was) };
+    for (const ending of endingsBetween(between, lines.slice(kept.length, is))) kept.push(ending);
+    kept.push(old.endings[was]);
+    from = was + 1;
+  }
+  return kept;
+}
+
+/** The lines both texts have exactly once and in the same order, as [old index, new index]. */
+function pairedLines(old: string[], lines: string[]): [number, number][] {
+  const was = linesHadOnce(old);
+  const is = linesHadOnce(lines);
+  const inBoth = (a: Map<string, number>, b: Map<string, number>) => [...a.keys()].filter((line) => b.has(line));
+  const changes = diffArrays(inBoth(was, is), inBoth(is, was), { maxEditLength: MAX_CHANGED_LINES }) ?? [];
+  return changes
+    .filter((change) => !change.added && !change.removed)
+    .flatMap((change) => change.value.map((line): [number, number] => [was.get(line) ?? 0, is.get(line) ?? 0]));
+}
+
+/** The lines a text has exactly once, each with its index, in order. */
+function linesHadOnce(lines: string[]): Map<string, number> {
+  const at = new Map<string, number>();
+  const repeated = new Set<string>();
+  lines.forEach((line, i) => {
+    if (at.has(line)) repeated.add(line);
+    else at.set(line, i);
+  });
+  for (const line of repeated) at.delete(line);
+  return at;
+}
+
+/**
+ * keptEndings between two pairs. Lines that are the same at the start and at the end are themselves: a diff may pair an
+ * edited line with a neighbour that says the same, and swap their endings.
+ */
+function endingsBetween(old: Lines, lines: string[]): (string | undefined)[] {
+  const most = Math.min(old.lines.length, lines.length);
+  let head = 0;
+  while (head < most && old.lines[head] === lines[head]) head++;
+  let tail = 0;
+  while (tail < most - head && old.lines.at(-1 - tail) === lines.at(-1 - tail)) tail++;
+  const to = old.lines.length - tail;
+  const middle = { lines: old.lines.slice(head, to), endings: old.endings.slice(head, to) };
+  return [
+    ...old.endings.slice(0, head),
+    ...changedEndings(middle, lines.slice(head, lines.length - tail)),
+    ...old.endings.slice(to),
+  ];
+}
+
+function changedEndings(old: Lines, lines: string[]): (string | undefined)[] {
   const changes = diffArrays(old.lines, lines, { maxEditLength: MAX_CHANGED_LINES });
-  if (!changes) return old.endings;
+  if (!changes) return lines.map((_, i) => old.endings[i]);
   const kept: (string | undefined)[] = [];
   let at = 0;
   let replaced: (string | undefined)[] = [];

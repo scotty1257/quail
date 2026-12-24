@@ -247,7 +247,9 @@ vi.mock('../electron/shellenv', () => ({
 }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
-  const realpathSync = (p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p));
+  const realpathSync = Object.assign((p: string) => (p.endsWith('/electron/web') ? p : fs.realpathSync(p)), {
+    native: fs.realpathSync.native,
+  });
   return { ...fs, realpathSync };
 });
 

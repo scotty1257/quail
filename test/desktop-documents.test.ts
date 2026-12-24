@@ -1,6 +1,10 @@
 import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -82,6 +86,19 @@ describe('DocumentGrants', () => {
     expect(grants.windowShowing(join(dir, 'other.md'))).toBeUndefined();
     // It may still read and save only by the path it was opened on.
     expect(grants.allows(1, real)).toBe(false);
+  });
+
+  it('gives each name of a hard-linked file its own window, and another letter case the same one', () => {
+    const one = join(dir, 'One.md');
+    const two = join(dir, 'two.md');
+    writeFileSync(one, 'a');
+    linkSync(one, two);
+    const grants = new DocumentGrants();
+    grants.grant(1, one);
+    // A save replaces the file under its own name, so the other name keeps the old text.
+    expect(grants.windowShowing(two)).toBeUndefined();
+    const otherCase = join(dir, 'ONE.md');
+    if (existsSync(otherCase)) expect(grants.windowShowing(otherCase)).toBe(1);
   });
 
   it('never grants a path that is not a Markdown file', () => {
@@ -198,6 +215,49 @@ describe('readDocument and saveDocument', () => {
     unlinkSync(file);
     expect(save('# Hi\none\n')).toMatchObject({ ok: true });
     expect(readFileSync(file, 'utf8')).toBe('# Hi\rone\r');
+  });
+
+  it('gives a file another program rewrote as UTF-16 the line endings it had here, not a mix', () => {
+    const file = join(dir, 'utf16.md');
+    const documents = new DocumentGrants();
+    documents.grant(1, file);
+    for (const [ending, text] of [
+      ['\n', 'one\ntwo\nthree\n'],
+      ['\r\n', 'one\r\ntwo\r\nthree\r\n'],
+    ]) {
+      writeFileSync(file, text);
+      expect(documents.read(1, file)).toMatchObject({ ok: true });
+      writeFileSync(file, Buffer.from(`\ufeffone\r\ntwo\r\nthree\r\n`, 'utf16le'));
+      expect(documents.save(1, { path: file, text: 'one\ntwo\n3\n', overReadOnly: false })).toMatchObject({ ok: true });
+      expect(readFileSync(file, 'utf8')).toBe(['one', 'two', '3', ''].join(ending));
+    }
+    writeFileSync(file, Buffer.from(`\ufeffone\r\ntwo\r\n`, 'utf16le'));
+    expect(saveDocument(file, 'one\ntwo\n', undefined)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('one\ntwo\n');
+  });
+
+  it('keeps every other line as it was however much is pasted, wherever else the text was edited', () => {
+    const file = join(dir, 'mixed.md');
+    const old = Array.from({ length: 4_000 }, (_, i) => `line ${i}${i % 7 ? '\r\n' : '\n'}${i % 5 ? '' : '\n'}`);
+    const pasted = Array.from({ length: 3_000 }, (_, i) => (i % 3 ? `new ${i}\n` : '\n'));
+    writeFileSync(file, old.join(''));
+    const edited = [...pasted, ...old.map((l) => l.replaceAll('\r\n', '\n'))].join('').replace('line 3999', 'last');
+    expect(saveDocument(file, edited, undefined)).toMatchObject({ ok: true });
+    const saved = readFileSync(file, 'utf8');
+    expect(saved.endsWith(old.join('').replace('line 3999', 'last'))).toBe(true);
+    expect(saved.replaceAll('\r\n', '\n')).toBe(edited);
+  });
+
+  it('keeps the ending of a line whose neighbour says the same and was edited', () => {
+    const file = join(dir, 'same.md');
+    for (const [text, saved] of [
+      ['a\nsame!\nsame\nb\n', 'a\r\nsame!\r\nsame\nb\n'],
+      ['a\nsame\nsame!\nb\n', 'a\r\nsame\r\nsame!\nb\n'],
+    ]) {
+      writeFileSync(file, 'a\r\nsame\r\nsame\nb\n');
+      expect(saveDocument(file, text, undefined)).toMatchObject({ ok: true });
+      expect(readFileSync(file, 'utf8')).toBe(saved);
+    }
   });
 
   it('keeps LF files LF', () => {
@@ -329,6 +389,63 @@ describe('readDocument and saveDocument', () => {
 });
 
 describe('asSaveRequest', () => {
+  it('keeps a link whose file was deleted, and writes the file it names again', () => {
+    const real = join(dir, 'real.md');
+    const link = join(dir, 'link.md');
+    const linkToLink = join(dir, 'link2.md');
+    symlinkSync('real.md', link);
+    symlinkSync(link, linkToLink);
+    expect(saveDocument(linkToLink, 'mine\n', undefined)).toMatchObject({ ok: true });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(lstatSync(linkToLink).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real, 'utf8')).toBe('mine\n');
+  });
+
+  it('follows a link from the folder it is really in, and leaves one that leads back to itself', () => {
+    mkdirSync(join(dir, 'a', 'b'), { recursive: true });
+    symlinkSync('../real.md', join(dir, 'a', 'b', 'link.md'));
+    symlinkSync(join(dir, 'a', 'b'), join(dir, 'short'));
+    expect(saveDocument(join(dir, 'short', 'link.md'), 'mine\n', undefined)).toMatchObject({ ok: true });
+    expect(readFileSync(join(dir, 'a', 'real.md'), 'utf8')).toBe('mine\n');
+
+    const loop = join(dir, 'loop.md');
+    symlinkSync('loop.md', loop);
+    expect(saveDocument(loop, 'mine\n', undefined)).toEqual({
+      ok: false,
+      error: `Quail could not save ${loop}: it is a link that leads back to itself.`,
+    });
+    expect(lstatSync(loop).isSymbolicLink()).toBe(true);
+  });
+
+  it('says why when the folder a link names is gone, and keeps the link', () => {
+    const link = join(dir, 'link.md');
+    symlinkSync(join(dir, 'gone', 'real.md'), link);
+    expect(saveDocument(link, 'mine\n', undefined)).toEqual({
+      ok: false,
+      error: `Quail could not save ${link}: the folder ${join(dir, 'gone')} does not exist.`,
+    });
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  it.runIf(process.platform === 'darwin')(
+    'says why a file whose access list forbids deleting it was not saved, and leaves no copy beside it',
+    () => {
+      const file = join(dir, 'kept.md');
+      writeFileSync(file, 'old');
+      execFileSync('/bin/chmod', ['+a', 'everyone deny delete', file]);
+      try {
+        expect(saveDocument(file, 'new', undefined)).toEqual({
+          ok: false,
+          error: `Quail could not save ${file}: an access list forbids replacing it. Run chmod -N on it in a terminal to remove its list, then save again.`,
+        });
+        expect(readFileSync(file, 'utf8')).toBe('old');
+        expect(readdirSync(dir)).toEqual(['kept.md']);
+      } finally {
+        execFileSync('/bin/chmod', ['-RN', dir]);
+      }
+    },
+  );
+
   it('reads a save request field by field', () => {
     expect(asSaveRequest({ path: '/a.md', text: 'x', mtimeMs: 1, overReadOnly: true })).toEqual({
       path: '/a.md',
