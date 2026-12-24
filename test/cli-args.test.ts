@@ -33,6 +33,18 @@ describe('parseCliArgs', () => {
     }
   });
 
+  it('takes every word after -- as it is typed, whatever flag it looks like', () => {
+    const after = ['--worktree=x', '--worktree=y', '-w=z', '-m', 'b', '-p', '-5 + 3', '--', '--auto'];
+    for (const before of [['-m', 'a'], ['code', '--worktree=mine', '-m', 'a'], []]) {
+      const a = parseCliArgs([...before, '--', ...after]);
+      const own = before[0] === 'code';
+      expect(a.positionals, before.join(' ')).toEqual([...(own ? ['code'] : []), ...after]);
+      expect(a.words.slice(-after.length)).toEqual(after.map((text) => ({ text, print: false })));
+      expect(a.worktreeName).toBe(own ? 'mine' : undefined);
+      expect({ ...a.values }).toEqual({ ...(before.length && { model: 'a' }), ...(own && { worktree: true }) });
+    }
+  });
+
   it('takes a rule flag, a switch and -p as often as they are typed', () => {
     const a = parseCliArgs('--deny a --deny b --auto --auto -w --worktree=x -p one -p two'.split(' '));
     expect(a.values).toMatchObject({ deny: ['a', 'b'], auto: true, worktree: true });

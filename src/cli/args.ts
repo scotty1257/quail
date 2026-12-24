@@ -142,10 +142,13 @@ function usageMessage(e: { code: string; message: string }): string {
 export function parseCliArgs(argv: string[]): CliArgs {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
   const worktreeNames: string[] = [];
-  const args = writtenOut(argv).map((a) => {
-    const m = a.match(/^--worktree=(.+)$/);
-    if (!m) return a;
-    worktreeNames.push(m[1]);
+  const written = writtenOut(argv);
+  const end = written.includes('--') ? written.indexOf('--') : written.length;
+  const args = written.map((a, i) => {
+    // What follows -- is the prompt's words, whatever they look like.
+    const name = i < end ? a.match(/^--worktree=(.+)$/)?.[1] : undefined;
+    if (!name) return a;
+    worktreeNames.push(name);
     return '--worktree';
   });
   let parsed: ReturnType<typeof parseFlags>;
