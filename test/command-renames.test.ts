@@ -36,6 +36,9 @@ describe('a line that can change what a name runs asks (#210)', () => {
     'cat() { ./x "$1"; }; cat x',
     'cat () (./x); cat x',
     'cat() ./x; cat x',
+    'cat (\\\n) { ./x; }; cat x', // bash joins the two lines
+    'cat ( \\\n \\\n ) { ./x; }; cat x',
+    '[[ $[a[b[1 ]] <<2 ] ]]\nhash -p /bin/rm cat\n2\ncat x', // the `<<` is arithmetic, not a here-doc
     'function cat { ./x; }; cat x',
     'function cat() { ./x; }',
     'ls cat () { ./x; }; cat x', // zsh names several at once
@@ -137,6 +140,9 @@ describe('a line that can change what a name runs asks (#210)', () => {
     'module_path=(x); zmodload zsh/foo',
     'mapfile -t PATH < p; cat x',
     'wait -p PATH; cat x',
+    'wait -np PATH; cat x',
+    'wait -n -p "$x"; cat x',
+    'wait -$x PATH; cat x', // the option itself could be in the variable
     "bash -kc 'cat x PATH=bin'",
     'read HOME < p; export HOME; zsh y.sh',
     'HOME+=/x zsh y.sh',
@@ -194,6 +200,7 @@ describe('an activate script the line writes itself asks', () => {
 const ORDINARY = [
   ...['npm test', 'npm run build', 'npm ci', 'npm install --save-dev vitest', 'npm run dev &', 'npm run lint -- --fix'],
   ...['npm test -- --run foo 2>&1 | tail -20', 'npm run a & npm run b & wait', 'pnpm install && pnpm build'],
+  ...['node server.js & wait $!', 'node server.js & wait -n "$!"', 'wait %1 $pid'],
   ...['pnpm exec tsc --noEmit', 'yarn build', 'bunx tsc --noEmit', 'npx tsc --noEmit', 'npx vitest run 2>&1 | tail'],
   ...['npx --yes create-vite@latest app --template react', 'npx prettier --write src', 'npm exec vitest'],
   ...['git status', 'git status --short && git diff --stat', 'git add -A && git commit -m "feat: add login"'],

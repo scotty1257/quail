@@ -225,9 +225,9 @@ const GLOB = new Set(['*', '?', '[']);
 
 /**
  * A parenthesised group attached to a word, which zsh reads as glob qualifiers (`*(.om[1,5])`) unless an unquoted `|`
- * or parenthesis is in it.
+ * or parenthesis is in it. A `$'` can match in one way only: with two, each `$'a'` in a group doubled the time.
  */
-const QUALIFIERS = /\(((?:[^'"\\()|]|\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*")*)\)/sy;
+const QUALIFIERS = /\(((?:[^'"\\()|$]|\$(?!')|\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*")*)\)/sy;
 
 /**
  * Qualifiers that run code: `e` and a string between two of the same character or in brackets (`e:'rm x':`), or `+`
@@ -235,16 +235,17 @@ const QUALIFIERS = /\(((?:[^'"\\()|]|\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"
  */
 const QUALIFIER_CODE = /e(.).*\1|e[[{<]|\+\w|\$/s;
 
-/** The `()` of a function definition. bash allows a blank between them. */
-const EMPTY_PARENS = /\([ \t]*\)/y;
+/** The `()` of a function definition. bash allows blanks between them, and a line that a `\` joins to the next. */
+const EMPTY_PARENS = /\((?:[ \t]|\\\r?\n)*\)/y;
 
 /**
  * A subscript or glob (`src/[id]`), a test (`[[ -d "$x" ]]`) and a group (`(a b)`) with no `#`, `<` or nested bracket
- * in it, so nothing in or after it can change what a later `#` or `<<` means (see Reader.ambiguous).
+ * in it, so nothing in or after it can change what a later `#` or `<<` means (see Reader.ambiguous). A test with
+ * arithmetic in it (`$[a[1 ]] <<2 ]`) isn't plain: a `]]` there doesn't end it.
  */
 const PLAIN_GROUPS = [
   /\[[\w.-]*\]/y,
-  /\[\[ (?:[^#<()'"`\\\n]|"[^"\\\n#<]*"|'[^'\n#<]*')* \]\](?=[\s;&|]|$)/y,
+  /\[\[ (?:[^$#<()'"`\\\n]|\$(?!\[)|"[^"\\\n#<]*"|'[^'\n#<]*')* \]\](?=[\s;&|]|$)/y,
   /\([^#<()[\]'"`\\]*\)(?=[\s;&|]|$)/y,
 ];
 
@@ -430,7 +431,7 @@ class Reader {
 
   /** Notes a bracket that could change what a later `#` or `<<` means, unless it is in a plain group. */
   private meetBracket() {
-    if (this.i < this.plainEnd) return;
+    if (this.ambiguous || this.i < this.plainEnd) return;
     for (const group of PLAIN_GROUPS) {
       group.lastIndex = this.i;
       if (!group.test(this.src)) continue;
@@ -1261,7 +1262,8 @@ export function wrappedCommand(argv: string[]): { own: string[]; command: string
 const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
 
 function addForm(forms: string[][], form: string[]) {
-  if (!forms.some((f) => f.join('\0') === form.join('\0'))) forms.push(form);
+  const same = (other: string[]) => other.length === form.length && other.every((word, i) => word === form[i]);
+  if (!forms.some(same)) forms.push(form);
 }
 
 /** Adds the command with its program first (programFirst), and by its plain name, which is the form it returns. */

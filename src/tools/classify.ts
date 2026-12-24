@@ -826,10 +826,11 @@ const STARTUP_VARIABLE = new RegExp(`^(?:${NAME_VARIABLES}|HOME|ENV)$`);
 
 /**
  * One of them given a value by arithmetic, which can assign: in a subscript, a test or `((…))` (`x[PATH=1]=2`), or
- * after another assignment (`let x=PATH=1`; `((x))` also runs the text `x` holds).
+ * after another assignment (`let x=PATH=1`; `((x))` also runs the text `x` holds). It starts at the last `[` or `((`
+ * before the name: from each earlier one, a line of nothing but brackets takes time that grows with its square.
  */
 const ARITHMETIC_SETS = new RegExp(
-  `(?:\\[[^\\]]*|\\(\\([^)]*|(?<![-\\w])\\w+\\s*=\\s*)(?<![\\w$])(?:${NAME_VARIABLES})\\s*[-+*/%&|^<>]*=(?![=~])`,
+  `(?:\\[[^\\][]*|\\(\\((?!\\()(?:[^()]|\\((?!\\())*|(?<![-\\w])\\w+\\s*=\\s*)(?<![\\w$])(?:${NAME_VARIABLES})\\s*[-+*/%&|^<>]*=(?![=~])`,
 );
 
 /** `NAME=value`, `NAME+=value` or `NAME[key]=value`. */
@@ -966,6 +967,8 @@ function storesNames([program, ...args]: string[], names: RegExp): string | unde
   const printed = printsInto([program, ...args]);
   const array = program === 'set' && args.some((a) => /^[-+][A-Za-z]*A/.test(a)); // zsh's `set -A NAME VALUES…`
   if (printed === undefined && (program === 'print' || (!STORES.has(program) && !array))) return;
+  // bash's `wait -p NAME` stores a job's number; `wait $!` only waits. `wait -$x` could be either.
+  if (program === 'wait' && !args.some((a) => /^-\w*[p$`]/.test(a))) return;
   const words = printed === undefined ? args : [printed];
   const isValue = (i: number) => program === 'read' && READ_VALUE.test(args[i - 1] ?? '');
   if (words.some((word, i) => /[$`]/.test(word) && !isValue(i))) return UNNAMED;
@@ -1652,7 +1655,7 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
     // A package named `cat` isn't the read-only cat, and a wrapper may write a file it names (`script FILE cat x`).
     const onlyReads = isReadOnly(program) && !forms.some(runsPackage);
     const wrapperWords = forms.flatMap((form) => form.slice(0, Math.max(0, form.length - program.length)));
-    for (const word of onlyReads ? wrapperWords : forms.flat()) {
+    for (const word of new Set(onlyReads ? wrapperWords : forms.flat())) {
       const reason = writeReason(word);
       if (reason) return reason;
     }
@@ -1665,7 +1668,8 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd, pictures = 
  */
 function commandSecretReason(line: ShellLine, cwd: string, root: string): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
-  const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
+  // Each word once: `npx --x a b c` could run any of its words, so it is read as a command from each of them on.
+  const words = new Set([...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)]);
   for (const word of words)
     for (const wordPath of wordPaths(word, cwd)) {
       const { path, partial } = wordPath;
