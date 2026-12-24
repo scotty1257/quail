@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { WroteFile } from '../tools/registry';
 
 /**
  * The repeated-call guard. A stuck small model makes the same call over and over; normal work repeats calls too
@@ -9,7 +10,8 @@ import { createHash } from 'node:crypto';
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
  * clearing each other's counts forever. So each exact call also has a per-turn total, which starts again only when the
  * call says something it has not said this turn after a change that is new too (fewer failing tests after an edit),
- * and, for calls that re-read what changes (a screen look after each click), when something changed.
+ * and, for calls that re-read what changes (a screen look after each click), when something changed. A command that
+ * passes says the same each time, so it may go past the total after an edit that made something new (see `edited`).
  *
  * A model can also loop without repeating a call exactly: on 2026-12-19 glm-flash ran `npm test | grep -A<n>` 201
  * times, changing n each time and getting the same output back. So each tool also keeps a streak of runs in a row
@@ -24,6 +26,12 @@ export class RepeatedCalls {
   private changers = new Set<string>();
   /** Per exact call: how many `changers` there were when it last ran. */
   private changersSeen = new Map<string, number>();
+  /** Per file: a hash of each content it had this turn, as quail's file tools found it and left it. */
+  private contents = new Map<string, Set<string>>();
+  /** How many edits this turn made something new (see `edited`). */
+  private newEdits = 0;
+  /** Per exact command that passed when it last ran: `newEdits` at that time. */
+  private passedAt = new Map<string, number>();
   /** Per exact call: how many of its runs this turn moved what its tool shows (ToolResult.moved, or see `looked`). */
   private moves = new Map<string, number>();
   /** Calls recorded with `rereads`, whose totals a change resets. */
@@ -90,8 +98,14 @@ export class RepeatedCalls {
       (this.idle.get(k) ?? 0) >= RepeatedCalls.MAX_IDLE ||
       (this.runs.get(k) ?? 0) >= 2 ||
       (this.moves.get(k) ?? 0) >= RepeatedCalls.MAX_MOVES ||
-      (this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN
+      ((this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN && !this.passedBeforeNewEdit(k))
     );
+  }
+
+  /** Whether this command passed when it last ran and an edit has made something new since (#514). */
+  private passedBeforeNewEdit(k: string): boolean {
+    const at = this.passedAt.get(k);
+    return at !== undefined && this.newEdits > at;
   }
 
   /**
@@ -123,7 +137,9 @@ export class RepeatedCalls {
       for (const r of this.rereaders) this.totals.delete(r);
     }
     this.runs.set(k, n);
-    this.totals.set(k, (this.totals.get(k) ?? 0) + 1);
+    const total = this.totals.get(k) ?? 0;
+    // At the limit it ran only because of passedBeforeNewEdit, which gives it a new count.
+    this.totals.set(k, total >= RepeatedCalls.PER_TURN ? 1 : total + 1);
     if (rereads) this.rereaders.add(k);
     else this.sinceLook.set(k, (this.sinceLook.get(k) ?? 0) + 1);
   }
@@ -175,15 +191,31 @@ export class RepeatedCalls {
   }
 
   /**
+   * A call that `ran` is about to record changed a file (`file`), or was a subagent that changed some and doesn't say
+   * which. It made something new when no call like it changed anything this turn, and the file never held this content,
+   * neither as an edit left it nor as one found it. So edits that undo each other soon make nothing new, in however
+   * many steps, and nor do lines added again and again.
+   */
+  edited(name: string, args: unknown, file?: WroteFile) {
+    const had = (file && this.contents.get(file.path)) ?? new Set();
+    if (file) this.contents.set(file.path, had.add(file.was));
+    if (!this.changers.has(key(name, args)) && !(file && had.has(file.is))) this.newEdits++;
+    if (file) had.add(file.is);
+  }
+
+  /**
    * What a call that `ran` just recorded returned. An output it has not given before this turn starts its per-turn
    * total again: the seventh run of the tests after a seventh edit is work, not a loop, while the failures change
    * (#347). One it gave earlier does not, so two edits that undo each other are still stopped. Nor does one that
    * follows no new change: a process number or a temp path differs in every run and says nothing. A change is new when
-   * no call like it has been made this turn, or when this call `moved` something itself.
+   * no call like it has been made this turn, or when this call `moved` something itself. `passed`: it was a command, and
+   * neither its exit code nor its output says that anything failed.
    */
-  said(name: string, args: unknown, output: string, moved = false) {
+  said(name: string, args: unknown, output: string, o: { moved?: boolean; passed?: boolean } = {}) {
     const k = key(name, args);
-    const changed = moved || this.changers.size > (this.changersSeen.get(k) ?? 0);
+    if (o.passed) this.passedAt.set(k, this.newEdits);
+    else this.passedAt.delete(k);
+    const changed = o.moved || this.changers.size > (this.changersSeen.get(k) ?? 0);
     this.changersSeen.set(k, this.changers.size);
     const hash = digest(withoutTimings(output));
     const heard = this.heard.get(k) ?? new Set();

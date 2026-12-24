@@ -82,6 +82,13 @@ export interface ToolContext {
   mockups?: Mockups;
 }
 
+/** A change to a file: hashes of what it held before ('' when there was no file) and what it holds now. */
+export interface WroteFile {
+  path: string;
+  was: string;
+  is: string;
+}
+
 export interface ToolResult {
   /** What the model sees. */
   output: string;
@@ -119,6 +126,11 @@ export interface ToolResult {
    * the looks before and after it. The guard reads it and nobody else: it never reaches the model or a client.
    */
   shows?: string;
+  /**
+   * edit_file and write_file: the file the call changed, with a hash of its content before and after. By it the
+   * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.
+   */
+  wrote?: WroteFile;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**

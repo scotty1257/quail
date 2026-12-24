@@ -285,3 +285,44 @@ export function condenseTestOutput(output: string, max = 3000): string {
   const short = condenseOutput(text, max);
   return short.length <= max ? short : short.slice(-max);
 }
+
+/** A line about a test or file that passed, whatever its name says ("✓ test/heavy-fails.test.ts"). */
+const PASSED_LINE = /^\s*(?:[✓✔√]|ok\b|PASS\b(?!:))|\.{3} ok$/i;
+
+/** Failures counted on a line that starts like one that passed: "✓ 4 passed, ✗ 1 failed". */
+const FAILED_AFTER_ALL = /[✕✖✗✘❌]|\b[1-9]\d* fail(?:ed|ing)?\b/i;
+
+/** How test runners, compilers and interpreters say that something failed; a count of none ("0 failed") doesn't. */
+const FAILED_LINE = [
+  /\b[1-9]\d* (?:\w+ )?(?:fail(?:ed|ing|ures?)?|errors?)\b/i, // vitest, jest, pytest, cargo, mocha, tsc, bun
+  /\b(?:fail(?:ed|ing|ures?)?|errors?)\s?[:=]\s*[1-9]|\bfail(?:ed)? [1-9]/i, // unittest, node:test, phpunit, maven, dotnet
+  /^\s*(?:-+ )?(?:FAIL|ERROR|not ok|[×●])(?!\w)|[✕✖✗✘❌]|\bFAIL(?:ED|URES?)\b|: FAIL$|\(fail\)/, // go, jest, TAP, prove
+  /\berror(?:\[\w+\]| [A-Z]+\d+)?:|\bERR!|\bnpm error\b|\[ERROR\]|\] Error \d/, // compilers, tsc, npm, maven, make
+  /\b\w*(?:Error|Exception)(?: \[\w+\])?:|\bTraceback \(/, // Node, Python
+  /\b(\d+)(?:\/| of )(?!\1\b)\d+ (?:\w+ )?pass/, // "4/5 tests passed"
+];
+
+/** Whether a command's output says that something failed. */
+export function reportsFailure(output: string): boolean {
+  return output
+    .split('\n')
+    .some((line) => (PASSED_LINE.test(line) ? FAILED_AFTER_ALL.test(line) : FAILED_LINE.some((re) => re.test(line))));
+}
+
+/** How a check says that all is well: in words, or, as compilers and linters do, by printing nothing. */
+const SAYS_PASSED =
+  /^\(no output\)|\b(?:pass(?:ed|es|ing)?|ok|success(?:ful|fully)?|succeeded|built in|no fixes|(?:no|0) (?:errors?|failures?|problems|issues))\b/im;
+
+/** What is left of a command line without the operators that keep its exit code: `a && b`, `2>&1`, `&> log`. */
+const withoutHonestOperators = (command: string) => command.replace(/&&|[<>]&|&>/g, ' ');
+
+/**
+ * Whether a command that exited 0 passed, for the repeated-call guard. Its output must not say that something failed.
+ * Where the exit code may be another command's (`npm test | tail`, `make || true`, `make; echo done`) the output must
+ * say that it passed as well: no list of the ways to fail is complete ("command not found"), and a check quail can't
+ * read counts as one that didn't pass.
+ */
+export function commandPassed(command: string, output: string): boolean {
+  if (reportsFailure(output)) return false;
+  return !/[|;&\n`]|\$\(/.test(withoutHonestOperators(command.trim())) || SAYS_PASSED.test(output);
+}

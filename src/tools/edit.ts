@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import { access, chmod, link, mkdir, open, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -422,7 +422,7 @@ async function writeBack(last: UndoEntry): Promise<UndoResult> {
 
 /**
  * Write the change and remember it for /undo. A failed write comes back as a tool result naming `path`; a good one as
- * a note to put after the tool's answer, empty unless the file had other hard links.
+ * a note to put after the tool's answer, empty unless the file had other hard links, and ToolResult.wrote.
  */
 async function commit(ctx: ToolContext, abs: string, path: string, before: Buffer | null, after: Buffer) {
   let written: Written;
@@ -432,8 +432,13 @@ async function commit(ctx: ToolContext, abs: string, path: string, before: Buffe
     return { failed: writeFailure(path, e) };
   }
   remember({ conversation: ctx.conversation ?? '', path: abs, before, after });
-  return { note: written.exists ? '' : hardLinkNote(path, written.otherNames) };
+  return {
+    note: written.exists ? '' : hardLinkNote(path, written.otherNames),
+    wrote: { path: abs, was: before ? contentHash(before) : '', is: contentHash(after) },
+  };
 }
+
+const contentHash = (bytes: Buffer) => createHash('sha1').update(bytes).digest('hex');
 
 /** What the model should know when the file it changed had more hard links (writeAtomic). */
 function hardLinkNote(path: string, otherNames: number): string {
@@ -1393,6 +1398,7 @@ export const editFileTool = defineTool({
       output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, last.written)}${saved.note}`,
       summary: changedLines(d),
       display: d.text,
+      wrote: saved.wrote,
     };
   },
 });
@@ -1472,6 +1478,7 @@ export const writeFileTool = defineTool({
       // the file reads this, and it should agree with the Changes pane.
       summary: before === null ? `created, ${countOf(d.added, 'line')}` : changedLines(d),
       display: d.text,
+      wrote: saved.wrote,
     };
   },
 });
@@ -1513,5 +1520,6 @@ async function appendTo(
     output: `Appended ${added} line${added === 1 ? '' : 's'} to ${path} (now ${total} line${total === 1 ? '' : 's'}).${saved.note}`,
     summary: file.state === 'text' ? changedLines(d) : `created, ${countOf(d.added, 'line')}`,
     display: d.text,
+    wrote: saved.wrote,
   };
 }

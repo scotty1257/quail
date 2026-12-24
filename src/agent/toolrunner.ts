@@ -18,6 +18,7 @@ import {
   type ToolResult,
   traitsOf,
 } from '../tools/registry';
+import { commandPassed } from '../tools/testoutput';
 import { normalizeText } from '../util/text';
 import type { Approval } from './approval';
 import { callTaint, type EgressGuard, egressReason, outputTaint } from './egress';
@@ -340,6 +341,7 @@ export class ToolRunner {
       if (!result.isError)
         this.host.egress.note(outputTaint(name, result.fullOutput ?? result.output, this.host.cwd, tool));
       if (!result.isError) this.host.egress.wrote(name, args, this.host.cwd, tool);
+      if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(
         name,
         admitted.args,
@@ -351,11 +353,13 @@ export class ToolRunner {
         traits.runsCommand ? result.output : undefined,
       );
       if (!result.isError && tool.changes?.(args)) state.repeats.changedOwn(name, admitted.args, result.moved);
-      state.repeats.said(name, admitted.args, result.output, result.moved);
-      if (result.shows !== undefined) {
-        state.repeats.looked(name, admitted.args, result.shows);
-        result = { ...result, shows: undefined };
-      }
+      state.repeats.said(name, admitted.args, result.output, {
+        moved: result.moved,
+        // Only quail's own tool has an exit code to go by: an MCP tool may report a failure in any words.
+        passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
+      });
+      if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows);
+      result = { ...result, shows: undefined, wrote: undefined }; // both were for the guard only
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {

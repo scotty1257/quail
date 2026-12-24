@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { canSandbox } from '../src/sandbox';
 import { capSummarised } from '../src/tools/output';
 import type { ToolResult } from '../src/tools/registry';
 import { runCommandTool } from '../src/tools/shell';
-import { summarizeTestOutput } from '../src/tools/testoutput';
+import { commandPassed, reportsFailure, summarizeTestOutput } from '../src/tools/testoutput';
 import { FakeOpenAI } from './fake-openai';
 import { realTempDir, toolCtx } from './helpers';
 
@@ -379,4 +379,89 @@ describe('a session running a failing test command', () => {
     expect(tool).not.toContain('KEY=1');
     expect(s.egress.taint).toBeDefined();
   }, 20_000);
+});
+
+describe('reportsFailure', () => {
+  it.each(readdirSync(FIXTURES))('hears it in the failed run of %s', (file) => {
+    expect(reportsFailure(fixture(file))).toBe(true);
+  });
+
+  it.each([
+    '19 tests failed',
+    ' Tests  2 failed | 5 passed (7)',
+    'Tests:       1 failed, 3 passed, 4 total',
+    '========= 1 failed, 3 passed in 0.12s =========',
+    'FAILED test_sum.py::test_add - assert 1 == 2',
+    'FAILED (failures=1)',
+    'test result: FAILED. 1 passed; 2 failed; 0 ignored',
+    '--- FAIL: TestAdd (0.00s)',
+    'FAIL\texample.com/sum\t0.3s',
+    'not ok 3 - adds',
+    'ℹ fail 1',
+    '  2 failing',
+    "src/a.ts(3,1): error TS2322: Type 'string' is not assignable",
+    'error[E0308]: mismatched types',
+    'main.c:3:5: error: expected expression',
+    'make: *** [all] Error 1',
+    'npm ERR! code ELIFECYCLE',
+    'TypeError: x is not a function',
+    'AssertionError [ERR_ASSERTION]: 1 == 2',
+    'Traceback (most recent call last):',
+    'Error: the reply was not ok',
+    'npm error Missing script: "test"',
+    'Tests: 3, Assertions: 3, Failures: 1.',
+    '[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0',
+    'Failed!  - Failed:     1, Passed:     4, Skipped:     0, Total:     5',
+    'Program.cs(3,5): error CS1002: ; expected',
+    ' 1 fail',
+    'Result: FAIL',
+    '# Looks like you failed 1 test of 2.',
+    '✓ 4 passed, ✗ 1 failed',
+    '❌ adds: expected 3, got 2',
+    'PASS: 4  FAIL: 1',
+    '4/5 tests passed',
+  ])('hears it in %s', (line) => {
+    expect(reportsFailure(`Running the tests\n${line}\nDone`)).toBe(true);
+  });
+
+  it.each([
+    ' ✓ test/heavy-fails.test.ts (13 tests) 1263ms',
+    '   ✓ says TypeError: x is not a function when there is no x',
+    ' Test Files  154 passed (154)',
+    '      Tests  3163 passed | 1 skipped (3164)',
+    'PASS src/errors.test.ts',
+    'Tests:       4 passed, 4 total',
+    '========= 4 passed in 0.12s =========',
+    'test errors::parse_fails ... ok',
+    'test result: ok. 3 passed; 0 failed; 0 ignored',
+    'ok  \texample.com/errors\t0.3s',
+    'ok 1 - reports 3 errors',
+    'ℹ fail 0',
+    'Found 0 errors. Watching for file changes.',
+    'errors.ts    |     100 |      100 |',
+    'Checked 1148 files in 541ms. No fixes applied.',
+    'OK',
+    '[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0',
+    'Passed!  - Failed:     0, Passed:     5, Skipped:     0, Total:     5',
+    ' 0 fail',
+    'PASS: 5  FAIL: 0',
+    '5/5 tests passed',
+  ])('hears none in %s', (line) => {
+    expect(reportsFailure(`Running the tests\n${line}\nDone`)).toBe(false);
+  });
+});
+
+describe('commandPassed', () => {
+  it.each(['npm test', 'cd web && npm test 2>&1', 'npm test &> log.txt'])('trusts the exit code of %s', (command) => {
+    expect(commandPassed(command, 'whatever it prints\n[exit 0]')).toBe(true);
+    expect(commandPassed(command, '1 failed\n[exit 0]')).toBe(false);
+  });
+
+  const hidden = ['npm test 2>&1 | tail -5', 'npm test || true', 'npm test; echo done', 'npm test\necho done'];
+  it.each(hidden)('wants to read that it passed where the exit code may be another one: %s', (command) => {
+    for (const unknown of ['zsh:1: command not found: pytest', 'Assertion failed: (1==2), function main, line 2.'])
+      expect(commandPassed(command, `${unknown}\n[exit 0]`)).toBe(false);
+    for (const passed of [' Tests  14 passed (14)', 'ok  \texample.com/sum\t0.3s', 'Found 0 errors.', '(no output)'])
+      expect(commandPassed(command, `${passed}\n[exit 0]`)).toBe(true);
+  });
 });
