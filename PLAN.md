@@ -562,6 +562,18 @@ defaults and docs that described features that didn't exist. Fixed and landed on
      passes the name as said, picks a sensible range, and does not repeat the card's numbers.
   3. [ ] Later, if Yahoo proves flaky: a keyed provider (Finnhub or FMP) for company figures.
 
+- [ ] **Tool results as cards** (2026-12-23, owner request, outside the 1.0 list below). One display-only field,
+  `ToolResult.card`, carries eight kinds (table, calculation, page, list, matches, problems, JSON, clock) to the
+  terminal, quail web and Quail.app (protocol 1.24); a route's map gains steps and climb. A todo is ticked from its
+  card through `todos.set`. The model's text stays as it was, bar one closing line on two lists. Plan and mockups:
+  docs/superpowers/plans/2026-12-23-tool-cards.md, docs/superpowers/specs/2026-12-23-tool-cards-mockups/.
+  1. [x] Payload, builders and reader; engine path and protocol; the tools; terminal cards; page cards; `now` for a
+     place; route steps and climb; ticking a todo.
+  2. [ ] Tried for real on Ornith-35B in the terminal, quail web and Quail.app: it calls `now` with a place, does not
+     read a todo list back, and `quail bench verify` reports the cache prefix as stable.
+  3. [ ] Later, if wanted: Show output in a reopened conversation (the engine would replay the saved text); the
+     viewer's time zone on quail web, whose server keeps its own; a size limit on location replies.
+
 - [ ] **An iPhone app** (2026-12-23, owner request, outside the 1.0 list below). A SwiftUI shell in `ios/` around quail
   web's page, installed from Xcode with a free Apple account: the browser client's third home, not a fourth front end.
   Sign-in goes through Safari's sheet and a one-time code, because a free account can't give a web view passkeys.
