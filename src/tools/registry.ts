@@ -335,13 +335,42 @@ export function givenNumber(n: number | undefined): number | undefined {
   return n !== undefined && n > 0 ? n : undefined;
 }
 
+/** Reads a number sent as text. A blank one comes back unchanged for zod to reject: Number("") is 0. */
+function numberFromString(v: string): number | string {
+  return v.trim() === '' ? v : Number(v);
+}
+
+/** One argument's JSON schema, as far as its type goes. */
+interface ArgSchema {
+  type?: string | string[];
+  anyOf?: ArgSchema[];
+  oneOf?: ArgSchema[];
+}
+
+/** Every type an argument may have, choices inside choices included; undefined for one the schema doesn't name. */
+function possibleTypes(schema: ArgSchema): (string | undefined)[] {
+  if (schema.type !== undefined) return [schema.type].flat();
+  return (schema.anyOf ?? schema.oneOf)?.flatMap(possibleTypes) ?? [undefined];
+}
+
+/**
+ * The type to read an argument as when it was sent as text: the only one it has besides null (FastMCP writes
+ * Optional[int] as `anyOf: [integer, null]`), with an integer read as a number. Undefined when there are several, or
+ * one the schema doesn't name: the text may be meant as it is, so it stays text.
+ */
+function typeToRead(field: z.ZodType): string | undefined {
+  const types = possibleTypes(z.toJSONSchema(field) as ArgSchema).map((t) => (t === 'integer' ? 'number' : t));
+  const besidesNull = new Set(types.filter((t) => t !== 'null'));
+  return besidesNull.size === 1 ? [...besidesNull][0] : undefined;
+}
+
 function isNonEmptyStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
 }
 
 /**
- * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
- * boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
+ * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see typeToRead
+ * and boolFromString), arrays or objects sent as a JSON string, a run_command argv array (see argvToCommand), and an
  * optional argument filled with null or "" in place of leaving it out (see blankRepair).
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
@@ -371,7 +400,7 @@ export function parseArgs(
   for (const [k, v] of Object.entries(coerced)) {
     const field = shape[k];
     if (!field) continue;
-    const type = (z.toJSONSchema(field) as { type?: string }).type;
+    const type = typeToRead(field);
     const blank = blankRepair(v, type);
     if (blank && !required.has(k) && !field.safeParse(v).success) {
       delete coerced[k];
@@ -384,7 +413,7 @@ export function parseArgs(
       continue;
     }
     if (typeof v !== 'string') continue;
-    if (type === 'number' || type === 'integer') coerced[k] = Number(v);
+    if (type === 'number') coerced[k] = numberFromString(v);
     else if (type === 'boolean') coerced[k] = boolFromString(v);
     else if (type === 'array' || type === 'object') coerced[k] = jsonFromString(v, type);
   }
@@ -405,21 +434,14 @@ function okArgs(args: Record<string, unknown>, repairs: string[]) {
 /** One-line parameter summary from a tool's schema: name(path: string, offset?: integer, …). */
 export function signature(t: ToolDef): string {
   const js = z.toJSONSchema(t.schema) as {
-    properties?: Record<string, { type?: string | string[]; enum?: unknown[]; anyOf?: { type?: string }[] }>;
+    properties?: Record<string, ArgSchema & { enum?: unknown[] }>;
     required?: string[];
   };
   const req = new Set(js.required ?? []);
   const params = Object.entries(js.properties ?? {}).map(([k, v]) => {
     const type = v.enum
       ? v.enum.map((e) => JSON.stringify(e)).join('|')
-      : Array.isArray(v.type)
-        ? v.type.join('|')
-        : (v.type ??
-          v.anyOf
-            ?.map((a) => a.type)
-            .filter(Boolean)
-            .join('|') ??
-          'any');
+      : possibleTypes(v).filter(Boolean).join('|') || 'any';
     return `${k}${req.has(k) ? '' : '?'}: ${type}`;
   });
   return `${t.name}(${params.join(', ')})`;

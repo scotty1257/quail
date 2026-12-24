@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import type { McpClient } from '../src/mcp/client';
+import { mcpToolDefs } from '../src/mcp/tools';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { defineTool, parseArgs } from '../src/tools/registry';
@@ -94,5 +96,87 @@ describe('parseArgs: an optional number or flag sent as "" is treated as left ou
       args: { path: 'a.txt', content: '' },
     });
     expect(parseArgs(grepTool, { pattern: 'x', glob: '' })).toEqual({ ok: true, args: { pattern: 'x', glob: '' } });
+  });
+});
+
+/**
+ * FastMCP writes `Optional[int]` as `anyOf: [integer, null]`. Such an argument is read as the plain one is: text that
+ * holds a number, a flag or JSON, and "" for one left out.
+ */
+describe('parseArgs: an argument that may also be null', () => {
+  /** An MCP tool with these parameters, as quail offers it; `required` names the ones a call must send. */
+  const mcpTool = (properties: Record<string, unknown>, required: string[] = []) =>
+    mcpToolDefs({
+      name: 'notes',
+      tools: [{ name: 'search', inputSchema: { type: 'object', properties, required } }],
+    } as unknown as McpClient)[0];
+  const orNull = (...types: unknown[]) => ({ anyOf: [...types, { type: 'null' }] });
+  const read = (schema: unknown, sent: unknown) => {
+    const r = parseArgs(mcpTool({ a: schema }), { a: sent });
+    return r.ok ? r.args : 'refused';
+  };
+
+  it.each([
+    ['an integer', orNull({ type: 'integer' }), '5', 5],
+    ['a number', orNull({ type: 'number' }), '2.5', 2.5],
+    ['an integer or a number', orNull({ type: 'integer' }, { type: 'number' }), '5', 5],
+    ['a boolean', orNull({ type: 'boolean' }), 'True', true],
+    ['an array', orNull({ type: 'array', items: { type: 'string' } }), '["a"]', ['a']],
+    ['an object', orNull({ type: 'object', properties: {} }), '{"b":1}', { b: 1 }],
+    ['a list of types', { type: ['integer', 'null'] }, '5', 5],
+    ['oneOf', { oneOf: [{ type: 'integer' }, { type: 'null' }] }, '5', 5],
+    ['a nested choice of one type', orNull(orNull({ type: 'integer' })), '5', 5],
+  ])('reads %s sent as text', (_, schema, sent, value) => {
+    expect(read(schema, sent)).toEqual({ a: value });
+  });
+
+  it("reads one of quail's own nullable numbers too", () => {
+    const t = defineTool({
+      name: 'nullable_number',
+      description: 'd',
+      schema: z.object({ n: z.number().nullable().optional() }),
+      risk: 'safe',
+      run: async () => 'ok',
+    });
+    expect(parseArgs(t, { n: '5' })).toEqual({ ok: true, args: { n: 5 } });
+  });
+
+  it('treats "" as left out, so the default applies', () => {
+    const t = mcpTool({ limit: { ...orNull({ type: 'integer' }), default: null }, q: { type: 'string' } }, ['q']);
+    expect(parseArgs(t, { q: 'x', limit: '' })).toEqual({
+      ok: true,
+      args: { q: 'x', limit: null },
+      repairs: ['""→omitted'],
+    });
+  });
+
+  it('keeps text as text where the argument may be text', () => {
+    // `n` needs repair, so the second pass runs over the text arguments as well.
+    const t = mcpTool({
+      n: orNull({ type: 'integer' }),
+      text: orNull({ type: 'string' }),
+      either: orNull({ type: 'integer' }, { type: 'string' }),
+      nested: orNull({ anyOf: [{ type: 'array', items: {} }, { type: 'string' }] }),
+      anything: orNull({}, { type: 'integer' }),
+    });
+    const texts = { text: '5', either: '5', nested: '["a"]', anything: '5' };
+    expect(parseArgs(t, { n: '1', ...texts })).toEqual({ ok: true, args: { n: 1, ...texts } });
+  });
+
+  it('refuses text it would have to guess about, and text that is not the value', () => {
+    expect(read(orNull({ type: 'integer' }, { type: 'boolean' }), '1')).toBe('refused');
+    expect(read(orNull({ type: 'integer' }), 'five')).toBe('refused');
+    expect(read(orNull({ type: 'array', items: { type: 'string' } }), 'a')).toBe('refused');
+  });
+
+  it('names every type it may have when a call is refused', () => {
+    const t = mcpTool({ a: orNull({ anyOf: [{ type: 'integer' }, { type: 'boolean' }] }) });
+    const r = parseArgs(t, { a: 'x' });
+    expect(r.ok ? '' : r.error).toContain('a?: integer|boolean|null');
+  });
+
+  it('refuses a blank number the call must send, instead of reading it as 0', () => {
+    expect(parseArgs(mcpTool({ n: orNull({ type: 'integer' }) }, ['n']), { n: '' }).ok).toBe(false);
+    expect(parseArgs(mcpTool({ n: { type: 'integer' } }, ['n']), { n: ' ' }).ok).toBe(false);
   });
 });
