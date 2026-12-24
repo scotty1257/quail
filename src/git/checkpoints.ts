@@ -1,6 +1,7 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  type BigIntStats,
   chmodSync,
   existsSync,
   lstatSync,
@@ -9,12 +10,13 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   statSync,
   utimesSync,
 } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
@@ -96,6 +98,9 @@ const REGENERABLE_FOLDERS = EXCLUDES.filter((e) => e.endsWith('/') && e !== '.gi
 /** The mode git gives a nested repository's entry in a tree or the index: its commit id, with none of its files. */
 const GITLINK_MODE = '160000';
 
+/** The id git gives an empty file. */
+const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+
 /** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
 const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
 /** That limit as notices say it. */
@@ -109,6 +114,9 @@ const HELD_RECORDS = 30;
 
 /** How many lists of ignored paths a project keeps, those used last (see keepIgnored). Most turns share one. */
 const IGNORED_LISTS = 100;
+
+/** How many ignored files and folders are looked at before each tool call (see hiddenFiles). */
+const MAX_HIDDEN_SEEN = 2000;
 
 /** How many nested repositories a rewind asks for uncommitted work before naming the rest unasked (one git each). */
 const MAX_REPOS_ASKED = 8;
@@ -147,10 +155,26 @@ function shadowGitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
 }
 
-/** What beginTool hands to endTool: the work tree as staged before a tool call, and when the call began, in ms. */
+/** What beginTool hands to endTool about the project as it was before a tool call. */
 interface ToolMark {
+  /** The work tree as staged. */
   tree: string;
-  began: number;
+  /** When the call began (see Checkpoints.moment). */
+  began: BigIntStats;
+  /** The ignored files on disk that quail did not make (see Checkpoints.hiddenFiles). */
+  hidden: HiddenFiles;
+}
+
+/** From when to when a tool call ran (see Checkpoints.moment). */
+interface ToolSpan {
+  from: BigIntStats;
+  until: BigIntStats;
+}
+
+/** Project paths of ignored files; `more` when there were too many to look at them all. */
+interface HiddenFiles {
+  paths: string[];
+  more: boolean;
 }
 
 export class Checkpoints {
@@ -171,6 +195,15 @@ export class Checkpoints {
    * same file: rewinding would also throw away the user's part.
    */
   private userTouched = new Set<string>();
+  /**
+   * When quail's tool calls ran, in order: what was made in between is theirs (see madeByCalls). Of this session only:
+   * what an earlier one made in an ignored folder reads as the owner's, which costs a question.
+   */
+  private calls: ToolSpan[] = [];
+  /** The files those calls made that something else then wrote to, by id (see identify and madeByCalls). */
+  private editedOutside = new Set<string>();
+  /** The ignored files and folders at the last snapshot, as git listed them (see keepIgnored). */
+  private ignored: string[] = [];
   /**
    * Files the project's .gitignore covers that quail's file tools wrote (adoptIgnored). Snapshots carry them from
    * then on, so /rewind brings them back; other ignored files are never snapshotted (#49).
@@ -597,6 +630,7 @@ export class Checkpoints {
     try {
       const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'];
       const { stdout } = await this.git(args);
+      this.ignored = stdout.split('\0').filter(Boolean);
       const id = createHash('sha1').update(stdout).digest('hex');
       const file = this.ignoredList(id);
       if (existsSync(file) && readFileSync(file, 'utf8') === stdout) utimesSync(file, new Date(), new Date());
@@ -782,7 +816,8 @@ export class Checkpoints {
       const base = this.turnTree;
       if (!this.ready || !rel || this.disposable(rel)) return;
       this.noteOnDisk(rel);
-      if (!cp || !base || this.adopted.has(rel)) return;
+      // After a failed snapshot the last checkpoint is another turn's: it is not amended with what is there now.
+      if (!cp || !base || this.failed || this.adopted.has(rel)) return;
       try {
         if ((await this.git(['--literal-pathspecs', 'ls-files', '-z', '--', rel])).stdout) return; // already held
         await this.git(['check-ignore', '-q', '--no-index', '--', rel]); // throws if not ignored
@@ -949,15 +984,19 @@ export class Checkpoints {
       if (this.leftOut.length || this.tooBig.length) cp.leftOut = [...this.leftOut, ...this.tooBig];
       cp.ignored = await this.keepIgnored();
       await this.keepHeldRecord(cp);
+      const tree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
-      this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
+      this.turnTree = tree;
       this.userTouched.clear();
       this.planned.clear();
       this.list.push(cp);
       this.recover();
       return cp;
     } catch (e) {
-      this.turnTree = undefined;
+      // The turn has no checkpoint, so it goes on with the record of the turn before: what the owner changes in it
+      // still shows as theirs when a rewind goes past it (#494).
+      this.turnTree = this.settled;
+      this.settled = undefined;
       this.fail(e);
       return;
     }
@@ -973,11 +1012,9 @@ export class Checkpoints {
       if (!this.ready || !this.turnTree) return;
       try {
         await this.stage();
-        // Read here, not at the end: creation times can lag the clock by a few ms, and git still has work to do.
-        const began = Date.now();
         const tree = (await this.git(['write-tree'])).stdout.trim();
         await this.markUserChanges(tree);
-        return { tree, began };
+        return { tree, began: this.moment(), hidden: this.hiddenFiles() };
       } catch {
         return; // unattributed: the call's changes look like the user's, so a rewind asks about them
       }
@@ -1017,30 +1054,97 @@ export class Checkpoints {
     return (await this.git(['hash-object', '-w', '--', file])).stdout.trim();
   }
 
-  /** Whether the file at `path` was made before `time` (ms). One that can't be read reads as made before. */
-  private bornBefore(path: string, time: number): boolean {
+  /** Now, as the creation of a file is compared with it (see madeOrder): what the disk says of a folder made now. */
+  private moment(): BigIntStats {
+    const dir = mkdtempSync(join(this.gitDir, 'moment-'));
     try {
-      return lstatSync(join(this.cwd, path)).birthtimeMs < time;
-    } catch {
-      return true;
+      return lstatSync(dir, { bigint: true });
+    } finally {
+      rmdirSync(dir);
     }
   }
 
   /**
-   * Of what changed during a tool call that began at `began`, the new paths whose file the call did not make: it was
-   * on disk before, and the call only brought it into view, by lifting an ignore rule or moving it out of an ignored
-   * folder (#363). It may be the owner's. A file the call renamed is told by what else the call did: a path went
-   * that had the same content, or this turn's checkpoint held this very file (the same inode) and some path went.
-   * When a path that went is one the user changed, its new name is theirs too.
+   * Whether one of quail's tool calls made the file at `path` and nothing outside one has written to it since. As for
+   * a file in view, one saved while a call ran counts as the call's. A last change that is not later than the
+   * creation is a date the maker set, as unpacking an archive does. An edit seen once is remembered: a later call that
+   * adds to the file hides its date. False for a folder, whose dates don't show a change to a file in it, and for
+   * what can't be read.
    */
-  private async foundNotMade(changes: Change[], began: number): Promise<string[]> {
-    const early = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE && this.bornBefore(c.path, began));
-    if (!early.length) return [];
+  private madeByCalls(path: string): boolean {
+    try {
+      const file = lstatSync(join(this.cwd, path), { bigint: true });
+      if (file.isDirectory()) return false;
+      const maker = lastThat(this.calls, (call) => madeOrder(file, call.from) >= 0n);
+      if (!maker || !madeWithin(file, maker)) return false;
+      const { id } = this.identify(path);
+      if (this.editedOutside.has(id)) return false;
+      const changed = file.mtimeNs;
+      const writer = lastThat(this.calls, (call) => call.from.birthtimeNs <= changed);
+      if (changed <= file.birthtimeNs || (writer && changed <= writer.until.birthtimeNs)) return true;
+      this.editedOutside.add(id);
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The ignored files on disk that quail did not make, so that endTool sees when a call took one away: moved into view
+   * and changed in the same command, it is a new file with new content, and nothing else tells it from quail's own
+   * (#494). This runs before every tool call, so it looks at MAX_HIDDEN_SEEN names at most, the outer ones first, and
+   * leaves out what is no place for the owner's words: build folders, the folders of tools (`.idea`, `.svelte-kit`)
+   * and the kinds of file no snapshot takes. It starts from what the turn's snapshot found ignored.
+   */
+  private hiddenFiles(): HiddenFiles {
+    const paths: string[] = [];
+    const queue = this.ignored.map((name) => name.replace(/\/$/, '')).filter((path) => !isRegenerable(path));
+    let seen = 0;
+    // The queue grows with the content of each folder in it.
+    for (const path of queue) {
+      if (seen++ >= MAX_HIDDEN_SEEN) return { paths, more: true };
+      const name = basename(path);
+      if (isNeverHeld(name)) continue;
+      try {
+        if (!lstatSync(join(this.cwd, path)).isDirectory()) {
+          if (!this.madeByCalls(path)) paths.push(path);
+        } else if (!name.startsWith('.') && !isRegenerable(name)) {
+          for (const child of readdirSync(join(this.cwd, path))) queue.push(`${path}/${child}`);
+        }
+      } catch {
+        // gone since the snapshot, or closed to quail and so to its commands
+      }
+    }
+    return { paths, more: false };
+  }
+
+  /**
+   * Of what changed during a tool call, the paths that may hold the owner's words, so that a rewind asks about them:
+   * a file the call brought into view (foundNotMade), and where it put what it took from a file the owner changed
+   * this turn (takenTo) or from one that was ignored (takenFromHidden). `span` is unset for a call that had others
+   * inside it: those were asked the last two themselves.
+   */
+  private async ownersAmong(changes: Change[], before: ToolMark, span: ToolSpan | undefined): Promise<string[]> {
+    const added = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE);
+    const found = await this.foundNotMade(changes, added);
+    if (!span) return found;
+    const taken = await this.takenTo(before.tree, changes, this.userTouched);
+    return [...found, ...taken, ...this.takenFromHidden(added, before.hidden, span)];
+  }
+
+  /**
+   * Of the paths a tool call added, those whose file no call of quail's made: it was on disk before, and the call
+   * only brought it into view, by lifting an ignore rule or moving it out of an ignored folder (#363). It may be the
+   * owner's. A file the call renamed is told by what else the call did: a path went that had the same content, or
+   * this turn's checkpoint held this very file (the same inode) and some path went. One the owner changed this turn
+   * is not told here (see takenTo).
+   */
+  private async foundNotMade(changes: Change[], added: Change[]): Promise<string[]> {
     const gone = changes.filter((c) => c.status === 'D');
-    const renamed = new Set(gone.filter((c) => !this.userTouched.has(c.path)).map((c) => c.wasId));
-    const found = early.filter((c) => !renamed.has(c.nowId)).map((c) => c.path);
+    const renamed = new Set(gone.map((c) => c.wasId));
+    const found = added.filter((c) => !renamed.has(c.nowId) && !this.madeByCalls(c.path)).map((c) => c.path);
     const cp = this.list.at(-1);
-    if (!found.length || !cp || !gone.length || gone.some((c) => this.userTouched.has(c.path))) return found;
+    if (!found.length || !gone.length || !cp) return found;
     const held = await this.heldInodes(cp);
     return found.filter((path) => {
       try {
@@ -1052,9 +1156,56 @@ export class Checkpoints {
   }
 
   /**
+   * Of these changes to `tree`, the paths that may hold now what the `owned` ones held there: a path with the very
+   * same content; and when an owned path went and no path has its content, every new file, since a rename and an edit
+   * in one go leave nothing that tells which it was. An empty file holds nothing, and is no trace of another.
+   */
+  private async takenTo(tree: string, changes: Change[], owned: Set<string>): Promise<string[]> {
+    const written = changes.filter((c) => c.status !== 'D' && !owned.has(c.path));
+    if (!owned.size || !written.length) return [];
+    const words = await this.contents(tree, owned);
+    const same = written.filter((c) => words.has(c.nowId)).map((c) => c.path);
+    const found = new Set(changes.map((c) => c.nowId));
+    const gone = changes.filter((c) => c.status === 'D');
+    if (gone.every((c) => !owned.has(c.path) || !words.has(c.wasId) || found.has(c.wasId))) return same;
+    // A file quail renamed as it was is explained: it is not the one that is missing.
+    const renamed = new Set(gone.filter((c) => !owned.has(c.path)).map((c) => c.wasId));
+    return [...same, ...written.filter((c) => c.status === 'A' && !renamed.has(c.nowId)).map((c) => c.path)];
+  }
+
+  /** The ids of the contents that `tree` has under these paths, but for the empty one. */
+  private async contents(tree: string, paths: Set<string>): Promise<Set<string>> {
+    const entries = (await this.git(['ls-tree', '-r', '-z', tree])).stdout.split('\0');
+    const blobs = entries.map((entry) => /^\d+ blob ([0-9a-f]+)\t(.*)$/s.exec(entry)).filter((m) => m !== null);
+    return new Set(blobs.filter(([, id, path]) => paths.has(path) && id !== EMPTY_BLOB).map(([, id]) => id));
+  }
+
+  /**
+   * Of the paths a tool call added, those that may hold an ignored file of the owner's that went during the call: the
+   * files the call made under the name of one that went, or all it made when one went whose name none has.
+   */
+  private takenFromHidden(added: Change[], hidden: HiddenFiles, span: ToolSpan): string[] {
+    const paths = added.map((c) => c.path);
+    const made = paths.filter((path) => {
+      try {
+        return madeWithin(lstatSync(join(this.cwd, path), { bigint: true }), span);
+      } catch {
+        return false; // gone again
+      }
+    });
+    if (!made.length) return [];
+    const gone = hidden.paths.filter((path) => !existsSync(join(this.cwd, path)));
+    const went = new Set(gone.map((path) => basename(path)));
+    if (!went.size) return [];
+    const names = new Set(paths.map((path) => basename(path)));
+    if (hidden.more || [...went].some((name) => !names.has(name))) return made;
+    return made.filter((path) => went.has(basename(path)));
+  }
+
+  /**
    * Count the paths that changed since beginTool as quail's, at the content they had when the call finished. A file
-   * the user changes later in the turn then differs from that record and is a conflict. So is a file the call only
-   * brought into view (see foundNotMade), which is left out of the record. A failure leaves the paths unattributed,
+   * the user changes later in the turn then differs from that record and is a conflict. So is one that may hold the
+   * owner's words (see ownersAmong), which is left out of the record. A failure leaves the paths unattributed,
    * which only means a question at rewind time, never an overwrite.
    */
   endTool(before: ToolMark | undefined): Promise<void> {
@@ -1063,12 +1214,12 @@ export class Checkpoints {
       if (!before || !base || !this.ready) return;
       const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
       try {
+        const span = this.noteCall(before.began);
         await this.stage();
         const after = (await this.git(['write-tree'])).stdout.trim();
         if (after === before.tree) return;
-        const diff = ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', before.tree, after];
-        const changes = rawChanges((await this.git(diff)).stdout);
-        for (const path of await this.foundNotMade(changes, before.began)) this.userTouched.add(path);
+        const changes = await this.changesBetween(before.tree, after);
+        for (const path of await this.ownersAmong(changes, before, span)) this.userTouched.add(path);
         // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
         const paths = changes.map((c) => c.path).filter((p) => !this.userTouched.has(p));
         if (!paths.length) return;
@@ -1094,6 +1245,18 @@ export class Checkpoints {
         await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
       }
     });
+  }
+
+  /**
+   * Remember that a tool call ran from `began` to now, and answer with that. Not one that had others inside it, as a
+   * subagent's run has: they made what it made, and what was made between them may be the owner's.
+   */
+  private noteCall(began: BigIntStats): ToolSpan | undefined {
+    const last = this.calls.at(-1);
+    if (last && madeOrder(last.from, began) > 0n) return undefined;
+    const span = { from: began, until: this.moment() };
+    this.calls.push(span);
+    return span;
   }
 
   /**
@@ -1285,7 +1448,7 @@ export class Checkpoints {
    *
    * What this can't see: a file that was hidden from the checkpoint and has since been both replaced with a new one
    * and moved to a name the checkpoint did not ignore. It reads as made since. When a tool call moved it, it is a
-   * conflict (see foundNotMade), unless it was replaced within that same call.
+   * conflict (see ownersAmong), also when it was replaced in that same call, as far as hiddenFiles looks.
    */
   private async untouchedBy(cp: Checkpoint, changes: Change[]): Promise<Untouched> {
     const nested = new Set<string>();
@@ -1399,7 +1562,9 @@ export class Checkpoints {
       if (!this.ready) return;
       const turn = this.turnTree;
       this.turnTree = undefined;
-      if (turn) {
+      // With a failed snapshot and no record of the turn before it either, nothing tells quail's changes from the
+      // owner's: the turn stays without a record, and a rewind asks about all of it.
+      if (turn || this.failed) {
         this.settled = turn;
         return;
       }
@@ -1484,27 +1649,40 @@ export class Checkpoints {
     const touched = changes.filter((c) => !isKept(c.path) && !this.isExport(c));
     const changed = touched.map(statusLine);
     const rewinding = touched.map((c) => c.path);
-    const at = this.list.indexOf(cp);
-    const outside: string[][] = [];
-    for (let i = at + 1; i < this.list.length; i++) {
-      const k = this.list[i];
-      // No record of how the turn before ended (its settle failed): everything since that turn began may be the
-      // user's, quail's own edits included. Asking about too much beats overwriting silently.
-      const from = k.settled ?? this.list[i - 1].sha;
-      outside.push(await this.names(['diff', from, k.sha]));
-    }
-    const baseline = this.settled ?? this.list.at(-1)?.sha;
-    if (baseline) outside.push(await this.names(['diff', '--cached', baseline]));
+    const outside = [await this.changedOutside(cp)];
     const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
     this.planned.set(cp.sha, new Set(rewinding));
     return { changed, conflicts: [...conflicts], untouched };
   }
 
   /**
+   * The paths changed outside quail since `cp` was taken, turn by turn: what differs between how quail left a turn and
+   * the next checkpoint, or the disk now. And the paths to which quail's own turns then took such a change: a rewind
+   * that deletes the owner's file under the name quail gave it loses it just the same (#494).
+   */
+  private async changedOutside(cp: Checkpoint): Promise<string[]> {
+    const owned = new Set<string>();
+    for (let i = Math.max(0, this.list.indexOf(cp)); i < this.list.length; i++) {
+      const start = this.list[i].sha;
+      const next = this.list.at(i + 1);
+      const end = next ? next.settled : this.settled;
+      if (end && owned.size)
+        for (const path of await this.takenTo(start, await this.changesBetween(start, end), owned)) owned.add(path);
+      // No record of how the turn ended (its settle failed): everything since it began may be the user's, quail's own
+      // edits included. Asking about too much beats overwriting silently.
+      const from = end ?? start;
+      const changed = await this.names(next ? ['diff', from, next.sha] : ['diff', '--cached', from]);
+      for (const path of changed) owned.add(path);
+    }
+    return [...owned];
+  }
+
+  /**
    * What stands on disk where a rewind would put back a path that is staged no more, and is not staged itself: an
    * ignored file under a name quail freed (it moved `config.json` away and ignored the name, and the owner wrote a
    * new one), a folder with ignored files in it where the checkpoint has a file, or an ignored file where it has a
-   * folder. No snapshot holds a copy, not even the one a rewind takes first, and quail can't tell who wrote it.
+   * folder. No snapshot holds a copy, not even the one a rewind takes first. A file quail's calls made there is not
+   * listed: quail generated again what it had deleted.
    */
   private async unsavedInTheWay(changes: Change[]): Promise<string[]> {
     const listings: Listings = new Map();
@@ -1518,7 +1696,7 @@ export class Checkpoints {
     }
     // A path is in the way when it is one of those names or a folder above one.
     const taken = new Set(unsaved.flatMap((name) => withParents(nameKey(name))));
-    return standing.filter((path) => taken.has(nameKey(path)));
+    return standing.filter((path) => taken.has(nameKey(path)) && !this.madeByCalls(path));
   }
 
   /** What is on disk in the way of a file at `path`: that path itself, or a file where it needs a folder. */
@@ -1570,6 +1748,11 @@ export class Checkpoints {
       if (!bytes) throw new Error(`the checkpoint's copy of ${p} is missing`);
       return e.mode === '120000' ? { kind: 'symlink', target: bytes.toString('utf8') } : { kind: 'file', bytes };
     });
+  }
+
+  /** What differs between two trees, renames split into a delete and an add, with the full id of each content. */
+  private async changesBetween(from: string, to: string): Promise<Change[]> {
+    return rawChanges((await this.git(['diff', '--raw', '--no-abbrev', '--no-renames', '-z', from, to])).stdout);
   }
 
   /** The paths a diff names, renames split into a delete and an add so each side can be compared on its own. */
@@ -1777,6 +1960,33 @@ export class Checkpoints {
     for (const chunk of chunks(added)) await this.git(['--literal-pathspecs', 'rm', '-q', '-f', '--', ...chunk]);
     for (const chunk of chunks(back)) await this.git(['--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk]);
   }
+}
+
+/**
+ * Whether a file was made before (negative) or after (positive) a moment (see Checkpoints.moment). On the Mac its
+ * inode number tells: APFS gives each new file the next one, and nothing changes it (24,000 files made by eight
+ * processes at once were all in order). The creation time does not tell there: a copy that keeps its dates (`cp -p`,
+ * Node's copyFile, an archive unpacked) sets it back. On Linux it does, since no program can set it, and the numbers
+ * are used again; and it has to for a file on another disk than the moment's.
+ */
+function madeOrder(file: BigIntStats, moment: BigIntStats): bigint {
+  if (process.platform === 'darwin' && file.dev === moment.dev) return file.ino - moment.ino;
+  return file.birthtimeNs - moment.birthtimeNs;
+}
+
+/** Whether a file was made while a tool call ran. */
+const madeWithin = (file: BigIntStats, { from, until }: ToolSpan) =>
+  madeOrder(file, from) >= 0n && madeOrder(file, until) <= 0n;
+
+/** The last of `items` that passes `test`, by halving: they are in order, and none after one that fails passes. */
+function lastThat<T>(items: T[], test: (item: T) => boolean): T | undefined {
+  let [low, high] = [0, items.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (test(items[middle])) low = middle + 1;
+    else high = middle;
+  }
+  return items[low - 1];
 }
 
 /** One path that differs between a checkpoint and the staged work tree: git's status letter and the mode on each side. */
@@ -2075,6 +2285,16 @@ function projectPath(cwd: string, abs: string): string | undefined {
 function isRegenerable(rel: string): boolean {
   return rel.split('/').some((segment) => REGENERABLE_FOLDERS.includes(segment));
 }
+
+/** The kinds of file in EXCLUDES (`*.log`, `.DS_Store`), as one pattern for a name. */
+const NEVER_HELD = new RegExp(
+  `^(${EXCLUDES.filter((e) => !e.endsWith('/'))
+    .map((e) => e.replaceAll('.', '\\.').replaceAll('*', '.*'))
+    .join('|')})$`,
+);
+
+/** Whether no snapshot takes a file of this name, whatever the project ignores. */
+const isNeverHeld = (name: string) => NEVER_HELD.test(name);
 
 /** `f` over `items`, at most `limit` at a time, results in order. */
 async function mapLimit<T, R>(items: T[], limit: number, f: (item: T) => Promise<R>): Promise<R[]> {
