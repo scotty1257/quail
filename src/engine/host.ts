@@ -13,7 +13,7 @@ import {
 import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
-import { expandCommand, hasShellPart, loadCommands, parseSlash } from '../custom/commands';
+import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../custom/skillcommand';
 import { loadSkills, scanSkills } from '../custom/skills';
@@ -26,7 +26,7 @@ import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
-import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
+import { type CommandHost, findBuiltin, PAGE_SHORTCUTS, type PickItem, runCommand } from '../interaction/slash';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand, promptCommandNamed } from '../mcp/prompts';
@@ -696,7 +696,8 @@ export class SessionHost {
     if (OPENED_BY_CLIENT.has(cmd))
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
     if (cmd === '/say') return failure('unavailable', this.hubServed ? SAY_ON_AN_OLD_PAGE : SAY_NOT_HERE);
-    const outcome = await runCommand(this.commandHost(live, sender, requestId), line);
+    // A command that is no built-in takes its place at once: a message read with it from the socket would go first.
+    const outcome = findBuiltin(cmd) ? await runCommand(this.commandHost(live, sender, requestId), line) : 'unknown';
     this.contextChanged(live);
     if (outcome === 'ran') return ok<'command.invoke'>({ ran: true });
     if (outcome === 'busy') return busy(mustWait(live, cmd));
@@ -707,10 +708,7 @@ export class SessionHost {
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
     if (skill) return this.startCommand(live, { text: skillMessage(skill, args), line, images });
     if (!custom) return this.invokePrompt(live, line, images);
-    if (hasShellPart(custom))
-      return this.write(live, { line, images }, (signal) => expandCommand(custom, args, cwd, signal));
-    const { text } = await expandCommand(custom, args, cwd);
-    return this.startCommand(live, { text, line, images });
+    return this.write(live, { line, images }, (signal) => expandCommand(custom, args, cwd, signal));
   }
 
   /**

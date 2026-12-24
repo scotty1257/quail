@@ -57,6 +57,12 @@ beforeEach(() => {
   mkdirSync(join(data, 'commands'));
   const wait = 'touch started; while [ ! -e gate ]; do sleep 0.01; done; echo opened';
   writeFileSync(join(data, 'commands', 'slow.md'), `Slow $ARGUMENTS !\`${wait}\``);
+  writeFileSync(join(data, 'commands', 'plain.md'), 'Plain $ARGUMENTS');
+  mkdirSync(join(data, 'skills', 'careful'), { recursive: true });
+  writeFileSync(
+    join(data, 'skills', 'careful', 'SKILL.md'),
+    '---\nname: careful\ndescription: Be careful\n---\nBe careful.',
+  );
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -126,6 +132,23 @@ describe('a command that takes a moment to write its message', () => {
     expect(page.turns()).toEqual(['/slow one', 'after']);
     expect(JSON.stringify(fake.requests[0])).toContain('opened');
   });
+
+  it.each([['/slow'], ['/tools:ask'], ['/plain'], ['/careful']])(
+    'runs %s before a message the engine reads at the same moment',
+    async (line) => {
+      const page = await openPage();
+      fake.script = [{ content: 'One.' }, { content: 'Two.' }];
+      // A page that was offline sends what waited in one go: neither request waits for the other's reply.
+      const command = page.ask('command.invoke', { line });
+      const message = page.ask('turn.submit', { text: 'after', queue: true });
+      expect((await message).ok).toBe(true);
+      openGate();
+      if (line === '/tools:ask') prompted.resolve('Asked.');
+      expect(await command).toMatchObject({ ok: true, result: { ran: true, turn: true, turnId: 't1' } });
+      await page.ended(2);
+      expect(page.turns()).toEqual([line, 'after']);
+    },
+  );
 
   it('keeps its place in the queue too, also when the turn before it ends first', async () => {
     const page = await openPage();
