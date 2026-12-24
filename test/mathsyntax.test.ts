@@ -174,7 +174,24 @@ describe('math syntax', () => {
     });
 
     it('never moves a cell into another column to read two prices as one formula', () => {
-      expect(cells('| a | b | c |\n|---|---|---|\n| $5 | CA$ | $|x|$ |')[1].slice(0, 2)).toEqual(['$5', 'CA$']);
+      const row = (text: string) => cells(`| a | b | c |\n|---|---|---|\n${text}`)[1];
+      expect(row('| $5 | CA$ | $|x|$ |')).toEqual(['$5', 'CA$', '$|x|$']);
+      expect(row('|$|x|$|US$5|CA$|')).toEqual(['$|x|$', 'US$5', 'CA$']);
+    });
+
+    it('reads a row without spaces in the only way that fits its columns', () => {
+      expect(cells(`${HEAD}|$5|$|x|$|`)[1]).toEqual(['$5', '$|x|$']);
+      expect(cells(`${HEAD}|$|x|$|$|y|$|`)[1]).toEqual(['$|x|$', '$|y|$']);
+      expect(cells(`${HEAD}|\\(|x|\\)|$5|`)[1]).toEqual(['\\(|x|\\)', '$5']);
+    });
+
+    it('leaves a row as written that can be read in two ways', () => {
+      // $5 and CA$|US$, or $5|CA$ and US$.
+      expect(cells(`${HEAD}|$5|CA$|US$|`)[1]).toEqual(['$5', 'CA$']);
+    });
+
+    it('keeps formulas whole in a row with more cells than columns', () => {
+      expect(cells(`${HEAD}| $|x|$ | b | c |`)[1]).toEqual(['$|x|$', 'b']);
     });
 
     it('leaves code to the table, as everywhere else in Markdown', () => {

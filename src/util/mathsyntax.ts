@@ -118,28 +118,97 @@ function inlineStart(src: string): number | undefined {
 /** Every backslash with the character it escapes, and every bar that is not escaped. */
 const BARS = /\\[\s\S]|\|/g;
 
-/** How many cells a table cuts a row into: at each bar that is not escaped, apart from one at either end. */
-function cellCount(row: string): number {
+/** The cells a table cuts a row into: at each bar that is not escaped, apart from one at either end. */
+function cutCells(row: string): string[] {
   const text = row.trim();
-  const bars = text.match(BARS)?.filter((found) => found === '|') ?? [];
-  const closed = text.endsWith('|') && !escaped(text, text.length - 1);
-  return bars.length + 1 - Number(text.startsWith('|')) - Number(closed);
+  const cells: string[] = [];
+  let from = 0;
+  for (const { 0: found, index } of text.matchAll(BARS)) {
+    if (found !== '|') continue;
+    if (index > 0) cells.push(text.slice(from, index));
+    from = index + 1;
+  }
+  return from < text.length ? [...cells, text.slice(from)] : cells;
 }
 
-/** A code span, a run of backticks that opens none, or an escaped character: where no formula can start. */
-const NOT_MATH = /(`+)(?:[^`]|[^`].*?[^`])\1(?!`)|`+|\\[^([]/y;
+/** A code span, a run of backticks that opens none, an escaped character or plain text: where no formula can start. */
+const NOT_MATH = /(`+)(?:[^`]|[^`].*?[^`])\1(?!`)|`+|\\[^([]|[^`\\$]+/y;
 
-/** `row` with the bars inside its formulas escaped, which is how Markdown writes a bar that doesn't end a cell. */
-function escapeBarsInMath(row: string): string {
-  let out = '';
-  for (let at = 0; at < row.length; ) {
+/** The formulas in a text and the pieces of text between them, in order. */
+function* splitAtMath(text: string): Generator<{ raw: string; isMath: boolean }> {
+  for (let at = 0; at < text.length; ) {
     NOT_MATH.lastIndex = at;
-    const other = NOT_MATH.exec(row)?.[0];
-    const formula = other ? undefined : inlineMath(row.slice(at))?.raw;
-    out += formula?.replace(BARS, (found) => (found === '|' ? '\\|' : found)) ?? other ?? row[at];
-    at += (formula ?? other ?? row[at]).length;
+    const other = NOT_MATH.exec(text)?.[0];
+    const formula = other ? undefined : inlineMath(text.slice(at))?.raw;
+    const raw = formula ?? other ?? text[at];
+    yield { raw, isMath: formula !== undefined };
+    at += raw.length;
   }
-  return out;
+}
+
+/** A formula as Markdown writes it in a table, where a bar that doesn't end a cell is escaped. */
+const escapeBars = (formula: string): string => formula.replace(BARS, (found) => (found === '|' ? '\\|' : found));
+
+/** `row` with the bars inside its formulas escaped. */
+const escapeBarsInMath = (row: string): string =>
+  [...splitAtMath(row)].map(({ raw, isMath }) => (isMath ? escapeBars(raw) : raw)).join('');
+
+/** What a formula or a code span starts with. A dollar before a space starts none. */
+const OPENS = /\$(?!\s)|`|\\[([]/;
+
+/**
+ * The cells that a run of cut ones can be, by where each ends in `cut`: from the first alone to all of them, when
+ * every bar between them is inside a formula.
+ */
+function cellsFrom(cut: string[], from: number): { cell: string; end: number }[] {
+  const found: { cell: string; end: number }[] = [];
+  for (let end = from + 1; end <= cut.length; end++) {
+    let cell = '';
+    let outside = '';
+    for (const { raw, isMath } of splitAtMath(cut.slice(from, end).join('|'))) {
+      cell += isMath ? escapeBars(raw) : raw;
+      if (!isMath) outside += raw;
+    }
+    if (end === from + 1 || !outside.match(BARS)?.includes('|')) found.push({ cell, end });
+    // Nothing is left open, so the next bar can't be inside a formula.
+    if (!OPENS.test(outside)) break;
+  }
+  return found;
+}
+
+/** The ways to read the cells of a row as `columns` cells. Stops at two: then it can't be told which is meant. */
+function readings(cut: string[], columns: number): string[][] {
+  const known = new Map<number, string[][]>();
+  const read = (from: number, count: number): string[][] => {
+    if (from === cut.length) return count === 0 ? [[]] : [];
+    if (count === 0 || count > cut.length - from) return [];
+    const key = from * (columns + 1) + count;
+    const ways =
+      known.get(key) ??
+      cellsFrom(cut, from)
+        .flatMap(({ cell, end }) => read(end, count - 1).map((rest) => [cell, ...rest]))
+        .slice(0, 2);
+    known.set(key, ways);
+    return ways;
+  };
+  return read(0, columns);
+}
+
+/** The most cells a row is read in every way for, since the work grows with their square. */
+const MOST_CELLS = 64;
+
+/**
+ * A row with more cells than columns, with its formulas whole. `|$5|$|x|$|` is a price and a formula when there are two
+ * columns, whichever dollars look like a pair. A row that fits its columns in two ways stays as written, and one that
+ * fits in none has cells to spare, which the table drops from its end.
+ */
+function rowWithMath(row: string, columns: number): string {
+  const cut = cutCells(row);
+  if (cut.length <= columns) return row;
+  const found = cut.length <= MOST_CELLS ? readings(cut, columns) : [];
+  if (found.length === 1) return `|${found[0].join('|')}`;
+  const whole = escapeBarsInMath(row);
+  return found.length > 1 || cutCells(whole).length < columns ? row : whole;
 }
 
 /**
@@ -152,14 +221,11 @@ function tableWithMath(this: Tokenizer, src: string): Tokens.Table | undefined |
   const found = this.rules.block.table.exec(src);
   if (!found) return false;
   const source = found[0];
-  const columns = cellCount(found[2]);
-  const rows = source.split('\n').map((row) => {
-    if (cellCount(row) <= columns) return row;
-    const whole = escapeBarsInMath(row);
-    // Too few cells now: two prices were read as one formula, as in `| $5 | CA$ | $|x|$ |`.
-    return cellCount(whole) < columns ? row : whole;
-  });
-  const whole = rows.join('\n');
+  const columns = cutCells(found[2]).length;
+  const whole = source
+    .split('\n')
+    .map((row) => rowWithMath(row, columns))
+    .join('\n');
   if (whole === source) return false;
   const table = Tokenizer.prototype.table.call(this, whole);
   return table && { ...table, raw: source.replace(/\n+$/, '') };
