@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   statSync,
+  utimesSync,
 } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -105,6 +106,9 @@ const SIZE_LIMIT = '50 MB';
  * of the shadow index, about 100 bytes a file; a rewind to an older checkpoint works without one, more cautiously.
  */
 const HELD_RECORDS = 30;
+
+/** How many lists of ignored paths a project keeps, those used last (see keepIgnored). Most turns share one. */
+const IGNORED_LISTS = 100;
 
 /** How many nested repositories a rewind asks for uncommitted work before naming the rest unasked (one git each). */
 const MAX_REPOS_ASKED = 8;
@@ -559,17 +563,35 @@ export class Checkpoints {
    * List the ignored paths on disk now, and keep the list for a rewind to the snapshot being taken. A folder that is
    * ignored as a whole is listed by its name alone (`node_modules/`), so git does not walk it and the list stays
    * short. Returns the list's id, the hash of its content: the list rarely changes between turns, so it is written
-   * once rather than saved with every checkpoint. Undefined when it could not be listed or written.
+   * once rather than saved with every checkpoint. A damaged one is written again. Undefined when it could not be
+   * listed or written.
    */
   private async keepIgnored(): Promise<string | undefined> {
     try {
       const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'];
       const { stdout } = await this.git(args);
       const id = createHash('sha1').update(stdout).digest('hex');
-      if (!existsSync(this.ignoredList(id))) writePrivateFile(this.ignoredList(id), stdout);
+      const file = this.ignoredList(id);
+      if (existsSync(file) && readFileSync(file, 'utf8') === stdout) utimesSync(file, new Date(), new Date());
+      else {
+        writePrivateFile(file, stdout);
+        await this.dropOldLists();
+      }
       return id;
     } catch {
       return undefined;
+    }
+  }
+
+  /** Delete the lists of ignored paths beyond IGNORED_LISTS. A rewind to a checkpoint without its list keeps more. */
+  private async dropOldLists() {
+    try {
+      const names = await readdir(this.ignoredList(''));
+      const used = new Map(names.map((name) => [name, statSync(this.ignoredList(name)).mtimeMs]));
+      const old = names.sort((a, b) => (used.get(b) ?? 0) - (used.get(a) ?? 0)).slice(IGNORED_LISTS);
+      await Promise.all(old.map((name) => rm(this.ignoredList(name), { force: true })));
+    } catch {
+      // another session on the project deleted one first: the next new list tries again
     }
   }
 

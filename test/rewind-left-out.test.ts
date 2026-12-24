@@ -7,6 +7,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -619,6 +620,44 @@ describe('the record of what a checkpoint held', () => {
     writeFileSync(join(cwd, 'a.txt'), 'two');
     await cps.restore(first);
     expect(readdirSync(held)).not.toContain(`${second!.time}.index`);
+  });
+});
+
+describe('the lists of what checkpoints ignored', () => {
+  const lists = (cps: Checkpoints) => join((cps as unknown as { gitDir: string }).gitDir, 'ignored');
+
+  it('writes a damaged list again when a later checkpoint has the same one', async () => {
+    const { cwd, cps, first } = await project('lo-lists-damaged', (cwd) => {
+      writeFileSync(join(cwd, '.gitignore'), '*.local\n');
+      writeFileSync(join(cwd, 'cfg.local'), 'KEY=1');
+    });
+    writeFileSync(join(lists(cps), first.ignored!), 'cut sh');
+    await cps.settle();
+    const second = (await cps.snapshot('t2', 1))!;
+    expect(second.ignored).toBe(first.ignored);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'made.txt'), 'made by quail'));
+    await cps.settle();
+    expect(await cps.restore(second)).toEqual({ changed: ['A\tmade.txt'], untouched: NONE });
+  });
+
+  it('keeps the hundred used last', async () => {
+    const { cwd, cps, first } = await project('lo-lists-many', (cwd) =>
+      writeFileSync(join(cwd, '.gitignore'), '*.l\n'),
+    );
+    const dir = lists(cps);
+    for (let i = 0; i < 100; i++) {
+      writeFileSync(join(dir, `old${i}`), '');
+      utimesSync(join(dir, `old${i}`), 1000 + i, 1000 + i);
+    }
+    utimesSync(join(dir, first.ignored!), 1, 1); // the oldest, until the next checkpoint uses it again
+    await cps.settle();
+    await cps.snapshot('same list', 1);
+    writeFileSync(join(cwd, 'new.l'), '');
+    await cps.settle();
+    const third = (await cps.snapshot('new list', 2))!;
+    const names = readdirSync(dir);
+    expect(names).toHaveLength(100);
+    expect(names).toEqual(expect.arrayContaining([first.ignored, third.ignored, 'old2', 'old99']));
   });
 });
 
