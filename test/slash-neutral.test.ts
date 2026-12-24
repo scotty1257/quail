@@ -140,7 +140,9 @@ describe('commands without the terminal UI', () => {
 
   it('/model <id> tells the status line, and says a hosted model sends messages to its provider', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
-    const { host, s, calls } = recordingHost({ mode: 'chat', model: 'small' } as never);
+    const { host, s, calls } = recordingHost({ mode: 'chat', model: 'small' } as never, {
+      offeredModels: async () => ({ ids: ['openrouter/qwen/qwen3-coder'] }),
+    });
     await runCommand(host, '/model openrouter/qwen/qwen3-coder');
     expect(s.model).toBe('openrouter/qwen/qwen3-coder');
     expect(host.refresh).toHaveBeenCalledTimes(1);
