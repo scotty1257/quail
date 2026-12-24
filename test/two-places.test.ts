@@ -826,6 +826,72 @@ describe('a queued message, with two engines on the conversation', () => {
       expect(asked()).toEqual([]);
     });
 
+    it.each(['queue.send', 'queue.recall'])(
+      'is not sent again when the other took it before that (%s)',
+      async (how) => {
+        const { id, first, second } = await both('and the hotel');
+        const { turnId } = await second.result(how, hotel(id));
+        if (turnId) await second.ended(turnId);
+        store.deleteSessionsById([id]);
+        expect(await first.result('queue.send', hotel(id))).toEqual({ turnId: null });
+        expect(asked()).toHaveLength(how === 'queue.send' ? 1 : 0);
+        expect(first.notices()).toContain('That message was already sent or removed in another window.');
+      },
+    );
+
+    it('does not go by itself after it was dropped in the other window, once this one is done', async () => {
+      const id = await chat();
+      const [working, other] = [client(newHub()), client(newHub())];
+      await working.result('session.open', { cwd: root, resume: id });
+      let answer = () => {};
+      fake.script = [{ until: new Promise<void>((resolve) => (answer = resolve)) }];
+      const { turnId } = await working.result('turn.submit', { sessionId: id, text: 'long one' });
+      await working.result('turn.submit', { sessionId: id, text: 'and the hotel', queue: true });
+      await other.result('session.open', { cwd: root, resume: id });
+      expect(await other.result('queue.recall', hotel(id))).toEqual({ text: 'and the hotel' });
+      await other.result('sessions.delete', { sessionIds: [id] });
+      answer();
+      await working.ended(turnId);
+      await working.turn(id, 'the next one');
+      expect(asked()).toEqual([]);
+      expect(waiting(working)).toEqual({ kind: 'queue.updated', items: [] });
+    });
+
+    /** A page's turn that ends as a second copy, with a message waiting behind it that another window lists too. */
+    async function movedToCopy() {
+      const id = await chat();
+      const [one, other] = [client(newHub()), client(newHub())];
+      await one.result('session.open', { cwd: root, resume: id });
+      fake.script = [{ hang: true }];
+      const requests = fake.requests.length;
+      const { turnId } = await one.result('turn.submit', { sessionId: id, text: 'on one' });
+      await waitFor(() => (fake.requests.length > requests ? true : undefined), 'the request');
+      await one.result('turn.submit', { sessionId: id, text: 'and the hotel', queue: true });
+      await other.result('session.open', { cwd: root, resume: id });
+      fake.script = [];
+      await say(terminal(id), 'in the terminal');
+      await one.result('turn.interrupt', { sessionId: id });
+      await one.ended(turnId);
+      expect(waitingIn(rows().find((r) => r.id !== id)?.id ?? '')).toEqual(['and the hotel']);
+      return { id, one, other };
+    }
+
+    it('is not sent when it went along to a second copy', async () => {
+      const { id, other } = await movedToCopy();
+      store.deleteSessionsById([id]);
+      expect(await other.result('queue.send', hotel(id))).toEqual({ turnId: null });
+      expect(asked()).toEqual([]);
+    });
+
+    it('is sent when it went along to a second copy and came back', async () => {
+      const { id, one } = await movedToCopy();
+      await one.result('session.open', { cwd: root, resume: id });
+      expect(waitingIn(id)).toEqual(['and the hotel']);
+      store.deleteSessionsById([id]);
+      await one.ended((await one.result('queue.send', hotel(id))).turnId);
+      expect(asked()).toHaveLength(1);
+    });
+
     it('is saved in one of the conversations that the two go on in, and in no empty one', async () => {
       const { id, hub, first, second } = await both('and the hotel');
       await everyMessage(first, id);

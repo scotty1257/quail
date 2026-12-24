@@ -681,7 +681,7 @@ export class SessionHost {
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.recall'>({ text: null });
     const input = this.take(live, index);
-    if (!input) return ok<'queue.recall'>({ text: null }, () => this.queueChanged(live));
+    if (!input) return ok<'queue.recall'>({ text: null }, () => this.takenElsewhere(live));
     input.writing?.abort();
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
     const text = input.line ?? (input.mentions ? input.text : '');
@@ -704,7 +704,7 @@ export class SessionHost {
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
     const input = this.take(live, index);
-    if (!input) return ok<'queue.send'>({ turnId: null }, () => this.queueChanged(live));
+    if (!input) return ok<'queue.send'>({ turnId: null }, () => this.takenElsewhere(live));
     // Sending one says nothing about the ones held back at another time, so those still wait.
     const goes = (queued: Input) => ({ ...sentBy(queued, sender), heldWith: undefined });
     live.queue = live.queue.map((queued) => (queued.heldWith === input.heldWith ? goes(queued) : queued));
@@ -713,6 +713,12 @@ export class SessionHost {
       this.queueChanged(live);
       turn.done = this.runTurn(live, turn, goes(input));
     });
+  }
+
+  /** The message the owner pressed is in no list any more, and no turn shows where it went (take). */
+  private takenElsewhere(live: Live): void {
+    this.queueChanged(live);
+    this.emitEvent(live, undefined, { type: 'notice', text: TAKEN_ELSEWHERE, tone: 'info' });
   }
 
   private queueChanged(live: Live): void {
@@ -822,8 +828,10 @@ export class SessionHost {
           const taken = savedIds(along);
           return queueToSave(stillWaiting(there, here, from.ids).filter(({ id }) => !(id && taken.has(id))));
         });
-        if (!found) along = here.filter(({ id }) => !id || !from.ids.has(id) || store.claimMessage(first, id));
+        along = along.filter(({ id }) => !id || !from.ids.has(id) || store.claimMessage(first, id) || found);
       }
+      // One that comes back to a conversation it had left waits there again.
+      for (const { id } of along) if (id) store.unclaimMessage(uid, id);
       store.changeQueue(uid, (kept) => {
         queue = sharedQueue(along, keptQueue(kept), new Set());
         return queueToSave(queue);
@@ -839,17 +847,21 @@ export class SessionHost {
    */
   private take(live: Live, index: number): Input | undefined {
     const [input] = live.queue.splice(index, 1);
+    const { id } = input;
     const { uid, ids } = live.queueSaved;
-    if (!uid || !input.id || !ids.has(input.id)) return input;
+    if (!uid || !id || !ids.has(id)) return input;
     let there = true;
     try {
-      const found = store.changeQueue(uid, (kept) => {
-        const waiting = keptQueue(kept);
-        const rest = waiting.filter(({ id }) => id !== input.id);
-        there = rest.length < waiting.length;
-        return queueToSave(rest);
+      store.inTransaction(() => {
+        const found = store.changeQueue(uid, (kept) => {
+          const waiting = keptQueue(kept);
+          const rest = waiting.filter((other) => other.id !== id);
+          there = rest.length < waiting.length;
+          return queueToSave(rest);
+        });
+        // Noted while the row is there too: it may be gone before the other engine looks again.
+        there &&= store.claimMessage(uid, id) || found;
       });
-      if (!found) there = store.claimMessage(uid, input.id);
     } catch {
       // As in syncQueue: the queue goes on without the database.
     }
@@ -1815,6 +1827,9 @@ const SAY_ON_AN_OLD_PAGE =
   'Reload this page to use /say, or turn on "Read answers aloud on this device" in Settings ▸ Voice, which is there when quail can speak.';
 const SAY_NOT_HERE = 'Answers are read aloud only in the terminal, in the desktop app and on quail web.';
 const SAY_HELP = 'read finished answers aloud on this device: /say, /say stop';
+
+/** What a press on a waiting message is answered with when another window had taken it. */
+const TAKEN_ELSEWHERE = 'That message was already sent or removed in another window.';
 
 /** What the conversation says of a briefing the owner stopped before there was anything to ask the model. */
 const BRIEFING_STOPPED =

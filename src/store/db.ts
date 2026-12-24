@@ -157,7 +157,7 @@ function initSchema(handle: DB): void {
     handle.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(uid)');
     // The conversations whose every message was cut, by their uid: their row went, but nobody deleted them.
     handle.exec('CREATE TABLE IF NOT EXISTS emptied_sessions (uid TEXT PRIMARY KEY)');
-    // The messages that waited in a conversation whose row is gone, once an engine took them (claimMessage).
+    // The messages that waited in a saved conversation, by its uid, once an engine took them (claimMessage).
     handle.exec('CREATE TABLE IF NOT EXISTS claimed_messages (uid TEXT, id TEXT, PRIMARY KEY (uid, id))');
     // Which conversation (uid) each running engine has open (noteOpen), and the process it is in.
     handle.exec(
@@ -530,12 +530,16 @@ export function changeQueue(uid: string, change: (queued: string | null) => stri
 }
 
 /**
- * Takes a message (Input.id) that waited in the conversation `uid`, which has no row any more to take it out of
- * (changeQueue), or none in a moment: each engine that had it open lists the message still. Whether this one is the
- * first to take it.
+ * Notes that an engine takes a message (Input.id) that waited in the conversation `uid`: each engine that has that one
+ * open may list it still, and once the row is gone (changeQueue) nothing else tells it. Whether this one is the first.
  */
 export function claimMessage(uid: string, id: string): boolean {
   return getDb().prepare('INSERT OR IGNORE INTO claimed_messages (uid, id) VALUES (?, ?)').run(uid, id).changes > 0;
+}
+
+/** Takes the note back (claimMessage): the message waits in the conversation `uid` again. */
+export function unclaimMessage(uid: string, id: string): void {
+  getDb().prepare('DELETE FROM claimed_messages WHERE uid = ? AND id = ?').run(uid, id);
 }
 
 /**
