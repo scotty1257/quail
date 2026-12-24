@@ -177,6 +177,8 @@ export class SessionHub {
   private readonly attached = new Set<Client>();
   /** What the clients were last told of each conversation that runs or waits; one at rest has no entry. */
   private readonly active = new Map<string, Activity>();
+  /** Set for good once closeAll starts: nothing more is served, since what it began would be cut off unsaved. */
+  private stopping = false;
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations a delete or a project removal has closed and is still working on: nothing may reopen them yet. */
@@ -277,6 +279,7 @@ export class SessionHub {
    * process is stopping).
    */
   async closeAll(): Promise<void> {
+    this.stopping = true;
     if (this.voiceState && 'service' in this.voiceState) this.voiceState.service.closeAll();
     const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
     this.conversations.clear();
@@ -309,6 +312,7 @@ export class SessionHub {
   }
 
   private async route(client: Client, frame: RequestFrame): Promise<void> {
+    if (this.stopping) return reply(client, frame.requestId, 'unavailable', STOPPING);
     switch (frame.method) {
       case 'session.open':
         return this.open(client, frame as Extract<RequestFrame, { method: 'session.open' }>);
@@ -495,6 +499,8 @@ export class SessionHub {
         params: { sessionId: resume, afterSeq: 0 },
       });
     }
+    // It may have started to stop while this waited.
+    if (this.stopping) return reply(client, frame.requestId, 'unavailable', STOPPING);
     const host = this.newHost(client);
     this.opening.add(host);
     // The session continue found goes on as resume, so the host opens the very one this checked was not running.
@@ -659,6 +665,7 @@ export class SessionHub {
     const saved = store.loadSessionById(sessionId);
     if (!saved || this.folderRefusal(saved.cwd)) return NO_SUCH_CONVERSATION;
     await this.mcp?.ready;
+    if (this.stopping) return { refusal: { code: 'unavailable', message: STOPPING } };
     // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then. Only the
     // engine's reply to the open is kept, in case it is a refusal.
     let refusal: Refusal | undefined;
@@ -828,6 +835,8 @@ export class SessionHub {
   }
 }
 
+/** Said to every request once the hub is closing for good. */
+const STOPPING = 'Quail is stopping. Try again once it is running again.';
 /** Said to a page that opens or attaches a conversation while a delete is closing it. */
 const DELETING = 'That conversation is being deleted. Try again in a moment.';
 

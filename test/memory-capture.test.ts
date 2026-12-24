@@ -245,6 +245,8 @@ describe('flushAllCaptures, as quail stops', () => {
     });
     void capture.captureFromSession(config(), chat('long', 'Hello.', 'And you?', 'I like jazz.'));
     await vi.waitFor(() => expect(journal.activeRecords().map((r) => r.text)).toEqual(['Likes jazz.']));
+    // Read, whatever becomes of the summary: read again, a fact the owner forgets meanwhile would come back.
+    await vi.waitFor(() => expect(journal.capturedUpto('long')).toBe(6));
   });
 });
 

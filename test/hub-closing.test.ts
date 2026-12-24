@@ -22,7 +22,14 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-function newHub(o: { capture?: 'auto' | 'off'; idleCloseMs?: number; roots?: string[] } = {}): SessionHub {
+interface HubSetup {
+  capture?: 'auto' | 'off';
+  idleCloseMs?: number;
+  roots?: string[];
+  /** When the MCP servers have started, which every open waits for. */
+  ready?: Promise<void>;
+}
+function newHub(o: HubSetup = {}): SessionHub {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -33,7 +40,8 @@ function newHub(o: { capture?: 'auto' | 'off'; idleCloseMs?: number; roots?: str
     models: { ...models, embed: '' },
     memory: { capture: o.capture ?? 'off', remote: '' },
   };
-  return new SessionHub({ config, roots: o.roots ?? [root], idleCloseMs: o.idleCloseMs });
+  const mcp = o.ready && ({ ready: o.ready } as never);
+  return new SessionHub({ config, roots: o.roots ?? [root], idleCloseMs: o.idleCloseMs, mcp });
 }
 beforeEach(() => {
   const data = mkdtempSync(join(tmpdir(), 'quail-closing-'));
@@ -102,6 +110,47 @@ describe('stopping the engine soon after an answer', () => {
     await toRemember(client());
     await hub.closeAll();
     expect(activeRecords().map((r) => r.text)).toEqual(['Is a nurse in Leeds.']);
+  });
+
+  it('takes no more work while it stops, and says why', async () => {
+    hub = newHub({ capture: 'auto' });
+    const c = client();
+    const asked: Promise<string>[] = [];
+    const refusal = (method: string, params: Record<string, unknown>) =>
+      c.result(method, params).then(
+        () => `${method} went ahead`,
+        (e: Error) => e.message,
+      );
+    const sessionId = await toRemember(c, () => {
+      asked.push(
+        refusal('session.attach', { sessionId }),
+        refusal('session.open', { cwd: root, mode: 'chat' }),
+        refusal('turn.submit', { sessionId, text: 'One more thing.' }),
+      );
+    });
+    await hub.closeAll();
+    for (const said of await Promise.all(asked)) expect(said).toMatch(/unavailable Quail is stopping/);
+    expect(asked).toHaveLength(3);
+    expect(hub.live()).toEqual([]);
+  });
+});
+
+describe('a conversation still waiting to open when the engine stops', () => {
+  it.each(['session.open', 'session.attach'])('is not opened after it (%s)', async (method) => {
+    hub = newHub();
+    const sessionId = await toRemember(client());
+    await hub.closeAll();
+
+    let started = () => {};
+    hub = newHub({ ready: new Promise((resolve) => (started = () => resolve())) });
+    const params = method === 'session.open' ? { cwd: root, resume: sessionId } : { sessionId };
+    const said = client()
+      .result(method, params)
+      .catch((e: Error) => e.message);
+    await hub.closeAll();
+    started();
+    expect(await said).toMatch(/unavailable Quail is stopping/);
+    expect(hub.live()).toEqual([]);
   });
 });
 

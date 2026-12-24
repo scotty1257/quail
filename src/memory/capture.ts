@@ -83,11 +83,24 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
     setCapturedUpto(s.id, total);
     return [];
   }
+  try {
+    return await readFresh(c, s, fresh, total);
+  } finally {
+    // After the facts, for which alone there may be time when quail is stopping. Replaced as the conversation grows
+    // (src/memory/episodes.ts); a failure costs only the episode.
+    await summariseEpisode(c, s).catch(() => undefined);
+  }
+}
+
+/** Saves the facts in `fresh`, the messages up to `total` that no capture has read, and moves the cursor past them. */
+async function readFresh(c: Config, s: CaptureSource, fresh: readonly Message[], total: number): Promise<Captured[]> {
   const reading: Reading = { upto: total };
   inFlight.set(s.id, reading);
   try {
-    const saved = await captureFresh(c, s, fresh);
-    // A cut made meanwhile (trimCapture) lowered `upto`: what comes after the cut is new and still to be read.
+    const saved = await captureFacts(c, s, fresh);
+    // At once, not after the summary: a process that ends in between would leave the messages to be read again, and
+    // a fact the owner forgets meanwhile would come back. A cut made meanwhile (trimCapture) lowered `upto`: what
+    // comes after the cut is new and still to be read.
     setCapturedUpto(s.id, reading.upto);
     return saved;
   } finally {
@@ -100,16 +113,6 @@ interface Reading {
   upto: number;
 }
 const inFlight = new Map<string, Reading>();
-
-/** Saves the facts, then what the conversation is about: when quail is stopping, there may be time for only the first. */
-async function captureFresh(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
-  try {
-    return await captureFacts(c, s, fresh);
-  } finally {
-    // Replaced as the conversation grows (src/memory/episodes.ts); a failure costs only the episode.
-    await summariseEpisode(c, s).catch(() => undefined);
-  }
-}
 
 async function captureFacts(c: Config, s: CaptureSource, fresh: readonly Message[]): Promise<Captured[]> {
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });
