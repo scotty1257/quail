@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isProjectMode } from '../config';
 import type { Think } from '../llm/backend';
-import { projectRulesOff, runShell } from '../settings';
+import { projectProblem, runShell } from '../settings';
 import { planProgress } from '../tools/plan';
 import { runningJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
@@ -105,8 +105,8 @@ export interface BarState {
   plan?: { done: number; total: number };
   jobs: number;
   untrusted: boolean;
-  /** A mistake in the project's settings file keeps rules of it off (projectRulesOff). */
-  rulesOff?: boolean;
+  /** The project's settings file has a mistake that keeps something in it from applying (projectProblem). */
+  settingsProblem?: boolean;
   /** The conversation read a secret, so network calls ask first (`[permissions] askNetworkAfterSecrets`). */
   netAsks: boolean;
   /** The branch, when no header shows it (inline mode, a short terminal). */
@@ -134,7 +134,7 @@ export function barState(
     plan: plan && plan.done < plan.total ? plan : undefined,
     jobs: runningJobs().length,
     untrusted: !!s.settings.untrusted,
-    rulesOff: !!projectRulesOff(s.settings),
+    settingsProblem: !!projectProblem(s.settings),
     netAsks: s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint,
     branch: !ui.header && branch ? { name: branch, worktree: !!s.worktree } : undefined,
   };
@@ -221,7 +221,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group('plan', 7, !!b.plan && { text: `▤ ${b.plan.done}/${b.plan.total}`, color: theme.accent }),
     ...group('jobs', 8, b.jobs > 0 && { text: `⚙ ${b.jobs} job${b.jobs === 1 ? '' : 's'}`, color: riskColor.exec }),
     ...group('trust', 9, b.untrusted && { text: '▲ /trust', color: theme.warn }),
-    ...group('settings', 9, !!b.rulesOff && { text: '▲ fix settings.toml', color: theme.warn }),
+    ...group('settings', 9, !!b.settingsProblem && { text: '▲ fix settings.toml', color: theme.warn }),
     ...group('egress', 10, b.netAsks && { text: '⚿ net asks', color: theme.warn }),
   ];
   return [first, second];

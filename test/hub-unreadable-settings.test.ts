@@ -7,6 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
+import { trustProject } from '../src/settings';
 import { FakeOllama } from './fake-ollama';
 
 /*
@@ -247,6 +248,37 @@ describe('a project settings file with a mistake in its rules, in a page', () =>
     const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
     await a.result('command.invoke', { sessionId, line: '/trust' });
     expect(a.notices().at(-1)).toMatch(/^Trusted .*permissions\.DENY is not a setting \(line 2\)/);
+  });
+});
+
+describe('a project settings file with a mistake in its hooks or checks, in a page', () => {
+  const HOOK = '[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "echo fake-hook"\n';
+
+  it('is said as the conversation opens, and the fix says that /trust turns it on', async () => {
+    const { dir, write } = project(`${HOOK}timeout = "fake-time"\n`);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    expect(a.notices()).toEqual([expect.stringContaining('hooks[0].timeout (line 4) should be a number of seconds')]);
+    expect(a.notices()[0]).not.toContain('fake-');
+    write(HOOK);
+    fake.script = [{ content: 'Hello.' }];
+    await a.ask(sessionId, 'hi');
+    expect(a.notices().slice(1)).toEqual([
+      "quail has read this project's settings again: its deny and ask rules apply now. Changes to its hooks, checks and allow rules take effect with /trust.",
+    ]);
+    expect(JSON.stringify(sent(0))).not.toMatch(/fake-hook|hooks\[0\]|\/trust/);
+  });
+
+  it('keeps the hook a conversation has while the file is being fixed', async () => {
+    const { dir, write } = project(`${HOOK}\n[checks]\nverfy = "fake-check"\n`);
+    trustProject(dir);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    write('[checks]\nverify = "fake-check"\n');
+    fake.script = [{ content: 'Hello.' }];
+    await a.ask(sessionId, 'hi');
+    expect(JSON.stringify(sent(0))).toContain('fake-hook');
+    expect(a.notices().at(-1)).toMatch(/apply now\. Changes to its hooks, checks .* with \/trust\.$/);
   });
 });
 

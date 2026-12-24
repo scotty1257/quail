@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import type { Session } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
+import { flagProblem } from '../config/rules';
 import { createWorktree, finishWorktree, type Worktree } from '../git/worktree';
 import { savedConversation } from '../interaction/lifecycle';
 import { listModels, OllamaUnavailable } from '../llm/client';
@@ -60,6 +61,9 @@ export function sessionToContinue(mode: Mode | undefined, cwd: string): store.Lo
  * the interactive front end.
  */
 export async function sessionCommand(config: Config, { sub, positionals, values, worktreeName }: CliArgs) {
+  // Someone who denies a thing counts on it, so quail doesn't run without the rule. A lost --allow only asks more.
+  const deny = flagProblem('--deny', values.deny);
+  if (deny) fail(deny);
   let cwd = process.cwd();
   const today = sub === 'today';
   const modeFor = (savedMode?: string) =>

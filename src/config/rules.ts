@@ -10,7 +10,8 @@ import { isPastedVariable } from './envvars';
  */
 
 type Table = Record<string, unknown>;
-type SettingPath = readonly (string | number)[];
+/** Where a setting is in a parsed file: the names of its tables, and the place in a list, from 0. */
+export type SettingPath = readonly (string | number)[];
 
 /** A mistake, before its line has been looked up. `message` gets where it is, ` (line 3)`, or '' when that isn't known. */
 interface Mistake {
@@ -27,7 +28,7 @@ const LISTS = ['allow', 'deny', 'ask'];
 const PERMISSION_KEYS = [...LISTS, 'askNetworkAfterSecrets'];
 
 /** The most mistakes one file is told about at once; the others come up when these are fixed. */
-const MAX_REPORTED = 10;
+export const MAX_REPORTED = 10;
 /** The most lines settingLine tries. Each try parses the file up to it, and a cloned repo's file can be made slow. */
 const MAX_TRIED = 20;
 
@@ -39,6 +40,20 @@ export function parseRule(rule: string): { tool: string; pattern?: string } | un
 
 /** `run_command(a), read_file(b)` in one text: it reads as one rule with an odd pattern, which matches nothing. */
 const holdsSeveral = (rule: string) => /\)[\s,;]+[a-z]+(?:_[a-z]+)+\(/.test(rule);
+
+/**
+ * What is wrong with the rules given with `flag`, as a sentence that says what to write; undefined when each can apply.
+ * It doesn't show the rule. An empty one counts, as an unset variable in a script gives: `--deny "$RULE"`.
+ */
+export function flagProblem(flag: '--allow' | '--deny', rules: string[] = []): string | undefined {
+  const wrong = rules.flatMap((rule, i) => (!parseRule(rule) || holdsSeveral(rule) ? [i + 1] : []));
+  if (!wrong.length) return undefined;
+  const one = wrong.length === 1;
+  const which = rules.length > 1 ? ` (${whichRules(wrong)})` : '';
+  const off = flag === '--deny' ? 'quail did not start' : one ? "it doesn't apply" : "they don't apply";
+  const example = `${flag} "run_command(${flag === '--deny' ? 'rm *' : 'npm test*'})"`;
+  return `${flag} has ${one ? 'a rule' : 'rules'} quail can't use${which}, so ${off}. Write each rule as "tool" or "tool(pattern)", in a flag of its own: ${example}.`;
+}
 
 /** Whether a value can only be meant as rules: a list, or text with a pattern in brackets. */
 const holdsRules = (value: unknown) => Array.isArray(value) || (typeof value === 'string' && /^[\w*-]+\(/.test(value));
@@ -180,10 +195,11 @@ const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null 
  * The line of `text`, from 1, that starts the statement giving the setting at `path`. The parser keeps no positions,
  * so it is asked instead: before that line the file is whole and doesn't have the setting, and after it the file has
  * it or is in the middle of it. A comment, or a line inside a longer text, that has the name is told apart that way.
- * Undefined when the file doesn't have the setting, no line fits, or finding it would take too many tries.
+ * A table in a list is looked for by the list's name. Undefined when the file doesn't have the setting, no line fits,
+ * or finding it would take too many tries.
  */
 export function settingLine(text: string, path: SettingPath): number | undefined {
-  const name = String(path.at(-1));
+  const name = String(path.findLast((key) => typeof key === 'string'));
   const lines = text.split('\n');
   const tried = lines.flatMap((line, i) => (line.includes(name) ? [i] : []));
   if (tried.length > MAX_TRIED || !has(parsed(text), path)) return undefined;

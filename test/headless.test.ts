@@ -164,6 +164,32 @@ describe('quail -p in a project whose settings file has a mistake', () => {
   }, 60_000);
 });
 
+describe('quail -p with a permission rule quail can’t use', () => {
+  it('does not start when it is for --deny, and says what to write', async () => {
+    const { home, cwd } = dirs();
+    const before = fake.requests.length;
+    const args = ['-m', 'small', '--deny', 'read_file', '--deny', 'fake rule', '-p', 'say hello'];
+    await expect(quail(home, cwd, args)).rejects.toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: expect.stringMatching(
+        /--deny has a rule quail can't use \(rule 2\), so quail did not start\. Write .*"\.\n$/,
+      ),
+    });
+    await expect(quail(home, cwd, args)).rejects.not.toMatchObject({ stderr: expect.stringContaining('fake') });
+    expect(fake.requests).toHaveLength(before);
+  }, 60_000);
+
+  it('runs without it when it is for --allow, and says so', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'hello there' }];
+    const { stdout, stderr } = await quail(home, cwd, ['-m', 'small', '--allow', 'fake rule', '-p', 'say hello']);
+    expect(stdout.trim()).toBe('hello there');
+    expect(stderr.match(/quail: --allow has a rule quail can't use, so it doesn't apply/g)).toHaveLength(1);
+    expect(stderr).not.toContain('fake');
+  }, 60_000);
+});
+
 describe('quail -c when the newest conversation in the folder is damaged', () => {
   const CUT = '[{"role":"user","content":"cut of';
   /** A git repository with one commit, made without the developer's git identity or config. */

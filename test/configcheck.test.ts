@@ -137,7 +137,7 @@ describe('validateConfig', () => {
   it('drops an out-of-range number so the default applies, and says so', () => {
     const { issues, cleaned } = check({ maxSteps: 0, compaction: { trigger: 5, target: 0.4 } });
     expect(issues.map((i) => i.path)).toEqual(['maxSteps', 'compaction.trigger']);
-    expect(issues[0].message).toBe('0 is outside 1–10000; using the default (30)');
+    expect(issues[0].message).toBe('should be a number from 1 to 10000; using the default (30)');
     expect(cleaned).toEqual({ compaction: { target: 0.4 } });
   });
   it('checks enums, ranges and hooks', () => {
@@ -175,8 +175,42 @@ describe('validateConfig', () => {
     const hook = (timeout: unknown) => ({ event: 'Stop', command: 'a', timeout });
     const { issues } = check({ hooks: [hook(30), hook(0.5), hook(0), hook(-1), hook('30'), hook(Number.NaN)] });
     expect(issues.map((i) => i.path)).toEqual([2, 3, 4, 5].map((n) => `hooks[${n}].timeout`));
-    expect(issues[0].message).toBe('is 0; write how many seconds the hook may run, such as 30. Using the default (60)');
-    expect(issues[2].message).toContain('is "30"');
+    for (const { message } of issues)
+      expect(message).toBe('should be a number of seconds above 0, such as 30; using the default (60)');
+  });
+  it.each([
+    [{ grounding: 'fake' }, 'must be one of "off", "auto", "always"; using "auto"'],
+    [{ maxSteps: 98765 }, 'should be a number from 1 to 10000; using the default (30)'],
+    [{ maxSteps: Number.NaN }, 'should be a number from 1 to 10000; using the default (30)'],
+    [{ local: { port: 98765 } }, 'should be a whole number from 1 to 65535; using the default (8080)'],
+    [{ local: { port: 98.765 } }, 'should be a whole number from 1 to 65535; using the default (8080)'],
+    [
+      { compaction: { trigger: 0.98, target: 0.98765 } },
+      'must be below compaction.trigger (0.78 by default); using the defaults',
+    ],
+    [{ voice: { engine: 'kokoro', name: 'fake' } }, 'is not a Kokoro voice: use one of '],
+    [{ voice: { engine: 'kokoro', rate: 98.765 } }, 'is not a speaking speed: with engine = "kokoro", rate is'],
+    [{ voice: { engine: 'say', rate: 9.8765 } }, 'is too slow: with engine = "say", rate is words per minute'],
+  ])('says what may stand there, and not what does: %j', (raw, message) => {
+    const { issues } = check(raw);
+    expect(issues.map((i) => i.message)).toEqual([expect.stringContaining(message)]);
+    expect(issues[0].message).toMatch(new RegExp(`^${message.slice(0, 12)}`));
+    expect(issues[0].message).not.toMatch(/fake|9\D*8|NaN/);
+  });
+  it('shows no value of any setting, whatever it is given', () => {
+    const wrong: unknown[] = ['fake-value', 987654.5, -987654.5, ['fake-value'], { fake: 'fake-value' }, true];
+    const everywhere = (value: unknown, given: unknown): unknown => {
+      const table = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length;
+      if (!table) return given;
+      return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, everywhere(v, given)]));
+    };
+    const hook = { event: 'Stop', command: 'x' };
+    for (const given of wrong) {
+      const hooks = ['event', 'match', 'command', 'timeout', 'failClosed'].map((key) => ({ ...hook, [key]: given }));
+      const { issues } = check({ ...(everywhere(DEFAULTS, given) as object), hooks });
+      expect(issues.length).toBeGreaterThan(20);
+      expect(issues.filter((i) => /fake-value|987/.test(i.message))).toEqual([]);
+    }
   });
 });
 
@@ -377,7 +411,7 @@ describe('validateConfig compaction thresholds', () => {
   it('reports a target at or above the trigger and falls back to the defaults for both', () => {
     const { issues, cleaned } = check({ compaction: { trigger: 0.3, target: 0.35 } });
     expect(issues.map((i) => i.path)).toEqual(['compaction.target']);
-    expect(issues[0].message).toBe('must be below compaction.trigger (0.3); using the defaults');
+    expect(issues[0].message).toBe('must be below compaction.trigger (0.78 by default); using the defaults');
     expect(cleaned).toEqual({ compaction: {} });
   });
   it('reports a trigger that is not above the default target', () => {
@@ -404,19 +438,28 @@ describe('validateConfig compaction thresholds', () => {
 });
 
 describe('validateConfig hook match', () => {
-  const matchIssues = (match: string) =>
+  const matchIssues = (match: unknown) =>
     check({ hooks: [{ event: 'PreToolUse', match, command: 'x' }] }).issues.filter((i) => i.path.endsWith('.match'));
 
   it('flags a match that is not a valid regular expression', () => {
     const issues = matchIssues('run_(');
     expect(issues.map((i) => i.path)).toEqual(['hooks[0].match']);
-    expect(issues[0].message).toContain('regular expression');
-    expect(issues[0].message).toContain('every tool');
+    expect(issues[0].message).toBe(
+      'is not a valid regular expression (Unterminated group), so the hook applies to every tool',
+    );
   });
-  it('flags a glob and suggests the regex', () => {
-    const issues = matchIssues('write_*');
+  it('flags a glob and says how the regex is written', () => {
+    const issues = matchIssues('fake_*');
     expect(issues.map((i) => i.path)).toEqual(['hooks[0].match']);
-    expect(issues[0].message).toContain('write_.*');
+    expect(issues[0].message).toBe(
+      'looks like a glob; hook matches are regular expressions, so write `.*` for each `*`',
+    );
+  });
+  it('flags a match that is no text, which can leave the hook without a tool', () => {
+    for (const match of [['fake_file', 'write_file'], 5, true])
+      expect(matchIssues(match).map((i) => i.message)).toEqual([
+        'should be text, such as "edit_file|write_file"; as it is, the hook can miss the tools you mean',
+      ]);
   });
   it('accepts normal regexes', () => {
     expect(matchIssues('write_file|edit_file')).toEqual([]);

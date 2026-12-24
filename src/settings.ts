@@ -3,10 +3,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, explainTomlError, type Hook, type HookEvent } from './config';
 import { type ConfigIssue, hookTimeout } from './config/check';
-import { checkRules, parseRule } from './config/rules';
+import { checkCommands } from './config/commands';
+import { checkRules, flagProblem, MAX_REPORTED, parseRule } from './config/rules';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -58,10 +60,11 @@ export interface Settings {
    */
   unreadable?: string;
   /**
-   * What in the project's settings.toml keeps some of its rules from applying, when the rest of the file is used: the
-   * setting, its line and what to write (see checkRules). Shown wherever `unreadable` is; at most one of them is set.
+   * The mistakes in the project's settings.toml that keep a rule, a check or a hook from applying as it was meant,
+   * when the rest of the file is used: the setting, its line and what to write (see checkRules and checkCommands).
+   * Shown wherever `unreadable` is; at most one of them is set.
    */
-  lostRules?: string;
+  mistakes?: string;
   /** The user trusted this project directory with its settings and command files as they are now (/trust). */
   trusted: boolean;
   projectFile?: string;
@@ -486,7 +489,7 @@ export function trustedSummary(files: string[], cwd: string, o: { beforeSession?
   const servers = allProjectServerBinaries(cwd);
   const parts: string[] = [];
   const settings = files.includes(SETTINGS_FILE) ? trustFile(cwd, SETTINGS_FILE) : undefined;
-  const { unreadable, lostRules } = settings ? readProjectSettings(cwd, settings) : {};
+  const { unreadable, mistakes } = settings ? readProjectSettings(cwd, settings) : {};
   // Trusting a file quail can't read turns nothing on.
   const on = unreadable ? files.filter((f) => f !== SETTINGS_FILE) : files;
   if (on.length)
@@ -502,7 +505,7 @@ export function trustedSummary(files: string[], cwd: string, o: { beforeSession?
   if (unreadable) parts.push(unreadable);
   else if (settings) parts.push(SCRIPTS_CAVEAT);
   // The session that follows the start-up picker says it among its own notices.
-  if (lostRules && !o.beforeSession) parts.push(lostRules);
+  if (mistakes && !o.beforeSession) parts.push(mistakes);
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
   if (!parts.length)
@@ -537,8 +540,8 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 
 /** A project's settings.toml as read: parsed, or why it can't be. The sentences are those of Settings. */
 type ProjectFile =
-  | { parsed: Record<string, unknown>; lostRules?: string; unreadable?: undefined }
-  | { unreadable: string; lostRules?: undefined };
+  | { parsed: Record<string, unknown>; mistakes?: string; unreadable?: undefined }
+  | { unreadable: string; mistakes?: undefined };
 
 /**
  * Reads the project's settings.toml. What it says of a mistake leads with the rules, as losing those is what can do
@@ -551,8 +554,9 @@ function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
   if (file.problem) return unreadable(`${file.problem}. Make it a regular file of at most 256 KB that you can read.`);
   try {
     const parsed = parse(file.text) as Record<string, unknown>;
-    const issues = checkRules(parsed, file.text);
-    return { parsed, lostRules: issues.length ? issuesIn(projectSettingsPath(cwd), issues) : undefined };
+    // Rules first: checkRules also takes a rule list out of a table it was put in by mistake.
+    const issues = [...checkRules(parsed, file.text), ...checkCommands(parsed, file.text)].slice(0, MAX_REPORTED);
+    return { parsed, mistakes: issues.length ? issuesIn(projectSettingsPath(cwd), issues) : undefined };
   } catch (e) {
     const why = explainTomlError((e as Error).message).replace(/\n+/g, '. ');
     return unreadable(why.endsWith('.') ? why : `${why}.`);
@@ -563,40 +567,56 @@ function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
 const issuesIn = (file: string, issues: ConfigIssue[]) =>
   `In ${file}, ${issues.map((i) => `${i.path} ${i.message}`).join(' ')}`;
 
-/** The notice about the project's settings file that every surface shows unasked: some or all of its rules are off. */
-export const projectRulesOff = (s: Settings): string | undefined => s.unreadable ?? s.lostRules;
+/** The notice about the project's settings file that every surface shows unasked: something in it doesn't apply. */
+export const projectProblem = (s: Settings): string | undefined => s.unreadable ?? s.mistakes;
+
+/** What of this run's permissions doesn't apply: the project's settings file, then the rules given with --allow. */
+export const runProblems = (s: { settings: Settings; cliRules?: Partial<Rules> }): string[] =>
+  [projectProblem(s.settings), flagProblem('--allow', s.cliRules?.allow)].filter((text) => text !== undefined);
 
 /**
- * Every notice about rules that don't apply: those of your own config.toml, then the project's. For /permissions and
- * for a page, which has no other place that says a word about config.toml's.
+ * runProblems, after the rules of your own config.toml that don't apply. For /permissions and for a page, which has no
+ * other place that says a word about config.toml's.
  */
-export function rulesOff(s: { config: Config; settings: Settings }): string[] {
+export function settingsProblems(s: { config: Config; settings: Settings; cliRules?: Partial<Rules> }): string[] {
   const own = (s.config.configIssues ?? []).filter((i) => i.rule);
-  const project = projectRulesOff(s.settings);
   return [
     ...(own.length ? [`${issuesIn(tildify(configPath()), own)} Fix it, then restart quail.`] : []),
-    ...(project ? [project] : []),
+    ...runProblems(s),
   ];
 }
 
 /**
  * `held`, the settings of a running conversation, with the deny and ask rules `next` adds: the same project's file,
- * read again because `held.lostRules` said a rule of it was lost. Nothing goes away. An edit of a file without
- * mistakes changes no running conversation either, so what this one denies, asks about or runs as a hook stays.
+ * read again because of `held.mistakes`. Nothing goes away. An edit of a file without mistakes changes no running
+ * conversation either, so what this one denies, asks about or runs as a hook stays.
  */
 export function withAddedRules(held: Settings, next: Settings): Settings {
   const both = (list: 'deny' | 'ask') => [...new Set([...held.rules[list], ...next.rules[list]])];
   return {
     ...held,
     rules: { allow: held.rules.allow, deny: both('deny'), ask: both('ask') },
-    lostRules: projectRulesOff(next),
+    mistakes: projectProblem(next),
   };
 }
 
+/**
+ * What to say once the project's file is read again without a mistake: `next` is the file, `applied` what the
+ * conversation now has. Hooks, checks and allow rules only ever come with /trust, so a change to them is still to come.
+ */
+export function readAgain(applied: Settings, next: Settings): string {
+  const waits =
+    next.trustNeeds?.needs.includes(SETTINGS_NEED) ||
+    !isDeepStrictEqual([applied.hooks, applied.checks], [next.hooks, next.checks]);
+  const said = "quail has read this project's settings again: its deny and ask rules apply now.";
+  return waits ? `${said} Changes to its hooks, checks and allow rules take effect with /trust.` : said;
+}
+
+/** `extra` is what this run was given with --allow and --deny. A rule there that is none is left out (flagProblem). */
 export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> = {}): Settings {
   const key = projectKey(cwd);
   const rules: Rules = {
-    allow: [...config.permissions.allow, ...savedRules(key), ...(extra.allow ?? [])],
+    allow: [...config.permissions.allow, ...savedRules(key), ...(extra.allow ?? []).filter((r) => parseRule(r))],
     deny: [...config.permissions.deny, ...(extra.deny ?? [])],
     ask: [...config.permissions.ask, ...(extra.ask ?? [])],
   };
@@ -630,7 +650,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     out.unreadable = read.unreadable;
     return out;
   }
-  out.lostRules = read.lostRules;
+  out.mistakes = read.mistakes;
   const proj = read.parsed;
   const perms = (proj.permissions ?? {}) as Record<string, unknown>;
   rules.deny.push(...strs(perms.deny));

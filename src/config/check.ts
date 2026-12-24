@@ -57,7 +57,7 @@ const DROP_BAD_ENUM: Record<string, string> = {
   'thinking.models': 'is not a thinking level (off, low, medium or high); ignored, so that model starts from [think]',
 };
 
-/** Numbers that count something, so 2.5 steps is as wrong as -2. */
+/** The numbers of RANGES that count something, so 2.5 steps is as wrong as -2. */
 const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port', 'voice.threads']);
 
 /** Lists that become command-line arguments, so every item must be a string. */
@@ -102,27 +102,30 @@ export function hookTimeout(timeout: unknown): number {
 /**
  * Problems with a hook's `match`. It is a regular expression, and an invalid one makes the hook run for every tool
  * (see hookMatches in settings.ts), so that is reported. A glob such as `write_*` is a valid regex that means
- * something else (`write` then underscores), so it is flagged with the regex to write instead.
+ * something else (`write` then underscores), so it is flagged with how to write it instead.
  */
-function matchIssues(match: string, path: string): ConfigIssue[] {
+function matchIssues(match: unknown, path: string): ConfigIssue[] {
+  if (typeof match !== 'string') {
+    const example = 'such as "edit_file|write_file"';
+    return [{ path, message: `should be text, ${example}; as it is, the hook can miss the tools you mean` }];
+  }
   try {
     new RegExp(match);
   } catch (e) {
-    const why = e instanceof Error ? e.message : String(e);
-    return [{ path, message: `is not a valid regular expression (${why}); this hook now runs for every tool` }];
+    // `Invalid regular expression: /<match>/: <why>`
+    const why = (e as Error).message.split(': ').at(-1);
+    return [{ path, message: `is not a valid regular expression (${why}), so the hook applies to every tool` }];
   }
   // A `*` not preceded by `.`, `)`, `]` or `\` is a glob star: the regex `.*` is what was meant.
-  const glob = /(?<![.)\]\\])\*/;
-  if (!glob.test(match)) return [];
-  const suggestion = match.replace(/(?<![.)\]\\])\*/g, '.*');
-  return [{ path, message: `looks like a glob; hook matches are regular expressions, so write \`${suggestion}\`` }];
+  if (!/(?<![.)\]\\])\*/.test(match)) return [];
+  return [{ path, message: 'looks like a glob; hook matches are regular expressions, so write `.*` for each `*`' }];
 }
 
 /**
  * Problems with one `[[hooks]]` table. A failClosed that isn't a boolean is reported but kept: runHooks treats any
  * value other than `false` as on, so a typo never leaves a security hook failing open.
  */
-function hookIssues(h: unknown, i: number): ConfigIssue[] {
+export function hookIssues(h: unknown, i: number): ConfigIssue[] {
   const at = `hooks[${i}]`;
   if (!isObj(h) || typeof h.command !== 'string') return [{ path: at, message: 'needs a `command` string' }];
   if (!ENUMS['hooks.event'].includes(h.event as string))
@@ -132,11 +135,11 @@ function hookIssues(h: unknown, i: number): ConfigIssue[] {
     const near = nearest(key, HOOK_KEYS);
     issues.push({ path: `${at}.${key}`, message: `unknown hook setting${near ? ` — did you mean \`${near}\`?` : ''}` });
   }
-  if (typeof h.match === 'string') issues.push(...matchIssues(h.match, `${at}.match`));
+  if (h.match !== undefined) issues.push(...matchIssues(h.match, `${at}.match`));
   if (h.timeout !== undefined && h.timeout !== hookTimeout(h.timeout))
     issues.push({
       path: `${at}.timeout`,
-      message: `is ${shown(h.timeout)}; write how many seconds the hook may run, such as 30. Using the default (${HOOK_TIMEOUT_SEC})`,
+      message: `should be a number of seconds above 0, such as 30; using the default (${HOOK_TIMEOUT_SEC})`,
     });
   if (h.failClosed === undefined) return issues;
   if (typeof h.failClosed !== 'boolean')
@@ -144,16 +147,13 @@ function hookIssues(h: unknown, i: number): ConfigIssue[] {
   else if (h.failClosed && h.event !== 'PreToolUse')
     issues.push({
       path: `${at}.failClosed`,
-      message: `only applies to PreToolUse hooks; a ${h.event} hook that fails is only reported`,
+      message: 'only applies to PreToolUse hooks; any other hook that fails is only reported',
     });
   return issues;
 }
 
 const kind = (v: unknown) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
 const isObj = (v: unknown): v is Record<string, unknown> => kind(v) === 'object';
-/** A value as a notice quotes it: a string in quotes, a number or boolean as written, anything else by its kind. */
-const shown = (v: unknown) =>
-  typeof v === 'string' ? `"${v}"` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : kind(v);
 
 export interface ConfigIssue {
   path: string;
@@ -162,7 +162,10 @@ export interface ConfigIssue {
   rule?: true;
 }
 
-/** Check `raw` (parsed TOML) against `defaults`. Removes values of the wrong type from `raw` in place. */
+/**
+ * Check `raw` (parsed TOML) against `defaults`. Removes values of the wrong type from `raw` in place. A message says
+ * what may stand there and never what does: a key can be pasted anywhere.
+ */
 export function validateConfig(raw: Record<string, unknown>, defaults: Record<string, unknown>): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const walk = (obj: Record<string, unknown>, def: Record<string, unknown>, prefix: string) => {
@@ -232,23 +235,19 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     if (allowed && !allowed.includes(v as string)) {
       issues.push({
         path,
-        message: `is "${v}" — must be one of ${allowed.map((a) => `"${a}"`).join(', ')}; using "${d}"`,
+        message: `must be one of ${allowed.map((a) => `"${a}"`).join(', ')}; using "${d}"`,
       });
       delete obj[key];
       return;
     }
-    if (WHOLE_NUMBERS.has(path) && !Number.isInteger(v)) {
-      issues.push({ path, message: `${v} is not a whole number; using the default (${d})` });
-      delete obj[key];
-      return;
-    }
     const range = RANGES[path];
-    if (range && ((v as number) < range[0] || (v as number) > range[1])) {
-      issues.push({ path, message: `${v} is outside ${range[0]}–${range[1]}; using the default (${d})` });
-      delete obj[key];
-    }
+    if (!range) return;
+    const whole = WHOLE_NUMBERS.has(path);
+    if ((v as number) >= range[0] && (v as number) <= range[1] && (!whole || Number.isInteger(v))) return;
+    const wanted = `a ${whole ? 'whole ' : ''}number from ${range[0]} to ${range[1]}`;
+    issues.push({ path, message: `should be ${wanted}; using the default (${d})` });
+    delete obj[key];
   };
-  /** Never shows the text it got: a key pasted under any name comes through here. */
   const drop = (obj: Record<string, unknown>, key: string, path: string, want: string, got: unknown) => {
     const was = kind(got) === 'string' ? 'text' : kind(got);
     issues.push({ path, message: `should be ${want}, not ${was}; using the default` });
@@ -285,7 +284,7 @@ function checkCompactionThresholds(
   if ('target' in user) {
     issues.push({
       path: 'compaction.target',
-      message: `must be below compaction.trigger (${trigger}); using the defaults`,
+      message: `must be below compaction.trigger (${def.trigger} by default); using the defaults`,
     });
     delete user.target;
     if (def.target >= trigger) delete user.trigger;
@@ -314,7 +313,7 @@ function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string,
     if (rate !== undefined && rate !== 0 && (rate < 0.5 || rate > 2)) {
       issues.push({
         path: 'voice.rate',
-        message: `${rate} is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal); using ${def.rate}`,
+        message: `is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal); using ${def.rate}`,
       });
       delete user.rate;
     }
@@ -322,7 +321,7 @@ function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string,
     if (name && !KOKORO_VOICES.includes(name)) {
       issues.push({
         path: 'voice.name',
-        message: `"${name}" is not a Kokoro voice: use one of ${KOKORO_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_KOKORO_VOICE}"`,
+        message: `is not a Kokoro voice: use one of ${KOKORO_VOICES.join(', ')}, or engine = "say" for a macOS voice; using "${DEFAULT_KOKORO_VOICE}"`,
       });
       delete user.name;
     }
@@ -331,7 +330,7 @@ function checkVoiceOutput(raw: Record<string, unknown>, defaults: Record<string,
   if (rate !== undefined && rate > 2 && rate < 50) {
     issues.push({
       path: 'voice.rate',
-      message: `${rate} is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate; using the system rate`,
+      message: `is too slow: with engine = "say", rate is words per minute (try 180), or below 2 for the system rate; using the system rate`,
     });
     delete user.rate;
   }

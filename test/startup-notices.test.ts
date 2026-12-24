@@ -69,10 +69,18 @@ describe('startupNotices', () => {
   });
 
   it('says that the project’s rules are off whenever its settings can’t be read, in ask mode too', () => {
-    for (const field of ['unreadable', 'lostRules'])
+    for (const field of ['unreadable', 'mistakes'])
       for (const oneShot of [false, true]) {
         const s = session({ settings: { [field]: 'settings.toml has a mistake' } });
         expect(startupNotices(s, { oneShot, mcp: [] })).toEqual([['settings.toml has a mistake', 'warn']]);
       }
+  });
+
+  it('says that a rule of --allow doesn’t apply, in ask mode too', () => {
+    for (const oneShot of [false, true]) {
+      const s = session({ cliRules: { allow: ['fake rule'], deny: [] } });
+      const said = [expect.stringMatching(/^--allow has a rule quail can't use, so it doesn't apply/), 'warn'];
+      expect(startupNotices(s, { oneShot, mcp: [] })).toEqual([said]);
+    }
   });
 });

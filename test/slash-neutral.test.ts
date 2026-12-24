@@ -71,12 +71,14 @@ describe('commands without the terminal UI', () => {
       { path: 'ui.mosue', message: 'unknown setting' },
       { path: 'permissions.deny', message: "should be a list (line 2), so it doesn't apply.", rule: true },
     ];
-    const settings = { rules: { allow: [], ask: [], deny: [] }, hooks: [], checks: {}, lostRules: 'In /p, x.' };
-    const { host, calls } = recordingHost({ settings, config } as unknown as Partial<Session>);
+    const settings = { rules: { allow: [], ask: [], deny: [] }, hooks: [], checks: {}, mistakes: 'In /p, x.' };
+    const cliRules = { allow: ['fake rule'] };
+    const { host, calls } = recordingHost({ settings, config, cliRules } as unknown as Partial<Session>);
     expect(await runCommand(host, '/permissions')).toBe('ran');
     expect(calls.said[0].split('\n').filter((l) => l.startsWith('▲'))).toEqual([
       expect.stringMatching(/^▲ In \S*config\.toml, permissions\.deny should be a list \(line 2\).* restart quail\.$/),
       '▲ In /p, x.',
+      expect.stringMatching(/^▲ --allow has a rule quail can't use/),
     ]);
   });
 

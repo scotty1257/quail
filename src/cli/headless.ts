@@ -4,7 +4,7 @@ import { type Draft, readyMessage } from '../agent/ready';
 import type { AgentEvent, Session } from '../agent/session';
 import { namedAsRan } from '../agent/storedcall';
 import { tightenPermissions } from '../privatefs';
-import { projectRulesOff } from '../settings';
+import { runProblems } from '../settings';
 import { shutdown, signalExitCode } from '../shutdown';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
@@ -26,7 +26,7 @@ export async function runHeadless(session: Session, message: Draft, format: Outp
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
   // Mistakes in the rules of your own config.toml are on stderr already, with its other issues (src/cli.tsx).
-  for (const text of [projectRulesOff(session.settings), session.settings.untrusted])
+  for (const text of [...runProblems(session), session.settings.untrusted])
     if (text) process.stderr.write(chalk.hex(theme.warn)(`quail: ${text}\n`));
   const recovered = takeDbRecovery();
   if (recovered) process.stderr.write(chalk.hex(theme.warn)(`quail: ${recovered}\n`));

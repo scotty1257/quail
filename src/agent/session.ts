@@ -49,8 +49,9 @@ import { noteServerSeen } from '../models/seen';
 import { canSandbox } from '../sandbox';
 import {
   loadSettings,
-  projectRulesOff,
+  projectProblem,
   type Rules,
+  readAgain,
   readBlocked,
   runHooks,
   type Settings,
@@ -507,25 +508,22 @@ export class Session {
   }
 
   /**
-   * While a mistake in the project's settings file keeps rules of it off, looks again before each message, so that
-   * fixing the file is all it takes to get its deny and ask rules back. When part of the file already applies, the
-   * second look only adds rules (withAddedRules). Returns the notice to show when something changed. A subagent keeps
-   * the settings its parent handed it.
+   * While the project's settings file has a mistake, looks again before each message, so that fixing the file is all it
+   * takes to get its deny and ask rules back. When part of the file already applies, the second look only adds rules
+   * (withAddedRules). Returns the notice to show when something changed. A subagent keeps the settings its parent
+   * handed it.
    */
   private retrySettings(): AgentEvent | undefined {
     const held = this.settings;
-    const before = projectRulesOff(held);
+    const before = projectProblem(held);
     if (!before || this.ephemeral) return undefined;
     this.reloadSettings();
-    if (held.lostRules) this.settings = withAddedRules(held, this.settings);
-    const now = projectRulesOff(this.settings);
+    const next = this.settings;
+    if (held.mistakes) this.settings = withAddedRules(held, next);
+    const now = projectProblem(this.settings);
     if (now === before) return undefined;
     if (now) return { type: 'notice', text: now };
-    return {
-      type: 'notice',
-      text: "quail has read this project's settings again: its deny and ask rules apply now.",
-      tone: 'info',
-    };
+    return { type: 'notice', text: readAgain(this.settings, next), tone: 'info' };
   }
 
   save() {

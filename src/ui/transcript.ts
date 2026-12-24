@@ -7,7 +7,7 @@ import { type Source, sourcesForItems } from '../interaction/citations';
 import { replayedStep } from '../interaction/replay';
 import { INTERRUPTED, replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
-import { projectRulesOff } from '../settings';
+import { runProblems } from '../settings';
 import { autoModeWarning } from '../startup';
 import { takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
@@ -139,8 +139,7 @@ export function startupNotices(
   if (recovered) out.push([recovered, 'warn']);
   if (o.trusted) out.push([o.trusted, 'ok']);
   // Ask mode says this one too: the rules that are off can be about the web tools it has.
-  const rulesOff = projectRulesOff(s.settings);
-  if (rulesOff) out.push([rulesOff, 'warn']);
+  for (const problem of runProblems(s)) out.push([problem, 'warn']);
   if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
   const autoWarning = autoModeWarning(s);
   if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);

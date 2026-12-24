@@ -221,7 +221,7 @@ describe('a settings.toml with a mistake in its rules', () => {
   it('takes one text for deny or ask as the rule it is', () => {
     const denied = load('[permissions]\ndeny = "run_command(rm *)"\n');
     expect(onRm(denied.s, denied.dir)).toBe('deny');
-    expect(denied.s.lostRules).toBeUndefined();
+    expect(denied.s.mistakes).toBeUndefined();
     const asked = load('[permissions]\nask = "run_command(rm *)"\n');
     expect(onRm(asked.s, asked.dir)).toBe('ask');
   });
@@ -232,9 +232,9 @@ describe('a settings.toml with a mistake in its rules', () => {
     ['[permissions]\ndeny = ["run_command(fake *"]\n', "permissions.deny has a rule quail can't use (line 2; rule 1)"],
   ])('names the file, the setting, the line and what to write: %j', (text, what) => {
     const { s, dir } = load(text);
-    expect(s.lostRules).toContain(`In ${join(dir, '.quail/settings.toml')}, ${what}`);
-    expect(s.lostRules).toMatch(/so (its rules don't|it doesn't) apply\. (Did you mean|Write)/);
-    expect(s.lostRules).not.toMatch(/fake|\/trust/);
+    expect(s.mistakes).toContain(`In ${join(dir, '.quail/settings.toml')}, ${what}`);
+    expect(s.mistakes).toMatch(/so (its rules don't|it doesn't) apply\. (Did you mean|Write)/);
+    expect(s.mistakes).not.toMatch(/fake|\/trust/);
     expect(s.unreadable).toBeUndefined();
   });
 
@@ -253,7 +253,7 @@ describe('a settings.toml with a mistake in its rules', () => {
       const { s, dir } = load(MIXED, trust);
       expect(s.rules).toEqual({ allow: [], deny: ['run_command(rm *)'], ask: [] });
       expect(onRm(s, dir)).toBe('deny');
-      expect(s.lostRules).toMatch(/ASK is not a setting \(line 3\).*permissions\.allow should be a list \(line 4\)/);
+      expect(s.mistakes).toMatch(/ASK is not a setting \(line 3\).*permissions\.allow should be a list \(line 4\)/);
       expect(s.hooks).toHaveLength(trust ? 1 : 0);
       expect(Boolean(s.trustNeeds)).toBe(!trust);
     }
@@ -272,12 +272,125 @@ describe('a settings.toml with a mistake in its rules', () => {
     const s = withAddedRules(held, fixed);
     expect(s.rules).toEqual({ allow: [], deny: ['run_command(rm *)'], ask: ['write_file'] });
     expect(s.hooks).toEqual(held.hooks);
-    expect(s.lostRules).toBeUndefined();
+    expect(s.mistakes).toBeUndefined();
     // Broken outright while being fixed: what the conversation has stays, and the sentence says what is wrong now.
     const broken = withAddedRules(held, load('[permissions]\ndeny = [\n').s);
     expect(broken.rules).toEqual(held.rules);
-    expect(broken.lostRules).toMatch(/can't read/);
+    expect(broken.mistakes).toMatch(/can't read/);
     expect(withAddedRules(broken, fixed).rules.deny).toEqual(['run_command(rm *)']);
+  });
+});
+
+describe('a settings.toml with a mistake in its checks or hooks', () => {
+  const load = (...text: string[]) => {
+    const dir = project({ '.quail/settings.toml': `${text.join('\n')}\n` });
+    return { dir, s: loadSettings(structuredClone(DEFAULTS), dir) };
+  };
+  /** What is said of the file after its name. */
+  const said = (...text: string[]) => {
+    const { dir, s } = load(...text);
+    return s.mistakes?.replace(`In ${join(dir, '.quail/settings.toml')}, `, '');
+  };
+
+  it.each([
+    [
+      ['[checks]', 'verfy = "fake"'],
+      "checks.verfy (line 2) is not a setting, so it doesn't apply. Did you mean `checks.verify`?",
+    ],
+    [
+      ['[checks]', 'afteredit = "fake"'],
+      "checks.afteredit (line 2) is not a setting, so it doesn't apply. Did you mean `checks.afterEdit`?",
+    ],
+    [['[checks]', 'fake_key = "fake"'], "checks.fake_key (line 2) is not a setting, so it doesn't apply."],
+    [
+      ['[checks]', '# verify', 'verify = ["fake"]'],
+      'checks.verify (line 3) should be text, so it doesn\'t apply. Write it as verify = "command".',
+    ],
+    [
+      ['[checks]', 'maxRounds = "fake"'],
+      "checks.maxRounds (line 2) should be a number, so it doesn't apply. Write it as maxRounds = 3.",
+    ],
+    [
+      ['[checks]', 'auto = "test"'],
+      "checks.auto (line 2) works only in your own config.toml, so it doesn't apply here.",
+    ],
+    [
+      ['checks = "fake"'],
+      'checks (line 1) should be a table, so none of its checks run. Write [checks] on a line of its own, with the checks under it.',
+    ],
+    [
+      ['[[checks]]', 'verify = "fake"'],
+      'checks (line 1) should be a table, so none of its checks run. Write [checks] on a line of its own, with the checks under it.',
+    ],
+    [['[check]', 'verify = "fake"'], 'check (line 1) is not a setting, so nothing in it runs. Did you mean [checks]?'],
+  ])('names the check, the line and what to write: %j', (text, sentence) => {
+    expect(said(...text)).toBe(sentence);
+  });
+
+  const HOOK = ['[[hooks]]', 'event = "Stop"', 'command = "fake"'];
+  it.each([
+    [
+      ['[[hooks]]', 'event = "Stop"', 'comand = "fake"'],
+      "hooks[0] (line 1) needs a `command` string; this hook doesn't run.",
+    ],
+    [
+      [...HOOK, '[[hooks]]', 'event = "fake"', 'command = "fake"'],
+      "hooks[1].event (line 5) must be one of PreToolUse, PostToolUse, UserPromptSubmit, Stop; this hook doesn't run.",
+    ],
+    [
+      ['[[hooks]]', 'command = "fake"'],
+      "hooks[0].event (line 1) must be one of PreToolUse, PostToolUse, UserPromptSubmit, Stop; this hook doesn't run.",
+    ],
+    [
+      [...HOOK, 'timeout = "fake"'],
+      'hooks[0].timeout (line 4) should be a number of seconds above 0, such as 30; using the default (60).',
+    ],
+    [
+      [...HOOK, 'match = "fake("'],
+      'hooks[0].match (line 4) is not a valid regular expression (Unterminated group), so the hook applies to every tool.',
+    ],
+    [[...HOOK, 'matcher = "fake"'], 'hooks[0].matcher (line 4) unknown hook setting — did you mean `match`?'],
+    [[...HOOK, '"fake\\u001b" = 1'], 'hooks[0]."fake\\u001b" (line 1) unknown hook setting.'],
+    [
+      ['[hooks]', 'event = "Stop"', 'command = "fake"'],
+      'hooks (line 1) should be a list of tables, so no hook in it runs. Write [[hooks]] on a line of its own above each hook.',
+    ],
+    [
+      ['[[hook]]', 'event = "Stop"', 'command = "fake"'],
+      'hook (line 1) is not a setting, so nothing in it runs. Did you mean [[hooks]]?',
+    ],
+  ])('names the hook, the line and what to write: %j', (text, sentence) => {
+    expect(said(...text)).toBe(sentence);
+  });
+
+  it('says nothing of a file without mistakes, or of the other tables config.toml has', () => {
+    const checks = ['[checks]', 'afterEdit = "a"', 'verify = ""', 'maxRounds = 2'];
+    const hook = ['[[hooks]]', 'event = "PreToolUse"', 'match = "edit_file|mcp_.*"', 'command = "a"', 'timeout = 5'];
+    expect(said(...checks, ...hook, 'failClosed = true', '[tools]', 'surface = "core"')).toBeUndefined();
+  });
+
+  it('says the rules first, and at most ten mistakes', () => {
+    const text = ['[permissions]', 'DENY = ["fake"]', ...Array(12).fill(['[[hooks]]', 'fake = "fake"']).flat()];
+    const mistakes = said(...text) ?? '';
+    expect(mistakes).toMatch(/^permissions\.DENY is not a setting/);
+    expect(mistakes.match(/\(line \d+\)/g)).toHaveLength(10);
+  });
+
+  it('is said before and after /trust, and what is right in the file runs only after it', () => {
+    const { dir, s } = load('[checks]', 'verify = "fake"', 'afterEdit = 5', ...HOOK, 'timeout = 0');
+    expect(s.mistakes).toMatch(/checks\.afterEdit \(line 3\).*hooks\[0\]\.timeout \(line 7\)/);
+    expect([s.hooks, s.checks.verify]).toEqual([[], '']);
+    expect(trustedSummary(trustProject(dir), dir)).toContain('hooks[0].timeout (line 7)');
+    const after = loadSettings(structuredClone(DEFAULTS), dir);
+    expect(after.mistakes).toBe(s.mistakes);
+    expect([after.hooks.length, after.checks.verify]).toEqual([1, 'fake']);
+  });
+});
+
+describe('a rule of --allow that quail can’t use', () => {
+  it('is not among the rules, and the others are', () => {
+    const { rules } = loadSettings(structuredClone(DEFAULTS), project(), { allow: ['fake rule', 'read_file', ''] });
+    expect(rules.allow).toEqual(['read_file']);
   });
 });
 

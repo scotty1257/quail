@@ -39,7 +39,7 @@ import {
   scheduleCapture,
 } from '../memory/capture';
 import { createSession } from '../modes';
-import { rulesOff } from '../settings';
+import { settingsProblems } from '../settings';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
@@ -496,20 +496,20 @@ export class SessionHost {
     if (params.today)
       return ok<'session.open'>(reply, () => {
         linkViewer();
-        this.tellRulesOff(live);
+        this.tellSettingsProblems(live);
         this.startBriefing(live);
       });
     if (!resumed)
       return ok<'session.open'>(reply, () => {
         linkViewer();
-        this.tellRulesOff(live);
+        this.tellSettingsProblems(live);
       });
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok<'session.open'>({ ...reply, resumed: true }, () => {
       linkViewer();
       this.replayInto(live);
-      this.tellRulesOff(live);
+      this.tellSettingsProblems(live);
       if (live.queue.length) this.emitController(live, undefined, queueFrame(live));
     });
   }
@@ -815,20 +815,20 @@ export class SessionHost {
         ? { showChanges: () => effect({ effect: 'open', surface: 'changes' }) }
         : {}),
       replaceSession: (next) => {
-        const told = rulesOff(live.session);
+        const told = settingsProblems(live.session);
         live.session = next;
         // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
         this.viewer?.follow(next.viewer3d);
         this.mockups?.follow(next.mockups);
         this.statusChanged(live);
-        this.tellRulesOff(live, told);
+        this.tellSettingsProblems(live, told);
         this.toolsReplaced?.();
       },
       clearConversation: () => this.clearConversation(live),
       resetTranscript: async (how = 'replay') => {
         this.emitController(live, undefined, { kind: 'transcript.reset' });
         if (how === 'replay') this.replayInto(live);
-        this.tellRulesOff(live);
+        this.tellSettingsProblems(live);
       },
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => void this.startTurn(live, { text, images: o?.images }),
@@ -963,12 +963,12 @@ export class SessionHost {
   }
 
   /**
-   * Says which permission rules a mistake in a settings file keeps off, apart from what clients were `told` already. A
-   * client shows no other sign of it, so this follows every start of a transcript: the open, and each reset, which
-   * takes the earlier notices away.
+   * Says what a mistake in a settings file keeps from applying, apart from what clients were `told` already. A client
+   * shows no other sign of it, so this follows every start of a transcript: the open, and each reset, which takes the
+   * earlier notices away.
    */
-  private tellRulesOff(live: Live, told: string[] = []): void {
-    for (const text of rulesOff(live.session))
+  private tellSettingsProblems(live: Live, told: string[] = []): void {
+    for (const text of settingsProblems(live.session))
       if (!told.includes(text)) this.emitEvent(live, undefined, { type: 'notice', text });
   }
 
@@ -1059,7 +1059,7 @@ export class SessionHost {
     const saved = live.turn ? withoutOpenCalls(messages) : messages;
     const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
       ...replayFrames(saved, session.tools, numbering.turns),
-      ...rulesOff(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
+      ...settingsProblems(session).map((text) => ({ body: { event: { type: 'notice', text } } })),
       ...holding,
       ...waiting,
     ];

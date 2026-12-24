@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { CONFIG_TEMPLATE, loadConfig, parseConfigText } from '../src/config';
-import { settingLine } from '../src/config/rules';
+import { flagProblem, settingLine } from '../src/config/rules';
 
 /*
  * Mistakes in [permissions] that parse and would otherwise drop a rule without a word (#475). config.toml and a
@@ -142,6 +142,34 @@ describe('what is no mistake', () => {
   });
 });
 
+describe('the rules of --allow and --deny', () => {
+  it('say nothing when each can apply', () => {
+    expect(flagProblem('--deny', undefined)).toBeUndefined();
+    expect(flagProblem('--deny', ['read_file', 'run_command(rm *)', 'mcp_fs_*'])).toBeUndefined();
+  });
+
+  it.each(['fake rule', 'run_command(fake', 'read_file,write_file', '', ' ', 'run_command(fake), read_file(fake)'])(
+    'say what to write, and not what was written: %j',
+    (rule) => {
+      expect(flagProblem('--deny', [rule])).toBe(
+        '--deny has a rule quail can\'t use, so quail did not start. Write each rule as "tool" or "tool(pattern)", in a flag of its own: --deny "run_command(rm *)".',
+      );
+      expect(flagProblem('--allow', [rule])).toBe(
+        '--allow has a rule quail can\'t use, so it doesn\'t apply. Write each rule as "tool" or "tool(pattern)", in a flag of its own: --allow "run_command(npm test*)".',
+      );
+    },
+  );
+
+  it('say which of several flags it is', () => {
+    expect(flagProblem('--deny', ['read_file', 'fake rule'])).toContain(
+      "a rule quail can't use (rule 2), so quail did",
+    );
+    expect(flagProblem('--allow', ['fake rule', 'read_file', ''])).toContain(
+      "has rules quail can't use (rules 1 and 3), so they don't apply. Write",
+    );
+  });
+});
+
 describe('settingLine', () => {
   const at = (path: (string | number)[], ...text: string[]) => settingLine(lines(...text), path);
   it('finds the statement, not a comment, a text or another table that has the name', () => {
@@ -160,6 +188,23 @@ describe('settingLine', () => {
     expect(at(['a', 'deny'], ...text)).toBe(6);
     expect(at(['b', 'deny'], ...text)).toBe(8);
     expect(at(['c', 'deny'], ...text)).toBeUndefined();
+  });
+  it('finds a table of a list by its place in it', () => {
+    const text = [
+      '[[hooks]]',
+      'event = "a"',
+      '',
+      '[[hooks]] # 1',
+      'event = "b"',
+      '[x]',
+      'hooks = [',
+      '{ a = 1 },',
+      ']',
+    ];
+    expect(at(['hooks', 0], ...text)).toBe(1);
+    expect(at(['hooks', 1], ...text)).toBe(4);
+    expect(at(['hooks', 1, 'event'], ...text)).toBe(5);
+    expect(at(['x', 'hooks', 0], ...text)).toBe(7);
   });
   it('counts lines that end the Windows way', () => {
     expect(settingLine('[a]\r\n\r\ndeny = 3\r\n', ['a', 'deny'])).toBe(3);
