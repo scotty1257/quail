@@ -72,6 +72,15 @@ describe('parseFieldInput', () => {
       error: 'Name a model, such as local/ornith-35b-gguf.',
     });
   });
+  it.each(['models.code', 'models.heavy', 'models.agent'])('rejects a name with spaces for %s', (key) => {
+    const refusal = {
+      ok: false,
+      error: 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.',
+    };
+    for (const name of ['bad model name', 'local/old local/new', 'a\tb'])
+      expect(parseFieldInput(field(key), name)).toEqual(refusal);
+    expect(parseFieldInput(field(key), ' openrouter/qwen/qwen3-coder:free ')).toMatchObject({ ok: true });
+  });
   it("accepts an empty subagent model, which means the session's own model", () => {
     expect(parseFieldInput(field('models.agent'), '')).toEqual({ ok: true, value: '' });
   });

@@ -65,6 +65,15 @@ describe('the settings page keys', () => {
     expect(done.state.draft).toBeUndefined();
   });
 
+  it('empties the draft on ctrl+u, so a new model name is not added to the old one', () => {
+    const cursor = indexOf('models.chat');
+    let state: PageState = { cursor, draft: 'local/old', message: { text: 'no', tone: 'error' } };
+    state = pageKey(state, { input: 'u', ctrl: true }, CONFIG_FIELDS, current).state;
+    expect(state).toEqual({ cursor, draft: '' });
+    state = pageKey(state, { input: 'local/new' }, CONFIG_FIELDS, current).state;
+    expect(pageKey(state, { input: '', enter: true }, CONFIG_FIELDS, current).save?.value).toBe('local/new');
+  });
+
   it('keeps editing with an error message when the draft does not fit the field', () => {
     const cursor = indexOf('maxSteps');
     const result = pageKey({ cursor, draft: 'abc' }, { input: '', enter: true }, CONFIG_FIELDS, current);

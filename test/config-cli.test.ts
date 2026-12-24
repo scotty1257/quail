@@ -59,6 +59,14 @@ describe('quail config set', () => {
     expect(readFileSync(file(), 'utf8')).toBe('maxSteps = 12\n');
   });
 
+  it('refuses a model name with spaces, which /model would refuse, and leaves the file as it was', () => {
+    writeFileSync(file(), '[models]\ncode = "local/a"\n');
+    run('set', 'models.code', 'bad model name');
+    expect(errors.join('\n')).toContain('A model name has no spaces.');
+    expect(process.exitCode).toBe(1);
+    expect(readFileSync(file(), 'utf8')).toBe('[models]\ncode = "local/a"\n');
+  });
+
   it('asks for a key and a value when either is missing', () => {
     run('set', 'maxSteps');
     expect(errors.join('\n')).toContain('Usage: quail config get <key> | quail config set <key> <value>');

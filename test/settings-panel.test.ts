@@ -54,6 +54,13 @@ async function mount(path: string, onClose = vi.fn()) {
 }
 
 describe('the settings panel', () => {
+  it('names ctrl+u while a field is being edited', async () => {
+    const { stdin, text, app } = await mount(tempConfig(''));
+    stdin.write(ENTER);
+    await vi.waitFor(() => expect(text()).toContain('enter save · ctrl+u clear · esc cancel'), 4000);
+    app.unmount();
+  });
+
   it('draws the title and the Models heading on the first frame', async () => {
     const { text, app } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     expect(text()).toContain('Settings');

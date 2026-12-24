@@ -81,7 +81,7 @@ export function SettingsPanel({
         <Text color={state.message.tone === 'ok' ? theme.ok : theme.err}>{state.message.text}</Text>
       ) : null}
       <Text color={theme.faint}>
-        {editing ? 'enter save · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close'}
+        {editing ? 'enter save · ctrl+u clear · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close'}
       </Text>
     </Panel>
   );

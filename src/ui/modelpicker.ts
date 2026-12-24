@@ -192,6 +192,8 @@ const pop = (s: PickerState, message?: Message): PickerState => ({ ...s, stack: 
 const step = (key: PickerKey): -1 | 1 | undefined =>
   key.up || (key.ctrl && key.input === 'p') ? -1 : key.down || (key.ctrl && key.input === 'n') ? 1 : undefined;
 const wrap = (i: number, n: number) => (n ? (i + n) % n : 0);
+/** Ctrl+u, which empties what was typed, as it does in the prompt box. */
+const clears = (key: PickerKey) => !!key.ctrl && key.input === 'u';
 /** A key that types text: printable, without ctrl or meta. */
 const typed = (key: PickerKey) =>
   !!key.input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(key.input);
@@ -272,6 +274,7 @@ function listKey(state: PickerState, view: Extract<View, { name: 'list' }>, key:
     };
   }
   if (key.backspace) return set({ filter: view.filter.slice(0, -1), cursor: 0 });
+  if (clears(key)) return set({ filter: '', cursor: 0 });
   if (!view.filter && /^[1-9]$/.test(key.input) && Number(key.input) <= shown.length)
     return choose(state, shown[Number(key.input) - 1], '');
   if (typed(key)) return set({ filter: view.filter + key.input, cursor: 0 });
@@ -314,6 +317,7 @@ function queryKey(state: PickerState, view: Extract<View, { name: 'query' }>, ke
     };
   }
   if (key.backspace) return { state: replaceTop(state, { ...view, draft: view.draft.slice(0, -1) }) };
+  if (clears(key)) return { state: replaceTop(state, { ...view, draft: '' }) };
   if (typed(key)) return { state: replaceTop(state, { ...view, draft: view.draft + key.input }) };
   return { state };
 }

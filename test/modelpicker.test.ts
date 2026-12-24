@@ -195,6 +195,13 @@ describe('Find', () => {
     );
   });
 
+  it('empties the search, and the list’s filter, on ctrl+u', () => {
+    const CTRL_U = { input: 'u', ctrl: true };
+    const query = press(start(), { input: '', up: true }, ENTER, ...'ornith', CTRL_U, ...'qwen');
+    expect(top(query.state)).toEqual({ name: 'query', draft: 'qwen' });
+    expect(top(press(start(), ...'tiny', CTRL_U).state)).toMatchObject({ name: 'list', filter: '' });
+  });
+
   it('ignores an empty query and a stale answer', () => {
     const q = press(start(), { input: '', up: true }, ENTER, ' ', ENTER);
     expect(q.effects).toEqual([]);

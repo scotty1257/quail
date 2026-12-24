@@ -546,6 +546,8 @@ describe('settings', () => {
     expect(unknown.ok === false && unknown.error.code).toBe('invalid');
     const bad = await call('config.set', { key: 'maxSteps', value: 'many' });
     expect(bad.ok === false && bad.error.code).toBe('invalid');
+    const spaced = await call('config.set', { key: 'models.code', value: 'bad model name' });
+    expect(spaced.ok === false && spaced.error.message).toContain('A model name has no spaces.');
   });
 
   it('an operator client may set autoApprove and local.port; a browser client still may not', async () => {

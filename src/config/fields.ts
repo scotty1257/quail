@@ -589,6 +589,8 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if (typeof value !== 'string') return 'Use text.';
   if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
     return 'Name a model, such as local/ornith-35b-gguf.';
+  if (field.key.startsWith('models.') && /\s/.test(value.trim()))
+    return 'A model name has no spaces. Use one from /model, such as local/ornith-35b-gguf.';
   if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';
   return undefined;
 }

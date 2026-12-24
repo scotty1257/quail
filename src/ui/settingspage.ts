@@ -108,6 +108,7 @@ function draftKey(state: PageState, key: PageKey, fields: ConfigField[]): PageRe
   if (key.escape) return { state: { cursor } };
   if (key.enter) return submitDraft(cursor, draft, fields[cursor]);
   if (key.backspace) return { state: { cursor, draft: draft.slice(0, -1) } };
+  if (key.ctrl && key.input === 'u') return { state: { cursor, draft: '' } };
   if (isTyping(key)) return { state: { cursor, draft: draft + key.input } };
   return { state };
 }

@@ -730,6 +730,9 @@ export function Select<T>({
     } else if (key.backspace || key.delete) {
       setFilter((f) => f.slice(0, -1));
       setI(0);
+    } else if (key.ctrl && input === 'u') {
+      setFilter('');
+      setI(0);
     } else if (digit !== undefined) onSelect(shown[digit].value);
     else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
       setFilter((f) => f + input);
