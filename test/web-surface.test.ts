@@ -22,7 +22,9 @@ vi.mock('../src/engine/hub', async () => {
     },
   };
 });
-vi.mock('../src/web/server', () => ({ startWebServer: async () => ({ close: () => {} }) }));
+vi.mock('../src/web/server', () => ({
+  startWebServer: async () => ({ address: () => ({ port: 4319 }), close: () => {} }),
+}));
 vi.mock('../src/store/db', () => ({ closeDb: () => {} }));
 vi.mock('../src/shutdown', () => ({ stopOnSignals: () => {} }));
 
@@ -33,9 +35,11 @@ it('quail web is worded for the browser before it opens a conversation', async (
     expect(surface()).toBe('terminal');
     await webCommand(structuredClone(DEFAULTS), {
       rest: [],
-      values: { origin: 'http://localhost:4318', port: '4318' },
+      values: { origin: 'http://localhost:4318', port: '0' },
     } as unknown as CliArgs);
     expect(seen.hub).toBe('web');
+    // The port the server listens on, which with --port 0 is not the one that was asked for.
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(':4319,'));
   } finally {
     log.mockRestore();
     vi.unstubAllEnvs();
