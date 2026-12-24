@@ -90,13 +90,14 @@ export function fakePage(): MountedPage {
     async press(name, nth = 0) {
       const control = controls(name)[nth];
       if (!control) throw new Error(`no control named ${name}`);
+      const timeStamp = await win.read(); // a card takes no click from before it could be read
       await settled(() => {
         control.focus();
-        control.dispatchEvent(new FakeEvent('click'));
+        control.dispatchEvent(new FakeEvent('click', { timeStamp }));
       });
     },
     async key(key, repeat = false) {
-      const event = new FakeEvent('keydown', { key, repeat });
+      const event = new FakeEvent('keydown', { key, repeat, timeStamp: await win.read() });
       await settled(() => void active().dispatchEvent(event));
       return event;
     },
