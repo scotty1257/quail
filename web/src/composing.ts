@@ -155,7 +155,8 @@ export interface ComposerController {
   type: (text: string, caret?: number) => void;
   /**
    * Enter or Send: the box empties at once, and the line goes, to wait its turn while another runs. A picture still on
-   * its way into the box is waited for, and what does not fit one message stays in the box with the reason.
+   * its way into the box is waited for, and what does not fit one message stays in the box with the reason. So does a
+   * message whose picture was refused only a moment ago, once.
    */
   submit: () => Promise<void>;
   /**
@@ -250,6 +251,12 @@ export const TEXT_TOO_LONG =
 export const PICTURES_TOO_LARGE =
   'These pictures do not fit in one message with this text. Remove one, or send the text on its own first.';
 
+/**
+ * How long a refusal is on the page before the owner is taken to have seen it, in ms. Sooner than that, they pressed
+ * Enter for a message with the picture in it, as they did when it was still being read.
+ */
+const SEEN_AFTER_MS = 1000;
+
 /** Counts the lines sent on this page, so messages that fail together come back in the order they were typed. */
 let lines = 0;
 
@@ -292,6 +299,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   };
   /** Counts the Enters that waited for pictures and what stopped one, so each knows whether it still holds. */
   let enters = 0;
+  /** When a file was last said not to be attached, and where, until an Enter has been held for it (refusedUnseen). */
+  let lastRefusal: { sessionId?: string; at: number } | undefined;
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -492,14 +501,27 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     if (diverted && edit === edits && !disposed) joinBox(late);
     else join(late);
     const refusal = refusalLine(refused);
-    if (refusal) complain(refusal, PICTURE_UNATTACHED);
-    return refusal === undefined;
+    if (!refusal) return true;
+    complain(refusal, PICTURE_UNATTACHED);
+    lastRefusal = { sessionId: ctx.sessionId, at: Date.now() };
+    return false;
   }
 
   /** Gives the room of a picture that was removed to the ones made smaller beside it. An Enter waits for it. */
   function shareAgain() {
     if (!snap.attached.some((a) => a.whole)) return;
     void awaited(makeRoom([], messageRoom()).then(() => true));
+  }
+
+  /**
+   * Whether an Enter comes too soon after a picture was refused to have been pressed for the message without it. It is
+   * held once: the reason is on the page, which a send would clear, and the next Enter goes.
+   */
+  function refusedUnseen(): boolean {
+    const refusal = lastRefusal;
+    lastRefusal = undefined;
+    if (!refusal || refusal.sessionId !== ctx.sessionId || keepsImages()) return false;
+    return Date.now() - refusal.at < SEEN_AFTER_MS;
   }
 
   /**
@@ -585,9 +607,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async submit() {
       // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
       if (snap.waiting || ctx.held || !snap.text.trim()) return;
+      if (refusedUnseen()) return;
       const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
-      if (waits && !(await waitToSend())) return;
-      await sendBox();
+      if (!waits || (await waitToSend())) return sendBox();
+      // An Enter that waited while the picture was refused has been held for it already.
+      lastRefusal = undefined;
     },
 
     stopSending,

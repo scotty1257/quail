@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
 import {
   type ComposerContext,
@@ -909,6 +909,61 @@ describe('pictures larger than a message', () => {
     expect(a.whole).toBeDefined();
     p.c.replaceAttachment(a.id, { name: 'marked.png', mime: 'image/png', data: 'iVBORw0KGgoM' });
     expect(p.snap().attached[0].whole).toBeUndefined();
+  });
+});
+
+describe('an Enter pressed just after a picture was refused', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A box with words, and a file that was refused a moment ago. */
+  async function refused(o: Parameters<typeof composer>[0] = {}) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const p = composer(o);
+    p.c.type('look at this');
+    await p.c.attach([file('shot.png'), file('data.csv', 'text/csv')]);
+    expect(p.errors).toHaveLength(1);
+    return p;
+  }
+
+  it('is held once, since the owner had no time to read it, and the next one sends the message once', async () => {
+    const p = await refused();
+    await p.c.submit();
+    expect(p.calls).toEqual([]);
+    expect(p.snap()).toMatchObject({ text: 'look at this', waiting: false, sends: 0 });
+    expect(p.snap().attached.map((a) => a.name)).toEqual(['shot.png']);
+    await p.c.submit();
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([[pngNamed('shot.png')]]);
+    expect(p.errors).toHaveLength(1);
+  });
+
+  it('sends at once when the refusal has been on the page for a while', async () => {
+    const p = await refused();
+    vi.setSystemTime(Date.now() + 1500);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it('sends at once what the refusal is not about: a command that takes no pictures, or another conversation', async () => {
+    const command = await refused();
+    command.c.type('/help');
+    await command.c.submit();
+    expect(command.sent('command.invoke')).toHaveLength(1);
+    const elsewhere = await refused();
+    elsewhere.c.setContext({ sessionId: 's2', held: false, queue: [] });
+    await elsewhere.c.submit();
+    expect(elsewhere.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it('was held already when it was waiting as the picture was refused', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const p = composer();
+    p.c.type('look at this');
+    const attaching = p.c.attach([file('data.csv', 'text/csv')]);
+    await Promise.all([attaching, p.c.submit()]);
+    expect(p.calls).toEqual([]);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
   });
 });
 

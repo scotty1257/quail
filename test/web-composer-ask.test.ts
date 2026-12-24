@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { ASK_KEPT_MS, type ComposerAsk, ComposerAsks, composerAskStep } from '../web/src/composerask';
 
 describe('composerAskStep', () => {
+  it('stops a waiting message without a word to the keyboard, whatever voice and home do', () => {
+    for (const o of [
+      { voice: true, held: false },
+      { voice: false, held: true },
+    ])
+      expect(composerAskStep('stopSending', o)).toBe('stopSending');
+  });
+
   it('focuses the box for a focus ask', () => {
     expect(composerAskStep('focus', { voice: true, held: false })).toBe('focus');
     expect(composerAskStep('focus', { voice: false, held: true })).toBe('focus');
@@ -48,6 +56,15 @@ describe('ComposerAsks', () => {
     const later: ComposerAsk[] = [];
     asks.listen(taking(later));
     expect(later).toEqual([]);
+  });
+
+  it('never keeps a Stop, which would stop a message sent later in another box', () => {
+    const asks = new ComposerAsks(clock().now);
+    asks.ask('focus');
+    asks.ask('stopSending');
+    const seen: ComposerAsk[] = [];
+    asks.listen(taking(seen));
+    expect(seen).toEqual(['focus']);
   });
 
   it("drops a kept ask once it is stale, so a later page doesn't start dictating out of nowhere", () => {

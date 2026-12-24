@@ -126,6 +126,15 @@ describe('@mentions from a client of the hub', () => {
     expect(sent()).toContain('<skipped path="notes.md">a deny rule in your permissions covers it</skipped>');
   });
 
+  it('says to the owner, too, what was left out, on a retry as well', async () => {
+    const c = await conversation();
+    await c.say('sum up @notes.md and @gone.md');
+    const said = 'Not attached: gone.md (not found in the project)';
+    expect(c.notices()).toEqual([said]);
+    await c.turn('command.invoke', { line: '/retry' });
+    expect(c.notices()).toEqual([said, 'Retrying.', said]);
+  });
+
   it.each([
     ['by its path', () => `@${join(outside, 'key.txt')}`],
     [

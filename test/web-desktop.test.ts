@@ -136,8 +136,11 @@ describe('commandAction', () => {
   const pending = { decisionId: 'd1', choices: ['no', 'yes'] };
   const view = { sessionId: 's1', cwd: '/work/app', pending };
 
-  it('stops the open conversation', () => {
-    expect(commandAction({ kind: 'stop' }, view)).toEqual({ request: ['turn.interrupt', { sessionId: 's1' }] });
+  it('stops the open conversation, and a message that waits for its pictures', () => {
+    expect(commandAction({ kind: 'stop' }, view)).toEqual({
+      request: ['turn.interrupt', { sessionId: 's1' }],
+      composer: 'stopSending',
+    });
     expect(commandAction({ kind: 'stop' }, {})).toBeUndefined();
   });
 
@@ -261,7 +264,7 @@ describe('runCommand', () => {
     runCommand({ kind: 'settings' }, {}, h);
     await tick();
     expect(shown).toEqual([]);
-    expect(went).toEqual([{ page: 'settings' }]);
+    expect(went).toEqual(['composer stopSending', { page: 'settings' }]);
   });
 });
 

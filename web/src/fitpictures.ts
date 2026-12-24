@@ -1,10 +1,20 @@
-import { type Attachment, base64Bytes, base64Length, modelsRead, shareRoom, sharesLength } from './attachment';
+import { metadataSize, photoTurn, withMetadataOf } from '../../src/util/exif';
+import {
+  type Attachment,
+  base64Bytes,
+  base64Length,
+  bytesBase64,
+  modelsRead,
+  shareRoom,
+  sharesLength,
+  sniffMime,
+} from './attachment';
 
 /*
  * Making a message's pictures fit one frame together, in types models read. A picture that fits is sent byte for byte;
  * one that does not is made smaller, from the file it came as, into its share of the frame (shareRoom). One of another
- * type (an SVG, a HEIC photo) is converted first, whatever its size. The canvas work is in picturecanvas.ts, so this
- * runs in a test without a browser.
+ * type (an SVG, a HEIC photo) is converted first, whatever its size, and a photo that lies on its side is turned. The
+ * canvas work is in picturecanvas.ts, so this runs in a test without a browser.
  */
 
 /**
@@ -60,7 +70,7 @@ export async function fitTogether(
   let coming: Attachment[] = [];
   const [alone] = shareRoom([{ size: room }], room);
   for (const a of added) {
-    const readable = modelsRead(a.data) ? a : await encodedAgain(a, alone, shrink);
+    const readable = modelsRead(a.data) ? await upright(a, alone, shrink) : await encodedAgain(a, alone, shrink);
     if (readable) coming.push(readable);
     else refused.push({ name: a.name, why: 'unreadable' });
   }
@@ -117,6 +127,22 @@ async function encodedAgain(a: Attachment, room: number, shrink: Shrink): Promis
   const whole = a.whole ?? { mime: a.mime, file: new Blob([base64Bytes(a.data)], { type: a.mime }) };
   const made = await shrink(whole.file, whole.mime, room).catch(() => undefined);
   return made && { ...a, ...made, whole: { ...whole, room } };
+}
+
+/**
+ * A photo that fits and whose EXIF tag says to turn it, turned: model servers read its pixels and not the tag
+ * (src/util/exif.ts). Its metadata stays, which a canvas would drop, and the copy takes the photo's place, since a
+ * picture made from it later is upright too. Any other picture is the same object, and so is one the browser can't
+ * turn. One too large to fit is not turned here: what makes it smaller draws it upright.
+ */
+async function upright(a: Attachment, room: number, shrink: Shrink): Promise<Attachment> {
+  const mime = 'image/jpeg';
+  if (sniffMime(a.data) !== mime || a.data.length > room) return a;
+  const photo = base64Bytes(a.data);
+  if (photoTurn(photo) === 1) return a;
+  const spare = room - base64Length(metadataSize(photo));
+  const turned = await shrink(new Blob([photo], { type: mime }), mime, spare).catch(() => undefined);
+  return turned ? { ...a, mime, data: bytesBase64(withMetadataOf(photo, base64Bytes(turned.data))) } : a;
 }
 
 /** What the page says about files that were not attached; undefined when all were. */

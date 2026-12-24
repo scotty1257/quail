@@ -778,8 +778,12 @@ export function Composer({
   // mic as its button does. Listening again when voice arrives takes a dictation ask that waited for it.
   const onAsk = useRef<(ask: ComposerAsk) => boolean>(() => false);
   onAsk.current = (ask) => {
-    area.current?.focus();
     const step = composerAskStep(ask, { voice, held });
+    if (step === 'stopSending') {
+      composer.stopSending();
+      return true;
+    }
+    area.current?.focus();
     if (step === 'dictate') dictation.toggle();
     return step !== 'wait';
   };

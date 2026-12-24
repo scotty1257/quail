@@ -304,7 +304,10 @@ export interface CommandAction {
 export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
   switch (c.kind) {
     case 'stop':
-      return view.sessionId ? { request: ['turn.interrupt', { sessionId: view.sessionId }] } : undefined;
+      // As the Stop button does: a stopped turn starts nothing after it, a message that waits for its pictures neither.
+      return view.sessionId
+        ? { request: ['turn.interrupt', { sessionId: view.sessionId }], composer: 'stopSending' }
+        : undefined;
     case 'allowOnce':
       return view.allowHeld || asksQuestion(view) ? undefined : answerAction(view, 'yes');
     case 'decline':

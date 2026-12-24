@@ -1,7 +1,9 @@
 import { act, createElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { composerAsks } from '../web/src/composerask';
 import { createComposer } from '../web/src/composing';
+import { type CommandHandlers, runCommand } from '../web/src/desktop';
 import type { Draft } from '../web/src/draft';
 import { createErrorLine } from '../web/src/errorline';
 import { catchDroppedFiles } from '../web/src/filedrop';
@@ -713,6 +715,16 @@ describe('the message box on the page', () => {
   });
 
   describe('with a message that waits for its pictures', () => {
+    /** The app's menu as main.tsx wires it to the page, as far as Stop goes. */
+    const menu: CommandHandlers = {
+      request: async () => ({}),
+      composer: (ask) => composerAsks.ask(ask),
+      fail: (message) => expect.unreachable(message),
+      go: () => {},
+      reveal: () => {},
+      open: async () => {},
+    };
+
     /** A box with one picture and words, and Enter pressed while a second picture is read. */
     async function waiting(props: Record<string, unknown> = {}) {
       vi.useFakeTimers();
@@ -764,6 +776,16 @@ describe('the message box on the page', () => {
       expect(stop.textContent).toBe('Don’t send');
       await act(async () => void stop.dispatchEvent(new FakeEvent('click', {})));
       expect(p.line()).toBeNull();
+      await p.read();
+      expect(p.sent()).toBe(false);
+      expect(p.box.value).toBe('look at these');
+    });
+
+    it('stops with the turn when the app’s menu stops it, and leaves the focus where it is', async () => {
+      const p = await waiting({ busy: true });
+      p.box.blur();
+      await act(async () => runCommand({ kind: 'stop' }, { sessionId: 's1' }, menu));
+      expect(win.document.activeElement).not.toBe(p.box);
       await p.read();
       expect(p.sent()).toBe(false);
       expect(p.box.value).toBe('look at these');

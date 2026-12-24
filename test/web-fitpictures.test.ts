@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
+import { photoTurn } from '../src/util/exif';
 import {
   type Attachment,
   attachmentFrom,
@@ -18,6 +19,7 @@ import {
   vectorSize,
 } from '../web/src/attachment';
 import { fitTogether, LEAST_SHARE, refusalLine, type Shrink } from '../web/src/fitpictures';
+import { exif, PHOTO, taggedPhoto, withApp1 } from './fake-photo';
 
 /** A picture of `chars` base64 characters that starts as a PNG or a JPEG does. */
 const picture = (name: string, chars: number, start = 'iVBORw0KGgo'): Attachment =>
@@ -187,6 +189,56 @@ describe('fitting pictures in one message', () => {
     // Alone and too large with nothing to leave out.
     const alone = await fitTogether([picture('big.gif', 1_200_000, 'R0lGOD')], [], room, shrink);
     expect(alone.fits).toBe(false);
+  });
+});
+
+describe('a photo whose EXIF tag says to turn it', () => {
+  const attach = (photo: Buffer, name = 'IMG_1.jpg') => attachmentFrom(photo.toString('base64'), 0, name);
+  /** A stand-in for the canvas, which draws a photo upright and leaves its metadata behind. */
+  function turner() {
+    const asked: { mime: string; room: number }[] = [];
+    const shrink: Shrink = async (_, mime, room) => {
+      asked.push({ mime, room });
+      return { mime: 'image/jpeg', data: PHOTO.toString('base64') };
+    };
+    return { shrink, asked };
+  }
+
+  it('is turned as it is attached, since model servers ignore the tag, and keeps its metadata', async () => {
+    const { shrink, asked } = turner();
+    const [photo, plain] = [attach(taggedPhoto(6)), attach(taggedPhoto(1), 'plain.jpg')];
+    const { added, refused } = await fitTogether([], [photo, plain], room, shrink);
+    expect(refused).toEqual([]);
+    // Only the one that lies on its side is touched.
+    expect(asked).toHaveLength(1);
+    expect(added[1]).toBe(plain);
+    expect(added[0]).toMatchObject({ id: photo.id, name: 'IMG_1.jpg', mime: 'image/jpeg' });
+    const sent = Buffer.from(added[0].data, 'base64');
+    expect(photoTurn(sent)).toBe(1);
+    expect(sent).toEqual(withApp1(PHOTO, exif(1)));
+    // The upright copy is the picture now: nothing is left to turn or to grow back from.
+    expect(added[0]).not.toHaveProperty('whole');
+  });
+
+  it('leaves the turned copy room for its metadata', async () => {
+    const { shrink, asked } = turner();
+    const photo = attach(taggedPhoto(8));
+    await fitTogether([], [photo], room, shrink);
+    expect(asked[0].room).toBeLessThanOrEqual(room - base64Length(exif(8).length));
+  });
+
+  it('is made smaller like any other when it is too large, without being turned first', async () => {
+    const { shrink, asked } = shrinker();
+    const large = attach(Buffer.concat([taggedPhoto(6), Buffer.alloc(3_000_000)]));
+    const { added } = await fitTogether([], [large], room, shrink);
+    expect(asked).toHaveLength(1);
+    expect(added[0].whole?.file.size).toBe(taggedPhoto(6).length + 3_000_000);
+  });
+
+  it('goes as it came when the browser cannot turn it', async () => {
+    const { shrink } = shrinker({ unreadable: async () => true });
+    const photo = attach(taggedPhoto(6));
+    expect(await fitTogether([], [photo], room, shrink)).toMatchObject({ added: [photo], refused: [] });
   });
 });
 

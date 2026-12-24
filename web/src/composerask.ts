@@ -3,10 +3,13 @@
  * or stop dictation as the mic button does (Control+Option+D). The command reaches the page (DesktopCommand) before
  * the box may exist: a new window still connecting, a conversation still loading, or a page with no box on its way
  * home. So an ask with no box to hear it is kept for the next one that mounts, for a few seconds.
+ *
+ * The menu's Stop asks too: the page sends the engine its interrupt, but only the box knows of a message that still
+ * waits for its pictures. That ask is never kept, since a box that isn't there has no such message.
  */
 
-/** What a shortcut asks of the message box. */
-export type ComposerAsk = 'focus' | 'dictate';
+/** What a shortcut or the menu asks of the message box. */
+export type ComposerAsk = 'focus' | 'dictate' | 'stopSending';
 
 /**
  * How long an ask waits for a box. A new window's page loads and connects in well under this; an ask older than it
@@ -17,9 +20,13 @@ export const ASK_KEPT_MS = 10_000;
 /**
  * What the box does for an ask: focus itself, focus and toggle dictation, or focus and wait for voice. Dictation
  * waits while the engine hasn't said it offers voice (its ready frame comes after the page listens); while home holds
- * the box to open a conversation the mic is off, so the ask only focuses.
+ * the box to open a conversation the mic is off, so the ask only focuses. Stop leaves the keyboard where it is.
  */
-export function composerAskStep(ask: ComposerAsk, o: { voice: boolean; held: boolean }): 'focus' | 'dictate' | 'wait' {
+export function composerAskStep(
+  ask: ComposerAsk,
+  o: { voice: boolean; held: boolean },
+): 'focus' | 'dictate' | 'wait' | 'stopSending' {
+  if (ask === 'stopSending') return ask;
   if (ask === 'focus' || o.held) return 'focus';
   return o.voice ? 'dictate' : 'wait';
 }
@@ -34,13 +41,13 @@ export class ComposerAsks {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** Hands the ask to the listening box, or keeps it for the next one. */
+  /** Hands the ask to the listening box, or keeps it for the next one, but for a Stop. */
   ask(ask: ComposerAsk): void {
     if (this.listener?.(ask)) {
       this.kept = undefined;
       return;
     }
-    this.kept = { ask, at: this.now() };
+    if (ask !== 'stopSending') this.kept = { ask, at: this.now() };
   }
 
   /** Listens for asks, taking a fresh kept one at once; the returned function stops listening. */

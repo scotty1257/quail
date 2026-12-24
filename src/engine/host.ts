@@ -815,8 +815,8 @@ export class SessionHost {
         if ('refused' in ready) return ready;
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
-        const { images, ownWords } = ready;
-        const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread };
+        const { images, ownWords, notAttached } = ready;
+        const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread, notAttached };
         return { send: () => void this.startTurn(live, input) };
       },
       setAuto: (on) => {
@@ -1142,6 +1142,7 @@ export class SessionHost {
       // A refused message sends nothing, as when a hook blocks one: the notice says why and what to change.
       if (ready && 'refused' in ready) this.emitEvent(live, turnId, { type: 'notice', text: ready.refused });
       else if (ready) {
+        if (ready.notAttached) this.emitEvent(live, turnId, { type: 'notice', text: ready.notAttached });
         const events = live.session.run(ready.text, {
           signal: turn.controller.signal,
           approve: (req) => this.approve(live, turn, req),
@@ -1338,7 +1339,7 @@ const messageSender = (sender: Sender): MessageSender =>
 async function readied(session: Session, input: Input): Promise<Readied> {
   if (input.attached !== undefined) {
     const images = input.images?.length ? { images: input.images } : {};
-    return { text: input.attached, ...images, ownWords: input.ownWords };
+    return { text: input.attached, ...images, ownWords: input.ownWords, notAttached: input.notAttached };
   }
   const own = input.mentions ? { own: {} } : {};
   const draft = { text: input.text, images: input.images, ...own };

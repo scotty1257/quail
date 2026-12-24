@@ -29,6 +29,8 @@ export interface Input {
   /** For such a message, the owner's own words in it and the paths that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** For such a message, what the owner is told of the files it names that were not attached (PreparedMessage). */
+  notAttached?: string;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
   line?: string;
   /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
