@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,7 @@ import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 import { FakeOllama } from './fake-ollama';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /**
  * One saved conversation open in two places at once (#395): the terminal and a page, or two terminals. Each keeps its
@@ -24,6 +25,7 @@ import { FakeOllama } from './fake-ollama';
 const fake = new FakeOllama();
 let hubs: SessionHub[] = [];
 let root = '';
+let data = '';
 let dbFile = '';
 let n = 0;
 beforeAll(async () => {
@@ -31,7 +33,7 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 beforeEach(() => {
-  const data = mkdtempSync(join(tmpdir(), 'quail-two-'));
+  data = mkdtempSync(join(tmpdir(), 'quail-two-'));
   dbFile = join(data, 't.db');
   vi.stubEnv('QUAIL_DATA_DIR', data);
   vi.stubEnv('QUAIL_CONFIG_DIR', data);
@@ -42,9 +44,17 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-two-root-')));
 });
 afterEach(async () => {
+  // Whatever a test left waiting for its gate goes on first, or a hub would leave its shell behind.
+  if (existsSync(slowFolder())) openGate();
   for (const hub of hubs) await hub.closeAll();
   hubs = [];
+  store.closeDb();
+  for (const folder of [data, root]) rmSync(folder, { recursive: true, force: true });
 });
+
+/** The folder of the conversation whose /slow waits until its gate opens. */
+const slowFolder = () => join(root, 'slow');
+const openGate = () => writeFileSync(join(slowFolder(), 'gate'), '');
 
 const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
 const config = (): Config => ({
@@ -482,9 +492,9 @@ describe('a queued message, with two engines on the conversation', () => {
   it('leaves a command that is still being prepared in the queue when the other side queued or sent something', async () => {
     const commands = join(process.env.QUAIL_CONFIG_DIR ?? '', 'commands');
     mkdirSync(commands);
-    const cwd = join(root, 'slow');
+    const cwd = slowFolder();
     mkdirSync(cwd);
-    writeFileSync(join(commands, 'slow.md'), 'Slow !`while [ ! -e gate ]; do sleep 0.01; done; echo opened`');
+    writeFileSync(join(commands, 'slow.md'), `Slow !\`${WAITS_FOR_GATE}\``);
     const started = terminal(undefined, 'chat', false, cwd);
     await say(started, 'first');
     const { id } = started;
@@ -504,7 +514,7 @@ describe('a queued message, with two engines on the conversation', () => {
     await queueBehindStopped(other, id, 'and the hotel');
     await page.result('session.attach', { sessionId: id, afterSeq: page.seq() });
     expect(waiting(page)).toMatchObject({ items: expect.arrayContaining(['/slow', 'and the hotel']) });
-    writeFileSync(join(cwd, 'gate'), '');
+    openGate();
     expect(await command).toEqual({ ran: true, turn: true });
     expect(savedQueue(queued(id)).map((input) => input.text)).toEqual(
       expect.arrayContaining([expect.stringContaining('opened'), 'and the hotel']),
