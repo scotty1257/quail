@@ -1367,7 +1367,7 @@ export class Checkpoints {
   private async restoreNow(cp: Checkpoint, rules: RestoreRules): Promise<Restored> {
     const { touched, guarded, untouched } = await this.compareNow(cp);
     const changed = touched.map(statusLine);
-    // Guarded paths go the way of kept ones: `reset --hard` would delete an export, and what stands where a repository was.
+    // Guarded paths go the way of kept ones: an export stays, and so does what stands where a repository was.
     const keep = new Set([...(rules.keep ?? []), ...guarded]);
     const lastLook = this.lastLook(touched.filter((c) => !keep.has(c.path)));
     if (rules.seen) {
@@ -1387,11 +1387,7 @@ export class Checkpoints {
     const targets = changed.map((c) => c.split('\t').at(-1) ?? '').filter((p) => !keep.has(p));
     const modes = this.fileModes(targets);
     try {
-      if (keep.size) await this.restoreExcept(cp, keep, before, lastLook);
-      else {
-        await lastLook();
-        await this.git(['reset', '--hard', '--quiet', cp.sha]);
-      }
+      await this.restoreExcept(cp, keep, before, lastLook);
     } catch (e) {
       if (e instanceof RestoreError || e instanceof FilesChanged) throw e;
       this.restoreModes(modes); // the files git did write back keep their permissions too
@@ -1460,7 +1456,9 @@ export class Checkpoints {
   }
 
   /**
-   * Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out.
+   * Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out. Path
+   * by path also when nothing is kept: `reset --hard` puts back every file it finds changed, so one that was the same
+   * when the files were compared and was saved since would be lost, with nobody asked about it.
    * Every file to remove is checked first, so a path that changed shape since the plan (a file that became a folder)
    * stops the rewind before anything is touched. So does a kept path that a restored one would have to replace.
    */
@@ -1646,7 +1644,7 @@ export interface RestoreRules {
   seen?: Conflict[];
 }
 
-/** A restore that touched nothing, because files were saved after they were compared: it would have overwritten them. */
+/** A restore that touched nothing: files were saved after they were compared, and it would have overwritten them. */
 export class FilesChanged extends Error {
   constructor() {
     super('files changed just now');

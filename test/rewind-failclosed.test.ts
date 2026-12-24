@@ -154,9 +154,13 @@ describe('/rewind that fails partway (P1.9)', () => {
 describe('a file saved in the instant before a restore replaces it (#492)', () => {
   const read = (cwd: string, name: string) => readFileSync(join(cwd, name), 'utf8');
 
-  /** The turn of afterOneTurn, with its edits bracketed as a tool call's: they are quail's, and no conflict. */
-  async function turnByQuail() {
+  /**
+   * The turn of afterOneTurn, with its edits bracketed as a tool call's: they are quail's, and no conflict. `others`
+   * are files the turn leaves as they are.
+   */
+  async function turnByQuail(others: Record<string, string> = {}) {
     const cwd = tempDir('rewind');
+    for (const [name, text] of Object.entries(others)) writeFileSync(join(cwd, name), text);
     writeFileSync(join(cwd, 'a.txt'), 'a0\n');
     writeFileSync(join(cwd, 'b.txt'), 'b0\n');
     const cps = new Checkpoints(cwd);
@@ -216,6 +220,35 @@ describe('a file saved in the instant before a restore replaces it (#492)', () =
       expect(err).toBeInstanceOf(FilesChanged);
     }
     await cps.restore(cp, { seen: await cps.conflicts(cp, ['a.txt']) });
+    expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['a0\n', 'b0\n']);
+  });
+
+  it.each([[[]], [['b.txt']]])(
+    'leaves alone what it has no reason to touch, saved or deleted just now (kept: %j)',
+    async (keep) => {
+      const { cwd, cps, cp } = await turnByQuail({ 'c.txt': 'c0\n', 'd.txt': 'd0\n' });
+      saveMeanwhile(cps, () => {
+        writeFileSync(join(cwd, 'c.txt'), 'saved just now\n');
+        rmSync(join(cwd, 'd.txt'));
+      });
+      await cps.restore(cp, { keep });
+      expect([read(cwd, 'a.txt'), read(cwd, 'c.txt')]).toEqual(['a0\n', 'saved just now\n']);
+      expect(existsSync(join(cwd, 'd.txt'))).toBe(false);
+    },
+  );
+
+  it('puts back a file that became a folder, and a folder that became a file', async () => {
+    const { cwd, cps, cp } = await turnByQuail();
+    rmSync(join(cwd, 'a.txt'));
+    mkdirSync(join(cwd, 'a.txt'));
+    writeFileSync(join(cwd, 'a.txt', 'inside.txt'), 'in\n');
+    await cps.settle();
+    const later = (await cps.snapshot('second turn', 0))!;
+    rmSync(join(cwd, 'a.txt'), { recursive: true });
+    writeFileSync(join(cwd, 'a.txt'), 'a file again\n');
+    await cps.restore(later);
+    expect(read(cwd, 'a.txt/inside.txt')).toBe('in\n');
+    await cps.restore(cp);
     expect([read(cwd, 'a.txt'), read(cwd, 'b.txt')]).toEqual(['a0\n', 'b0\n']);
   });
 
