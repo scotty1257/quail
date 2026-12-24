@@ -492,6 +492,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - On a phone, an answered question stays on the screen, a remembered fact has the full width with its buttons under it, and the "/ commands" hint is no longer cut in half. With the phone on its side, the image viewer's bottom row can be reached.
 - Tables in an answer keep their words whole on the page, and a wide one scrolls sideways.
 - A conversation's heading shows the whole project name when there is room for it.
+- After you press Stop, a message left waiting is sent only when you send it, not after your next message.
+- Pressing Send or Remove twice on a queued message no longer takes an older one with the same words.
 
 ## [0.4.0] - 2026-12-11
 
