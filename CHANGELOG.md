@@ -501,6 +501,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail code -p` exits as soon as its answer is written instead of 15 seconds later.
 - Ctrl+U clears a text field in Settings, and a model name with spaces is refused there and in `quail config set`.
 - Command and agent files read the same frontmatter as skills (folded descriptions, YAML lists, `yes`/`on`, Windows line endings). A tool list that is empty or can't be read gives the agent no tools, and `/agents` says so.
+- An answer is drawn the same while it streams as when it is finished: code and bullets under a numbered step keep their place, lists keep their numbering, and links defined at the end work.
+- Formulas in the terminal no longer read as a different formula: `\frac{a}{b}c` shows as (a/b)c, `\sqrt{x}y` as √(x)y, and matrices keep their brackets.
 
 ## [0.4.0] - 2026-12-11
 
