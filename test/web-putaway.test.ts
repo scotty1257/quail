@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   bringBack,
   isPutAway,
@@ -65,6 +65,24 @@ describe('a pane the owner put away', () => {
     expect(kept).toHaveLength(200);
     expect(kept).toContain('s50');
     expect(kept).not.toContain('s51');
+  });
+
+  it('leaves what another window of the browser has put away since this one loaded', async () => {
+    const browser = storage();
+    loadPutAway(browser);
+    vi.resetModules();
+    const other = await import('../web/src/putaway');
+    other.loadPutAway(browser);
+    const kept = () => JSON.parse(browser.held.get(PUT_AWAY_KEY) ?? '{}');
+
+    putAway('s1', 'viewer', 1);
+    other.putAway('s2', 'viewer', 2);
+    expect(kept()).toEqual({ s1: { viewer: 1 }, s2: { viewer: 2 } });
+    // The same conversation in both windows: each choice is about one pane.
+    other.putAway('s1', 'mockups', 3);
+    expect(kept().s1).toEqual({ viewer: 1, mockups: 3 });
+    bringBack('s1', 'viewer');
+    expect(kept()).toEqual({ s1: { mockups: 3 }, s2: { viewer: 2 } });
   });
 
   it.each(['', 'nonsense', '[]', 'null', '{"s1":3}', '{"s1":{"viewer":"x"}}'])(

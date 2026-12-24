@@ -6,6 +6,7 @@ import { buildPart, type Part } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
 import { newScene } from '../src/model3d/scene';
 import { encodePart } from '../src/model3d/wire';
+import { RequestError } from '../web/src/connection';
 import { loadPutAway } from '../web/src/putaway';
 import type { ConversationState } from '../web/src/store';
 import { FakeEvent, FakeNode, installFakeWindow } from './fake-dom';
@@ -158,7 +159,7 @@ async function page(start: Partial<ConversationState> = {}) {
   const events = new Set<(f: unknown) => void>();
   const changes = new Set<() => void>();
   const asked: { method: string; params: Record<string, unknown> }[] = [];
-  const parts: (() => void)[] = [];
+  const parts: { arrive: () => void; fail: (e: Error) => void }[] = [];
   let state: ConversationState = { ...emptyConversation(), ...start };
   const connection = {
     onEvent: (fn: (f: unknown) => void) => {
@@ -177,7 +178,10 @@ async function page(start: Partial<ConversationState> = {}) {
     },
     requestBinary: () => {
       const meshId = state.viewer?.meshId as string;
-      return new Promise((resolve) => parts.push(() => resolve({ result: {}, bytes: encodePart(part, meshId) })));
+      return new Promise((resolve, reject) => {
+        const arrive = () => resolve({ result: {}, bytes: encodePart(part, meshId) });
+        parts.push({ arrive, fail: reject });
+      });
     },
   };
   const conversations = {
@@ -218,10 +222,20 @@ async function page(start: Partial<ConversationState> = {}) {
   /** The parts asked for so far arrive, and the page draws them. */
   const partsArrive = () =>
     act(async () => {
-      for (const arrive of parts.splice(0)) arrive();
+      for (const { arrive } of parts.splice(0)) arrive();
       await settle();
       drawFrames();
     });
+  /** The parts asked for so far never come: the engine refused them, or the connection dropped. */
+  const partsFail = (e: Error) =>
+    act(async () => {
+      for (const { fail } of parts.splice(0)) fail(e);
+      await settle();
+    });
+  /** The connection drops, with whatever was asked over it. */
+  const drop = () => partsFail(new RequestError('offline', 'The connection dropped.'));
+  /** The page attaches again: the reply brings the scene there is, as a new object. */
+  const reconnect = () => act(async () => change({ viewer: state.viewer && { ...state.viewer } }));
   const snapshots = () =>
     asked.filter((a) => a.method === 'viewer.snapshot').map(({ params }) => [params.snapshotId, params.png]);
   /** The labels of the buttons on the page that name `what`. */
@@ -246,6 +260,9 @@ async function page(start: Partial<ConversationState> = {}) {
     showMockup,
     askSnapshot,
     partsArrive,
+    partsFail,
+    drop,
+    reconnect,
     snapshots,
     buttons,
     press,
@@ -389,6 +406,25 @@ describe('putting a pane away', () => {
     ]);
     expect(later.shows('.view3d')).toBe(false);
     expect(drawing.made.every((r) => r.disposed)).toBe(true);
+  });
+
+  it('answers a snapshot whose part was lost with the connection, once it is back, while the viewer is away', async () => {
+    const p = await page();
+    await act(async () => p.open('mesh-1'));
+    await p.press('Close the 3D viewer');
+    const later = await p.reload();
+    await act(async () => later.askSnapshot('first'));
+    // It drops again while the part is on its way a second time.
+    for (let i = 0; i < 2; i++) {
+      await later.drop();
+      await later.reconnect();
+      expect(later.fetches()).toBe(1);
+    }
+    await later.partsArrive();
+    expect(later.snapshots()).toEqual([['first', 'mesh-1']]);
+    // Nothing is fetched again for a scene once the part has come.
+    await later.reconnect();
+    expect(later.fetches()).toBe(0);
   });
 
   it('answers a snapshot asked for in the message that opened a new part, from the pane that opens for it', async () => {

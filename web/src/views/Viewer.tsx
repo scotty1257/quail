@@ -72,9 +72,18 @@ function answerUnseen(source: ViewerSource): () => void {
   let stopped = false;
   // One try for each: a source with heldSnapshots asks again after every fetch, this one's own included.
   const tried = new Set<string>();
+  /** The part didn't come, so a snapshot may still be waiting for it. */
+  let failed = false;
   const offScene = source.onScene((next, nextMesh) => {
     scene = next;
     meshId = nextMesh;
+    if (!failed) return;
+    // As in the pane, the next scene (the one a reconnect brings) fetches it again. Once it is here the source asks
+    // again for each snapshot still waiting (heldSnapshots).
+    failed = false;
+    source.fetchPart().catch(() => {
+      failed = true;
+    });
   });
   const offSnapshots = source.onSnapshotRequest((snapshotId, numbers) => {
     if (tried.has(snapshotId)) return;
@@ -85,7 +94,10 @@ function answerUnseen(source: ViewerSource): () => void {
         const answer = drawnOnce(part, scene, (r) => snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
         if (answer) source.answerSnapshot(answer);
       },
-      () => {},
+      () => {
+        tried.delete(snapshotId);
+        failed = true;
+      },
     );
   });
   return () => {

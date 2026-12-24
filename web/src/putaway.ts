@@ -59,28 +59,38 @@ export function isPutAway(sessionId: string, pane: OpenedPane, newest: number): 
 
 /** Puts a conversation's pane away, until it is brought back or has something newer than `newest` to show. */
 export function putAway(sessionId: string, pane: OpenedPane, newest: number): void {
-  change(sessionId, { ...held.get(sessionId), [pane]: newest });
+  change(sessionId, pane, newest);
 }
 
 /** Shows a pane that was put away. */
 export function bringBack(sessionId: string, pane: OpenedPane): void {
-  change(sessionId, { ...held.get(sessionId), [pane]: undefined });
+  change(sessionId, pane, undefined);
 }
 
-function change(sessionId: string, panes: PutAway): void {
-  // Out and in again, so the conversation changed last is the last to be forgotten.
-  held.delete(sessionId);
-  if (Object.values(panes).some((at) => at !== undefined)) held.set(sessionId, panes);
-  for (const oldest of held.keys()) {
-    if (held.size <= MOST) break;
-    held.delete(oldest);
-  }
+function change(sessionId: string, pane: OpenedPane, at: number | undefined): void {
+  remember(held, sessionId, pane, at);
+  // Another window of this browser may have stored its own since this one loaded, so what is stored now is read again
+  // and only this pane of this conversation changes in it.
+  const kept = readPutAway(stored);
+  remember(kept, sessionId, pane, at);
   try {
-    stored?.setItem(PUT_AWAY_KEY, JSON.stringify(Object.fromEntries(held)));
+    stored?.setItem(PUT_AWAY_KEY, JSON.stringify(Object.fromEntries(kept)));
   } catch {
     // Not remembered; it still holds for this visit.
   }
   for (const fn of [...listeners]) fn();
+}
+
+/** Sets when a conversation's pane was put away in `all` (undefined: it is not), and forgets the oldest past MOST. */
+function remember(all: Map<string, PutAway>, sessionId: string, pane: OpenedPane, at: number | undefined): void {
+  const panes = { ...all.get(sessionId), [pane]: at };
+  // Out and in again, so the conversation changed last is the last to be forgotten.
+  all.delete(sessionId);
+  if (Object.values(panes).some((when) => when !== undefined)) all.set(sessionId, panes);
+  for (const oldest of all.keys()) {
+    if (all.size <= MOST) break;
+    all.delete(oldest);
+  }
 }
 
 /** Calls `fn` when any pane is put away or brought back; returns the way to stop. */
