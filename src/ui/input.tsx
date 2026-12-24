@@ -57,6 +57,8 @@ export interface InputProps {
   escClears?: boolean;
   /** Treat a leading "!" as a shell command (changes the prompt). */
   shellPrefix?: boolean;
+  /** Show a long paste whole, not as a chip: for a box whose enter runs what it holds. */
+  wholePastes?: boolean;
   onChange?: (value: string) => void;
   prompt?: string;
   /** The columns the box has, its bar and padding included. */
@@ -145,6 +147,7 @@ export function TextInput({
   complete,
   onSuggesting,
   shellPrefix,
+  wholePastes,
   escClears,
   initialValue = '',
   draft,
@@ -253,7 +256,7 @@ export function TextInput({
     const searching = searchNow();
     if (searching) return searchFor(searching, text);
     const id = pasteId.current + 1;
-    const chip = pasteChip(text, id);
+    const chip = wholePastes ? undefined : pasteChip(text, id);
     if (chip === undefined) return insert(text);
     pasteId.current = id;
     pastes.current.set(id, text);

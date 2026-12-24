@@ -241,10 +241,10 @@ export function Approval({
               prompt="$"
               width={width - PANEL_EDGE}
               maxLines={fit.lines}
+              wholePastes
               onChange={(text) => show({ edited: text })}
-              onSubmit={(t) =>
-                t.trim() === command.trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } })
-              }
+              // Compared and sent as it stands: a space at either end can be part of a file's name.
+              onSubmit={(t) => onAnswer(t === command ? 'yes' : { edit: { command: t } })}
             />
           ) : (
             <TextInput

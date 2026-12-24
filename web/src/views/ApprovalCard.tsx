@@ -256,9 +256,9 @@ export function ApprovalCard({
   }
 
   function sendText() {
-    const value = text.trim();
-    if (!value) return;
-    send(open === 'edit' ? { edit: { command: value } } : { feedback: value });
+    if (!text.trim()) return;
+    // A command goes as it stands in the box: a space at either end can be part of a file's name.
+    send(open === 'edit' ? { edit: { command: text } } : { feedback: text.trim() });
   }
 
   // Only the engine's answer settles the card: until its frame says so, a slow or offline link may never deliver ours.
@@ -270,7 +270,7 @@ export function ApprovalCard({
   const below = useMoreBelow(foldBox, !settled && preview !== undefined && preview.kind !== 'plan');
   const form = formWords(open, question !== undefined);
   const unseenId = useId();
-  const unseen = open === 'edit' ? unseenNote(text) : undefined;
+  const unseen = open === 'edit' ? unseenNote(text, block.command) : undefined;
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
   // the paint, so the line is never drawn in the dock for a frame first.

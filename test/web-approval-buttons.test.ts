@@ -532,6 +532,22 @@ describe('answers that need words', () => {
     expect(p.answers).toEqual([{ edit: { command: 'rm -rf build' } }]);
   });
 
+  it('say which characters an edited command holds or has lost, and send it as it stands in the form', async () => {
+    const command = 'echo a\recho b\u00a0';
+    const p = await page(approval({ command, preview: command }));
+    await p.click(p.button(EDIT));
+    const [field, form] = [p.field(), p.form()];
+    if (!field || !form) throw new Error('no form');
+    const note = () => p.container.querySelector('.approval-unseen')?.textContent;
+    expect(note()).toBe('This command holds characters that don’t show: \\u000d, \\u00a0');
+    // A text box gives a carriage return back as a line break.
+    await p.type(field, 'echo a\necho b\u00a0');
+    expect(note()).toContain('This command holds characters that don’t show: \\u00a0');
+    expect(note()).toContain('Characters that don’t show were taken out: \\u000d');
+    await p.fire(form, 'submit');
+    expect(p.answers).toEqual([{ edit: { command: 'echo a\necho b\u00a0' } }]);
+  });
+
   it('open a form with a held Enter without typing its repeats there, and take a new Enter as a line', async () => {
     for (const label of [EDIT, NOTE]) {
       const p = await page(approval());

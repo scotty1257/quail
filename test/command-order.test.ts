@@ -198,6 +198,7 @@ describe.runIf(process.platform === 'darwin')('words that are no command', { tim
     expect(got).toEqual({
       before: null,
       said: 'This command holds characters that don’t show: \\u001b, \\u202e',
+      after: 'Characters that don’t show were taken out: \\u001b, \\u202e',
       described: true,
     });
   });

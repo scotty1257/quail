@@ -170,6 +170,34 @@ describe('a command that is edited first', () => {
     }
   });
 
+  it('runs what the box holds, a space at either end among it', async () => {
+    const [BACKSPACE, HOME] = ['\x7f', '\x01'];
+    for (const [text, keys, sent] of [
+      ['rm a\u00a0', [BACKSPACE], 'rm a'],
+      ['rm a\r', [BACKSPACE], 'rm a'],
+      ['rm a\u00a0', [HOME, 'X'], 'Xrm a\u00a0'],
+      ['ls a\\ ', [HOME, 'X'], 'Xls a\\ '],
+    ] as const) {
+      const box = await editing(text);
+      for (const key of keys) await box.press(key);
+      await box.press('\r');
+      expect(box.answers).toEqual([{ edit: { command: sent } }]);
+      box.app.unmount();
+    }
+  });
+
+  it('shows a long paste whole, and what in it doesn’t show', async () => {
+    const pasted = Array.from({ length: 12 }, (_, i) => `echo ${i + 1}\u200b`);
+    const chip = 'echo "[pasted #1 · 12 lines]"; ';
+    const box = await editing(chip, 40);
+    await box.press(`\x1b[200~${pasted.join('\r')}\x1b[201~`);
+    expect(box.said()).toMatch(/lines\]"; echo 1 .*echo 12 /);
+    expect(box.said()).toContain('This command holds characters that don’t show: \\u200b');
+    await box.press('\r');
+    expect(box.answers).toEqual([{ edit: { command: chip + pasted.join('\n') } }]);
+    box.app.unmount();
+  });
+
   it('keeps that line in a window too short for the command', async () => {
     const box = await editing(`${'echo one\n'.repeat(40)}ls a${REVERSED}b`, 9);
     expect(box.said()).toContain('This command holds characters that don’t show: \\u202e');
