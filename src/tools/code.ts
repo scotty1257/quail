@@ -31,8 +31,14 @@ const readLines = async (abs: string): Promise<string[] | undefined> => (await r
 /** Go's method receiver in front of the name: `(*Server).Handle`, `func (s *Server) Handle`. */
 const RECEIVER = /^(?:func\s+)?\(\s*(?:\w+\s+)?\*?([\w.]+)(?:\[[^\]]*\])?\s*\)/;
 
-/** What follows the name in a declaration: `class Box extends Shape`, `type Alias = Box`, `makeBox: string`. */
-const AFTER_NAME = /(?:\s+(?:extends|implements)\b|\s*(?:[={,;|]|:\s)).*$/s;
+/**
+ * What follows the name in a declaration: `class Box extends Shape`, `class Box < Shape`, `class Box where T : Shape`,
+ * `type Alias = Box`, `makeBox: string`.
+ */
+const AFTER_NAME = /(?:\s+(?:extends|implements|where\s+\w+\s*:)(?!\w)|\s*(?:[={,;|<]|:\s)).*$/s;
+
+/** A type declared as Go does it, with its kind after the name: `type Server struct`, `type Port int`. */
+const TYPE_NAME = /^(type\s+[\p{L}\p{N}_$]+)\s.*$/su;
 
 /** Names in `text`; a shell function's can hold hyphens (`my-func`). */
 const namesIn = (text: string) => text.match(/[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+)*/gu) ?? [];
@@ -43,10 +49,15 @@ const namesIn = (text: string) => text.match(/[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+
  * declaration are read past. No name for a symbol that holds none (`+`).
  */
 export function splitSymbol(symbol: string): { name?: string; container?: string } {
-  const called = symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, '');
-  const bare = withoutBrackets(called).replace(AFTER_NAME, '');
+  const bare = bareSymbol(symbol);
   const names = namesIn(bare).length ? namesIn(bare) : namesIn(symbol); // `<Box>` is a name in brackets
   return { name: names.at(-1), container: names.at(-2) };
+}
+
+/** `symbol` up to its name: `Server.Handle` for `func (s *Server) Handle(n int) int`. */
+function bareSymbol(symbol: string): string {
+  const called = symbol.trim().replace(RECEIVER, '$1.').replace(/\(.*$/s, '');
+  return withoutBrackets(called).replace(AFTER_NAME, '').replace(TYPE_NAME, '$1');
 }
 
 /** Finds `name` (from splitSymbol) as a whole word. */
@@ -167,6 +178,42 @@ export function inContainer<T extends { container?: string }>(defs: T[], contain
   return own.length ? own : defs;
 }
 
+/** What says which type a definition sits in. */
+type InType = { container?: string };
+
+/**
+ * The first line of an answer that is about another type's member than the one asked for, naming that type: `Lid.open`
+ * where Lid inherits it from Box, or where nothing but the name fits (#489). Empty when a definition has no type quail
+ * knows of (a function, a Rust or C++ method written outside its type), and for `class Box`, whose word before the name
+ * is not a type. `others` are the definitions the answer leaves out: the one Lid inherits may be among them.
+ */
+function elsewhereNote(symbol: string, defs: InType[], others: InType[] = []): string {
+  const { name, container } = splitSymbol(symbol);
+  const types = [...new Set(defs.map((d) => d.container))];
+  if (!container || !/[.#]|::|->/.test(bareSymbol(symbol))) return '';
+  if (!types.length || types.some((t) => t === undefined || t === container)) return '';
+  const list = (of: (string | undefined)[]) => of.map((t) => `${t}.${name}`).join(', ');
+  const rest = [...new Set(others.map((d) => d.container))].filter((t) => t && !types.includes(t)).slice(0, 5);
+  const also = rest.length ? ` Also in the project: ${list(rest)}.` : '';
+  return `[No ${name} was found in ${container} itself. ${types.length > 1 ? 'These are' : 'This is'} ${list(types)}.${also}]\n`;
+}
+
+/**
+ * elsewhereNote for where a language server says that a use of `symbol` is defined. Only for a type of the project:
+ * in `srv.Handle` the word before the name is most often a variable, and the server knows what type it has.
+ */
+async function inheritedNote(ctx: ToolContext, symbol: string, locs: Location[]): Promise<string> {
+  const { name = '', container = '' } = splitSymbol(symbol);
+  const defs = container ? (await prepareRepoIndex(ctx.cwd))?.defs : undefined;
+  if (!defs?.has(container)) return '';
+  const files = locs.map((l) => uriToRel(l.uri, ctx.cwd));
+  const near = (defs.get(name) ?? []).filter((d) => files.includes(d.file));
+  const exact = near.filter((d) => locs.some((l, i) => files[i] === d.file && l.range.start.line + 1 === d.line));
+  if (exact.length) return elsewhereNote(symbol, exact);
+  // An overload's signature is not in the repo map, so its file decides when only one type there has the name.
+  return new Set(near.map((d) => d.container)).size === 1 ? elsewhereNote(symbol, near) : '';
+}
+
 /**
  * Where the repo map defines `symbol`, without files the rules cover. Its last part is looked up as written first:
  * `empty?` and `name=` in Ruby and `operator==` in C++ are whole names. splitSymbol's name comes after that.
@@ -184,13 +231,17 @@ async function definitionsOf(ctx: ToolContext, symbol: string, blocked: Blocked)
   );
 }
 
+/** How many definitions and text matches code_nav lists without a language server. */
+const DEFINITIONS_SHOWN = 10;
+const MATCHES_SHOWN = 60;
+
 async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
   const hits = await definitionsOf(ctx, symbol, blocked);
   if (!hits.length) return undefined;
-  return hits
-    .slice(0, 10)
-    .map((h) => `${h.file}:${h.line}: ${h.signature}`)
-    .join('\n');
+  const shown = hits.slice(0, DEFINITIONS_SHOWN);
+  const list = shown.map((h) => `${h.file}:${h.line}: ${h.signature}`).join('\n');
+  const more = hits.length > shown.length ? `\n(Showing the first ${shown.length} of ${hits.length} definitions.)` : '';
+  return elsewhereNote(symbol, shown) + list + more;
 }
 
 async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string> {
@@ -198,16 +249,20 @@ async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked
   if (!name) return '';
   const re = wholeWord(name);
   const out: string[] = [];
+  let found = 0;
   for (const f of projectFiles(ctx.cwd)) {
     const lines = await readLines(resolvePath(ctx.cwd, f));
     if (!lines || lines.length > 20000) continue;
     // Checked only for files that match, so the note counts files that had something to show.
     if (lines.some((l) => re.test(l)) && blocked.test(resolvePath(ctx.cwd, f))) continue;
     lines.forEach((l, i) => {
-      if (out.length < 60 && re.test(l)) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
+      if (re.test(l) && ++found <= MATCHES_SHOWN) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
     });
-    if (out.length >= 60) break;
   }
+  if (found > out.length)
+    out.push(
+      `(Showing the first ${out.length} of ${found} lines with ${name}. Use grep with a path or glob for the rest.)`,
+    );
   return out.join('\n');
 }
 
@@ -300,9 +355,11 @@ export const codeNavTool = defineTool({
     // Find a file and position for the symbol.
     let path = a.path;
     let line = a.line;
+    let note = ''; // says so when what was found is another type's
     const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
-      const [hit] = await definitionsOf(ctx, a.symbol, blocked);
+      const hits = await definitionsOf(ctx, a.symbol, blocked);
+      const [hit] = hits;
       if (!hit)
         return {
           output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.${blocked.note()}`,
@@ -310,6 +367,7 @@ export const codeNavTool = defineTool({
         };
       path = hit.file;
       line = hit.line;
+      note = elsewhereNote(a.symbol, [hit], hits);
     }
     const abs = resolvePath(ctx.cwd, path);
     const lines = await readLines(abs);
@@ -323,14 +381,14 @@ export const codeNavTool = defineTool({
       client = await lspFor(ctx.cwd, abs, overrides);
     } catch (e) {
       // No language server: answer from the repo map / text search, and say so.
-      const note = `[no language server: ${(e as Error).message}; showing approximate results]`;
+      const approximate = `[no language server: ${(e as Error).message}; showing approximate results]`;
       if (a.action === 'references') {
         const r = await grepReferences(ctx, a.symbol, blocked);
-        return { output: `${note}\n${r || 'No matches.'}${blocked.note()}`, summary: 'text matches' };
+        return { output: `${approximate}\n${note}${r || 'No matches.'}${blocked.note()}`, summary: 'text matches' };
       }
       const d = await fallbackDefinition(ctx, a.symbol, blocked);
       return {
-        output: `${note}\n${d ?? 'Not found in the repo map.'}${blocked.note()}`,
+        output: `${approximate}\n${d ?? 'Not found in the repo map.'}${blocked.note()}`,
         summary: d ? 'repo map' : 'not found',
         isError: !d,
       };
@@ -350,7 +408,7 @@ export const codeNavTool = defineTool({
         if (covered)
           return { output: `left out: the user's deny or ask permission rules cover ${covered}`, summary: 'left out' };
         return {
-          output: text ? truncate(text, 4000) : `No type information for ${a.symbol}.`,
+          output: note + (text ? truncate(text, 4000) : `No type information for ${a.symbol}.`),
           summary: text
             ? text
                 .split('\n')
@@ -373,13 +431,15 @@ export const codeNavTool = defineTool({
         ),
       );
       const locs = visibleLocations(found, ctx.cwd, blocked);
-      if (!locs.length) return { output: `No ${a.action} found for ${a.symbol}.${blocked.note()}`, summary: 'none' };
+      if (!locs.length)
+        return { output: `${note}No ${a.action} found for ${a.symbol}.${blocked.note()}`, summary: 'none' };
+      if (a.path && a.action === 'definition') note = await inheritedNote(ctx, a.symbol, locs);
       const shown = await Promise.all(
         locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)),
       );
       const more = locs.length > 60 ? `\n… ${locs.length - 60} more` : '';
       return {
-        output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more + blocked.note(),
+        output: note + shown.join(a.action === 'definition' ? '\n\n' : '\n') + more + blocked.note(),
         summary: `${locs.length} location${locs.length === 1 ? '' : 's'}`,
       };
     } catch (e) {
