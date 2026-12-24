@@ -217,10 +217,11 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(70);
+    expect(Object.keys(methodSchemas)).toHaveLength(71);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining([
         'session.attach',
+        'request.outcome',
         'session.share',
         'session.diff',
         'session.context',

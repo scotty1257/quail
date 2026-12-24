@@ -465,3 +465,18 @@ a frame with such a day.
 else by now, because another device or a conversation changed it, the edit is refused as `stale` and nothing is saved; the
 client shows what the fact says now (`memory.history` gives the `memory` as it is, with its `status`, forgotten ones too)
 and sends the edit again with that text to replace it. Without `was` an edit replaces whatever the fact says.
+
+1.25 also adds `request.outcome` to the hub, which tells a client whose connection dropped
+before a reply came what that reply was. Its params are `sessionId` and `asked`, the `requestId` of the earlier request.
+The reply's `reply` is `{ "ok": true, "result": … }` or `{ "ok": false, "error": … }`, as the lost reply frame had them,
+or `null` when the hub knows of no such request in that conversation: it never arrived, or the engine has restarted
+since. It only reads: it never runs the request, and it waits for one that is still at work.
+
+The hub remembers the last 64 requests of the kinds that would do something again if they were made again:
+`turn.submit`, `queue.recall`, `queue.send`, `command.invoke` and `session.revise`. It finds them by `requestId`, so a
+client that asks must give every request an id no other client and no earlier connection of its own has used. A client
+must follow the conversation to ask.
+
+A client cut off partway through the replay that follows a `reset: true` must send its next `session.attach` without a
+`generation`. The replay's frames borrow the newest seqs the engine has used, so the last one it got says nothing about
+what it missed. An answered `session.snapshot`, sent after the reply with `reset: true`, says the replay is all in.

@@ -48,6 +48,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('command.invoke'),
   requestFor('copy.done'),
   requestFor('session.attach'),
+  requestFor('request.outcome'),
   requestFor('session.live'),
   requestFor('prompt.answer'),
   requestFor('image.read'),

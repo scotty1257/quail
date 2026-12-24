@@ -487,6 +487,17 @@ describe('signing out', () => {
     expect(retries).toEqual([]);
   });
 
+  it('gives up asking what became of a message, so it does not come back after the next sign-in', async () => {
+    const { connection, sockets, states } = connect();
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    const sending = connection.request('turn.submit', { sessionId: 's1', text: 'hi' });
+    connection.signedOut();
+    connection.connect();
+    await expect(sending).rejects.toThrow('The connection dropped.');
+    await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'ready again');
+    expect(sockets[1].asked).not.toContain('request.outcome');
+  });
+
   /** A socket the test drives by hand. */
   const manual = (): WebSocketLike => ({
     onopen: null,

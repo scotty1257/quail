@@ -933,6 +933,80 @@ describe('the session hub', () => {
   });
 });
 
+describe('what became of a request whose reply was lost (request.outcome, protocol 1.25)', () => {
+  /** A client on a new chat, and a way for any client to ask about a request by its id. */
+  async function chat() {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const send = (requestId: string, method: string, params: Record<string, unknown>) =>
+      a.conn.handle({ kind: 'request', requestId, method, params: { sessionId, ...params } } as RequestFrame);
+    return { a, sessionId, send };
+  }
+
+  it('repeats the reply to a client that attached since, and runs nothing', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const { a, sessionId, send } = await chat();
+    await send('page-1', 'turn.submit', { text: 'hi' });
+    a.conn.detach();
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    const said = { reply: { ok: true, result: { turnId: 't1' } } };
+    expect(await b.result('request.outcome', { sessionId, asked: 'page-1' })).toEqual(said);
+    expect(await b.result('request.outcome', { sessionId, asked: 'page-1' })).toEqual(said);
+    await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end');
+    expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
+  });
+
+  it('repeats a refusal as the refusal it was', async () => {
+    const { a, sessionId, send } = await chat();
+    await send('page-1', 'command.invoke', { line: '/no-such-command' });
+    const { reply } = await a.result('request.outcome', { sessionId, asked: 'page-1' });
+    expect(reply).toMatchObject({ ok: false, error: { code: 'invalid' } });
+  });
+
+  it('waits for a command that is still asking its question', async () => {
+    const { a, sessionId, send } = await chat();
+    void send('page-1', 'command.invoke', { line: '/model' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'prompt.requested'), 'the question');
+    let told: unknown;
+    const telling = a.result('request.outcome', { sessionId, asked: 'page-1' }).then((r) => {
+      told = r;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(told).toBeUndefined();
+    await a.result('prompt.answer', { sessionId, promptId: asked.promptId, value: null });
+    await telling;
+    expect(told).toEqual({ reply: { ok: true, result: { ran: true } } });
+  });
+
+  it('knows nothing of a request it never had, a read, or one about another conversation', async () => {
+    const { a, sessionId, send } = await chat();
+    const other = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await send('page-1', 'queue.recall', {});
+    await send('page-2', 'session.snapshot', {});
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-9' })).toEqual({ reply: null });
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-2' })).toEqual({ reply: null });
+    expect(await a.result('request.outcome', { sessionId: other, asked: 'page-1' })).toEqual({ reply: null });
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-1' })).toEqual({
+      reply: { ok: true, result: { text: null } },
+    });
+  });
+
+  it('refuses a client that does not follow the conversation', async () => {
+    const { sessionId, send } = await chat();
+    await send('page-1', 'queue.recall', {});
+    const r = await client().call('request.outcome', { sessionId, asked: 'page-1' });
+    expect(r.ok === false && r.error.code).toBe('notFound');
+  });
+
+  it('lets the oldest go, so a long day of messages does not pile up', async () => {
+    const { a, sessionId, send } = await chat();
+    for (let i = 0; i < 65; i++) await send(`page-${i}`, 'queue.recall', {});
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-0' })).toEqual({ reply: null });
+    expect(await a.result('request.outcome', { sessionId, asked: 'page-1' })).not.toEqual({ reply: null });
+  });
+});
+
 describe('a saved conversation whose messages are damaged', () => {
   /** Stored messages that do not parse, ones that are not a list, and a list with an entry that is not a message. */
   const DAMAGED: [why: string, messages: string][] = [

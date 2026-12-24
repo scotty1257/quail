@@ -1,15 +1,11 @@
 import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react';
 import type { ShownImage } from '../activity';
 import { bytesBase64 } from '../attachment';
-import { ImageUnreachable, type ReadToolImage, type ToolImageBytes } from '../toolimages';
+import type { ReadToolImage, ToolImageBytes } from '../toolimages';
 import { ImageViewer } from './ImageViewer';
 
 /** One image as the component holds it: still coming, here as a blob address, or not to be had. */
 type Held = { state: 'loading' } | { state: 'missing' } | { state: 'ready'; url: string; image: ToolImageBytes };
-
-/** How long to wait before reading again after the connection dropped, and how many times to try. */
-const RETRY_MS = 3000;
-const RETRIES = 5;
 
 /**
  * The pictures a tool showed, under its row: a thumbnail each, a button that opens it in the viewer to look at only.
@@ -30,8 +26,7 @@ export function ToolImages({ images, read }: { images: readonly ShownImage[]; re
     const fetch = reader.current;
     if (!fetch) return;
     const mine = held.current;
-    // A read that fails because the connection dropped is tried again, a few times, while the tile stays loading.
-    const load = (path: string, retries: number) => {
+    const load = (path: string) => {
       fetch(path).then(
         (image) => {
           // Gone by the time the bytes arrive (unmounted): nobody is left to revoke the address, so make none.
@@ -40,12 +35,8 @@ export function ToolImages({ images, read }: { images: readonly ShownImage[]; re
           mine.set(path, { state: 'ready', url, image });
           redraw();
         },
-        (e) => {
+        () => {
           if (mine.get(path)?.state !== 'loading') return;
-          if (e instanceof ImageUnreachable) {
-            if (retries > 0) setTimeout(() => mine.get(path)?.state === 'loading' && load(path, retries - 1), RETRY_MS);
-            return;
-          }
           mine.set(path, { state: 'missing' });
           redraw();
         },
@@ -54,7 +45,7 @@ export function ToolImages({ images, read }: { images: readonly ShownImage[]; re
     for (const path of paths.split('\n')) {
       if (mine.has(path)) continue;
       mine.set(path, { state: 'loading' });
-      load(path, RETRIES);
+      load(path);
     }
   }, [paths]);
 

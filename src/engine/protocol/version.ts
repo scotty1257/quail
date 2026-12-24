@@ -35,6 +35,19 @@ export const HELPER_CAPABILITIES = CAPABILITIES.filter(
 );
 
 /**
+ * The requests that change a conversation and would change it again if they were made twice (1.25). The hub remembers
+ * its reply to each, so a client whose connection dropped before that reply asks for it (request.outcome) and never
+ * has to guess whether to ask again. Shared by the hub and the browser client.
+ */
+export const ONCE_METHODS: ReadonlySet<string> = new Set([
+  'turn.submit',
+  'queue.recall',
+  'queue.send',
+  'command.invoke',
+  'session.revise',
+]);
+
+/**
  * The voice methods' limits (1.5), shared by the engine's schemas and the browser client, which cuts what it sends to
  * fit: an append's base64 is at most 512 KiB characters, a clip at most 60 s of 16 kHz audio, and a piece of text to
  * speak at most 200 characters. Kokoro says about 18 characters a second, and a frame holds about 16 s of its 24 kHz

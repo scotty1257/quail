@@ -1,4 +1,4 @@
-import { type Connection, connectionDropped } from './connection';
+import { type Connection, untilAnswered } from './connection';
 
 /** A tool's saved image as the page holds it: the bytes from the engine and the type it said they are. */
 export interface ToolImageBytes {
@@ -20,19 +20,9 @@ export class ImageNotFound extends Error {
 }
 
 /**
- * The image may well exist but the read never got an answer: the connection dropped or is offline. Not "not found":
- * the tile keeps loading and the read is tried again.
- */
-export class ImageUnreachable extends Error {
-  constructor() {
-    super('The connection dropped');
-  }
-}
-
-/**
  * Reads one image through `image.read`, the engine's reply and then one binary message. Kept out of the component so
- * a test can call it. A dropped connection (RequestError code 'offline') becomes ImageUnreachable; any other
- * failure, not only a missing file, becomes ImageNotFound.
+ * a test can call it. Over a dropped connection it goes on waiting and reads again on the next one, so the tile stays
+ * loading for as long as the page is offline; any refusal, not only a missing file, becomes ImageNotFound.
  */
 export async function readToolImage(
   connection: Pick<Connection, 'requestBinary'>,
@@ -40,10 +30,9 @@ export async function readToolImage(
   path: string,
 ): Promise<ToolImageBytes> {
   try {
-    const { result, bytes } = await connection.requestBinary('image.read', { sessionId, path });
+    const { result, bytes } = await untilAnswered(() => connection.requestBinary('image.read', { sessionId, path }));
     return { bytes, mime: typeof result.mime === 'string' ? result.mime : 'image/png' };
-  } catch (e) {
-    if (connectionDropped(e)) throw new ImageUnreachable();
+  } catch {
     throw new ImageNotFound();
   }
 }

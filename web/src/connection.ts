@@ -2,8 +2,8 @@ import type { z } from 'zod';
 import type { ErrorCode } from '../../src/engine/protocol/errors';
 import type { Frame } from '../../src/engine/protocol/frames';
 import type { Method, methodSchemas } from '../../src/engine/protocol/intents';
-import type { MethodResult } from '../../src/engine/protocol/results';
-import { PROTOCOL } from '../../src/engine/protocol/version';
+import type { MethodResult, RequestOutcome } from '../../src/engine/protocol/results';
+import { ONCE_METHODS, PROTOCOL } from '../../src/engine/protocol/version';
 
 export type EventFrame = Extract<Frame, { kind: 'event' }>;
 /** Whether a conversation runs or waits for its owner; every client gets it, whatever it follows. */
@@ -31,6 +31,8 @@ export class RequestError extends Error {
   constructor(
     readonly code: ErrorCode | 'offline',
     message: string,
+    /** With 'offline': the request had gone out when the connection dropped, so the engine may have acted on it. */
+    readonly sent = false,
   ) {
     super(message);
   }
@@ -82,6 +84,13 @@ export interface Follower {
   attached(result: Record<string, unknown>): void;
 }
 
+/** A request as it goes on the wire. `sessionId` is the conversation it is for, if any. */
+interface Outgoing {
+  requestId: string;
+  text: string;
+  sessionId?: string;
+}
+
 function generationParam(generation: string | undefined): { generation?: string } {
   return generation === undefined ? {} : { generation };
 }
@@ -101,6 +110,11 @@ export class Connection {
   private state: ConnectionState = 'offline';
   private retryMs = FIRST_RETRY_MS;
   private nextId = 0;
+  /**
+   * This page load's own start for its request ids, so none is ever another tab's or an earlier load's: the hub finds
+   * a request it answered by its id (request.outcome).
+   */
+  private readonly idPrefix = randomHex(8);
   private stopped = false;
   /**
    * Counts sign-outs. A reconnect timer or a sign-in probe started before one belongs to the session that ended, and
@@ -117,10 +131,11 @@ export class Connection {
   capabilities: readonly string[] = [];
   private readonly pending = new Map<
     string,
-    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }
+    /** `sent` once it has gone out on a socket: until then the engine cannot have heard of it. */
+    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; sent?: true }
   >();
-  /** Requests made before the socket was ready, sent once it is. `sessionId` is the conversation one is for, if any. */
-  private readonly queued: { text: string; sessionId?: string }[] = [];
+  /** Requests made before the socket was ready, sent once it is. */
+  private readonly queued: Outgoing[] = [];
   /**
    * requestBinary calls whose reply came and whose binary message is next, oldest first. The engine sends the reply
    * and its binary back to back on one ordered channel, so each binary message belongs to the oldest one waiting.
@@ -185,17 +200,69 @@ export class Connection {
   /**
    * Sends a request and resolves with its reply's result, typed from the method (protocol/results.ts). The engine
    * builds that reply against the same type, so the page reads it without casting.
+   *
+   * A request that must not be made twice (ONCE_METHODS) waits for its reply over a dropped connection: what became of
+   * it is asked on the next socket. It fails as dropped only when the engine never heard of it, or cannot know.
    */
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<MethodResult<M>> {
-    this.nextId += 1;
-    const requestId = `r${this.nextId}`;
-    const text = JSON.stringify({ kind: 'request', requestId, method, params });
-    return new Promise((resolve, reject) => {
-      // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
-      this.pending.set(requestId, { resolve: (r) => resolve(r as MethodResult<M>), reject });
-      if (this.state === 'ready') this.socket?.send(text);
-      else this.queued.push({ text, ...sessionOf(params) });
+    const requestId = this.newRequestId();
+    const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+      this.pending.set(requestId, { resolve, reject });
+      this.ask(requestId, method, params);
     });
+    const { sessionId } = sessionOf(params);
+    const { epoch } = this;
+    const heard =
+      ONCE_METHODS.has(method) && sessionId !== undefined
+        ? reply.catch((e) => this.outcomeOf(e, { sessionId, asked: requestId, epoch }))
+        : reply;
+    // The result is the method's: the engine's handler for it is checked against MethodResult<M>.
+    return heard as Promise<unknown> as Promise<MethodResult<M>>;
+  }
+
+  /**
+   * What the engine replied to a request that failed because the connection dropped after it went out. Asked again after
+   * each further drop, as it only reads; given up when the owner signs out (`epoch` is the sign-in it was made in).
+   * Throws `dropped` when the engine knows nothing of the request, so what was asked can be offered again.
+   */
+  private async outcomeOf(
+    dropped: unknown,
+    { sessionId, asked, epoch }: { sessionId: string; asked: string; epoch: number },
+  ): Promise<Record<string, unknown>> {
+    if (!(dropped instanceof RequestError && dropped.sent)) throw dropped;
+    let reply: RequestOutcome | null | undefined;
+    while (reply === undefined && !this.stopped && epoch === this.epoch)
+      reply = await this.request('request.outcome', { sessionId, asked }).then(
+        (r) => r.reply,
+        (e) => (connectionDropped(e) ? undefined : null),
+      );
+    if (!reply) throw dropped;
+    if (!reply.ok) throw new RequestError(reply.error.code, reply.error.message);
+    return reply.result;
+  }
+
+  private newRequestId(): string {
+    this.nextId += 1;
+    return `${this.idPrefix}-${this.nextId}`;
+  }
+
+  /** Sends a request now, or once the socket is ready. */
+  private ask(requestId: string, method: Method, params: unknown): void {
+    const request = {
+      requestId,
+      text: JSON.stringify({ kind: 'request', requestId, method, params }),
+      ...sessionOf(params),
+    };
+    if (this.state === 'ready') this.transmit(request);
+    else this.queued.push(request);
+  }
+
+  /** Puts a request on the socket, unless it has failed meanwhile. */
+  private transmit({ requestId, text }: Outgoing): void {
+    const waiting = this.pending.get(requestId);
+    if (!waiting) return;
+    waiting.sent = true;
+    this.socket?.send(text);
   }
 
   /**
@@ -207,8 +274,7 @@ export class Connection {
     params: MethodParams<M>,
   ): Promise<{ result: Record<string, unknown>; bytes: ArrayBuffer }> {
     return new Promise((resolve, reject) => {
-      this.nextId += 1;
-      const requestId = `r${this.nextId}`;
+      const requestId = this.newRequestId();
       this.binaryReplies.set(requestId, { resolve, reject });
       this.pending.set(requestId, {
         resolve: () => {},
@@ -217,9 +283,7 @@ export class Connection {
           reject(e);
         },
       });
-      const text = JSON.stringify({ kind: 'request', requestId, method, params });
-      if (this.state === 'ready') this.socket?.send(text);
-      else this.queued.push({ text, ...sessionOf(params) });
+      this.ask(requestId, method, params);
     });
   }
 
@@ -339,10 +403,10 @@ export class Connection {
     // The new socket follows nothing yet, and the hub refuses a request for a conversation its client has not
     // attached to. So what was asked of a followed conversation while offline waits for that conversation's attach
     // to answer; the rest (an open, a list) goes now.
-    const waiting: string[] = [];
-    for (const { text, sessionId } of this.queued.splice(0)) {
-      if (sessionId !== undefined && this.followers.has(sessionId)) waiting.push(text);
-      else socket?.send(text);
+    const waiting: Outgoing[] = [];
+    for (const request of this.queued.splice(0)) {
+      if (request.sessionId !== undefined && this.followers.has(request.sessionId)) waiting.push(request);
+      else this.transmit(request);
     }
     const attaches = [...this.followers].map(([sessionId, follower]) =>
       this.request('session.attach', {
@@ -362,13 +426,14 @@ export class Connection {
     // A socket that dropped meanwhile failed these with the rest (failWaiting), so only the same, open socket sends.
     void Promise.allSettled(attaches).then(() => {
       if (this.socket !== socket || this.state !== 'ready') return;
-      for (const text of waiting) if (this.pending.has(requestIdOf(text))) socket?.send(text);
+      for (const request of waiting) this.transmit(request);
     });
   }
 
   /**
-   * The socket went away. Requests in flight are failed: their replies may be lost, and the hub keeps running what
-   * they started, so the page shows the error and the attach brings back what happened.
+   * The socket went away. Requests in flight are failed: their replies are lost, though the hub keeps running what they
+   * started. One that must not be made twice goes on to ask what became of it (outcomeOf); for the rest the page shows
+   * the error, and the attach brings back what happened.
    */
   private lost(): void {
     this.failWaiting();
@@ -380,9 +445,9 @@ export class Connection {
    * reach them now.
    */
   private failWaiting(): void {
-    const dropped = new RequestError('offline', 'The connection dropped.');
-    for (const [, waiting] of this.pending) waiting.reject(dropped);
-    for (const waiting of this.awaitingBinary.splice(0)) waiting.reject(dropped);
+    const dropped = (sent: boolean) => new RequestError('offline', 'The connection dropped.', sent);
+    for (const [, waiting] of this.pending) waiting.reject(dropped(waiting.sent === true));
+    for (const waiting of this.awaitingBinary.splice(0)) waiting.reject(dropped(true));
     this.pending.clear();
     this.binaryReplies.clear();
     this.queued.length = 0;
@@ -454,6 +519,7 @@ function sessionOf(params: unknown): { sessionId?: string } {
   return typeof id === 'string' ? { sessionId: id } : {};
 }
 
-function requestIdOf(text: string): string {
-  return (JSON.parse(text) as { requestId: string }).requestId;
+/** `bytes` random bytes in hex. Not crypto.randomUUID, which a page has only over https or on localhost. */
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 }

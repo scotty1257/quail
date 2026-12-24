@@ -5,6 +5,7 @@ import type { SHOWN_IMAGE_MIMES } from '../../interaction/images';
 import type { ModelChoice } from '../../interaction/models';
 import type { MockupSummary, WidthName } from '../../mockup/limits';
 import type { Scene } from '../../model3d/scene';
+import type { ErrorCode } from './errors';
 import type { Method, modeSchema } from './intents';
 
 /*
@@ -69,6 +70,11 @@ export type AttachResult = (SessionSnapshot | NoSnapshot) & { reset?: true; gene
 export type OpenResult =
   | (SessionStatus & { notify: { on: boolean; afterSeconds: number }; resumed?: boolean; generation?: string })
   | AttachResult;
+
+/** A reply as request.outcome repeats it: the reply frame without its id. */
+export type RequestOutcome =
+  | { ok: true; result: Record<string, unknown> }
+  | { ok: false; error: { code: ErrorCode; message: string } };
 
 /** A running conversation, as session.live lists it. */
 export type LiveSession = {
@@ -314,6 +320,8 @@ export type MethodResults = {
   /** False when no copy waits under that id: it was said already. */
   'copy.done': { accepted: boolean };
   'session.attach': AttachResult;
+  /** The reply that request was given, or null when the hub knows of none under that id in this conversation (1.25). */
+  'request.outcome': { reply: RequestOutcome | null };
   /**
    * `userName` (1.22) is what the owner's config says to call them; left out when it is not set. `notify` (1.25) is
    * ui.notify and ui.notifyAfter, for every conversation; an older engine leaves it out.

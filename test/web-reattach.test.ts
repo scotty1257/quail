@@ -59,6 +59,7 @@ function project() {
 }
 
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { type ComposerController, createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
 
@@ -70,9 +71,12 @@ class FakeSocket implements WebSocketLike {
   onerror: (() => void) | null = null;
   private conn = hub.attach({ send: (f) => this.deliver(f) });
   private open = true;
+  private gone = false;
   private events = 0;
   /** How many event frames reach the page before the network goes away. */
   cutAfter = Number.POSITIVE_INFINITY;
+  /** The network goes as the page asks for `method`: before the engine hears it, or after, so its reply is lost. */
+  cutAt?: { method: string; heard: boolean };
   constructor() {
     setTimeout(() => this.onopen?.(), 0);
   }
@@ -88,7 +92,14 @@ class FakeSocket implements WebSocketLike {
         capabilities: [...CAPABILITIES],
         limits: { maxFrameBytes: MAX_FRAME_BYTES },
       });
-    } else if (frame.kind === 'request') void this.conn.handle(frame);
+    } else if (frame.kind === 'request') {
+      const cut = this.cutAt?.method === frame.method ? this.cutAt : undefined;
+      if (cut) this.cutAt = undefined;
+      // Gone before the engine answers: what it sends from here on reaches nobody.
+      if (cut) this.gone = true;
+      if (!cut || cut.heard) void this.conn.handle(frame);
+      if (cut) setTimeout(() => this.drop(), 5);
+    }
   }
   close(): void {
     this.drop();
@@ -100,7 +111,7 @@ class FakeSocket implements WebSocketLike {
     setTimeout(() => this.onclose?.({ code: 1006 }), 0);
   }
   private deliver(frame: Frame): void {
-    if (!this.open) return;
+    if (!this.open || this.gone) return;
     if (frame.kind === 'event') this.events += 1;
     // What was sent before the cut still arrives; the close is heard after it.
     if (this.events > this.cutAfter) {
@@ -254,6 +265,139 @@ describe('a connection that drops while a conversation is rebuilt', () => {
     await waitFor(() => (said(phone, id).length === 18 ? 1 : undefined), 'the turn it missed');
     expect(said(phone, id)).toEqual([...whole, 'user: question 8', 'assistant: Answer 8']);
     expect(phone.conversations.resets(id)).toBe(resets);
+  });
+});
+
+describe('a connection that drops around a message', () => {
+  /** A page with a composer on one conversation, as Conversation.tsx wires it, and what its error line said. */
+  async function writing(p = page()) {
+    const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
+    const errors: string[] = [];
+    const composer = createComposer({ connection: p.connection, onError: (m) => errors.push(m) });
+    const at = () => p.conversations.get(id);
+    const context = () => composer.setContext({ sessionId: id, held: false, queue: at()?.queue ?? [] });
+    const send = (text: string) => {
+      context();
+      composer.type(text);
+      return composer.submit();
+    };
+    const words = () => (at()?.transcript.blocks ?? []).flatMap((b) => (b.kind === 'user' ? [b.text] : []));
+    const idle = () => waitFor(() => (hub.live()[0]?.busy === false ? 1 : undefined), 'the turn to end');
+    const back = () => waitFor(() => (p.sockets.length === 2 && p.states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    return { ...p, id, errors, composer, context, send, words, idle, back, at };
+  }
+  /** The same, with a turn running and `queued` waiting behind it. */
+  async function queueing(...queued: string[]) {
+    fake.script = [{ content: 'Working on it.', delayMs: 400 }, ...queued.map((q) => ({ content: `Did ${q}.` }))];
+    const w = await writing();
+    await w.send('start');
+    for (const text of queued) await w.send(text);
+    await waitFor(() => (w.at()?.queue.length === queued.length ? 1 : undefined), 'the queue');
+    w.context();
+    return w;
+  }
+  const settled = () => new Promise((r) => setTimeout(r, 60));
+
+  it('does not offer a message for sending again when the engine took it', async () => {
+    fake.script = [{ content: 'Hello.' }, { content: 'Hello again.' }];
+    const w = await writing();
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    await w.send('hi');
+    await w.back();
+    await w.idle();
+    await settled();
+    expect(w.words()).toEqual(['hi']);
+    expect(w.composer.getSnapshot().text).toBe('');
+    expect(w.errors).toEqual([]);
+  });
+
+  it('gives a message back when the engine never heard it, and says so', async () => {
+    const w = await writing();
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: false };
+    await w.send('hi');
+    await w.back();
+    expect(w.composer.getSnapshot().text).toBe('hi');
+    expect(w.errors).toEqual(['The connection dropped.']);
+    expect(w.words()).toEqual([]);
+  });
+
+  it('keeps a queued message in the queue alone', async () => {
+    const w = await queueing('one');
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    await w.send('two');
+    await w.back();
+    await waitFor(() => (w.at()?.queue.length === 2 ? 1 : undefined), 'both queued');
+    expect(w.at()?.queue).toEqual(['one', 'two']);
+    expect(w.composer.getSnapshot().text).toBe('');
+    expect(w.errors).toEqual([]);
+  });
+
+  it.each([
+    ['with Up', (c: ComposerController) => c.recall()],
+    ['with its button', (c: ComposerController) => c.takeQueued(1)],
+  ])('has a queued message taken back %s in the box, once the engine let it go', async (_how, take) => {
+    const w = await queueing('one', 'two');
+    w.sockets[0].cutAt = { method: 'queue.recall', heard: true };
+    await take(w.composer);
+    await w.back();
+    await waitFor(() => (w.at()?.queue.length === 1 ? 1 : undefined), 'the queue without it');
+    expect(w.at()?.queue).toEqual(['one']);
+    expect(w.composer.getSnapshot().text).toBe('two');
+  });
+
+  it('has a queued message still in the queue when the engine never heard it was wanted back', async () => {
+    const w = await queueing('one');
+    w.sockets[0].cutAt = { method: 'queue.recall', heard: false };
+    await w.composer.recall();
+    await w.back();
+    await settled();
+    expect(w.at()?.queue).toEqual(['one']);
+    expect(w.composer.getSnapshot().text).toBe('');
+  });
+
+  it('says nothing went wrong when a waiting message was sent', async () => {
+    const w = await queueing('one');
+    await w.connection.request('turn.interrupt', { sessionId: w.id });
+    await w.idle();
+    w.context();
+    w.sockets[0].cutAt = { method: 'queue.send', heard: true };
+    await w.composer.sendQueued(0);
+    await w.back();
+    await w.idle();
+    await settled();
+    expect(w.words()).toEqual(['start', 'one']);
+    expect(w.errors).toEqual([]);
+  });
+
+  it('knows a message it took even after it closed the conversation for idleness', async () => {
+    await newHub({ idleCloseMs: 30 });
+    fake.script = [{ content: 'Hello.' }];
+    const late: (() => void)[] = [];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('hi');
+    await waitFor(() => (late.length > 0 && hub.live().length === 0 ? 1 : undefined), 'the close');
+    for (const open of late.splice(0)) open();
+    await sending;
+    expect(w.composer.getSnapshot().text).toBe('');
+    expect(w.errors).toEqual([]);
+    expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
+  });
+
+  it('gives the message back when the engine restarted and cannot know', async () => {
+    const late: (() => void)[] = [];
+    fake.script = [{ content: 'Hello.' }];
+    const w = await writing(page((_ms, fn) => late.push(fn)));
+    w.sockets[0].cutAt = { method: 'turn.submit', heard: true };
+    const sending = w.send('hi');
+    await w.idle();
+    await waitFor(() => (late.length > 0 ? 1 : undefined), 'the drop');
+    await newHub({});
+    for (const open of late.splice(0)) open();
+    await sending;
+    expect(w.composer.getSnapshot().text).toBe('hi');
+    expect(w.errors).toEqual(['The connection dropped.']);
+    expect(fake.requests.filter((r) => r.messages.at(-1)?.content.includes('hi'))).toHaveLength(1);
   });
 });
 

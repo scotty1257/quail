@@ -244,6 +244,25 @@ function fakeConnection(answer: () => Promise<Record<string, unknown>> = async (
   return { connection, requests, emit };
 }
 
+describe('a part asked for as the connection drops', () => {
+  it('is asked for again on the next connection, and fails only when the engine says so', async () => {
+    const { connection, emit } = fakeConnection();
+    const answers = [
+      new RequestError('offline', 'The connection dropped.'),
+      new RequestError('offline', 'The connection dropped.'),
+      new RequestError('notFound', 'No 3D part is open.'),
+    ];
+    let asked = 0;
+    connection.requestBinary = (async () => {
+      throw answers[asked++];
+    }) as ViewerConnection['requestBinary'];
+    const source = sessionViewerSource(connection, 's1');
+    emit('s1', { kind: 'viewer.scene', scene: {}, meshId: 'm1' } as never);
+    await expect(source.fetchPart()).rejects.toThrow('No 3D part is open.');
+    expect(asked).toBe(3);
+  });
+});
+
 describe('snapshot requests', () => {
   const request = (snapshotId: string) =>
     ({ kind: 'viewer.snapshot.requested', snapshotId, numbers: 'faces' }) as NonNullable<EventFrame['controller']>;

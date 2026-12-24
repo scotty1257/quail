@@ -23,8 +23,8 @@ import { type DataContext, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
-import type { MethodResult } from './protocol/results';
-import { CAPABILITIES, type Capability } from './protocol/version';
+import type { MethodResult, RequestOutcome } from './protocol/results';
+import { CAPABILITIES, type Capability, ONCE_METHODS } from './protocol/version';
 import { resolveVoiceEngine, type VoiceEngine, VoiceService } from './voice';
 
 export type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -51,6 +51,9 @@ const NOT_REPLAYED = new Set([
   'mockups.changed',
   'mockup.picture.requested',
 ]);
+
+/** How many requests' replies the hub remembers for request.outcome, over all conversations; the oldest go first. */
+const REMEMBERED_REQUESTS = 64;
 
 /** How long a conversation with no client attached and no turn running stays open before it is saved and closed. */
 export const IDLE_CLOSE_MS = 30 * 60_000;
@@ -138,6 +141,14 @@ interface Activity {
 
 const AT_REST: Activity = { running: false, waiting: false };
 
+/** A request that changes a conversation, kept so a client that lost its connection can learn the reply. */
+interface Asked {
+  sessionId: string;
+  /** Settles once the host has replied. */
+  served: Promise<void>;
+  reply?: RequestOutcome;
+}
+
 interface Client {
   id: number;
   out: HubClient;
@@ -173,7 +184,12 @@ export class SessionHub {
    * Requests a host is serving, by the id the hub gave them, with the client and the id it used. Two clients may both
    * call a request "r1", so the hub renames each one on the way in and back on the way out.
    */
-  private readonly inFlight = new Map<string, { client: Client; requestId: string }>();
+  private readonly inFlight = new Map<string, { client: Client; requestId: string; asked?: Asked }>();
+  /**
+   * The last ONCE_METHODS requests, by the id their client gave them, oldest first. Kept by the hub, not beside the
+   * conversation, so one closed for idleness while a phone slept still has its answers when the phone is back.
+   */
+  private readonly asked = new Map<string, Asked>();
   private clientCount = 0;
   /** Every attached client, whatever it follows: each is told which conversations run or wait (tellActivity). */
   private readonly attached = new Set<Client>();
@@ -384,10 +400,40 @@ export class SessionHub {
     }
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
     if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
+    if (frame.method === 'request.outcome') return this.tellOutcome(client, frame);
     // Only the desktop app's own window may attach, with an @mention, what lies outside the folders quail may use.
     const sender = client.operator ? {} : { mentionRoots: this.roots };
-    await conversation.host.handle(this.renamed(client, frame), sender, client.id);
+    const asked = ONCE_METHODS.has(frame.method) ? this.remember(sessionId, frame.requestId) : undefined;
+    const served = conversation.host.handle(this.renamed(client, frame, asked), sender, client.id);
+    if (asked) asked.served = served;
+    await served;
     if (frame.method === 'session.close') this.dropClosed(sessionId);
+  }
+
+  /** Keeps a place for the reply to a request that changes a conversation, letting the oldest one go when it is full. */
+  private remember(sessionId: string, requestId: string): Asked {
+    const asked: Asked = { sessionId, served: Promise.resolve() };
+    // Out first, so an id used again counts as the newest.
+    this.asked.delete(requestId);
+    this.asked.set(requestId, asked);
+    const [oldest] = this.asked.keys();
+    if (this.asked.size > REMEMBERED_REQUESTS) this.asked.delete(oldest);
+    return asked;
+  }
+
+  /**
+   * Answers request.outcome for a client that follows the conversation: the reply to that earlier request, waiting for
+   * it when the host is still at work on it. One about another conversation is as unknown as one that never came.
+   */
+  private async tellOutcome(
+    client: Client,
+    frame: Extract<RequestFrame, { method: 'request.outcome' }>,
+  ): Promise<void> {
+    const found = this.asked.get(frame.params.asked);
+    const asked = found?.sessionId === frame.params.sessionId ? found : undefined;
+    await asked?.served;
+    const result: MethodResult<'request.outcome'> = { reply: asked?.reply ?? null };
+    send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
   }
 
   /**
@@ -536,10 +582,13 @@ export class SessionHub {
     return store.latestSession(params.mode, params.cwd)?.id;
   }
 
-  /** The request under a name unique in the hub; the host's reply to it goes back to this client under its own id. */
-  private renamed<F extends RequestFrame>(client: Client, frame: F): F {
+  /**
+   * The request under a name unique in the hub; the host's reply to it goes back to this client under its own id, and
+   * is kept in `asked` when given.
+   */
+  private renamed<F extends RequestFrame>(client: Client, frame: F, asked?: Asked): F {
     const requestId = `c${client.id}/${frame.requestId}`;
-    this.inFlight.set(requestId, { client, requestId: frame.requestId });
+    this.inFlight.set(requestId, { client, requestId: frame.requestId, ...(asked ? { asked } : {}) });
     return { ...frame, requestId };
   }
 
@@ -594,6 +643,8 @@ export class SessionHub {
     const target = this.inFlight.get(frame.requestId);
     if (!target) return;
     this.inFlight.delete(frame.requestId);
+    if (target.asked)
+      target.asked.reply = frame.ok ? { ok: true, result: frame.result } : { ok: false, error: frame.error };
     // The client keeps the generation beside its seq, so a later attach can tell an engine it followed from another.
     const sessionId = frame.ok ? frame.result.sessionId : undefined;
     const generation = typeof sessionId === 'string' ? this.conversations.get(sessionId)?.generation : undefined;

@@ -159,6 +159,13 @@ export const methodSchemas = {
     afterSeq: z.number().int().nonnegative(),
     generation: z.string().min(1).optional(),
   }),
+  /**
+   * Hub (1.25): what the engine replied to an earlier request (`asked`, its requestId) that changes this conversation
+   * (ONCE_METHODS), for a client whose connection dropped before the reply. Read-only: a request the hub does not know,
+   * because it never arrived or the engine has restarted since, is answered `reply: null` and is not run. Only a
+   * client whose request ids are unique, across its own connections too, can rely on it.
+   */
+  'request.outcome': z.strictObject({ sessionId, asked: z.string().min(1).max(64) }),
   /** Hub (1.1): the conversations running in the hub now. */
   'session.live': z.strictObject({}),
   /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */

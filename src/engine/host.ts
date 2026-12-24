@@ -333,6 +333,7 @@ export class SessionHost {
     if (
       frame.method === 'session.live' ||
       frame.method === 'session.attach' ||
+      frame.method === 'request.outcome' ||
       frame.method === 'viewer.mesh' ||
       frame.method === 'image.read' ||
       isDataRequest(frame) ||
