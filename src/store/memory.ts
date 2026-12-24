@@ -105,6 +105,7 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       remote TEXT PRIMARY KEY, events_after INTEGER NOT NULL DEFAULT 0,
       episodes_pushed INTEGER NOT NULL DEFAULT 0, episodes_pulled INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS memory_device (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_entities (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL
     );
@@ -112,6 +113,7 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       memory_uid TEXT NOT NULL, entity_id INTEGER NOT NULL, PRIMARY KEY (memory_uid, entity_id)
     );
   `);
+  handle.prepare('INSERT OR IGNORE INTO memory_device (id, name) VALUES (1, ?)').run(hostname() || 'quail');
   const orphans = handle.prepare('SELECT id FROM memories WHERE uid IS NULL ORDER BY id').all() as { id: number }[];
   for (const { id } of orphans) {
     handle.prepare('UPDATE memories SET uid = ?, updated = created WHERE id = ?').run(randomUUID(), id);
@@ -120,11 +122,13 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
 }
 
 /**
- * This device's name in the journal. QUAIL_DEVICE names it (the container sets one), else the hostname, so events
- * from the Mac and the cloud can be told apart and undo reverses only this device's changes.
+ * This device's name in the journal, so events from the Mac and the cloud can be told apart and undo reverses only
+ * this device's changes. QUAIL_DEVICE names it (the container sets one), else the hostname the database first saw: a
+ * Mac's hostname can change with the network, and undo then no longer found what was remembered before (#380).
  */
-export function deviceName(): string {
-  return process.env.QUAIL_DEVICE?.trim() || hostname() || 'quail';
+export function deviceName(handle: Handle = getDb()): string {
+  const { name } = handle.prepare('SELECT name FROM memory_device').get() as { name: string };
+  return process.env.QUAIL_DEVICE?.trim() || name;
 }
 
 interface Row {
@@ -200,18 +204,19 @@ const toEvent = (r: EventRow): MemoryEvent => ({
 function journal(handle: Handle, op: MemoryOp, record: MemoryRecord, reverts?: string): MemoryEvent {
   const uid = randomUUID();
   const at = Date.now();
+  const origin = deviceName(handle);
   const r = handle
     .prepare(
       'INSERT INTO memory_events (uid, memory_uid, op, at, origin, record, reverts) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
-    .run(uid, record.uid, op, at, deviceName(), JSON.stringify(record), reverts ?? null);
+    .run(uid, record.uid, op, at, origin, JSON.stringify(record), reverts ?? null);
   return {
     seq: Number(r.lastInsertRowid),
     uid,
     memoryUid: record.uid,
     op,
     at,
-    origin: deviceName(),
+    origin,
     record,
     synced: false,
   };

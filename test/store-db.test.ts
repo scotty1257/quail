@@ -46,6 +46,28 @@ describe('getDb with a second quail process', () => {
     await new Promise((resolve) => holder.once('exit', resolve));
   });
 
+  // Switching a new file to WAL doesn't wait like other statements: SQLite says "locked" at once (#380).
+  it('waits for another process that is making the same new database', async () => {
+    const path = tempDb();
+    const { spawn } = await import('node:child_process');
+    const holder = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { DatabaseSync } = require('node:sqlite');
+         const db = new DatabaseSync(${JSON.stringify(path)});
+         db.exec('BEGIN IMMEDIATE; CREATE TABLE other (x);');
+         process.stdout.write('locked\\n');
+         setTimeout(() => { db.exec('COMMIT'); db.close(); }, 400);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    await new Promise<void>((resolve) => holder.stdout.once('data', () => resolve()));
+    expect(() => store.getDb(path, 50)).toThrow(/locked/);
+    expect(store.getDb(path).prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+    await new Promise((resolve) => holder.once('exit', resolve));
+  });
+
   it('tolerates a column another process added first', () => {
     const db = new DatabaseSync(':memory:');
     db.exec('CREATE TABLE t (a)');

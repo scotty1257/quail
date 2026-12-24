@@ -67,9 +67,30 @@ export function addColumn(handle: DB, table: string, column: string, type: strin
   }
 }
 
+/** SQLite's code for "another process holds the lock"; extended codes carry it in the low byte. */
+const SQLITE_BUSY = 5;
+
+/**
+ * Turn on the write-ahead log. For a file that doesn't have one yet SQLite ignores the handle's busy timeout and
+ * answers "locked" at once, so several quails started on a new database failed (#380). It is tried again here until
+ * `busyMs` have passed.
+ */
+function turnOnWal(handle: DB, busyMs: number): void {
+  const giveUp = Date.now() + busyMs;
+  while (true) {
+    try {
+      handle.exec('PRAGMA journal_mode = WAL');
+      return;
+    } catch (e) {
+      const busy = ((e as { errcode?: number }).errcode ?? 0) % 256 === SQLITE_BUSY;
+      if (!busy || Date.now() >= giveUp) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); // a 10 ms pause
+    }
+  }
+}
+
 /** Create the tables and run the migrations in one write transaction, so a second process sees all or nothing. */
 function initSchema(handle: DB): void {
-  handle.exec('PRAGMA journal_mode = WAL');
   handle.exec('BEGIN IMMEDIATE');
   try {
     handle.exec(SCHEMA);
@@ -151,6 +172,7 @@ function openWithSchema(path: string, busyMs: number): DB {
   try {
     // directOnly: only this process's own statements may call it, never a trigger or view stored in the file.
     handle.function(SEARCHABLE, { deterministic: true, directOnly: true }, searchableMessageText);
+    turnOnWal(handle, busyMs);
     initSchema(handle);
   } catch (e) {
     handle.close();
