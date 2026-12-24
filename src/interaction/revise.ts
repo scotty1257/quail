@@ -130,8 +130,8 @@ const UNKNOWN_POSITIONS_RETRY =
 /**
  * Put the files back as they were before the turn at `at` (/retry), and return how many changed and the sentences
  * for what the restore left alone (a nested repository), as /rewind says them. /retry has no
- * dialog, so a file changed outside quail during or since the turn is never overwritten here: that is a refusal
- * which names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore.
+ * dialog, so a file that may hold the owner's changes is never overwritten or deleted here: that is a refusal which
+ * names /rewind, where the owner sees what would be lost. No checkpoint means nothing to restore.
  */
 async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: number; left: string[] } | Refusal> {
   const cps = s.history;
@@ -143,11 +143,11 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
   try {
     const { conflicts } = await cps.planRestore(cp);
     if (conflicts.length) {
-      const files = `${conflicts.length} file${conflicts.length === 1 ? '' : 's'}`;
+      const [files, them] = conflicts.length === 1 ? ['1 file', 'it'] : [`${conflicts.length} files`, 'them'];
       const named = `${conflicts.slice(0, 5).map(displayText).join(', ')}${conflicts.length > 5 ? ', …' : ''}`;
       return refusal(
         'files',
-        `Didn't retry: ${files} changed outside quail during or since the turn (${named}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
+        `Didn't retry: ${files} may hold changes of yours from during or since the turn (${named}), and retrying would overwrite or delete ${them}. /rewind shows what would be lost and can keep ${them}.`,
       );
     }
     const done = await cps.restore(cp);

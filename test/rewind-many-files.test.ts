@@ -7,23 +7,37 @@ import { tempDir } from './helpers';
 /**
  * Snapshots and rewinds run in quail's own process, so work that grows with the square of the number of files freezes
  * it: 6,000 accented names took the first snapshot 25 s, and 6,000 files generated again took a rewind 28 s (#363).
- * The work is counted here, not timed: each listing of a folder, and each comparison of two names, which normalizes
- * them.
+ * The work is counted here, not timed: each listing of a folder, each name read from one, and each comparison of two
+ * names, which normalizes them.
  */
 
-const { listed } = vi.hoisted(() => ({ listed: [] as string[] }));
+const { listed, namesRead } = vi.hoisted(() => ({ listed: [] as string[], namesRead: new Map<string, number>() }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
+  const count = (dir: string, names: number) => namesRead.set(dir, (namesRead.get(dir) ?? 0) + names);
   const readdirSync = (...args: Parameters<typeof actual.readdirSync>) => {
     listed.push(String(args[0]));
-    return actual.readdirSync(...args);
+    const names = actual.readdirSync(...args);
+    count(String(args[0]), names.length);
+    return names;
   };
-  return { ...actual, readdirSync };
+  const opendirSync = (...args: Parameters<typeof actual.opendirSync>) => {
+    const dir = actual.opendirSync(...args);
+    const readSync = dir.readSync.bind(dir);
+    dir.readSync = () => {
+      count(String(args[0]), 1);
+      return readSync();
+    };
+    return dir;
+  };
+  return { ...actual, readdirSync, opendirSync };
 });
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const FILES = 300;
+/** As in src/git/checkpoints.ts: how many ignored files and folders are looked at before each tool call. */
+const MAX_HIDDEN_SEEN = 2000;
 
 /** What `f` did: how often it listed the folder `dir`, and how many names it normalized. */
 async function counted(dir: string, f: () => Promise<unknown>) {
@@ -84,5 +98,17 @@ describe('checkpoints of a folder with many files', () => {
     expect(restore.names).toBeLessThan(FILES * 40);
     expect(readFileSync(join(cwd, 'gen', 'g7'), 'utf8')).toBe('new 7');
     expect(existsSync(join(cwd, '.gitignore'))).toBe(false);
+  });
+
+  it('reads only the first names of a folder full of ignored files before a tool call', async () => {
+    const cwd = tempDir('many-ignored');
+    mkdirSync(join(cwd, 'data'));
+    for (let i = 0; i < 2 * MAX_HIDDEN_SEEN; i++) writeFileSync(join(cwd, 'data', `d${i}`), '');
+    writeFileSync(join(cwd, '.gitignore'), 'data/\n');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    namesRead.clear();
+    await cps.beginTool();
+    expect(namesRead.get(join(cwd, 'data'))).toBeLessThanOrEqual(MAX_HIDDEN_SEEN + 1);
   });
 });

@@ -25,6 +25,9 @@ import { tempDir } from './helpers';
 // Several turns each, with some ten git commands a turn: past vitest's 5 s limit on a busy Mac.
 vi.setConfig({ testTimeout: 60_000 });
 
+/** The option of `cp` that keeps the most of a file's dates. */
+const CLONE = process.platform === 'darwin' ? '-c' : '-p';
+
 /** A project folder with `files`, and quail's and the owner's hands on it. */
 class Project {
   readonly cwd: string;
@@ -280,6 +283,16 @@ describe('a rewind asks about an ignored file that quail moved into view and cha
     expect(p.read('docs/deep/e.md')).toBe('mine, edited');
   });
 
+  it('also when the command made the folder again', async () => {
+    const p = new Project({ ...ignored, 'notes/d.md': 'mine' });
+    const first = await p.turn(() => {
+      p.move('notes', 'docs');
+      p.sed('docs/d.md');
+      p.write('notes/index.md', 'made by quail');
+    });
+    expect(await p.conflicts(first)).toEqual(['docs/d.md']);
+  });
+
   it('alone, under its name or another', async () => {
     for (const [from, to] of [
       ['notes/d.md', 'docs/d.md'],
@@ -312,11 +325,93 @@ describe('a rewind asks about an ignored file that quail moved into view and cha
   });
 });
 
+describe('a rewind asks about an ignored file that quail took away in more than one step', () => {
+  it('changed first, and moved into view by a later command or in a later turn', async () => {
+    for (const later of [false, true]) {
+      const p = new Project({ '.gitignore': 'notes/\n', 'notes/plan.md': 'mine' });
+      const first = await p.turnStarts();
+      await p.quail(() => p.sed('notes/plan.md'));
+      if (later) {
+        await p.cps.settle();
+        await p.turnStarts();
+      }
+      await p.quail(() => p.move('notes/plan.md', 'docs/plan.md'));
+      await p.cps.settle();
+      expect(await p.rewindKeeping(first), later ? 'later turn' : 'same turn').toEqual(['docs/plan.md']);
+      expect(p.read('docs/plan.md')).toBe('mine, edited');
+    }
+  });
+
+  it('copied out first, as it was or changed, and deleted later', async () => {
+    for (const text of ['mine', '# Plan\nmine']) {
+      const p = new Project({ '.gitignore': 'notes/\n', 'notes/plan.md': 'mine', 'notes/other.md': 'mine too' });
+      const first = await p.turnStarts();
+      await p.quail(() => p.write('docs/plan.md', text));
+      await p.quail(() => p.write('docs/made.md', 'made by quail'));
+      await p.quail(() => rmSync(p.at('notes/plan.md')));
+      await p.cps.settle();
+      expect(await p.rewindKeeping(first)).toEqual(['docs/plan.md']);
+      expect(p.read('docs/plan.md')).toBe(text);
+    }
+  });
+
+  it('moved over a file in view', async () => {
+    const p = new Project({ '.gitignore': '*.local.json\n', 'config.local.json': 'mine', 'config.json': 'base' });
+    const first = await p.turn(() => p.move('config.local.json', 'config.json'));
+    expect(await p.rewindKeeping(first)).toEqual(['config.json']);
+    expect(p.read('config.json')).toBe('mine');
+  });
+});
+
+describe('a rewind asks before it puts a file back where the owner filled one in that quail ignored', () => {
+  /** Quail sets the project's `.env` aside, ignores the name and, in `made`, writes a new one there. */
+  async function envIgnored(made: boolean) {
+    const p = new Project({ '.env': 'KEY=' });
+    const first = await p.turnStarts();
+    await p.quail(() => {
+      p.move('.env', '.env.example');
+      p.write('.gitignore', '.env\n');
+    });
+    if (made) await p.quail(() => p.write('.env', 'KEY=made by quail'));
+    return { p, first };
+  }
+
+  it('and quail then edited', async () => {
+    const { p, first } = await envIgnored(false);
+    await p.cps.settle();
+    p.write('.env', 'KEY=mine');
+    await p.turn(() => p.sed('.env'));
+    expect(await p.rewindKeeping(first)).toEqual(['.env', '.env.example']);
+    expect(p.read('.env')).toBe('KEY=mine, edited');
+  });
+
+  it('with a date from before quail made it, as a copy from a backup has', async () => {
+    const { p, first } = await envIgnored(true);
+    p.write('.env', 'KEY=mine');
+    utimesSync(p.at('.env'), 1e9, 1e9);
+    await p.quail(() => p.write('a.txt', 'a1'));
+    await p.cps.settle();
+    expect(await p.rewindKeeping(first)).toEqual(['.env', '.env.example']);
+    expect(p.read('.env')).toBe('KEY=mine');
+  });
+});
+
 describe('everyday work brings no question', () => {
   /** Each thing quail does here as a turn of its own, asked about neither at its end (/retry) nor by a later rewind. */
   const turns: [string, ((p: Project) => void)[]][] = [
     ['a copy that keeps its dates', [(p) => execFileSync('cp', ['-p', p.at('made.css'), p.at('copy.css')])]],
     ['a copy made by a script', [(p) => copyFileSync(p.at('made.css'), p.at('site.css'))]],
+    [
+      'a copy with the dates of an older file, under a name it freed and ignored',
+      [
+        (p) => {
+          rmSync(p.at('icon.svg'));
+          appendFileSync(p.at('.gitignore'), 'icon.svg\n');
+        },
+        // The Mac's clone keeps both dates, so its last change is later than its creation, and older than the call.
+        (p) => execFileSync('cp', [CLONE, p.at('logo.svg'), p.at('icon.svg')]),
+      ],
+    ],
     [
       'a file made in an ignored folder in one command and moved out in the next',
       [(p) => p.write('tmp/gen.ts', 'gen'), (p) => p.move('tmp/gen.ts', 'gen.ts')],
@@ -364,10 +459,31 @@ describe('everyday work brings no question', () => {
       ],
     ],
     ['a file renamed and changed in one command', [(p) => p.move('old.ts', 'new.ts'), (p) => p.sed('new.ts')]],
+    ['a file changed in place', [(p) => appendFileSync(p.at('new.ts'), ' // more')]],
+    ['a file moved over another', [(p) => p.move('new.ts', 'logo.svg')]],
+    [
+      'a build that clears its ignored folder, with files from an earlier session in it',
+      [
+        (p) => {
+          rmSync(p.at('reports'), { recursive: true });
+          p.write('reports/run-2/log.json', 'run 2');
+          p.write('summary.json', 'run 2');
+        },
+      ],
+    ],
   ];
 
   it('at the end of each turn, or when rewinding past all of them', async () => {
-    const p = new Project({ '.gitignore': 'tmp/\n', 'generated/api.ts': 'v1', 'old.ts': 'old', '.env.local': 'mine' });
+    const p = new Project({
+      '.gitignore': 'tmp/\nreports/\n',
+      'reports/run-1/log.json': 'run 1',
+      'generated/api.ts': 'v1',
+      'old.ts': 'old',
+      'logo.svg': 'logo',
+      'icon.svg': 'icon',
+      '.env.local': 'mine',
+    });
+    appendFileSync(p.at('logo.svg'), ', changed');
     await p.turn(() => p.write('made.css', 'made by quail'));
     for (const [name, calls] of turns) {
       const cp = await p.turnStarts(name);

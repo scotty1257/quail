@@ -778,7 +778,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
         const refused = await reviseConversation(hostOf(s), { action: 'retry' });
         expect(refused).toMatchObject({ ok: false, reason: 'files' });
         if (!refused.ok)
-          expect(refused.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
+          expect(refused.message).toMatch(/^Didn't retry: 1 file may hold changes of yours .*\(three\.txt\)/);
         expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, true]);
         expect(s.conversation.view.messages).toEqual(messages);
       });
@@ -826,7 +826,7 @@ describe('cutting a session', { timeout: 20_000 }, () => {
         const confirm = vi.fn(async () => 'overwrite');
         expect(await runCommand(hostOf(s, { pick: async () => cp.sha, confirm }), '/rewind')).toBe('ran');
         expect(confirm).toHaveBeenCalledWith(
-          expect.objectContaining({ title: expect.stringMatching(/^1 file changed/) }),
+          expect.objectContaining({ title: expect.stringMatching(/would delete 1 file that may be yours$/) }),
         );
         expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, false]);
         expect(s.conversation.view.messages).toHaveLength(turn.index);

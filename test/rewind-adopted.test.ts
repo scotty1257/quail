@@ -27,10 +27,13 @@ async function turnStarts() {
     run();
     await cps.endTool(mark);
   };
-  /** As edit_file goes about the ignored file, the last thing in the turn. */
+  /** As edit_file goes about the ignored file, which it replaces by a new one; the last thing in the turn. */
   const editEnv = async () => {
     await cps.adoptIgnored(at('.env.local'));
-    await byQuail(() => writeFileSync(at('.env.local'), 'KEY=new\n'));
+    await byQuail(() => {
+      writeFileSync(at('new-env'), 'KEY=new\n');
+      renameSync(at('new-env'), at('.env.local'));
+    });
     await cps.settle();
   };
   return { at, cps, cp, byQuail, editEnv };

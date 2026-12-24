@@ -6,6 +6,7 @@ import {
   existsSync,
   lstatSync,
   mkdtempSync,
+  opendirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -200,15 +201,16 @@ export class Checkpoints {
    * what an earlier one made in an ignored folder reads as the owner's, which costs a question.
    */
   private calls: ToolSpan[] = [];
-  /** The files those calls made that something else then wrote to, by id (see identify and madeByCalls). */
+  /** The files those calls made that hold the owner's words all the same, by id (see madeByCalls, noteReplaced). */
   private editedOutside = new Set<string>();
-  /** The ignored files and folders at the last snapshot, as git listed them (see keepIgnored). */
+  /** Where hiddenFiles starts: the first ignored files and folders at the last snapshot, but for build folders. */
   private ignored: string[] = [];
   /**
-   * Files the project's .gitignore covers that quail's file tools wrote (adoptIgnored). Snapshots carry them from
-   * then on, so /rewind brings them back; other ignored files are never snapshotted (#49).
+   * Files the project's .gitignore covers that quail's file tools wrote (adoptIgnored), and which file each was before
+   * that, if there was one (see identify). Snapshots carry them from then on, so /rewind brings them back; other
+   * ignored files are never snapshotted (#49).
    */
-  private adopted = new Set<string>();
+  private adopted = new Map<string, string | undefined>();
   /** The files a file tool is about to replace, by path: which file each was (see recordOnDisk and noteWritten). */
   private replacing = new Map<string, string>();
   /** The files the owner wrote with /export, by project path: a hash of each as it was written (see noteExport). */
@@ -330,7 +332,7 @@ export class Checkpoints {
     const untracked = await this.excludeBigFiles();
     const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
     await this.dropOldSpellings(untracked);
-    const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
+    const adopted = [...this.adopted.keys()].filter((p) => existsSync(join(this.cwd, p)));
     // Adopted files are ignored ones, so they are listed by name, without the ignore rules.
     for (const chunk of chunks(adopted)) {
       const add = ['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk];
@@ -630,7 +632,9 @@ export class Checkpoints {
     try {
       const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'];
       const { stdout } = await this.git(args);
-      this.ignored = stdout.split('\0').filter(Boolean);
+      const names = stdout.split('\0').filter(Boolean);
+      const shown = names.map((name) => name.replace(/\/$/, '')).filter((path) => !isRegenerable(path));
+      this.ignored = shown.slice(0, MAX_HIDDEN_SEEN + 1);
       const id = createHash('sha1').update(stdout).digest('hex');
       const file = this.ignoredList(id);
       if (existsSync(file) && readFileSync(file, 'utf8') === stdout) utimesSync(file, new Date(), new Date());
@@ -827,15 +831,15 @@ export class Checkpoints {
       const full = join(this.cwd, rel);
       if (existsSync(full) && statSync(full).size > MAX_SNAPSHOT_FILE_BYTES) return;
       if (!existsSync(full)) {
-        this.adopted.add(rel); // absent at the checkpoint: once written, a rewind removes it
+        this.adopted.set(rel, undefined); // absent at the checkpoint: once written, a rewind removes it
         return;
       }
       try {
         this.recordOnDisk(rel, 0); // ignored, so it may have been there at any earlier checkpoint
+        this.adopted.set(rel, this.identify(rel).id);
       } catch {
         return; // not adopted: a file no snapshot holds is one no rewind touches
       }
-      this.adopted.add(rel);
       const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
       try {
         if ((await this.git(['rev-parse', 'HEAD'])).stdout.trim() !== cp.sha) return;
@@ -1085,10 +1089,10 @@ export class Checkpoints {
 
   /**
    * Whether one of quail's tool calls made the file at `path` and nothing outside one has written to it since. As for
-   * a file in view, one saved while a call ran counts as the call's. A last change that is not later than the
-   * creation is a date the maker set, as unpacking an archive does. An edit seen once is remembered: a later call that
-   * adds to the file hides its date. False for a folder, whose dates don't show a change to a file in it, and for
-   * what can't be read.
+   * a file in view, one saved while a call ran counts as the call's. A last change from before the call, or not later
+   * than the creation, is a date that was set, as unpacking an archive and `cp -p` do; then ctime, which no program
+   * can set, says when. An edit seen once is remembered: a later call that adds to the file hides its date. False for
+   * a folder, whose dates don't show a change to a file in it, and for what can't be read.
    */
   private madeByCalls(path: string): boolean {
     try {
@@ -1098,9 +1102,10 @@ export class Checkpoints {
       if (!maker || !madeWithin(file, maker)) return false;
       const { id } = this.identify(path);
       if (this.editedOutside.has(id)) return false;
-      const changed = file.mtimeNs;
+      const wasSet = file.mtimeNs <= file.birthtimeNs || file.mtimeNs < maker.from.birthtimeNs;
+      const changed = wasSet ? file.ctimeNs : file.mtimeNs;
       const writer = lastThat(this.calls, (call) => call.from.birthtimeNs <= changed);
-      if (changed <= file.birthtimeNs || (writer && changed <= writer.until.birthtimeNs)) return true;
+      if (writer && changed <= writer.until.birthtimeNs) return true;
       this.editedOutside.add(id);
       return false;
     } catch {
@@ -1113,22 +1118,24 @@ export class Checkpoints {
    * and changed in the same command, it is a new file with new content, and nothing else tells it from quail's own
    * (#494). This runs before every tool call, so it looks at MAX_HIDDEN_SEEN names at most, the outer ones first, and
    * leaves out what is no place for the owner's words: build folders, the folders of tools (`.idea`, `.svelte-kit`)
-   * and the kinds of file no snapshot takes. It starts from what the turn's snapshot found ignored.
+   * and the kinds of file no snapshot takes. And adopted files, which snapshots do hold. It starts from what the
+   * turn's snapshot found ignored.
    */
   private hiddenFiles(): HiddenFiles {
     const paths: string[] = [];
-    const queue = this.ignored.map((name) => name.replace(/\/$/, '')).filter((path) => !isRegenerable(path));
+    const queue = [...this.ignored];
     let seen = 0;
-    // The queue grows with the content of each folder in it.
+    // The queue grows with the content of each folder in it, up to one name past the limit.
     for (const path of queue) {
       if (seen++ >= MAX_HIDDEN_SEEN) return { paths, more: true };
       const name = basename(path);
-      if (isNeverHeld(name)) continue;
+      if (isNeverHeld(name) || this.adopted.has(path)) continue;
       try {
         if (!lstatSync(join(this.cwd, path)).isDirectory()) {
           if (!this.madeByCalls(path)) paths.push(path);
         } else if (!name.startsWith('.') && !isRegenerable(name)) {
-          for (const child of readdirSync(join(this.cwd, path))) queue.push(`${path}/${child}`);
+          const room = MAX_HIDDEN_SEEN + 1 - queue.length;
+          if (room > 0) for (const child of firstNames(join(this.cwd, path), room)) queue.push(`${path}/${child}`);
         }
       } catch {
         // gone since the snapshot, or closed to quail and so to its commands
@@ -1139,16 +1146,16 @@ export class Checkpoints {
 
   /**
    * Of what changed during a tool call, the paths that may hold the owner's words, so that a rewind asks about them:
-   * a file the call brought into view (foundNotMade), and where it put what it took from a file the owner changed
-   * this turn (takenTo) or from one that was ignored (takenFromHidden). `span` is unset for a call that had others
-   * inside it: those were asked the last two themselves.
+   * a file the call brought into view (foundNotMade, replacedByFound), and where it put what it took from a file the
+   * owner changed this turn (takenTo) or from one that was ignored (takenFromHidden). `span` is unset for a call that
+   * had others inside it: those were asked the last two themselves.
    */
   private async ownersAmong(changes: Change[], before: ToolMark, span: ToolSpan | undefined): Promise<string[]> {
     const added = changes.filter((c) => c.status === 'A' && c.now !== GITLINK_MODE);
-    const found = await this.foundNotMade(changes, added);
+    const found = [...(await this.foundNotMade(changes, added)), ...(await this.replacedByFound(changes))];
     if (!span) return found;
     const taken = await this.takenTo(before.tree, changes, this.userTouched);
-    return [...found, ...taken, ...this.takenFromHidden(added, before.hidden, span)];
+    return [...found, ...taken, ...(await this.takenFromHidden(added, before.hidden, span))];
   }
 
   /**
@@ -1162,12 +1169,27 @@ export class Checkpoints {
     const gone = changes.filter((c) => c.status === 'D');
     const renamed = new Set(gone.map((c) => c.wasId));
     const found = added.filter((c) => !renamed.has(c.nowId) && !this.madeByCalls(c.path)).map((c) => c.path);
+    return gone.length ? this.notHeld(found) : found;
+  }
+
+  /**
+   * Of the paths a tool call changed, those where another file stands now that was on disk before: the call moved an
+   * ignored file over one in view. An edit leaves the file the checkpoint held, or makes a new one.
+   */
+  private async replacedByFound(changes: Change[]): Promise<string[]> {
+    const changed = changes.filter((c) => c.status !== 'A' && c.status !== 'D' && c.now !== GITLINK_MODE);
+    return this.notHeld(changed.map((c) => c.path).filter((path) => !this.madeByCalls(path)));
+  }
+
+  /** Of these paths, those whose file this turn's checkpoint did not hold, under any name. All when it can't say. */
+  private async notHeld(paths: string[]): Promise<string[]> {
     const cp = this.list.at(-1);
-    if (!found.length || !gone.length || !cp) return found;
+    if (!paths.length || !cp) return paths;
     const held = await this.heldInodes(cp);
-    return found.filter((path) => {
+    return paths.filter((path) => {
       try {
-        return !held?.has(this.identify(path).inode);
+        const file = this.identify(path);
+        return !held?.has(file.inode) && this.adopted.get(path) !== file.id;
       } catch {
         return true;
       }
@@ -1200,10 +1222,13 @@ export class Checkpoints {
   }
 
   /**
-   * Of the paths a tool call added, those that may hold an ignored file of the owner's that went during the call: the
-   * files the call made under the name of one that went, or all it made when one went whose name none has.
+   * The paths that may hold an ignored file of the owner's that went during a tool call. Of those the call `added`: the
+   * files it made under the name of one that went, or all it made when one went whose name none has. In that case
+   * also the files quail made under that name in earlier calls: copied first, and the original deleted now.
    */
-  private takenFromHidden(added: Change[], hidden: HiddenFiles, span: ToolSpan): string[] {
+  private async takenFromHidden(added: Change[], hidden: HiddenFiles, span: ToolSpan): Promise<string[]> {
+    const went = hidden.paths.filter((path) => !existsSync(join(this.cwd, path)));
+    if (!went.length) return [];
     const paths = added.map((c) => c.path);
     const made = paths.filter((path) => {
       try {
@@ -1212,13 +1237,27 @@ export class Checkpoints {
         return false; // gone again
       }
     });
-    if (!made.length) return [];
-    const gone = hidden.paths.filter((path) => !existsSync(join(this.cwd, path)));
-    const went = new Set(gone.map((path) => basename(path)));
-    if (!went.size) return [];
     const names = new Set(paths.map((path) => basename(path)));
-    if (hidden.more || [...went].some((name) => !names.has(name))) return made;
-    return made.filter((path) => went.has(basename(path)));
+    // A build or a test run clears its own folder: what went from there without a trace is no reason to ask.
+    const unexplained = went.filter((path) => !this.isFolderMadeAgain(path, span));
+    const lost = new Set(unexplained.map((path) => basename(path)).filter((name) => !names.has(name)));
+    if (lost.size) return [...made, ...(await this.madeEarlierAs(lost))];
+    if (hidden.more && unexplained.length) return made;
+    const wentNames = new Set(went.map((path) => basename(path)));
+    return made.filter((path) => wentNames.has(basename(path)));
+  }
+
+  /** Whether a tool call deleted the folder that `path` was in and made it again. */
+  private isFolderMadeAgain(path: string, span: ToolSpan): boolean {
+    const folders = withParents(path).slice(0, -1);
+    const nearest = folders.map((folder) => join(this.cwd, folder)).findLast((folder) => existsSync(folder));
+    return nearest !== undefined && madeWithin(lstatSync(nearest, { bigint: true }), span);
+  }
+
+  /** The files in view with one of these names, in any folder, that quail's tool calls made. */
+  private async madeEarlierAs(names: Set<string>): Promise<string[]> {
+    const inView = (await this.git(['ls-files', '-z'])).stdout.split('\0');
+    return inView.filter((path) => names.has(basename(path)) && this.madeByCalls(path));
   }
 
   /**
@@ -1234,14 +1273,18 @@ export class Checkpoints {
       const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
       try {
         const span = this.noteCall(before.began);
+        if (span) this.noteReplaced(before.hidden, span);
         await this.stage();
         const after = (await this.git(['write-tree'])).stdout.trim();
-        if (after === before.tree) return;
-        const changes = await this.changesBetween(before.tree, after);
-        for (const path of await this.ownersAmong(changes, before, span)) this.userTouched.add(path);
+        const changes = after === before.tree ? [] : await this.changesBetween(before.tree, after);
+        const owners = await this.ownersAmong(changes, before, span);
+        const changed = new Set(changes.map((c) => c.path));
+        // Files of earlier calls are in the record already. Out of it, they differ from it like any change of the user's.
+        const recorded = owners.filter((p) => !changed.has(p) && !this.userTouched.has(p));
+        for (const path of owners) this.userTouched.add(path);
         // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
-        const paths = changes.map((c) => c.path).filter((p) => !this.userTouched.has(p));
-        if (!paths.length) return;
+        const paths = [...changed].filter((p) => !this.userTouched.has(p));
+        if (!paths.length && !recorded.length) return;
         const entries = new Map<string, string>();
         for (const chunk of chunks(paths)) {
           const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-r', after, '--', ...chunk]);
@@ -1251,7 +1294,7 @@ export class Checkpoints {
           }
         }
         await this.git(['read-tree', base], 20000, env);
-        const gone = paths.filter((p) => !entries.has(p));
+        const gone = [...recorded, ...paths.filter((p) => !entries.has(p))];
         for (const chunk of chunks(gone))
           await this.git(['update-index', '--force-remove', '--', ...chunk], 20000, env);
         for (const chunk of chunks([...entries.values()]))
@@ -1264,6 +1307,21 @@ export class Checkpoints {
         await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
       }
     });
+  }
+
+  /**
+   * Remember where a tool call put a new file in the place of an ignored one of the owner's, as `sed -i` and an editor
+   * do: the call made the file, but the words in it are still theirs (see madeByCalls).
+   */
+  private noteReplaced(hidden: HiddenFiles, span: ToolSpan) {
+    for (const path of hidden.paths) {
+      try {
+        const file = lstatSync(join(this.cwd, path), { bigint: true });
+        if (madeWithin(file, span)) this.editedOutside.add(this.identify(path).id);
+      } catch {
+        // gone: takenFromHidden looks for where it went
+      }
+    }
   }
 
   /**
@@ -1668,10 +1726,14 @@ export class Checkpoints {
     const touched = changes.filter((c) => !isKept(c.path) && !this.isExport(c));
     const changed = touched.map(statusLine);
     const rewinding = touched.map((c) => c.path);
+    const planned = new Set(rewinding);
     const outside = [await this.changedOutside(cp)];
     const conflicts = new Set([...rewindConflicts(rewinding, outside), ...(await this.unsavedInTheWay(touched))]);
-    for (const path of sameWords(touched, conflicts)) conflicts.add(path);
-    this.planned.set(cp.sha, new Set(rewinding));
+    // The rewind puts back neither what it asks about nor what it leaves alone.
+    const kept = changes.filter((c) => isKept(c.path)).map((c) => c.path);
+    const renamed = sameWords(changes, new Set([...conflicts, ...kept]));
+    for (const path of renamed) if (planned.has(path)) conflicts.add(path);
+    this.planned.set(cp.sha, planned);
     return { changed, conflicts: [...conflicts], untouched };
   }
 
@@ -2306,6 +2368,22 @@ function isRegenerable(rel: string): boolean {
   return rel.split('/').some((segment) => REGENERABLE_FOLDERS.includes(segment));
 }
 
+/** The names in a folder, `limit` of them at most: one with 100,000 is not read to its end. */
+function firstNames(folder: string, limit: number): string[] {
+  const names: string[] = [];
+  const dir = opendirSync(folder);
+  try {
+    while (names.length < limit) {
+      const entry = dir.readSync();
+      if (!entry) break;
+      names.push(entry.name);
+    }
+  } finally {
+    dir.closeSync();
+  }
+  return names;
+}
+
 /** The kinds of file in EXCLUDES (`*.log`, `.DS_Store`), as one pattern for a name. */
 const NEVER_HELD = new RegExp(
   `^(${EXCLUDES.filter((e) => !e.endsWith('/'))
@@ -2388,14 +2466,14 @@ export function rewindConflicts(rewinding: string[], outside: string[][]): strin
 }
 
 /**
- * The other paths that hold now what the checkpoint has under one of the `asked` paths. Quail renamed a file, and the
- * owner used its old name again: when they keep that one, the rewind does not put the old file back, so it must not
- * delete it under its new name either (#494).
+ * The other paths that hold now what the checkpoint has under one of the `left` paths, which the rewind may not put
+ * back. Quail renamed a file, and the owner used its old name again, or its folder is a repository now: the rewind
+ * must not delete the file under its new name either (#494).
  */
-function sameWords(changes: Change[], asked: Set<string>): string[] {
-  const words = new Set(changes.filter((c) => asked.has(c.path) && c.status !== 'A').map((c) => c.wasId));
+function sameWords(changes: Change[], left: Set<string>): string[] {
+  const words = new Set(changes.filter((c) => left.has(c.path) && c.status !== 'A').map((c) => c.wasId));
   words.delete(EMPTY_BLOB);
-  return changes.filter((c) => c.status !== 'D' && !asked.has(c.path) && words.has(c.nowId)).map((c) => c.path);
+  return changes.filter((c) => c.status !== 'D' && !left.has(c.path) && words.has(c.nowId)).map((c) => c.path);
 }
 
 /** At most this many restored files are listed after a rewind; deleted ones are always listed (see rewindReport). */

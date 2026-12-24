@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { conflictEffects } from '../src/interaction/conflictpatch';
 import { conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
 import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 
@@ -54,6 +55,28 @@ describe('conflictKey', () => {
       state: { sel: 2, offset: 0 },
     });
     expect(conflictKey(start, '3', { ctrl: true }, opts)).toEqual({ state: start });
+  });
+});
+
+describe('what a rewind would do to the files it asks about', () => {
+  const missing = { kind: 'missing' } as const;
+  const changed = { path: 'a', now: file('mine\n'), restored: file('theirs\n') };
+  const made = { path: 'b', now: file('mine\n'), restored: missing };
+  const removed = { path: 'c', now: missing, restored: file('theirs\n') };
+
+  it('is said of each kind of file, one kind at a time', () => {
+    expect(conflictEffects([changed])).toBe('overwrite 1 file that may hold changes of yours');
+    expect(conflictEffects([made, made])).toBe('delete 2 files that may be yours');
+    expect(conflictEffects([removed])).toBe('put back 1 file deleted since');
+  });
+
+  it('and in one sentence for all of them', () => {
+    expect(conflictEffects([made, changed, made])).toBe(
+      'overwrite 1 file that may hold changes of yours and delete 2 files that may be yours',
+    );
+    expect(conflictEffects([removed, made, changed, changed])).toBe(
+      'overwrite 2 files that may hold changes of yours, delete 1 file that may be yours and put back 1 file deleted since',
+    );
   });
 });
 

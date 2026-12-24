@@ -11,6 +11,9 @@ import { tempDir } from './helpers';
  * (#191, #192).
  */
 
+// Some ten git commands a turn: past vitest's 5 s limit on a busy Mac.
+vi.setConfig({ testTimeout: 30_000 });
+
 /** git in `cwd` with no user or system config, so the developer's settings (signing, hooks) can't change a result. */
 function git(cwd: string, ...args: string[]) {
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
@@ -160,6 +163,26 @@ describe('a rewind in a project with a nested repository (#191)', () => {
     const first = await cps.snapshot('t', 0);
     writeFileSync(join(cwd, 'a.txt'), 'two');
     expect(await cps.restore(first!)).toEqual({ changed: ['M\ta.txt'], untouched: NONE });
+  });
+});
+
+describe('a folder that becomes a git repository after quail moved a file out of it', () => {
+  it('is left alone, so a rewind asks before it deletes the file under its new name (#494)', async () => {
+    const cwd = tempDir('rw-becomes');
+    mkdirSync(join(cwd, 'lib'));
+    writeFileSync(join(cwd, 'lib', 'z.md'), 'mine');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('t', 0))!;
+    await toolCall(cps, () => {
+      mkdirSync(join(cwd, 'docs'));
+      renameSync(join(cwd, 'lib', 'z.md'), join(cwd, 'docs', 'z.md'));
+    });
+    await toolCall(cps, () => nestedRepo(cwd, 'lib'));
+    await cps.settle();
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['docs/z.md']);
+    await cps.restore(cp, { keep: conflicts });
+    expect(read(cwd, 'docs', 'z.md')).toBe('mine');
   });
 });
 

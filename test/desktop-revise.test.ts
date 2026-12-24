@@ -795,7 +795,8 @@ describe('a compacted conversation the hub opens again', () => {
     const { b, sessionId, cwd } = await compactedAndReopened();
     const reply = await b.call('session.revise', { sessionId, action: 'retry' });
     expect(reply.ok).toBe(false);
-    if (!reply.ok) expect(reply.error.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
+    if (!reply.ok)
+      expect(reply.error.message).toMatch(/^Didn't retry: 1 file may hold changes of yours .*\(three\.txt\)/);
     expect(['one.txt', 'two.txt', 'three.txt'].map((f) => existsSync(join(cwd, f)))).toEqual([true, true, true]);
   });
 });

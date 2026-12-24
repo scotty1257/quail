@@ -33,6 +33,23 @@ function conflictNotes({ now, restored }: Conflict): string[] {
 }
 
 /**
+ * What going back would do to these files, for the question's title: "overwrite 2 files that may hold changes of
+ * yours and delete 1 file that may be yours". "May", since quail also asks where it can't tell whose a file is.
+ */
+export function conflictEffects(conflicts: Conflict[]): string {
+  const files = (cs: Conflict[]) => `${cs.length} ${cs.length === 1 ? 'file' : 'files'}`;
+  const back = conflicts.filter((c) => c.now.kind === 'missing');
+  const standing = conflicts.filter((c) => c.now.kind !== 'missing');
+  const deleted = standing.filter((c) => c.restored.kind === 'missing');
+  const overwritten = standing.filter((c) => c.restored.kind !== 'missing');
+  const effects: string[] = [];
+  if (overwritten.length) effects.push(`overwrite ${files(overwritten)} that may hold changes of yours`);
+  if (deleted.length) effects.push(`delete ${files(deleted)} that may be yours`);
+  if (back.length) effects.push(`put back ${files(back)} deleted since`);
+  return effects.length < 2 ? effects.join('') : `${effects.slice(0, -1).join(', ')} and ${effects.at(-1)}`;
+}
+
+/**
  * One conflict as a git-style patch from what is on disk now to what would be written: removed lines are the ones
  * the user would lose. Binary files, links and folders get a line saying what changed instead of a diff.
  */

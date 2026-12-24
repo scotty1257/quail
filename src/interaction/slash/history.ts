@@ -7,7 +7,7 @@ import { type Conflict, sameConflicts } from '../../git/fileside';
 import type { UndoConflict } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
 import { type Changes, readChanges } from '../changes';
-import { conflictPatch } from '../conflictpatch';
+import { conflictEffects, conflictPatch } from '../conflictpatch';
 import { cutConversation, reviseConversation } from '../revise';
 import type { CommandContext } from './host';
 
@@ -244,7 +244,7 @@ export async function cmdRewind(ctx: CommandContext) {
   }
   const n = shown.length;
   const choice = await host.confirm({
-    title: `${plural(n, 'file')} changed outside quail during or since that turn, and rewinding to before “${cp.label}” would overwrite ${n === 1 ? 'it' : 'them'}`,
+    title: `Rewinding to before “${cp.label}” would ${conflictEffects(shown)}`,
     patch: shown.map(conflictPatch).join('\n'),
     choices: [
       { label: 'Cancel — leave the files and the conversation as they are', value: 'cancel' },

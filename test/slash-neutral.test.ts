@@ -177,7 +177,7 @@ describe('commands without the terminal UI', () => {
     await runCommand(host, '/rewind');
     expect(host.pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Rewind to before…' }));
     const asked = vi.mocked(host.confirm).mock.calls[0][0];
-    expect(asked.title).toMatch(/1 file changed outside quail/);
+    expect(asked.title).toMatch(/would overwrite 1 file that may hold changes of yours$/);
     expect(asked.patch).toContain('-mine');
     expect(asked.choices.map((c) => c.value)).toEqual(['cancel', 'skip', 'overwrite']);
     expect(restore).not.toHaveBeenCalled();

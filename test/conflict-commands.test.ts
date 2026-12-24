@@ -221,7 +221,7 @@ describe('what /retry says', () => {
     expect(restore).not.toHaveBeenCalled();
     expect(host.s.cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(
-      /^Didn't retry: 2 files changed outside quail during or since the turn \(xy z, b\.txt\), and/,
+      /^Didn't retry: 2 files may hold changes of yours from during or since the turn \(xy z, b\.txt\), and/,
     );
   });
 
