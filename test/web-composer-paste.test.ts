@@ -131,8 +131,9 @@ describe('a long code paste', () => {
     vi.stubGlobal('quailDesktop', { clipboardImages: async () => [] });
     const p = await composer('', 0);
     await p.paste(CODE, ['Files']);
+    // The app's look and the frame after it take as long as they take on a busy Mac.
+    await vi.waitFor(() => expect(p.box.scrollTop).toBeGreaterThan(50 * LINE));
     expect(p.box.value).toContain('value59');
-    expect(p.box.scrollTop).toBeGreaterThan(50 * LINE);
   });
 
   it('does so for prose the app looked at first, which has no copy behind it', async () => {
@@ -140,8 +141,8 @@ describe('a long code paste', () => {
     const p = await composer('', 0);
     Object.assign(p.box, { scrollHeight: 900 });
     await p.paste('Some words.\n'.repeat(45), ['Files']);
+    await vi.waitFor(() => expect(p.box.scrollTop).toBe(900));
     expect(p.copy()).toBeNull();
-    expect(p.box.scrollTop).toBe(900);
   });
 
   it('leaves the box where it is when the caret shows already', async () => {
