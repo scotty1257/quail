@@ -153,7 +153,7 @@ export async function cmdDelete(ctx: CommandContext) {
 
 /** What /delete asks: the message by number and its first words, and how much goes with it. */
 function deleteQuestion(plan: Revision): string {
-  const what = `message ${plan.turn.number}, “${oneLine(plan.turn.text, 60)}”`;
+  const what = `message ${plan.turn.number}, “${oneLine(asShown(plan.turn), 60)}”`;
   if (!plan.later) return `Delete ${what}, and its answer?`;
   const after = plan.later === 1 ? 'the message after it' : `the ${plan.later} messages after it`;
   return `Delete ${what}, and ${after}, with their answers?`;
@@ -189,9 +189,12 @@ const LISTED_MESSAGES = 5;
 /** The messages as a fenced list, each on one line under its number, so the text is shown as typed. */
 function numberedMessages(turns: UserTurn[]): string {
   const width = String(turns.at(-1)?.number ?? 0).length;
-  const rows = turns.map((t) => `${String(t.number).padStart(width)}  ${oneLine(t.text, 80).replaceAll('`', "'")}`);
+  const rows = turns.map((t) => `${String(t.number).padStart(width)}  ${oneLine(asShown(t), 80).replaceAll('`', "'")}`);
   return ['```', ...rows, '```'].join('\n');
 }
+
+/** A message's words as the transcript shows them: a command as it was typed, not what it stands for. */
+const asShown = (turn: UserTurn) => turn.label ?? turn.text;
 
 /** The first line of `text`, cut to `max` characters. */
 function oneLine(text: string, max: number): string {

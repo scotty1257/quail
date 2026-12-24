@@ -63,8 +63,11 @@ export interface FileHistory {
    */
   readonly deleteRecoverable?: (paths: string[]) => boolean;
 
-  /** Take the checkpoint at the start of a turn the owner typed `input` for, at the conversation's `position`. */
-  startTurn(input: string, position: number): Promise<TurnStart>;
+  /**
+   * Take the checkpoint at the start of a turn, at the conversation's `position`. `shown` is what the transcript shows
+   * for its message, a command as it was typed: /rewind lists the turn by it.
+   */
+  startTurn(shown: string, position: number): Promise<TurnStart>;
   /**
    * However the turn ended: note what its tool calls changed as quail's, so a later /rewind or /retry can tell it
    * from changes made outside quail. Runs in the background; every later step waits for it.
@@ -117,7 +120,7 @@ export interface FileHistory {
 const changesFiles = (call: FileCall) => call.risk === 'write' || call.risk === 'exec' || !!call.always;
 
 /** The checkpoint's label: the first line's worth of what the owner typed. */
-const labelOf = (input: string) => input.replace(/\s+/g, ' ').slice(0, 120);
+const labelOf = (shown: string) => shown.replace(/\s+/g, ' ').slice(0, 120);
 
 /** The checkpoint taken last, by its time; on a tie the later one in the list. Undefined for none. */
 function newest(list: Checkpoint[]): Checkpoint | undefined {
@@ -175,9 +178,9 @@ class ProjectHistory implements FileHistory {
     return cps ? (paths: string[]) => cps.canRestore(paths) : undefined;
   }
 
-  async startTurn(input: string, position: number): Promise<TurnStart> {
+  async startTurn(shown: string, position: number): Promise<TurnStart> {
     if (!this.cps) return { checkpoint: false };
-    const checkpoint = !!(await this.cps.snapshot(labelOf(input), position));
+    const checkpoint = !!(await this.cps.snapshot(labelOf(shown), position));
     return { checkpoint, notice: this.cps.takeWarning() };
   }
 

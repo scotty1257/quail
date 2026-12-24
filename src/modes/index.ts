@@ -712,8 +712,8 @@ function gitStatusBlock(s: Session): string | undefined {
 }
 
 /** Snapshot the folder before a project mode's turn, so /rewind and /retry can bring it back. */
-async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentEvent, void> {
-  const started = await s.history.startTurn(input, s.conversation.view.position());
+async function* checkpointTurn(s: Session, shown: string): AsyncGenerator<AgentEvent, void> {
+  const started = await s.history.startTurn(shown, s.conversation.view.position());
   if (started.checkpoint) yield { type: 'checkpoint' };
   if (started.notice) yield { type: 'notice', text: started.notice };
 }
@@ -826,16 +826,16 @@ export function createSession(o: {
     s: Session,
     input: string,
     signal: AbortSignal,
-    typed: string,
+    { typed, shown }: { typed: string; shown: string },
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
-      yield* checkpointTurn(s, input);
+      yield* checkpointTurn(s, shown);
       return gitStatusBlock(s);
     }
     const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
-      yield* checkpointTurn(s, input);
+      yield* checkpointTurn(s, shown);
       // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
       if (!projectShown(s)) await within(15000, opening ?? prepareRepoIndex(s.cwd));
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).

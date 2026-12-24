@@ -700,6 +700,22 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(userTexts()).toEqual(['Write a recipe for: pancakes\nLong house rules.']);
   });
 
+  it('names the message by the typed line where /rewind and /delete ask about it', async () => {
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    for (const line of ['/rewind', '/delete']) {
+      const question = await ask(sessionId, line);
+      expect(JSON.stringify(question.asked), line).toContain('/recipe pancakes');
+      expect(JSON.stringify(question.asked), line).not.toContain('Write a recipe');
+      await question.answer(null);
+      await question.done;
+    }
+    await call('command.invoke', { sessionId, line: '/delete 9' });
+    const listed = controllers('command.output').map((c) => c.markdown);
+    expect(listed.join()).toContain('1  /recipe pancakes');
+  });
+
   it('still shows the typed line after Retry, which sends the same words again', async () => {
     const sessionId = await openQuiet();
     await call('command.invoke', { sessionId, line: '/recipe pancakes' });

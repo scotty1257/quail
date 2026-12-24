@@ -148,13 +148,16 @@ export interface SessionInit {
   model: string;
   tools: ToolDef[];
   systemPrompt: (s: Session) => string;
-  /** Runs before each turn; may yield UI events and return extra context for the user message. */
-  /** `typed` is what the owner typed of `input`; all of it for a prompt quail wrote, which stands for their words. */
+  /**
+   * Runs before each turn; may yield UI events and return extra context for the user message. `typed` is what the owner
+   * typed of `input`; all of it for a prompt quail wrote, which stands for their words. `shown` is what a transcript
+   * shows for the message, which its checkpoint is named by.
+   */
   beforeTurn?: (
     s: Session,
     input: string,
     signal: AbortSignal,
-    typed: string,
+    words: { typed: string; shown: string },
   ) => AsyncGenerator<AgentEvent, string | undefined>;
   id?: string;
   messages?: Message[];
@@ -1154,7 +1157,7 @@ export class Session {
     let extra: string | undefined;
     if (this.beforeTurn) {
       const typed = opts.ownWords === undefined ? input : typedWords(opts.ownWords);
-      const gen = this.beforeTurn(this, input, opts.signal, typed);
+      const gen = this.beforeTurn(this, input, opts.signal, { typed, shown: opts.label ?? input });
       for (;;) {
         const r = await gen.next();
         if (r.done) {
