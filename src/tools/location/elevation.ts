@@ -23,6 +23,16 @@ const SQUARE = 90;
  */
 const REVERSAL = 5;
 
+/**
+ * The data measures the top of what stands on the ground, so among towers it gives roofs: Times Square is at 135 m in
+ * it and at 16 m on foot. Roofs show as a rise and a fall of at least STEEP (a grade: 0.2 is 20%) within NEAR samples of
+ * each other, which paths and roads hardly do. Both numbers are from 19 recorded walks (2026-12-24): they catch
+ * Midtown, Wall Street and the Chicago Loop, and let real hills through, Positano's 398 m climb too. Three hill walks
+ * whose data swings as much were caught with them. Lower buildings pass: their error stays in the climb.
+ */
+const STEEP = 0.2;
+const NEAR = 5;
+
 type Vertex = [lat: number, lon: number];
 
 const metresBetween = (a: Vertex, b: Vertex) => haversine({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] });
@@ -33,14 +43,18 @@ const metresBetween = (a: Vertex, b: Vertex) => haversine({ lat: a[0], lon: a[1]
  */
 const wrapped = (degrees: number) => (degrees > 180 ? degrees - 360 : degrees < -180 ? degrees + 360 : degrees);
 
+/** The metres from each vertex of a line to the next. */
+const legsOf = (line: Vertex[]) => line.slice(1).map((vertex, i) => metresBetween(line[i], vertex));
+const lengthOf = (line: Vertex[]) => legsOf(line).reduce((sum, length) => sum + length, 0);
+
 /**
  * Points at equal distances along the line, both ends included: one for each square of the elevation data the route
  * crosses, and at most what one request takes. A routing server sets its vertices close together in bends and far
  * apart on straight roads, so taking every k-th vertex would stretch the bends. None for a line with no length.
  */
 function evenlySpaced(route: Vertex[]): Vertex[] {
-  const lengths = route.slice(1).map((vertex, i) => metresBetween(route[i], vertex));
-  const total = lengths.reduce((sum, length) => sum + length, 0);
+  const lengths = legsOf(route);
+  const total = lengthOf(route);
   if (total === 0) return [];
   const count = Math.min(MAP_MAX_PROFILE, Math.max(2, Math.ceil(total / SQUARE) + 1));
   let leg = 0;
@@ -95,6 +109,15 @@ export function climbOf(profile: number[]): { climb: number; descent: number } {
   return { climb, descent };
 }
 
+/** Whether a profile with a sample every `spacing` metres runs over roofs rather than along the ground (STEEP). */
+export function countsRoofs(profile: number[], spacing: number): boolean {
+  const grades = profile.slice(1).map((height, i) => (height - profile[i]) / spacing);
+  return grades.some((grade, i) => {
+    if (Math.abs(grade) < STEEP) return false;
+    return grades.slice(i + 1, i + NEAR).some((next) => Math.abs(next) >= STEEP && next > 0 !== grade > 0);
+  });
+}
+
 const isElevation = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAP_MAX_ELEVATION;
 
@@ -108,7 +131,8 @@ function readElevations(reply: { elevation?: unknown } | null, count: number): n
  * The climb of a route from Open-Meteo, the keyless service the weather comes from: elevations in metres evenly
  * spaced along it, with the metres gained and lost. It is one request of at most 100 points, the service's limit
  * (checked 2026-12-24), and it sends the points and nothing else, to four decimal places: about 11 m, well inside one
- * square of the data. Undefined on any failure, since a route without its profile is still the answer.
+ * square of the data. Undefined on any failure, since a route without its profile is still the answer, and where the
+ * heights are those of roofs, since a wrong climb is worse than none.
  */
 export async function routeProfile(
   route: Vertex[],
@@ -121,7 +145,8 @@ export async function routeProfile(
   try {
     const limit = AbortSignal.any([signal, AbortSignal.timeout(ELEVATION_TIMEOUT)]);
     const profile = readElevations(await getJson<{ elevation?: unknown } | null>(url, limit), points.length);
-    return profile && { profile, ...climbOf(profile) };
+    if (!profile || countsRoofs(profile, lengthOf(points) / (points.length - 1))) return undefined;
+    return { profile, ...climbOf(profile) };
   } catch {
     return undefined;
   }

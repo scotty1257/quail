@@ -943,6 +943,12 @@ describe('the cards’ stylesheet', () => {
   });
 });
 
+describe('a typeset expression', () => {
+  it('has room at its end for the bar of a root, which reaches 2px past it and would read as more to scroll to', () => {
+    expect(declared('.card-calc-expression', 'padding-inline-end')).toBe('var(--spacing-1)');
+  });
+});
+
 describe('the output a card stands in for', () => {
   const card = many(3);
   const slot = { place: 'detail', output: 'raw text' } as const;

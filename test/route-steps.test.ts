@@ -13,7 +13,7 @@ import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import { setLinks } from '../src/links';
 import { locationTools } from '../src/tools/location';
-import { climbOf, ELEVATION_TIMEOUT, routeProfile } from '../src/tools/location/elevation';
+import { climbOf, countsRoofs, ELEVATION_TIMEOUT, routeProfile } from '../src/tools/location/elevation';
 import { cardStepText, stepText, stepTurn } from '../src/tools/location/route';
 import type { ToolResult } from '../src/tools/registry';
 import { ToolLine } from '../src/ui/components';
@@ -76,9 +76,12 @@ let routing: unknown;
 /** What Open-Meteo answers with, given how many coordinates it was sent. */
 let elevation: (count: number) => Response | Promise<Response>;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-/** The recorded elevations, `count` of them from end to end. */
+/**
+ * The recorded elevations up to the summit, `count` of them from end to end. The straight line leaves it down a cliff
+ * no road takes, which reads like a roof (countsRoofs).
+ */
 const hills = (count: number) =>
-  Array.from({ length: count }, (_, i) => HILLS[Math.round((i * (HILLS.length - 1)) / (count - 1))]);
+  Array.from({ length: count }, (_, i) => HILLS[Math.round((i * (HILLS.length - 2)) / (count - 1))]);
 const elevationAsked = () => asked.filter((url) => url.host === 'api.open-meteo.com');
 
 beforeEach(() => {
@@ -258,9 +261,9 @@ describe('the climb of a bike or foot route', () => {
     const { output, map } = await ride({ mode });
     expect(output).toBe(textFor(mode));
     expect(map.profile?.[0]).toBe(181);
-    expect(map.profile?.at(-1)).toBe(177);
+    expect(map.profile?.at(-1)).toBe(200);
     expect(map.climb).toBeGreaterThan(130);
-    expect(map.descent).toBeGreaterThan(130);
+    expect(map.descent).toBeGreaterThan(110);
     expect(readMapDisplay(map)).toEqual(map);
   });
 
@@ -388,6 +391,34 @@ describe('climb and descent', () => {
   it('add up a slope too gentle to show between two samples', () => {
     expect(climbOf(Array.from({ length: 100 }, (_, i) => i))).toEqual({ climb: 99, descent: 0 });
     expect(climbOf(Array.from({ length: 100 }, (_, i) => -i))).toEqual({ climb: 0, descent: 99 });
+  });
+});
+
+describe('heights that are roofs, not the ground', () => {
+  // Recorded 2026-12-24 from Open-Meteo along OSRM walks, one sample about every 88 m.
+  it.each([
+    ['along 42nd Street', '56 63 51 70 44 40'],
+    ['from 34th to 57th Street', '41 37 42 53 45 57 85 100 103 103 122 132 113 143 135 85 65 65 44 52 74 94 48 58 64'],
+    ['across the Chicago Loop', '199 196 193 181 184 188 197 254 260 249 229 228 217 204 209 192 180 201 227 227 191'],
+  ])('are known by a steep rise and a steep fall close together: %s', (_, heights) => {
+    expect(countsRoofs(heights.split(' ').map(Number), 88)).toBe(true);
+  });
+
+  it.each([
+    ['up to Positano', '93 125 141 151 173 186 227 240 240 312 369 369 398 398'],
+    ['over Telegraph Hill', '34 36 38 46 50 62 62 87 87'],
+    ['by the Fort Tryon cliffs', '53 55 56 49 49 37 40 31 39 38 37 44 44 56 48 54 63 65 72 75 70 68'],
+  ])('are not seen in a real hill, however steep: %s', (_, heights) => {
+    expect(countsRoofs(heights.split(' ').map(Number), 88)).toBe(false);
+    expect(countsRoofs(heights.split(' ').map(Number).reverse(), 88)).toBe(false);
+  });
+
+  it('leave a walk without its climb, and the rest as it was', async () => {
+    elevation = (count) => json({ elevation: Array.from({ length: count }, (_, i) => (i % 6 === 3 ? 135 : 23)) });
+    const { output, isError, map } = await ride({ mode: 'foot' });
+    expect(isError).toBeFalsy();
+    expect(output).toBe(textFor('foot'));
+    for (const key of ['profile', 'climb', 'descent']) expect(map).not.toHaveProperty(key);
   });
 });
 

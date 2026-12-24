@@ -6946,8 +6946,10 @@ button.row-title:disabled {
   border-block-start: var(--card-row-line);
 }
 
+/* The bar of a square root is drawn 2px past the end of its box, which without the end padding counts as more to see. */
 .card-calc-expression {
   padding-block: var(--spacing-0-5);
+  padding-inline-end: var(--spacing-1);
   overflow: auto hidden;
   color: var(--color-text-secondary);
   font-size: var(--font-size-lg);
