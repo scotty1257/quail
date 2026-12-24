@@ -5,6 +5,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
+import { decodeText, linesIn, linesInFile } from '../util/filetext';
+import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind, specialKindAt } from '../util/plainfile';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
@@ -84,6 +86,25 @@ const REREAD_MAX_CHARS = 8000;
 /** How many lines read_file returns when the call gives no limit. */
 const READ_LIMIT = 400;
 
+/** The most characters read_file returns. */
+const READ_MAX_CHARS = 30_000;
+
+/** The biggest file read_file loads whole. Of a bigger one it reads only up to the lines asked for. */
+const LOADED_MAX_BYTES = 5_000_000;
+
+/** What read_file keeps free, of READ_MAX_CHARS, for the note after the lines of a file it didn't read to the end. */
+const NOTE_CHARS = 200;
+
+/** Lines of the text file at `abs`, which has `size` bytes; undefined for a binary file. */
+async function readRange(abs: string, size: number, start: number, count: number, signal: AbortSignal) {
+  if (size > LOADED_MAX_BYTES) {
+    const perLine = String(start + count).length + 2; // the number, the bar and the newline
+    return linesInFile(abs, { start, count, room: READ_MAX_CHARS - NOTE_CHARS, perLine, signal });
+  }
+  const text = decodeText(await readPlainFile(abs));
+  return text.includes('\u0000') ? undefined : linesIn(text, start, count);
+}
+
 /** How many lines above a `path:line` location read_file starts, so the named line sits near the top of the output. */
 const LINES_ABOVE = 10;
 
@@ -134,32 +155,32 @@ export const readFileTool = defineTool({
       return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
     const special = specialKind(info);
     if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
-    if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };
-    const text = (await readPlainFile(abs)).toString('utf8');
-    if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
-    // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
-    const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+    const start = Math.max(1, Math.floor(offset));
+    // A limit below 1 would read nothing, which no call means: it counts as left out.
+    const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
+    const range = await readRange(abs, info.size, start, count, ctx.signal);
+    if (!range) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
+    const { lines: slice, total } = range;
     // A range with no lines in it gets a sentence, never an empty result: a small model paging past the end (or
     // re-reading its old range after an edit shortened the file) can't tell an empty answer from a failed read.
-    if (text === '') return { output: `${path} is empty.`, summary: 'empty' };
-    const start = Math.max(1, Math.floor(offset));
-    if (start > lines.length) {
-      const length = `${lines.length} line${lines.length === 1 ? '' : 's'}`;
+    if (total === 0) return { output: `${path} is empty.`, summary: 'empty' };
+    if (total !== undefined && start > total) {
+      const length = `${total} line${total === 1 ? '' : 's'}`;
       return {
         output: `${path} has ${length}, so there is nothing at line ${namedLine.get(args) ?? start}. Read it from an earlier offset.`,
         summary: 'past the end',
       };
     }
-    // A limit below 1 would read nothing, which no call means: it counts as left out.
-    const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
-    const slice = lines.slice(start - 1, start - 1 + count);
     const width = String(start + slice.length).length;
     const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
+    const next = start + slice.length;
     const more =
-      start - 1 + slice.length < lines.length
-        ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)`
-        : '';
-    const output = truncate(body + more, 30000);
+      total === undefined
+        ? `\n… more lines follow: read on with offset ${next}, or use grep to find a place in this file (${bytes(info.size)})`
+        : next <= total
+          ? `\n… ${total - next + 1} more lines (use offset)`
+          : '';
+    const output = truncate(body + more, READ_MAX_CHARS);
     if (ctx.inContext?.('read_file', output)) {
       // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
       // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
@@ -659,10 +680,7 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
       if (s.isDirectory()) {
         for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
       } else if (s.isFile() && s.size < 2_000_000 && !blocked.test(p)) {
-        const text = await readPlainFile(p).then(
-          (bytes) => bytes.toString('utf8'),
-          () => '',
-        );
+        const text = await readPlainFile(p).then(decodeText, () => '');
         for (const [i, l] of text.split('\n').entries())
           if (search.test(l) && hits.length <= TOTAL_CAP) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
       }

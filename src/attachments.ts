@@ -7,6 +7,7 @@ import { LEADING_SUMMARY, stripContext } from './interaction/strip';
 import { realTarget, resolvePath, within } from './pathutil';
 import { folderEntries } from './repo/tree';
 import { decide, type Rules, readBlocked } from './settings';
+import { decodeText } from './util/filetext';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 /** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
@@ -338,7 +339,7 @@ function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): stri
 
 /** A text file cut to `cap` characters and the characters it used, or undefined for a binary file (a NUL byte). */
 function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | undefined {
-  let body = readFileSync(p, 'utf8');
+  let body = decodeText(readFileSync(p));
   if (body.includes('\u0000')) return undefined;
   if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
   return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };

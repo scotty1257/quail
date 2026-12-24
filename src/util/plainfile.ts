@@ -62,6 +62,25 @@ export async function readPlainFile(path: string): Promise<Buffer> {
   }
 }
 
+/** How much of a file plainFileChunks reads at a time. */
+const CHUNK_BYTES = 1 << 20;
+
+/** readPlainFile a piece at a time, for a file too big to hold. The file is closed when the caller stops early. */
+export async function* plainFileChunks(path: string): AsyncGenerator<Buffer> {
+  refuseSpecial(await stat(path));
+  const file = await open(path, READ_NOW);
+  try {
+    refuseSpecial(await file.stat());
+    while (true) {
+      const { bytesRead, buffer } = await file.read(Buffer.allocUnsafe(CHUNK_BYTES), 0, CHUNK_BYTES);
+      if (!bytesRead) return;
+      yield buffer.subarray(0, bytesRead);
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 /** readPlainFile for callers that can't wait: there a pipe would freeze the whole app, not one call. */
 export function readPlainFileSync(path: string): Buffer {
   refuseSpecial(statSync(path));

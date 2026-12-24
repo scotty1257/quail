@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
+import { textEncoding } from '../util/filetext';
 import { type LineEnd, lineEnd } from '../util/lineend';
 import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainfile';
 import { rel, writeAskReason } from './fs';
@@ -44,6 +45,12 @@ async function load(abs: string, path: string): Promise<Loaded> {
       return { state: 'unusable', error: `${path} is a directory.`, summary: 'is a directory' };
     return { state: 'unusable', error: `Couldn't read ${path}: ${err.message}`, summary: 'unreadable' };
   }
+  if (textEncoding(bytes) !== 'utf-8')
+    return {
+      state: 'unusable',
+      error: `${path} is UTF-16 text, and changing it here would corrupt it. Leave it alone, or ask the user to convert it to UTF-8.`,
+      summary: 'not UTF-8',
+    };
   if (bytes.includes(0))
     return {
       state: 'unusable',
