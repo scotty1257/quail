@@ -7,3 +7,14 @@ export function within<T>(ms: number, work: Promise<T>): Promise<T | undefined> 
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
+
+/** `work`'s result, or undefined as soon as `signal` aborts. The work itself goes on; only the wait for it ends. */
+export function untilStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T | undefined> {
+  let stop = () => {};
+  const stopped = new Promise<undefined>((resolve) => {
+    stop = () => resolve(undefined);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([work, stopped]).finally(() => signal.removeEventListener('abort', stop));
+}

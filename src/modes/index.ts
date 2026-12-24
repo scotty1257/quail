@@ -43,7 +43,7 @@ import { jobsTool, runCommandTool } from '../tools/shell';
 import { SKILL_TOOL, skillTool } from '../tools/skill';
 import { readPartFile, VIEW3D_TOOL, view3dTool } from '../tools/view3d';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
-import { within } from '../util/within';
+import { untilStopped, within } from '../util/within';
 
 export { projectFiles };
 
@@ -204,9 +204,10 @@ function view3dContext(s: Session, notices: string[]): string[] {
  * Waits for a saved part to be opened again, and shows the person what that restore had to say, once. A restore's
  * notices name the file and its pieces, so under a deny rule on the part they are dropped unseen.
  */
-async function* settleViewer(s: Session): AsyncGenerator<AgentEvent, string[]> {
+async function* settleViewer(s: Session, signal: AbortSignal): AsyncGenerator<AgentEvent, string[]> {
   if (!s.viewer3d || !hasView3d(s)) return [];
-  await s.viewer3d.settled();
+  await untilStopped(signal, s.viewer3d.settled());
+  if (signal.aborted) return []; // its notices wait for the next message
   const notices = s.viewer3d.takeNotices();
   if (s.viewerDenied()) return [];
   for (const text of notices) yield { type: 'notice', text };
@@ -875,11 +876,13 @@ export function createSession(o: {
       yield* checkpointTurn(s, input);
       return gitStatusBlock(s);
     }
-    const panes = [...view3dContext(s, yield* settleViewer(s)), ...mockupContext(s, yield* settleMockups(s))];
+    const panes = [...view3dContext(s, yield* settleViewer(s, signal)), ...mockupContext(s, yield* settleMockups(s))];
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
       // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
-      if (!projectShown(s)) await within(15000, opening ?? prepareRepoIndex(s.cwd));
+      if (!projectShown(s)) await within(15000, untilStopped(signal, opening ?? prepareRepoIndex(s.cwd)));
+      // Stopped while it waited: nothing is sent now, so the next message brings the project, with the finished map.
+      if (signal.aborted) return;
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
       const project = projectContext(s);
