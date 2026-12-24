@@ -678,6 +678,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A `TMOUT` set in your shell no longer ends commands early, and hooks no longer show a stray "Operation not permitted" now and then.
 - MCP servers end with quail too, and get two seconds to save first. When a server's launcher ends, the server it started ends as well.
 - An MCP server that can't start says why: the command was not found, the file is not executable, its folder does not exist, or the Python or Node it needs is gone.
+- Tests that pass after every edit are no longer refused at their seventh run in a long refactor. Edits that undo each other, and tests that keep failing the same way, are still stopped as early as before.
+- When a window has more than 150 elements, a scroll or a key that only moves (Tab, the arrows, Page Down) is no longer refused as having no effect when what it changed comes after them. A click, Return, Delete or a shortcut is still stopped at the third, and quail now tells the model that it may have worked and where to look.
+- `quail sessions rm` and `quail sessions prune` print the messages that were still waiting in the conversations they delete, in full, also through a pipe.
 
 ## [0.4.0] - 2026-12-11
 
