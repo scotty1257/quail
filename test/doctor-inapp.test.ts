@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_KEY_NAMES } from '../electron/messages';
 import { type Config, DEFAULTS } from '../src/config';
 import { CONFIG_FIELDS } from '../src/config/fields';
-import { runDoctor } from '../src/doctor';
+import { doctorMarkdown, runDoctor } from '../src/doctor';
 import type { Check } from '../src/doctor/check';
 import { desktopEnvCheck } from '../src/doctor/desktop';
 import { localChecks } from '../src/doctor/local';
@@ -464,6 +464,13 @@ describe('the whole report', () => {
     expect(lines.filter((l) => QUAIL_COMMAND.test(l))).toEqual([]);
     expect(lines.filter((l) => /Settings ▸ (Keys|Engine|Local server|Approvals)|View ▸|reopen/.test(l))).toEqual([]);
     expect(lines.filter((l) => /on the server/.test(l)).length).toBeGreaterThan(5);
+  });
+
+  it('is headed by what it is called where it is read', () => {
+    const heading = (at: Surface) => doctorMarkdown([], at).split('\n')[0];
+    expect(heading('terminal')).toBe('**quail doctor**');
+    expect(heading('app')).toBe('**Health**');
+    expect(heading('web')).toBe('**Health**');
   });
 
   it('is worded for this process’s surface', async () => {

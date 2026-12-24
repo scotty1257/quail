@@ -78,11 +78,11 @@ export function doctorReport(checks: Check[], paint: (s: CheckStatus, text: stri
   return lines.join('\n');
 }
 
-/** Markdown for /doctor inside the app. */
-export function doctorMarkdown(checks: Check[]): string {
+/** Markdown for /doctor and for Health, headed by the name it goes by there. */
+export function doctorMarkdown(checks: Check[], at = surface()): string {
   const mark = { ok: '✓', warn: '⚠', fail: '✗' } as const;
   return [
-    '**quail doctor**',
+    at === 'terminal' ? '**quail doctor**' : '**Health**',
     '',
     ...checks.map(
       (c) => `- ${mark[c.status]} **${c.name}** — ${c.detail}${c.fix && c.status !== 'ok' ? `  \n  → ${c.fix}` : ''}`,

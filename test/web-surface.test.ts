@@ -1,0 +1,43 @@
+import { expect, it, vi } from 'vitest';
+import type { CliArgs } from '../src/cli/args';
+import { webCommand } from '../src/cli/web';
+import { DEFAULTS } from '../src/config';
+import { surface } from '../src/util/surface';
+import { tempDir } from './helpers';
+
+/*
+ * `quail web` says that browsers read this process before it makes the hub, so that everything the hub words (Health,
+ * a missing key, a failed search) names a step that works there. The hub and the server are stand-ins: nothing listens.
+ */
+
+const seen = vi.hoisted(() => ({ hub: undefined as string | undefined }));
+vi.mock('../src/engine/hub', async () => {
+  const { surface: now } = await import('../src/util/surface');
+  return {
+    SessionHub: class {
+      constructor() {
+        seen.hub = now();
+      }
+      voiceOff = () => undefined;
+    },
+  };
+});
+vi.mock('../src/web/server', () => ({ startWebServer: async () => ({ close: () => {} }) }));
+vi.mock('../src/store/db', () => ({ closeDb: () => {} }));
+vi.mock('../src/shutdown', () => ({ stopOnSignals: () => {} }));
+
+it('quail web is worded for the browser before it opens a conversation', async () => {
+  vi.stubEnv('QUAIL_DATA_DIR', tempDir('web-surface'));
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(surface()).toBe('terminal');
+    await webCommand(structuredClone(DEFAULTS), {
+      rest: [],
+      values: { origin: 'http://localhost:4318', port: '4318' },
+    } as unknown as CliArgs);
+    expect(seen.hub).toBe('web');
+  } finally {
+    log.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
