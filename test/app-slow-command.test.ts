@@ -10,6 +10,7 @@ import { FollowupQueue } from '../src/interaction/followups';
 import { createSession } from '../src/modes';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * A custom command whose shell part takes a moment, in the terminal app: what is typed after it runs after it. /slow
@@ -26,8 +27,7 @@ beforeAll(async () => {
   vi.stubEnv('QUAIL_DB', join(data, 't.db'));
   vi.stubEnv('SHELL', '/bin/sh');
   mkdirSync(join(data, 'commands'));
-  const wait = 'touch started; while [ ! -e gate ]; do sleep 0.01; done; echo opened';
-  writeFileSync(join(data, 'commands', 'slow.md'), `Slow command. !\`${wait}\``);
+  writeFileSync(join(data, 'commands', 'slow.md'), `Slow command. !\`${WAITS_FOR_GATE}\``);
   await fake.start();
 });
 afterAll(async () => {
@@ -39,6 +39,7 @@ beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'quail-app-slow-cwd-'));
 });
 afterEach(async () => {
+  // First, whatever the test did, so its command does not wait on.
   openGate();
   await quit?.();
   quit = undefined;

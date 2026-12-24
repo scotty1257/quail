@@ -7,6 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
+import { WAITS_FOR_GATE } from './shell-gate';
 
 /*
  * A command that takes a moment to write its message (a shell part runs, an MCP server answers) keeps its place: what
@@ -55,8 +56,7 @@ beforeEach(() => {
   folder = join(root, 'home');
   mkdirSync(folder);
   mkdirSync(join(data, 'commands'));
-  const wait = 'touch started; while [ ! -e gate ]; do sleep 0.01; done; echo opened';
-  writeFileSync(join(data, 'commands', 'slow.md'), `Slow $ARGUMENTS !\`${wait}\``);
+  writeFileSync(join(data, 'commands', 'slow.md'), `Slow $ARGUMENTS !\`${WAITS_FOR_GATE}\``);
   writeFileSync(join(data, 'commands', 'plain.md'), 'Plain $ARGUMENTS');
   mkdirSync(join(data, 'skills', 'careful'), { recursive: true });
   writeFileSync(
