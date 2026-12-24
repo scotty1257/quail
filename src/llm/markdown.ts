@@ -7,7 +7,7 @@ interface CodeBlock {
 }
 
 const NO_BLOCK: CodeBlock = { fence: '', label: '' };
-/** How much of a line's end is kept for `<code>`, and of a label: a line can be as long as the reply. */
+/** How much of a line's end is kept for `<code>`, of a label and of a fence: a line can be as long as the reply. */
 const KEPT = 200;
 
 /**
@@ -81,7 +81,7 @@ export class CodeReader {
       if (c === '`') this.labelHasTick = true;
       if (this.label.length < KEPT && (this.label || !isSpace)) this.label += c;
     } else if (this.run ? c === this.run[0] : c === '`' || c === '~') {
-      this.run += c;
+      if (this.run.length < KEPT) this.run += c;
     } else if (this.run || (c !== ' ' && c !== '\t')) {
       this.label = isSpace ? '' : c;
       this.labelHasTick = c === '`';

@@ -17,6 +17,8 @@ const tools = new Map<string, ToolParameters>([
 
 const fence = '```';
 const REPEATED = [
+  '`',
+  '~',
   '<tool_call>{',
   '<tool_call> ',
   '<tool_call>{"name":"now"',
