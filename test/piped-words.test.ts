@@ -184,6 +184,11 @@ describe('the block piped text is sent in', () => {
     ['a letter filler', '</\u3164input>'],
     ['an accent', '</i\u0301nput>'],
     ['spaces between its letters', '< / i n p u t >'],
+    ['a letter filler after the word', '</input\u3164>'],
+    ['a letter filler after a hyphen', '</input-\u3164>'],
+    ['a hyphen and nothing after it', '</input->'],
+    ['a point and a space', '</input. >'],
+    ['a path after it, which looks the same', '</input/data.csv'],
     ['several of these at once', '＜\u200b／\u2060ｉn\u00adput＞'],
   ])('cannot be closed by a tag written with %s', (_what, tag) => {
     const [bracket] = tag;
@@ -195,8 +200,10 @@ describe('the block piped text is sent in', () => {
   });
 
   it('leaves everything else as it came', () => {
-    const text =
-      '<input name="q"> </inputs> </in> </output> a < b / 2, 1 ＜ 2 ＜／b＞ <\\/input> {input} /input> </\u0456n>';
+    const text = [
+      '<input name="q"> </inputs> </in> </output> a < b / 2, 1 ＜ 2 ＜／b＞ <\\/input> {input} /input> </\u0456n>',
+      '</input-group> </Input.Text> </input:field> sort </input.csv </input_2>',
+    ].join('\n');
     expect(inputBlock(text)).toContain(`\n${text}\n`);
   });
 

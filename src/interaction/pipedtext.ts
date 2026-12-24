@@ -37,12 +37,15 @@ function plainLetter(character: string): string {
   return LOOK_ALIKES.get(letter) ?? letter;
 }
 
+/** What makes the tag's word a longer name: `</inputs>`, `</input-group>`; not a path, `</input/data.csv`. */
+const LONGER_NAME = new RegExp(`^(?:[-.:](?=\\p{L}))?(?!${UNSEEN.source})[\\p{L}\\p{N}_]`, 'u');
+
 /** Whether what follows a bracket at `from` makes it a closing tag of the block, in any spelling. */
 function closesBlock(text: string, from: number): boolean {
   let read = '';
   for (let at = from; at < text.length; ) {
+    if (read === CLOSING) return !LONGER_NAME.test(text.slice(at, at + 3));
     const character = String.fromCodePoint(text.codePointAt(at) as number);
-    if (read === CLOSING) return !/[\p{L}\p{N}_]/u.test(character);
     at += character.length;
     if (UNSEEN.test(character)) continue;
     read += plainLetter(character);
