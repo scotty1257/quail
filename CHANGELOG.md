@@ -504,6 +504,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - An answer is drawn the same while it streams as when it is finished: code and bullets under a numbered step keep their place, lists keep their numbering, and links defined at the end work.
 - Formulas in the terminal no longer read as a different formula: `\frac{a}{b}c` shows as (a/b)c, `\sqrt{x}y` as √(x)y, and matrices keep their brackets.
 - quail web: the tab title and notifications cover every conversation that waits for you, and notifications you turned off stay off after a reload and on other devices.
+- Desktop-width mockups draw in a narrow pane and in Compare, and one that never finishes drawing says so. A mockup whose script replaces the page's timers is drawn, and the model is never told to act on what a mockup's script says.
+- You can close the 3D viewer and the mockups and bring them back from the conversation's corner. Quail remembers the choice after a reload and shows them again for a new part or mockup, and hiding one in a window no longer undoes what you hid in another. On a phone, an open pane leaves more room.
+- A 3D snapshot or mockup picture taken just after a reconnect shows the part or version that is open now. When a snapshot can't be drawn, the model is told why right away, and one taken while the viewer is hidden survives a dropped connection.
+- The 3D viewer no longer goes blank when the browser can't start WebGL or loses it: it says what happened and what to do, in the browser and in the app.
 
 ## [0.4.0] - 2026-12-11
 
