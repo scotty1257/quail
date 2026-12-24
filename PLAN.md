@@ -565,8 +565,8 @@ defaults and docs that described features that didn't exist. Fixed and landed on
 - [ ] **Tool results as cards** (2026-12-23, owner request, outside the 1.0 list below). One display-only field,
   `ToolResult.card`, carries eight kinds (table, calculation, page, list, matches, problems, JSON, clock) to the
   terminal, quail web and Quail.app (protocol 1.24); a route's map gains steps and climb. A todo is ticked from its
-  card through `todos.set`. The model's text stays as it was, bar
-  one closing line on two lists, one after the open todos in chat's context, and place names in English. Plan and mockups:
+  card through `todos.set`. The model's text stays as it was, bar one closing line on two lists, one after the open
+  todos in chat's context, and place names in English. Plan and mockups:
   docs/superpowers/plans/2026-12-23-tool-cards.md, docs/superpowers/specs/2026-12-23-tool-cards-mockups/.
   1. [x] Payload, builders and reader; engine path and protocol; the tools; terminal cards; page cards; `now` for a
      place; route steps and climb; ticking a todo.

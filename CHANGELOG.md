@@ -219,7 +219,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail web and the desktop app: opening Edit, the note or Something else on an approval or question card puts the cursor in its text box, so you can type at once. In the desktop app, Allow Once is off while a question waits, so ⌘↩ cannot allow an approval waiting behind it.
 
 ### Fixed
-- **Places are named in English.** The weather, a route and the time in Tokyo said 東京都, 日本; they now say Tokyo, Japan.
+- **Weather, routes and times name places in English.** Tokyo was 東京都, 日本; it is now Tokyo, Japan.
 - The terminal wrote √4! for both sqrt(4)! and sqrt(4!), and mixed up other roots followed by a power. Each now has its own form.
 - A new todo no longer takes the number of one you deleted, so an old card or message that names a todo by number can't point to a different one.
 - quail web no longer signs you out, or drops a message you hadn't sent, when its server restarts and a proxy answers with an error for a moment.
