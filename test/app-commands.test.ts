@@ -14,6 +14,7 @@ import { commandsDir } from '../src/paths';
 import { loadSessionById } from '../src/store/db';
 import { App } from '../src/ui/app';
 import { FakeOllama } from './fake-ollama';
+import { watchWrites } from './helpers';
 
 /*
  * Slash commands in the running terminal app, for what the page has to match (test/desktop-commands.test.ts): what a
@@ -72,11 +73,9 @@ async function app() {
   stdout.columns = 120;
   stdout.rows = 40;
   let frame = '';
-  const write = stdout.write.bind(stdout);
-  stdout.write = ((chunk: string) => {
-    frame = String(chunk);
-    return write(chunk);
-  }) as typeof stdout.write;
+  watchWrites(stdout, (chunk) => {
+    frame = chunk;
+  });
   const config: Config = {
     ...structuredClone(DEFAULTS),
     host: fake.host,

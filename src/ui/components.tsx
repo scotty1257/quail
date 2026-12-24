@@ -19,10 +19,11 @@ import { type CardTone, cardLines, terminalCard } from './cardlines';
 import { type FinanceTone, financeCard } from './financelines';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { useKeyInput } from './keyinput';
+import { useKeyInput, useShownFor } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
+import { canAnswerApproval } from './typeahead';
 import { iconRuns, type WeatherLine, weatherCard } from './weatherlines';
 
 export { duration, tildify };
@@ -742,6 +743,11 @@ export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectIt
   });
 }
 
+/**
+ * A list to choose from: /rewind, /delete, /resume. A choice restores files, deletes messages or changes the
+ * conversation, so Enter or a number typed ahead of the list chooses nothing. `items` must be the same array on every
+ * render: a new one is a new list, whose first keys were typed for the old one.
+ */
 export function Select<T>({
   title,
   items,
@@ -763,13 +769,17 @@ export function Select<T>({
   const visible = shown.some((it) => it.detail) ? 6 : 12;
   const cur = Math.min(i, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
+  const shownFor = useShownFor(items);
   useKeyInput((input, key) => {
     const n = shown.length;
+    const choose = (item: SelectItem<T>) => {
+      if (canAnswerApproval(key, shownFor())) onSelect(item.value);
+    };
     const digit = digitPick(input, { filter, offset, visible, count: n });
     if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
     else if (key.downArrow || (key.ctrl && input === 'n')) setI(n ? (cur + 1) % n : 0);
     else if (key.return) {
-      if (n) onSelect(shown[cur].value);
+      if (n) choose(shown[cur]);
     } else if (key.escape) {
       if (filter) {
         setFilter('');
@@ -781,7 +791,7 @@ export function Select<T>({
     } else if (key.ctrl && input === 'u') {
       setFilter('');
       setI(0);
-    } else if (digit !== undefined) onSelect(shown[digit].value);
+    } else if (digit !== undefined) choose(shown[digit]);
     else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
       setFilter((f) => f + input);
       setI(0);

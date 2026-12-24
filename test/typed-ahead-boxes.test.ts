@@ -8,6 +8,7 @@ import { askUserTool } from '../src/tools/ask';
 import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
+import { Select } from '../src/ui/components';
 import { type ConflictPrompt, conflictOptions } from '../src/ui/conflict';
 import { ConflictDialog } from '../src/ui/conflictdialog';
 import { TextInput } from '../src/ui/input';
@@ -110,6 +111,11 @@ const conflicts: ConflictPrompt[] = [1, 2].map((n) => ({
   onChoose: () => {},
 }));
 const commands = [command(1), command(2)];
+/** What /delete asks, and /rewind with its newest turn first: Enter restores files there, and 2 deletes here. */
+const lists = [1, 2].map((n) => [
+  { label: `No, keep message ${n}`, value: 'no' },
+  { label: 'Yes, delete', value: 'yes' },
+]);
 const needs = { needs: ['project instructions AGENTS.md'], again: false, caveat: 'Scripts can run.' };
 
 const approval = (req: ApprovalRequest, answer: (a: unknown) => void) =>
@@ -125,6 +131,11 @@ const BOXES: Record<string, Box> = {
   'an undo conflict': {
     on: (n) => `a${n}.txt changed outside quail`,
     draw: (n, answer) => createElement(ConflictDialog, { prompt: conflicts[n - 1], onChoose: answer }),
+  },
+  'a list that deletes or restores something': {
+    on: (n) => `No, keep message ${n}`,
+    draw: (n, answer) =>
+      createElement(Select<string>, { title: 'Delete it?', items: lists[n - 1], onSelect: answer, onCancel: () => {} }),
   },
   'trust in a project': {
     on: () => 'project instructions AGENTS.md',
@@ -187,7 +198,9 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
   }
 
   for (const [name, box] of Object.entries(BOXES)) {
-    it.each(Object.entries(KEYS))(`does not answer ${name}: %s`, async (_key, bytes) => {
+    // A letter filters a list, where a number is then no answer: that has its own test below.
+    const keys = Object.entries(KEYS).filter(([key]) => key !== 'y' || !name.startsWith('a list'));
+    it.each(keys)(`does not answer ${name}: %s`, async (_key, bytes) => {
       const t = terminal();
       const answers: unknown[] = [];
       t.typeAhead(box.on(1), bytes);
@@ -199,7 +212,21 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     });
   }
 
-  it.each(['a command', 'a question', 'an undo conflict'])(
+  it('lets letters typed ahead of a list filter it, which chooses nothing', async () => {
+    const t = terminal();
+    const answers: unknown[] = [];
+    const box = BOXES['a list that deletes or restores something'];
+    t.typeAhead(box.on(1), 'yes');
+    mount(t, createElement(Opening, { box: box.draw(1, (a) => answers.push(a)) }));
+    await until(() => t.shows('filter: yes'), 'the filter');
+    expect(answers).toEqual([]);
+    extra += 10 * APPROVAL_GRACE_MS;
+    t.stdin.push('\r');
+    await until(() => answers.length > 0, 'the answer');
+    expect(answers).toEqual(['yes']);
+  });
+
+  it.each(['a command', 'a question', 'an undo conflict', 'a list that deletes or restores something'])(
     'does not answer %s that takes the place of another in the same box',
     async (name) => {
       const box = BOXES[name];
