@@ -19,13 +19,23 @@ export type StepFailure = 'cut_off' | 'bad_tool_call' | 'hosted_busy' | 'too_lon
 
 /**
  * How many times one step is asked again after a hosted provider fails it in a way that clears by itself. With the
- * 2 s first wait doubling each time, the last try goes out about 30 s after the first failure.
+ * 2 s first wait doubling each time, the last try goes out about 30 s after the first failure, unless the provider
+ * says how long to wait.
  */
 export const HOSTED_RETRIES = 4;
 
-/** The wait before retry number `retry` (0 for the first): `firstMs`, doubled for each try before it. */
-export function hostedRetryDelay(firstMs: number, retry: number): number {
-  return firstMs * 2 ** retry;
+/**
+ * The longest wait a provider may ask for (Retry-After) that a turn sits through. A one-minute rate limit clears within
+ * it; a daily one doesn't, and the turn ends with how long it asked for instead.
+ */
+const LONGEST_WAIT_MS = 120_000;
+
+/**
+ * The wait before retry number `retry` (0 for the first): what the provider asked for (`askedMs`), but at least
+ * `firstMs`; without that, `firstMs` doubled for each try before it.
+ */
+export function hostedRetryDelay(firstMs: number, retry: number, askedMs?: number): number {
+  return askedMs === undefined ? firstMs * 2 ** retry : Math.max(firstMs, askedMs);
 }
 
 /**
@@ -45,12 +55,14 @@ export function hostedRetryNotice(e: unknown, waitMs: number, retry: number): st
  * Whether `e` is a hosted provider failing in a way a short wait often clears: a 429 (rate limit), a 5xx, or a
  * connection that dropped before it answered (a network blip, or a provider shedding fast back-to-back requests). A
  * local server quail runs is handled by restarting it instead, and a llama-server it doesn't run won't come back by
- * waiting, so its dropped connection ends the turn at once.
+ * waiting, so its dropped connection ends the turn at once. Neither will a provider that asks for a long wait
+ * (LONGEST_WAIT_MS).
  */
 export function hostedBusy(e: unknown, config: Config, model: string): boolean {
   const remote = remoteModel(model);
   if (!(e instanceof BackendError) || !remote) return false;
   if (restartableServer(config, model)) return false;
+  if ((e.retryAfterMs ?? 0) > LONGEST_WAIT_MS) return false;
   if (e.kind === 'unavailable') return remote.kind !== 'llama-server';
   return e.kind === 'rate_limit' || (e.kind === 'server' && (e.status ?? 0) >= 500);
 }
@@ -61,9 +73,9 @@ export function hostedBusy(e: unknown, config: Config, model: string): boolean {
  * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
  * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
  * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429, 5xx or
- * dropped connection, asked again up to HOSTED_RETRIES times with a doubling wait. 'too_long' is a request refused as
- * longer than the context window, redone after making room. When none of that helps and the request went to a heavy
- * model the turn was handed to, the model it came from takes it back ('hand_back'). Anything else is rethrown.
+ * dropped connection, asked again up to HOSTED_RETRIES times (hostedRetryDelay says when). 'too_long' is a request
+ * refused as longer than the context window, redone after making room. When none of that helps and the request went to
+ * a heavy model the turn was handed to, the model it came from takes it back ('hand_back'). Anything else is rethrown.
  */
 export function stepFailure(
   e: unknown,

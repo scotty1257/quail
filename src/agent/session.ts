@@ -1845,7 +1845,8 @@ export class Session {
       return 'retry';
     }
     if (failed === 'hosted_busy') {
-      const wait = hostedRetryDelay(this.hostedRetryMs, state.hostedRetries);
+      const asked = failure instanceof BackendError ? failure.retryAfterMs : undefined;
+      const wait = hostedRetryDelay(this.hostedRetryMs, state.hostedRetries, asked);
       state.hostedRetries++;
       state.partial = '';
       this.nextStep = 'retry';

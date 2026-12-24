@@ -12,13 +12,17 @@ import type { RemoteModel } from '../src/llm/providers';
 
 let server: Server;
 let base = '';
-let next: { status: number; type: string; body: string } = { status: 200, type: 'text/plain', body: '' };
+let next: { status: number; type: string; body: string; headers?: Record<string, string> } = {
+  status: 200,
+  type: 'text/plain',
+  body: '',
+};
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     req.resume();
     req.on('end', () => {
-      res.writeHead(next.status, { 'Content-Type': next.type });
+      res.writeHead(next.status, { 'Content-Type': next.type, ...next.headers });
       res.end(next.body);
     });
   });
@@ -39,8 +43,13 @@ const remote = (): RemoteModel => ({
 });
 
 /** The error a request gets when the server answers with this status, content type and body. */
-async function errorFor(status: number, type: string, body: string): Promise<BackendError> {
-  next = { status, type, body };
+async function errorFor(
+  status: number,
+  type: string,
+  body: string,
+  headers?: Record<string, string>,
+): Promise<BackendError> {
+  next = { status, type, body, headers };
   try {
     for await (const _ of new OpenAIBackend(remote()).chat({ model: 'm', messages: [{ role: 'user', content: 'x' }] }));
   } catch (e) {
@@ -80,6 +89,28 @@ describe('OpenAI-compatible error replies', () => {
     expect(err.message).toContain('Wait');
     expect(err.kind).toBe('rate_limit');
     expect(err.status).toBe(429);
+  });
+
+  it('says how long the server asks to wait, in seconds or as a date', async () => {
+    const busy = JSON.stringify({ error: { message: 'busy' } });
+    const askedToWait = (value: string) => errorFor(503, 'application/json', busy, { 'Retry-After': value });
+    expect(await askedToWait('45')).toMatchObject({
+      retryAfterMs: 45_000,
+      message: 'fake 503: busy. Try again in 45 seconds.',
+    });
+    const inTenMinutes = await askedToWait(new Date(Date.now() + 600_000).toUTCString());
+    expect(inTenMinutes.message).toBe('fake 503: busy. Try again in 10 minutes.');
+    expect(inTenMinutes.retryAfterMs! / 1000).toBeCloseTo(600, -1);
+    for (const nothing of ['soon', '-5', ''])
+      expect((await askedToWait(nothing)).retryAfterMs, nothing).toBeUndefined();
+  });
+
+  it("shows a stream error in the server's own words, however it wraps them", async () => {
+    const inStream = async (error: unknown) =>
+      (await errorFor(200, 'text/event-stream', `data: ${JSON.stringify({ error })}\n\n`)).message;
+    expect(await inStream('model overloaded, come back later')).toBe('fake: model overloaded, come back later');
+    expect(await inStream({ message: 'no slots' })).toBe('fake: no slots');
+    expect(await inStream({ code: 500, type: 'overloaded' })).toBe('fake: {"code":500,"type":"overloaded"}');
   });
 
   it('replaces a proxy HTML error page with a plain sentence', async () => {

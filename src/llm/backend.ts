@@ -160,9 +160,17 @@ export interface ContextOverflow {
   window?: number;
 }
 
-export class BackendError extends Error {
+/** What a server said about a failure beyond its message. */
+export interface ErrorDetail {
   /** Set when the server refused the request for being longer than the model's context window. */
+  overflow?: ContextOverflow;
+  /** How long the server asked to wait before the next request (its Retry-After header). */
+  retryAfterMs?: number;
+}
+
+export class BackendError extends Error {
   readonly overflow?: ContextOverflow;
+  readonly retryAfterMs?: number;
 
   constructor(
     message: string,
@@ -170,11 +178,12 @@ export class BackendError extends Error {
     readonly status?: number,
     /** Why the connection failed, as Node names it (ECONNREFUSED, ECONNRESET…), when that is what went wrong. */
     readonly code?: string,
-    detail: { overflow?: ContextOverflow } = {},
+    detail: ErrorDetail = {},
   ) {
     super(message);
     this.name = 'BackendError';
     this.overflow = detail.overflow;
+    this.retryAfterMs = detail.retryAfterMs;
   }
 }
 

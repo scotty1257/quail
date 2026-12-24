@@ -12,6 +12,7 @@ import {
   connectCode,
   contextOverflow,
   type DraftedCall,
+  type ErrorDetail,
   isAbort,
   isBadToolCall,
   NO_CAPS,
@@ -30,7 +31,7 @@ import { estimatePrompt, estimateReply } from './tokens';
 
 /** @deprecated kept for callers that match on it; new code checks BackendError.kind. */
 class RemoteError extends BackendError {
-  constructor(message: string, status: number, detail: { overflow?: ContextOverflow } = {}) {
+  constructor(message: string, status: number, detail: ErrorDetail = {}) {
     super(
       message,
       status === 401 || status === 403
@@ -336,29 +337,58 @@ function overflowFields(error: unknown): ContextOverflow {
  */
 const HTML_PAGE = /^\s*<(?:!doctype|html)/i;
 
+/**
+ * The server's own words in an error reply, or undefined when it has none. OpenAI: { error: { message } }; some
+ * servers { error: "…" } or { message }; NVIDIA NIM: { title, detail }. Each field is checked to be a string:
+ * validation errors may carry a list or an object there instead.
+ */
+function errorWords(j: { error?: unknown; message?: unknown; detail?: unknown }): string | undefined {
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return (
+    str(j.error) ?? str((j.error as { message?: unknown } | undefined)?.message) ?? str(j.message) ?? str(j.detail)
+  );
+}
+
+/** A Retry-After header in milliseconds: seconds, or the date to wait for. Undefined when it is missing or neither. */
+function retryAfter(res: Response): number | undefined {
+  const value = res.headers.get('retry-after')?.trim();
+  if (!value) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(value)) return Number(value) * 1000;
+  const at = /^[a-z]/i.test(value) ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+}
+
+/** A wait as an error says it: "45 seconds", "10 minutes", "1 hour". */
+function waitWords(ms: number): string {
+  const s = Math.ceil(ms / 1000);
+  const [n, unit] = s < 120 ? [s, 'second'] : s < 3600 ? [Math.ceil(s / 60), 'minute'] : [Math.round(s / 3600), 'hour'];
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
 async function fail(res: Response, r: RemoteModel): Promise<never> {
   const body = withoutOwnKey(await res.text().catch(() => ''), r.baseUrl);
   const s = res.status;
+  const retryAfterMs = retryAfter(res);
+  const wait = retryAfterMs ? `Try again in ${waitWords(retryAfterMs)}` : '';
   if (HTML_PAGE.test(body))
     throw new RemoteError(
-      `${r.provider} answered ${s} with an HTML error page (likely a proxy in front of ${shownAddress(r.baseUrl)}).`,
+      `${r.provider} answered ${s} with an HTML error page (likely a proxy in front of ${shownAddress(r.baseUrl)}).${wait && ` ${wait}.`}`,
       s,
+      { retryAfterMs },
     );
   let msg = body;
   let sizes: ContextOverflow = {};
   try {
-    // OpenAI: { error: { message } }; some servers { error: "…" } or { message }; NVIDIA NIM: { title, detail }.
-    // Each field is checked to be a string: validation errors may carry a list or an object there instead.
-    const j = JSON.parse(body) as { error?: { message?: unknown } | unknown; message?: unknown; detail?: unknown };
-    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
-    msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
+    const j = JSON.parse(body) as { error?: unknown };
+    msg = errorWords(j) ?? body;
     sizes = overflowFields(j.error);
   } catch {}
   if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
   if (s === 429)
     throw new RemoteError(
-      `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. Wait a moment, or check your plan's limits.`,
+      `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. ${wait || 'Wait a moment'}, or check your plan's limits.`,
       s,
+      { retryAfterMs },
     );
   // llama-server's router answers a model whose server exited while loading with a bare "failed to load".
   let text = explainRouterError(`${r.provider} ${s}: ${msg.slice(0, 400)}`);
@@ -369,7 +399,8 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   if (overflow)
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
   if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
-  throw new RemoteError(text, s, overflow && { overflow: { ...overflow, ...sizes } });
+  if (wait) text = `${text.replace(/\.$/, '')}. ${wait}.`;
+  throw new RemoteError(text, s, { retryAfterMs, overflow: overflow && { ...overflow, ...sizes } });
 }
 
 /** llama-server's per-request counters (final chunk). */
@@ -433,6 +464,18 @@ function deltaSlot(
 function isRepeat(call: StreamedCall, before: StreamedCall | undefined): boolean {
   if (!call.again) return false;
   return !call.args.trim() || (!call.id && call.args.trim() === before?.args.trim());
+}
+
+/** Whether an SSE line that ended with the stream, not with a newline, is all there. */
+function isWholeEvent(line: string): boolean {
+  const data = line.trim().replace(/^data:/, '');
+  if (data.trim() === '[DONE]') return true;
+  try {
+    JSON.parse(data);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class OpenAIBackend implements Backend {
@@ -527,7 +570,7 @@ export class OpenAIBackend implements Backend {
 
     const handle = function* (data: string): Generator<BackendEvent> {
       const j = JSON.parse(data) as {
-        error?: { message?: string };
+        error?: unknown;
         usage?: typeof usage;
         timings?: LlamaTimings;
         choices?: {
@@ -541,7 +584,7 @@ export class OpenAIBackend implements Backend {
         }[];
       };
       if (j.error) {
-        const msg = j.error.message ?? 'stream error';
+        const msg = errorWords({ error: j.error }) ?? JSON.stringify(j.error).slice(0, 400);
         const overflow = contextOverflow(msg);
         if (overflow) throw new RemoteError(`${r.provider}: ${msg}`, 400, { overflow });
         throw new BackendError(`${r.provider}: ${msg}`, isBadToolCall(msg) ? 'bad_tool_call' : 'server', 500);
@@ -601,8 +644,11 @@ export class OpenAIBackend implements Backend {
         const { done, value } = await reader.read();
         pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
         const lines = pending.split('\n');
-        // The last piece may be a line still arriving; once the stream ends it is a whole line without its newline.
+        // The last piece may be a line still arriving. Once the stream ends it is a whole line without its newline, or
+        // a line cut in the middle, which is dropped: the reply is then cut off too, unless it had finished already.
         pending = done ? '' : (lines.pop() ?? '');
+        const unfinished = done ? lines.pop() : undefined;
+        if (unfinished && isWholeEvent(unfinished)) lines.push(unfinished);
         for (const line of lines) {
           const t = line.trim();
           if (!t.startsWith('data:')) continue; // blank lines and ": keep-alive" comments

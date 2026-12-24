@@ -144,6 +144,7 @@ export class FakeOpenAI {
           return json(400, { error: { code: 400, message, type: 'exceed_context_size_error' } });
         }
         const r = this.responder?.(body) ?? this.script.shift() ?? { content: 'done' };
+        if (r.error?.retryAfter !== undefined) res.setHeader('Retry-After', r.error.retryAfter);
         if (r.error) return json(r.error.status, { error: { message: r.error.message } });
         if (r.dropConnection) return req.socket.destroy();
         res.on('close', () => {
@@ -199,9 +200,9 @@ export class FakeOpenAI {
             });
           }
         }
-        if (r.truncate) return res.end(); // no finish_reason, no usage, no [DONE]
-        if (r.streamError) {
-          send({ error: { message: r.streamError } });
+        if (r.truncate) return res.end(r.cutLine ? 'data: {"choices":[{"del' : ''); // no finish_reason, usage or [DONE]
+        if (r.streamError || r.streamErrorValue !== undefined) {
+          send({ error: r.streamErrorValue ?? { message: r.streamError } });
           return res.end('data: [DONE]\n\n');
         }
         // finish_reason null, as some servers send it when [DONE] alone ends the stream.

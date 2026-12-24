@@ -49,10 +49,16 @@ export type Reply = {
   sseEnd?: 'done-no-newline' | 'no-done' | 'no-finish';
   /** load_duration to report, in ms (default 1): over 500 ms quail counts the request as a model reload. */
   loadMs?: number;
-  /** Respond with this HTTP error instead. */
-  error?: { status: number; message: string };
-  /** Stream the content, then this error in the stream (a 200 response the server gave up on, as Ollama does). */
+  /** Respond with this HTTP error instead. FakeOpenAI: `retryAfter` is its Retry-After header. */
+  error?: { status: number; message: string; retryAfter?: string };
+  /** FakeOpenAI: with `truncate`, the connection also ends in the middle of a line. */
+  cutLine?: boolean;
+  /**
+   * Stream the content, then this error in the stream (a 200 response the server gave up on, as Ollama does).
+   * FakeOpenAI: a string is sent as the error's message, anything else as the whole `error` value.
+   */
   streamError?: string;
+  streamErrorValue?: unknown;
 };
 
 export interface FakeRequest {

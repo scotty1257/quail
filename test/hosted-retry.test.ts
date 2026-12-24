@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -20,14 +20,14 @@ afterEach(() => {
   hosted.reset();
 });
 
-async function session() {
+async function session(mode: 'chat' | 'code' = 'chat') {
   const { createSession } = await import('../src/modes');
   const config: Config = { ...structuredClone(DEFAULTS), grounding: 'off', checkpoints: false };
   config.providers = { ...config.providers, fake: { baseUrl: `${hosted.base}/v1`, apiKey: 'k' } };
   setProviders(config.providers);
   const s = await createSession({
     config,
-    mode: 'chat',
+    mode,
     cwd: mkdtempSync(join(tmpdir(), 'quail-proj-')),
     model: 'fake/m',
   });
@@ -95,6 +95,68 @@ describe('a hosted provider that is busy', () => {
     const evs = await run(s, 'hi');
     expect(evs.some((e) => e.type === 'notice')).toBe(false);
     expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+  });
+
+  describe('that says how long to wait (Retry-After)', () => {
+    const noticesOf = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+
+    it('is asked again after that long, not sooner', async () => {
+      const s = await session();
+      hosted.script = [{ error: { status: 429, message: 'slow down', retryAfter: '0.4' } }, { content: 'hello' }];
+      const started = Date.now();
+      await run(s, 'hi');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+      expect(hosted.requests).toHaveLength(2);
+      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'hello' });
+    });
+
+    it('says how long it waits, and Stop ends the wait at once', async () => {
+      const s = await session();
+      hosted.script = [{ error: { status: 429, message: 'slow down', retryAfter: '60' } }, { content: 'never' }];
+      const stop = new AbortController();
+      const evs: AgentEvent[] = [];
+      const started = Date.now();
+      const turn = (async () => {
+        for await (const e of s.run('hi', { signal: stop.signal, approve: async () => 'yes' })) {
+          evs.push(e);
+          if (e.type === 'notice') setTimeout(() => stop.abort(), 20);
+        }
+      })();
+      await turn.catch(() => {});
+      expect(noticesOf(evs)).toEqual(['The provider is busy — trying again in 60s (1 of 4)']);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(hosted.requests).toHaveLength(1);
+    });
+
+    it('is not waited for when that is an hour: the turn ends and says so', async () => {
+      const s = await session();
+      hosted.script = [{ error: { status: 429, message: 'daily limit', retryAfter: '3600' } }, { content: 'never' }];
+      await expect(run(s, 'hi')).rejects.toThrow(
+        "fake is rate-limiting requests (429): daily limit. Try again in 1 hour, or check your plan's limits.",
+      );
+      expect(hosted.requests).toHaveLength(1);
+    });
+
+    it('does not run the tool calls of the step before again', async () => {
+      const s = await session('code');
+      writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+      hosted.script = [
+        { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] },
+        { error: { status: 429, message: 'slow down', retryAfter: '0.1' } },
+        { content: 'read it' },
+      ];
+      const evs = await run(s, 'read a.txt');
+      expect(evs.filter((e) => e.type === 'tool_start')).toHaveLength(1);
+      expect(hosted.requests).toHaveLength(3);
+      expect(s.conversation.view.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'read it' });
+    });
+  });
+
+  it('shows its own words when it gives up in the stream, however it sends them', async () => {
+    const s = await session();
+    const busy = { streamErrorValue: 'model overloaded, come back later' };
+    hosted.script = Array.from({ length: 5 }, () => busy);
+    await expect(run(s, 'hi')).rejects.toThrow('fake: model overloaded, come back later');
   });
 
   it('is not retried for an error that would only repeat (a 400)', async () => {

@@ -33,8 +33,17 @@ describe('stepFailure', () => {
     expect(() => stepFailure(new BackendError('busy', 'rate_limit', 429), s, live, config, 'openrouter/x')).toThrow();
   });
 
-  it('doubles the wait before each try', () => {
+  it('doubles the wait before each try, or waits as long as the provider asked', () => {
     expect([0, 1, 2, 3].map((n) => hostedRetryDelay(2000, n))).toEqual([2000, 4000, 8000, 16000]);
+    expect([0, 3].map((n) => hostedRetryDelay(2000, n, 60_000))).toEqual([60_000, 60_000]);
+    // A provider that says "now" every time is still not asked back to back.
+    expect(hostedRetryDelay(2000, 3, 0)).toBe(2000);
+  });
+
+  it('waits up to two minutes when the provider asks for that, and not for longer', () => {
+    const asked = (retryAfterMs: number) => new BackendError('busy', 'rate_limit', 429, undefined, { retryAfterMs });
+    expect(stepFailure(asked(120_000), state(), live, config, 'openrouter/x')).toBe('hosted_busy');
+    expect(() => stepFailure(asked(121_000), state(), live, config, 'openrouter/x')).toThrow('busy');
   });
 
   it('retries nothing once the user cancelled', () => {

@@ -101,6 +101,14 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     }
   });
 
+  it('is the same error when it was cut in the middle of a line', async () => {
+    for (const fake of [hosted, llama]) {
+      fake.script = [{ content: 'half an answer', truncate: true, cutLine: true }];
+      const { error } = await drain(new OpenAIBackend(remote(fake.base)));
+      expect(error).toMatchObject({ kind: 'truncated', message: expect.stringMatching(/ended before the reply/) });
+    }
+  });
+
   it('is complete when either finish_reason or [DONE] ended it, even without a final newline', async () => {
     for (const fake of [hosted, llama])
       for (const sseEnd of ['done-no-newline', 'no-done', 'no-finish'] as const) {
