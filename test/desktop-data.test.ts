@@ -556,6 +556,17 @@ describe('settings', () => {
     expect(readFileSync(configPath(), 'utf8')).toContain('userName = "Ann Lee"');
   });
 
+  it("config.set refuses a voice the speech engine doesn't have, with the ones it has", async () => {
+    const r = await call('config.set', { key: 'voice.name', value: ' Samantha ' });
+    expect(r.ok === false && r.error).toEqual({
+      code: 'invalid',
+      message: expect.stringMatching(/^"Samantha" is not a Kokoro voice: use one of af_alloy, /),
+    });
+    await result('config.set', { key: 'voice.engine', value: 'say' });
+    await result('config.set', { key: 'voice.name', value: 'Samantha' });
+    expect(await shown('voice.name')).toBe('Samantha');
+  });
+
   /** What the settings page shows for `key` when it is opened now. */
   const shown = async (key: string) =>
     ((await result('config.fields', {})).fields as { key: string; value: unknown }[]).find((f) => f.key === key)?.value;

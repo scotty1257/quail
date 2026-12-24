@@ -1,7 +1,7 @@
 import { act, createElement, type ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RequestError } from '../web/src/connection';
+import { Connection, RequestError, type WebSocketLike } from '../web/src/connection';
 import { getCollapsed, setCollapsed } from '../web/src/sidebar';
 import { type Request, shortDate } from '../web/src/views/page';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
@@ -172,6 +172,72 @@ describe('a number field saves on commit', () => {
       ['maxSteps', 13],
       ['maxSteps', 14],
     ]);
+  });
+});
+
+describe('a connection lost before the answer to a save', () => {
+  it('leaves the page with what the engine holds once it is back, and a save that arrived is called saved', async () => {
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    const switches = { 'ui.notify': true, 'ui.mouse': true };
+    /** Which change drops the socket: after the engine saved it, or before. */
+    let losing: 'answer' | 'change' | undefined;
+    const reconnects: (() => void)[] = [];
+    const socket = (): WebSocketLike => {
+      const s: WebSocketLike = { send, close: () => {}, onopen: null, onmessage: null, onclose: null, onerror: null };
+      const say = (frame: object) => s.onmessage?.({ data: JSON.stringify(frame) });
+      function send(data: string) {
+        const { kind, requestId, method, params } = JSON.parse(data);
+        if (kind === 'hello') return say({ kind: 'ready', engine: { version: '1' }, capabilities: [] });
+        const reply = (result: object) => say({ kind: 'reply', requestId, ok: true, result });
+        if (method === 'config.fields') return reply({ fields: Object.entries(switches).map(asField) });
+        if (method !== 'config.set') return;
+        if (losing !== 'change') Object.assign(switches, { [params.key]: params.value });
+        if (losing) return s.onclose?.({ code: 1006 });
+        reply({ saved: true, applies: 'now' });
+      }
+      queueMicrotask(() => s.onopen?.());
+      return s;
+    };
+    const asField = ([key, value]: [string, boolean]) => ({
+      key,
+      section: 'Interface',
+      label: key,
+      help: '',
+      kind: 'bool' as const,
+      applies: 'now' as const,
+      editable: true,
+      value,
+    });
+    const connection = new Connection({ url: 'ws://quail', socket, schedule: (_ms, fn) => void reconnects.push(fn) });
+    connection.connect();
+    const request = connection.request.bind(connection) as Request;
+    const node = await mount(createElement(Settings.SettingsPage, { request, connection }));
+    const rows = () => node.querySelectorAll('.settings-section')[1].querySelectorAll('.field-row');
+    const input = (at: number) => rows()[at].querySelector('input') as FakeNode & { checked: boolean };
+    const flip = async (at: number) => {
+      input(at).checked = !input(at).checked;
+      await act(async () => void input(at).dispatchEvent(new FakeEvent('click')));
+    };
+    const says = () => rows().map((r) => r.querySelector('[role="status"]')?.textContent);
+    const comeBack = () =>
+      act(async () => {
+        losing = undefined;
+        reconnects.shift()?.();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+    losing = 'answer';
+    await flip(0);
+    expect(says()).toEqual(['The connection dropped.', '']);
+    await comeBack();
+    expect(input(0).checked).toBe(false);
+    expect(says()).toEqual(['Saved.', '']);
+
+    losing = 'change';
+    await flip(1);
+    await comeBack();
+    expect(input(1).checked).toBe(true);
+    expect(says()).toEqual(['Saved.', 'The connection dropped.']);
   });
 });
 

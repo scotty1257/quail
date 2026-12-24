@@ -64,6 +64,24 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   return { data, error, loading, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
+/** Calls `then` each time the connection is back after it was lost, for a page to read again what may have changed. */
+export function useBackOnline(connection: Pick<Connection, 'onState'> | undefined, then: () => void): void {
+  useEffect(() => {
+    // Opened offline, the page's first load is waiting for the connection and needs no second one.
+    let wasReady = false;
+    let isLost = false;
+    return connection?.onState((state) => {
+      if (state !== 'ready') {
+        isLost = wasReady;
+        return;
+      }
+      if (isLost) then();
+      wasReady = true;
+      isLost = false;
+    });
+  }, [connection, then]);
+}
+
 /**
  * A page's frame: its heading, any buttons beside it, and the body, in a column left-aligned in the shell's content
  * area. `form` (the default) is a reading width for lists and forms; `wide` gives tables and transcripts more room.

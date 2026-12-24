@@ -82,10 +82,16 @@ async function show(field: FieldWithValue) {
   win.document.body.appendChild(node);
   const root = createRoot(node as unknown as Element);
   mounted.push({ root, node });
-  await act(async () => root.render(createElement(Settings.SettingsView, { fields: [field], onSet })));
+  const render = (f: FieldWithValue) =>
+    act(async () => root.render(createElement(Settings.SettingsView, { fields: [f], onSet })));
+  await render(field);
   const row = () => node.querySelector('.field-row') as FakeNode;
   return {
     sent,
+    /** The settings are read again, after a lost connection, and the engine holds `value`. */
+    readAgain: (value: FieldWithValue['value']) => render({ ...field, value }),
+    /** The element a screen reader hears the row's line from. */
+    status: () => row().querySelector('[role="status"]') as FakeNode,
     input: () => row().querySelector('input') as FakeNode & { checked: boolean },
     /** What the row says, under its name and help. */
     says: () => row().textContent,
@@ -299,5 +305,101 @@ describe('a number setting', () => {
     await pressEnter(s.input());
     await leave(s.input());
     expect(s.sent).toEqual([40]);
+  });
+});
+
+describe('a setting read again after the connection was lost', () => {
+  const DROPPED = 'The connection dropped.';
+
+  it('shows a switch as it was saved, and says so, when only the answer was lost', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await s.answer(DROPPED);
+    expect(s.input().checked).toBe(true);
+    await s.readAgain(false);
+    expect(s.input().checked).toBe(false);
+    expect(s.status().textContent).toBe('Saved.');
+    // The next press asks for the other value, not for the one the engine already has.
+    await flip(s.input());
+    expect(s.sent).toEqual([false, true]);
+  });
+
+  it('still says the connection dropped when the change never reached the engine', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await s.answer(DROPPED);
+    await s.readAgain(true);
+    expect(s.input().checked).toBe(true);
+    expect(s.status().textContent).toBe(DROPPED);
+  });
+
+  it('shows what was saved elsewhere, without an old "Saved."', async () => {
+    const s = await show(setting({}));
+    await type(s.input(), 'Ann');
+    await pressEnter(s.input());
+    await s.answer();
+    await s.readAgain('Bob');
+    expect(s.input().value).toBe('Bob');
+    expect(s.status().textContent).toBe('');
+    await leave(s.input());
+    expect(s.sent).toEqual(['Ann']);
+  });
+
+  it('keeps text that is being typed, and one whose save was lost', async () => {
+    const s = await show(setting({ value: 'Ann' }));
+    await type(s.input(), 'Zel');
+    await s.readAgain('Bob');
+    expect(s.input().value).toBe('Zel');
+    await type(s.input(), 'Zelda');
+    await pressEnter(s.input());
+    await s.answer(DROPPED);
+    await s.readAgain('Bob');
+    expect(s.input().value).toBe('Zelda');
+    expect(s.status().textContent).toBe(DROPPED);
+    await s.readAgain('Zelda');
+    expect(s.input().value).toBe('Zelda');
+    expect(s.status().textContent).toBe('Saved.');
+  });
+
+  it('keeps a number that is being typed, and a visited one takes the new value without saving the old', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '4');
+    await s.readAgain(35);
+    expect(s.input().value).toBe('4');
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await s.answer();
+    await s.readAgain(50);
+    await leave(s.input());
+    expect(s.input().value).toBe('50');
+    await leave(s.input());
+    expect(s.sent).toEqual([40]);
+  });
+
+  it('shows a change that is on its way over an older reading', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await s.readAgain(true);
+    expect(s.input().checked).toBe(false);
+    await s.answer();
+    expect(s.input().checked).toBe(false);
+    expect(s.status().textContent).toBe('Saved.');
+  });
+});
+
+describe('what a screen reader hears', () => {
+  it('is an element that was there before the first save, and new text for each save, the same words or not', async () => {
+    const s = await show(NOTIFY);
+    const line = s.status();
+    expect(line.textContent).toBe('');
+    await flip(s.input());
+    await s.answer();
+    const first = line.childNodes[0];
+    expect(first.textContent).toBe('Saved.');
+    await flip(s.input());
+    await s.answer();
+    expect(s.status()).toBe(line);
+    expect(line.textContent).toBe('Saved.');
+    expect(line.childNodes[0]).not.toBe(first);
   });
 });

@@ -1558,6 +1558,8 @@ describe("the desktop app's pages", () => {
     );
     expect(out).toContain('Open config.toml');
     expect(out).toContain(configPath);
+    expect(out).toContain('applies when Quail restarts');
+    expect(out).toContain('[providers]');
   });
 
   it("Projects' Open and Continue start in the mode each folder was last opened in", async () => {

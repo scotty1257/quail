@@ -123,6 +123,23 @@ describe('the settings panel', () => {
     await openAndPressEnter('○ off', 'checkpoints = true\n');
   });
 
+  it("refuses a voice the speech engine doesn't have, says which it has, and leaves the file alone", async () => {
+    const path = tempConfig('[voice]\nname = ""\n');
+    const { stdin, text, app } = await mount(path);
+    for (let i = 0; i < CONFIG_FIELDS.findIndex((f) => f.key === 'voice.name'); i++) {
+      stdin.write(DOWN);
+      await wait(10);
+    }
+    stdin.write(ENTER);
+    await vi.waitFor(() => expect(text()).toContain('enter save · esc cancel'), 4000);
+    stdin.write('Samantha');
+    await vi.waitFor(() => expect(text()).toContain('Samantha█'), 4000);
+    stdin.write(ENTER);
+    await vi.waitFor(() => expect(text()).toContain('"Samantha" is not a Kokoro voice: use one of af_alloy'), 4000);
+    expect(readFileSync(path, 'utf8')).toBe('[voice]\nname = ""\n');
+    app.unmount();
+  });
+
   it('calls onClose on escape', async () => {
     const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     stdin.write(ESC);

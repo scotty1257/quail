@@ -1,5 +1,6 @@
 import { saveConfigValue, type TomlScalar } from './edit';
 import type { Config } from './index';
+import { droppedAtStart } from './startcheck';
 
 export type FieldKind = 'bool' | 'choice' | 'number' | 'text';
 
@@ -524,9 +525,9 @@ export function cycleField(field: ConfigField, current: string | boolean, dir: 1
  * value is checked first, and a value that can't be saved throws with nothing written and `config` unchanged.
  */
 export function saveField(path: string, config: Config, field: ConfigField, value: TomlScalar): void {
-  const error = validateValue(field, value);
-  if (error) throw new Error(error);
   const { table, name } = splitKey(field.key);
+  const error = validateValue(field, value) ?? droppedAtStart(path, table, name, value);
+  if (error) throw new Error(error);
   saveConfigValue(path, table, name, value);
   // A restart setting stays as it was in memory: some are read mid-session (tools.surface, think), and changing them
   // there would change the cached prompt prefix of the running session.

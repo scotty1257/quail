@@ -11,9 +11,10 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FieldWithValue } from '../../../src/engine/protocol/results';
+import type { Connection } from '../connection';
 import type { DesktopBridge, EngineInfo, KeySaved, KeySource, KeyStatus } from '../desktop';
 import { type Next, useFocusAfter } from '../focus';
 import { setHomeBackground, useHomeBackground } from '../homebackground';
@@ -57,6 +58,7 @@ import {
   type Request,
   RowForm,
   shortDate,
+  useBackOnline,
   useLoad,
   usePending,
 } from './page';
@@ -609,11 +611,13 @@ function ModelSetting({
  * The one-line control for a field's kind; every change goes to `change`. A switch, a dropdown and a model setting
  * show `value`, so a refused change goes back by itself. A text or number field saves on Enter or when it is left, so
  * what is in it meanwhile is its own and goes to `onDraft` (null for a number's text until it is read), and whether a
- * number field refused its text to `onEntryError`. A machine-only field is disabled.
+ * number field refused its text to `onEntryError`. Until it is edited (`isEdited`) it shows `value` too, which changes
+ * when the settings are read again. A machine-only field is disabled.
  */
 function FieldControl({
   field,
   value,
+  isEdited,
   change,
   onDraft,
   onEntryError,
@@ -621,23 +625,36 @@ function FieldControl({
 }: {
   field: FieldWithValue;
   value: Value | undefined;
+  isEdited: boolean;
   change: (next: Value | null) => void;
   onDraft: (next: Value | null) => void;
   onEntryError: (hasError: boolean) => void;
   models: ModelSource;
 }) {
   const disabled = !field.editable;
-  const [text, setText] = useState(String(value ?? ''));
-  const [number, setNumber] = useState(typeof value === 'number' ? value : null);
+  const valueText = String(value ?? '');
+  const valueNumber = typeof value === 'number' ? value : null;
+  const [text, setText] = useState(valueText);
+  const [number, setNumber] = useState(valueNumber);
+  // Astryx's number field keeps what was typed until it is left, and would then save it over a value read again since.
+  const [numberKey, setNumberKey] = useState(0);
+  if (!isEdited && text !== valueText) setText(valueText);
+  if (!isEdited && number !== valueNumber) {
+    setNumber(valueNumber);
+    setNumberKey(numberKey + 1);
+  }
   // The latest value the number field reports, read by the commit that follows it in the same event.
   const numberRef = useRef(number);
+  useEffect(() => {
+    numberRef.current = number;
+  }, [number]);
   const [entryError, setEntryError] = useState<string>();
   // Whether the number field holds text it refused, also once a key has cleared `entryError`.
   const isRefused = useRef(false);
   const hasEntryError = entryError !== undefined;
   useEffect(() => onEntryError(hasEntryError), [hasEntryError, onEntryError]);
   if (isModelField(field)) {
-    return <ModelSetting field={field} model={String(value ?? '')} change={change} models={models} />;
+    return <ModelSetting field={field} model={valueText} change={change} models={models} />;
   }
   if (field.kind === 'bool') {
     return (
@@ -659,7 +676,7 @@ function FieldControl({
         options={(field.choices ?? []).map((c) => ({ value: c, label: c }))}
         variant="secondary"
         controlClassName="field-select"
-        value={String(value ?? '')}
+        value={valueText}
         isDisabled={disabled}
         onChange={change}
       />
@@ -674,6 +691,7 @@ function FieldControl({
     };
     return (
       <NumberInput
+        key={numberKey}
         label={field.label}
         description={field.help}
         value={number}
@@ -704,7 +722,7 @@ function FieldControl({
   }
   /** Saves what was typed and shows it as it is saved. A field that was only visited is left as it is. */
   const commitText = () => {
-    if (text !== String(value ?? '')) setText(text.trim());
+    if (text !== valueText) setText(text.trim());
     change(text);
   };
   return (
@@ -722,6 +740,40 @@ function FieldControl({
       // Astryx leaves out the Enter that ends an input method's composition.
       onEnter={commitText}
     />
+  );
+}
+
+/** What came of a row's last save: the line under its control, and the value that was sent. */
+interface SaveResult {
+  text: string;
+  failed: boolean;
+  value: Value;
+}
+
+/** The line under a setting once it is saved. */
+const savedText = (field: FieldWithValue) =>
+  field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.';
+
+/**
+ * What a row still says once the settings are read again, after the connection was lost. A save whose answer was lost
+ * did reach the engine when the setting now holds its value; a "Saved." goes when it holds another, changed elsewhere.
+ */
+function resultOnceRead(last: SaveResult | undefined, field: FieldWithValue): SaveResult | undefined {
+  if (!last) return undefined;
+  if (last.value !== field.value) return last.failed ? last : undefined;
+  return last.failed ? { ...last, text: savedText(field), failed: false } : last;
+}
+
+/**
+ * The line under a control that says what came of a save. It is always in the page, empty until there is something to
+ * say, because a screen reader announces a change to an element it knows and may miss one that arrives with its text.
+ * `nth` counts the saves: each one's text is a new node, so a second "Saved." in a row is announced as the first was.
+ */
+function SaveLine({ text, nth }: { text?: string; nth: number }): ReactNode {
+  return (
+    <Text type="supporting" role="status" className="field-line">
+      {text && <Fragment key={`${nth} ${text}`}>{text}</Fragment>}
+    </Text>
   );
 }
 
@@ -743,11 +795,12 @@ function Field({
   models: ModelSource;
   isHidden?: boolean;
 }) {
-  const [result, setResult] = useState<{ text: string; failed: boolean }>();
+  const [result, setResult] = useState<SaveResult>();
   const [saved, setSaved] = useState<Value | undefined>((field.value ?? undefined) as Value | undefined);
   // The value on its way to the engine. The control shows it until the answer: then it is the saved value, or gone.
   const [sending, setSending] = useState<Value>();
   const lastSend = useRef(0);
+  const [answers, setAnswers] = useState(0);
   // What a text or number field holds once it is edited; null is a number's text that is not read yet.
   const [draft, setDraft] = useState<Value | null>();
   const [entryError, setEntryError] = useState(false);
@@ -759,6 +812,15 @@ function Field({
   // is not saved, also when that was typed while the answer was on its way. A refusal stays while it is corrected.
   const isUnsaved = draft === null || (draft !== undefined && valueToSave(field, draft, saved) !== undefined);
   const line = entryError || (!failed && isUnsaved) ? undefined : result?.text;
+
+  // The settings were read again: the row takes the value the engine holds, and keeps what is typed and not saved.
+  const [reading, setReading] = useState(field);
+  if (field !== reading) {
+    setReading(field);
+    setSaved((field.value ?? undefined) as Value | undefined);
+    setResult(resultOnceRead(result, field));
+    if (!isUnsaved) setDraft(undefined);
+  }
 
   const change = async (next: Value | null) => {
     const value = valueToSave(field, next, sending ?? saved);
@@ -774,25 +836,22 @@ function Field({
     // A later change is on its way, and its answer says how the setting ended up.
     if (send !== lastSend.current) return;
     setSending(undefined);
-    const done = field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.';
-    setResult({ text: error ?? done, failed: error !== undefined });
+    setAnswers((n) => n + 1);
+    setResult({ text: error ?? savedText(field), failed: error !== undefined, value });
   };
   return (
     <div className="field-row field-block" hidden={isHidden}>
       <FieldControl
         field={field}
         value={sending ?? saved}
+        isEdited={draft !== undefined}
         change={(next) => void change(next)}
         onDraft={setDraft}
         onEntryError={setEntryError}
         models={models}
       />
       {!field.editable && <Badge variant="neutral" label={READ_ONLY_TEXT} />}
-      {line && (
-        <Text type="supporting" role="status">
-          {line}
-        </Text>
-      )}
+      <SaveLine text={line} nth={answers} />
     </div>
   );
 }
@@ -1026,7 +1085,7 @@ export function enginePinnedOpen(engine: { data?: Pick<EngineInfo, 'failure' | '
 
 /**
  * What the app says about its engine, under the Engine heading: the app's version, where config.toml is with a way
- * into it, and the engine's last output whenever it stopped unexpectedly.
+ * into it and when an edit there applies, and the engine's last output whenever it stopped unexpectedly.
  */
 export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpenConfig: () => void }): ReactNode {
   const stopped = info && engineStopText(info);
@@ -1036,6 +1095,9 @@ export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpe
       <div className="field-row field-block">
         <Button variant="secondary" label="Open config.toml" onClick={onOpenConfig} />
         {info && <Text type="supporting">{info.configPath}</Text>}
+        <Text type="supporting">
+          What you change in the file, such as a model provider under [providers], applies when Quail restarts.
+        </Text>
       </div>
       {stopped && (
         <>
@@ -1265,12 +1327,15 @@ export function keysPageSection(bridge: KeysBridge): PageSection {
  */
 export function SettingsPage({
   request,
+  connection,
   desktop,
   startQuery,
   section,
   voice = false,
 }: {
   request: Request;
+  /** Says when the connection is back, for the settings to be read again. */
+  connection?: Pick<Connection, 'onState'>;
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo' | 'keys' | 'setKey' | 'removeKey'>;
   startQuery?: string;
   section?: string;
@@ -1282,6 +1347,8 @@ export function SettingsPage({
   const homeBackground = useHomeBackground();
   const readAloud = useReadAloud();
   const fields = useLoad(async () => (await request('config.fields', {})).fields, []);
+  // An answer lost with the connection may have been to a save that was made.
+  useBackOnline(connection, fields.reload);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
   // The app has no passkeys or signed-in devices, so it asks /auth for nothing.
   const devices = useLoad(

@@ -1718,6 +1718,11 @@ button.context-meter[aria-expanded="true"] {
   align-self: stretch;
 }
 
+/* The save result is always in the row, for a screen reader; empty it takes no room, nor the row's gap. */
+.field-line:empty {
+  position: absolute;
+}
+
 /* A row's edit form, history and error, in a list item under it. */
 .fact-more {
   list-style: none;

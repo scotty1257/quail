@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULTS } from '../src/config';
+import { DEFAULTS, readConfig } from '../src/config';
 import {
   CONFIG_FIELDS,
   type ConfigField,
@@ -138,5 +138,43 @@ describe('saveField', () => {
     expect(() => saveField(p, config, field('ui.notifyAfter'), 99999)).toThrow('Use a whole number from 0 to 3600.');
     expect(readFileSync(p, 'utf8')).toBe(before);
     expect(config.ui.notifyAfter).toBe(DEFAULTS.ui.notifyAfter);
+  });
+
+  /** The settings of voice after saving `value`, or the sentence that refused it, for a file holding `text`. */
+  const saveVoice = (text: string, key: 'voice.name' | 'voice.rate', value: string | number) => {
+    const p = tempFile(text);
+    try {
+      saveField(p, structuredClone(DEFAULTS), field(key), value);
+    } catch (e) {
+      expect(readFileSync(p, 'utf8')).toBe(text);
+      return (e as Error).message;
+    }
+    // What was saved is what the next start uses.
+    const { voice } = readConfig(p);
+    expect(key === 'voice.name' ? voice.name : voice.rate).toBe(value);
+    return 'saved';
+  };
+  it('refuses a voice or a rate the speech engine would not use at the next start, and says what it takes', () => {
+    const name = saveVoice('', 'voice.name', 'Samantha');
+    expect(name).toMatch(
+      /^"Samantha" is not a Kokoro voice: use one of af_alloy, .*engine = "say" for a macOS voice\.$/,
+    );
+    expect(saveVoice('', 'voice.rate', 180)).toBe(
+      '180 is not a speaking speed: with engine = "kokoro", rate is a speed from 0.5 to 2 (1 is normal).',
+    );
+    expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 7)).toMatch(/^7 is too slow: .*words per minute/);
+  });
+  it('takes the ones it would use, going by the engine that is saved, not the one that runs', () => {
+    expect(saveVoice('', 'voice.name', 'bf_emma')).toBe('saved');
+    expect(saveVoice('', 'voice.name', '')).toBe('saved');
+    expect(saveVoice('', 'voice.rate', 1.5)).toBe('saved');
+    // The engine was changed in the settings a moment ago; this quail still speaks with kokoro.
+    expect(saveVoice('[voice]\nengine = "say"\n', 'voice.name', 'Samantha')).toBe('saved');
+    expect(saveVoice('[voice]\nengine = "say"\n', 'voice.rate', 180)).toBe('saved');
+  });
+  it('saves a setting whatever else is wrong in the file', () => {
+    const p = tempFile('[voice]\nname = "Samantha"\n');
+    saveField(p, structuredClone(DEFAULTS), field('voice.rate'), 1.5);
+    expect(readFileSync(p, 'utf8')).toBe('[voice]\nname = "Samantha"\nrate = 1.5\n');
   });
 });
