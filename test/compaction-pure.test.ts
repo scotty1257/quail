@@ -22,8 +22,11 @@ import {
   withDigests,
   withSummary,
 } from '../src/agent/compaction';
+import { asSent } from '../src/agent/request';
 import { isCompacted } from '../src/agent/storedcall';
+import { withAttached } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
+import { stripContext } from '../src/interaction/strip';
 // The built-in tools register as their modules load; edit_file and write_file are called by other names here.
 import '../src/tools/edit';
 
@@ -340,30 +343,84 @@ describe('a summary of turns about to be dropped', () => {
 });
 
 describe('shortenMessages', () => {
-  const size = (m: Message) => m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+  const size = (m: Message) => {
+    const sent = asSent(m);
+    return sent.content.length + (sent.tool_calls ? JSON.stringify(sent.tool_calls).length : 0);
+  };
   const total = (ms: Message[]) => ms.reduce((a, m) => a + size(m), 0);
   const len = (t: string) => t.length;
+  /** The messages as a request carries them, and what was left out; the messages themselves must stay whole. */
+  const shorten = (msgs: Message[], room: number) => {
+    const { messages, left } = shortenMessages(msgs, room, size, len);
+    expect(messages.map((m) => m.content)).toEqual(msgs.map((m) => m.content));
+    expect(messages.map((m) => m.tool_calls)).toEqual(msgs.map((m) => m.tool_calls));
+    return { messages: messages.map(asSent), left, stored: messages };
+  };
+  const CUT = /\n\[… \d+ characters left out …\]\n/;
 
-  it('cuts only the longest texts, keeping their start and end, and leaves the short messages as they are', () => {
-    const msgs = [user(`Q: why? ${'u'.repeat(5000)} the end`), reply('short'), tool(`HEAD${'t'.repeat(3000)}TAIL`)];
-    const { messages, left } = shortenMessages(msgs, 2000, size, len);
+  it('cuts the longest texts, keeping their start and end, and leaves the short ones as they are', () => {
+    const msgs = [tool(`HEAD${'t'.repeat(3000)}TAIL`), reply('short'), tool(`${'u'.repeat(5000)} the end`)];
+    const { messages, left, stored } = shorten(msgs, 2000);
     expect(total(messages)).toBeLessThanOrEqual(2000);
-    expect(messages[0].content).toMatch(/^Q: why\? u+\n\[… \d+ characters left out …\]\nu+ the end$/);
-    expect(messages[1]).toBe(msgs[1]);
-    expect(messages[2].content).toMatch(/^HEADt+[\s\S]*t+TAIL$/);
-    expect(left.map((l) => l.name)).toEqual(['your message', 'the output of read_file']);
-    expect(left[0]).toMatchObject({ of: 5016, chars: 5016 - messages[0].content.length });
+    expect(messages[0].content).toMatch(/^HEADt+\n\[… \d+ characters left out …\]\nt+TAIL$/);
+    expect(stored[1]).toBe(msgs[1]);
+    expect(messages[2].content).toMatch(/^u+[\s\S]*u+ the end$/);
+    expect(left).toHaveLength(2);
+    expect(left[1]).toMatchObject({ of: 5008, chars: 5008 - messages[2].content.length });
     // The one that fits by itself is not cut for the sake of the other.
-    const one = shortenMessages([msgs[0], tool('t'.repeat(300))], 2000, size, len);
-    expect(one.left.map((l) => l.name)).toEqual(['your message']);
+    expect(shorten([tool('t'.repeat(300)), msgs[2]], 2000).left).toHaveLength(1);
+  });
+
+  it("cuts the owner's words last, and only by what is still too much", () => {
+    const asked = `Q: why? ${'q'.repeat(1500)} the end`;
+    const msgs = [user(asked), reply('r'.repeat(900)), tool('t'.repeat(1400))];
+    const { messages, left } = shorten(msgs, 2400);
+    expect(total(messages)).toBeLessThanOrEqual(2400);
+    expect(messages[0].content).toBe(asked);
+    expect(left.map((l) => l.name)).toEqual(['a reply', 'the output of read_file']);
+    // Not even the shortest of everything else makes enough room: now the message has to give the rest.
+    const tight = shorten(msgs, 1000);
+    expect(total(tight.messages)).toBeLessThanOrEqual(1000);
+    expect(tight.messages[0].content).toMatch(/^Q: why\? q+[\s\S]*q+ the end$/);
+    expect(tight.messages[0].content.length).toBeGreaterThan(600);
+    expect(tight.left.map((l) => l.name)).toContain('your message');
+  });
+
+  it('starts from the whole texts again when it cuts a second time', () => {
+    const msgs = [user('go'), tool('t'.repeat(5000))];
+    const once = shorten(msgs, 2000);
+    const twice = shorten(once.stored, 1000);
+    expect(twice.messages[1].content.match(new RegExp(CUT, 'g'))).toHaveLength(1);
+    expect(shorten(twice.stored, 9000)).toMatchObject({ messages: msgs, left: [] });
   });
 
   it('never cuts the summary or the project files in front of a message', () => {
     const files = `<project_files>\n${'f'.repeat(400)}\n</project_files>\n\n`;
     const lead = withSummary('Task: ship it', files);
-    const { messages } = shortenMessages([user(`${lead}${'u'.repeat(5000)}`)], 1500, size, len);
+    const { messages } = shorten([user(`${lead}${'u'.repeat(5000)}`)], 1500);
     expect(messages[0].content.startsWith(`${lead}uuu`)).toBe(true);
     expect(total(messages)).toBeLessThanOrEqual(1500);
+  });
+
+  it("cuts what quail added to a message before the owner's words, and keeps its tags in pairs", () => {
+    const file = (name: string, n: number) => `<file path="${name}">\n${'f'.repeat(n)}\n</file>`;
+    const web = `<web_results query="q">\n${'w'.repeat(3000)}\n</web_results>\nUse them.\n\n`;
+    const asked = `what is this? ${'q'.repeat(700)}`;
+    const content = `${web}${withAttached(asked, [file('a.ts', 3000), file('b.ts', 40), file('c.ts', 3000)])}`;
+    const { messages, left } = shorten([user(content)], 2200);
+    const cut = '[wf]+\\n\\[… \\d+ characters left out …\\]\\n[wf]+';
+    expect(messages[0].content).toMatch(
+      new RegExp(
+        `^<web_results query="q">\n${cut}\n</web_results>\nUse them\\.\n\n${asked.replace('?', '\\?')}\n\n<attached_files>\n<file path="a.ts">\n${cut}\n</file>\n<file path="b.ts">\nf{40}\n</file>\n<file path="c.ts">\n${cut}\n</file>\n</attached_files>$`,
+      ),
+    );
+    expect(total(messages)).toBeLessThanOrEqual(2200);
+    expect(stripContext(messages[0].content)).toBe(asked);
+    expect(left.map((l) => l.name)).toEqual([
+      'the web results',
+      'a file attached to your message',
+      'a file attached to your message',
+    ]);
   });
 
   it('cuts the arguments of a long call, leaving its path and shape', () => {
@@ -372,16 +429,15 @@ describe('shortenMessages', () => {
       content: '',
       tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.ts', content: 'c'.repeat(5000) } } }],
     };
-    const { messages, left } = shortenMessages([user('go'), write], 1000, size, len);
+    const { messages, left } = shorten([user('go'), write], 1000);
     const args = messages[1].tool_calls![0].function.arguments;
     expect(args.path).toBe('a.ts');
-    expect(args.content).toMatch(/characters left out/);
+    expect(args.content).toMatch(CUT);
     expect(left.map((l) => l.name)).toEqual(['a write_file call']);
-    expect(write.tool_calls![0].function.arguments.content).toHaveLength(5000);
   });
 
   it('does not cut an emoji in half', () => {
-    const { messages } = shortenMessages([user('🐦'.repeat(3000))], 1001, size, len);
+    const { messages } = shorten([user('🐦'.repeat(3000))], 1001);
     expect(messages[0].content).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
   });
 

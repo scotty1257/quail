@@ -422,6 +422,26 @@ describe('compaction past the window', () => {
     ]);
   });
 
+  it('sends the start and end of a turn that is over the window by itself, which Ollama would cut in silence', async () => {
+    const s = await session('code', { context: { default: 8192 }, escalateAfter: 0 });
+    s.lastPromptTokens = 8000;
+    fake.script = [call('read_file', { path: 'missing.txt' }), { content: 'done' }];
+    const typed = `go on ${words(4000)} and that is all`;
+    const evs = await collect(s.run(typed, { signal: sig(), approve: yes }));
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests.some(isSummary)).toBe(false);
+    for (const r of fake.requests) {
+      const sent = r.messages.find((m) => m.role === 'user')!.content;
+      expect(sent).toMatch(/go on [\s\S]*\n\[… \d+ characters left out …\]\n[\s\S]* and that is all/);
+      expect(sent.length).toBeLessThan(typed.length);
+    }
+    // Said once, and not that the context is full as well.
+    expect(notices(evs).filter((t) => /left out the middle of your message/.test(t))).toHaveLength(1);
+    expect(notices(evs).filter((t) => /no old tool output left/.test(t))).toEqual([]);
+    // The conversation keeps what was typed.
+    expect(s.conversation.view.messages[0].content).toContain(typed);
+  });
+
   it('drops old tool output instead of asking for a summary that cannot fit', async () => {
     const s = await session('code', { context: { default: 8192 } });
     const big = Array.from({ length: 400 }, (_, i) => `line ${i}: lorem ipsum dolor sit amet`).join('\n');

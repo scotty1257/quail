@@ -146,6 +146,7 @@ import {
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
+  asSent,
   type BuiltRequest,
   buildRequest,
   canonicalMessage,
@@ -287,6 +288,12 @@ function turnWords(input: string, { ownWords, line }: Pick<MessageOptions, 'ownW
   return { typed, searchable: typed };
 }
 
+/** See Session.compact. */
+interface CompactOptions {
+  budget?: number;
+  tell?: (notice: string) => void;
+}
+
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
 export interface PromptHook {
   outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
@@ -294,6 +301,10 @@ export interface PromptHook {
 
 /** The notice when older tool output was compacted (digested, or removed where no digest came back) to make room. */
 export const TRIMMED_NOTICE = 'Context nearly full — compacted older tool output';
+
+/** What to do about a model whose window the conversation, or quail's instructions alone, can't be made to fit. */
+const LARGER_WINDOW_ADVICE =
+  'Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.';
 
 /** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
 export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
@@ -337,6 +348,11 @@ export class Session {
    * says: without it, compaction would aim at a size the server still refuses.
    */
   private serverWindow = new Map<string, number>();
+  /**
+   * The window quail guessed for a model whose server refused a request without naming one: at most what it was sent.
+   * Good for making room in that step, and for nothing after it.
+   */
+  private guessedWindow?: { model: string; tokens: number };
   /**
    * How many times quail's estimate a server counted for a request it refused (dense text: hashes, base64, some
    * scripts). Estimates are scaled by it until a request is answered, or the room made would still be too little.
@@ -547,7 +563,7 @@ export class Session {
     return {
       system: prefix.system,
       tools: prefix.tools,
-      messages: this.conversation.view.messages,
+      messages: this.conversation.view.messages.map(asSent),
       model: this.model,
       budget: this.contextBudget,
       lastPromptTokens: this.lastPromptTokens,
@@ -571,9 +587,20 @@ export class Session {
     return this.windowOf(this.model);
   }
 
-  /** The context window `model` has: the configured one, or the smaller one its server named (serverWindow). */
+  /** The context window `model` has: the configured one, or a smaller one its server named, or quail guessed. */
   private windowOf(model: string): number {
-    return Math.min(numCtx(this.config, model), this.serverWindow.get(model) ?? Number.POSITIVE_INFINITY);
+    const guessed = this.guessedWindow?.model === model ? this.guessedWindow.tokens : Number.POSITIVE_INFINITY;
+    return Math.min(numCtx(this.config, model), this.serverWindow.get(model) ?? Number.POSITIVE_INFINITY, guessed);
+  }
+
+  /** The model's server refuses a request longer than its window. Ollama doesn't: it cuts it and says nothing. */
+  private get refusesTooLong(): boolean {
+    return remoteModel(this.model) !== undefined;
+  }
+
+  /** The instructions and tool schemas fill the window by themselves, so no room made in the conversation helps. */
+  private get instructionsFillWindow(): boolean {
+    return this.prefixTokens(0) * this.underestimate >= this.numCtx;
   }
 
   /** The last count of the conversation's tokens; 0 before the first reply. Setting it counts every message so far. */
@@ -846,17 +873,19 @@ export class Session {
 
   /**
    * Make room for the next request, as much as it needs: a summary, then digests of old tool output, then whole old
-   * turns. When the turn itself is longer than the window (one huge message, say), the last resort takes the middle
-   * out of its longest texts, and says so. The latest turn is never dropped.
+   * turns. The last resort leaves the middle out of the longest texts (shortenToFit), and says so: for Ollama, which
+   * would cut the request without a word, and after a server's refusal. A server that refuses is asked first, because
+   * quail's estimate may be wrong. The latest turn is never dropped.
    */
   private async *makeRoom(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (this.refusesTooLong && this.instructionsFillWindow) return; // the refusal says so, and what to do
     const need = this.shouldCompact();
     if (need === 'summarize') {
       yield { type: 'compacting' };
       yield* this.compactAutomatically(signal);
     }
     if (need === 'trim' || this.overWindow) yield* this.dropOldest(state, signal);
-    const leftOut = this.shortenToFit();
+    const leftOut = !this.refusesTooLong || state.refusal ? this.shortenToFit() : undefined;
     if (leftOut) yield { type: 'notice', text: leftOut };
   }
 
@@ -877,9 +906,9 @@ export class Session {
   }
 
   /**
-   * Cut the longest texts of a conversation that is over the window until it fits (shortenMessages), and return what
-   * to tell the user; undefined when there was nothing to do. Cut down to where compaction starts, not to the last
-   * token, so the next steps don't have to cut again.
+   * Shorten what requests carry of a conversation that is over the window until it fits (shortenMessages), and return
+   * what to tell the user; undefined when there was nothing to do. The conversation itself keeps every word. Cut down
+   * to where compaction starts, not to the last token, so the next steps don't have to cut again.
    */
   private shortenToFit(): string | undefined {
     if (!this.overWindow) return undefined;
@@ -902,8 +931,8 @@ export class Session {
   /**
    * The server refused a request that carried the first `sent` messages: take its count and its window over quail's
    * estimate and `[context]`, so the room made next is measured by them. A server that names no window has at most
-   * what quail thought it sent. Returns what to tell the user the first time the window turns out smaller than
-   * `[context]` says.
+   * what quail thought it sent (guessedWindow). Returns what to tell the user the first time the window turns out
+   * smaller than `[context]` says.
    */
   private noteOverflow(refused: ContextOverflow, sent: number): string | undefined {
     const known = this.numCtx;
@@ -916,8 +945,11 @@ export class Session {
     this.underestimate = Math.max(1, tokens / estimate);
     this.counted = { tokens, messages: sent };
     if (window >= known) return undefined;
+    if (refused.window === undefined) {
+      this.guessedWindow = { model: this.model, tokens: window };
+      return undefined;
+    }
     this.serverWindow.set(this.model, window);
-    if (refused.window === undefined) return undefined; // a guess, not a number to put in the config
     const n = (x: number) => x.toLocaleString('en-US');
     return `${this.model}'s server has a context window of ${n(window)} tokens, but [context] in config.toml says ${n(known)}. Set it to ${window} for this model, so quail makes room in time.`;
   }
@@ -952,8 +984,9 @@ export class Session {
    * turns so the next request fits: otherwise Ollama truncates it silently, and can cut the system prompt (#16). The
    * turns are first folded into the pinned facts by a standalone summary request (the conversation itself no longer
    * fits, so a continuation can't be one); if that fails they are dropped as they are and any earlier summary rides on
-   * the first kept message. One cache break. `turns` counts the owner's messages dropped, at least 1 when anything
-   * went (0 when only the latest turn is left, which is always kept, or the conversation changed meanwhile).
+   * the first kept message. Not for a server that refuses instead of cutting: there they stay until a summary holds
+   * them. One cache break. `turns` counts the owner's messages dropped, at least 1 when anything went (0 when only the
+   * latest turn is left, which is always kept, or the conversation changed meanwhile).
    */
   async dropOldTurns(signal?: AbortSignal): Promise<{ turns: number; summarised: boolean }> {
     const none = { turns: 0, summarised: false };
@@ -969,6 +1002,7 @@ export class Session {
     const cut = keepFrom(messages, allowance, tokensOf);
     if (cut <= 0) return none;
     const facts = await this.summariseTurns(messages.slice(0, cut), previous, signal);
+    if (!facts && this.refusesTooLong) return none;
     const pinned = facts && mergePinned(previous, facts);
     // Without pinned facts the turns are dropped, and any earlier summary rides on the first kept message.
     const applied = this.conversation.apply({ kind: 'compact', basis: generation, cut, pinned, tokensOf });
@@ -1031,7 +1065,7 @@ export class Session {
 
   /** The tool results trimToolOutput replaces when it keeps the newest `keep`. */
   private trimmable(messages: readonly Message[], keep: number): number[] {
-    return oldToolOutput(messages, { keep, big: (m) => this.textTokens(m.content) >= 200 });
+    return oldToolOutput(messages, { keep, big: (m) => this.textTokens(asSent(m).content) >= 200 });
   }
 
   /**
@@ -1106,13 +1140,19 @@ export class Session {
    * 'unfinished', so a manual /compact can say so rather than "nothing to compact".
    *
    * It works on a conversation that is over the window too (summaryReply), and leaves one that fits. `tell` gets
-   * notices for the user on the way, such as what had to be left out of the latest turn for that. `budget` sizes the
-   * result for another model's window (before handing the turn to the heavy model).
+   * notices for the user on the way, such as a server's real window. `budget` sizes the result for another model's
+   * window (before handing the turn to the heavy model).
    */
-  async compact(
-    signal?: AbortSignal,
-    o: { budget?: number; tell?: (notice: string) => void } = {},
-  ): Promise<CompactOutcome> {
+  async compact(signal?: AbortSignal, o: CompactOptions = {}): Promise<CompactOutcome> {
+    try {
+      return await this.compactInTurn(signal, o);
+    } finally {
+      this.guessedWindow = undefined;
+    }
+  }
+
+  /** compact() for a turn, whose step still needs what a refusal taught it about the window. */
+  private async compactInTurn(signal?: AbortSignal, o: CompactOptions = {}): Promise<CompactOutcome> {
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
     await this.leaveOutUnseenPictures(signal);
     const asked = this.conversation.view;
@@ -1159,8 +1199,6 @@ export class Session {
       await this.trimToolOutput(1, signal);
       this.lastPromptTokens = systemTokens + kept(this.conversation.view);
     }
-    const leftOut = this.shortenToFit();
-    if (leftOut) o.tell?.(leftOut);
     return 'compacted';
   }
 
@@ -1233,7 +1271,7 @@ export class Session {
     const notices: string[] = [];
     let outcome: CompactOutcome | undefined;
     try {
-      outcome = await this.compact(signal, { budget, tell: (text) => notices.push(text) });
+      outcome = await this.compactInTurn(signal, { budget, tell: (text) => notices.push(text) });
       if (outcome === 'compacted') yield { type: 'compacted', before };
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -1610,8 +1648,11 @@ export class Session {
       }
       yield this.stopped('step-limit', this.stepLimitNotice(opts));
     } catch (e) {
+      this.undoUnansweredRoom(state); // first: what afterRefusal leaves out has to stay left out
       throw this.afterRefusal(e);
     } finally {
+      this.undoUnansweredRoom(state);
+      this.guessedWindow = undefined;
       this.textHeldBack = state.sentBack === 'now' || state.sentBack === 'asks';
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.add(...danglingResults(this.conversation.view.messages));
@@ -1787,6 +1828,7 @@ export class Session {
           const server = restartableServer(this.config, this.model);
           if (server) noteServerSeen(server.address);
         }
+        if (state.refusal && ev.type !== 'waiting') state.refusal.answered = true; // the room made was enough
         if (ev.type === 'done') {
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
@@ -1914,7 +1956,8 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetries = 0;
-    state.refusedAt = undefined;
+    state.refusal = undefined;
+    this.guessedWindow = undefined;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
     if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop, stoppedBy };
@@ -1922,26 +1965,51 @@ export class Session {
 
   /**
    * The server refused the step's request as longer than the context window: note what it said, so the next step makes
-   * room by its figures and not quail's, and say so. Throws when the conversation is the one it refused last time, so
-   * there was no room left to make: asking again would only be refused again.
+   * room by its figures and not quail's, and say so. When no room would help, or the one time room was made did not,
+   * the conversation goes back to what it was before the first refusal (undoUnansweredRoom), and the turn to the model
+   * it was handed over from; without one it ends (throws).
    */
-  private *refusedAsTooLong(e: unknown, state: TurnState): Generator<AgentEvent> {
-    const { generation, messages } = this.conversation.view;
-    const smaller = this.noteOverflow(overflowOf(e) ?? {}, messages.length);
-    const n = (x: number) => x.toLocaleString('en-US');
-    const window = this.numCtx;
-    if (state.refusedAt === generation)
-      throw new BackendError(
-        `The conversation doesn't fit ${this.model}'s context window (${n(window)} tokens) even after quail made room: the instructions and tools alone take about ${n(this.prefixTokens(0))}. Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.`,
-        'bad_request',
-        (e as BackendError).status,
-      );
-    state.refusedAt = generation;
+  private async *refusedAsTooLong(e: unknown, state: TurnState): AsyncGenerator<AgentEvent> {
+    const { view } = this.conversation;
+    const again = state.refusal !== undefined;
+    const { counted, sinceCompaction } = this;
+    const before = state.refusal?.before ?? { view, counted: { ...counted }, sinceCompaction };
+    state.refusal = { before, answered: false };
+    const smaller = this.noteOverflow(overflowOf(e) ?? {}, view.messages.length);
+    if (again || this.instructionsFillWindow) {
+      const why = this.whyNoRoom();
+      if (state.handedOverFrom === undefined)
+        throw new BackendError(`${why} ${LARGER_WINDOW_ADVICE}`, 'bad_request', (e as BackendError).status);
+      yield* this.handBack(state, why);
+      return;
+    }
     state.partial = '';
     this.nextStep = 'retry';
     if (smaller) yield { type: 'notice', text: smaller };
-    const text = `The conversation is longer than ${this.model}'s context window (${n(window)} tokens) — making room and trying again`;
+    const text = `The conversation is longer than ${this.model}'s context window (${this.numCtx.toLocaleString('en-US')} tokens) — making room and trying again`;
     yield { type: 'notice', text, discard: true };
+  }
+
+  /** Why a model whose server refused the conversation as too long can't answer it at all. */
+  private whyNoRoom(): string {
+    const n = (x: number) => x.toLocaleString('en-US');
+    return this.instructionsFillWindow
+      ? `quail's instructions and tools alone take about ${n(this.prefixTokens(0))} tokens, and ${this.model}'s context window is ${n(this.numCtx)}.`
+      : `${this.model}'s server still refuses the conversation as too long for its context window after quail made room, so the conversation is back as it was.`;
+  }
+
+  /**
+   * Undo the room made after a server's refusal, when the server never took the result: a summary, a removed tool
+   * output or a shortened message was only ever worth it for an answer.
+   */
+  private undoUnansweredRoom(state: TurnState) {
+    if (!state.refusal || state.refusal.answered) return;
+    const { before } = state.refusal;
+    state.refusal = undefined;
+    this.conversation.apply({ kind: 'restore', to: before.view });
+    this.counted = before.counted;
+    this.sinceCompaction = before.sinceCompaction;
+    this.underestimate = 1;
   }
 
   /**
@@ -2084,6 +2152,10 @@ export class Session {
     // After the reply is stored: the count covers it.
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
     this.underestimate = 1;
+    // The server took more than the window it once named: it was started again with a larger one, or a router sent the
+    // request to another provider.
+    const named = this.serverWindow.get(this.model);
+    if (named && !stats.metrics.promptEstimated && stats.promptTokens > named) this.serverWindow.delete(this.model);
     yield { type: 'assistant', message: m, stats };
   }
 
@@ -2353,6 +2425,7 @@ export class Session {
     const heavy = this.model;
     const from = state.handedOverFrom ?? heavy;
     state.handedOverFrom = undefined;
+    this.undoUnansweredRoom(state); // made for the heavy model's window
     state.partial = '';
     state.cutOffRetried = false; // the other model gets its own tries at this step
     state.badToolCallRetried = false;

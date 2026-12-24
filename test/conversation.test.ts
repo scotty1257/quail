@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PinnedFacts } from '../src/agent/compaction';
 import { Conversation, type View } from '../src/agent/conversation';
 import type { MessageKind } from '../src/agent/kind';
-import type { StoredMessage } from '../src/agent/request';
+import { asSent, type StoredMessage } from '../src/agent/request';
 import { INTERRUPTED_BY_USER } from '../src/agent/toolcall';
 import { LEADING_SUMMARY } from '../src/attachments';
 import * as store from '../src/store/db';
@@ -233,6 +233,42 @@ describe('the summary', () => {
     expect(c.view.pinned.task).toBe('kept');
     expect(carriers(c.view)).toBe(1);
     expect(c.view.messages[0].content).toMatch(/Task: kept[\s\S]*q3$/);
+  });
+});
+
+describe('restore', () => {
+  it('puts a compacted conversation back as it was, and its numbers with it', () => {
+    const c = turns(3);
+    const before = c.view;
+    const position = before.position(2);
+    c.apply({ kind: 'compact', basis: before.generation, cut: 4, pinned: facts('t'), tokensOf: tokens });
+    c.apply({ kind: 'amendLast', text: ' more', told: { reminder: 'r' } });
+    const lineage = c.view.lineage;
+    c.apply({ kind: 'restore', to: before });
+    expect(c.view.saved).toEqual(before.saved);
+    expect(c.view.numbering).toEqual(before.numbering);
+    expect(c.view.indexAt(position)).toBe(2);
+    // The server has read other bytes since, and the message that carried the reminder is gone.
+    expect(c.view.lineage).toBeGreaterThan(lineage);
+    expect(c.view.told.reminder).toBeUndefined();
+  });
+});
+
+describe('a message that requests carry a shorter text for', () => {
+  const shortened = () => {
+    const c = turns(1);
+    c.apply({ kind: 'append', messages: [{ ...user('all of it'), sent: { content: 'some' } }] });
+    return c;
+  };
+
+  it('takes a reminder and a summary in both texts', () => {
+    const c = shortened();
+    c.apply({ kind: 'amendLast', text: ' now' });
+    expect(c.view.messages.at(-1)).toMatchObject({ content: 'all of it now', sent: { content: 'some now' } });
+    c.apply({ kind: 'compact', basis: c.view.generation, cut: 2, pinned: facts('t'), tokensOf: tokens });
+    const [m] = c.view.messages;
+    expect(m.content).toMatch(/^<conversation_summary>\nTask: t\n<\/conversation_summary>\n\nall of it now$/);
+    expect(asSent(m).content).toMatch(/^<conversation_summary>\nTask: t\n<\/conversation_summary>\n\nsome now$/);
   });
 });
 

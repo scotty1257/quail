@@ -1,4 +1,4 @@
-import { withoutInputTags } from './pipedtext';
+import { INPUT_END, INPUT_MARK, withoutInputTags } from './pipedtext';
 
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
@@ -53,6 +53,7 @@ export const LIST_CARD_LINE = 'The user sees this list on a card: say what matte
 /** The blocks quail appends to a stored message, each as the text that opens it and the tag that closes it. */
 const ATTACHED_FILES = ['\n\n<attached_files>', '</attached_files>'] as const;
 const API_REFERENCE = ['\n\n<api_reference>', '</api_reference>'] as const;
+const INPUT = [INPUT_MARK, INPUT_END] as const;
 
 /**
  * `s` cut at the first `open` when it ends with `close` after it: what /open[\s\S]*close$/ removes, in linear time.
@@ -107,6 +108,81 @@ function withoutAdded(content: string, record: boolean): string {
       .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '');
   }
   return [...summaries, record ? withoutInputTags(out) : out].join('\n\n');
+}
+
+/** A stretch of a stored user message, for a reader that may shorten some of it (messageParts). */
+export interface MessagePart {
+  text: string;
+  /**
+   * Who wrote it. 'tag' is quail's own markup, and a summary or a block other code looks for: it must stay as it is,
+   * or stripContext would take the rest of the message for the owner's words. 'added' is what quail put between tags.
+   */
+  from: 'tag' | 'added' | 'owner';
+  /** What the owner knows an added part as. */
+  name?: string;
+}
+
+/** The blocks in front of a message whose text may be shortened: the opening tag, the text, and the rest. */
+const LEADING_ADDED: [RegExp, string][] = [
+  [/^(<web_results[\s\S]*?>\n)([\s\S]*?)(\n<\/web_results>\n[^\n]*\n\n)/, 'the web results'],
+  ...['context', 'git_status', 'api_reference', 'hook_context'].map((tag): [RegExp, string] => [
+    new RegExp(`^(<${tag}>)([\\s\\S]*?)(</${tag}>\\n\\n)`),
+    'what quail added to your message',
+  ]),
+  [/^(<user_shell command="(?:[^"\\]|\\.)*"[^>\n]*>\n)([\s\S]*)(\n<\/user_shell>\s*)$/, 'the output of a ! command'],
+];
+
+/** One attached file or folder: its opening tag, its text and its closing tag, up to the next one or the end. */
+const ATTACHED_FILE =
+  /(<(file|directory) path="[^\n]*">\n)([\s\S]*?)(\n<\/\2>)(?=\n<(?:file|directory|skipped) path="|\n<\/attached_files>$)/g;
+
+/** A stored user message split by who wrote what. The parts' texts joined are the message. */
+export function messageParts(content: string): MessagePart[] {
+  const front: MessagePart[] = [];
+  const back: MessagePart[] = [];
+  const tag = (text: string): MessagePart => ({ text, from: 'tag' });
+  let rest = content;
+  for (let block = leadingBlock(rest); block; block = leadingBlock(rest)) {
+    front.push(...block);
+    rest = rest.slice(block.reduce((a, p) => a + p.text.length, 0));
+  }
+  const unreminded = withoutReminder(rest);
+  const asked = cutTrailing(unreminded, ...ATTACHED_FILES);
+  back.push(...attachedParts(unreminded.slice(asked.length)), tag(rest.slice(unreminded.length)));
+  const typed = cutTrailing(asked, ...INPUT);
+  if (typed.length < asked.length) {
+    const input = asked.slice(typed.length + INPUT[0].length, -INPUT[1].length);
+    back.unshift(tag(INPUT[0]), { text: input, from: 'added', name: 'the piped input' }, tag(INPUT[1]));
+  }
+  return [...front, { text: typed, from: 'owner' as const }, ...back].filter((p) => p.text);
+}
+
+/** The parts of the block that `text` starts with, if quail put one there. */
+function leadingBlock(text: string): MessagePart[] | undefined {
+  const whole = LEADING_SUMMARY.exec(text) ?? LEADING_PROJECT_FILES.exec(text);
+  if (whole) return [{ text: whole[0], from: 'tag' }];
+  for (const [block, name] of LEADING_ADDED) {
+    const m = block.exec(text);
+    if (!m) continue;
+    return [
+      { text: m[1], from: 'tag' },
+      { text: m[2], from: 'added', name },
+      { text: m[3], from: 'tag' },
+    ];
+  }
+}
+
+/** An <attached_files> block as parts: each file's text by itself, so that no file's tags can be cut. */
+function attachedParts(block: string): MessagePart[] {
+  const parts: MessagePart[] = [];
+  let from = 0;
+  for (const m of block.matchAll(ATTACHED_FILE)) {
+    const start = m.index + m[1].length;
+    parts.push({ text: block.slice(from, start), from: 'tag' });
+    parts.push({ text: m[3], from: 'added', name: 'a file attached to your message' });
+    from = start + m[3].length;
+  }
+  return [...parts, { text: block.slice(from), from: 'tag' }];
 }
 
 /** The text of a summary block (LEADING_SUMMARY), without its tags. */

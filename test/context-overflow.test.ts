@@ -2,10 +2,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { asSent } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { contextOverflow } from '../src/llm/backend';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { loadSessionById } from '../src/store/db';
+import type { Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
 /**
@@ -39,6 +42,7 @@ async function session(patch: Partial<Config> = {}, mode: 'chat' | 'code' = 'cha
     grounding: 'off',
     checkpoints: false,
     context: { default: 32768 },
+    local: { ...DEFAULTS.local, start: false },
     checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     models: { ...DEFAULTS.models, code: 'fake/m', chat: 'fake/m', heavy: '', fast: 'fake/m' },
     ...patch,
@@ -52,6 +56,12 @@ async function run(s: Session, input: string, signal = new AbortController().sig
   return evs;
 }
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+/** What the conversation says, in memory and as saved: these must never lose a word because a server refused. */
+const kept = (s: Session) => {
+  const now = s.conversation.view.messages.map((m) => m.content);
+  expect(loadSessionById(s.id)?.messages.map((m) => m.content)).toEqual(now);
+  return now;
+};
 const answer = (s: Session) => s.conversation.view.messages.at(-1);
 const read = (path: string) => ({ function: { name: 'read_file', arguments: { path, limit: 1000 } } });
 
@@ -137,16 +147,21 @@ describe('one text longer than the window by itself', () => {
     server.window = 32768;
     const s = await session();
     await longChat(s);
-    const evs = await run(s, `what went wrong? ${prose(60000)}`);
-    expect(server.refused).toBe(0);
+    const huge = `what went wrong? ${prose(60000)}`;
+    const evs = await run(s, huge);
+    expect(server.refused).toBe(1);
     expect(answer(s)).toMatchObject({ role: 'assistant', content: 'done' });
     const sent = lastOf(requests().at(-1));
     expect(sent).toMatch(/what went wrong\? OPENING[\s\S]*\n\[… \d+ characters left out …\]\n[\s\S]*CLOSING$/);
     expect(notices(evs).find((t) => t.startsWith('Too long'))).toMatch(
       /^Too long for fake\/m's context window \(32,768 tokens\), so quail left out the middle of your message \([\d,]+ of [\d,]+ characters\)\. To have all of it read, send it in parts/,
     );
-    // Said once: the next message has nothing left out of it.
+    // Only the request is shorter: the conversation keeps every word, here and on disk.
+    expect(kept(s).at(-2)).toContain(huge);
+    // Said once: the next message has nothing left out of it, and goes after the bytes the server has read.
+    const before = requests().at(-1)!.messages;
     expect(notices(await run(s, 'thanks')).some((t) => /left out/.test(t))).toBe(false);
+    expect(requests().at(-1)!.messages.slice(0, before.length)).toEqual(before);
   });
 
   it('shortens a tool result, and says so', async () => {
@@ -156,20 +171,11 @@ describe('one text longer than the window by itself', () => {
     writeFileSync(join(s.cwd, 'huge.txt'), `${prose(200)}\n`.repeat(300));
     server.script = [{ tool_calls: [read('huge.txt')] }];
     const evs = await run(s, 'read huge.txt');
-    expect(server.refused).toBe(0);
+    expect(server.refused).toBe(1);
     expect(answer(s)).toMatchObject({ role: 'assistant', content: 'done' });
     expect(evs.filter((e) => e.type === 'tool_start')).toHaveLength(1);
     expect(notices(evs).some((t) => /left out the middle of the output of read_file \(/.test(t))).toBe(true);
     expect(s.conversation.view.messages[0].content).toMatch(/read huge\.txt$/);
-  });
-
-  it('ends the turn with why when even the instructions fill the window', async () => {
-    server.window = 1500;
-    const s = await session({}, 'code');
-    await expect(run(s, 'hello')).rejects.toThrow(
-      /doesn't fit fake\/m's context window \(1,500 tokens\) even after quail made room: the instructions and tools alone take about [\d,]+\. Switch to a model with a larger window with \/model/,
-    );
-    expect(server.refused).toBe(2);
   });
 
   it('stops when the owner presses Stop while room is being made', async () => {
@@ -184,6 +190,115 @@ describe('one text longer than the window by itself', () => {
     stop.abort();
     expect(await turn).toBe('stopped');
     expect(requests()).toHaveLength(sent);
+  });
+});
+
+describe('a server that refuses', () => {
+  /** Every request of the conversation is refused, whatever room is made; `summaries` says what a summary gets. */
+  const refuseAll = (summaries: Reply = { error: { status: 500, message: 'down' } }) => {
+    const refusal = { error: { status: 400, message: 'the request exceeds the available context size' } };
+    server.responder = (body) => (isSummary(body) ? summaries : refusal);
+  };
+  const steps = () => requests().filter((r) => !isSummary(r));
+
+  it.each([
+    ['a summary was made', { content: SUMMARY }],
+    ['no summary came', undefined],
+  ])('gives up after two refusals, with the conversation as it was: %s', async (_, summaries) => {
+    const s = await session();
+    await longChat(s);
+    const before = kept(s);
+    const asked = steps().length;
+    refuseAll(summaries);
+    await expect(run(s, `and this? ${prose(500)}`)).rejects.toThrow(
+      /^fake\/m's server still refuses the conversation as too long for its context window after quail made room, so the conversation is back as it was\. Switch to a model with a larger window with \/model/,
+    );
+    expect(steps()).toHaveLength(asked + 2);
+    expect(kept(s)).toEqual([...before, expect.stringMatching(/<\/context>\n\nand this\? OPENING [^…]*CLOSING$/)]);
+    expect(s.conversation.view.numbering).toMatchObject({ away: 0, turns: 0 });
+    expect(s.conversation.view.summary).toBe('');
+    // The next message is not held to what quail guessed about the server.
+    expect(s.numCtx).toBe(32768);
+    server.responder = undefined;
+    await run(s, 'and now?');
+    expect(answer(s)).toMatchObject({ content: 'done' });
+    expect(requests().at(-1)!.messages).toHaveLength(before.length + 3); // the instructions, and both messages
+  });
+
+  it('changes nothing when its window is too small for the instructions alone, now or at the next message', async () => {
+    const s = await session();
+    await longChat(s);
+    const before = kept(s);
+    server.window = 300;
+    for (const [i, input] of ['hello', 'hello again'].entries()) {
+      const asked = requests().length;
+      await expect(run(s, input)).rejects.toThrow(
+        /^quail's instructions and tools alone take about [\d,]+ tokens, and fake\/m's context window is 300\. Switch to a model with a larger window with \/model, or start its server with a larger one and set that under \[context\] in config\.toml\.$/,
+      );
+      expect(requests()).toHaveLength(asked + 1);
+      expect(kept(s).slice(0, before.length)).toEqual(before);
+      expect(kept(s)).toHaveLength(before.length + i + 1);
+    }
+  });
+
+  it('puts the conversation back when the owner presses Stop before the server took it', async () => {
+    const s = await session();
+    await longChat(s);
+    const before = kept(s);
+    refuseAll({ content: SUMMARY });
+    const stop = new AbortController();
+    const refusal = server.responder!;
+    server.responder = (body) =>
+      !isSummary(body) && lastOf(body).startsWith('<conv') ? { hang: true } : refusal(body);
+    const turn = run(s, 'and this?', stop.signal).catch(() => 'stopped');
+    await vi.waitFor(() => expect(lastOf(requests().at(-1))).toMatch(/^<conversation_summary>/));
+    stop.abort();
+    await turn;
+    expect(kept(s).slice(0, -1)).toEqual([...before, expect.stringMatching(/<\/context>\n\nand this\?$/)]);
+  });
+
+  it('gets a shorter request, not a shorter conversation, when no summary can be made', async () => {
+    const s = await session();
+    await longChat(s);
+    const before = kept(s);
+    server.window = 9000;
+    server.responder = (body) => (isSummary(body) ? { error: { status: 500, message: 'down' } } : undefined);
+    const evs = await run(s, 'and now?');
+    expect(answer(s)).toMatchObject({ content: 'done' });
+    expect(kept(s)).toEqual([...before, expect.stringMatching(/<\/context>\n\nand now\?$/), 'done']);
+    expect(notices(evs).some((t) => /dropped/.test(t))).toBe(false);
+    expect(notices(evs).some((t) => /left out the middle of your message/.test(t))).toBe(true);
+  });
+
+  it('is believed about its window until it takes a longer prompt', async () => {
+    server.window = 16384;
+    const s = await session();
+    await run(s, `one ${prose(20000)}`);
+    expect(s.numCtx).toBe(16384);
+    server.window = 32768;
+    await run(s, `two ${prose(18000)}`);
+    expect(server.refused).toBe(1);
+    expect(s.numCtx).toBe(32768);
+  });
+
+  it('that names no window leaves [context] as it is for the next step', async () => {
+    Object.assign(server, { window: 16384, namesSizes: false });
+    const s = await session();
+    await run(s, `one ${prose(20000)}`);
+    expect(server.refused).toBe(1);
+    expect(answer(s)).toMatchObject({ content: 'done' });
+    expect(s.numCtx).toBe(32768);
+  });
+
+  it('is asked before anything is cut: a message only quail thinks is too long goes out whole', async () => {
+    Object.assign(server, { window: 32768, charsPerToken: 8 });
+    const s = await session();
+    const evs = await run(s, `look: ${prose(40000)}`);
+    expect(server.refused).toBe(0);
+    expect(lastOf(requests()[0])).toMatch(/OPENING [\s\S]*CLOSING$/);
+    expect(lastOf(requests()[0])).not.toMatch(/left out/);
+    expect(notices(evs)).toEqual([]);
+    expect(s.conversation.view.messages.map(asSent)).toEqual(s.conversation.view.messages);
   });
 });
 
@@ -203,9 +318,10 @@ describe('/compact on a conversation over the window', () => {
     const told: string[] = [];
     expect(await s.compact(undefined, { tell: (t) => told.push(t) })).toBe('compacted');
     expect(s.conversation.view.messages[0].content).toMatch(/^<conversation_summary>\nTask: the trip/);
-    // Only a conversation of one message longer than the window loses text, and it says so.
-    expect(told.length).toBe(messages.length === 1 ? 1 : 0);
-    expect(server.refused).toBe(0);
+    // The latest message stays whole, even when it is longer than the window by itself: the next one's summary covers it.
+    expect(told).toEqual([]);
+    expect(s.conversation.view.messages.map(asSent)).toEqual(s.conversation.view.messages);
+    expect(s.conversation.view.messages.at(-1)!.content.endsWith(messages.at(-1)!.content)).toBe(true);
     await run(s, 'so what is wrong?');
     expect(server.refused).toBe(0);
     expect(answer(s)).toMatchObject({ role: 'assistant', content: 'done' });

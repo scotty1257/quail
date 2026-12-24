@@ -108,6 +108,10 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `picturesLeftOut` marks a message whose pictures the model server turned down, or the model can't see
  * (src/agent/refusedpicture.ts): requests leave them out and say so, while the transcript and a retry still have them.
+ *
+ * `sent` is what requests carry in place of the message's own text and calls once quail had to leave the middle out of
+ * them, for a model whose window they don't fit (shortenMessages). It is stored so that every later request repeats the
+ * same bytes; the message itself keeps every word, for the transcript, a retry and a summary. asSent reads it.
  */
 export type StoredMessage = Message & {
   at?: number;
@@ -125,7 +129,20 @@ export type StoredMessage = Message & {
   unread?: string[];
   label?: string;
   picturesLeftOut?: PicturesLeftOut;
+  sent?: Pick<Message, 'content' | 'tool_calls'>;
 };
+
+/** `m` with the text and calls that requests carry for it: its own, unless they were shortened (StoredMessage.sent). */
+export function asSent<M extends Message>(m: M): M {
+  const { sent, ...whole } = m as M & StoredMessage;
+  return sent ? ({ ...whole, ...sent } as unknown as M) : m;
+}
+
+/** `m` with `change` made to its text, and to what requests carry in its place when that is shorter. */
+export function withText<M extends Message>(m: M, change: (content: string) => string): M {
+  const { sent } = m as StoredMessage;
+  return { ...m, content: change(m.content), ...(sent ? { sent: { ...sent, content: change(sent.content) } } : {}) };
+}
 
 /** What a transcript shows for a user-role message: its label (StoredMessage) when it has one, else its text. */
 export function shownText(m: Message): string {
@@ -173,16 +190,17 @@ export function shownCard(m: Message): CardDisplay | undefined {
 }
 
 /**
- * One message in canonical form: fixed key order (role, content, thinking, images, tool_calls, tool_name),
+ * One message in canonical form, as requests carry it (asSent): fixed key order (role, content, thinking, images, tool_calls, tool_name),
  * empty optional fields left out, tool-call arguments as ordered objects.
  */
 export function canonicalMessage(m: Message, reasoning: ReasoningReplay = 'preserve'): Message {
-  const out: Message = { role: m.role, content: m.content ?? '' };
+  const { content, tool_calls } = asSent(m);
+  const out: Message = { role: m.role, content: content ?? '' };
   if (m.role === 'assistant' && reasoning === 'preserve' && m.thinking) out.thinking = m.thinking;
   const leftOut = leftOutNote(m);
   if (leftOut) out.content += `\n${leftOut}`;
   else if (m.images?.length) out.images = m.images;
-  if (m.tool_calls?.length) out.tool_calls = m.tool_calls.map(canonicalToolCall);
+  if (tool_calls?.length) out.tool_calls = tool_calls.map(canonicalToolCall);
   if (m.role === 'tool' && m.tool_name) out.tool_name = m.tool_name;
   return out;
 }

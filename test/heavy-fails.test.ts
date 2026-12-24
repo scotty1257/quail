@@ -120,6 +120,19 @@ describe('a handover to a heavy model that fails', { timeout: 20_000 }, () => {
     expect(t.last).toBe('done');
   });
 
+  it('goes back when its server refuses the conversation as too long, also after room was made (#346)', async () => {
+    const full = error(400, 'prompt is too long');
+    const t = await turn([...failures(1), full, full, DONE]);
+    expect(t.failed).toBeUndefined();
+    expect(t.asked).toEqual([...small(3), ...heavy(2), 'small']);
+    expect(t.notices.at(-1)).toMatch(
+      /^hosted\/heavy couldn't answer: .* the conversation is back as it was\. fake\/small/,
+    );
+    const sizes = fake.requests.map((r) => (r.messages as unknown[]).length);
+    expect(sizes.at(-1)).toBe(sizes[2] + 2); // nothing was taken out for the small model
+    expect(t.last).toBe('done');
+  });
+
   it('goes back when it repeats itself twice', async () => {
     const t = await turn([...failures(1), LOOP, LOOP, DONE]);
     expect(t.asked).toEqual([...small(3), ...heavy(2), 'small']);
@@ -162,8 +175,8 @@ describe('a handover to a heavy model that fails', { timeout: 20_000 }, () => {
   });
 
   it("ends the turn with the small model's own error when that one fails as well", async () => {
-    const t = await turn([...failures(1), error(402, 'insufficient credits'), error(400, 'the prompt is too long')]);
-    expect(t.failed).toContain('the prompt is too long');
+    const t = await turn([...failures(1), error(402, 'insufficient credits'), error(400, 'unknown field: seed')]);
+    expect(t.failed).toContain('unknown field: seed');
     expect(t.asked).toEqual([...small(3), 'heavy', 'small']);
   });
 });

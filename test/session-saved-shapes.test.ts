@@ -9,8 +9,10 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Message } from 'ollama';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { buildRequest } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { shellRunMessages } from '../src/attachments';
 import { type Config, DEFAULTS } from '../src/config';
@@ -269,6 +271,24 @@ describe.each(Object.keys(fakes) as Backend[])('what a session on %s saves loads
 });
 
 describe('what was saved outside a turn, or by an older quail, loads again', () => {
+  it('messages whose requests carry a shorter text, which go out with the same bytes', () => {
+    const s = session('ollama', 'code');
+    const write = (content: string) => [{ function: { name: 'write_file', arguments: { path: 'a.txt', content } } }];
+    const messages = [
+      { role: 'user', kind: 'owner' as const, content: 'all of it', sent: { content: 'some' } },
+      { role: 'assistant', content: '', tool_calls: write('long'), sent: { content: '', tool_calls: write('l') } },
+      { role: 'tool', content: 'written', tool_name: 'write_file' },
+    ];
+    s.conversation.apply({ kind: 'append', messages });
+    s.save();
+    expectLoads(s);
+    const saved = store.loadSessionById(s.id)!;
+    const request = (history: readonly Message[]) =>
+      buildRequest({ prefix: { system: 's', tools: [] }, history, reasoning: 'drop' }).messages.slice(1);
+    expect(request(saved.messages)).toEqual(request(messages));
+    expect(request(saved.messages)).toMatchObject([{ content: 'some' }, { tool_calls: write('l') }, {}]);
+  });
+
   it('a shell command noted with !cmd', () => {
     const s = session('ollama', 'chat');
     s.conversation.apply({ kind: 'append', messages: shellRunMessages('ls', 'a.txt', 0) });

@@ -459,8 +459,10 @@ function newestLead(row: SessionRow, mode: string | undefined): string {
  */
 function isMessage(value: unknown): value is Message {
   if (typeof value !== 'object' || value === null) return false;
-  const { role, content, tool_calls } = value as { role?: unknown; content?: unknown; tool_calls?: unknown };
+  const { role, content, tool_calls, sent } = value as Record<string, unknown>;
   if (typeof role !== 'string' || typeof content !== 'string') return false;
+  // What requests carry in the message's place (StoredMessage.sent) is read the same way.
+  if (sent !== undefined && !isMessage({ role, ...(sent as object) })) return false;
   return tool_calls === undefined || (Array.isArray(tool_calls) && tool_calls.every(isToolCall));
 }
 

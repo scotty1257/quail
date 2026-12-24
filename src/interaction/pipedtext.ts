@@ -4,8 +4,8 @@
  */
 
 /** Where piped input (`curl page | quail ask "summarise"`) starts in a message: always after the owner's words. */
-const INPUT_MARK = '\n\n<input>\n';
-const INPUT_END = '\n</input>';
+export const INPUT_MARK = '\n\n<input>\n';
+export const INPUT_END = '\n</input>';
 
 /** The closing tag as a reader sees it, without its brackets. */
 const CLOSING = '/input';

@@ -2,6 +2,7 @@ import type { ToolCall } from 'ollama';
 import type { Think } from '../llm/backend';
 import type { Risk, ToolDef } from '../tools/registry';
 import { asksAsText } from './approval';
+import type { View } from './conversation';
 import type { ToolOutcome } from './failures';
 import { RefusedStreak } from './refused';
 import { RepeatedCalls } from './repeats';
@@ -12,6 +13,13 @@ import { StuckWatch } from './stuck';
  * sending it again on the next few steps only lengthens the requests a local model has to read.
  */
 export const PLAN_REMINDER_GAP = 4;
+
+/** A conversation before room was made in it, and what the session knew of its size. */
+export interface BeforeRoom {
+  view: View;
+  counted: { tokens: number; messages: number };
+  sinceCompaction: number;
+}
 
 /**
  * What can end a turn before the model finishes it: the step limit, steps whose calls were all refused, the watchdog (a
@@ -94,10 +102,10 @@ export class TurnState {
   /** Times this step was asked again after a hosted provider's 429, 5xx or dropped connection; reset when a step finishes. */
   hostedRetries = 0;
   /**
-   * The conversation's generation when the server last refused this step's request as longer than the context window;
-   * unset when a step finishes. The same one refused again means there was no more room to make.
+   * The server refused this step's request as longer than the context window; unset when a step finishes. `before` is
+   * the conversation as it was then, with how big it was: what a turn that gets no answer after all goes back to.
    */
-  refusedAt?: number;
+  refusal?: { before: BeforeRoom; answered: boolean };
   /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
   pendingEscalation?: string;
   /**

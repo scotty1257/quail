@@ -3,7 +3,7 @@ import { LEADING_SUMMARY } from '../attachments';
 import type { CompactedCount } from '../store/db';
 import { keptTurns, type PinnedFacts, renderPinned, withSummary } from './compaction';
 import { kindOf } from './kind';
-import type { StoredMessage } from './request';
+import { asSent, type StoredMessage, withText } from './request';
 import { ownerTurnCount } from './revise';
 import { INTERRUPTED_BY_USER } from './toolcall';
 
@@ -14,7 +14,7 @@ import { INTERRUPTED_BY_USER } from './toolcall';
  * Here every change goes through `apply`, which keeps them in line:
  *
  * - The cache prefix is sacred (docs/performance.md). `append` and `amendLast` only ever add bytes after what was
- *   sent, so `lineage` stays; `cut`, `compact` and `rewrite` change already-sent bytes, so `lineage` bumps. The request
+ *   sent, so `lineage` stays; `cut`, `compact`, `rewrite` and `restore` change sent bytes, so `lineage` bumps. The request
  *   recorder compares `lineage` to tell an intended rewrite from a broken prefix.
  * - A memo ("the model has been told this git status / reminder") is recorded only with the bytes that carry it, and
  *   forgotten whenever `lineage` bumps, since the bytes may be gone. Never on an append: that would resend every step.
@@ -51,8 +51,8 @@ export interface View {
    */
   readonly generation: number;
   /**
-   * Changes only when already-sent history stops being a prefix of what came before (cut, compact, rewrite). Values
-   * are unique across conversations, so a new conversation never looks like the one before it.
+   * Changes only when already-sent history stops being a prefix of what came before (cut, compact, rewrite, restore).
+   * Values are unique across conversations, so a new conversation never looks like the one before it.
    */
   readonly lineage: number;
   readonly messages: readonly StoredMessage[];
@@ -108,7 +108,9 @@ export type Change =
       tokensOf: (m: Message) => number;
     }
   /** Replace messages without changing their number (trim tool output, prune images). */
-  | { kind: 'rewrite'; basis?: number; map: (messages: readonly StoredMessage[]) => StoredMessage[] };
+  | { kind: 'rewrite'; basis?: number; map: (messages: readonly StoredMessage[]) => StoredMessage[] }
+  /** Go back to how the conversation was at `to`, one of its own earlier views: the room made since was of no use. */
+  | { kind: 'restore'; to: View };
 
 export type Applied = { ok: true; view: View; dropped: StoredMessage[] } | { ok: false; reason: 'stale' };
 
@@ -227,7 +229,7 @@ export class Conversation {
         const last = s.messages.at(-1);
         if (!last) throw new Error('amendLast on an empty conversation');
         const messages = c.text
-          ? freezeAll([...s.messages.slice(0, -1), { ...last, content: last.content + c.text }])
+          ? freezeAll([...s.messages.slice(0, -1), withText(last, (content) => content + c.text)])
           : s.messages;
         return this.commit({ ...s, messages, told: recordTold(s.told, c.told, messages.length) }, false, []);
       }
@@ -269,6 +271,10 @@ export class Conversation {
         // Nothing replaced is no change: the prefix still stands.
         if (messages.every((m, i) => m === s.messages[i])) return { ok: true, view: this.current, dropped: [] };
         return this.commit({ ...s, messages: freezeAll(messages) }, true, []);
+      }
+      case 'restore': {
+        const { messages, summary, pinned, numbering } = c.to;
+        return this.commit({ ...s, messages, summary, pinned, ...numbering }, true, []);
       }
     }
   }
@@ -341,7 +347,7 @@ function recordTold(told: State['told'], tells: Tells | undefined, at: number): 
 /** The project-files memo when a message still holds the block it names (see the module comment). */
 function stillCarried(s: State): State['told']['projectFiles'] {
   const memo = s.told.projectFiles;
-  return memo && s.messages.some((m) => m.role === 'user' && m.content.includes(memo.text)) ? memo : undefined;
+  return memo && s.messages.some((m) => m.role === 'user' && asSent(m).content.includes(memo.text)) ? memo : undefined;
 }
 
 /** Messages are frozen as they enter, so code that changes one in place (and so a sent byte) fails loudly. */

@@ -1,12 +1,12 @@
 import type { Message, ToolCall } from 'ollama';
 import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
-import { LEADING_PROJECT_FILES } from '../interaction/strip';
+import { LEADING_PROJECT_FILES, type MessagePart, messageParts } from '../interaction/strip';
 import { jsonObjectIn } from '../llm/nearjson';
 import { estimateTokens } from '../llm/tokens';
 import { headText, tailText } from '../util/text';
 import { isHarnessMessage, kindOf } from './kind';
-import { type ReasoningReplay, unwrapCall } from './request';
+import { asSent, type ReasoningReplay, type StoredMessage, unwrapCall, withText } from './request';
 import { DIGEST_MARK, isCompacted, REMOVED_MARK, ranAs, ranTool } from './storedcall';
 
 /**
@@ -240,13 +240,13 @@ export function compactionPoint(budget: number, c: Config['compaction']): number
  * estimateTokens: left out, the size errs on the large side.
  */
 export function messageTokens(model: string, reasoning: ReasoningReplay, headroom?: number): (m: Message) => number {
-  return (m) =>
-    estimateTokens(
-      m.content +
-        (reasoning === 'preserve' && m.thinking ? m.thinking : '') +
-        (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
+  return (m) => {
+    const { content, thinking, tool_calls } = asSent(m);
+    return estimateTokens(
+      content + (reasoning === 'preserve' && thinking ? thinking : '') + (tool_calls ? JSON.stringify(tool_calls) : ''),
       { model, headroom },
     );
+  };
 }
 
 /** The tool a result came from: the one that ran, when the model called it by another name. */
@@ -349,12 +349,6 @@ export interface LeftOut {
   of: number;
 }
 
-/** What code mode or a compaction put in front of the owner's words, which is never cut: other code looks for it. */
-const leadingBlocks = (content: string): string => {
-  const summary = LEADING_SUMMARY.exec(content)?.[0] ?? '';
-  return summary + (LEADING_PROJECT_FILES.exec(content.slice(summary.length))?.[0] ?? '');
-};
-
 /** `value` with `change` applied to every string in it. */
 function mapStrings(value: unknown, change: (text: string) => string): unknown {
   if (typeof value === 'string') return change(value);
@@ -363,19 +357,27 @@ function mapStrings(value: unknown, change: (text: string) => string): unknown {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, change)]));
 }
 
-/** `m` with every text in it passed through `change`: what it says, and each string in its tool calls' arguments. */
-function mapTexts<M extends Message>(m: M, change: (text: string, tool?: string) => string): M {
-  const lead = m.role === 'user' ? leadingBlocks(m.content) : '';
-  const said = m.content.slice(lead.length);
-  const content = lead + change(said);
-  const calls = m.tool_calls?.map((c) => ({
-    ...c,
-    function: {
-      ...c.function,
-      arguments: mapStrings(c.function.arguments, (text) => change(text, c.function.name)) as Record<string, unknown>,
-    },
-  }));
-  return { ...m, content, ...(calls ? { tool_calls: calls } : {}) };
+/** Shortens one text of a message; `name` is what the owner knows it as, and `own` whether they wrote it. */
+type Shorten = (text: string, name: string, own: boolean) => string;
+
+/**
+ * What a request would carry for `m` with each text in it passed through `change`: what it says, without the blocks
+ * and tags that have to stay whole (messageParts), and each string in its tool calls' arguments.
+ */
+function mapTexts(m: Message, change: Shorten): NonNullable<StoredMessage['sent']> {
+  const name = messageName(m);
+  const parts: MessagePart[] = m.role === 'user' ? messageParts(m.content) : [{ text: m.content, from: 'added' }];
+  const content = parts.map((p) => {
+    if (p.from === 'tag') return p.text;
+    const own = p.from === 'owner' && name === OWNER_MESSAGE;
+    return change(p.text, p.name ?? name, own);
+  });
+  const calls = m.tool_calls?.map((c) => {
+    const shorter = (text: string) => change(text, `a ${c.function.name} call`, false);
+    const args = mapStrings(c.function.arguments, shorter) as Record<string, unknown>;
+    return { ...c, function: { ...c.function, arguments: args } };
+  });
+  return { content: content.join(''), ...(calls ? { tool_calls: calls } : {}) };
 }
 
 /** The size that caps `sizes` so they add up to `room`: only those over it shrink, so the short ones stay whole. */
@@ -394,9 +396,12 @@ function capFor(sizes: readonly number[], room: number): number {
 const SHORTEST_CUT = 60;
 
 /**
- * `messages` cut to about `room` tokens by taking the middle out of the longest texts in them, and what was left out.
- * The last resort for a turn that is longer than the context window by itself: the turn is never dropped, and a text
- * says where it was cut (fitText). `sizeOf` is the size of a message and `tokens` of a text, on the same scale.
+ * `messages` cut to about `room` tokens by leaving the middle of the longest texts out of what requests carry for them
+ * (StoredMessage.sent), and what was left out. The owner's own words are cut last, and only by what the rest at its
+ * shortest doesn't free. The last resort for a conversation that is longer than the context window as it is: a text
+ * says where it was cut (fitText), and the messages themselves keep every word. It starts from those, so cutting a
+ * second time doesn't cut what is left of the first. `sizeOf` is the size of a message and `tokens` of a text, on the
+ * same scale.
  */
 export function shortenMessages<M extends Message>(
   messages: readonly M[],
@@ -404,29 +409,39 @@ export function shortenMessages<M extends Message>(
   sizeOf: (m: Message) => number,
   tokens: (text: string) => number,
 ): { messages: M[]; left: LeftOut[] } {
-  const sizes: number[] = [];
-  const measure = (text: string) => {
-    sizes.push(tokens(text));
-    return text;
-  };
-  for (const m of messages) mapTexts(m, measure);
+  const whole = messages.map(withoutSent);
+  const sizes = { own: [] as number[], other: [] as number[] };
+  for (const m of whole)
+    mapTexts(m, (text, _, own) => {
+      sizes[own ? 'own' : 'other'].push(tokens(text));
+      return text;
+    });
+  const sum = (ns: readonly number[]) => ns.reduce((a, n) => a + n, 0);
   // What can't be cut: a summary in front of a message, the JSON around a call's arguments.
-  const fixed = messages.reduce((a, m) => a + sizeOf(m), 0) - sizes.reduce((a, n) => a + n, 0);
-  const cap = Math.max(SHORTEST_CUT, capFor(sizes, room - fixed));
+  const fixed = sum(whole.map(sizeOf)) - sum(sizes.own) - sum(sizes.other);
+  const otherCap = Math.max(SHORTEST_CUT, capFor(sizes.other, room - fixed - sum(sizes.own)));
+  const others = sum(sizes.other.map((n) => Math.min(n, otherCap)));
+  const ownCap = Math.max(SHORTEST_CUT, capFor(sizes.own, room - fixed - others));
   const left: LeftOut[] = [];
-  const shortened = messages.map((m) => {
+  const shortened = whole.map((m) => {
     let cut = false;
-    const shorter = mapTexts(m, (text, tool) => {
-      const fitted = fitText(text, cap, tokens);
+    const sent = mapTexts(m, (text, name, own) => {
+      const fitted = fitText(text, own ? ownCap : otherCap, tokens);
       if (fitted.length >= text.length) return text;
       cut = true;
-      const name = tool === undefined ? messageName(m) : `a ${tool} call`;
       left.push({ name, chars: text.length - fitted.length, of: text.length });
       return fitted;
     });
-    return cut ? shorter : m;
+    return cut ? { ...m, sent } : m;
   });
   return { messages: shortened, left };
+}
+
+/** `m` as it was before anything was left out of what requests carry for it. */
+function withoutSent<M extends Message>(m: M): M {
+  if (!(m as StoredMessage).sent) return m;
+  const { sent: _, ...whole } = m as M & StoredMessage;
+  return whole as unknown as M;
 }
 
 const OWNER_MESSAGE = 'your message';
@@ -561,9 +576,10 @@ export function withDigests(
     if (!at.has(i)) return m;
     const digest = digests.get(i);
     const digested = digest && digestedNote(m, digest);
-    const content = digested && tokens(digested) < tokens(m.content) ? digested : removedNote(m, why);
-    freed += Math.max(0, tokens(m.content) - tokens(content));
-    return { ...m, content };
+    const size = tokens(asSent(m).content);
+    const content = digested && tokens(digested) < size ? digested : removedNote(m, why);
+    freed += Math.max(0, size - tokens(content));
+    return { ...withoutSent(m), content };
   });
   return { messages: out, freed };
 }
@@ -616,9 +632,9 @@ export function keptTurns(tail: readonly Message[], summary: string, tokensOf: (
   const keepTools = new Set(toolResultsAt(tail).slice(-3));
   const trimmed = tail.map((m, i) =>
     m.role === 'tool' && !keepTools.has(i) && !isCompacted(m.content) && tokensOf(m) > 300
-      ? { ...m, content: removedNote(m, 'during compaction') }
+      ? { ...withoutSent(m), content: removedNote(m, 'during compaction') }
       : m,
   );
-  trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(LEADING_SUMMARY, '')) };
+  trimmed[0] = withText(trimmed[0], (content) => withSummary(summary, content.replace(LEADING_SUMMARY, '')));
   return trimmed;
 }
