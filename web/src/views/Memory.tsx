@@ -14,11 +14,10 @@ import type { Episode, MemoryEntity, MemoryEvent, MemoryRecord, Profile } from '
 import { folded } from '../../../src/store/match';
 import { firstField, useFocusAfterRow } from '../focus';
 import { type AppIcon, Download, MoreHoriz, RefreshDouble, Undo as UndoIcon } from '../icons';
-import { Markdown } from '../markdown';
 import { rowAction, rowSubjects } from '../rowname';
 import { FactForm, isOutdated } from './FactForm';
 import { NothingYet } from './Nest';
-import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
+import { ErrorLine, LoadError, Loading, Page, type Request, ResultLine, shortDate, useLoad, usePending } from './page';
 
 /** The kinds in the order the page shows them, with the heading each gets. */
 const KINDS: [string, string][] = [
@@ -628,7 +627,8 @@ export function MemoryPage({
           addedHidden: addedHidden(added, { query, data }),
         })}
       </p>
-      {notice && <Markdown text={notice} />}
+      {/* Plain text, as every other surface shows it: a memory's own `*` or `_` is no markup. */}
+      <ResultLine text={notice} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => addField.current} />
       <form
         className="inline-form"

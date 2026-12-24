@@ -160,4 +160,14 @@ describe("Memory's status line", () => {
     await slow.finish({ notice: 'Undid adding a fact.' });
     expect(status().textContent).toBe('');
   });
+
+  it("shows an undone memory's words as they were saved, never as Markdown", async () => {
+    const said = 'Undid saving "Likes *green* tea, `strong`, _not_ [sweet](https://x.test) # 1"';
+    const slow = engine('memory.undo');
+    const { node, press } = await page(slow.request);
+    await press('undo');
+    await slow.finish({ notice: said });
+    expect(node.textContent).toContain(said);
+    expect(node.querySelector('em, code, a')).toBeNull();
+  });
 });

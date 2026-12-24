@@ -131,6 +131,11 @@ describe('/memory', () => {
     expect((await run('undo')).notice).toEqual({ text: 'Nothing to undo.', tone: 'info' });
   });
 
+  it('undo says the words as they were saved: every surface shows this line as plain text', async () => {
+    journal.addRecord({ text: 'Likes *green* tea, `strong`.', source: 'user' });
+    expect((await run('undo')).notice?.text).toBe('Undid saving "Likes *green* tea, `strong`."');
+  });
+
   it('history shows every change to a fact', async () => {
     const r = journal.addRecord({ text: 'Likes tea.', source: 'user' });
     journal.editRecord(r.uid, 'Likes green tea.');
