@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   mkdirSync,
@@ -1171,14 +1172,18 @@ describe('a saved conversation whose messages are damaged', () => {
   });
 
   it('names the folder of a conversation quail may not use here, and never runs a turn in it', async () => {
-    const outside = mkdtempSync(join(tmpdir(), 'quail-outside-'));
+    const outside = mkdtempSync(join(tmpdir(), "quail-the owl's-"));
     const id = save(outside);
     const a = client();
     const reply = await a.call('session.attach', { sessionId: id, afterSeq: 0 });
     expect(reply.ok === false && reply.error.code).toBe('untrusted');
-    expect(reply.ok === false && reply.error.message).toContain(
-      `This conversation works in ${outside}, which is outside the folders quail may use here`,
-    );
+    const message = reply.ok === false ? reply.error.message : '';
+    expect(message).toContain(`This conversation works in ${outside}, which is outside the folders quail may use here`);
+    // quail works in the folder it is started in, so the step goes there first, and pastes as it is.
+    const step = `cd '${outside.replace("'", "'\\''")}' && quail --resume ${id.slice(0, 8)}`;
+    expect(message.endsWith(`run this in a terminal: ${step}`)).toBe(true);
+    const there = execFileSync('/bin/sh', ['-c', step.replace(/quail --resume .*/, 'pwd -P')], { encoding: 'utf8' });
+    expect(there.trim()).toBe(realpathSync(outside));
     expect((await a.call('turn.submit', { sessionId: id, text: 'hi' })).ok).toBe(false);
     expect(hub.live()).toEqual([]);
   });

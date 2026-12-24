@@ -302,7 +302,11 @@ export function argvToCommand(argv: string[]): string {
 }
 
 function quoteWord(word: string): string {
-  if (PLAIN_WORD.test(word)) return word;
+  return PLAIN_WORD.test(word) ? word : singleQuoted(word);
+}
+
+/** `word` for a shell to read exactly as it is, in a command line quail writes for one or for the owner to paste. */
+export function singleQuoted(word: string): string {
   return `'${word.replaceAll("'", "'\\''")}'`;
 }
 

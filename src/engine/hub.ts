@@ -17,7 +17,7 @@ import { flushAllCaptures } from '../memory/capture';
 import { realTarget } from '../pathutil';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
-import type { ShownImage, ToolDef } from '../tools/registry';
+import { type ShownImage, singleQuoted, type ToolDef } from '../tools/registry';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, TOOL_IMAGE_DIR } from '../tools/toolimages';
 import { changesSaved, type DataContext, isDataRequest, serveData } from './data';
 import { commandList, type HostInfo, type HostOptions, SessionHost } from './host';
@@ -923,7 +923,8 @@ export class SessionHub {
     if (problem === 'outside')
       return {
         code: 'untrusted',
-        message: `This conversation works in ${cwd}, which is ${this.outsideRoots()}. To go on with it, run this in a terminal: quail --resume ${sessionId.slice(0, 8)}`,
+        // quail works in the folder it is started in, whichever conversation it resumes.
+        message: `This conversation works in ${cwd}, which is ${this.outsideRoots()}. To go on with it, run this in a terminal: cd ${singleQuoted(cwd)} && quail --resume ${sessionId.slice(0, 8)}`,
       };
     return undefined;
   }
