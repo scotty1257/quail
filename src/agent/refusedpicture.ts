@@ -13,10 +13,10 @@ import type { StoredMessage } from './request';
 export type PictureFault = 'refused' | 'unexplained';
 
 /**
- * Why a message's pictures are left out of requests: a refusal (PictureFault), or the model named takes none. Those go
- * again to another model. `tried`: that model refused them, whatever its server says of what it can see.
+ * Why a message's pictures are left out of requests: the model named takes none, or refused them (`tried`, which holds
+ * whatever its server says of what it can see). They go again to another model.
  */
-export type PicturesLeftOut = PictureFault | { unseenBy: string; tried?: boolean };
+export type PicturesLeftOut = { unseenBy: string; tried?: PictureFault };
 
 /**
  * Reasons that are never about a picture, though the error may name one: a limit, a tool, a model called flash-image,
@@ -85,12 +85,23 @@ export function pictureFault(e: unknown): PictureFault | undefined {
 /** Whether a message's pictures go with requests. */
 const goes = (m: StoredMessage): boolean => !!m.images?.length && !m.picturesLeftOut;
 
+/** The words of a trouble that may pass. An error in the middle of a reply is a 500 too, whatever its server meant. */
+const MAY_PASS = /overload|busy|capacity|temporar|unavailable|timed? ?out|\binternal\b|\bagain\b|\bretry\b/i;
+
 /**
  * Whether a server refused the pictures it was sent with a 500, which would otherwise be asked again as a busy one's
- * is. One that says it is busy (503, 529) may name pictures too, and is worth another try.
+ * is. Not when it says so of a trouble that may pass, nor when `model` was the last to reply (`answeredBy`) and has
+ * answered them all: it has read them, so another try is likely to work.
  */
-export function refusedOutright(e: unknown, messages: readonly StoredMessage[]): boolean {
-  return e instanceof BackendError && e.status === 500 && pictureFault(e) === 'refused' && messages.some(goes);
+export function refusedOutright(
+  e: unknown,
+  messages: readonly StoredMessage[],
+  model: string,
+  answeredBy: string | undefined,
+): boolean {
+  if (!(e instanceof BackendError) || e.status !== 500 || pictureFault(e) !== 'refused') return false;
+  if (MAY_PASS.test(e.message)) return false;
+  return messages.slice(answeredBy === model ? messages.findLastIndex(isReply) + 1 : 0).some(goes);
 }
 
 /** A reply the model wrote, not only the note that the turn was stopped before it wrote one. */
@@ -106,9 +117,9 @@ export function leftOutNote(m: StoredMessage): string | undefined {
   if (!why || !images?.length) return undefined;
   const [pictures, are, them] = images.length === 1 ? ['picture', 'is', 'it'] : ['pictures', 'are', 'them'];
   const reason =
-    why === 'refused'
+    why.tried === 'refused'
       ? `the model server refused ${them}`
-      : why === 'unexplained'
+      : why.tried === 'unexplained'
         ? 'the model server refused the message and gave no reason'
         : `this model can't take ${them}`;
   return `[the ${pictures} with this message ${are} left out: ${reason}]`;
@@ -132,12 +143,13 @@ export function leaveOutAfterRefusal(
   model: string,
   answeredBy = model,
 ): AfterRefusal | undefined {
+  const picturesLeftOut = { unseenBy: model, tried: fault };
   const answered = messages.findLastIndex(isReply);
   const refused = messages.filter((m, i) => i > answered && m.role === 'user' && goes(m));
   if (refused.length) {
     const last = messages.findLast((m) => m.kind === 'owner');
     return {
-      messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut: fault } : m)),
+      messages: messages.map((m) => (refused.includes(m) ? { ...m, picturesLeftOut } : m)),
       says: refusedSays(
         fault,
         refused.reduce((n, m) => n + (m.images?.length ?? 0), 0),
@@ -146,7 +158,6 @@ export function leaveOutAfterRefusal(
     };
   }
   if ((fault === 'unexplained' && answeredBy === model) || !messages.some(goes)) return undefined;
-  const picturesLeftOut = { unseenBy: model, tried: true };
   return { messages: messages.map((m) => (goes(m) ? { ...m, picturesLeftOut } : m)), says: UNSEEN_AFTER_ALL[fault] };
 }
 
@@ -187,7 +198,7 @@ export function leaveOutUnseen(
     if (!m.images?.length) return m;
     const why = m.picturesLeftOut;
     if (sees === false) return why ? m : { ...m, picturesLeftOut: { unseenBy: model } };
-    if (typeof why !== 'object') return m;
+    if (!why) return m;
     if (why.unseenBy === model && (why.tried || sees === undefined)) return m;
     const { picturesLeftOut: _, ...seen } = m;
     return seen;

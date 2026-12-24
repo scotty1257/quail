@@ -159,6 +159,34 @@ describe('a conversation with pictures on a model that can’t see them', TURNS,
     expect(lastRequest()).toContain('base64,');
   });
 
+  it('is asked for again when the trouble may pass, or the model has read it before', async () => {
+    const s = await session();
+    const passing = { error: { status: 500, message: 'Internal error while processing the image, please retry' } };
+    hosted.script = [passing, { content: 'A pixel.' }];
+    await say(s, 'what is this?', [PNG]);
+    expect(hosted.requests).toHaveLength(2);
+    hosted.reset();
+    hosted.script = [{ error: { status: 500, message: 'Could not process image' } }, { content: 'Red.' }];
+    await say(s, 'what colour is it?');
+    expect(hosted.requests).toHaveLength(2);
+    expect(lastRequest()).toContain('base64,');
+  });
+
+  it('gives a picture one model refused to the next one', async () => {
+    const s = await session();
+    hosted.script = [
+      { error: { status: 404, message: 'No endpoints found that support image input' } },
+      { content: 'Hello.' },
+      { content: 'A pixel.' },
+    ];
+    await expect(say(s, 'what is this?', [PNG])).rejects.toThrow(/left out of the next messages/);
+    await say(s, 'hello?');
+    expect(lastRequest()).not.toContain('base64,');
+    s.model = 'fake/other';
+    await say(s, 'and what is this?');
+    expect(lastRequest()).toContain('base64,');
+  });
+
   it('goes on when a model switched to refuses them without a reason, which then keeps them out for it', async () => {
     const s = await session();
     const vague = { error: { status: 400, message: 'Provider returned error' } };
@@ -296,7 +324,8 @@ describe('which pictures are left out', () => {
   it('only those no reply has followed; a reply that only says it was stopped is none', () => {
     const history = [owner('one', [PNG]), reply('Seen.'), owner('two', [PNG]), stopped, owner('three')];
     const left = leaveOutAfterRefusal(history, 'refused', 'm')?.messages ?? [];
-    expect(left.map((m) => m.picturesLeftOut)).toEqual([undefined, undefined, 'refused', undefined, undefined]);
+    const refused = { unseenBy: 'm', tried: 'refused' };
+    expect(left.map((m) => m.picturesLeftOut)).toEqual([undefined, undefined, refused, undefined, undefined]);
     expect(left[0]).toBe(history[0]);
     expect(left[2].images).toEqual([PNG]);
   });

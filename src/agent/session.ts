@@ -1435,7 +1435,7 @@ export class Session {
       }
     } catch (e) {
       failure = e;
-      if (refusedOutright(e, this.conversation.view.messages)) throw e;
+      if (refusedOutright(e, this.conversation.view.messages, this.model, this.answeredBy)) throw e;
       if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();

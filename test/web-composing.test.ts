@@ -1006,6 +1006,23 @@ describe('an Enter pressed just after a picture was refused', () => {
     expect(elsewhere.sent('turn.submit')).toHaveLength(1);
   });
 
+  it('is held when an Enter before it was stopped, since that one was not held for the refusal', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let read: (data: string) => void = () => {};
+    const p = composer({ deps: { readFile: () => new Promise((resolve) => (read = resolve)) } });
+    p.c.type('look');
+    const attaching = p.c.attach([file('shot.png')]);
+    const first = p.c.submit();
+    p.c.type('look at this');
+    read('');
+    await Promise.all([attaching, first]);
+    expect(p.errors).toHaveLength(1);
+    await p.c.submit();
+    expect(p.calls).toEqual([]);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
   it('was held already when it was waiting as the picture was refused', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const p = composer();

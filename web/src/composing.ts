@@ -594,7 +594,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     set({ waiting: true });
     const ready = await readyToSend(stopped);
     if (enter === enters) set({ waiting: false });
-    if (stopped() || !ready) return false;
+    if (stopped()) return false;
+    if (!ready) {
+      // This Enter was held for a picture refused while it waited, so the next one goes.
+      lastRefusal = undefined;
+      return false;
+    }
     // The owner may have come back meanwhile and changed it or pressed Enter again, in the box drawn since.
     if (disposed && deps.unsent?.get(sessionId)?.text === snap.text && !deps.unsent.waits(sessionId))
       deps.unsent.fail(sessionId, LEFT_WAITING.here, sessionId ? LEFT_WAITING.message : LEFT_WAITING.home);
@@ -667,9 +672,8 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (snap.waiting || ctx.held || !snap.text.trim()) return;
       if (refusedUnseen()) return;
       const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
-      if (!waits || (await waitToSend())) return sendBox();
-      // An Enter that waited while the picture was refused has been held for it already.
-      lastRefusal = undefined;
+      if (waits && !(await waitToSend())) return;
+      await sendBox();
     },
 
     stopSending,
