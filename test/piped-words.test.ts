@@ -212,6 +212,9 @@ describe('the block piped text is sent in', () => {
   it('comes with a note that a transcript does not show', () => {
     const extra = withPipedNote('<context>\nCurrent time: now\n</context>');
     expect(extra).toContain(PIPED_NOTE);
+    // React's </Input> goes as <\/Input>, and a model asked to change the code has to know which one is meant.
+    expect(PIPED_NOTE).toContain('<\\/input>');
+    expect(PIPED_NOTE).not.toContain('</input>');
     expect(stripContext(`${extra}\n\nsummarise`)).toBe('summarise');
     expect(stripContext(`${withPipedNote(undefined)}\n\nsummarise`)).toBe('summarise');
   });
