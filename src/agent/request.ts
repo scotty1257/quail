@@ -97,6 +97,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *
+ * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
+ * write that failed. A reopened transcript goes by it once compaction has taken the words that said so.
+ *
  * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner
  * (Today's briefing): its data, shown as a message, read as one the owner had already sent.
  *
@@ -113,6 +116,7 @@ export type StoredMessage = Message & {
   weather?: WeatherDisplay;
   finance?: FinanceDisplay;
   card?: CardDisplay;
+  failed?: true;
   ownWords?: string;
   unread?: string[];
   label?: string;

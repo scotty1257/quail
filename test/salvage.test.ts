@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { salvageWrite } from '../src/agent/salvage';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { replayedResults } from '../src/interaction/replay';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { FakeOpenAI } from './fake-openai';
 import { stubHome, tempDir } from './helpers';
@@ -215,6 +216,13 @@ describe('a write_file cut off at the token limit', () => {
     expect(lastToolResult()).toBe(
       `This call was cut off: your reply reached its ${cap}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with edit_file.`,
     );
+    // Reopened, the row says what it said live.
+    const { messages } = s.conversation.view;
+    const [end] = replayedResults(
+      messages,
+      messages.findIndex((m) => m.tool_calls?.length),
+    );
+    expect(end).toEqual({ output: lastToolResult(), isError: true, summary: 'cut off at the token limit' });
   });
 });
 

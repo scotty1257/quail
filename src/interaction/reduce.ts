@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent, NoticeTone, NoticeTopic } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
-import { EMPTY_TRANSCRIPT } from './blocks';
+import { ALLOWS, EMPTY_TRANSCRIPT } from './blocks';
 import { keptCard, readCardDisplay } from './card';
 import { readSources } from './citations';
 import { readFinanceDisplay } from './finance';
@@ -230,7 +230,9 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
     case 'tool_progress':
       return setToolProgress(state, event.id, event.text);
     case 'tool_end':
-      return endTool(state, event.id, event);
+      return state.blocks.some((b) => b.kind === 'tool' && b.callId === event.id)
+        ? endTool(state, event.id, event)
+        : addUnstarted(state, id, event);
     case 'plan':
       return setPlan(state, id, event.steps);
     case 'compacting':
@@ -360,6 +362,44 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
   const tool = state.blocks[at];
   if (tool?.kind !== 'tool') return state;
   return withBlocks(state, state.blocks.with(at, { ...tool, progress }));
+}
+
+/** How a call ends on the owner's word: their no to it or to a plan, or their Stop while it waited for them. */
+const OWNERS_WORD: ReadonlySet<string> = new Set(['declined', 'plan rejected', 'changes requested', 'interrupted']);
+
+/**
+ * A call that failed before it started, because quail refused it (bad arguments, an unknown tool, a rule, a hook):
+ * its failed row is made here, where the terminal draws it. There is none for a call whose card says what came of it,
+ * which the page keeps in view and the terminal does not: one the owner declined or stopped, or, since it did not
+ * fail, an answered question or an approved plan.
+ */
+function addUnstarted(
+  state: TranscriptState,
+  id: string,
+  end: Extract<AgentEvent, { type: 'tool_end' }>,
+): TranscriptState {
+  const { isError, hidden, summary } = end.result ?? {};
+  const turnId = turnOf(state);
+  if (!isError || hidden || (OWNERS_WORD.has(summary ?? '') && refusedOnCard(state.blocks, turnId, end.name)))
+    return state;
+  return append(endDraft(state, turnId), {
+    id,
+    kind: 'tool',
+    turnId,
+    callId: end.id,
+    name: end.name,
+    label: end.label,
+    risk: end.risk,
+    state: 'error',
+    ms: end.ms,
+    summary,
+  });
+}
+
+/** Whether the newest card of this tool in the turn is settled, and not with a yes. */
+function refusedOnCard(blocks: readonly Block[], turnId: string, tool: string): boolean {
+  const card = blocks.findLast((b) => b.kind === 'approval' && b.turnId === turnId && b.tool === tool);
+  return card?.kind === 'approval' && card.answer !== undefined && !ALLOWS.has(card.answer);
 }
 
 /**

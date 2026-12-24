@@ -1,4 +1,5 @@
-import type { Block } from '../../src/interaction/blocks';
+import { UNRUN_SUMMARIES } from '../../src/agent/refusals';
+import { ALLOWS, type Block } from '../../src/interaction/blocks';
 import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
@@ -35,9 +36,6 @@ export function foldsActivity(mode: string): boolean {
 }
 
 type Approval = Extract<Block, { kind: 'approval' }>;
-
-/** The answers that let a call go ahead. */
-const ALLOWS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'edit']);
 
 /**
  * An approval the owner allowed: a step like the call it allowed, which says what was done. An approved plan is not
@@ -268,12 +266,10 @@ export function draftWords(draft: Draft): string {
 
 /**
  * Where a tool call stands, for the verb its row leads with: running, done (it ran, whatever came of it), or unrun:
- * the owner declined it, or it was stopped before it ran, so a past tense would claim what never happened.
+ * the owner declined it, quail refused it, or it was stopped before it ran (UNRUN_SUMMARIES), so a past tense would
+ * claim what never happened.
  */
 export type CallPhase = 'running' | 'done' | 'unrun';
-
-/** The summaries a call that never ran ends with: declined at its approval, or interrupted before it started. */
-const UNRUN: ReadonlySet<string> = new Set(['declined', 'interrupted']);
 
 /**
  * Whether the owner stopped a call: before it ran ("interrupted"), or while it did (run_command's "interrupted · 12
@@ -285,7 +281,7 @@ export const wasStopped = (t: { state: ToolStep['state']; summary?: string }): b
 /** A tool call's phase (see CallPhase). */
 export function callPhase(t: ToolStep): CallPhase {
   if (t.state === 'running') return 'running';
-  return t.state === 'error' && t.summary !== undefined && UNRUN.has(t.summary) ? 'unrun' : 'done';
+  return t.state === 'error' && t.summary !== undefined && UNRUN_SUMMARIES.has(t.summary) ? 'unrun' : 'done';
 }
 
 /**

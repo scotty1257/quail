@@ -105,6 +105,24 @@ describe('agent loop', () => {
     expect(reqs[1].newTokens).toBeLessThan(reqs[1].promptTokens / 2); // only the tool call and result are new
   });
 
+  it.each([
+    ['Read', { file_path: 'a.txt' }],
+    ['Read_File', { path: 'a.txt' }],
+    ['functions.read_file', { path: 'a.txt' }],
+    ['call_tool', { name: 'read_file', arguments: { path: 'a.txt' } }],
+  ])('marks a re-read as unchanged when the first read was made as %s (#480)', async (name, args) => {
+    const s = await session('code');
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    const again = call('read_file', { path: 'a.txt' });
+    fake.script = [call(name, args), again, { content: 'ok' }];
+    const evs = await collect(
+      s.run('read a.txt', { signal: new AbortController().signal, approve: async () => 'yes' }),
+    );
+    const out = evs.flatMap((e) => (e.type === 'tool_end' && e.name === 'read_file' ? [e.result.output] : []));
+    expect(out[0]).toMatch(/^1│hello/);
+    expect(out[1]).toMatch(/^\(unchanged since you last read it\)\n[\s\S]*hello/);
+  });
+
   it('marks a small re-read as unchanged, and reads the new text after it changes', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');

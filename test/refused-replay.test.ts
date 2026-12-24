@@ -2,7 +2,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withDigests } from '../src/agent/compaction';
+import { Conversation } from '../src/agent/conversation';
+import { canonicalMessage, type StoredMessage } from '../src/agent/request';
 import type { AgentEvent, ApprovalAnswer, Session } from '../src/agent/session';
+import { isCompacted } from '../src/agent/storedcall';
 import { type Config, DEFAULTS } from '../src/config';
 import { replayFrames } from '../src/interaction/replay';
 import { readFileTool } from '../src/tools/fs';
@@ -74,7 +78,7 @@ const reopened = (messages: readonly Message[], tools: ToolDef[]): ToolResult[] 
   );
 
 /** The same in the terminal. */
-const reopenedInTerminal = (s: Session): ToolResult[] =>
+const reopenedInTerminal = (s: Pick<Session, 'conversation' | 'tools'>): ToolResult[] =>
   replayItems(s, 80).flatMap((i) => (i.kind === 'tool' ? [i.result] : []));
 
 const PLAN = '1. Change a.txt\n2. Check it';
@@ -157,6 +161,45 @@ describe('a reopened call that quail refused', () => {
     );
     const last = reopened(s.conversation.view.messages, s.tools).at(-1);
     expect(last).toMatchObject({ isError: true, summary: 'same output again' });
+  });
+
+  it('ends an edit compaction took the words of as it ended live (#480)', async () => {
+    const s = await session();
+    const live = await turn(s, [
+      call('edit_file', { path: 'a.txt', old_string: 'the same-output', new_string: 'any', replace_all: true }),
+      call('edit_file', { path: 'a.txt', old_string: 'not in it', new_string: 'x' }),
+      call('write_file', { content: 'no path' }),
+      call('write_file', { path: 'b.txt', content: 'b' }),
+    ]);
+    const failed = [undefined, true, true, undefined];
+    expect(live.map((r) => r.isError)).toEqual(failed);
+
+    const { messages } = s.conversation.view;
+    const results = messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+    const compacted = withDigests(messages, results, new Map([[results[0], 'Edited it.']]), 'to save space', (t) =>
+      t.startsWith('[earlier') ? 0 : 1,
+    ).messages;
+    expect(compacted.filter((m) => m.role === 'tool').every((m) => isCompacted(m.content))).toBe(true);
+    const ends = failed.map((isError) => ({ output: '', ...(isError ? { isError } : {}), summary: 'earlier' }));
+    expect(reopened(compacted, s.tools)).toEqual(ends);
+    expect(reopenedInTerminal({ conversation: Conversation.load({ messages: compacted }), tools: s.tools })).toEqual(
+      ends,
+    );
+    // One saved before quail kept that: more edits succeed than fail, so it counts as done.
+    const older = compacted.map(({ role, content, tool_calls, tool_name }) => ({
+      role,
+      content,
+      tool_calls,
+      tool_name,
+    }));
+    expect(reopened(older as Message[], s.tools).map((r) => r.isError)).toEqual(Array(4).fill(undefined));
+    // A repeat quail stopped is refused too, though live it was only a notice.
+    const repeated = await session();
+    await turn(repeated, Array(8).fill(call('write_file', { path: 'b.txt', content: 'b' })));
+    const last = repeated.conversation.view.messages.findLast((m) => m.role === 'tool') as StoredMessage;
+    expect([last.content.split('.')[0], last.failed]).toEqual(['You already made this exact call several times', true]);
+    // Kept for the transcript only: the model's side of the conversation is the same bytes.
+    expect(messages.map((m) => canonicalMessage(m)).some((m) => 'failed' in m)).toBe(false);
   });
 
   const saved = (content: string, name = 'read_file'): Message[] => [

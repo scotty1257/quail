@@ -585,6 +585,30 @@ describe('the session hub', () => {
       expect(String(file.text)).toContain('## quail\n\nIt is **4**.');
     });
 
+    it('names the tool that ran, whatever name the model called it by, and /export too (#480)', async () => {
+      const calls: [string, Record<string, unknown>][] = [
+        ['Read', { file_path: 'a.txt' }],
+        ['call_tool', { name: 'calculate', arguments: { expression: '6*7' } }],
+      ];
+      fake.script = [
+        { tool_calls: calls.map(([name, args]) => ({ function: { name, arguments: args } })) },
+        { content: 'It is 42.' },
+      ];
+      const a = client();
+      const cwd = projectDir();
+      const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+      await a.result('turn.submit', { sessionId, text: 'count' });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      const markdown = String((await a.result('session.share', { sessionId, format: 'markdown' })).text);
+      expect(markdown).toContain('> 🔧 `read_file` {"file_path":"a.txt"}');
+      expect(markdown).toContain('> 🔧 `calculate` {"expression":"6*7"}');
+      expect(markdown).not.toMatch(/`Read`|>Read<|call_tool/);
+      await a.result('command.invoke', { sessionId, line: '/export html' });
+      const page = String(controllerOf(a.events(), 'client.effect')?.text);
+      expect(page).toContain('<code>read_file</code>');
+      expect(page).not.toMatch(/`Read`|>Read<|call_tool/);
+    });
+
     it('refuses a conversation the client does not follow', async () => {
       const { sessionId } = await answered();
       const r = await client().call('session.share', { sessionId, format: 'html' });

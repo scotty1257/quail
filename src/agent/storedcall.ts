@@ -1,8 +1,8 @@
 import type { Message, ToolCall } from 'ollama';
 import { resolveToolName } from '../llm/toolnames';
 import { registeredTools } from '../tools/traits';
-import { unwrapCall } from './request';
-import { wasInterrupted } from './toolcall';
+import { canonicalArguments, unwrapCall } from './request';
+import { asAnswered, wasInterrupted } from './toolcall';
 
 /**
  * Reading a call back from history, which keeps what the model wrote: `Write` for a call that ran write_file. Whoever
@@ -53,4 +53,36 @@ export function ranTool(call: ToolCall, result: string | undefined): string {
   const spelled = resolveToolName(name, registeredTools());
   const toolAnswered = result !== undefined && !wasInterrupted(result) && !isCompacted(result);
   return spelled.calledAs && toolAnswered ? name : spelled.name;
+}
+
+/**
+ * Whether an earlier result of `tool` still holds this output, whatever name the model called the tool by. Reminders
+ * may be appended to a stored result, so only its beginning is compared. A call of the step being run counts too, though
+ * the calls after it have no results yet.
+ */
+export function heldInContext(messages: readonly Message[], tool: string, output: string): boolean {
+  return messages.some((m, at) =>
+    m.tool_calls?.some((call, k) => {
+      const result = messages[at + 1 + k];
+      if (result?.role !== 'tool' || !asAnswered(result.content).startsWith(output)) return false;
+      return ranTool(call, result.content) === tool;
+    }),
+  );
+}
+
+/**
+ * The messages with each call under the name of the tool that ran, for a document someone else reads: `Read` and
+ * `call_tool` name none of quail's tools. The arguments of a call made through call_tool are the ones it passed on.
+ */
+export function namedAsRan(messages: readonly Message[]): Message[] {
+  return messages.map((m, index) => {
+    if (!m.tool_calls?.length) return m;
+    const results = storedResults(messages, index);
+    const tool_calls = m.tool_calls.map((call, k): ToolCall => {
+      const written = unwrapCall(call.function.name, call.function.arguments);
+      const name = ranTool(call, results[k]?.content) || call.function.name;
+      return { function: { name, arguments: canonicalArguments(written.args) } };
+    });
+    return { ...m, tool_calls };
+  });
 }

@@ -1,7 +1,9 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { isHarnessMessage, isOwnerMessage } from '../agent/kind';
+import { refusedAs } from '../agent/refusals';
 import {
+  type StoredMessage,
   saidAt,
   shownCard,
   shownFinance,
@@ -11,8 +13,8 @@ import {
   shownText,
   shownWeather,
 } from '../agent/request';
-import { ranTool, storedResults } from '../agent/storedcall';
-import { asAnswered, refusedAs, wasDeclined, wasInterrupted } from '../agent/toolcall';
+import { isCompacted, ranTool, storedResults } from '../agent/storedcall';
+import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
 import { type ControllerLine, replayedTurnId } from './blocks';
@@ -107,7 +109,10 @@ export function replayedResults(messages: readonly Message[], index: number): To
     if (result && wasDeclined(result.content)) return { output: 'declined', isError: true, summary: 'declined' };
     if (result && wasInterrupted(result.content))
       return { output: asAnswered(result.content), isError: true, summary: 'interrupted', ...whenFailed };
-    const refused = result && refusedAs(result.content);
+    // Compaction took the words that would say so, and left what the session noted beside them.
+    if (result && isCompacted(result.content) && (result as StoredMessage).failed)
+      return { output: '', isError: true, summary: 'earlier', ...whenFailed };
+    const refused = result && refusedAs(asAnswered(result.content));
     if (refused) return { output: asAnswered(result.content), isError: true, summary: refused, ...whenFailed };
     if (result && FILE_TOOLS.has(ranTool(calls[k], result.content))) return replayedEdit(result.content);
     const answered = result && ranTool(calls[k], result.content) === ASK_USER && replayedAnswer(result.content);
@@ -138,12 +143,14 @@ const FILE_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
  * changed its file, which ends as "earlier"; "This change is already in" for an edit sent again, and "already has
  * exactly this content" for such a write, which end "already applied" as they did live; and anything else (not found,
  * no match, a refused rewrite, a failed write) for one that changed nothing, which ends failed. The lines it changed
- * are not kept: "Edited" names none, and "Created", "Wrote" and "Appended" give line counts, not what changed.
+ * are not kept: "Edited" names none, and "Created", "Wrote" and "Appended" give line counts, not what changed. A result
+ * that was compacted says none of it, and ends as "earlier": one that failed never gets here (StoredMessage.failed).
  */
 function replayedEdit(content: string): ToolResult {
   // The note ToolRunner puts first when the owner changed the call before approving it.
   const said = asAnswered(content).replace(/^\[The user edited this call before running it: .*\]\n/, '');
-  if (/^(?:Edited|Created|Wrote|Appended) /.test(said)) return { output: '', summary: 'earlier' };
+  if (/^(?:Edited|Created|Wrote|Appended) /.test(said) || isCompacted(content))
+    return { output: '', summary: 'earlier' };
   if (/^This change is already in |^.+ already has exactly this content, so nothing changed\./.test(said))
     return { output: '', summary: 'already applied' };
   return { output: '', isError: true, summary: 'earlier' };

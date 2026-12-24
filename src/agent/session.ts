@@ -127,6 +127,7 @@ import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { withSpokenContext } from './spoken';
+import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
@@ -982,12 +983,7 @@ export class Session {
       drawsCards: this.tellsOfCards,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
-      // Reminders may be appended to a stored tool result, hence startsWith.
-      inContext: (tool, output) => {
-        const text = normalizeText(output);
-        const { messages } = this.conversation.view;
-        return messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(text));
-      },
+      inContext: (tool, output) => heldInContext(this.conversation.view.messages, tool, normalizeText(output)),
     };
   }
 

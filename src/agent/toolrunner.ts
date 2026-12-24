@@ -189,6 +189,7 @@ export class ToolRunner {
       if (shown?.weather) message.weather = shown.weather;
       if (shown?.finance) message.finance = shown.finance;
       if (shown?.card) message.card = shown.card;
+      if (shown?.failed) message.failed = true;
       this.host.add(message);
       // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, a
       // rewrite, so not a prefix break.
@@ -200,7 +201,7 @@ export class ToolRunner {
       const { refusal } = admitted;
       answer.label = 'label' in refusal.shown ? refusal.shown.label : '';
       if ('notice' in refusal.shown) {
-        answer.answer(refusal.history);
+        answer.answer(refusal.history, undefined, { failed: true });
         yield { type: 'notice', text: refusal.shown.notice };
         answer.outcome({ ok: false, refused: refusal.refused });
       } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
@@ -441,6 +442,7 @@ export class ToolRunner {
       weather: result.weather,
       finance: result.finance,
       card: result.card,
+      failed: !!traits.writesPath && !!result.isError,
     });
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);

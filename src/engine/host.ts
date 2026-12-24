@@ -10,6 +10,7 @@ import {
   blockedByHook,
   type Session,
 } from '../agent/session';
+import { namedAsRan } from '../agent/storedcall';
 import { pipedAlone } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
@@ -1566,7 +1567,7 @@ export function tooLargeToSend(file: { name: string; text: string; mime?: string
 function shared(session: Session, format: ShareFormat): Served {
   const { messages } = session.conversation.view;
   if (!messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
-  const file = conversationFile(messages, session, format);
+  const file = conversationFile(namedAsRan(messages), session, format);
   const refusal = tooLargeToSend(file);
   return refusal ? failure('tooLarge', refusal) : ok<'session.share'>({ ...file });
 }

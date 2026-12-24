@@ -505,6 +505,81 @@ describe("an approval's answer on its block", () => {
   });
 });
 
+describe('a tool call that ended without starting (#480)', () => {
+  const started = { controller: { kind: 'turn.started', turnId: 't1', input: 'fix it' } };
+  const asked = (tool: string) => ({
+    controller: {
+      kind: 'approval.requested',
+      decisionId: 'd1',
+      tool,
+      label: 'x',
+      risk: 'exec',
+      choices: ['yes', 'no'],
+    },
+  });
+  const answered = (answer: unknown) => ({ controller: { kind: 'approval.answered', decisionId: 'd1', answer } });
+  const ended = (name: string, result: Record<string, unknown>, id = 'c1') => ({
+    event: { type: 'tool_end', id, name, label: '', result: { output: 'why', ...result }, ms: 0 },
+  });
+  const blocks = (...frames: object[]) =>
+    replay([started, ...frames].map((f, i) => ({ seq: i + 1, ...f }) as Frame)).blocks.slice(1);
+  const refused = (summary: string) => ({ isError: true, summary });
+
+  it('has a failed row with the reason, where it came in the turn, as the terminal draws it', () => {
+    const [text, row, after] = blocks(
+      { event: { type: 'text', text: 'Looking.' } },
+      ended('read_file', refused('bad arguments')),
+      { event: { type: 'text', text: 'Again.' } },
+    );
+    expect(text).toMatchObject({ kind: 'assistant', text: 'Looking.', streaming: false });
+    expect(row).toMatchObject({
+      kind: 'tool',
+      turnId: 't1',
+      callId: 'c1',
+      name: 'read_file',
+      state: 'error',
+      summary: 'bad arguments',
+      ms: 0,
+    });
+    expect(after).toMatchObject({ kind: 'assistant', text: 'Again.' });
+  });
+
+  it('has none when the card the owner answered says it already', () => {
+    for (const [tool, answer, summary] of [
+      ['run_command', 'no', 'declined'],
+      ['run_command', { feedback: 'not that one' }, 'declined'],
+      ['exit_plan', 'no', 'plan rejected'],
+      ['exit_plan', { feedback: 'test it too' }, 'changes requested'],
+      ['ask_user', 'no', 'interrupted'],
+    ] as const)
+      expect(blocks(asked(tool), answered(answer), ended(tool, refused(summary))).map((b) => b.kind)).toEqual([
+        'approval',
+      ]);
+    const expired = { controller: { kind: 'approval.expired', decisionId: 'd1' } };
+    expect(blocks(asked('run_command'), expired, ended('run_command', refused('declined')))).toHaveLength(1);
+  });
+
+  it('has one for a call refused after another of the same tool was declined, and for one no card speaks for', () => {
+    const again = blocks(
+      asked('run_command'),
+      answered({ feedback: 'not that one' }),
+      ended('run_command', refused('declined')),
+      ended('run_command', refused('blocked by hook'), 'c2'),
+    );
+    expect(again.map((b) => b.kind)).toEqual(['approval', 'tool']);
+    // Declined with no card (another client's rule), and stopped after the owner had allowed it.
+    expect(blocks(ended('run_command', refused('declined')))).toMatchObject([{ kind: 'tool', summary: 'declined' }]);
+    const allowed = blocks(asked('run_command'), answered('yes'), ended('run_command', refused('interrupted')));
+    expect(allowed.map((b) => b.kind)).toEqual(['approval', 'tool']);
+  });
+
+  it('has none when the call did not fail (an answered question, an approved plan) or is hidden', () => {
+    expect(blocks(asked('ask_user'), answered({ pick: 1 }), ended('ask_user', { summary: 'SQLite' }))).toHaveLength(1);
+    expect(blocks(ended('exit_plan', { summary: 'approved' }))).toEqual([]);
+    expect(blocks(ended('exit_plan', { hidden: true, isError: true }))).toEqual([]);
+  });
+});
+
 describe('how a tool call ended', () => {
   const tool = { id: 'c1', name: 'edit_file', label: 'a.ts' };
   const ended = (result: Record<string, unknown>) =>

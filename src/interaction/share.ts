@@ -79,7 +79,8 @@ function sharedFile(text: string, format: ShareFormat, date: Date): SharedFile {
 }
 
 /**
- * Render messages as a document to share. Tool calls are one line each and tool output is left out, as is the
+ * Render messages as a document to share. A caller with a whole conversation names its calls first (namedAsRan), which
+ * needs quail's tools and so can't be done here. Tool calls are one line each and tool output is left out, as is the
  * model's thinking and the context quail adds to a message.
  */
 export function shareDocument(messages: readonly Message[], options: ShareOptions): string {

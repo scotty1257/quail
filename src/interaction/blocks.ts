@@ -137,6 +137,9 @@ export type Block =
   /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
   | { id: string; kind: 'output'; turnId: string; markdown: string };
 
+/** The answers that let a call go ahead, as an approval block names them. */
+export const ALLOWS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'edit']);
+
 /**
  * The turn id of the `n`th turn of a replayed conversation (replayFrames). A live turn's id never takes this form,
  * so a client can tell a message the engine replayed after a reset from one it sent since.

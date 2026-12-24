@@ -1,6 +1,7 @@
 /** Commands about the session as a whole: switching mode, /resume, /copy, /export, /memory, /todos and /config. */
 import { advice } from '../../advice';
 import { titleFrom } from '../../agent/revise';
+import { namedAsRan } from '../../agent/storedcall';
 import { ensureConfigFile } from '../../config';
 import { runMemoryCommand } from '../../memory/commands';
 import { commandsDir, configPath, personaPath } from '../../paths';
@@ -130,7 +131,7 @@ export function cmdExport(ctx: CommandContext) {
   const s = host.session();
   if (!s.conversation.view.messages.length) return host.notice('Nothing to export yet', 'info');
   const { format, name } = exportTarget(args);
-  const file = conversationFile(s.conversation.view.messages, s, format);
+  const file = conversationFile(namedAsRan(s.conversation.view.messages), s, format);
   host.save(name, file.text, file.mime);
 }
 

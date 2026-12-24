@@ -8,7 +8,7 @@ import type { Block, Frame } from '../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../src/interaction/blocks';
 import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
-import { activitySummary, foldActivity } from '../web/src/activity';
+import { activitySummary, callPhase, foldActivity } from '../web/src/activity';
 import { FakeOllama } from './fake-ollama';
 
 /**
@@ -118,6 +118,26 @@ describe('a chat turn folded from what the engine sends', () => {
     // Reopened, the engine's interruption marker is a reply of its own; the aside is still shown before it.
     expect(shape(reopened).slice(0, 3)).toEqual(shape(live).slice(0, 3));
     expect(shape(reopened).slice(-2)).toEqual(shape(live).slice(-2));
+  });
+
+  it('shows a call quail refused as failed while the turn runs, and the same when reopened (#480)', async () => {
+    fake.script = [
+      { content: '', tool_calls: [call('calculate', { sum: '6*7' })] },
+      { content: '', tool_calls: [call('launch_rocket')] },
+      { content: '', tool_calls: [call('calculate', { expression: '6*7' })] },
+      { content: 'It is 42.' },
+    ];
+    const { live, reopened } = await drive(['what is 6*7?']);
+    const ends = (blocks: Block[]) =>
+      blocks.flatMap((b) => (b.kind === 'tool' && b.state === 'error' ? [[b.name, b.summary, callPhase(b)]] : []));
+    const failed = [
+      ['calculate', 'bad arguments', 'unrun'],
+      ['launch_rocket', 'unknown tool', 'unrun'],
+    ];
+    expect(ends(live)).toEqual(failed);
+    expect(ends(reopened)).toEqual(failed);
+    const line = foldActivity(live).find((row) => row.kind === 'activity');
+    expect(line?.kind === 'activity' && activitySummary(line.steps)).toMatchObject({ failed: '2 steps failed' });
   });
 
   it('still folds a short aside when the answer follows it', async () => {
