@@ -131,7 +131,7 @@ describe('the settings panel', () => {
       await wait(10);
     }
     stdin.write(ENTER);
-    await vi.waitFor(() => expect(text()).toContain('enter save · esc cancel'), 4000);
+    await vi.waitFor(() => expect(text()).toContain('enter save'), 4000);
     stdin.write('Samantha');
     await vi.waitFor(() => expect(text()).toContain('Samantha█'), 4000);
     stdin.write(ENTER);

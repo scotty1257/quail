@@ -46,8 +46,9 @@ interface LostSave<Draft, Item> {
 /**
  * A form's Save: whether it runs, the sentence it failed with, and `save`, which closes the form once the request
  * worked. When the answer to a new item's save is lost with the connection, the engine may have made the item, and
- * another Save would be refused because the name is taken. So the save stays pending while the engine, once it is
- * back, is asked for the item. The form closes when that holds what the form does by then, as typing goes on meanwhile.
+ * another Save would be refused because the name is taken. So the engine, once it is back, is asked for the item, and
+ * the form closes when that holds what the form does by then, as typing goes on meanwhile. Save can be pressed again
+ * while it is away: either save may then close the form, and only the last one says why it stays open.
  */
 function useSave<Draft extends { name: string }, Item>(
   draft: Draft,
@@ -57,6 +58,7 @@ function useSave<Draft extends { name: string }, Item>(
 ) {
   const [error, setError] = useState<string>();
   const [saving, run] = usePending();
+  const saves = useRef(0);
   const latest = useRef(draft);
   useEffect(() => {
     latest.current = draft;
@@ -73,7 +75,6 @@ function useSave<Draft extends { name: string }, Item>(
   /** Resolves when the new item was made after all; rejects with what the form is to say when it wasn't. */
   const findLost = async (dropped: Error) => {
     const name = draft.name.trim();
-    setError(dropped.message);
     const found = await untilAnswered(() => lost.find(name)).catch(() => undefined);
     const typed = latest.current;
     if (found === undefined || typed.name.trim() !== name) throw dropped;
@@ -81,13 +82,21 @@ function useSave<Draft extends { name: string }, Item>(
     lost.onFound(name);
   };
   const save = (request: () => Promise<void>) => {
+    let nth = 0;
+    const start = () => {
+      saves.current += 1;
+      nth = saves.current;
+      return request();
+    };
+    const close = () => isOpen.current && onClose();
+    const stayOpen = (e: Error) => {
+      if (nth === saves.current) setError(e.message);
+    };
     setError(undefined);
-    const settled = () =>
-      request().catch((e: Error) => {
-        if (!create || !connectionDropped(e)) throw e;
-        return findLost(e);
-      });
-    saveAndClose(run, settled, () => isOpen.current && onClose()).catch((e: Error) => setError(e.message));
+    saveAndClose(run, start, close).catch((e: Error) => {
+      stayOpen(e);
+      if (create && connectionDropped(e)) findLost(e).then(close, stayOpen);
+    });
   };
   return { error, setError, saving, save };
 }

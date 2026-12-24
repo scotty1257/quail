@@ -246,29 +246,44 @@ describe('a switch whose answer was lost with the connection', () => {
   });
 });
 
+/** Something a fake engine waits for (`opened`) until the test calls `open`. */
+function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
 describe('a new item whose save lost its answer with the connection', () => {
   const DROPPED = 'The connection dropped.';
   type Saved = Record<string, unknown> & { name: string };
 
   /**
    * The page on an engine that loses the answer to a save: `made` turns what was sent into what it holds afterwards,
-   * or undefined when the save never reached it. It is asked for the item meanwhile, and answers after `comeBack`.
+   * or undefined when the save never reached it. What it is asked meanwhile waits until it is back: `answerAsked`
+   * answers for the item, and `comeBack` then takes the later saves too, and makes what it doesn't hold yet.
    */
   async function losing(made: (sent: Saved) => Saved | undefined) {
     const held: { skill?: Saved; server?: Saved } = {};
-    let comeBack = () => {};
-    const isBack = new Promise<void>((resolve) => {
-      comeBack = resolve;
-    });
-    const save = (kind: 'skill' | 'server') => (sent: Saved) => {
-      held[kind] = made(sent);
-      throw new RequestError('offline', DROPPED);
+    const [isBack, takesSaves] = [gate(), gate()];
+    let isLost = false;
+    const save = (kind: 'skill' | 'server') => async (sent: Saved) => {
+      if (!isLost) {
+        isLost = true;
+        held[kind] = made(sent);
+        throw new RequestError('offline', DROPPED);
+      }
+      await takesSaves.opened;
+      if (held[kind]) throw new RequestError('invalid', `There is already one named ${sent.name}; pick another name.`);
+      held[kind] = sent;
+      return {};
     };
     const engine = fakeEngine({
       'extensions.skill.save': save('skill'),
       'extensions.mcp.save': save('server'),
       'extensions.get': async ({ kind }: { kind: 'skill' | 'server' }) => {
-        await isBack;
+        await isBack.opened;
         const item = held[kind];
         if (!item) throw new RequestError('notFound', 'There is no such item.');
         const { name, create, ...rest } = item;
@@ -281,11 +296,17 @@ describe('a new item whose save lost its answer with the connection', () => {
         }),
     });
     const node = await mountPage(engine.request);
+    const answerAsked = async () => {
+      isBack.open();
+      await settle();
+    };
     return {
       node,
       engine,
+      answerAsked,
       comeBack: async () => {
-        comeBack();
+        await answerAsked();
+        takesSaves.open();
         await settle();
       },
     };
@@ -349,6 +370,63 @@ describe('a new item whose save lost its answer with the connection', () => {
     expect(page.node.textContent).not.toContain('Changes apply to your next conversation.');
     await pressSave(page.node);
     expect(paramsOf(page.engine.calls, method)).toHaveLength(2);
+  });
+
+  describe.each([
+    ['skill', saveSkill, 'extensions.skill.save', 'Use the pdf-tools skill'],
+    ['server', saveServer, 'extensions.mcp.save', 'Use the gh server'],
+  ] as const)('Save on the form of a %s while the engine is away', (_kind, save, method, itsSwitch) => {
+    it.each([
+      ['made', (sent: Saved) => sent],
+      ['lost', () => undefined],
+    ])('can be pressed again, and ends with the form closed when the first save was %s', async (_fate, made) => {
+      const page = await losing(made);
+      await save(page.node);
+      expect(buttonNamed(page.node, 'Save').getAttribute('aria-disabled')).not.toBe('true');
+      expect(buttonNamed(page.node, 'Save').hasAttribute('disabled')).toBe(false);
+      await pressSave(page.node);
+      expect(paramsOf(page.engine.calls, method)).toHaveLength(2);
+      await page.comeBack();
+      expect(page.node.querySelector('form')).toBeNull();
+      expect(page.node.textContent).not.toContain(DROPPED);
+      expect(page.node.textContent).not.toContain('There is already');
+      expect(switchNamed(page.node, itsSwitch)).toBeDefined();
+    });
+
+    it('is not called dropped again because the first save was not made', async () => {
+      const page = await losing(() => undefined);
+      await save(page.node);
+      await pressSave(page.node);
+      await page.answerAsked();
+      expect(buttonNamed(page.node, 'Saving…')).toBeDefined();
+      expect(page.node.textContent).not.toContain(DROPPED);
+    });
+
+    it('keeps the form when the first save was made and the words have changed since', async () => {
+      const page = await losing((sent) => ({ ...sent, body: 'Another body', command: 'uvx' }));
+      await save(page.node);
+      await pressSave(page.node);
+      await page.comeBack();
+      expect(page.node.querySelector('form')).not.toBeNull();
+      expect(page.node.textContent).toContain('There is already');
+    });
+  });
+
+  it('still says why a save was refused when Enter was pressed again while it ran', async () => {
+    const answered = gate();
+    const engine = fakeEngine({
+      'extensions.skill.save': async () => {
+        await answered.opened;
+        throw new RequestError('invalid', 'That name is reserved.');
+      },
+    });
+    const node = await mountPage(engine.request);
+    await saveSkill(node);
+    await act(async () => void node.querySelector('form')?.dispatchEvent(new FakeEvent('submit')));
+    answered.open();
+    await settle();
+    expect(paramsOf(engine.calls, 'extensions.skill.save')).toHaveLength(1);
+    expect(node.textContent).toContain('That name is reserved.');
   });
 
   it('says that the name is taken when the item there holds something else', async () => {

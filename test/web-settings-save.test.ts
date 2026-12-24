@@ -249,7 +249,74 @@ describe('a refused change', () => {
   });
 });
 
+describe('a change on its way', () => {
+  it('has no "Saved." beside it from the change before', async () => {
+    const s = await show(NOTIFY);
+    await flip(s.input());
+    await s.answer();
+    expect(s.says()).toContain('Saved.');
+    await flip(s.input());
+    expect(s.says()).not.toContain('Saved.');
+    await s.answer();
+    expect(s.says()).toContain('Saved.');
+  });
+
+  it('has none in a dropdown or a model setting either', async () => {
+    const choice = await show(setting({ kind: 'choice', choices: ['off', 'auto', 'always'], value: 'off' }));
+    await act(async () => seen.dropdown?.onChange('auto'));
+    await choice.answer();
+    await act(async () => seen.dropdown?.onChange('always'));
+    expect(choice.says()).not.toContain('Saved.');
+    const model = await show(setting({ key: 'models.code', label: 'Code model', value: 'local/a' }));
+    await act(async () => seen.picker?.onPick('local/b'));
+    await model.answer();
+    await act(async () => seen.picker?.onPick('local/c'));
+    expect(model.says()).not.toContain('Saved.');
+  });
+});
+
 describe('a number setting', () => {
+  it('goes back to the saved number when it is emptied and left, and saves nothing', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '40');
+    await pressEnter(s.input());
+    await s.answer();
+    await type(s.input(), '');
+    await pressEnter(s.input());
+    expect(s.says()).not.toContain('Saved.');
+    await leave(s.input());
+    expect(s.input().value).toBe('40');
+    expect(s.says()).toContain('Saved.');
+    expect(s.sent).toEqual([40]);
+  });
+
+  it('no longer says why a number was refused once it is emptied and left', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '2.5');
+    await pressEnter(s.input());
+    await s.answer('Use a whole number from 1 to 1000.');
+    expect(s.says()).toContain('Use a whole number');
+    await type(s.input(), '');
+    await leave(s.input());
+    expect(s.input().value).toBe('30');
+    expect(s.says()).not.toContain('Use a whole number');
+    expect(s.sent).toEqual([2.5]);
+  });
+
+  it('saves a number typed or stepped to after it was emptied', async () => {
+    const s = await show(STEPS);
+    await type(s.input(), '');
+    await type(s.input(), '40');
+    await leave(s.input());
+    expect(s.sent).toEqual([40]);
+    await s.answer();
+    await type(s.input(), '');
+    await press(s.input(), 'ArrowUp');
+    const stepped = Number(s.input().value);
+    await pressEnter(s.input());
+    expect(s.sent).toEqual([40, stepped]);
+  });
+
   it('drops an old "Saved." when what is typed is not a number', async () => {
     const s = await show(STEPS);
     await type(s.input(), '40');
@@ -375,6 +442,41 @@ describe('a setting read again after the connection was lost', () => {
     expect(s.input().value).toBe('50');
     await leave(s.input());
     expect(s.sent).toEqual([40]);
+  });
+
+  it('puts a number field that is emptied back to the new value, and saves nothing', async () => {
+    const s = await show(STEPS);
+    await act(async () => s.input().focus());
+    await type(s.input(), '3');
+    await s.readAgain(50);
+    await type(s.input(), '');
+    await leave(s.input());
+    expect(s.input().value).toBe('50');
+    expect(s.sent).toEqual([]);
+    expect(s.status().textContent).toBe('');
+  });
+
+  it('keeps a space typed just before, until the field is left', async () => {
+    const s = await show(setting({ value: 'Porto' }));
+    await type(s.input(), 'Porto ');
+    await s.readAgain('Porto');
+    expect(s.input().value).toBe('Porto ');
+    await s.readAgain('Lisbon');
+    expect(s.input().value).toBe('Porto ');
+    await type(s.input(), 'Porto Alegre');
+    await pressEnter(s.input());
+    expect(s.sent).toEqual(['Porto Alegre']);
+  });
+
+  it('takes the new value once such a space was left behind', async () => {
+    const s = await show(setting({ value: 'Porto' }));
+    await type(s.input(), 'Porto ');
+    await leave(s.input());
+    expect(s.input().value).toBe('Porto');
+    await s.readAgain('Lisbon');
+    expect(s.input().value).toBe('Lisbon');
+    await leave(s.input());
+    expect(s.sent).toEqual([]);
   });
 
   it('leaves the keyboard in a number field that takes the new value, saved with Enter or only visited', async () => {

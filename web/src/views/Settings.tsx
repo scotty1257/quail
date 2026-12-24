@@ -611,9 +611,9 @@ function ModelSetting({
 /**
  * The one-line control for a field's kind; every change goes to `change`. A switch, a dropdown and a model setting
  * show `value`, so a refused change goes back by itself. A text or number field saves on Enter or when it is left, so
- * what is in it meanwhile is its own and goes to `onDraft` (null for a number's text until it is read), and whether a
- * number field refused its text to `onEntryError`. Until it is edited (`isEdited`) it shows `value` too, which changes
- * when the settings are read again. A machine-only field is disabled.
+ * what is in it meanwhile is its own and goes to `onDraft` (null for a number's text until it is read, undefined when
+ * it is given up), and whether a number field refused its text to `onEntryError`. Until it is edited (`isEdited`) it
+ * shows `value` too, which changes when the settings are read again. A machine-only field is disabled.
  */
 function FieldControl({
   field,
@@ -628,7 +628,7 @@ function FieldControl({
   value: Value | undefined;
   isEdited: boolean;
   change: (next: Value | null) => void;
-  onDraft: (next: Value | null) => void;
+  onDraft: (next: Value | null | undefined) => void;
   onEntryError: (hasError: boolean) => void;
   models: ModelSource;
 }) {
@@ -654,6 +654,9 @@ function FieldControl({
   const [entryError, setEntryError] = useState<string>();
   // Whether the number field holds text it refused, also once a key has cleared `entryError`.
   const isRefused = useRef(false);
+  // Whether the number field is empty. Astryx says nothing of that and shows its last number again once it is left,
+  // which is an old one when the settings were read again meanwhile.
+  const isEmptied = useRef(false);
   const hasEntryError = entryError !== undefined;
   useEffect(() => onEntryError(hasEntryError), [hasEntryError, onEntryError]);
   if (isModelField(field)) {
@@ -686,9 +689,9 @@ function FieldControl({
     );
   }
   if (field.kind === 'number') {
-    /** Saves the number the field has read. Text it refused stays in it, unsaved. */
+    /** Saves the number the field has read. Text it refused stays in it, unsaved, and an empty field saves nothing. */
     const commitNumber = () => {
-      if (isRefused.current) return;
+      if (isRefused.current || isEmptied.current) return;
       onDraft(numberRef.current);
       change(numberRef.current);
     };
@@ -709,12 +712,16 @@ function FieldControl({
           isRefused.current = error !== null;
           setEntryError(numberEntryMessage(error));
         }}
-        onInput={() => onDraft(null)}
+        onInput={(e) => {
+          isEmptied.current = (e.target as HTMLInputElement).value.trim() === '';
+          onDraft(null);
+        }}
         onKeyDown={(e) => setEntryError((current) => entryErrorAfterKey(current, e.key))}
         // Astryx calls onChange for every arrow-key, wheel or stepper step, but main saved on commit (blur or Enter), so
         // a run of steps is one save and one "Saved." rather than a write per step.
         onChange={(next) => {
           setEntryError(undefined);
+          isEmptied.current = false;
           setNumber(next);
           numberRef.current = next;
           onDraft(next);
@@ -722,7 +729,11 @@ function FieldControl({
         onFocus={() => setHasFocus(true)}
         onBlur={() => {
           setHasFocus(false);
-          commitNumber();
+          if (!isEmptied.current) return commitNumber();
+          isEmptied.current = false;
+          onDraft(undefined);
+          // Nothing to save, but a refusal was about a number that is no longer in the field.
+          change(valueNumber);
         }}
         onEnter={commitNumber}
       />
@@ -730,7 +741,10 @@ function FieldControl({
   }
   /** Saves what was typed and shows it as it is saved. A field that was only visited is left as it is. */
   const commitText = () => {
-    if (text !== valueText) setText(text.trim());
+    if (text !== valueText) {
+      setText(text.trim());
+      onDraft(text.trim());
+    }
     change(text);
   };
   return (
@@ -804,17 +818,19 @@ function Field({
   useEffect(() => onHeld?.(field.key, holds), [field.key, holds, onHeld]);
 
   // The line under the control is about the last answer. It gives way to an entry error, and "Saved." to a value that
-  // is not saved, also when that was typed while the answer was on its way. A refusal stays while it is corrected.
-  const isUnsaved = draft === null || (draft !== undefined && valueToSave(field, draft, saved) !== undefined);
+  // is not saved: one on its way, or one typed while the answer was. A refusal stays while it is corrected.
+  const isUnsaved =
+    sending !== undefined || draft === null || (draft !== undefined && valueToSave(field, draft, saved) !== undefined);
   const line = entryError || (!failed && isUnsaved) ? undefined : result?.text;
 
-  // The settings were read again: the row takes the value the engine holds, and keeps what is typed and not saved.
+  // The settings were read again: the row takes the value the engine holds, and keeps what is typed and not saved, a
+  // space at its end included, since the next word may follow.
   const [reading, setReading] = useState(field);
   if (field !== reading) {
     setReading(field);
     setSaved((field.value ?? undefined) as Value | undefined);
     setResult(resultOnceRead(result, field));
-    if (!isUnsaved) setDraft(undefined);
+    if (draft === saved) setDraft(undefined);
   }
 
   const change = async (next: Value | null) => {
