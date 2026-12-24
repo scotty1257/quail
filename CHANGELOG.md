@@ -466,6 +466,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Edited files keep their Finder tags, and quail says when a file had another hard link.
 - A new code conversation starts with a map of the project as it is now, not as it was when quail first read it.
 - `read_file` reads files over 5 MB in parts, and UTF-16 text files are read as text, also when attached with @.
+- Switching an MCP server or a plugin on or off on the Extensions page now reaches your next conversation without Restart servers. Open conversations keep their tools.
+- Health and `/doctor` in the app no longer stop an MCP server that an open conversation is still using, or start one you switched off. A conversation that changes mode lets go of switched-off servers at once.
 
 ## [0.4.0] - 2026-12-11
 
