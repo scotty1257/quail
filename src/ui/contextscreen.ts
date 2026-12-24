@@ -12,6 +12,7 @@ import {
 } from '../interaction/contextview';
 import { displayWidth, truncateEnd } from './graphemes';
 import { windowed } from './modelpicker';
+import { textRows } from './viewport';
 
 /** The /context panel's state and screens, free of Ink so tests can press keys and read lines. */
 
@@ -113,8 +114,10 @@ export function contextScreen(state: ContextState, o: ContextScreenOptions): Con
 function overviewScreen({ breakdown, cursor }: ContextState, o: ContextScreenOptions): ContextScreen {
   const rows = contextRows(breakdown);
   const notes = contextNotes(breakdown);
-  // The title, the headline and the footer are always there.
-  const room = Math.max(LIST_LEAST_ROWS, o.rows - 3 - notes.length);
+  const headline = contextHeadline(breakdown);
+  const footer = `↑↓ select${rows[cursor]?.parts.length ? ' · enter details' : ''} · esc close`;
+  // The title, the headline and the footer are always there; in a narrow window they wrap.
+  const room = Math.max(LIST_LEAST_ROWS, o.rows - 1 - textRows([headline, ...notes, footer], o.width));
   const spaced = room >= rows.length + 2;
   const body = spaced ? room - 2 : room;
   const { shape, beside } = o.grid === false ? { beside: false } : gridShape(rows.length, o.width, body);
@@ -122,12 +125,12 @@ function overviewScreen({ breakdown, cursor }: ContextState, o: ContextScreenOpt
   const listRoom = shape && !beside ? body - shape.lines - 1 : body;
   return {
     title: 'Context',
-    headline: contextHeadline(breakdown),
+    headline,
     grid: shape ? gridSpans(rows, shape) : [],
     beside,
     lines: windowed(overviewLines(rows, cursor, breakdown.budget, listWidth), cursor, listRoom).map((w) => w.item),
     notes,
-    footer: `↑↓ select${rows[cursor]?.parts.length ? ' · enter details' : ''} · esc close`,
+    footer,
     spaced,
   };
 }

@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { Panel } from './components';
 import { eachKey, useKeyInput } from './keyinput';
 import type { ModelBrowser } from './modelbrowser';
-import { type Line, pickerScreen } from './modelpicker';
+import { fitPicker, type Line } from './modelpicker';
 import { theme } from './theme';
 
 /** A line's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
@@ -21,12 +21,15 @@ export function ModelPanel({
   browser,
   width,
   visible,
+  rows,
 }: {
   browser: ModelBrowser;
   /** Columns for a list row, the cursor gutter excluded. */
   width: number;
   /** List rows shown at once, from the terminal's height. */
   visible: number;
+  /** Rows the panel's text may take, its padding excluded. */
+  rows: number;
 }) {
   const state = useSyncExternalStore(browser.subscribe, browser.getState);
   useEffect(() => () => browser.dispose(), [browser]);
@@ -47,7 +50,7 @@ export function ModelPanel({
       }),
     ),
   );
-  const screen = pickerScreen(state, { width, visible });
+  const screen = fitPicker(state, { width, visible, rows });
   return (
     <Panel bar={theme.accent} paddingY={1}>
       <Text bold color={theme.cream}>

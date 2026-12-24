@@ -83,6 +83,8 @@ export function wrappedLines(text: string, width: number, max = Number.POSITIVE_
 export interface QuestionLayout {
   title: string[];
   rows: string[][];
+  /** Rows of text the text box may show before it scrolls. */
+  lines: number;
 }
 
 /**
@@ -109,7 +111,8 @@ export function questionLayout(
     ? wrappedLines(TYPE_HINT, titleWidth).length + BOX.textBoxRows
     : wrappedLines(questionHint(q), titleWidth).length;
   const room = o.maxRows - BOX.paddingRows - footer;
-  if (title.length + rows.reduce((n, lines) => n + lines.length, 0) <= room) return { title, rows };
+  const spare = room - title.length - rows.reduce((n, lines) => n + lines.length, 0);
+  if (spare >= 0) return { title, rows, lines: 1 + spare };
 
   // One line for every other row leaves this many for the question and the selected row together. The selected row
   // may take half before the question takes what it needs, and then has whatever the question left.
@@ -120,5 +123,6 @@ export function questionLayout(
   return {
     title: wrappedLines(q.text, titleWidth, titleRows),
     rows: texts.map((text, k) => wrappedLines(text, rowWidth, k === o.sel ? selectedRows : 1)),
+    lines: 1,
   };
 }

@@ -6,6 +6,7 @@ import { useKeyInput, useShownFor } from './keyinput';
 import { questionAction, questionHint, questionLayout, TYPE_HINT } from './questionbox';
 import { theme } from './theme';
 import { canAnswerApproval } from './typeahead';
+import { PANEL_EDGE } from './viewport';
 
 /**
  * What the box holds for one request: its list as it last appeared (the box itself, or the list again after the text
@@ -116,7 +117,13 @@ export function Question({
         <Box flexDirection="column">
           <Text color={theme.muted}>{TYPE_HINT}</Text>
           {/* The text box sends nothing for an empty line, so an empty answer leaves it open. */}
-          <TextInput active onSubmit={(text) => onAnswer({ feedback: text.trim() })} placeholder="your answer" />
+          <TextInput
+            active
+            width={width - PANEL_EDGE}
+            maxLines={fit.lines}
+            onSubmit={(text) => onAnswer({ feedback: text.trim() })}
+            placeholder="your answer"
+          />
         </Box>
       ) : (
         <Text color={theme.faint}>{questionHint(question)}</Text>

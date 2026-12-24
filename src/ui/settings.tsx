@@ -5,7 +5,7 @@ import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
-import { truncateStart } from './graphemes';
+import { truncateEnd, truncateStart } from './graphemes';
 import { eachKey, useKeyInput, useKeyState } from './keyinput';
 import { BOX } from './questionbox';
 import {
@@ -13,6 +13,7 @@ import {
   type PageRow,
   type PageState,
   pageKey,
+  pageKeys,
   pageLayout,
   pageRows,
   savedMessage,
@@ -23,6 +24,9 @@ import { theme } from './theme';
 const LABEL_WIDTH = Math.max(...CONFIG_FIELDS.map((f) => f.label.length)) + 2;
 /** The columns before a label: "❯ ". */
 const CURSOR_WIDTH = 2;
+
+/** The columns a value keeps in a narrow window. */
+const VALUE_LEAST_WIDTH = 14;
 
 /**
  * The /settings page: every setting in CONFIG_FIELDS, changed with the keys and saved to config.toml with its comments
@@ -66,17 +70,18 @@ export function SettingsPanel({
   );
 
   const layout = pageLayout(CONFIG_FIELDS[state.cursor], state.message?.text, width, maxRows);
+  const gap = layout.spaced ? 1 : 0;
   const { rows, cursor } = pageRows(CONFIG_FIELDS, state.cursor, layout.listRows);
   const editing = state.draft !== undefined;
   return (
-    <Panel bar={theme.accent} paddingY={1} marginBottom={1}>
+    <Panel bar={theme.accent} paddingY={gap} marginBottom={1}>
       <Text wrap="truncate-end">
         <Text bold color={theme.cream}>
           Settings
         </Text>
         <Text color={theme.faint}>{`   ${tildify(path)}`}</Text>
       </Text>
-      <Box flexDirection="column" marginTop={1}>
+      <Box flexDirection="column" marginTop={gap}>
         {rows.map((row, i) => (
           <SettingsRow
             key={i}
@@ -88,7 +93,7 @@ export function SettingsPanel({
           />
         ))}
       </Box>
-      <Box flexDirection="column" marginTop={1}>
+      <Box flexDirection="column" marginTop={gap}>
         {layout.help.map((line, i) => (
           <Text key={line} color={i < layout.help.length - 1 ? theme.muted : theme.faint}>
             {line}
@@ -99,9 +104,7 @@ export function SettingsPanel({
             {line}
           </Text>
         ))}
-        <Text color={theme.faint} wrap="truncate-end">
-          {editing ? 'enter save · ctrl+u clear · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close'}
-        </Text>
+        <Text color={theme.faint}>{pageKeys(editing)}</Text>
       </Box>
     </Panel>
   );
@@ -154,26 +157,28 @@ function SettingsRow({
   /** The text being typed, when this row's field is being edited. */
   draft?: string;
   current: (f: ConfigField) => TomlScalar;
+  /** Columns for the row: a longer one is cut, so the list is as tall as it was measured. */
   width: number;
 }) {
   if ('heading' in row) {
     return (
-      <Text bold color={theme.accent}>
+      <Text bold color={theme.accent} wrap="truncate-end">
         {row.heading}
       </Text>
     );
   }
   const { field } = row;
-  // The row takes one line, whatever it holds: of a long draft the end shows, where the typing goes on.
-  const draftWidth = width - CURSOR_WIDTH - LABEL_WIDTH - 1;
+  // The row takes one line, whatever it holds. A narrow window cuts the label before the value, and of a long draft the
+  // end shows, where the typing goes on.
+  const label = Math.min(LABEL_WIDTH, Math.max(1, width - CURSOR_WIDTH - VALUE_LEAST_WIDTH));
   return (
     <Text wrap="truncate-end">
       <Text color={selected ? theme.accent : theme.faint}>{selected ? '❯ ' : '  '}</Text>
-      <Text color={selected ? theme.cream : theme.text}>{field.label.padEnd(LABEL_WIDTH)}</Text>
+      <Text color={selected ? theme.cream : theme.text}>{truncateEnd(field.label, label - 1).padEnd(label)}</Text>
       <FieldValue
         field={field}
         value={current(field)}
-        draft={draft === undefined ? undefined : truncateStart(draft, draftWidth)}
+        draft={draft === undefined ? undefined : truncateStart(draft, width - CURSOR_WIDTH - label - 1)}
       />
     </Text>
   );

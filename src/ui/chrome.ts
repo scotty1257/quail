@@ -79,7 +79,7 @@ export function useTerminalChrome({
   busy: boolean;
   approval?: ApprovalRequest;
   turnStart: number;
-  /** Fullscreen only: the terminal was resized (Ink redraws the frame itself; the caller re-anchors the view). */
+  /** Fullscreen only: the terminal was resized, and the caller re-anchors the view. */
   onResize: () => void;
 }) {
   const { suspendTerminal } = useApp();
@@ -87,6 +87,13 @@ export function useTerminalChrome({
   const { stdout: rawStdout, write: writeAbove } = useStdout();
   const stdout = rawStdout as NodeJS.WriteStream;
   const [staticKey, setStaticKey] = useState(0);
+
+  /**
+   * Wipe the visible screen through Ink, so it repaints its whole frame afterwards. A bare `console.clear()` behind
+   * Ink's back left incremental rendering repainting only the rows that changed next, such as the banner's spinning
+   * egg, over an otherwise blank screen.
+   */
+  const clearScreen = () => writeAbove(CLEAR_SCREEN);
 
   /** Inline mode: wipe the screen (and the scrollback, when what's printed there must change) and reprint. */
   const reprint = (scrollback: boolean) => {
@@ -97,7 +104,10 @@ export function useTerminalChrome({
   // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
   // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
   // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: onResize and reprint change every render; re-subscribing would cancel the debounce timer
+  // Fullscreen needs the wipe too: Ink draws one frame at the new size from the old layout, whose rows are too wide
+  // and wrap, so the rows it then leaves alone as unchanged are not where it thinks. Through Ink, in one write, and
+  // once per resize: between frames it still rewrites only the rows that changed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onResize and clearScreen change every render; re-subscribing would cancel the debounce timer
   useEffect(() => {
     if (!enabled || !stdout.isTTY) return;
     let lastCols = stdout.columns;
@@ -105,10 +115,13 @@ export function useTerminalChrome({
     const resized = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (stdout.columns === lastCols) return;
+        const rewrapped = stdout.columns !== lastCols;
         lastCols = stdout.columns;
-        // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
-        if (fullscreen) return onResize();
+        if (fullscreen) {
+          if (rewrapped) onResize();
+          return clearScreen();
+        }
+        if (!rewrapped) return;
         stdout.write(resizeClear(ui.preserveScrollback));
         setStaticKey((k) => k + 1);
       }, 80);
@@ -163,7 +176,7 @@ export function useTerminalChrome({
   };
 
   /** ctrl+l: fullscreen repaints its frame; inline wipes the screen (not the scrollback) and reprints the transcript. */
-  const redraw = () => (fullscreen ? writeAbove(CLEAR_SCREEN) : reprint(false));
+  const redraw = () => (fullscreen ? clearScreen() : reprint(false));
 
   /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
   const suspend = async () => {
@@ -182,13 +195,6 @@ export function useTerminalChrome({
     // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
     if (!fullscreen) reprint(false);
   };
-
-  /**
-   * Wipe the visible screen through Ink, so it repaints its whole frame afterwards. A bare `console.clear()` behind
-   * Ink's back left incremental rendering repainting only the rows that changed next, such as the banner's spinning
-   * egg, over an otherwise blank screen.
-   */
-  const clearScreen = () => writeAbove(CLEAR_SCREEN);
 
   return { stdout, staticKey, reprint, redraw, clearScreen, finished, suspend };
 }

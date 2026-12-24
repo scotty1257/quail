@@ -2,6 +2,7 @@ import { isProjectMode } from '../config';
 import type { TomlScalar } from '../config/edit';
 import { type ConfigField, cycleField, parseFieldInput } from '../config/fields';
 import { BOX, wrappedLines } from './questionbox';
+import { listFit } from './viewport';
 
 /** Where the settings page is: the field under the cursor, and the text being typed for a text or number field. */
 export interface PageState {
@@ -141,23 +142,30 @@ function displayValue(value: TomlScalar): string {
   return String(value);
 }
 
-/** The page's rows besides the list, the help and the message: its padding, the title, two blank rows and the keys. */
-const FIXED_ROWS = 6;
+/** The keys the page names in its last line. */
+export const pageKeys = (editing: boolean) =>
+  editing ? 'enter save · ctrl+u clear · esc cancel' : '↑↓ move · enter/space change · ←→ cycle · esc close';
+
+/** The page's blank rows: its padding, and one on either side of the list. */
+const BLANK_ROWS = 4;
+/** Fewer settings than this at once is hard to find one's way in: the blank rows go first. */
+const LIST_LEAST_ROWS = 8;
 /** The fewest rows of the list worth showing beside the help. */
 const MIN_LIST_ROWS = 3;
 
-/** The words under the list as the screen rows they take, and the rows left for the list. */
+/** The words under the list as the screen rows they take, the rows left for the list, and whether blank ones fit. */
 export interface PageLayout {
   help: string[];
   message: string[];
   listRows: number;
+  spaced: boolean;
 }
 
 /**
  * The page fitted into a box `width` columns wide (bar and padding included) and at most `maxRows` rows tall. A
  * fullscreen terminal draws nothing past its last row, so what doesn't fit takes the keys with it, and then the end of
- * the message: at 80×24 the reason a voice is refused takes six rows. So the list gets what the words leave, and the
- * help gives way to a message when that is too little.
+ * the message: at 80×24 the reason a voice is refused takes six rows. So the list gets what the words leave. The blank
+ * rows go when that is little, and the help gives way to a message when it is too little even so.
  */
 export function pageLayout(
   field: ConfigField | undefined,
@@ -165,18 +173,25 @@ export function pageLayout(
   width: number,
   maxRows: number,
 ): PageLayout {
-  const inner = width - BOX.edgeColumns;
+  const inner = Math.max(1, width - BOX.edgeColumns);
   const said = message ? wrappedLines(message, inner) : [];
   const help = field
     ? [...wrappedLines(field.help, inner), field.applies === 'now' ? 'applies now' : 'takes effect next start']
     : [];
-  const left = maxRows - FIXED_ROWS - said.length;
-  const isRoomForHelp = left - help.length >= MIN_LIST_ROWS || said.length === 0;
-  return {
-    help: isRoomForHelp ? help : [],
-    message: said,
-    listRows: Math.max(1, isRoomForHelp ? left - help.length : left),
-  };
+  // The keys take two rows in a narrow window. The longer line counts, so the list stays as it is when editing starts.
+  const keys = Math.max(...[true, false].map((editing) => wrappedLines(pageKeys(editing), inner).length));
+  const listBeside = (words: number) =>
+    listFit({
+      rows: maxRows,
+      around: 1 + words + keys,
+      blanks: BLANK_ROWS,
+      want: Number.POSITIVE_INFINITY,
+      least: LIST_LEAST_ROWS,
+    });
+  const whole = listBeside(said.length + help.length);
+  const isRoomForHelp = whole.rows >= MIN_LIST_ROWS || said.length === 0;
+  const list = isRoomForHelp ? whole : listBeside(said.length);
+  return { help: isRoomForHelp ? help : [], message: said, listRows: list.rows, spaced: list.spaced };
 }
 
 /** One row of the settings page: a section heading, or a field with its index in CONFIG_FIELDS. */

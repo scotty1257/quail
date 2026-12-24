@@ -9,8 +9,9 @@ import type { Completion } from './complete';
 import { useTicker } from './components';
 import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
-import { expandTabs, graphemes } from './graphemes';
+import { displayWidth, expandTabs, graphemes, truncateEnd } from './graphemes';
 import { HISTORY_START, walkHistory } from './history';
+import { inputView } from './inputview';
 import { eachKey, notePaste, useHeldSinceBefore, useKeyInput, useKeyState } from './keyinput';
 import { withoutMouse } from './mouse';
 import {
@@ -26,7 +27,7 @@ import {
   wordRight,
 } from './textedit';
 import { riskColor, spinner, theme } from './theme';
-import { listWindow } from './viewport';
+import { listWindow, PANEL_EDGE, textRows } from './viewport';
 
 export interface InputProps {
   /** `typed` is what the box showed (paste chips unexpanded), when it differs from `value`. */
@@ -54,6 +55,12 @@ export interface InputProps {
   shellPrefix?: boolean;
   onChange?: (value: string) => void;
   prompt?: string;
+  /** The columns the box has, its bar and padding included. */
+  width?: number;
+  /** Rows of text shown at once: a longer text scrolls with the cursor. */
+  maxLines?: number;
+  /** Rows the box and its suggestions may take together: a short screen shows fewer suggestions. */
+  maxRows?: number;
   borderColor?: string;
   /** Push-to-talk (ctrl+t) with these settings; leave out to have no voice input in this box. */
   voice?: VoiceConfig;
@@ -72,6 +79,10 @@ interface HistorySearch {
 
 /** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
 const SUGGESTION_ROWS = 8;
+/** The rows round the suggestions: how many are above and below, and the keys. */
+const SUGGESTION_EDGE = 3;
+/** The rows above and below the text: blank, or how much of it is out of sight. */
+const TEXT_EDGE = 2;
 
 export { expandPastes } from '../interaction/input';
 
@@ -120,6 +131,9 @@ export function TextInput({
   pasteImage,
   onChange,
   prompt = '›',
+  width = Number.POSITIVE_INFINITY,
+  maxLines = Number.POSITIVE_INFINITY,
+  maxRows = Number.POSITIVE_INFINITY,
   borderColor,
   voice,
   onDictating,
@@ -163,14 +177,10 @@ export function TextInput({
   const suggestionsFor = (val: string, c: number) => (complete && !dismissedNow() ? complete(val, c) : undefined);
   const comp = active ? suggestionsFor(value, cursor) : undefined;
   const suggesting = !!comp?.items.length;
-  // First visible suggestion row; moved only as far as needed to keep the selection in view.
+  // First visible suggestion row, and first visible row of the text; each moves only as far as needed to keep the
+  // selection, or the cursor, in view.
   const listTop = useRef(0);
-  const count = comp?.items.length ?? 0;
-  const selShown = Math.min(sel, Math.max(0, count - 1));
-  listTop.current = listWindow(listTop.current, selShown, count, SUGGESTION_ROWS);
-  const visible = comp?.items.slice(listTop.current, listTop.current + SUGGESTION_ROWS) ?? [];
-  const hiddenAbove = listTop.current;
-  const hiddenBelow = count - listTop.current - visible.length;
+  const textTop = useRef(0);
   useEffect(() => onSuggesting?.(suggesting), [suggesting, onSuggesting]);
 
   const acceptsNothing = (c: Completion, k: number, s: string) => {
@@ -414,15 +424,21 @@ export function TextInput({
   // ── render ────────────────────────────────────────────────────────────────
   const cursorChar = (ch: string | undefined) => chalk.inverse(ch && ch !== '\n' ? ch : ' ');
   let rendered: string;
+  // The plain text in front of the cursor (or of the match, while searching): what must stay in view.
+  let lead = '';
+  const promptWidth = displayWidth(prompt) + 1;
+  const textWidth = width - PANEL_EDGE - promptWidth;
   if (!value) {
-    rendered = active
-      ? cursorChar(placeholder[0]) + chalk.hex(theme.faint)(placeholder.slice(1))
-      : chalk.hex(theme.faint)(placeholder);
+    // The hint is not worth scrolling for: where it doesn't fit it is cut.
+    const hint = textRows([placeholder], textWidth) > maxLines ? truncateEnd(placeholder, textWidth) : placeholder;
+    rendered = active ? cursorChar(hint[0]) + chalk.hex(theme.faint)(hint.slice(1)) : chalk.hex(theme.faint)(hint);
   } else if (mask) {
-    rendered = '•'.repeat(graphemes(value).length) + (active ? cursorChar(undefined) : '');
+    lead = '•'.repeat(graphemes(value).length);
+    rendered = lead + (active ? cursorChar(undefined) : '');
   } else {
     // Tabs show as spaces to the next tab stop; the text sent keeps them.
     const { before, at, after } = inputDisplay(value, cursor);
+    lead = before;
     rendered = active ? before + chalk.inverse(at) + after : expandTabs(value);
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
     rendered = rendered.replace(PASTE_CHIP, (m) => chalk.hex(theme.accent2)(m));
@@ -431,13 +447,22 @@ export function TextInput({
     const q = search.query;
     const m = found ?? '';
     const at = q ? m.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    lead = m.slice(0, Math.max(0, at));
     rendered = !m
       ? chalk.hex(theme.faint)(q ? 'no match' : '')
       : at < 0
         ? m
         : m.slice(0, at) + chalk.bold.hex(theme.accent)(m.slice(at, at + q.length)) + m.slice(at + q.length);
   }
-  const lines = rendered.split('\n');
+  const view = inputView(rendered, lead, { width: textWidth, max: maxLines, top: textTop.current });
+  textTop.current = view.top;
+  const count = comp?.items.length ?? 0;
+  const selShown = Math.min(sel, Math.max(0, count - 1));
+  const listRows = Math.max(1, Math.min(SUGGESTION_ROWS, maxRows - view.rows.length - TEXT_EDGE - SUGGESTION_EDGE));
+  listTop.current = listWindow(listTop.current, selShown, count, listRows);
+  const visible = comp?.items.slice(listTop.current, listTop.current + listRows) ?? [];
+  const hiddenAbove = listTop.current;
+  const hiddenBelow = count - listTop.current - visible.length;
   const shell = shellPrefix && value.startsWith('!');
   const promptColor = shell ? riskColor.exec : theme.accent;
 
@@ -446,7 +471,8 @@ export function TextInput({
       <Box
         backgroundColor={theme.panel}
         paddingX={1}
-        paddingY={1}
+        paddingTop={view.above ? 0 : 1}
+        paddingBottom={view.below ? 0 : 1}
         flexDirection="column"
         borderStyle="bold"
         borderTop={false}
@@ -454,12 +480,14 @@ export function TextInput({
         borderBottom={false}
         borderLeftColor={borderColor ?? (shell ? riskColor.exec : active ? theme.accent : theme.border)}
       >
-        {lines.map((l, i) => (
+        {view.above ? <Text color={theme.faint}>{`  ↑ ${view.above} more`}</Text> : null}
+        {view.rows.map((l, i) => (
           <Box key={i}>
-            <Text color={promptColor}>{i === 0 ? `${prompt} ` : '  '}</Text>
+            <Text color={promptColor}>{(view.top + i === 0 ? prompt : '').padEnd(promptWidth)}</Text>
             <Text>{l}</Text>
           </Box>
         ))}
+        {view.below ? <Text color={theme.faint}>{`  ↓ ${view.below} more`}</Text> : null}
       </Box>
       {noImage ? (
         <Box paddingLeft={2}>

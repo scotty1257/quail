@@ -44,8 +44,8 @@ import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
-import { InlineFrame, TurnStatus, TurnView, useTurn } from './turn';
-import { chromeLayout, transcriptKey } from './viewport';
+import { InlineFrame, openPlan, TurnStatus, TurnView, useTurn } from './turn';
+import { abovePrompt, chromeLayout, promptLines, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
 const TERMINAL: Sender = { barePaths: true };
@@ -467,7 +467,19 @@ export function App({
   const ctxPct = Math.round(session.contextUsage * 100);
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
   const layout = chromeLayout(rows || 24, columns || 80, { inputRows: 3, fullscreen });
+  // What a panel over the prompt box may take: the columns between the margins, and the rows the transcript would
+  // have, less what stands under it. A panel that takes more pushes its own keys and the status bar off.
   const boxOpen = !!(approval || picker || browser || context || conflict || connect || settings);
+  const plan = openPlan(session, busy);
+  const above = abovePrompt({
+    room: layout.transcript,
+    open: boxOpen,
+    queued: queued.length,
+    plan: plan.length,
+    busyLine: busy && !approval,
+  });
+  const boxWidth = (columns || 80) - INSET.left - INSET.right;
+  const boxRows = layout.transcript - above.rows;
 
   // Fullscreen keeps the banner mounted while it is in view, so its egg spins; inline prints it once into <Static>.
   const renderItem = useItemRenderer({ session, version, columns, width, expanded, animate: fullscreen });
@@ -550,8 +562,8 @@ export function App({
           <SettingsPanel
             config={session.config}
             path={configPath()}
-            width={(columns || 80) - INSET.left - INSET.right}
-            maxRows={layout.transcript - 1 - queued.length}
+            width={boxWidth}
+            maxRows={boxRows - 1}
             onApplied={(field, value) => applyLive(session, field, value)}
             onClose={() => setSettings(false)}
           />
@@ -559,10 +571,9 @@ export function App({
         {approval?.req.question ? (
           <Question
             req={approval.req}
-            width={(columns || 80) - INSET.left - INSET.right}
-            // What the transcript would have once the header, the prompt box and the status bar are placed, less the
-            // blank row under the box and the queued follow-ups: the box may fill it, and must not pass it.
-            maxRows={layout.transcript - 1 - queued.length}
+            width={boxWidth}
+            // Less the blank row under the box: the box may fill the rest, and must not pass it.
+            maxRows={boxRows - 1}
             onAnswer={answerApproval}
           />
         ) : approval ? (
@@ -589,6 +600,8 @@ export function App({
           <Select
             title={picker.title}
             items={picker.items}
+            width={boxWidth}
+            rows={boxRows}
             onCancel={() => setPicker(null)}
             onSelect={(v) => {
               setPicker(null);
@@ -597,14 +610,16 @@ export function App({
           />
         ) : null}
 
-        {browser ? <ModelPanel browser={browser} width={width - 6} visible={Math.max(3, (rows || 24) - 16)} /> : null}
+        {browser ? (
+          <ModelPanel browser={browser} width={width - 6} visible={Math.max(3, (rows || 24) - 16)} rows={boxRows - 2} />
+        ) : null}
 
         {/* It opens mid-turn too: while an approval waits it stands aside, or one Enter would answer both. */}
         {context && !approval ? (
           <ContextPanel
             breakdown={context}
             width={width - 4}
-            rows={Math.max(7, (rows || 24) - 14)}
+            rows={Math.max(7, boxRows - 2)}
             onClose={() => setContext(null)}
           />
         ) : null}
@@ -621,13 +636,14 @@ export function App({
           />
         ) : null}
 
-        <TurnStatus busy={busy} waiting={!!approval} frame={frame} status={status} session={session} />
+        <TurnStatus busy={busy} waiting={!!approval} plan={above.plan ? plan : []} frame={frame} status={status} />
 
-        {queued.map((q, i) => (
+        {queued.length > above.queued ? <Text color={theme.faint}>{`⧗ ${queued.length} queued`}</Text> : null}
+        {queued.slice(queued.length - above.queued).map((q, i) => (
           <Box key={i}>
             <Text color={theme.faint}>{'⧗ queued: '}</Text>
             <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
-            {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
+            {i === above.queued - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
           </Box>
         ))}
       </Inset>
@@ -645,6 +661,10 @@ export function App({
               key={editing ? `edit:${editing.id}:${editRedraws}` : 'prompt'}
               initialValue={editing?.text}
               active={!boxOpen && phase !== 'remembering'}
+              width={boxWidth}
+              // Under an open panel a long draft folds to one row, which leaves the panel the rows it was counted.
+              maxLines={boxOpen ? 1 : promptLines(rows || 24)}
+              maxRows={(rows || 24) - (layout.header ? 1 : 0)}
               onSubmit={editing ? (text) => sendEdit(editing, text) : submit}
               // ↑ in the edit box offers messages only: a command from history is not something to send as one.
               history={editing ? messageHistory : history.current}

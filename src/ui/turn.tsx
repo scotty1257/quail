@@ -615,19 +615,25 @@ export interface TurnStatusState {
   turnOut: { tokens: number; tools: number };
 }
 
+/** The plan's steps to show while quail works on it: none once all are done, or while a new plan is being made. */
+export function openPlan(session: Session, busy: boolean): PlanStep[] {
+  return busy && !session.planMode && session.plan.some((p) => p.status !== 'done') ? session.plan : [];
+}
+
 /** The spinner line while quail works (hidden while it waits for an approval), and the plan while one is open. */
 export function TurnStatus({
   busy,
   waiting,
+  plan,
   frame,
   status,
-  session,
 }: {
   busy: boolean;
   waiting: boolean;
+  /** The plan's steps, or none to leave it out (see abovePrompt). */
+  plan: PlanStep[];
   frame: number;
   status: TurnStatusState;
-  session: Session;
 }) {
   const elapsed = busy ? Math.floor((Date.now() - status.turnStart) / 1000) : 0;
   return (
@@ -640,9 +646,7 @@ export function TurnStatus({
         />
       ) : null}
 
-      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? (
-        <PlanView steps={session.plan} />
-      ) : null}
+      {plan.length ? <PlanView steps={plan} /> : null}
     </>
   );
 }

@@ -1,3 +1,5 @@
+import wrapAnsi from 'wrap-ansi';
+
 /**
  * The key for the inline transcript's Ink <Static>. Static only prints items past the count it has already
  * printed, so when the transcript is replaced by a shorter one (`/clear`, `/resume`, `/retry`, `/rewind` start
@@ -139,6 +141,64 @@ export function listWindow(first: number, selected: number, count: number, rows:
   const last = Math.max(0, count - rows);
   const shown = selected < first ? selected : selected >= first + rows ? selected - rows + 1 : first;
   return Math.max(0, Math.min(shown, last));
+}
+
+/**
+ * How a box whose list or preview scrolls is fitted into the `rows` the screen has for it. `around` counts the rows of
+ * its other lines (title, choices, keys), which always show, and `blanks` its blank ones. The blank rows go before the
+ * list gets fewer than `least` of the `want` rows it would fill; it keeps one row however short the screen is.
+ */
+export function listFit(o: { rows: number; around: number; blanks: number; want: number; least: number }): {
+  rows: number;
+  spaced: boolean;
+} {
+  const roomy = o.rows - o.around - o.blanks;
+  const spaced = roomy >= Math.min(o.want, o.least);
+  return { rows: Math.max(1, Math.min(o.want, spaced ? roomy : o.rows - o.around)), spaced };
+}
+
+/** The columns a panel's left bar and its padding on both sides take from its text. */
+export const PANEL_EDGE = 3;
+
+/** The rows `texts` take in all when each is wrapped at words to `width` columns, as Ink wraps them. */
+export function textRows(texts: string[], width: number): number {
+  const rows = (text: string) => wrapAnsi(text, Math.max(1, width), { hard: true, trim: false }).split('\n').length;
+  return texts.reduce((n, text) => n + rows(text), 0);
+}
+
+/** The rows of text the prompt box shows of a long message: a third of the window, so the transcript keeps as much. */
+export const promptLines = (rows: number) => Math.max(1, Math.floor(rows / 3));
+
+/** A panel with this many rows has room to spare: below it, the plan makes way for the panel. */
+const PANEL_ROOMY = 20;
+
+/** What stands between the transcript, or an open panel, and the prompt box, and the rows it takes. */
+export interface AbovePrompt {
+  /** How many of the queued follow-ups have a line of their own: the newest, after a line that counts them all. */
+  queued: number;
+  plan: boolean;
+  rows: number;
+}
+
+/**
+ * Fits the queued follow-ups and the turn's plan (`plan` steps) above the prompt box, with `room` rows for them and
+ * whatever is over them. A panel that is `open` needs those rows more: the queue folds to one line under it, and the
+ * plan shows only where the panel has plenty anyway. `busyLine` is the spinner's line and the blank one after it.
+ */
+export function abovePrompt(o: {
+  room: number;
+  open: boolean;
+  queued: number;
+  plan: number;
+  busyLine: boolean;
+}): AbovePrompt {
+  const most = o.open ? 1 : Math.max(1, Math.floor(o.room / 3));
+  const queued = o.queued <= most ? o.queued : most - 1;
+  const fixed = Math.min(o.queued, most) + (o.busyLine ? 2 : 0);
+  // The steps and the blank line after them.
+  const steps = o.plan ? o.plan + 1 : 0;
+  const plan = steps > 0 && (!o.open || o.room - fixed - steps >= PANEL_ROOMY);
+  return { queued, plan, rows: fixed + (plan ? steps : 0) };
 }
 
 /** Below this many rows the fullscreen header is left out: the transcript needs the room more. */

@@ -23,6 +23,7 @@ import { eachKey, useKeyInput, useKeyState } from './keyinput';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { look, riskColor, screenReader, spinner, theme, toolVerb } from './theme';
+import { listFit, PANEL_EDGE, textRows } from './viewport';
 import { iconRuns, type WeatherLine, weatherCard } from './weatherlines';
 
 export { duration, tildify };
@@ -765,11 +766,25 @@ interface SelectState {
   filter: string;
 }
 
+/** The lines to count for each row of these items: a detail takes a second one. */
+const rowLines = (items: SelectItem<unknown>[]) => (items.some((it) => it.detail) ? 2 : 1);
+
+/** The keys a Select names under its rows. */
+const selectKeys = (filter: string) =>
+  filter ? '↑↓ select · enter confirm · esc clear filter' : '↑↓ select · type to filter · enter confirm · esc cancel';
+
+/** The lines a Select's rows may take, and whether there is room for its blank ones. */
+function selectFit(items: SelectItem<unknown>[], width: number, rows: number): { rows: number; spaced: boolean } {
+  const keys = Math.max(...['', 'x'].map((filter) => textRows([selectKeys(filter)], width - PANEL_EDGE)));
+  // The title and the filter's line, counted before anything is typed so that the first letter doesn't move the list.
+  const want = Math.min(12, items.length * rowLines(items));
+  return listFit({ rows, around: 2 + keys, blanks: 2, want, least: 6 });
+}
+
 /** What a Select shows for its state: the rows the filter leaves, how many fit, the cursor's row and the first one. */
-function selectWindow<T>(items: SelectItem<T>[], { at, filter }: SelectState) {
+function selectWindow<T>(items: SelectItem<T>[], { at, filter }: SelectState, lines: number) {
   const shown = filterItems(items, filter);
-  // A row with a detail is two lines tall, so half as many fit in the same height.
-  const visible = shown.some((it) => it.detail) ? 6 : 12;
+  const visible = Math.max(1, Math.floor(lines / rowLines(shown)));
   const cur = Math.min(at, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
   return { shown, visible, cur, offset };
@@ -781,24 +796,31 @@ export function Select<T>({
   onSelect,
   onCancel,
   initial = 0,
+  width = Number.POSITIVE_INFINITY,
+  rows = Number.POSITIVE_INFINITY,
 }: {
   title: string;
   items: SelectItem<T>[];
   onSelect: (v: T) => void;
   onCancel: () => void;
   initial?: number;
+  /** The columns the picker has, its bar and padding included. */
+  width?: number;
+  /** The rows it may take, so the highlighted row and the keys stay on a short screen. */
+  rows?: number;
 }) {
   // Typing narrows the list. Digits pick an item by number until you start typing a filter.
   const [state, now, setState] = useKeyState<SelectState>({ at: initial, filter: '' });
   const { filter } = state;
-  const { shown, visible, cur, offset } = selectWindow(items, state);
+  const fit = selectFit(items, width, rows);
+  const { shown, visible, cur, offset } = selectWindow(items, state, fit.rows);
   // The items already answered for: the keys after an answer in the same read are not another one.
   const answered = useRef<SelectItem<T>[]>(undefined);
   useKeyInput(
     eachKey((input, key) => {
       if (answered.current === items) return;
       const { filter } = now();
-      const { shown, visible, cur, offset } = selectWindow(items, now());
+      const { shown, visible, cur, offset } = selectWindow(items, now(), fit.rows);
       const n = shown.length;
       const pick = (item: SelectItem<T>) => {
         answered.current = items;
@@ -821,12 +843,12 @@ export function Select<T>({
     }),
   );
   return (
-    <Panel bar={theme.accent} paddingY={1}>
-      <Text bold color={theme.cream}>
+    <Panel bar={theme.accent} paddingY={fit.spaced ? 1 : 0}>
+      <Text bold color={theme.cream} wrap="truncate-end">
         {title}
       </Text>
       {filter ? (
-        <Text>
+        <Text wrap="truncate-end">
           <Text color={theme.accent}>filter: </Text>
           <Text color={theme.cream}>{filter}</Text>
           <Text color={theme.faint}>{`  ${shown.length} of ${items.length}`}</Text>
@@ -839,7 +861,7 @@ export function Select<T>({
         const prefix = digitPrefix(idx, filter);
         return (
           <Box key={idx} flexDirection="column">
-            <Text>
+            <Text wrap="truncate-end">
               <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
               <Text color={theme.faint}>{prefix}</Text>
               <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
@@ -854,11 +876,7 @@ export function Select<T>({
           </Box>
         );
       })}
-      <Text color={theme.faint}>
-        {filter
-          ? '↑↓ select · enter confirm · esc clear filter'
-          : '↑↓ select · type to filter · enter confirm · esc cancel'}
-      </Text>
+      <Text color={theme.faint}>{selectKeys(filter)}</Text>
     </Panel>
   );
 }

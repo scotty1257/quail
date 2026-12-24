@@ -9,6 +9,7 @@ import { ago, tildify } from '../util/format';
 import { displayText } from '../util/text';
 import type { SelectItem } from './components';
 import { displayWidth, truncateEnd } from './graphemes';
+import { textRows } from './viewport';
 
 /**
  * The /model picker's state and screens, kept out of Ink so tests can drive them: a stack of views (the model list,
@@ -465,6 +466,24 @@ export function pickerScreen(state: PickerState, o: ScreenOptions = {}): Screen 
     lines: screen.lines.map((l) => fitRow(l, o.width)),
   };
 }
+
+/**
+ * The picker drawn in at most `rows` rows: the list shows fewer models when the lines round it (a model's summary, a
+ * filter, keys that wrap in a narrow window) need the room, so the highlighted one and the keys stay on screen.
+ */
+export function fitPicker(
+  state: PickerState,
+  o: { width: number; visible: number; rows: number; now?: number },
+): Screen {
+  const screen = pickerScreen(state, o);
+  const listed = screen.lines.filter((l) => l.selected !== undefined).length;
+  const around = [screen.title, ...screen.lines.filter((l) => l.selected === undefined).map((l) => l.text)];
+  const over = textRows([...around, screen.footer], o.width + GUTTER) + listed - o.rows;
+  return over > 0 && listed > 1 ? pickerScreen(state, { ...o, visible: Math.max(1, listed - over) }) : screen;
+}
+
+/** The columns of a list row's cursor. */
+const GUTTER = 2;
 
 /** A line cleaned for the terminal; a list row (one with a cursor gutter) is cut to the width so it never wraps. */
 function fitRow(line: Line, width: number | undefined): Line {

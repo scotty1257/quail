@@ -165,12 +165,24 @@ describe('the page fitted to a screen', () => {
     expect(FIXED + help.length + listRows).toBe(40);
   });
 
-  it('shows a long message whole, and leaves out the help when the list would get too little', () => {
-    const { help, message, listRows } = pageLayout(fieldAt('voice.name'), long, 77, 16);
-    expect(message.join(' ')).toBe(long.trim());
-    expect(help).toEqual([]);
-    expect(FIXED + message.length + listRows).toBe(16);
-    expect(pageLayout(fieldAt('voice.name'), long, 77, 40).help).not.toEqual([]);
+  it('shows a long message whole, and leaves out the blank rows and then the help when the list gets too little', () => {
+    const TITLE_AND_KEYS = 2;
+    const roomy = pageLayout(fieldAt('voice.name'), long, 77, 40);
+    expect(roomy.spaced).toBe(true);
+    expect(FIXED + roomy.message.length + roomy.help.length + roomy.listRows).toBe(40);
+    const short = pageLayout(fieldAt('voice.name'), long, 77, 16);
+    expect(short.spaced).toBe(false);
+    expect(short.help).toEqual(roomy.help);
+    expect(TITLE_AND_KEYS + short.message.length + short.help.length + short.listRows).toBe(16);
+    const shorter = pageLayout(fieldAt('voice.name'), long, 77, 12);
+    expect(shorter.message.join(' ')).toBe(long.trim());
+    expect(shorter.help).toEqual([]);
+    expect(TITLE_AND_KEYS + shorter.message.length + shorter.listRows).toBe(12);
+  });
+
+  it('counts the two rows the keys take in a narrow window, also while a value is typed', () => {
+    const { help, listRows } = pageLayout(fieldAt('voice.name'), undefined, 40, 30);
+    expect(1 + 2 + 4 + help.length + listRows).toBe(30);
   });
 
   it('keeps one row of the list on a screen that is too small for the rest', () => {
