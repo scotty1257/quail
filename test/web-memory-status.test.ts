@@ -39,6 +39,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const { root, node } of mounted.splice(0)) {
     await act(async () => root.unmount());
     node.parentNode?.removeChild(node);
@@ -67,6 +68,7 @@ function engine(slow: string) {
         fail = reject;
       });
     }
+    if (method === 'memory.add') return Promise.resolve({ memory: { uid: 'new' } });
     if (method === 'memory.list') return Promise.resolve({ memories: [] });
     if (method === 'memory.profile') return Promise.resolve({ profile: stored });
     if (method === 'memory.people') return Promise.resolve({ people: [] });
@@ -103,7 +105,13 @@ async function page(request: Request) {
     return found;
   };
   const rebuild = () => act(async () => void profileButton().dispatchEvent(new FakeEvent('click', { bubbles: true })));
-  return { node, status, press, rebuild, profileButton };
+  const add = async (fact: string) => {
+    const field = node.querySelector('form')?.querySelector('input') as FakeNode & { value: string };
+    field.value = fact;
+    await act(async () => void field.dispatchEvent(new FakeEvent('input')));
+    await act(async () => void field.closest('form')?.dispatchEvent(new FakeEvent('submit')));
+  };
+  return { node, status, press, rebuild, profileButton, add };
 }
 
 describe("Memory's status line", () => {
@@ -159,6 +167,26 @@ describe("Memory's status line", () => {
     expect(status().textContent).toBe('Undoing the last change…');
     await slow.finish({ notice: 'Undid adding a fact.' });
     expect(status().textContent).toBe('');
+  });
+
+  it('clears the error of an action that failed as the next one starts', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const make = win.document.createElement.bind(win.document);
+    vi.spyOn(win.document, 'createElement').mockImplementation((tag: string) =>
+      Object.assign(make(tag), tag === 'a' ? { click: () => {} } : {}),
+    );
+    const slow = engine('memory.undo');
+    const { node, press, add } = await page(slow.request);
+    const error = () => node.querySelector('[role="alert"]')?.textContent ?? '';
+    for (const next of [() => press('undo'), () => add('Likes tea.'), () => press('export')]) {
+      await press('undo');
+      await slow.fail('The database is locked.');
+      expect(error()).toContain('The database is locked.');
+      await next();
+      expect(error()).toBe('');
+      await slow.finish({ notice: 'Undid saving "Likes tea."' });
+    }
   });
 
   it("shows an undone memory's words as they were saved, never as Markdown", async () => {

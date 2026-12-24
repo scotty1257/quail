@@ -537,7 +537,10 @@ export function MemoryPage({
       episodes: episodes.episodes,
     };
   }, [query]);
+  // Each action clears the error of the one before it as it starts.
+  const clear = () => setError(undefined);
   const act = async (p: Promise<unknown>) => {
+    clear();
     try {
       await p;
       loaded.reload();
@@ -559,6 +562,7 @@ export function MemoryPage({
   const cut = data && cutLine({ shown: data.memories.length, more: data.more, searching: !!query.trim() });
 
   function exportAll() {
+    clear();
     // Asked for again: the loaded list is only the matches while a search is typed, and only what fit in a frame.
     void everyMemory(request)
       .then(download)
@@ -586,10 +590,7 @@ export function MemoryPage({
   // act reloads the page's data after the rebuild, so the new profile shows; a failure lands on the error line.
   const rebuild: ProfileRebuild = {
     pending: rebuildPending,
-    onPress: () => {
-      setError(undefined);
-      void runRebuild(() => act(rebuildProfile(request).then(setNotice)));
-    },
+    onPress: () => void runRebuild(() => act(rebuildProfile(request).then(setNotice))),
   };
 
   return (
@@ -629,7 +630,7 @@ export function MemoryPage({
       </p>
       {/* Plain text, as every other surface shows it: a memory's own `*` or `_` is no markup. */}
       <ResultLine text={notice} />
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} next={() => addField.current} />
+      <ErrorLine text={error} onDismiss={clear} next={() => addField.current} />
       <form
         className="inline-form"
         onSubmit={(e) => {
