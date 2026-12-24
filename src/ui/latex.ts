@@ -610,11 +610,11 @@ function neighbour(all: Piece[], at: number, step: 1 | -1): Neighbour | undefine
   return undefined;
 }
 
-/** Whether the piece before `at` is a sum, an integral or a limit, under any scripts: the ∑ of ∑ᵢ₌₁. */
-function followsBig(all: Piece[], at: number): boolean {
+/** Whether the piece before `at` is of a kind, under any scripts: the ∑ of ∑ᵢ₌₁, the log of log₂. */
+function follows(kind: Kind, all: Piece[], at: number): boolean {
   let i = at - 1;
   while (all[i] && (all[i].kind === 'script' || all[i].kind === 'space' || all[i].text === '')) i--;
-  return all[i]?.kind === 'big';
+  return all[i]?.kind === kind;
 }
 
 /** Whether what comes after a piece is a factor of it, or something done to it (a power, a factorial). */
@@ -660,8 +660,8 @@ function drawn(all: Piece[], at: number): string {
   // Cells inside brackets are a matrix; without them, rows under each other.
   if (kind === 'grid') return before && /[([{⟨|‖]$/.test(before.piece.text) ? apart : text;
   const after = neighbour(all, at, 1);
-  if (kind === 'root') return rootAmong(all[at], before, after);
-  if (kind === 'script') return scriptBefore(all[at], after, followsBig(all, at));
+  if (kind === 'root') return rootAmong(all[at], before, after, follows('function', all, at));
+  if (kind === 'script') return scriptBefore(all[at], after, follows('big', all, at));
   // n log n, not nlog n; -log n and (log n) show where the name starts. Two bars over letters are not one.
   const runsInto = isName(all[at]) ? before && multiplies(before) : text[1] === BAR && before?.piece.text.endsWith(BAR);
   const lead = before?.touching && runsInto ? ' ' : '';
@@ -676,11 +676,11 @@ const runsOn = (name: string, { kind, text }: Piece): boolean =>
   /\p{L}$/u.test(name) && (kind === 'other' || kind === 'text') && /^[\p{L}\d∞∂∇]/u.test(text);
 
 /** A root next to what is before and after it, in parentheses where they would change what it covers. */
-function rootAmong({ text, apart = text }: Piece, before?: Neighbour, after?: Neighbour): string {
+function rootAmong({ text, apart = text }: Piece, before?: Neighbour, after?: Neighbour, ofName = false): string {
   // An index would read as a power of what it touches: x³√y, |x|³√y.
   if (!text.startsWith('√') && before?.touching && isFactorBefore(before)) return `(${text})`;
   // log ((2a)^(1/n)), not log (2a)^(1/n).
-  if (text.startsWith('(') && before?.piece.kind === 'function') return `(${text})`;
+  if (text.startsWith('(') && ofName) return `(${text})`;
   if (!after?.touching) return text;
   const next = after.piece;
   if (next.kind === 'script' || /^[!′%]/.test(next.text)) return `(${text})`;
@@ -712,7 +712,7 @@ function fraction(all: Piece[], at: number): string {
   if (after && (isFactorAfter(after) || starAsTimes(text, after))) return `(${text})`;
   // 2 1/2 is a number, not a product.
   const mixed = /^\d+\/\d+$/.test(text) && before?.piece.kind === 'other' && /\d$/.test(before.piece.text);
-  if (mixed || followsBig(all, at)) return before?.touching ? ` ${text}` : text;
+  if (mixed || follows('big', all, at)) return before?.touching ? ` ${text}` : text;
   if (!before) return text;
   // -(-a/b), not --a/b.
   const signs = /^[-−]/.test(text) && /[-−+±∓·×]\s*$/.test(before.piece.text);

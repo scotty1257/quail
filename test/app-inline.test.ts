@@ -220,13 +220,14 @@ describe('a window made shorter while an answer streams, with --inline', { timeo
     expect(copies.reduce((sum, times) => sum + times - 1, 0)).toBeLessThanOrEqual(moved);
   });
 
-  it('leaves each line once when quail may wipe the scrollback', async () => {
+  it('leaves the scrollback from before quail alone, also when a new width may wipe it', async () => {
+    let moved = 0;
     const copies = await streamed({ preserveScrollback: false }, async (quail) => {
-      const above = quail.resize(24);
-      expect(above).toBeGreaterThan(0);
-      await soon(() => expect(quail.lines().length - 24).toBeLessThan(above));
+      moved = quail.resize(24);
+      await new Promise((ok) => setTimeout(ok, 200)); // the resize settles after 80 ms
+      expect(quail.lines().length - 24).toBeGreaterThanOrEqual(moved);
     });
-    expect(copies).toEqual(items.map(() => 1));
+    expect(copies.reduce((sum, times) => sum + times - 1, 0)).toBeLessThanOrEqual(moved);
   });
 });
 

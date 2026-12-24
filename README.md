@@ -783,7 +783,7 @@ Other settings worth knowing:
 | `ui.notifyStyle` | `"bell"` | `"system"` for a macOS notification with the start of the answer (or what the approval is for), or `"both"`; off macOS `"system"` rings the bell |
 | `ui.links` | `"auto"` | Clickable file paths in terminals that support them (`"on"`, `"off"`) |
 | `ui.background` | `"auto"` | `"light"` / `"dark"` to choose the palette yourself |
-| `ui.preserveScrollback` | `true` | inline mode: a resize keeps what your terminal held before quail (the transcript may then repeat above); `false` wipes the scrollback |
+| `ui.preserveScrollback` | `true` | inline mode: when the window gets wider or narrower, quail draws the transcript again and keeps what your terminal held before (the transcript may then repeat above); `false` wipes the scrollback |
 | `telemetryDays` | `90` | Days of local telemetry to keep (0 = forever) |
 | `checkpointDays` | `30` | Checkpoints of projects untouched this long are deleted (0 = never) |
 | `maxSteps` | `30` | Model steps in one turn before quail stops; say "continue" to keep going |

@@ -274,6 +274,9 @@ describe('latexToUnicode', () => {
     expect(latexToUnicode('x^3\\sqrt{y}')).toBe('x³ √y');
     expect(latexToUnicode('7\\sqrt[q]{7}')).toBe('7(7^(1/q))');
     expect(latexToUnicode('\\sqrt[q]{y}^2')).toBe('(y^(1/q))²');
+    // A name's own script stands between it and the root.
+    expect(latexToUnicode('\\log_2 \\sqrt[q]{2a}')).toBe('log₂ ((2a)^(1/q))');
+    expect(latexToUnicode('\\log_2 \\sqrt[q]{y}')).toBe('log₂ y^(1/q)');
   });
 
   it('keeps a minus in a numerator apart from the sign before it', () => {

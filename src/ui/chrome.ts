@@ -84,21 +84,16 @@ export function useTerminalChrome({
   // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
   // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
   // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
-  // A shorter window pushes rows of the live frame into the scrollback, where only wiping it takes them out again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: onResize and reprint change every render; re-subscribing would cancel the debounce timer
   useEffect(() => {
     if (!enabled || !stdout.isTTY) return;
     let lastCols = stdout.columns;
-    let lastRows = stdout.rows;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resized = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        const rewrapped = stdout.columns !== lastCols;
-        const pushed = stdout.rows < lastRows && !fullscreen && !ui.preserveScrollback;
+        if (stdout.columns === lastCols) return;
         lastCols = stdout.columns;
-        lastRows = stdout.rows;
-        if (!rewrapped && !pushed) return;
         // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
         if (fullscreen) return onResize();
         stdout.write(resizeClear(ui.preserveScrollback));
