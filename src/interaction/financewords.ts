@@ -15,6 +15,7 @@ import {
   formatBig,
   formatPrice,
   marketZone,
+  type PriceSeries,
   type Quote,
 } from './finance';
 
@@ -176,16 +177,23 @@ export interface LowAndHigh {
   high: number;
 }
 
+/** Whether a series' first point is from a year before its second's, on the calendar of the quote's market. */
+function startsLastYear(q: Pick<Quote, 'zone'>, { t }: PriceSeries): boolean {
+  const zone = marketZone(q);
+  return Number(yearIn(t[0] * 1000, zone)) < Number(yearIn(t[1] * 1000, zone));
+}
+
 /**
  * The lowest and highest price of a range: the day's own on `1d` when both are known, else its closes'. A `ytd` series
  * starts at last year's final close, which the change is measured from but which is no price of this year, so it is left
- * out while two or more are left.
+ * out while two or more are left. The series of a share listed this year has no such close, and keeps its first.
  */
 export function lowAndHigh(q: Quote, range: FinanceRange): LowAndHigh | undefined {
   if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
-  const all = q.series.find((s) => s.range === range)?.c;
-  const closes = range === 'ytd' && all && all.length > 2 ? all.slice(1) : all;
-  return closes?.length ? { low: Math.min(...closes), high: Math.max(...closes) } : undefined;
+  const series = q.series.find((s) => s.range === range);
+  if (!series) return undefined;
+  const closes = range === 'ytd' && series.c.length > 2 && startsLastYear(q, series) ? series.c.slice(1) : series.c;
+  return closes.length ? { low: Math.min(...closes), high: Math.max(...closes) } : undefined;
 }
 
 /** The 52-week range, or undefined when an end is missing or there is nothing between them. */

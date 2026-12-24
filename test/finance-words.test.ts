@@ -218,14 +218,29 @@ describe('the lowest and highest', () => {
     expect(lowAndHigh(apple, '5y')).toBeUndefined();
   });
 
+  /** A New York share's closes for this year, each stamped at the open of its day. */
+  const ytd = (days: Record<string, number>, zone = 'America/New_York'): Quote => {
+    const t = Object.keys(days).map((day) => Date.parse(day.includes('T') ? day : `${day}T14:30:00Z`) / 1000);
+    return { ...apple, zone, series: [{ range: 'ytd', t, c: Object.values(days) }] };
+  };
+
   it("leave out last year's final close, which this year's change is measured from", () => {
-    const ytd = (c: number[]) => ({ ...apple, series: [{ range: 'ytd' as const, t: c.map((_, i) => i), c }] });
-    expect(lowAndHigh(ytd([365, 370, 380]), 'ytd')).toEqual({ low: 370, high: 380 });
-    expect(lowAndHigh(ytd([400, 370, 380]), 'ytd')).toEqual({ low: 370, high: 380 });
-    // Two points leave only one after it, which is no span.
-    expect(lowAndHigh(ytd([365, 370]), 'ytd')).toEqual({ low: 365, high: 370 });
+    const from = (base: number) => ytd({ '2025-12-31': base, '2026-01-02': 370, '2026-01-05': 380 });
+    expect(lowAndHigh(from(365), 'ytd')).toEqual({ low: 370, high: 380 });
+    expect(lowAndHigh(from(400), 'ytd')).toEqual({ low: 370, high: 380 });
+    // On the year's first session there is only one close after it, which is no span.
+    expect(lowAndHigh(ytd({ '2025-12-31': 365, '2026-01-02': 370 }), 'ytd')).toEqual({ low: 365, high: 370 });
     // Any other range starts with a close of its own.
     expect(lowAndHigh(apple, '1y')).toEqual({ low: 266.69, high: 342.43 });
+  });
+
+  it('keep the first close of a share listed this year, by the calendar of its market', () => {
+    const listed = ytd({ '2026-03-10': 20, '2026-03-11': 25, '2026-03-12': 30 });
+    expect(lowAndHigh(listed, 'ytd')).toEqual({ low: 20, high: 30 });
+    // 10:00 on 1 January in Sydney is still 31 December in UTC.
+    const newYear = { '2025-12-31T23:00:00Z': 20, '2026-01-01T23:00:00Z': 25, '2026-01-04T23:00:00Z': 30 };
+    expect(lowAndHigh(ytd(newYear, 'Australia/Sydney'), 'ytd')).toEqual({ low: 20, high: 30 });
+    expect(lowAndHigh(ytd(newYear, 'UTC'), 'ytd')).toEqual({ low: 25, high: 30 });
   });
 
   it('of a year need both ends, with something between them', () => {
