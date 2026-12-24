@@ -558,8 +558,13 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   docs/superpowers/plans/2026-12-23-finance-cards.md.
   1. [x] Payload and reader; Yahoo client and symbol lookup; engine path and protocol; the two tools and the prompts;
      terminal card; web card (variant B of the mockups); shared wording and the market's time zone.
-  2. [ ] Tried for real on Ornith-35B in the terminal, quail web and Quail.app: it picks `quote` or `company` unprompted,
-     passes the name as said, picks a sensible range, and does not repeat the card's numbers.
+  2. [x] Tried for real with `quail ask` on Ornith-35B and Qwen4-35B (2026-12-24): both pick `quote` or `company`
+     unprompted with a sensible range, and answer a price or a P/E in a sentence or two. It took two prompt changes:
+     the search decision puts market questions under a first rule (as a clause, Ornith searched for every price, and
+     `grounding = "always"` outweighed it), and the tool result's last line asks for a short answer (the old one
+     made Ornith describe the card). A comparison still gets a long answer with a table.
+  2b. [ ] Seen in the terminal app, quail web and Quail.app with a model driving (the page cards were checked in a
+     browser from live payloads, without a model).
   3. [ ] Later, if Yahoo proves flaky: a keyed provider (Finnhub or FMP) for company figures.
 
 - [ ] **An iPhone app** (2026-12-23, owner request, outside the 1.0 list below). A SwiftUI shell in `ios/` around quail
