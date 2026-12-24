@@ -47,7 +47,7 @@ function linesAround(text: string, piped: string): string | undefined {
  * enough that no statement gets through, and a common one ("in the") only means that less counts as typed.
  */
 function sharesWords(piped: string, text: string): boolean {
-  const words = (s: string) => s.toLowerCase().match(WORD) ?? [];
+  const words = (s: string): string[] => s.toLowerCase().match(WORD) ?? [];
   const pairs = (all: string[]) => all.slice(1).map((word, i) => `${all[i]} ${word}`);
   const before = words(piped);
   const after = words(text);
