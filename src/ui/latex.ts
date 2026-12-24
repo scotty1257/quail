@@ -508,6 +508,30 @@ function term(s: string): string {
   return OPERATOR.test(t.replace(/^[-−]/, '')) ? `(${t})` : t;
 }
 
+/** The raised characters a root's argument can end in; the prime and the asterisk are marks, not powers. */
+const RAISED = new Set(Object.values(SUPERSCRIPT).filter((c) => c !== '*' && c !== '′'));
+
+/** Whether text ends in a power: a raised character, `^x`, or the `^(…)` a power with no raised form is drawn as. */
+function endsInPower(t: string): boolean {
+  if (RAISED.has(t.at(-1) ?? '') || /\^.$/u.test(t)) return true;
+  if (!t.endsWith(')')) return false;
+  let depth = 0;
+  for (let i = t.length - 1; i >= 0; i--) {
+    if (t[i] === ')') depth++;
+    else if (t[i] === '(' && --depth === 0) return t[i - 1] === '^';
+  }
+  return false;
+}
+
+/**
+ * A root's argument. One ending in a factorial or a power takes parentheses too: √4! is the root of 4 then its
+ * factorial, and √2³ the root of 2 then cubed, so the root of the whole has to say so.
+ */
+function radicand(s: string): string {
+  const t = term(s);
+  return t.endsWith('!') || endsInPower(t) ? `(${t})` : t;
+}
+
 /** A command, the reader just past its backslash. `spacing` applies LaTeX's rule for the space that ends its name. */
 function command(r: Reader, spacing = true): string {
   if (r.done) return '';
@@ -570,7 +594,7 @@ function withArguments(name: string, r: Reader): string | undefined {
   if (name === 'sqrt') {
     const index = optional(r);
     const root = index === undefined ? '' : script('^', index).replace(/^\^/, '');
-    return `${root}√${term(argument(r))}`;
+    return `${root}√${radicand(argument(r))}`;
   }
   if (name === 'mathbb') return [...argument(r)].map((c) => BLACKBOARD[c] ?? c).join('');
   if (TEXT.has(name)) return verbatim(r);

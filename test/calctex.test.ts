@@ -127,14 +127,40 @@ describe('stacking a division', () => {
     expect(calcTex('sqrt(1 / 2 / 3) / 4')).toBe('\\sqrt{\\frac{\\frac{1}{2}}{3}} / 4');
   });
 
+  it.each([
+    ['sqrt(4)!', '√4!', 'sqrt(4!)', '√(4!)'],
+    ['sqrt(2^3)^2', '√(2³)²', 'sqrt(2^32)', '√(2³²)'],
+    ['cbrt(-8)^2', '³√-8²', 'cbrt(-8^2)', '³√(-8²)'],
+    ['sqrt(sqrt(4)!)^3^3', '√(√4!)^(3³)', 'sqrt(sqrt(4)!^3^3)', '√(√4!^(3³))'],
+  ])('tells %s from its twin with the root round more', (outer, outerLine, inner, innerLine) => {
+    expect(latexToUnicode(calcTex(outer))).toBe(outerLine);
+    expect(latexToUnicode(calcTex(inner))).toBe(innerLine);
+  });
+
   /** The terminal's line back in the calculator's notation, so both can be worked out and compared. */
-  const workedOut = (line: string) =>
-    evaluate(
-      line
-        .replace(/\bmod\b/g, '%')
-        .replace(/²/g, '^2')
-        .replace(/³/g, '^3'),
-    );
+  const workedOut = (line: string) => {
+    let sum = line
+      .replace(/\bmod\b/g, '%')
+      .replace(/³√/g, 'cbrt')
+      .replace(/√/g, 'sqrt')
+      .replace(
+        /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/g,
+        (run) => `^(${[...run].map((c) => '0123456789+-'['⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'.indexOf(c)]).join('')})`,
+      );
+    // A root with no parentheses takes only the number, or the root, straight after it. Innermost first.
+    const bare = /(?:sqrt|cbrt)(?!\()/g;
+    for (let found = [...sum.matchAll(bare)].at(-1); found; found = [...sum.matchAll(bare)].at(-1)) {
+      const from = found.index + found[0].length;
+      const operand = /^-?(?:\d+|sqrt\(|cbrt\()/.exec(sum.slice(from))?.[0] ?? '';
+      let to = from + operand.length;
+      for (let depth = operand.endsWith('(') ? 1 : 0; depth > 0 && to < sum.length; to++) {
+        if (sum[to] === '(') depth++;
+        if (sum[to] === ')') depth--;
+      }
+      sum = `${sum.slice(0, from)}(${sum.slice(from, to)})${sum.slice(to)}`;
+    }
+    return evaluate(sum);
+  };
 
   /** A repeatable random number below `n`. */
   let seed = 7;
@@ -143,18 +169,38 @@ describe('stacking a division', () => {
     return seed % n;
   };
   const random = (depth: number): string => {
-    if (depth === 0 || below(3) === 0) return String(1 + below(9));
-    if (below(8) === 0) return `-${random(depth - 1)}`;
+    if (depth === 0 || below(3) === 0) return below(8) === 0 ? `${1 + below(4)}!` : String(1 + below(9));
+    const shape = below(16);
+    if (shape === 0) return `-${random(depth - 1)}`;
+    if (shape === 1) return `sqrt(${random(depth - 1)})`;
+    if (shape === 2) return `cbrt(${random(depth - 1)})`;
+    if (shape === 3) return `${random(depth - 1)}^${1 + below(3)}`;
+    if (shape === 4) return `(${random(depth - 1)})!`;
+    if (shape === 5) return `${['sqrt(4)', 'sqrt(9)', 'cbrt(8)'][below(3)]}!`;
     const inner = `${random(depth - 1)} ${['+', '-', '*', '/', '/', '/', '%'][below(7)]} ${random(depth - 1)}`;
     return below(2) === 0 ? `(${inner})` : inner;
   };
 
+  const worked = (expression: string) => {
+    try {
+      return evaluate(expression);
+    } catch {
+      return undefined;
+    }
+  };
+
   it('reads in the terminal as the same sum it was', () => {
-    for (let i = 0; i < 2000; i++) {
+    let compared = 0;
+    for (let i = 0; i < 6000; i++) {
       const expression = random(5);
+      const value = worked(expression);
+      // A factorial of a fraction and the root of a negative have no value to compare.
+      if (value === undefined) continue;
+      compared++;
       const tex = calcTex(expression);
       expect(() => typeset(tex), expression).not.toThrow();
-      expect(workedOut(latexToUnicode(tex)), `${expression} read as ${latexToUnicode(tex)}`).toBe(evaluate(expression));
+      expect(workedOut(latexToUnicode(tex)), `${expression} read as ${latexToUnicode(tex)}`).toBe(value);
     }
-  }, 30_000);
+    expect(compared).toBeGreaterThan(2000);
+  }, 60_000);
 });
