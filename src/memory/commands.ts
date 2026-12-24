@@ -17,13 +17,17 @@ import {
   undoLastEvent,
   undoNewest,
 } from '../store/memory';
+import { literalMarkdown } from '../util/literalmarkdown';
 import { entitiesWithCounts } from './classify';
 import { searchEpisodes } from './episodes';
 import { recall } from './index';
 import { PROFILE_SECTIONS, type Profile, rebuildProfile, storedProfile } from './profile';
 import { syncMemory, syncSummary } from './sync';
 
-/** What a /memory subcommand produced: Markdown for the transcript, or a one-line notice. */
+/**
+ * What a /memory subcommand produced: Markdown for the transcript, or a one-line notice. What the owner or a model wrote
+ * is put in the Markdown with literalMarkdown, so that it shows as it was saved; a notice is plain text.
+ */
 export interface MemoryCommandResult {
   markdown?: string;
   notice?: { text: string; tone: 'ok' | 'info' | 'error' };
@@ -88,7 +92,9 @@ function list(at: ReadIn): MemoryCommandResult {
   const groups = MEMORY_KINDS.flatMap((kind) => {
     const of = records.filter((r) => r.kind === kind);
     if (!of.length) return [];
-    return [`**${title(kind)}**\n${of.map((r) => `- ${r.text} \`#${r.id}\`${provenance(r)}`).join('\n')}`];
+    return [
+      `**${title(kind)}**\n${of.map((r) => `- ${literalMarkdown(r.text)} \`#${r.id}\`${provenance(r)}`).join('\n')}`,
+    ];
   });
   if (all.length > LISTED)
     groups.push(
@@ -107,11 +113,11 @@ async function search(c: Config, q: string, at: ReadIn): Promise<MemoryCommandRe
   const past = searchEpisodes(q, 5);
   if (!facts.length && !past.length) return info(`Nothing about "${q}".`);
   const parts = [];
-  if (facts.length) parts.push(facts.map((m) => `- ${m.text} \`#${m.id}\``).join('\n'));
+  if (facts.length) parts.push(facts.map((m) => `- ${literalMarkdown(m.text)} \`#${m.id}\``).join('\n'));
   if (found.length > MATCHES) parts.push(`_These are the ${MATCHES} closest. Add a word to narrow it down._`);
   if (past.length)
     parts.push(
-      `**Past conversations**\n${past.map((e) => `- \`${e.sessionId.slice(0, 8)}\` ${e.title} — ${e.summary} _(${day(e.at)})_`).join('\n')}`,
+      `**Past conversations**\n${past.map((e) => `- \`${e.sessionId.slice(0, 8)}\` ${literalMarkdown(e.title)} — ${literalMarkdown(e.summary)} _(${day(e.at)})_`).join('\n')}`,
     );
   return { markdown: parts.join('\n\n') };
 }
@@ -129,7 +135,7 @@ function history(arg: string | undefined, at: ReadIn): MemoryCommandResult {
   if (!r) return error(`No memory ${arg ?? ''}. ${shown(at)}`.replace('  ', ' '));
   const lines = recordHistory(r.uid).map(
     (e) =>
-      `- ${day(e.at)} ${OP_WORDS[e.op]}: ${e.record.text}${e.origin !== deviceName() ? ` _(on ${e.origin})_` : ''}`,
+      `- ${day(e.at)} ${OP_WORDS[e.op]}: ${literalMarkdown(e.record.text)}${e.origin !== deviceName() ? ` _(on ${literalMarkdown(e.origin)})_` : ''}`,
   );
   return { markdown: `**History of #${r.id}**\n${lines.join('\n')}` };
 }
@@ -210,14 +216,18 @@ function undoChangeTo(r: MemoryRecord, at: ReadIn): MemoryCommandResult {
 export function profileMarkdown(p: Profile | undefined, at: ReadIn = 'conversation'): string {
   if (!p)
     return `_No profile yet. quail builds one once it knows a few things about you (\`${typed(at, 'profile rebuild')}\`)._`;
-  const lines = PROFILE_SECTIONS.filter((k) => p.sections[k]).map((k) => `- **${title(k)}**: ${p.sections[k]}`);
+  const lines = PROFILE_SECTIONS.filter((k) => p.sections[k]).map(
+    (k) => `- **${title(k)}**: ${literalMarkdown(p.sections[k] ?? '')}`,
+  );
   return `**About you** _(built ${day(p.builtAt)})_\n\n${lines.join('\n') || '_Empty._'}`;
 }
 
 function people(): MemoryCommandResult {
   const all = entitiesWithCounts();
   if (!all.length) return info('No people or things named in memories yet.');
-  const lines = all.map((e) => `- ${e.name} _(${e.kind}, ${e.memories} ${e.memories === 1 ? 'memory' : 'memories'})_`);
+  const lines = all.map(
+    (e) => `- ${literalMarkdown(e.name)} _(${e.kind}, ${e.memories} ${e.memories === 1 ? 'memory' : 'memories'})_`,
+  );
   return { markdown: `**People and things**\n\n${lines.join('\n')}` };
 }
 
