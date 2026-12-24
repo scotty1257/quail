@@ -482,6 +482,13 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - On the page, Enter in an empty message box does nothing, Enter after a command and a new line sends every line, `/help` lists the page's own keys, and an empty model list says how to get a model.
 - `/copy` on the page says it copied only when the browser allowed it, and says so when it refused.
 - Today's briefing shows that it is working from the moment you press it, and Stop ends it.
+- In the app, a document that can't be saved keeps your text and says why, and Retry saves it. Saving no longer changes the line endings of lines you didn't touch.
+- In the app, a document that starts with a byte-order mark shows properly, a read-only file asks before it is replaced, and a file opened through a link doesn't open twice. New windows no longer open exactly on top of each other.
+- Changing the theme in one window or browser tab changes the others at once.
+- In the app, `/connect` opens Settings at Keys, and Health names Quail when a macOS permission is off. If a conversation's folder has been deleted, the terminal pane and the checkpoint warning say so.
+- Ctrl-C or `kill` saves every conversation and quits the app without a question.
+- In the app's terminal, several pasted lines wait for Return, only ⌘C and Edit ▸ Copy change your clipboard, and copied text keeps its columns.
+- The app's terminal keeps running, with its scrollback, while you look at another page. Closing the pane or the window, or quitting, asks first while a command runs.
 
 ## [0.4.0] - 2026-12-11
 
