@@ -81,6 +81,8 @@ export interface FileHistory {
   conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]>;
   /** Put the files back as they were at `cp`, leaving `keep` as they are. */
   restore(cp: Checkpoint, opts?: { keep?: string[] }): Promise<Restored>;
+  /** Call after /export wrote the file at `path`: a restore leaves it alone while it is as written (see Checkpoints). */
+  noteExport(path: string): void;
   /** Whether quail's own tool calls changed any file since `cp`; what changed outside quail does not count. */
   changedByQuail(cp: Checkpoint): Promise<boolean>;
   /** The patch from `cp` to the files as they are now (/diff). */
@@ -218,6 +220,10 @@ class ProjectHistory implements FileHistory {
     return this.need().restore(cp, opts);
   }
 
+  noteExport(path: string) {
+    this.cps?.noteExport(path);
+  }
+
   async changedByQuail(cp: Checkpoint) {
     const { changed, conflicts } = await this.need().planRestore(cp);
     const outside = new Set(conflicts);
@@ -303,6 +309,10 @@ class ForwardedHistory implements FileHistory {
 
   restore(): never {
     return this.planRestore();
+  }
+
+  noteExport(path: string) {
+    this.parent.noteExport(path);
   }
 
   changedByQuail(): never {

@@ -158,6 +158,8 @@ export class Checkpoints {
   private adopted = new Set<string>();
   /** The files a file tool is about to replace, by path: which file each was (see recordOnDisk and noteWritten). */
   private replacing = new Map<string, string>();
+  /** The files the owner wrote with /export, by project path: a hash of each as it was written (see noteExport). */
+  private exports = new Map<string, string>();
   /**
    * The git work in progress. Every public step queues behind it: most of them stage (`git add -A`), and two at once
    * fight over the shadow index's lock. settle() runs in the background after a turn, so /diff or /rewind straight
@@ -1217,6 +1219,33 @@ export class Checkpoints {
   }
 
   /**
+   * Call after /export wrote the file at `abs`. While it still holds what /export wrote, a rewind or a retry leaves it
+   * where it is and has nothing to ask about it: the owner asked for that file, and no turn made it.
+   */
+  noteExport(abs: string): void {
+    const rel = projectPath(this.cwd, abs);
+    const hash = rel && this.hashOnDisk(rel);
+    if (rel && hash) this.exports.set(rel, hash);
+  }
+
+  /** Whether the file at this project-relative path is an export nobody has changed since. */
+  private isExport(rel: string): boolean {
+    const exported = this.exports.get(rel);
+    return exported !== undefined && exported === this.hashOnDisk(rel);
+  }
+
+  /** A hash of the file's bytes, or undefined when it can't be read. */
+  private hashOnDisk(rel: string): string | undefined {
+    try {
+      return createHash('sha256')
+        .update(readFileSync(join(this.cwd, rel)))
+        .digest('hex');
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * What rewinding to `cp` would change (as changedSince lists it) and which of those paths were changed outside
    * quail since: after a turn ended, or between turns (before a later checkpoint was taken). Those are the conflicts
    * the user must see before anything is overwritten. A git failure throws, so the caller restores nothing.
@@ -1229,7 +1258,7 @@ export class Checkpoints {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
     // What the rewind leaves alone it can't overwrite, so there is nothing to ask about there.
-    const touched = changes.filter((c) => !inUntouched(c.path, untouched));
+    const touched = changes.filter((c) => !inUntouched(c.path, untouched) && !this.isExport(c.path));
     const changed = touched.map(statusLine);
     const rewinding = touched.map((c) => c.path);
     const at = this.list.indexOf(cp);
@@ -1303,8 +1332,9 @@ export class Checkpoints {
   private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
     const changes = await this.changesNow(cp);
     const untouched = await this.untouchedBy(cp, changes);
-    const guarded = changes.filter((c) => inUntouched(c.path, untouched)).map((c) => c.path);
-    const changed = changes.filter((c) => !inUntouched(c.path, untouched)).map(statusLine);
+    const left = changes.filter((c) => inUntouched(c.path, untouched) || this.isExport(c.path));
+    const guarded = new Set(left.map((c) => c.path));
+    const changed = changes.filter((c) => !guarded.has(c.path)).map(statusLine);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
     await this.git([
       'commit',

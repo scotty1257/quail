@@ -25,6 +25,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     model: 'small',
     config: structuredClone(DEFAULTS),
     conversation: Conversation.load(),
+    history: { noteExport: vi.fn() },
     ...session,
   } as unknown as Session;
   const host: SlashHost = {

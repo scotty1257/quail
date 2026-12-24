@@ -145,6 +145,7 @@ export function commandHostFor(
       const file = resolvePath(session.cwd, name);
       try {
         writeFileSync(file, text);
+        session.history.noteExport(file);
         h.notice(`Saved ${tildify(file)}`, 'ok');
       } catch (e) {
         h.notice(saveFailure(file, e), 'error');
