@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { lstat, readdir, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
@@ -293,8 +294,11 @@ export const grepTool = defineTool({
     const blocked = blockedFiles(ctx);
     const args = ['--json', '-m', String(PER_FILE_CAP + 1)];
     if (glob) args.push(`--glob=${glob}`);
+    const inRepo = inGitRepo(target);
+    if (!inRepo) args.push(...OUTSIDE_GIT_FLAGS); // after the model's glob: the last glob that matches wins
+    const nothingNote = inRepo ? HIDDEN_NOTE : OUTSIDE_GIT_NOTE;
     const search = (flags: string[]) =>
-      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked);
+      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked, nothingNote);
     // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
     // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
     const withCaseRetry = async (flags: string[]) => {
@@ -318,6 +322,26 @@ export const grepTool = defineTool({
   },
 });
 
+/**
+ * Whether `abs` is in a git repository, told as rg tells it: by a .git in the folder or one above it (a file, not a
+ * folder, in a worktree).
+ */
+function inGitRepo(abs: string): boolean {
+  let dir = realTarget(abs) ?? abs;
+  while (!existsSync(join(dir, '.git'))) {
+    if (dir === dirname(dir)) return false;
+    dir = dirname(dir);
+  }
+  return true;
+}
+
+/**
+ * How rg searches outside a git repository. There it ignores .gitignore unless told not to, and filled the results
+ * with matches in node_modules (#322); the folders list_dir skips are skipped too, since many such projects have no
+ * .gitignore. In a repository .gitignore alone decides: a build folder that is tracked is source.
+ */
+const OUTSIDE_GIT_FLAGS = ['--no-require-git', ...[...IGNORED].map((name) => `--glob=!${name}`)];
+
 /** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
 const PLAIN_TEXT_NOTE = "Searched as plain text: the pattern isn't a valid regex.";
 
@@ -337,13 +361,14 @@ const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e),
 /**
  * Runs rg with `args` and formats its matches as file:line:text, leaving out files the deny or ask rules cover. The
  * first search and the plain-text retry both come through here, so their filtering can't differ. Rejects when rg fails
- * (exit 1 means no matches, not a failure).
+ * (exit 1 means no matches, not a failure). `nothingNote` follows "No matches.": it says what wasn't searched.
  */
 async function searchWithRg(
   args: string[],
   target: string,
   ctx: { cwd: string; signal: AbortSignal },
   blocked: ReturnType<typeof blockedFiles>,
+  nothingNote: string,
 ) {
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
@@ -381,7 +406,7 @@ async function searchWithRg(
       .filter((p) => !blocked.test(p))
       .map((p) => shownPath(ctx.cwd, p)),
   );
-  if (!lines.length) return { output: `No matches.\n${HIDDEN_NOTE}${skipped}${blocked.note()}`, summary: 'no matches' };
+  if (!lines.length) return { output: `No matches.\n${nothingNote}${skipped}${blocked.note()}`, summary: 'no matches' };
   const cut = cutNote(lines.length, overCap, stopped, dropped);
   return {
     output: truncate(lines.slice(0, TOTAL_CAP).join('\n'), 15000) + cut + skipped + blocked.note(),
@@ -519,6 +544,10 @@ function runRg(
  * "No matches." alone reads as proof the text isn't in the project.
  */
 const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give their path to search them.";
+
+/** HIDDEN_NOTE for a search outside a git repository, which skips more (OUTSIDE_GIT_FLAGS). */
+const OUTSIDE_GIT_NOTE =
+  "Hidden folders, .gitignore'd files, and folders like node_modules, dist and build were skipped; give their path to search them.";
 
 /**
  * The files rg could not read, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
