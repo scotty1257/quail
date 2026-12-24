@@ -428,6 +428,8 @@ describe('more ways to write to a system path (#505)', () => {
     'npx tailwindcss -i in.css -o out.css',
     'npx tsc --outDir dist -p /usr/share/x',
     'grep -o /usr/bin a.txt',
+    'nm -o /usr/lib/libz.dylib',
+    'strings -o /usr/bin/ls',
     'nohup grep -o /usr/bin a.txt',
     'X=1 grep -o "$p" /etc/hosts',
     'ls -o /usr/bin',

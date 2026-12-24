@@ -40,6 +40,7 @@ const FILES = {
   'bad/writes': 'cp x .env.local\n. ./.env.local\n',
   'where.sh': 'D=/etc\n',
   'home.sh': 'HOME=.\n',
+  'split.sh': 'export "NVM_""DIR=./x"\n',
   'linked.sh': 'A=1\n',
 };
 
@@ -177,6 +178,7 @@ describe("nvm's own way to load itself", () => {
     'source $NVM_DIR/nvm.sh && nvm use',
     'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"; nvm use 22 && npm test',
     'export NVM_DIR=$HOME/.nvm; . "$NVM_DIR/nvm.sh"',
+    'export NVM_DIR=~/.nvm && . ~/.nvm/nvm.sh && nvm use 20',
   ])('%j runs', (command) => {
     expect(asks(command)).toBeUndefined();
   });
@@ -188,6 +190,11 @@ describe("nvm's own way to load itself", () => {
     ". '$NVM_DIR/nvm.sh'",
     'HOME=.; NVM_DIR=$HOME/.nvm; . "$NVM_DIR/nvm.sh"',
     '. "$NVM_DIR/other.sh"',
+    // The name is only whole once the shell has taken the quotes away.
+    'export "NVM_""DIR=./x"; . "$NVM_DIR/nvm.sh"',
+    'export "HO""ME=."; . ~/.nvm/nvm.sh',
+    'export "HO""ME=/tmp"; source ~/proj/.env',
+    'source split.sh; . "$NVM_DIR/nvm.sh"',
     '. "$X/nvm.sh"',
     'cp x ~/.nvm/nvm.sh; . "$NVM_DIR/nvm.sh"',
   ])('%j asks', (command) => {

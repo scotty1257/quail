@@ -1193,6 +1193,12 @@ function mayChangeFirst(line: ShellLine, source: Command, real: string, cwd: str
   });
 }
 
+/**
+ * HOME or NVM_DIR given another folder, by the word the shell sees: the checks on the text miss `"NVM_""DIR=x"`. Then
+ * `~/x` and `$NVM_DIR/nvm.sh` are other files than quail reads.
+ */
+const MOVES_HOME = /^(?:HOME|NVM_DIR)\b(?!=(?:~|\$HOME)\/\.nvm$)/;
+
 /** The project file a command loads, by its real path, or undefined when quail can't tell which file that is. */
 function loadedFile({ argv, raw }: Command, text: string, cwd: string, root: string): string | undefined {
   // A word after the file is `$1` in it.
@@ -1233,6 +1239,7 @@ function loadedText(typed: string, cwd: string, root: string): string | undefine
   // `texts` grows as files are found.
   for (const text of texts) {
     const line = parseShellLine(text);
+    if (line.commands.some(({ argv }) => argv.some((word) => MOVES_HOME.test(word)))) return;
     const sources = line.commands.filter(({ argv }) => loadsFile(argv));
     if (sources.length > MAX_LOADS) return;
     for (const source of sources) {
@@ -1407,6 +1414,7 @@ const OUTPUT = /^(?:--?out[A-Za-z-]*=?|-o=?|--o(?:=|$))(.*)$/;
  */
 const OTHER_OUTPUT = new Set([
   ...['grep', 'egrep', 'fgrep', 'zgrep', 'rg', 'ag', 'ack', 'find', 'ls', 'ps', 'top', 'pgrep', 'lsof'],
+  ...['nm', 'strings', 'od', 'column'],
   ...['echo', 'printf', 'test', '[', '[[', 'set', 'shopt', 'ssh', 'scp', 'sftp', 'sshfs', 'mount', 'chown'],
   ...['unzip', 'tar', 'bsdtar', 'install', 'rsync', 'make', 'git', 'docker', 'podman', 'kubectl'],
 ]);
