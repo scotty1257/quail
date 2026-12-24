@@ -146,6 +146,35 @@ describe('a conversation that waits for its owner', () => {
     expect(p.shown).toHaveLength(2);
   });
 
+  it('stops counting when the server restarts, which ends the turn that waited', async () => {
+    const p = page({ hidden: false });
+    await p.to('ready');
+    await p.hear('open', approval());
+    await p.wait('open', true);
+    expect(p.counts.at(-1)).toBe(1);
+    // The new server runs nothing, and no frame says that the approval ended.
+    await p.to('offline');
+    p.engine.running = [];
+    await p.to('ready');
+    expect(p.counts.at(-1)).toBe(0);
+    await p.hear('open', approval({ decisionId: 'next' }));
+    await p.wait('open', true);
+    expect(p.counts.at(-1)).toBe(1);
+  });
+
+  it.each<{ how: string; states: ConnectionState[] }>([
+    { how: 'here', states: ['signedOut'] },
+    { how: 'by another device', states: ['offline', 'connecting', 'signedOut'] },
+  ])('stops counting when the owner is signed out $how', async ({ states }) => {
+    const p = page({ hidden: false });
+    await p.to('ready');
+    await p.hear('open', approval());
+    await p.wait('open', true);
+    expect(p.counts.at(-1)).toBe(1);
+    for (const state of states) await p.to(state);
+    expect(p.counts.at(-1)).toBe(0);
+  });
+
   it('is announced after the reconnect when the connection dropped as it was asked about', async () => {
     const p = page();
     await p.to('ready');
