@@ -48,6 +48,25 @@ describe('an Enter held down', () => {
     expect([await acts(), await acts(true)]).toEqual([true, true]);
   });
 
+  it('does not reach a handler that acts on Enter itself, as the model picker does', async () => {
+    const picked = vi.fn();
+    const list = createElement('input', {
+      key: 'Filter',
+      'aria-label': 'Filter',
+      readOnly: true,
+      onKeyDown: (e: { key: string }) => e.key === 'Enter' && picked(),
+    });
+    await show(part({ next: 'Filter' }), list);
+    page.controls('Inside')[0].focus();
+    await page.key('Enter');
+    await show(null, list);
+    expect(page.focused()).toBe('Filter');
+    await page.key('Enter', true);
+    expect(picked).not.toHaveBeenCalled();
+    await page.key('Enter');
+    expect(picked).toHaveBeenCalledOnce();
+  });
+
   it('on Dismiss sends nothing from the field that takes the focus', async () => {
     const line = (text?: string) =>
       createElement(ErrorLine, {

@@ -28,7 +28,11 @@ export function keepHeldEnter(page: Pick<Window, 'addEventListener'>): void {
     (key) => {
       if (key.key !== 'Enter') return;
       if (!key.repeat) pressedOn = key.target;
-      else if (key.target !== pressedOn) key.preventDefault();
+      else if (key.target !== pressedOn) {
+        key.preventDefault();
+        // A handler that acts on Enter itself (a model picker's, the terminal's) would not look at that.
+        key.stopImmediatePropagation();
+      }
     },
     true,
   );
