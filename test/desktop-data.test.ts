@@ -7,7 +7,7 @@ import { type DataContext, serveData } from '../src/engine/data';
 import { type HubConnection, SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
 import { MAX_FRAME_BYTES } from '../src/engine/protocol/version';
-import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, localBaseUrl, localProvider, remoteModel, setProviders } from '../src/llm/providers';
 import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
@@ -554,6 +554,44 @@ describe('settings', () => {
     await result('config.set', { key: 'userName', value: ' Ann Lee ' });
     expect(readFileSync(configPath(), 'utf8')).toContain('imageModel = "google/gemini-3.1-flash-image"');
     expect(readFileSync(configPath(), 'utf8')).toContain('userName = "Ann Lee"');
+  });
+
+  /** What the settings page shows for `key` when it is opened now. */
+  const shown = async (key: string) =>
+    ((await result('config.fields', {})).fields as { key: string; value: unknown }[]).find((f) => f.key === key)?.value;
+
+  it('shows a saved restart setting on the next visit, and leaves the running config as it was', async () => {
+    const before = structuredClone(ctx.config);
+    expect(await shown('checkpoints')).toBe(true);
+    await result('config.set', { key: 'checkpoints', value: false });
+    await result('config.set', { key: 'userName', value: 'Zed' });
+    expect(await shown('checkpoints')).toBe(false);
+    expect(await shown('userName')).toBe('Zed');
+    // The running conversation's prompt prefix is built from this config, so the value waits for the next start.
+    expect(ctx.config).toEqual(before);
+    await result('config.set', { key: 'checkpoints', value: true });
+    expect(await shown('checkpoints')).toBe(true);
+  });
+
+  it('shows a setting that applies now as this engine runs with it, whatever the file says', async () => {
+    writeFileSync(configPath(), '[voice]\nspeak = false\n');
+    ctx.config.voice.speak = true;
+    expect(await shown('voice.speak')).toBe(true);
+  });
+
+  it('shows the running values while config.toml cannot be read', async () => {
+    writeFileSync(configPath(), 'checkpoints = \n');
+    ctx.config.checkpoints = false;
+    expect(await shown('checkpoints')).toBe(false);
+  });
+
+  it('keeps talking to the providers it started with after the local port is changed and the page is opened', async () => {
+    ctx.operator = true;
+    setProviders({ local: localProvider(9) });
+    await result('config.set', { key: 'local.port', value: 8090 });
+    expect(await shown('local.port')).toBe(8090);
+    expect(remoteModel('local/any')?.baseUrl).toBe(localBaseUrl(9));
+    setProviders(DEFAULT_PROVIDERS);
   });
 
   it('config.set refuses local.models and the other machine settings', async () => {

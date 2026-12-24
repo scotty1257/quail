@@ -459,9 +459,16 @@ function defaults(): Config {
   return config;
 }
 
+/** The config quail runs with. Its providers become the ones requests go to. */
 export function loadConfig(): Config {
+  const config = readConfig(configPath());
+  setProviders(config.providers);
+  return config;
+}
+
+/** The config the file at `path` gives, read without changing what this quail runs with. */
+export function readConfig(path: string): Config {
   let config: Config;
-  const path = configPath();
   if (!existsSync(path)) config = defaults();
   else
     try {
@@ -476,7 +483,6 @@ export function loadConfig(): Config {
     }
   if (config.profile) applyProfile(config);
   config.host = normalizeHost(config.host);
-  setProviders(config.providers);
   return config;
 }
 

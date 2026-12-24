@@ -40,9 +40,8 @@ function tempConfig(text: string): string {
   return path;
 }
 
-async function mount(path: string, onClose = vi.fn()) {
+async function mount(path: string, onClose = vi.fn(), config = structuredClone(DEFAULTS)) {
   const t = terminal();
-  const config = structuredClone(DEFAULTS);
   const app = render(createElement(SettingsPanel, { config, path, height: 40, onClose }), {
     stdin: t.stdin,
     stdout: t.stdout,
@@ -99,6 +98,29 @@ describe('the settings panel', () => {
     await wait(80);
     await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = true/), 4000);
     app.unmount();
+  });
+
+  it('shows a restart setting as it was saved when it is opened again, and one enter puts it back', async () => {
+    const path = tempConfig('checkpoints = true\n');
+    const at = CONFIG_FIELDS.findIndex((f) => f.key === 'checkpoints');
+    const config = structuredClone(DEFAULTS);
+    /** Opens the panel, goes to the setting, which must read `shown`, and presses enter, which must write `file`. */
+    const openAndPressEnter = async (shown: string, file: string) => {
+      const { stdin, text, app } = await mount(path, vi.fn(), config);
+      for (let i = 0; i < at; i++) {
+        stdin.write(DOWN);
+        await wait(10);
+      }
+      const row = new RegExp(`❯ ${CONFIG_FIELDS[at].label} +${shown}`);
+      await vi.waitFor(() => expect(text()).toMatch(row), 4000);
+      stdin.write(ENTER);
+      await vi.waitFor(() => expect(readFileSync(path, 'utf8')).toBe(file), 4000);
+      app.unmount();
+    };
+    await openAndPressEnter('● on', 'checkpoints = false\n');
+    // The session still runs with checkpoints on: that is not what the panel is asked about.
+    expect(config.checkpoints).toBe(true);
+    await openAndPressEnter('○ off', 'checkpoints = true\n');
   });
 
   it('calls onClose on escape', async () => {

@@ -1,8 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { type Config, loadConfig, routeModel } from '../config';
 import { saveConfigValue, type TomlScalar } from '../config/edit';
-import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
+import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
 import { MCP_SERVER_NAME, mcpServerProblem, removeMcpServerFromFile, saveMcpServer } from '../config/mcpedit';
+import { savedValues } from '../config/saved';
 import { NAME as SKILL_NAME, scanSkills } from '../custom/skills';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
@@ -187,10 +188,12 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok<'episodes.list'>({
         episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20),
       });
-    case 'config.fields':
+    case 'config.fields': {
+      const saved = savedValues(ctx.config, configPath());
       return ok<'config.fields'>({
-        fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f, ctx.operator === true)),
+        fields: CONFIG_FIELDS.map((f) => fieldWithValue(f, saved(f), ctx.operator === true)),
       });
+    }
     case 'config.set':
       return configSet(ctx.config, frame.params.key, frame.params.value, ctx.operator === true);
     case 'doctor.run': {
@@ -478,8 +481,8 @@ function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataRes
 }
 
 /** A setting as the settings page shows it: its value, and whether this client may change it. */
-function fieldWithValue(config: Config, field: ConfigField, operator: boolean) {
-  return { ...field, value: fieldValue(config, field), editable: operator || !OPERATOR_ONLY.test(field.key) };
+function fieldWithValue(field: ConfigField, value: TomlScalar, operator: boolean) {
+  return { ...field, value, editable: operator || !OPERATOR_ONLY.test(field.key) };
 }
 
 /**

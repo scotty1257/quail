@@ -2,7 +2,8 @@ import { Box, type Key, Text } from 'ink';
 import { useState } from 'react';
 import type { Config } from '../config';
 import type { TomlScalar } from '../config/edit';
-import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../config/fields';
+import { CONFIG_FIELDS, type ConfigField, saveField } from '../config/fields';
+import { savedValues } from '../config/saved';
 import { tildify } from '../util/format';
 import { Panel } from './components';
 import { useKeyInput } from './keyinput';
@@ -31,10 +32,8 @@ export function SettingsPanel({
   onClose: () => void;
 }) {
   const [state, setState] = useState<PageState>({ cursor: 0 });
-  // What this page saved, by key. A setting that takes effect at the next start stays as it was in the running config,
-  // so the page shows (and cycles from) the value it wrote, not the one the session still runs with.
-  const [saved, setSaved] = useState<ReadonlyMap<string, TomlScalar>>(new Map());
-  const current = (f: ConfigField) => (saved.has(f.key) ? (saved.get(f.key) as TomlScalar) : fieldValue(config, f));
+  // The values the page shows and cycles from, read as it opens and after each save.
+  const [current, setCurrent] = useState(() => savedValues(config, path));
 
   useKeyInput((input, key) => {
     const result = pageKey(state, toPageKey(input, key), CONFIG_FIELDS, current);
@@ -43,7 +42,7 @@ export function SettingsPanel({
     if (result.save) {
       const { field, value } = result.save;
       const message = saveSetting(path, config, field, value, onApplied);
-      if (message?.tone === 'ok') setSaved((m) => new Map(m).set(field.key, value));
+      if (message?.tone === 'ok') setCurrent(() => savedValues(config, path));
       next = { ...next, message };
     }
     setState(next);
