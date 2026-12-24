@@ -642,6 +642,7 @@ describe('putting a pane away', () => {
         fn(running);
         return () => {};
       },
+      commands: async () => [],
       mayEnd: async () => may,
       end: () => {},
     };
