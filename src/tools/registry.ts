@@ -337,6 +337,17 @@ function numberFromString(v: string): number | string {
   return v.trim() === '' ? v : Number(v);
 }
 
+/**
+ * The repair's name when a number of 0 or less stands for "I left this out", as givenNumber reads it: in an argument
+ * whose schema starts above 0 (a forecast's days, a search's radius), refusing it cost the model a step (#517). Only
+ * in quail's own tools: what an MCP server means by its minimum isn't known, so there the model is told instead.
+ */
+function zeroRepair(t: ToolDef, field: z.ZodType, v: unknown, type: string | undefined): string | undefined {
+  if (type !== 'number' || !builtinTool(t.name)) return undefined;
+  const n = typeof v === 'string' ? numberFromString(v) : v;
+  return typeof n === 'number' && n <= 0 && !field.safeParse(n).success ? '0→omitted' : undefined;
+}
+
 /** One argument's JSON schema, as far as its type goes. */
 interface ArgSchema {
   type?: string | string[];
@@ -393,10 +404,10 @@ export function parseArgs(
     const field = shape[k];
     if (!field) continue;
     const type = typeToRead(field);
-    const blank = blankRepair(v, type);
-    if (blank && !required.has(k) && !field.safeParse(v).success) {
+    const omitted = blankRepair(v, type) ?? zeroRepair(t, field, v, type);
+    if (omitted && !required.has(k) && !field.safeParse(v).success) {
       delete coerced[k];
-      if (!repairs.includes(blank)) repairs.push(blank);
+      if (!repairs.includes(omitted)) repairs.push(omitted);
       continue;
     }
     if (k === 'command' && type === 'string' && isNonEmptyStringArray(v)) {

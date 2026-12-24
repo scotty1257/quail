@@ -66,12 +66,12 @@ describe('the jobs tool', () => {
     expect(read.output).toMatch(new RegExp(`^No job ${job.id}\\. Jobs: none`));
     expect(read.output).not.toContain('from-a');
     expect((await jobs(b, { action: 'kill', id: job.id })).isError).toBe(true);
-    // Without an id the tool takes the newest running job: that must be one of the caller's own.
-    expect((await jobs(b, { action: 'kill' })).isError).toBe(true);
+    // Without an id the tool reads the newest running job: that must be one of the caller's own.
+    expect((await jobs(b, { action: 'output' })).isError).toBe(true);
     expect(runningJobs()).toContain(job);
 
     expect((await jobs(a, { action: 'output' })).output).toContain('from-a');
-    expect((await jobs(a, { action: 'kill' })).output).toBe(`Stopped job #${job.id}.`);
+    expect((await jobs(a, { action: 'kill', id: job.id })).output).toBe(`Stopped job #${job.id}.`);
   });
 });
 

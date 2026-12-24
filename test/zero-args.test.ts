@@ -35,29 +35,40 @@ describe('jobs id', () => {
   });
 
   // A folder's jobs are shared by its conversations, so a guess could stop a job this model never started.
-  it.each([0, -1])('kill with %d is refused and stops nothing', async (id) => {
+  it.each([0, -1, undefined])('kill with %s is refused, names the missing argument and stops nothing', async (id) => {
     const cwd = realTempDir('zero-jobs');
     const [first, second] = [startJob('sleep 30', cwd, false), startJob('sleep 30', cwd, false)];
     try {
       const r = await jobs(cwd, { action: 'kill', id });
       expect(r.isError).toBe(true);
-      expect(r.output).toBe(`No job ${id}. Jobs: #${first.id}, #${second.id}`);
+      expect(r.output).toBe(`id is required to kill a job. Jobs: #${first.id}, #${second.id}`);
       expect(runningJobs(cwd)).toEqual([first, second]);
     } finally {
       killJobsIn(cwd);
     }
   });
 
-  it('names the number that was sent when no job is running', async () => {
+  it('names a job number that is not there, for a kill as for output', async () => {
     const cwd = realTempDir('zero-jobs');
-    const job = startJob('true', cwd, false);
-    try {
-      await vi.waitFor(() => expect(runningJobs(cwd)).toEqual([]));
-      expect((await jobs(cwd, { action: 'output', id: 0 })).output).toBe(`No job 0. Jobs: #${job.id}`);
-    } finally {
-      killJobsIn(cwd);
-    }
+    for (const action of ['kill', 'output'] as const)
+      expect((await jobs(cwd, { action, id: 9999 })).output).toBe('No job 9999. Jobs: none');
   });
+
+  it.each([0, -1, undefined])(
+    'output with %s says that no job is running, and which argument reads one that ended',
+    async (id) => {
+      const cwd = realTempDir('zero-jobs');
+      const job = startJob('true', cwd, false);
+      try {
+        await vi.waitFor(() => expect(runningJobs(cwd)).toEqual([]));
+        const r = await jobs(cwd, { action: 'output', id });
+        expect(r.isError).toBe(true);
+        expect(r.output).toBe(`No job is running. id is required to read one that ended. Jobs: #${job.id}`);
+      } finally {
+        killJobsIn(cwd);
+      }
+    },
+  );
 });
 
 describe('read_file offset', () => {

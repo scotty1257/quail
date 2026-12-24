@@ -4,6 +4,8 @@ import type { McpClient } from '../src/mcp/client';
 import { mcpToolDefs } from '../src/mcp/tools';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
+import { placesTool } from '../src/tools/location/places';
+import { weatherTool } from '../src/tools/location/weather';
 import { defineTool, parseArgs } from '../src/tools/registry';
 import { jobsTool, runCommandTool } from '../src/tools/shell';
 
@@ -96,6 +98,54 @@ describe('parseArgs: an optional number or flag sent as "" is treated as left ou
       args: { path: 'a.txt', content: '' },
     });
     expect(parseArgs(grepTool, { pattern: 'x', glob: '' })).toEqual({ ok: true, args: { pattern: 'x', glob: '' } });
+  });
+});
+
+/**
+ * 0 and -1 are fillers as well. A tool whose argument has no minimum reads them as left out itself (givenNumber); one
+ * with a minimum refused the whole call, which cost the model a step (#517).
+ */
+describe('parseArgs: a filler 0 in an optional number that starts above it is treated as left out', () => {
+  it.each([
+    { tool: weatherTool, sent: { place: 'Portland', days: 0 }, args: { place: 'Portland' } },
+    { tool: weatherTool, sent: { days: -1 }, args: {} },
+    { tool: weatherTool, sent: { days: '0' }, args: {} },
+    { tool: placesTool, sent: { what: 'coffee', radius_km: 0, limit: 0 }, args: { what: 'coffee' } },
+    { tool: placesTool, sent: { what: 'coffee', radius_km: 0, limit: '3' }, args: { what: 'coffee', limit: 3 } },
+  ])('$tool.name $sent', ({ tool, sent, args }) => {
+    expect(parseArgs(tool, sent)).toEqual({ ok: true, args, repairs: ['0→omitted'] });
+  });
+
+  it('still refuses any other number outside the range', () => {
+    expect(parseArgs(weatherTool, { days: 8 }).ok).toBe(false);
+    expect(parseArgs(weatherTool, { days: 0.5 }).ok).toBe(false);
+    expect(parseArgs(placesTool, { what: 'coffee', radius_km: 0.05 }).ok).toBe(false);
+  });
+
+  it('keeps a 0 the schema accepts, for the tool to judge', () => {
+    expect(parseArgs(runCommandTool, { command: 'ls', timeout_sec: '0' })).toEqual({
+      ok: true,
+      args: { command: 'ls', timeout_sec: 0 },
+    });
+  });
+
+  it("refuses a required one, and one of an MCP tool's: quail can't know that a 0 there means nothing", () => {
+    const required = defineTool({
+      name: 'counts',
+      description: 'd',
+      schema: z.object({ n: z.number().min(1) }),
+      risk: 'safe',
+      traits: weatherTool.traits,
+      run: async () => 'ok',
+    });
+    expect(parseArgs(required, { n: 0 }).ok).toBe(false);
+    const [mcp] = mcpToolDefs({
+      name: 'thermostat',
+      tools: [
+        { name: 'set', inputSchema: { type: 'object', properties: { degrees: { type: 'number', minimum: 5 } } } },
+      ],
+    } as unknown as McpClient);
+    expect(parseArgs(mcp, { degrees: 0 }).ok).toBe(false);
   });
 });
 

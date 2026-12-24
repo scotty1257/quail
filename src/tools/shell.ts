@@ -237,8 +237,7 @@ export const jobsTool = defineTool({
   traits: traitsFor({}),
   label: (a) => `${a.action}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, id: sentId }, ctx) {
-    // A kill needs the job it names: read as left out, 0 would stop the newest job, maybe another conversation's.
-    const id = action === 'kill' ? sentId : givenNumber(sentId);
+    const id = givenNumber(sentId);
     // Only this folder's jobs: another conversation's job is not this model's to read or stop (see listJobs).
     const mine = listJobs(ctx.cwd);
     if (action === 'list') {
@@ -247,13 +246,19 @@ export const jobsTool = defineTool({
         summary: `${runningJobs(ctx.cwd).length} running`,
       };
     }
+    const jobs = `Jobs: ${mine.map((x) => `#${x.id}`).join(', ') || 'none'}`;
+    // A kill has to name its job: the newest one may be another conversation's.
+    if (action === 'kill' && id === undefined)
+      return { output: `id is required to kill a job. ${jobs}`, isError: true, summary: 'no id' };
     const j = id !== undefined ? mine.find((x) => x.id === id) : runningJobs(ctx.cwd).at(-1);
-    if (!j)
+    if (!j) {
+      const missing = id !== undefined ? `No job ${id}.` : 'No job is running. id is required to read one that ended.';
       return {
-        output: `No job ${sentId ?? ''}. Jobs: ${mine.map((x) => `#${x.id}`).join(', ') || 'none'}`,
+        output: `${missing} ${jobs}`,
         isError: true,
-        summary: 'no such job',
+        summary: id !== undefined ? 'no such job' : 'none running',
       };
+    }
     if (action === 'kill') {
       const ok = killJob(j.id);
       return {
