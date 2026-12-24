@@ -9,6 +9,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -438,13 +439,24 @@ describe('readDocument and saveDocument', () => {
 });
 
 describe('asSaveRequest', () => {
+  /** Opens `path` in a window, runs `meanwhile`, and saves `text` as that window does. */
+  const saveAfter = (path: string, meanwhile: () => void, text: string) => {
+    const grants = new DocumentGrants();
+    grants.grant(1, path);
+    const read = grants.read(1, path);
+    if (!read.ok) throw new Error(read.error);
+    meanwhile();
+    return grants.save(1, { path, text, mtimeMs: read.mtimeMs, overReadOnly: false });
+  };
+
   it('keeps a link whose file was deleted, and writes the file it names again', () => {
     const real = join(dir, 'real.md');
     const link = join(dir, 'link.md');
     const linkToLink = join(dir, 'link2.md');
+    writeFileSync(real, 'old\n');
     symlinkSync('real.md', link);
     symlinkSync(link, linkToLink);
-    expect(saveDocument(linkToLink, 'mine\n', undefined)).toMatchObject({ ok: true });
+    expect(saveAfter(linkToLink, () => unlinkSync(real), 'mine\n')).toMatchObject({ ok: true });
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(lstatSync(linkToLink).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, 'utf8')).toBe('mine\n');
@@ -452,10 +464,12 @@ describe('asSaveRequest', () => {
 
   it('follows a link from the folder it is really in, and leaves one that leads back to itself', () => {
     mkdirSync(join(dir, 'a', 'b'), { recursive: true });
+    const real = join(dir, 'a', 'real.md');
+    writeFileSync(real, 'old\n');
     symlinkSync('../real.md', join(dir, 'a', 'b', 'link.md'));
     symlinkSync(join(dir, 'a', 'b'), join(dir, 'short'));
-    expect(saveDocument(join(dir, 'short', 'link.md'), 'mine\n', undefined)).toMatchObject({ ok: true });
-    expect(readFileSync(join(dir, 'a', 'real.md'), 'utf8')).toBe('mine\n');
+    expect(saveAfter(join(dir, 'short', 'link.md'), () => unlinkSync(real), 'mine\n')).toMatchObject({ ok: true });
+    expect(readFileSync(real, 'utf8')).toBe('mine\n');
 
     const loop = join(dir, 'loop.md');
     symlinkSync('loop.md', loop);
@@ -466,10 +480,39 @@ describe('asSaveRequest', () => {
     expect(lstatSync(loop).isSymbolicLink()).toBe(true);
   });
 
+  it('writes nothing where a link leads that took the place of the document since', () => {
+    const file = join(dir, 'project', 'plan.md');
+    const outside = join(dir, 'outside.txt');
+    mkdirSync(join(dir, 'project'));
+    writeFileSync(file, 'old\n');
+    const swap = () => {
+      unlinkSync(file);
+      symlinkSync(outside, file);
+    };
+    expect(saveAfter(file, swap, 'mine\n')).toMatchObject({ ok: true });
+    expect(existsSync(outside)).toBe(false);
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+    expect(readFileSync(file, 'utf8')).toBe('mine\n');
+  });
+
+  it('writes nothing through a link left under the name a hidden copy could have', () => {
+    const file = join(dir, 'plan.md');
+    const other = join(dir, 'other.txt');
+    writeFileSync(file, 'old\n');
+    writeFileSync(other, 'theirs\n');
+    symlinkSync(other, join(dir, `.plan.md.quail-${process.pid}.tmp`));
+    expect(saveDocument(file, 'mine\n', undefined)).toMatchObject({ ok: true });
+    expect(readFileSync(other, 'utf8')).toBe('theirs\n');
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+  });
+
   it('says why when the folder a link names is gone, and keeps the link', () => {
     const link = join(dir, 'link.md');
+    mkdirSync(join(dir, 'gone'));
+    writeFileSync(join(dir, 'gone', 'real.md'), 'old\n');
     symlinkSync(join(dir, 'gone', 'real.md'), link);
-    expect(saveDocument(link, 'mine\n', undefined)).toEqual({
+    const saved = saveAfter(link, () => rmSync(join(dir, 'gone'), { recursive: true }), 'mine\n');
+    expect(saved).toEqual({
       ok: false,
       error: `Quail could not save ${link}: the folder ${join(dir, 'gone')} does not exist.`,
     });

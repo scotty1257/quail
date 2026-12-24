@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
@@ -89,8 +90,9 @@ export class DocumentGrants {
 
   private remember(windowId: number, path: string): void {
     try {
-      const file = { text: utf8Text(path), mode: statSync(path).mode & 0o7777, tags: finderTags(path) };
-      this.byWindow.get(windowId)?.set(path, file);
+      const file = realpathSync(path);
+      const mode = statSync(file).mode & 0o7777;
+      this.byWindow.get(windowId)?.set(path, { text: utf8Text(file), mode, tags: finderTags(file), file });
     } catch {
       // Gone again already: what the file last held still stands.
     }
@@ -147,6 +149,8 @@ export interface OnDisk {
   mode: number;
   /** Its Finder tags, as finderTags read them. */
   tags?: string;
+  /** Its path with every link followed. */
+  file: string;
 }
 
 /** The extended attribute Finder keeps a file's tags in. */
@@ -226,11 +230,12 @@ export function saveDocument(
     // A file deleted since it was read is written afresh, and one that isn't UTF-8 any more has no form to keep.
     if (errorCode(e) === 'ENOENT') {
       gone = true;
-      target = linkTarget(path);
+      if (before && linkTarget(path) === before.file) target = before.file;
       mode = before?.mode;
     }
   }
-  const temp = join(dirname(target), `.${basename(target)}.quail-${process.pid}.tmp`);
+  // A name nobody can foresee: a link waiting under it would lead the copy and the new text to another file.
+  const temp = join(dirname(target), `.${basename(target)}.quail-${randomBytes(4).toString('hex')}.tmp`);
   try {
     // Copying the old file first carries its extended attributes (Finder tags and comments) to the new one; if the
     // copy fails the save goes on without them rather than not at all.
@@ -250,13 +255,19 @@ export function saveDocument(
   }
 }
 
-/** Where a path leads when no file is there: a link whose file was deleted stays, and the file it names is written. */
+/**
+ * Where a path leads when no file is there. A link whose file was deleted stays, and a save writes the file it names
+ * again; but only the one the window opened. A link that appeared since may have been made by a command that can write
+ * in this folder and nowhere else, so a save that followed it would write outside for it: the document replaces it.
+ */
 function linkTarget(path: string): string {
+  let here = path;
   let next: string;
   try {
-    next = resolve(realpathSync(dirname(path)), readlinkSync(path));
+    here = join(realpathSync(dirname(path)), basename(path));
+    next = resolve(dirname(here), readlinkSync(here));
   } catch {
-    return path;
+    return here;
   }
   return linkTarget(next);
 }
