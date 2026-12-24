@@ -397,4 +397,4 @@ it now: show that `done`, not the one that was asked for. `at` is when the chang
 1970, by the clock of the event frames' `at`: a `list` card in a frame with a later one knows better. Asking for the
 state a todo is already in succeeds. An `id` that is not on the list is `notFound` and changes nothing. An id is not
 used again after its todo is deleted by a quail of this version or later; an older one, on the same list, may give it to
-the next todo. No event follows, and the model is not told: it sees the change the next time it lists the todos.
+the next todo. No event follows, and the model is not told: it sees the change with the next chat message, which carries the open todos, or the next time it lists them.

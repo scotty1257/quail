@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
+import { userTimeZone } from '../clock';
 import { calcTex } from '../interaction/calctex';
 import {
   type CalcCard,
@@ -7,7 +8,6 @@ import {
   type ClockCard,
   cardPlacement,
   cardSurvivesFailure,
-  isTimeZone,
   type JsonCard,
   type ListCard,
   type ListItem,
@@ -487,14 +487,8 @@ function difference(minutes: number, plain: boolean): string {
   return `${minutes > 0 ? '+' : '-'}${span}`;
 }
 
-/** The viewer's own zone. Node calls it `Etc/Unknown` when TZ is empty, which no clock can be read in. */
-function viewerZone(): string {
-  const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return isTimeZone(zone) ? zone : 'UTC';
-}
-
 function clockLines(card: ClockCard, o: CardOptions): CardLine[] {
-  const here = viewerZone();
+  const here = userTimeZone();
   const rows = card.zones.map(({ label, timeZone }) => ({
     label: displayText(label),
     when: zoneTime(card.at, timeZone),

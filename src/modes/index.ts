@@ -356,18 +356,18 @@ export function memoryLine(m: Pick<Memory, 'text' | 'id'>): string {
 
 /**
  * Follows the open todos where cards are drawn: with the list in front of it the model answers from it and calls
- * nothing, so no card comes. Measured on Ornith-1.5-35B (2026-12-24), four tries each: without it no request for the
- * list called the tool, with it all did, and questions about something else still called nothing.
+ * nothing, so no card comes. Measured on Ornith-1.5-35B (2026-12-24) with three ways to ask for the list, four tries
+ * each: none called the tool without this line and all did with it, and unrelated questions called nothing either way.
  */
 const TODOS_CARD_LINE =
-  'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them a card they can tick.';
+  'If the user asks what is on this list or what they have to do, call todos with action "list" instead of writing it out: it shows them the list on a card.';
 
 /** The open todos as chat's per-message context has them, or nothing when there are none. */
-function openTodos(drawsCards: boolean): string {
+function openTodos(tellsOfCards: boolean): string {
   const todos = listTodos().slice(0, 10);
   if (!todos.length) return '';
   const lines = todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`);
-  return ['Open todos:', ...lines, ...(drawsCards ? [TODOS_CARD_LINE] : [])].join('\n');
+  return ['Open todos:', ...lines, ...(tellsOfCards ? [TODOS_CARD_LINE] : [])].join('\n');
 }
 
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
@@ -382,7 +382,7 @@ function chatContext(s: Session, panes: string[] = []): string {
     `Current time: ${nowString()}`,
     about ? `About the user:\n${about}` : '',
     memories.length ? `${heading}\n${memories.map(memoryLine).join('\n')}` : '',
-    openTodos(s.drawsCards),
+    openTodos(s.tellsOfCards),
     ...panes,
     '</context>',
   ]

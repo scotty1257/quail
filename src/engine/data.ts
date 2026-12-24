@@ -440,8 +440,8 @@ function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataRes
 
 /**
  * Ticks or unticks one todo, as the todos tool's own done does, and answers with the todo read back, so a page shows
- * what the list holds. Any client may, as any may edit the memories; no conversation is told (the model sees it the
- * next time it lists). An id not on the list changes nothing, and no reply quotes a todo that is gone.
+ * what the list holds. Any client may, as any may edit the memories; no conversation is told (the model sees it in
+ * the next chat message's context, or when it lists). An id not on the list changes nothing, and no reply quotes a todo that is gone.
  */
 function todosSet(id: number, done: boolean): DataResult {
   const set = store.setTodoDone(id, done);

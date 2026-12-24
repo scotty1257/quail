@@ -66,10 +66,10 @@ const open = (o: { drawsCards?: boolean } = {}) =>
   createSession({ config: config(), mode: 'chat', cwd: folder(), model: 'small', ...o });
 
 /** Runs a turn in which the model lists the todos. */
-async function listTodos(s: Session, interactive?: boolean): Promise<void> {
+async function listTodos(s: Session, interactive?: boolean, spoken?: boolean): Promise<void> {
   fake.script = [LIST, { content: 'One thing.' }];
   const signal = new AbortController().signal;
-  for await (const _ of s.run('What is on my list?', { signal, approve: async () => 'yes', interactive })) {
+  for await (const _ of s.run('What is on my list?', { signal, approve: async () => 'yes', interactive, spoken })) {
   }
 }
 
@@ -119,6 +119,16 @@ describe('the open todos sent with each chat message', () => {
   it('ask for the tool where a card is drawn, or the model answers from them and no card comes', async () => {
     await listTodos(open({ drawsCards: true }));
     expect(sent()).toMatch(/^- #1 Order seed\nIf the user asks what is on this list .* call todos with action "list" /);
+  });
+
+  it('are a plain list in Talk mode, where the user asked to hear them, and so is what the tool answers', async () => {
+    const s = open({ drawsCards: true });
+    await listTodos(s, true, true);
+    expect(sent()).toMatch(/^- #1 Order seed\nThe user spoke this message/);
+    expect(listsRead()[0]).toContain(WITHOUT);
+    expect(listsRead()[0]).not.toContain(LIST_CARD_LINE);
+    await listTodos(s, true);
+    expect(listsRead()[1]).toContain(LIST_CARD_LINE);
   });
 
   it('are a plain list where none is', async () => {

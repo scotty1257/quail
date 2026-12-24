@@ -52,8 +52,8 @@ export interface ToolContext {
    */
   deleteRecoverable?: (paths: string[]) => boolean;
   /**
-   * The user sees this conversation where quail draws its cards (SessionInit.drawsCards), so a tool may tell the model
-   * that what it found is on one. Unset, it may not: nothing says there is a card.
+   * The user sees this conversation where quail draws its cards (Session.tellsOfCards), so a tool may tell the model
+   * that what it found is on one. Unset, it may not: nothing says there is a card, or the user listens to the reply.
    */
   drawsCards?: boolean;
   /** The session's plan (the plan tool reads and updates it). */

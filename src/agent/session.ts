@@ -323,6 +323,14 @@ export class Session {
   /** Whether the user sees this conversation where tool cards are drawn (SessionInit.drawsCards). */
   readonly drawsCards: boolean;
 
+  /**
+   * Whether the model may leave something to a card this turn. Not in Talk mode: the user hears the reply, and may not
+   * be looking.
+   */
+  get tellsOfCards(): boolean {
+    return this.drawsCards && !this.turn.spoken;
+  }
+
   constructor(o: SessionInit) {
     this.id = o.id ?? randomUUID();
     this.config = o.config;
@@ -946,7 +954,7 @@ export class Session {
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
       viewer3d: this.viewer3d,
       mockups: this.mockups,
-      drawsCards: this.drawsCards,
+      drawsCards: this.tellsOfCards,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.history.deleteRecoverable,
       // Reminders may be appended to a stored tool result, hence startsWith.
@@ -1108,7 +1116,7 @@ export class Session {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
-    this.turn = {};
+    this.turn = opts.spoken ? { spoken: true } : {};
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     await this.learnContextWindows();
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
