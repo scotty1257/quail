@@ -35,6 +35,8 @@ const EVERY_STAND_IN = new RegExp(STAND_IN, 'gu');
 const IS_PLAIN = new RegExp(`^(?!${STAND_IN}).$`, 'u');
 /** The start of an escape code that the output ends in; of a title only its first two characters, however long it is. */
 const OPEN_CODE = /^\x1b(?:\[[0-?]*[ -/]*$|[ -/]*$|[\]P^_X](?=[^\x07]*$))/;
+/** A character that wants more: after a joiner, or a Korean syllable without its last consonant, which joins no stand-in. */
+const GOES_ON = /[\u200d\u1160-\u11a7\ud7b0-\ud7c6]$/;
 const LAST_CHARACTER = new RegExp(`${BASE}${JOINED}*$`, 'u');
 /** Longer than any character that a program prints in earnest, and quick to look through after each write. */
 const LONGEST = 32;
@@ -91,7 +93,7 @@ export function clusterTable(layOut: (text: string) => LaidOut[] | undefined): C
         const packed = whole.replace(CODES_AND_CLUSTERS, (match, cluster: string | undefined, at: number) => {
           // One that was cut in two is left to ghostty, which joins the halves. There are few of them. Only an emoji cut
           // where it was whole already (👩‍👩 of a family) can't be known for half: the rest comes to stand beside it.
-          const cut = at < start || (at + match.length === whole.length && match.endsWith('\u200d'));
+          const cut = at < start || (at + match.length === whole.length && GOES_ON.test(match));
           return cluster === undefined || cut ? match : write(cluster);
         });
         return packed.slice(start);

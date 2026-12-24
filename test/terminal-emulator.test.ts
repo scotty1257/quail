@@ -1138,6 +1138,23 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.scrolledUp).toEqual(['\u2714\ufe0f', 'e\u0301', '👩‍👩‍👧', 'x']);
   }, 60_000);
 
+  it('keeps every part of a Korean syllable that output cuts in two', async () => {
+    // As macOS spells the names of files: a consonant, a vowel and a last consonant for each syllable.
+    const line = '한국어 가각힣'.normalize('NFD');
+    const got = await inTerminal(`
+      const points = [...${JSON.stringify(line)}];
+      const lines = [];
+      for (let cut = 0; cut <= points.length; cut++) {
+        emu.write('\\x1b[2J\\x1b[H');
+        emu.write(points.slice(0, cut).join(''));
+        emu.write(points.slice(cut).join(''));
+        lines.push(emu.text().screen[0]);
+      }
+      return [...new Set(lines)];
+    `);
+    expect(got).toEqual([line]);
+  }, 60_000);
+
   it('reads output cut anywhere: inside an escape code, a title or a character', async () => {
     const got = await inTerminal(`
       const whole = '\\x1b]0;\\u2714\\ufe0f title\\x07\\x1b[1me\\u0301\\x1b[31m\\u0301 \\u2714\\ufe0f 👩‍👧 🇸🇪🇳🇴 \\x1b[0mend';
