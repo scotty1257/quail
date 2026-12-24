@@ -121,12 +121,12 @@ export const methodSchemas = {
   }),
   /**
    * 1.25: `turnId` is the turn to stop, and `generation` the engine that numbered it (session.attach's). A Stop can
-   * arrive long after it was pressed, when another turn runs: it then stops nothing. Without a `turnId` it stops
-   * whatever runs, a command (/compact) included.
+   * arrive long after it was pressed, when another turn runs: it then stops nothing. A null `turnId` is for the command
+   * that holds the conversation (/compact), and stops no turn. Without a `turnId` it stops whatever runs.
    */
   'turn.interrupt': z.strictObject({
     sessionId,
-    turnId: z.string().min(1).optional(),
+    turnId: z.string().min(1).nullable().optional(),
     generation: z.string().min(1).optional(),
   }),
   /** Auto mode on or off, the terminal's shift+tab. */

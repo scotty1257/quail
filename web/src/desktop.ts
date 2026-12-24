@@ -373,6 +373,8 @@ export interface CommandHandlers {
   composer(ask: ComposerAsk): void;
   /** Shows an error on the page. */
   fail(message: string): void;
+  /** What a Stop pressed now would be for (sendStop). */
+  stopNow?(): StopTarget | undefined;
 }
 
 /**
@@ -385,7 +387,7 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   if (!action) return;
   const failed = (e: unknown) => h.fail(e instanceof Error ? e.message : String(e));
   if (action.request) h.request(...action.request).catch(failed);
-  if (action.stop) sendStop(h.request as Connection['request'], action.stop).catch(failed);
+  if (action.stop) sendStop(h.request as Connection['request'], action.stop, h.stopNow).catch(failed);
   if (action.go) h.go(action.go);
   // After `go`: on its way home the page has no box yet, so the ask is kept for the one home mounts.
   if (action.composer) h.composer(action.composer);

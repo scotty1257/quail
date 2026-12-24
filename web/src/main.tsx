@@ -445,6 +445,7 @@ function useDesktopWindow(
             open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
             composer: (ask) => composerAsks.ask(ask),
             fail: (message) => latest.current.fail(message),
+            stopNow: () => commandView(view.current).stop,
           },
         ),
       ),

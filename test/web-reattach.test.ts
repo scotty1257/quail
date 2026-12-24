@@ -636,6 +636,54 @@ describe('a connection that drops around a message', () => {
       expect(w.ends).toEqual(['t1 done', 't2 done']);
     });
 
+    it.each([
+      ['pressed while offline', false],
+      ['that reaches the engine late, before the page is back,', true],
+    ])('for /compact %s never stops the message that runs after it', async (_when, late) => {
+      fake.script = [
+        ...['One.', 'Two.', 'Three.'].map((content) => ({ content })),
+        { content: 'A summary.', delayMs: 60 },
+        { content: 'Later.', delayMs: 900 },
+      ];
+      const timers: (() => void)[] = [];
+      const w = await writing(page((_ms, fn) => timers.push(fn)));
+      for (const [i, word] of ['a', 'b', 'c'].entries()) {
+        await w.send(`${word} ${'long '.repeat(300)}`);
+        await waitFor(() => (w.at()?.ended?.turnId === `t${i + 1}` ? 1 : undefined), 'the turn to end');
+      }
+      const laptop = page();
+      await laptop.conversations.attach(w.id);
+      const compacting = w.connection.request('command.invoke', { sessionId: w.id, line: '/compact' });
+      await waitFor(() => (w.at()?.status.busy && !w.at()?.running ? 1 : undefined), '/compact on the page');
+      await laptop.conversations.submit(w.id, 'later', { queue: true });
+      if (late) w.sockets[0].cutAt = { method: 'turn.interrupt', heard: false, lateMs: 500 };
+      else w.sockets[0].drop();
+      if (!late) await waitFor(() => (timers.length ? 1 : undefined), 'the drop');
+      const stopped = sendStop(w.connection.request.bind(w.connection), stopOf(w.id, w.at())).catch(() => {});
+      await waitFor(() => laptop.conversations.get(w.id)?.running, 'the later message');
+      await settled(600);
+      for (const fn of timers.splice(0)) fn();
+      await Promise.all([stopped, compacting]);
+      const later = await waitFor(() => {
+        const ended = laptop.conversations.get(w.id)?.ended;
+        return ended?.turnId === 't4' ? ended : undefined;
+      }, 'its end');
+      expect(later.outcome).toBe('done');
+    });
+
+    it('for /compact stops it', async () => {
+      fake.script = [...['One.', 'Two.', 'Three.'].map((content) => ({ content })), { content: 'x', delayMs: 3000 }];
+      const w = await writing();
+      for (const [i, word] of ['a', 'b', 'c'].entries()) {
+        await w.send(`${word} ${'long '.repeat(300)}`);
+        await waitFor(() => (w.at()?.ended?.turnId === `t${i + 1}` ? 1 : undefined), 'the turn to end');
+      }
+      void w.connection.request('command.invoke', { sessionId: w.id, line: '/compact' }).catch(() => {});
+      await waitFor(() => (w.at()?.status.busy && !w.at()?.running ? 1 : undefined), '/compact on the page');
+      await sendStop(w.connection.request.bind(w.connection), stopOf(w.id, w.at()));
+      await waitFor(() => (w.at()?.status.busy ? undefined : 1), '/compact to stop');
+    });
+
     it('the connection lost is sent again, and the page says it waits until then', async () => {
       fake.script = [{ content: 'A long answer.', delayMs: 3000 }];
       const late: (() => void)[] = [];

@@ -1069,11 +1069,12 @@ export class SessionHost {
 
   /**
    * Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. A Stop
-   * that names a turn stops that one or nothing.
+   * that names a turn stops that one or nothing, and one for no turn (null) stops only the command.
    */
-  private interrupt(live: Live, turnId?: string): Served {
+  private interrupt(live: Live, turnId?: string | null): Served {
     const turn = live.turn;
-    if (turnId !== undefined && turn?.turnId !== turnId) return ok<'turn.interrupt'>({ interrupted: false });
+    const meant = turnId === undefined || (turn?.turnId ?? null) === turnId;
+    if (!meant) return ok<'turn.interrupt'>({ interrupted: false });
     if (!turn && !live.working.size) return ok<'turn.interrupt'>({ interrupted: false });
     for (const stop of live.working.keys()) stop.abort();
     if (turn) {

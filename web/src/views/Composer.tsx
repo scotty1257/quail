@@ -642,10 +642,12 @@ export function Composer({
   // A picture is usually read at once.
   const waitingShown = useLasting(waiting);
 
+  const stopNow = useRef(stop);
+  stopNow.current = stop;
   /** Stops the turn, and an Enter that waits: a stopped turn starts nothing after it. */
   function stopTurn() {
     composer.stopSending();
-    if (stop) sendStop(request, stop).catch((e: Error) => onError(e.message));
+    if (stop) sendStop(request, stop, () => stopNow.current).catch((e: Error) => onError(e.message));
   }
   // Escape stops the turn wherever the focus is, unless something nearer has a use for it: an open menu, a recording,
   // an open ``` block (where it frees Tab), the approval card (where it declines), or what the page names.
