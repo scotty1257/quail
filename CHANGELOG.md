@@ -610,6 +610,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A small mistake in `[permissions]`, such as `deny = "…"` without a list, `DENY`, or `[permission]`, no longer drops your deny and ask rules without a word. The same goes for a rule or a hook for a tool quail doesn't have (`Bash(rm *)`): quail names the setting and the line and says what to write.
 - `--deny` with a rule quail can't use, or for a tool it doesn't have, stops quail at the start. The same mistake in `--allow` is reported, and the rule doesn't apply.
 - Mistakes in the hooks and checks of config.toml and of a project's settings.toml are named with their line on every surface, and `quail serve` returns them as `settingsProblems`. A large settings file no longer slows down each message.
+- The app's terminal shows output with many colours or links as the program wrote it, and no longer hangs or fails when you change its width afterwards. Accents printed one character at a time no longer end it, and if it does fail, the newest lines stay in view and Restart works.
+- Auto mode no longer asks about `source .env`, nvm's own setup line or a small shell function when quail can read what they run. It still asks when it can't, or when the command could change the file first.
+- Auto mode asks before more commands that write to system folders or where your programs are installed: any program's `-o` or `--out…`, files passed through `xargs`, and `git clone`, `patch`, `docker cp`, `zip`, `gzip` and others.
+- A very long command after an option quail doesn't know no longer freezes quail or runs it out of memory. It asks instead.
+- With `--inline`, a reply taller than the window is no longer printed again and again in the scrollback, and making the window shorter no longer adds a second copy of it. The question and answers under a long command, and the end of a long message, stay on the screen while a reply streams.
+- In the terminal, the second paragraph of a list item is drawn under its item, `\operatorname*{argmax}` no longer starts with a stray `*`, and a task in a list with blank lines shows its box once.
+- A formula with bars, such as `$|x|$`, stays in one table cell, two prices in a table row are never read as one formula, and a row without spaces keeps a price and a formula in their own cells.
+- Formulas in the terminal no longer read as different ones, such as `A^*B` as `A*B`.
+- Typing stays quick while a very long answer streams.
 
 ## [0.4.0] - 2026-12-11
 
