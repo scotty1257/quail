@@ -109,6 +109,15 @@ function checkStillReal(dir: string): void {
     throw new Error(`${dir} moved while quail was writing (a symlink in its place?), so nothing was written`);
 }
 
+/** The file is no longer the one that was read or compared: someone saved it in the instant before it was replaced. */
+class SavedMeanwhile extends Error {}
+
+/** A `lastLook` that reads `abs` once more, and stops the write when what is there is no longer `known`. */
+const stillThere = (abs: string, known: FileSide) => async () => {
+  if (sameSide(await readSide(abs, Number.POSITIVE_INFINITY), known)) return;
+  throw new SavedMeanwhile(`${basename(abs)} changed outside quail just now, so quail left it alone`);
+};
+
 /** What writeAtomic did. `otherNames`: how many more hard links the file had, which still have its old content. */
 type Written = { exists: true } | { exists: false; otherNames: number };
 
@@ -230,6 +239,12 @@ async function writeInPlace(abs: string, data: Buffer): Promise<void> {
 /** A failed write as a tool result the model can act on, rather than an exception that ends the turn. */
 function writeFailure(path: string, e: unknown) {
   const err = e as NodeJS.ErrnoException;
+  if (e instanceof SavedMeanwhile)
+    return {
+      output: `${path} changed outside quail just now, so quail left it alone: writing it would overwrite that change. Read it again, then change what is there now.`,
+      isError: true,
+      summary: 'changed outside quail',
+    };
   if (e instanceof DamagedFile)
     return {
       output: `${path} may be damaged: writing it failed partway (${err.message}) and putting the old content back failed too. Don't edit it again; tell the user to check it (git diff ${path}).`,
@@ -424,18 +439,13 @@ export function keepForUndo(c: UndoConflict): void {
   remember(c.change);
 }
 
-/** The file is no longer the one that was compared: someone saved it in the instant before it was replaced. */
-class SavedMeanwhile extends Error {}
-
 /**
  * Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again.
  * `now` is what was compared a moment ago. The file is read once more right before it goes: when it has been saved
  * since, nothing is written, the change is kept and undefined comes back, for the caller to look at it again.
  */
 async function writeBack(last: UndoEntry, now: FileSide): Promise<UndoResult | undefined> {
-  const lastLook = async () => {
-    if (!sameSide(await readSide(last.path, Number.POSITIVE_INFINITY), now)) throw new SavedMeanwhile();
-  };
+  const lastLook = stillThere(last.path, now);
   try {
     if (last.before === null) {
       await lastLook();
@@ -459,13 +469,14 @@ async function writeBack(last: UndoEntry, now: FileSide): Promise<UndoResult | u
 }
 
 /**
- * Write the change and remember it for /undo. A failed write comes back as a tool result naming `path`; a good one as
+ * Write the change and remember it for /undo, unless the file is no longer the `before` it was made from: the user may
+ * have saved it since the tool read it. A failed write comes back as a tool result naming `path`; a good one as
  * a note to put after the tool's answer, empty unless the file had other hard links.
  */
 async function commit(ctx: ToolContext, abs: string, path: string, before: Buffer | null, after: Buffer) {
   let written: Written;
   try {
-    written = await writeAtomic(abs, after);
+    written = await writeAtomic(abs, after, { lastLook: stillThere(abs, sideOf(before)) });
   } catch (e) {
     return { failed: writeFailure(path, e) };
   }
@@ -486,7 +497,7 @@ function hardLinkNote(path: string, otherNames: number): string {
  * write fails if a folder on the way stops being that real folder (writeAtomic). The file there now is read without
  * following a symlink and without waiting on a fifo, and must be a regular file. Without `overwrite` an existing file
  * is never replaced, even one that appears after the caller looked: `{ exists }` comes back with nothing written.
- * Throws when the file can't be read or written, with nothing recorded.
+ * Throws when the file can't be read or written, or was saved again meanwhile, with nothing recorded.
  */
 export async function writeOwnerFile(
   conversation: string,
@@ -497,7 +508,9 @@ export async function writeOwnerFile(
   const before = await readRegularFile(abs);
   if (before !== null && !o.overwrite) return { exists: true };
   if (before?.equals(data)) return { created: false }; // nothing to write, and nothing for /undo to put back
-  if ((await writeAtomic(abs, data, { exclusive: before === null && !o.overwrite })).exists) return { exists: true };
+  const lastLook = stillThere(abs, sideOf(before));
+  if ((await writeAtomic(abs, data, { exclusive: before === null && !o.overwrite, lastLook })).exists)
+    return { exists: true };
   remember({ conversation, path: abs, before, after: data, order: ++changesMade });
   return { created: before === null };
 }
