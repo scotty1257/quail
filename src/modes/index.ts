@@ -42,6 +42,7 @@ import { jobsTool, runCommandTool } from '../tools/shell';
 import { SKILL_TOOL, skillTool } from '../tools/skill';
 import { readPartFile, VIEW3D_TOOL, view3dTool } from '../tools/view3d';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
+import { within } from '../util/within';
 
 export { projectFiles };
 
@@ -818,7 +819,7 @@ export function createSession(o: {
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
       // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
-      if (!projectShown(s)) await Promise.race([prepareRepoIndex(s.cwd), new Promise((r) => setTimeout(r, 15000))]);
+      if (!projectShown(s)) await within(15000, prepareRepoIndex(s.cwd));
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
       const project = projectContext(s);

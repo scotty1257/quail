@@ -55,9 +55,9 @@ function writeConfig(home: string, text: string) {
 
 /**
  * Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. A home with
- * no config gets testConfig().
+ * no config gets testConfig(). `onStdout` sees the output as it arrives.
  */
-async function quail(home: string, cwd: string, args: string[], stdin = '') {
+async function quail(home: string, cwd: string, args: string[], stdin = '', onStdout?: () => void) {
   if (!existsSync(join(home, '.config', 'quail', 'config.toml'))) writeConfig(home, testConfig());
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -72,6 +72,7 @@ async function quail(home: string, cwd: string, args: string[], stdin = '') {
   const child = run(process.execPath, [bundle, ...args], { cwd, env, timeout: 30_000 });
   // stdin is a pipe: close it, or `quail ask` waits for piped input forever.
   child.child.stdin?.end(stdin);
+  if (onStdout) child.child.stdout?.on('data', onStdout);
   return child;
 }
 
@@ -175,8 +176,7 @@ describe('quail -c when the newest conversation in the folder is damaged', () =>
     await quail(home, cwd, ['chat', '-m', 'small', '-p', 'say hello']);
     const saved = savedSessions(home);
     const [{ id }] = saved.rows;
-    // Made the code conversation that worktree would hold: a code turn here costs the 15 s its first turn waits
-    // for the repo map, which the bundle under test never builds.
+    // Made the code conversation that worktree would hold, without running a code turn there.
     saved.moveTo('code', worktree);
     saved.damage();
     saved.close();
@@ -268,6 +268,28 @@ describe('quail -p when quail stops the turn early', () => {
     expect(result).toMatchObject({ is_error: true, error: expect.stringMatching(/empty reply/) });
     expect(code).toBe(1);
   }, 60_000);
+});
+
+describe('quail code -p and quail work -p', () => {
+  // The first code turn waits up to 15 s for the repo map. That limit once held the process open after the answer.
+  it.each(['code', 'work'])(
+    '%s exits as soon as the answer is written',
+    async (mode) => {
+      const { home, cwd } = dirs();
+      writeConfig(home, testConfig().replace('[models]\n', '[models]\nwork = "small"\n'));
+      writeFileSync(join(cwd, 'a.ts'), 'export const alpha = 1;\n');
+      fake.script = [{ content: 'The answer.' }];
+
+      let answered = 0;
+      const { stdout } = await quail(home, cwd, [mode, '-p', 'hi'], '', () => {
+        answered ||= Date.now();
+      });
+
+      expect(stdout).toContain('The answer.');
+      expect(Date.now() - answered).toBeLessThan(8000);
+    },
+    60_000,
+  );
 });
 
 describe('quail subcommands', () => {

@@ -5,6 +5,7 @@ import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { managedLocal } from '../models/llamastart';
 import { gb } from '../util/bytes';
+import { within } from '../util/within';
 import type { Check } from './check';
 
 /**
@@ -34,11 +35,8 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
   const sizes = new Map<string, number>();
   const started = Date.now();
   try {
-    const models = await Promise.race([
-      listModels(config.host),
-      // unref: a fast answer must not leave this timer holding `quail doctor` open for the rest of the 5 s.
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000).unref()),
-    ]);
+    const models = await within(5000, listModels(config.host));
+    if (!models) throw new Error('no answer in 5 s');
     installed = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
     for (const m of models) {
       sizes.set(m.name, m.size);

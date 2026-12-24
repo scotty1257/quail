@@ -45,6 +45,13 @@ describe('a language server that fails to start after an edit', () => {
     expect((await edit(folder(), 'a.ts')).notice).toMatch(/checks after edits are off/i);
   });
 
+  it('leaves no time limit running, which would hold quail -p open after its answer', async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+    const before = timers();
+    await edit(folder(), 'a.ts');
+    expect(timers()).toBeLessThanOrEqual(before);
+  });
+
   it('stays quiet for a file no language server is known for', async () => {
     const r = await edit(folder(), 'notes.xyz');
     expect(r.notice).toBeUndefined();

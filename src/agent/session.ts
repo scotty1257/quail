@@ -63,6 +63,7 @@ import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
+import { within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
 import { autoVerify } from './checks';
@@ -568,12 +569,7 @@ export class Session {
     const heavy = this.config.models.heavy && routeModel(this.config, this.config.models.heavy);
     const models = [...new Set([this.model, heavy])].filter((m): m is string => !!m && wantsRemoteContext(m));
     if (!models.length) return;
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<void>((done) => {
-      timer = setTimeout(done, 2000);
-    });
-    await Promise.race([Promise.all(models.map((m) => learnRemoteContext(m))), timeout]);
-    clearTimeout(timer);
+    await within(2000, Promise.all(models.map((m) => learnRemoteContext(m))));
   }
 
   /**
