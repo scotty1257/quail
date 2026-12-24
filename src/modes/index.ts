@@ -820,7 +820,7 @@ export function createSession(o: {
     if (s.mode === 'code') {
       yield* checkpointTurn(s, input);
       // A turn that sends the project block waits (briefly) for the repo map of the files as they are now.
-      if (!projectShown(s)) await within(15000, prepareRepoIndex(s.cwd));
+      if (!projectShown(s)) await within(15000, opening ?? prepareRepoIndex(s.cwd));
       // The project block goes first: a subagent's first message starts with the same bytes (createAgentSession).
       const blocks: string[] = [];
       const project = projectContext(s);
@@ -876,7 +876,11 @@ export function createSession(o: {
       0,
       taskTool(agents, { model: o.config.models.agent, main: o.model ?? o.config.models[o.mode] }),
     );
-  if (o.mode === 'code') void prepareRepoIndex(o.cwd); // start parsing now; the first turn waits for it
+  // Start parsing now. A message sent before that is done waits for it, without listing the project a second time.
+  let opening = o.mode === 'code' ? prepareRepoIndex(o.cwd) : undefined;
+  void opening?.then(() => {
+    opening = undefined;
+  });
 
   const session = new Session({
     config: o.config,
