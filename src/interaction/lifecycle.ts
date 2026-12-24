@@ -3,7 +3,7 @@ import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
-import type { CompactedCount, SavedAt } from '../store/db';
+import { type CompactedCount, queuedCounts, type SavedAt } from '../store/db';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -61,6 +61,17 @@ export function savedConversation(saved: SavedSession | undefined) {
     savedMockups: saved.mockups,
     savedAt: { id: saved.id, uid: saved.uid, rev: saved.rev },
   };
+}
+
+/**
+ * Says that messages wait in the conversation a terminal opened, which has a queue of its own and can't send them;
+ * undefined when none does.
+ */
+export function waitingNotice({ savedId }: Pick<Session, 'savedId'>): string | undefined {
+  const count = savedId === undefined ? undefined : queuedCounts().get(savedId);
+  if (!count) return;
+  const [wait, them] = count === 1 ? ['A message waits', 'it'] : [`${count} messages wait`, 'them'];
+  return `${wait} in this conversation. Open it in the desktop app or quail web to send ${them}.`;
 }
 
 /**

@@ -11,10 +11,12 @@ import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { cutConversation } from '../src/interaction/revise';
+import { cmdResume } from '../src/interaction/slash/session';
 import { liveSource } from '../src/memory/capture';
 import { createSession } from '../src/modes';
 import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
+import { startupNotices } from '../src/ui/transcript';
 import { FakeOllama } from './fake-ollama';
 import { WAITS_FOR_GATE } from './shell-gate';
 
@@ -708,6 +710,30 @@ describe('a queued message, with two engines on the conversation', () => {
     await again.result('queue.recall', { sessionId: id });
     expect(await again.call('sessions.delete', { sessionIds: [id] })).toMatchObject({ ok: true });
     expect(rows()).toEqual([]);
+  });
+
+  it.each([
+    [['and the hotel'], 'A message waits in this conversation. Open it in the desktop app or quail web to send it.'],
+    [
+      ['and the hotel', 'and the train'],
+      '2 messages wait in this conversation. Open it in the desktop app or quail web to send them.',
+    ],
+  ])('is mentioned by a terminal that opens the conversation: %j', async (texts, notice) => {
+    const { id } = await both(...texts);
+    expect(startupNotices(terminal(id), { mcp: [] })).toContainEqual([notice, 'info']);
+    const told = vi.fn();
+    const s = terminal();
+    const host = { session: () => s, replaceSession: vi.fn(), resetTranscript: vi.fn(), notice: told };
+    await cmdResume({ host: host as never, cmd: '/resume', args: id, arg: id, rest: [id] });
+    expect(told.mock.calls).toEqual([
+      ['Resumed “first”', 'ok'],
+      [notice, 'info'],
+    ]);
+  });
+
+  it('is not mentioned by a terminal when none waits', async () => {
+    const told = startupNotices(terminal(await chat()), { mcp: [] }).map(([text]) => text);
+    expect(told.join()).not.toMatch(/waits?/);
   });
 
   /** The queue as a quail from before messages had ids saved it. */

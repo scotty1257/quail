@@ -6,6 +6,7 @@ import type { Session } from '../agent/session';
 import { stripContext } from '../attachments';
 import { currentIssues } from '../config';
 import { type Source, sourcesForItems } from '../interaction/citations';
+import { waitingNotice } from '../interaction/lifecycle';
 import { replayedStep } from '../interaction/replay';
 import { replyShown } from '../interaction/strip';
 import type { TurnStats } from '../interaction/turnstats';
@@ -141,6 +142,8 @@ export function startupNotices(
     out.push(['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info']);
   if (s.conversation.view.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
   if (o.nothingToContinue) out.push([o.nothingToContinue, 'info']);
+  const waiting = waitingNotice(s);
+  if (waiting) out.push([waiting, 'info']);
   const recovered = takeDbRecovery();
   if (recovered) out.push([recovered, 'warn']);
   if (o.trusted) out.push([o.trusted, 'ok']);

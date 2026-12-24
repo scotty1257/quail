@@ -10,7 +10,7 @@ import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
 import { literalMarkdown } from '../../util/literalmarkdown';
 import { pickCopy } from '../copy';
-import { resumeSession, switchMode } from '../lifecycle';
+import { resumeSession, switchMode, waitingNotice } from '../lifecycle';
 import { caughtUp } from '../revise';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import { replyShown } from '../strip';
@@ -67,6 +67,8 @@ export async function cmdResume(ctx: CommandContext) {
     host.replaceSession(next);
     await host.resetTranscript();
     notice(`Resumed “${next.title ?? 'session'}”`, 'ok');
+    const waiting = waitingNotice(next);
+    if (waiting) notice(waiting, 'info');
   };
   if (cmd === '/resume' && arg) return load(arg);
   const id = await host.pick({
