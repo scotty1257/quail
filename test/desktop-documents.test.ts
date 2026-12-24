@@ -217,6 +217,55 @@ describe('readDocument and saveDocument', () => {
     expect(readFileSync(file, 'utf8')).toBe('# Hi\rone\r');
   });
 
+  it('gives a file deleted while it was open its permissions back', () => {
+    const file = join(dir, 'private.md');
+    const documents = new DocumentGrants();
+    documents.grant(1, file);
+    const save = (text: string) => documents.save(1, { path: file, text, overReadOnly: false });
+    const mode = () => (statSync(file).mode & 0o777).toString(8);
+    for (const kept of [0o600, 0o440]) {
+      writeFileSync(file, 'one\n');
+      chmodSync(file, kept);
+      expect(documents.read(1, file)).toMatchObject({ ok: true });
+      unlinkSync(file);
+      expect(save('two\n')).toMatchObject({ ok: true });
+      expect(readFileSync(file, 'utf8')).toBe('two\n');
+      expect(mode()).toBe(kept.toString(8));
+      unlinkSync(file);
+    }
+    // Changed by another program while the window saves: the latest is what it had.
+    writeFileSync(file, 'one\n', { mode: 0o644 });
+    chmodSync(file, 0o644);
+    expect(save('two\n')).toMatchObject({ ok: true });
+    unlinkSync(file);
+    expect(save('three\n')).toMatchObject({ ok: true });
+    expect(mode()).toBe('644');
+  });
+
+  it.runIf(process.platform === 'darwin')('gives a file deleted while it was open its Finder tags back', () => {
+    const TAGS = 'com.apple.metadata:_kMDItemUserTags';
+    const file = join(dir, 'tagged.md');
+    const plain = join(dir, 'plain.md');
+    const documents = new DocumentGrants();
+    // A binary property list holding ["Red\n6"], as Finder writes it.
+    const red = '62706c6973743030a101555265640a36080a0000000000000101000000000000000200000000000000000000000000000010';
+    writeFileSync(file, 'one\n', { mode: 0o444 });
+    chmodSync(file, 0o644);
+    execFileSync('/usr/bin/xattr', ['-wx', TAGS, red, file]);
+    chmodSync(file, 0o444);
+    writeFileSync(plain, 'one\n');
+    for (const path of [file, plain]) {
+      documents.grant(1, path);
+      expect(documents.read(1, path)).toMatchObject({ ok: true });
+      unlinkSync(path);
+      expect(documents.save(1, { path, text: 'two\n', overReadOnly: false })).toMatchObject({ ok: true });
+    }
+    const tags = execFileSync('/usr/bin/xattr', ['-px', TAGS, file], { encoding: 'utf8' });
+    expect(tags.replace(/\s/g, '').toLowerCase()).toBe(red);
+    expect(statSync(file).mode & 0o777).toBe(0o444);
+    expect(execFileSync('/usr/bin/xattr', [plain], { encoding: 'utf8' })).not.toContain(TAGS);
+  });
+
   it('gives a file another program rewrote as UTF-16 the line endings it had here, not a mix', () => {
     const file = join(dir, 'utf16.md');
     const documents = new DocumentGrants();

@@ -155,6 +155,7 @@ file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘
 and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a live
 preview (the editor alone in a narrow window), and Save or ⌘S writes it back, keeping the file's permissions and each
 line's own ending (and a byte-order mark, which the page doesn't show), and writing through a symlink to its target.
+A file deleted while it is open comes back when you save, with the same permissions, line endings and Finder tags.
 Saving over a read-only file asks first, once in each window, and the file stays read-only; one locked in Finder has
 to be unlocked there. A save that fails says why and keeps your text; Retry saves it again. The title bar shows the
 file's icon (⌘-click it for its folders) and the close button's dot while there are unsaved changes; closing then asks

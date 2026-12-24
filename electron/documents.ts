@@ -45,15 +45,14 @@ export function documentPagePath(path: string): string {
 /**
  * Which window may read and save which documents. A path is granted only by the main process, only when it is a
  * Markdown file, and only to the window it opened in; closing the window drops its grants. Beside each path it keeps
- * the text the file had on disk when the window last read or saved it: a file deleted since comes back with that
- * text's line endings and byte-order mark, which the page's own text no longer has.
+ * what the file was on disk when the window last read or saved it, so that one deleted since comes back as it was.
  */
 export class DocumentGrants {
-  private readonly byWindow = new Map<number, Map<string, string | undefined>>();
+  private readonly byWindow = new Map<number, Map<string, OnDisk | undefined>>();
 
   grant(windowId: number, path: string): void {
     if (!isMarkdownFile(path)) return;
-    const paths = this.byWindow.get(windowId) ?? new Map<string, string | undefined>();
+    const paths = this.byWindow.get(windowId) ?? new Map<string, OnDisk | undefined>();
     if (!paths.has(path)) paths.set(path, undefined);
     this.byWindow.set(windowId, paths);
   }
@@ -90,7 +89,8 @@ export class DocumentGrants {
 
   private remember(windowId: number, path: string): void {
     try {
-      this.byWindow.get(windowId)?.set(path, utf8Text(path));
+      const file = { text: utf8Text(path), mode: statSync(path).mode & 0o7777, tags: finderTags(path) };
+      this.byWindow.get(windowId)?.set(path, file);
     } catch {
       // Gone again already: what the file last held still stands.
     }
@@ -140,6 +140,36 @@ export function readDocument(path: string): DocumentRead {
   }
 }
 
+/** What a page's text doesn't say of its file, for one that is deleted while the page shows it. */
+export interface OnDisk {
+  /** The text as it was on disk, with the line endings and the byte-order mark the page's own text has lost. */
+  text: string;
+  mode: number;
+  /** Its Finder tags, as finderTags read them. */
+  tags?: string;
+}
+
+/** The extended attribute Finder keeps a file's tags in. */
+const FINDER_TAGS = 'com.apple.metadata:_kMDItemUserTags';
+
+/** A file's Finder tags as hex, or undefined when it has none. It takes about 3 ms. */
+function finderTags(path: string): string | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  try {
+    const hex = execFileSync('/usr/bin/xattr', ['-px', FINDER_TAGS, path], { encoding: 'utf8', stdio: 'pipe' });
+    return hex.replace(/\s/g, '') || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Gives a file its Finder tags back. One that can't take them is saved without. */
+function setFinderTags(path: string, tags: string): void {
+  try {
+    execFileSync('/usr/bin/xattr', ['-wx', FINDER_TAGS, tags, path], { stdio: 'ignore' });
+  } catch {}
+}
+
 /** A file's text with its byte-order mark, or a TypeError when it isn't valid UTF-8. */
 function utf8Text(path: string): string {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
@@ -150,21 +180,22 @@ function utf8Text(path: string): string {
  * app saved it since this window read it), so neither side's changes vanish unseen: the refusal names the time on disk
  * now, and saving with that one replaces that version and no later one. A read-only file is asked about too, unless
  * `overReadOnly`, and stays read-only. The text takes the form the file has on disk (electron/textform.ts), or the form
- * of `lastOnDisk` when the file is gone or no longer UTF-8, and goes to a temporary file beside the real one (through a
- * symlink, to its target) that is then renamed over it, keeping the old mode, so a crash mid-save leaves the old file
- * whole.
+ * it had `before` when it is no longer UTF-8 or is gone; one that is gone gets its permissions and Finder tags back
+ * too. The text goes to a temporary file beside the real one (through a symlink, to its target) that is then renamed
+ * over it, keeping the old mode, so a crash mid-save leaves the old file whole.
  */
 export function saveDocument(
   path: string,
   text: string,
   mtimeMs: number | undefined,
   overReadOnly = false,
-  lastOnDisk?: string,
+  before?: OnDisk,
 ): DocumentSaved {
   let target = path;
   let mode: number | undefined;
-  let body = lastOnDisk === undefined ? text : fileText(text, lastOnDisk);
+  let body = before ? fileText(text, before.text) : text;
   let copied = false;
+  let gone = false;
   let big = false;
   let renaming = false;
   try {
@@ -193,17 +224,22 @@ export function saveDocument(
     if (errorCode(e) === 'ELOOP')
       return { ok: false, error: `Quail could not save ${path}: it is a link that leads back to itself.` };
     // A file deleted since it was read is written afresh, and one that isn't UTF-8 any more has no form to keep.
-    if (errorCode(e) === 'ENOENT') target = linkTarget(path);
+    if (errorCode(e) === 'ENOENT') {
+      gone = true;
+      target = linkTarget(path);
+      mode = before?.mode;
+    }
   }
   const temp = join(dirname(target), `.${basename(target)}.quail-${process.pid}.tmp`);
   try {
     // Copying the old file first carries its extended attributes (Finder tags and comments) to the new one; if the
     // copy fails the save goes on without them rather than not at all.
     // A file too big to open is not copied: it takes the fresh-temp path below, without its attributes.
-    if (mode !== undefined && !big) copied = copyWithAttributes(target, temp);
+    if (mode !== undefined && !big && !gone) copied = copyWithAttributes(target, temp);
     // The copy has the original's mode, and a read-only file's copy could not be written to.
     if (copied && mode !== undefined) chmodSync(temp, mode | 0o200);
-    writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode });
+    writeFileSync(temp, body, mode === undefined || copied ? undefined : { mode: mode | 0o200 });
+    if (gone && before?.tags) setFinderTags(temp, before.tags);
     if (mode !== undefined) chmodSync(temp, mode);
     renaming = true;
     renameSync(temp, target);
