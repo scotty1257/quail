@@ -118,6 +118,23 @@ describe('what a search is planned from', () => {
     }
   });
 
+  // "When was she born?" after `!ls` needs the name in the answer before it, which can't repeat what came later.
+  it('keeps the answers from before such a text, and leaves out those after it', async () => {
+    const before = [typed('who was the first woman in space?'), said('Valentina Tereshkova.')];
+    const shell = {
+      role: 'user',
+      kind: 'shell',
+      content: '<user_shell command="ls" exit="0">\nplans.md\n</user_shell>',
+    };
+    const briefing = { role: 'user', kind: 'owner', content: 'My briefing.\n<today>\nDentist at 9\n</today>' };
+    for (const text of [shell, briefing, typed(LETTER, untypedBlock(LETTER))]) {
+      const plan = await shown('When was she born?', [...before, text, said('Noted: plans.md, Dentist, Clara.')]);
+      expect(plan).toBe(
+        'Conversation so far:\nuser: who was the first woman in space?\nassistant: Valentina Tereshkova.\n\nLatest message: When was she born?',
+      );
+    }
+  });
+
   it('is never a message quail wrote, such as the briefing', async () => {
     const briefing = { role: 'user', kind: 'owner', content: 'My briefing.\n<today>\nDentist at 9\n</today>' };
     expect(await shown('any news today?', [briefing, said('Good morning.')])).not.toContain('Dentist');

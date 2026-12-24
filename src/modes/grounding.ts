@@ -39,15 +39,15 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
 
 /**
  * What a search may be planned from: what the owner typed, and the answers. A query leaves the machine, so it must not
- * carry a letter or a log that was piped in, nor the calendar in a briefing. An answer can repeat those, so once there
- * is such a message in the conversation, the answers are left out too.
+ * carry a letter or a log that was piped in, nor the calendar in a briefing. An answer can repeat those, so the answers
+ * after the first such message are left out too. Those before it stay: a follow-up often needs a name from one.
  */
 function saidSoFar(history: readonly Message[]): { role: string; content: string }[] {
   const messages = history.filter((m) => m.role === 'user' || m.role === 'assistant');
+  const firstPrivate = messages.findIndex((m) => m.role === 'user' && !isHarnessMessage(m) && !onlyTyped(m));
   const typed = (m: Message) => typedWords((m as StoredMessage).ownWords).trim();
-  const answersToo = messages.every((m) => m.role !== 'user' || isHarnessMessage(m) || onlyTyped(m));
   return messages
-    .filter((m) => m.role === 'user' || answersToo)
+    .filter((m, at) => m.role === 'user' || firstPrivate < 0 || at < firstPrivate)
     .map((m) => ({ role: m.role, content: m.role === 'user' ? typed(m) : m.content }))
     .filter((m) => m.content);
 }
