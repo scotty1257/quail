@@ -4,6 +4,7 @@ import { createElement, type ReactElement, useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../src/agent/session';
 import { LET_GO_MS } from '../src/interaction/heldkey';
+import type { HfModelDetails } from '../src/models/hf';
 import { askUserTool } from '../src/tools/ask';
 import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
@@ -269,6 +270,39 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     expect(answers).toEqual([]);
     await answersLater(t, answers, '\r');
     expect(answers).toEqual(['local/big']);
+  });
+
+  it('downloads nothing from a Hugging Face page for an Enter typed before that was on screen (#500)', async () => {
+    const t = terminal();
+    const pulled: unknown[] = [];
+    let found = (_: HfModelDetails) => {};
+    const entry = { id: 'acme/Tiny-GGUF', author: 'acme', downloads: 1, likes: 0 };
+    const quants = [{ name: 'Q4_K_M', files: [], size: 5e9, complete: true }];
+    const browser = new ModelBrowser(listEntries([], [], ''), {
+      search: async () => [entry],
+      details: () => new Promise<HfModelDetails>((resolve) => (found = resolve)),
+      pull: (_repo: string, quant: string) => {
+        pulled.push(quant);
+        return new Promise<never>(() => {});
+      },
+      notice: () => {},
+      folder: '/models',
+    } as unknown as BrowserDeps);
+    mount(t, createElement(ModelPanel, { browser, width: 80, visible: 10 }));
+    // Find, a search for `tiny`, and the one repository it finds.
+    for (const key of [{ enter: true }, { input: 'tiny' }, { enter: true }]) browser.key({ input: '', ...key });
+    await until(() => t.shows('acme/Tiny-GGUF'), 'the results');
+    browser.key({ input: '', enter: true });
+    await wait(20);
+    extra += 10 * APPROVAL_GRACE_MS;
+    t.typeAhead('Q4_K_M', '\r');
+    found({ ...entry, gated: false, quants, projectors: [] } as unknown as HfModelDetails);
+    await until(t.read, 'the key to be read');
+    await wait(20);
+    expect(pulled).toEqual([]);
+    await answersLater(t, pulled, '\r');
+    expect(pulled).toEqual(['Q4_K_M']);
+    browser.dispose();
   });
 
   it.each(['the /model picker', 'the memories to save'])('moves in %s for an arrow typed ahead', async (name) => {
