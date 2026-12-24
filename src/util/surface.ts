@@ -10,7 +10,10 @@ export function servesBrowsers(): void {
   toBrowsers = true;
 }
 
-/** This process's surface. It never changes while conversations run. Only for wording. */
+/**
+ * This process's surface. It never changes while conversations run. For wording, and for what only the user's own
+ * machine can tell: a server's address says nothing about where the user is (currentPlace).
+ */
 export function surface(): Surface {
   if (inDesktopApp()) return 'app';
   return toBrowsers ? 'web' : 'terminal';

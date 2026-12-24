@@ -440,7 +440,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Weather location',
     help: 'The city quail uses for the weather in quail today. Empty skips it.',
     kind: 'text',
-    applies: 'restart',
+    applies: 'now',
   },
   {
     key: 'warmup',

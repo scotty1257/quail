@@ -1,9 +1,11 @@
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
+import { CONFIG_FIELDS, saveField } from '../src/config/fields';
 import { locationTools } from '../src/tools/location';
 import type { ToolResult } from '../src/tools/registry';
 import type { Surface } from '../src/util/surface';
-import { toolCtx } from './helpers';
+import { tempDir, toolCtx } from './helpers';
 
 /**
  * Where the user is when `location` isn't set. On the Mac, its IP address says roughly where; on quail web it says
@@ -72,6 +74,13 @@ describe('quail web, with no location set', () => {
     expect(output).not.toContain('distance from the user');
     expect((await run('weather', { place: 'Portland' })).output).toMatch(/^Weather for Portland/);
     expect(asked.filter((u) => u.host === 'ipwho.is')).toEqual([]);
+  });
+
+  it('uses a location saved in Settings from the next call on, as the refusal tells the user to do', async () => {
+    const running = config();
+    const field = CONFIG_FIELDS.find((f) => f.label === 'Weather location')!;
+    saveField(join(tempDir('location-server'), 'config.toml'), running, field, 'Portland, OR');
+    expect((await run('location', {}, running.location)).output).toMatch(/^User location: Portland, OR/);
   });
 
   it('uses the location that is set', async () => {
