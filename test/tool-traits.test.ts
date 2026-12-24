@@ -227,6 +227,16 @@ describe('tool traits', () => {
     expect(callsRunAgent([call('read_file'), call('srv_lookup'), call('nowhere')], callable)).toBe(false);
   });
 
+  it('a step that calls task through call_tool runs an agent too (#480)', () => {
+    const callable = new Map<string, ToolDef>([
+      ['task', taskTool(BUILTIN_AGENTS)],
+      ['read_file', readFileTool],
+    ]);
+    const through = (name?: string) => ({ function: { name: 'call_tool', arguments: { name, arguments: {} } } });
+    expect(callsRunAgent([through('task')], callable)).toBe(true);
+    expect(callsRunAgent([through('read_file'), through('nowhere'), through()], callable)).toBe(false);
+  });
+
   it('file history does not measure a safe call whose tool does not say always', async () => {
     const dir = realTempDir('traits-fh-safe');
     writeFileSync(join(dir, 'a.txt'), 'a0\n');

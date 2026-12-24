@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
-import { type Config, DEFAULTS } from '../src/config';
+import { type Config, DEFAULTS, type Mode } from '../src/config';
 import type { Block, Frame } from '../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../src/interaction/blocks';
 import { reduce } from '../src/interaction/reduce';
@@ -24,7 +24,7 @@ beforeAll(async () => {
 afterAll(() => fake.close());
 beforeEach(() => fake.reset());
 
-async function chat() {
+async function session(mode: Mode) {
   const { createSession } = await import('../src/modes');
   const cwd = mkdtempSync(join(tmpdir(), 'quail-activity-'));
   const config: Config = {
@@ -33,15 +33,15 @@ async function chat() {
     grounding: 'off',
     checkpoints: false,
     memory: { ...DEFAULTS.memory, capture: 'off' },
-    models: { ...DEFAULTS.models, chat: 'small', fast: 'small', heavy: 'small' },
+    models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
   };
-  return createSession({ config, mode: 'chat', cwd, model: 'small' });
+  return createSession({ config, mode, cwd, model: 'small' });
 }
 const call = (name: string, args: Record<string, unknown> = {}) => ({ function: { name, arguments: args } });
 
 /** Runs the turns and returns the blocks a page holds live, and those of the same conversation reopened. */
-async function drive(inputs: string[], stopAfter?: (e: AgentEvent) => boolean) {
-  const s = await chat();
+async function drive(inputs: string[], stopAfter?: (e: AgentEvent) => boolean, mode: Mode = 'chat') {
+  const s = await session(mode);
   let state = EMPTY_TRANSCRIPT;
   let seq = 0;
   const apply = (body: object) => {
@@ -138,6 +138,15 @@ describe('a chat turn folded from what the engine sends', () => {
     expect(ends(reopened)).toEqual(failed);
     const line = foldActivity(live).find((row) => row.kind === 'activity');
     expect(line?.kind === 'activity' && activitySummary(line.steps)).toMatchObject({ failed: '2 steps failed' });
+  });
+
+  it.each([
+    ['plan', { steps: ['Count', 'Report'] }],
+    ['call_tool', { name: 'plan', arguments: { steps: ['Count', 'Report'] } }],
+  ])('has no step for a reply that only planned, with %s (#480)', async (name, args) => {
+    fake.script = [{ content: '', tool_calls: [call(name, args)] }, { content: 'Planned.' }];
+    const { live } = await drive(['plan it'], undefined, 'code');
+    expect(shape(live)).toEqual(['user: plan it', 'plan', 'assistant: Planned.']);
   });
 
   it('still folds a short aside when the answer follows it', async () => {

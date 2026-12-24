@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent, NoticeTone, NoticeTopic } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
-import { ALLOWS, EMPTY_TRANSCRIPT } from './blocks';
+import { ALLOWS, EMPTY_TRANSCRIPT, unwrappedCall } from './blocks';
 import { keptCard, readCardDisplay } from './card';
 import { readSources } from './citations';
 import { readFinanceDisplay } from './finance';
@@ -307,7 +307,7 @@ function appendText(state: TranscriptState, id: string, text: string, at: { at?:
 function finishAssistant(state: TranscriptState, id: string, message: Message, at: { at?: number }) {
   const turn = turnOf(state);
   const content = message?.content ?? '';
-  const toolCalls = (message?.tool_calls ?? []).flatMap((c) => (c.function?.name ? [c.function.name] : []));
+  const toolCalls = (message?.tool_calls ?? []).flatMap((c) => (c.function?.name ? [unwrappedCall(c).name] : []));
   const blocks = closeStreamingThinking(state.blocks);
   const index = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
   const draft = blocks[index];

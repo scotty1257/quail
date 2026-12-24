@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import type { NoticeTone } from '../agent/events';
 import { type Draft, readyMessage } from '../agent/ready';
 import type { AgentEvent, Session } from '../agent/session';
+import { namedAsRan } from '../agent/storedcall';
 import { tightenPermissions } from '../privatefs';
 import { shutdown, signalExitCode } from '../shutdown';
 import { autoModeWarning } from '../startup';
@@ -237,7 +238,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     if (format === 'text') fail(error);
   }
   // In plan mode the plan is the result.
-  const planCall = session.conversation.view.messages
+  const planCall = namedAsRan(session.conversation.view.messages)
     .flatMap((m) => m.tool_calls ?? [])
     .reverse()
     .find((c) => c.function.name === 'exit_plan');

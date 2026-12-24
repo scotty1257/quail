@@ -492,6 +492,22 @@ describe('quail with a mistyped subcommand', () => {
   }, 60_000);
 });
 
+describe('quail code --plan -p', () => {
+  it.each([
+    ['exit_plan', { plan: '1. Read it.\n2. Fix it.' }],
+    ['call_tool', { name: 'exit_plan', arguments: { plan: '1. Read it.\n2. Fix it.' } }],
+  ])(
+    'prints the plan when the model hands it over with %s (#480)',
+    async (name, args) => {
+      const { home, cwd } = dirs();
+      fake.script = [{ tool_calls: [{ function: { name, arguments: args } }] }, { content: 'unused' }];
+      const { stdout } = await quail(home, cwd, ['-m', 'small', '--plan', 'code', '-p', 'plan the fix']);
+      expect(stdout).toBe('1. Read it.\n2. Fix it.\n');
+    },
+    60_000,
+  );
+});
+
 describe('quail -p --auto after a read outside the project', () => {
   it('refuses a network call and says why, since nobody can be asked', async () => {
     const { home, cwd } = dirs();

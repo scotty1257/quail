@@ -17,7 +17,7 @@ import { isCompacted, ranTool, storedResults } from '../agent/storedcall';
 import { asAnswered, wasDeclined, wasInterrupted } from '../agent/toolcall';
 import { ASK_USER } from '../tools/ask';
 import { type Risk, savedArgs, type ToolDef, type ToolResult } from '../tools/registry';
-import { type ControllerLine, replayedTurnId } from './blocks';
+import { type ControllerLine, replayedTurnId, unwrappedCall } from './blocks';
 import { keptCard } from './card';
 import { answerSummary } from './question';
 import { INTERRUPTED, replyShown } from './strip';
@@ -75,17 +75,6 @@ function givenArguments(tool: ToolDef | undefined, stored: Record<string, unknow
   } catch {
     return stored;
   }
-}
-
-/** A stored call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
-function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
-  name: string;
-  args: Record<string, unknown>;
-} {
-  const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
-  return raw.function.name === 'call_tool' && typeof a?.name === 'string'
-    ? { name: a.name, args: (a.arguments ?? {}) as Record<string, unknown> }
-    : { name: raw.function.name, args: raw.function.arguments };
 }
 
 /**

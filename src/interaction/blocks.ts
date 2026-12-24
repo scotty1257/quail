@@ -1,3 +1,4 @@
+import type { Message } from 'ollama';
 import type { AgentEvent, ApprovalAnswer, NoticeTone, NoticeTopic } from '../agent/events';
 import type { PlanStep, Risk, ShownImage } from '../tools/registry';
 import type { CardDisplay } from './card';
@@ -136,6 +137,17 @@ export type Block =
     }
   /** Markdown a slash command printed (/diff, /help). Display only: it is not part of the conversation. */
   | { id: string; kind: 'output'; turnId: string; markdown: string };
+
+/** A call's tool and arguments, `call_tool(name, arguments)` read as the call of `name` it stands for. */
+export function unwrappedCall(raw: NonNullable<Message['tool_calls']>[number]): {
+  name: string;
+  args: Record<string, unknown>;
+} {
+  const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
+  return raw.function.name === 'call_tool' && typeof a?.name === 'string'
+    ? { name: a.name, args: (a.arguments ?? {}) as Record<string, unknown> }
+    : { name: raw.function.name, args: raw.function.arguments };
+}
 
 /** The answers that let a call go ahead, as an approval block names them. */
 export const ALLOWS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'edit']);

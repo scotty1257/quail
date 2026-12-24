@@ -83,6 +83,21 @@ describe('the plan reminder', () => {
     }
   });
 
+  it.each([
+    ['Plan', call('Plan', { steps: ['read', 'edit'] })],
+    ['functions.plan', call('functions.plan', { steps: ['read', 'edit'] })],
+    ['call_tool', call('call_tool', { name: 'plan', arguments: { steps: ['read', 'edit'] } })],
+    ['call_tool, in another case', call('call_tool', { name: 'Plan', arguments: { steps: ['read', 'edit'] } })],
+  ])('waits after a plan call made as %s too (#480)', async (_as, planned) => {
+    const s = await session();
+    fake.script = [planned, read('a'), read('b'), read('c'), { content: 'done' }];
+    await collect(s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const r = reminders();
+    expect(s.plan).toHaveLength(2);
+    expect(r.slice(0, 4)).toEqual(['', '', '', '']);
+    expect(r[4]).toMatch(/Your plan[\s\S]*\[ \] 1\. read/);
+  });
+
   it('reminds of an open plan at the start of the next turn', async () => {
     const s = await session();
     fake.script = [call('plan', { steps: ['read', 'edit'] }), { content: 'planned' }, { content: 'next' }];

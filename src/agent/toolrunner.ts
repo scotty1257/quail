@@ -39,6 +39,7 @@ import {
   INTERRUPTED_BEFORE_RUN,
   runWithProgress,
   type ShownBeside,
+  toolAsked,
 } from './toolcall';
 import type { TurnState } from './turnstate';
 
@@ -633,5 +634,5 @@ export class ToolRunner {
  * server's cache, so the next step resumes rather than reusing the last prefill. An unknown tool runs none.
  */
 export function callsRunAgent(calls: ToolCall[], callable: Map<string, ToolDef>): boolean {
-  return calls.some((c) => traitsOf(callable.get(c.function.name)).runsAgent);
+  return calls.some((c) => traitsOf(callable.get(toolAsked(c, callable))).runsAgent);
 }

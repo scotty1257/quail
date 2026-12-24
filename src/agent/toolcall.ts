@@ -118,6 +118,14 @@ const badArguments = (error: string): Refusal => ({
 });
 
 /**
+ * The tool a call asks for, as admitCall finds it: call_tool unwrapped, and a name spelled another way resolved. A name
+ * no tool has comes back as it is.
+ */
+export function toolAsked(call: ToolCall, byName: Map<string, ToolDef>): string {
+  return resolveToolName(unwrapCall(call.function.name, call.function.arguments).name, byName).name;
+}
+
+/**
  * The checks that need no I/O, in order: the tool exists (call_tool unwrapped), its arguments parse, this agent may
  * use it, and it isn't the same call made over and over. No I/O (a same-output stop only tells the repeat guard it
  * stopped one), so the refusals' wording has a direct test. `unread` is the call's raw argument text when it could not

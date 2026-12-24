@@ -130,6 +130,7 @@ import { withSpokenContext } from './spoken';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
+import { toolAsked } from './toolcall';
 import { callsRunAgent, ToolRunner, type ToolRunnerHost } from './toolrunner';
 import { abortableDelay, hostedBusy, hostedRetryDelay, hostedRetryNotice, type StepFailure, stepFailure } from './turn';
 import { type TurnGuard, TurnState } from './turnstate';
@@ -1242,7 +1243,7 @@ export class Session {
           if (!opts.signal.aborted) this.stoppedBy = 'needs-approval';
           return;
         }
-        if (calls.some((c) => c.function.name === planTool.name)) state.planCalledAt = step;
+        if (calls.some((c) => toolAsked(c, callable) === planTool.name)) state.planCalledAt = step;
         state.endStep();
         const unsaved = this.saveAndReport();
         if (unsaved) yield unsaved;
