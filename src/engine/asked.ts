@@ -3,7 +3,8 @@ export type ClientId = number;
 
 /**
  * The clients a picture was asked of that may still send it. A client that says it can't draw one settles nothing
- * while another may do better, so its reason is final only once nobody is left (viewerlink.ts, mockuplink.ts).
+ * while another may do better, so its reason is final only once nobody is left (viewerlink.ts, mockuplink.ts). One that
+ * has gone still counts, until the time is up: a page back after a drop sends the picture that was lost.
  */
 export class Asked {
   private readonly left: Set<ClientId>;

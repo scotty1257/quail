@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
+import { PICTURE_TIMEOUT_MS } from '../src/engine/mockuplink';
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
+import { SNAPSHOT_TIMEOUT_MS } from '../src/engine/viewerlink';
 import type { Scene } from '../src/model3d/scene';
 import * as store from '../src/store/db';
 import { Connection, type EventFrame, RequestError, type WebSocketLike } from '../web/src/connection';
+import { PICTURE_WAIT_MS } from '../web/src/pictureanswer';
 import { Conversations } from '../web/src/store';
 import { heldSnapshots, sessionViewerSource, type ViewerConnection } from '../web/src/viewer/link';
 import { FakeOllama } from './fake-ollama';
@@ -326,6 +329,10 @@ describe('snapshot requests', () => {
     sessionViewerSource(connection, 's1').answerSnapshot(picture);
     await new Promise((r) => setTimeout(r, 0));
     expect(requests.map((r) => [r.method, r.params.png])).toEqual(Array(3).fill(['viewer.snapshot', 'AAAA']));
+  });
+
+  it('is sent again for as long as the engine waits for it', () => {
+    expect([PICTURE_WAIT_MS, PICTURE_WAIT_MS]).toEqual([SNAPSHOT_TIMEOUT_MS, PICTURE_TIMEOUT_MS]);
   });
 
   it('sends an answer once when the engine refuses it, and stops once the engine no longer waits', async () => {

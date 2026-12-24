@@ -705,11 +705,27 @@ describe('putting a pane away', () => {
     expect(p.focused()).toBe('Show the 3D viewer');
   });
 
-  it('gives the keyboard to the message box when the mockups are cleared while Compare has it', async () => {
+  it('leaves the keyboard in the message box when the mockups are cleared while the owner types', async () => {
+    const p = await page();
+    await act(async () => {
+      p.open('m');
+      p.showMockup(5);
+    });
+    await p.focusIn('.composer-text');
+    await p.clearMockups();
+    expect(p.shows('.mockups-pane')).toBe(false);
+    expect(p.focused()).toBe('the message box');
+  });
+
+  it('gives the keyboard back to the Compare button, or to the message box when the mockups were cleared', async () => {
     const p = await page();
     await act(async () => p.showMockup(5, ['A', 'B']));
     await p.press('Compare');
     expect(p.focused()).toBe('Compare home');
+    await p.press('Close Compare');
+    expect(win.document.activeElement?.textContent).toBe('Compare');
+
+    await p.press('Compare');
     await p.clearMockups();
     expect(p.focused()).toBe('the message box');
   });
