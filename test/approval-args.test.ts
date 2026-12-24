@@ -101,6 +101,9 @@ describe('the arguments of a request, as text', () => {
     expect(request('t', { body: `ok${'\u00a0'.repeat(9000)}!` })).toBe('body: ok (9,000 × \\u00a0) !');
     expect(request('t', { body: `ok${'\u{e0041}'.repeat(50)}!` })).toBe('body: ok (50 × \\u{e0041}) !');
     expect(request('t', { body: `a${'\r\n'.repeat(9000)}b` })).toBe('body: a\\u000d\n  (8,999 blank lines)\n  b');
+    // A line that holds the escape itself is a line with words on it.
+    const spelled = ['a', ...Array(5).fill('\\u000d'), 'b'];
+    expect(request('t', { body: spelled.join('\n') })).toBe(`body: ${spelled.join('\n  ')}`);
     // Layout as people write it stays.
     const markdown = 'Steps\n\n\n1. Go\n        indented code';
     expect(request('t', { markdown })).toBe('markdown: Steps\n  \n  \n  1. Go\n          indented code');

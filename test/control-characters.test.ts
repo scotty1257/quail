@@ -460,6 +460,8 @@ describe('writtenOut', () => {
     }
     expect(writtenOut('ශ්\u200D\u200Dරී', { prose: true })).toBe('ශ්\u200D\\u200dරී');
     expect(writtenOut('ශ\u200Dර', { prose: true })).toBe('ශ\\u200dර');
+    // "RAM" in Bengali, and a Kannada letter: the joiner comes before the virama.
+    for (const text of ['র\u200D্যাম', 'ರ\u200D್ಕ']) expect(writtenOut(text, { prose: true }), text).toBe(text);
   });
 
   it('leaves the three flags that are made of tags in prose, and no other words in tags', () => {
@@ -643,6 +645,24 @@ describe('a plan on its approval card', () => {
     for (const text of ['می\u200Cخواهم', 'می&#8204;خواهم', '👩\u200D💻', '👩&#x200D;💻', '10\u00A0km'])
       expect(await draw(text), text).not.toMatch(/\\u/);
     expect((await draw('`a &#27; b`')).replaceAll('&amp;', '&')).toContain('a &#27; b');
+  });
+
+  it.each(cards)('shows every word of it, also those an answer leaves out, %s', async (_, draw) => {
+    for (const text of [
+      '| step |\n|---|\n| 1 | and then this |',
+      '[docs](https://quail.test "and then this")',
+      '![](https://quail.test/a.png "and then this")',
+      '```sh and then this\necho hi\n```',
+      'x $a \\phantom{\\text{and then this}}$',
+      'x $a % and then this\n$',
+      '$$\n\\def\\b{\\text{and then this}}\n$$',
+    ])
+      expect(await draw(text), text).toContain('and then this');
+  });
+
+  it.each(cards)('draws a table that has a head over every cell as a table, %s', async (_, draw) => {
+    for (const row of ['| 1 | 2 |', '| 1 |', '| `a \\| b` | \\* &amp; **c** |', '|  1  |  می\u200Cخواهم  |'])
+      expect(await draw(`| a | b |\n|:--|--:|\n${row}\n`), row).not.toContain('--:');
   });
 
   it('says where a link in it goes, in the terminal, with nothing left out', async () => {

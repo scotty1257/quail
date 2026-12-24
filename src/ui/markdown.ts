@@ -16,7 +16,7 @@ import {
   labelOf,
   listedDefinitions,
   planText,
-  writeOutNumbered,
+  showWholePlan,
 } from '../util/mdtext';
 import { displaySafe, plainBreaks, withoutReversal } from '../util/text';
 import { gradient } from './gradient';
@@ -504,7 +504,7 @@ export function renderMarkdown(src: string, width = process.stdout.columns || 80
   try {
     const tokens = lex(src, o.links);
     keepUnusedDefinitions(tokens, LEXER, o.links);
-    if (o.plan) writeOutNumbered(tokens, LEXER);
+    if (o.plan) showWholePlan(tokens, LEXER);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
     const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];

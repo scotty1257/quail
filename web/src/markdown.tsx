@@ -2,7 +2,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
-import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, writeOutNumbered } from '../../src/util/mdtext';
+import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, showWholePlan } from '../../src/util/mdtext';
 import { answerText, plainBreaks, withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
@@ -71,7 +71,7 @@ export function Markdown({
 }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
   const tokens = keepUnusedDefinitions(LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text))), LEXER);
-  if (plan) writeOutNumbered(tokens, LEXER);
+  if (plan) showWholePlan(tokens, LEXER);
   return <div className="md">{blocks(tokens, draw)}</div>;
 }
 

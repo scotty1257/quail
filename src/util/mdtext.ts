@@ -7,6 +7,7 @@
  */
 
 import type { Links, Marked, Token, Tokens } from 'marked';
+import { isMathToken } from './mathsyntax';
 import { plainBreaks, writtenOut } from './text';
 
 const ENTITIES: Record<string, string> = {
@@ -111,11 +112,34 @@ export function keepUnusedDefinitions(tokens: Token[], marked: Pick<Marked, 'wal
 export const planText = (plan: string): string => writtenOut(plainBreaks(plan), { prose: true });
 
 /**
- * The same for a character the plan names by its number (`&#27;`), which marked turns into the character itself in the
- * words of its tokens. Code and addresses show the number as it was written, so nothing is hidden there.
+ * Makes a plan's tokens show every word of it, where an answer may leave some out. A character named by its number
+ * (`&#27;`) is written out: marked turns it into the character itself in the words of its tokens, while code and
+ * addresses show the number. The title of a link or a picture follows it. What the renderers draw only a part of
+ * stands as it was written: maths (TeX has remarks, unused macros and unseen words), a table with more cells in a row
+ * than in its head, and a fence with more than a language after it.
  */
-export function writeOutNumbered(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
+export function showWholePlan(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
   marked.walkTokens(tokens, (token) => {
+    if (isMathToken(token)) asWritten(token, token.type === 'math' ? 'codespan' : 'code');
+    else if (token.type === 'table' && hasMoreCells(token as Tokens.Table)) asWritten(token, 'code');
+    else if (token.type === 'code' && /\s/.test(token.lang?.trim() ?? '')) asWritten(token, 'code');
+    else if (token.type === 'link' && token.title)
+      token.tokens?.push({ type: 'text', raw: token.title, text: ` "${token.title}"` });
+    else if (token.type === 'image')
+      token.text = `${token.text || token.href}${token.title ? ` "${token.title}"` : ''}`;
     if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
   });
+}
+
+/** Turns a token into code that holds its source. */
+function asWritten(token: Token | { raw: string }, type: 'code' | 'codespan'): void {
+  Object.assign(token, { type, text: token.raw.trim(), lang: undefined, tokens: undefined });
+}
+
+/** Whether the table's rows hold words that none of its cells has: Markdown drops a cell that has no head over it. */
+function hasMoreCells(table: Tokens.Table): boolean {
+  const words = (s: string) => s.replace(/[\s|\\]/g, '');
+  const [head, , ...rows] = table.raw.split('\n');
+  const cells = [table.header, ...table.rows].flat().map((cell) => cell.text);
+  return words([head, ...rows].join('')) !== words(cells.join(''));
 }

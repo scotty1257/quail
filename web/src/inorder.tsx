@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { callLabel, showsWhole } from '../../src/interaction/calllabel';
 
 /*
- * A command, a path or a line of a change in the order it is written. The browser turns neighbouring words in a right-to-left script round
- * as one phrase, spaces, quotes and slashes between them too, so `cp A B` in Hebrew would show B before A. Each run of
- * such letters is set apart from the rest instead: it reads right to left inside, and the runs stand where the command
- * has them. Nothing is added to the text, so it is copied as it was asked. Prose is left to the browser's own rules.
+ * A command, a path or a line of a change in the order it is written. The browser turns neighbouring words in a
+ * right-to-left script round as one phrase, spaces, quotes and slashes between them too, so `cp A B` in Hebrew would
+ * show B before A. Each run of such letters is set apart from the rest instead: it reads right to left inside, and the
+ * runs stand where the command has them. Nothing is added to the text, so it is copied as it was asked. Prose is left
+ * to the browser's own rules.
  */
 
 /**

@@ -88,10 +88,12 @@ export function withoutReversal(s: string): string {
 const HIDDEN = String.raw`(?![\t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]`;
 /** What looks like a space or like nothing at all and yet splits no command: a shell reads `a<U+00A0>b` as one word. */
 const NO_PLAIN_SPACE = String.raw`(?! )\p{Zs}|\uFFFC`;
+const VIRAMA = String.raw`[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA]`;
 /**
  * Where such a character is part of a word: the joiner between two emoji and the selector that gives one its colours,
  * a keycap's selector, the joiners between two Arabic-script letters (Persian has them in ordinary words) and after a
- * virama, the sign that joins two letters in Sinhala, Malayalam and the other scripts of India. The flags of England,
+ * virama, the sign that joins two letters in Sinhala, Malayalam and the other scripts of India, or between a letter and
+ * its virama (Bengali has that in ordinary words). The flags of England,
  * Scotland and Wales are a black flag and their names in tags: those three alone, as tags can carry any sentence.
  */
 const PART_OF_A_WORD = [
@@ -99,7 +101,8 @@ const PART_OF_A_WORD = [
   String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
   String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
   String.raw`(?<=(?=\p{L})\p{Script=Arabic}\p{M}*)[\u200C\u200D](?=(?=\p{L})\p{Script=Arabic})`,
-  String.raw`(?<=[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA])[\u200C\u200D]`,
+  String.raw`(?<=${VIRAMA})[\u200C\u200D]`,
+  String.raw`(?<=\p{L})\u200D(?=${VIRAMA})`,
   ...['gbeng', 'gbsct', 'gbwls'].map((place) => `\u{1F3F4}${inTags(place)}\u{E007F}`),
 ].join('|');
 const EVERY_HIDDEN = new RegExp(`${HIDDEN}|${NO_PLAIN_SPACE}`, 'gu');

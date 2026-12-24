@@ -24,8 +24,8 @@ const ROW_CHARS = 80;
 const MAX_BLANK_LINES = 3;
 const LONG_SPACES = /[^\S\n]{41,}/g;
 const LONG_ESCAPES = /(\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\}))\1{40,}/g;
-/** A line with nothing on it but the carriage return it ends with, written out. */
-const ENDS_IN_RETURN = /\\u000d$/;
+/** A line with nothing on it but spaces, tabs and the carriage return it ends with. */
+const BLANK_LINE = /^[ \t]*\r?$/;
 
 /** A name written as it is. Any other is quoted, so a name can't hold a value of its own or start with an indent. */
 const PLAIN_NAME = /^[\w$.-]+$/;
@@ -80,7 +80,7 @@ const valueText = (value: unknown): string =>
 
 /** The text with nothing in it that can't be seen: escapes for such characters, and long stretches of them counted. */
 function legible(text: string): string {
-  return countBlankLines(writtenOut(text))
+  return writtenOut(countBlankLines(text))
     .replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `)
     .replace(LONG_ESCAPES, (run, one: string) => ` (${count(run.length / one.length)} × ${one}) `);
 }
@@ -95,7 +95,7 @@ function countBlankLines(text: string): string {
     blank = [];
   };
   for (const line of text.split('\n')) {
-    if (!line.replace(ENDS_IN_RETURN, '').trim()) {
+    if (BLANK_LINE.test(line)) {
       blank.push(line);
       continue;
     }
