@@ -113,10 +113,20 @@ const isJson = (req: IncomingMessage) => /^application\/json\s*(;|$)/i.test(req.
 
 /**
  * `GET /health`: whether the server is up, and its version. It answers without the token so a script or launchd can
- * check on the server, and says nothing else; the Host and Origin checks still apply.
+ * check on the server, and says nothing else; the Host and Origin checks still apply. The path is compared as it was
+ * sent, not parsed: this runs before the token check, on whatever a stranger's request holds.
  */
 function isHealthCheck(req: IncomingMessage): boolean {
-  return req.method === 'GET' && new URL(req.url ?? '/', 'http://localhost').pathname === '/health';
+  return req.method === 'GET' && req.url?.split('?')[0] === '/health';
+}
+
+/** The address a request asks for, or undefined when it can't be read: `//` and `http://[` arrive as they were sent. */
+function targetOf(req: IncomingMessage): URL | undefined {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost');
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -181,7 +191,8 @@ function sessionCwd(requested: unknown, root: string): { cwd: string } | Refusal
  * needs the bearer token, a loopback Host and no Origin, and bodies must be declared JSON. A session's cwd must be
  * inside `root`. Tool calls that would need a human approval are declined (there is nobody to ask), unless the session
  * was created with auto: true, which only a server started with --auto allows; then the usual permission rules and the
- * sandbox apply.
+ * sandbox apply. A request that fails ends only itself: nothing thrown while answering one reaches Node, which would
+ * stop every session with the process.
  */
 export function startServer(config: Config, opts: ServeOptions): Promise<Server> {
   if (!opts.token) return Promise.reject(new Error('quail serve needs a token: pass --token or set QUAIL_SERVE_TOKEN'));
@@ -223,11 +234,20 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
     res.end(JSON.stringify(body));
   };
 
-  const server = createServer(async (req, res) => {
+  /** The answer to a request whose handling threw: a 500, or the connection closed if an answer had already begun. */
+  const abandon = (res: ServerResponse, error: unknown) => {
+    console.error(`quail serve: a request failed: ${error instanceof Error ? error.message : String(error)}`);
+    if (res.headersSent) res.destroy();
+    else json(res, 500, { error: 'The server could not finish that. Try again, and check what quail serve printed.' });
+  };
+
+  const answer = async (req: IncomingMessage, res: ServerResponse) => {
     const refusal = refuse(req, (server.address() as AddressInfo).port, tokenHash);
     if (refusal) return json(res, refusal.status, { error: refusal.error }, refusal.headers);
     if (isHealthCheck(req)) return json(res, 200, { status: 'ok', version: QUAIL_VERSION });
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const url = targetOf(req);
+    if (!url)
+      return json(res, 400, { error: `Can't read the path ${JSON.stringify(req.url)}: send one like /sessions.` });
     const parts = url.pathname.split('/').filter(Boolean);
     try {
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'sessions') {
@@ -326,12 +346,21 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
       if (!res.headersSent) json(res, status, { error: (e as Error)?.message ?? String(e) });
       else res.end();
     }
+  };
+
+  const server = createServer((req, res) => {
+    answer(req, res).catch((e) => abandon(res, e));
   });
   server.on('close', () => clearInterval(sweeper));
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(opts.port ?? 4317, '127.0.0.1', () => resolve(server));
+    server.listen(opts.port ?? 4317, '127.0.0.1', () => {
+      // A later error (no file descriptors left to accept with) is logged: unheard, it would end the process.
+      server.off('error', reject);
+      server.on('error', (e) => console.error(`quail serve: the server reported an error: ${e.message}`));
+      resolve(server);
+    });
   });
 }
 

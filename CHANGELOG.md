@@ -436,6 +436,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A hook with `timeout = 0` is no longer stopped at once, which with `failClosed` blocked every call it matched. Anything but a number above 0 now means the default 60 seconds, and quail tells you when your config has such a timeout.
 - When the model removes a flag in the 3D viewer without giving its number, quail takes off the only flag on that piece or asks which one, instead of adding another.
 - Opening a code session in a very large folder that is not a git repository no longer freezes quail while it lists every file. The same goes for @ completion in a huge folder and for an `[apiDocs]` path that points at one.
+- Outside a git repository, one folder quail may not read no longer hides the whole file list from the model, and in a folder with more than 2,000 files, adding or deleting one no longer makes quail tell the model that another was deleted or created. Attaching a huge folder with @ is faster.
+- When a folder becomes a git repository during a code conversation, quail no longer tells the model that its folders were deleted.
 
 ## [0.4.0] - 2026-12-11
 

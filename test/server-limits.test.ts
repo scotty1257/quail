@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { request, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { lspFor } from '../src/lsp';
 import { FakeOllama } from './fake-ollama';
@@ -207,5 +207,91 @@ describe('GET /health', () => {
   it('still refuses a browser', async () => {
     const s = await start();
     expect((await fetch(`${baseOf(s)}/health`, { headers: { Origin: 'https://evil.example' } })).status).toBe(403);
+  });
+});
+
+describe('a request that fails ends only itself', () => {
+  /** What would have stopped a real `quail serve`: Node exits on either unless something handles it. */
+  let fatal: unknown[] = [];
+  const record = (e: unknown) => fatal.push(e);
+  beforeEach(() => {
+    fatal = [];
+    process.on('unhandledRejection', record);
+    process.on('uncaughtException', record);
+  });
+  afterEach(() => {
+    process.off('unhandledRejection', record);
+    process.off('uncaughtException', record);
+  });
+
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+  const portOf = (s: Server) => (s.address() as AddressInfo).port;
+
+  /** The head of a request exactly as written, which fetch and node:http would tidy or refuse to send. */
+  const head = (port: number, target: string, extra: Record<string, string> = {}) =>
+    [
+      `GET ${target} HTTP/1.1`,
+      `Host: 127.0.0.1:${port}`,
+      'Connection: close',
+      ...Object.entries(extra).map(([name, value]) => `${name}: ${value}`),
+      '\r\n',
+    ].join('\r\n');
+
+  /** The status of the answer to `request`, or undefined when the server hangs up (or says nothing for a second). */
+  function statusOf(port: number, request: string): Promise<number | undefined> {
+    return new Promise((resolve) => {
+      let reply = '';
+      const socket = connect(port, '127.0.0.1', () => socket.write(request));
+      socket.setTimeout(1000, () => socket.destroy());
+      socket.on('data', (c) => (reply += c));
+      socket.on('error', () => {});
+      socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(reply)?.[1]) || undefined));
+    });
+  }
+
+  // Each of these reaches the server as written, and new URL() throws on it.
+  it.each(['//', '///', '/\\', '//[', '//x:99999/health', 'http://', 'http://[/health'])(
+    'answers a target it cannot read (%s) with an error, and keeps serving',
+    async (target) => {
+      const s = await start();
+      expect(await statusOf(portOf(s), head(portOf(s), target))).toBe(401);
+      expect(await statusOf(portOf(s), head(portOf(s), target, { Authorization: `Bearer ${TOKEN}` }))).toBe(400);
+      expect(fatal).toEqual([]);
+      expect((await fetch(`${baseOf(s)}/health`)).status).toBe(200);
+    },
+  );
+
+  it('opens nothing but /health itself without the token', async () => {
+    const s = await start();
+    for (const target of ['//', '//x/health', '/health/', '/sessions/../health', '*'])
+      expect(await statusOf(portOf(s), head(portOf(s), target)), target).toBe(401);
+    expect(await statusOf(portOf(s), head(portOf(s), '/health?from=launchd'))).toBe(200);
+  });
+
+  it('answers a request that finishes arriving while the server is closing', async () => {
+    const s = await start();
+    const port = portOf(s);
+    const request = head(port, '/health');
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    let reply = '';
+    socket.on('data', (c) => (reply += c));
+    socket.write(request.slice(0, 20));
+    await settle();
+    s.close();
+    socket.write(request.slice(20));
+    await settle();
+    socket.destroy();
+    expect(fatal).toEqual([]);
+    expect(reply).toMatch(/^HTTP\/1\.1 /);
+  });
+
+  it('keeps serving after the listening server reports an error', async () => {
+    const s = await start();
+    const failed = () => s.emit('error', new Error('accept EMFILE'));
+    // Twice: the listener that reports a failed start must not be the only one, and it runs once.
+    expect(failed).not.toThrow();
+    expect(failed).not.toThrow();
+    expect((await fetch(`${baseOf(s)}/health`)).status).toBe(200);
   });
 });

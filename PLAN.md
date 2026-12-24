@@ -1,6 +1,6 @@
 # quail — plan
 
-A local-first harness for small Ollama models with three ways to use it:
+A local-first harness for local models, run through llama.cpp's `llama-server`, with three ways to use it:
 
 | Mode | Command | What it does |
 |---|---|---|
@@ -8,7 +8,8 @@ A local-first harness for small Ollama models with three ways to use it:
 | Chat / assistant | `quail` (or `quail chat`) | Interactive REPL with a persona, persistent memory, and personal tools (notes, todos, time, files). |
 | Code | `quail code` | Agent loop in the current directory: reads files, proposes edits, runs commands, with your approval. |
 
-All three share one core: an Ollama client, a tool registry, an agent loop, and a SQLite store.
+All three share one core: a model client (llama-server, Ollama or OpenRouter), a tool registry, an agent loop, and a
+SQLite store. The terminal, `quail web` and the desktop app are front ends to it.
 
 ---
 
@@ -51,16 +52,6 @@ Paths:
 
 The server is configured in `[local]` and started by quail (src/models/llamastart.ts). Bare model names still go to Ollama;
 `<provider>/<id>` goes to a provider. Switch models with `/model <name>` in the REPL and `-m` on the CLI.
-
----|---|---|
-| ask (fast) | `qwen3.5:4b` | Quick and good general knowledge. Use thinking off for speed and on with `/think`. |
-| assistant | `nemotron-3.5-bolt:e4b` or `qwen3.5:4b` | Benchmark both in Phase 5 and pick one. |
-| code (fast) | `hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M` | Small and tuned for agent work. Check that its tool calling works. |
-| code (heavy) | `qwen3.8:27b-mlx` | Best quality, but 18 GB on a 24 GB machine. Load it on its own (`keep_alive` short, one model at a time) and keep `num_ctx` modest (8–16k). |
-| summarizer / memory extraction | the fast ask model | Cheap background calls. |
-| embeddings (later) | `nomic-embed-text` or `embeddinggemma` (pull it) | For semantic memory search in Phase 6. |
-
-Switch models with `/model <name>` in the REPL and `-m` on the CLI. Each mode has a default in the config.
 
 ---
 
@@ -611,7 +602,7 @@ Covey design system, and more page polish such as #178 (motion).
 
 - Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
 - A fake Ollama server fixture that replays scripted responses, so the agent loop can be tested deterministically.
-- A small live smoke test (opt-in, via the pty driver) that runs against the real server with `qwen3.5:4b`.
+- A small live smoke test (opt-in, via the pty driver) that runs against the real server with the default model.
 - Evals (Phase 6) for model and prompt quality. These are separate from the tests.
 
 ---
