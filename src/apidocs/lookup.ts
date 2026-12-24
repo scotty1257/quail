@@ -49,6 +49,42 @@ function distance(a: string, b: string): number {
   return row[b.length];
 }
 
+/** The documented members of `type` whose names are nearest to `member`, one per line. */
+function closestMembers(idx: ApiIndex, type: string, member: string): string {
+  return [...idx.members(type)]
+    .sort((a, b) => distance(a.name, member) - distance(b.name, member))
+    .slice(0, 6)
+    .map((e) => `- ${e.signature}${e.summary ? ` — ${e.summary.split('\n')[0].slice(0, 120)}` : ''}`)
+    .join('\n');
+}
+
+/**
+ * What the docs have for `query`. When it is a name they don't have, `note` says so and what the entries are instead:
+ * without it the model takes the Save of another type for the one it asked about (#379). A type can inherit a member
+ * the docs list only on its base, so the note speaks of the docs, not of the type.
+ */
+export function lookUp(idx: ApiIndex, query: string, limit: number): { note?: string; entries: ApiEntry[] } {
+  const entries = idx.search(query, limit);
+  const asked = query.replace(/\(.*$/s, '').trim();
+  if (!asked || /\s/.test(asked)) return { entries }; // keywords, not a name
+  const [name, type] = asked.split('.').reverse();
+  const isNamed = (e: ApiEntry) => e.name.toLowerCase() === name.toLowerCase();
+  const onType = type ? idx.members(type).filter(isNamed) : [];
+  if (onType.length) return { entries: onType.slice(0, limit) };
+  const found = entries.some(isNamed);
+  if (found && (!type || entries[0].kind === 'type')) return { entries };
+  if (found) return { note: `The API docs have no "${asked}". Other types have a member named "${name}":`, entries };
+  if (type && idx.hasType(type))
+    return {
+      note: `The API docs have no "${asked}". Closest documented members of ${type}:\n${closestMembers(idx, type, name)}`,
+      entries: [],
+    };
+  return {
+    note: entries.length ? `Nothing in the API docs is named "${asked}". Closest entries:` : undefined,
+    entries,
+  };
+}
+
 const MISSING_MEMBER = [
   /'([\w.]+)' does not contain a definition for '(\w+)'/g, // C# CS1061 / CS0117
   /Property '(\w+)' does not exist on type '([\w.<>]+)'/g, // TypeScript (member first)
@@ -64,10 +100,8 @@ export function missingMemberHints(idx: ApiIndex, errors: string, maxChars = 250
     for (let m = re.exec(errors); m; m = re.exec(errors)) {
       const [type, member] = i === 1 || i === 3 ? [m[2], m[1]] : [m[1], m[2]];
       const t = type.split(/[.:]/).pop()!;
-      const members = idx.members(t);
-      if (!members.length) continue;
-      const close = [...members].sort((a, b) => distance(a.name, member) - distance(b.name, member)).slice(0, 6);
-      const block = `${t} has no member "${member}". Closest documented members:\n${close.map((e) => `- ${e.signature}${e.summary ? ` — ${e.summary.split('\n')[0].slice(0, 120)}` : ''}`).join('\n')}`;
+      if (!idx.hasType(t)) continue;
+      const block = `${t} has no member "${member}". Closest documented members:\n${closestMembers(idx, t, member)}`;
       if (!out.includes(block)) out.push(block);
     }
   });

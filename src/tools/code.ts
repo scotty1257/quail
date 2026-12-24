@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex } from '../apidocs';
 import { formatEntry } from '../apidocs/apiindex';
+import { lookUp } from '../apidocs/lookup';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
 import { formatDiagnostics, uriToRel } from '../lsp/diagnostics';
@@ -420,15 +421,15 @@ export const apiDocsTool = defineTool({
         summary: countOf(members.length, 'member'),
       };
     }
-    const hits = idx.search(q, Math.min(givenNumber(a.limit) ?? 5, 15));
-    if (!hits.length)
+    const { note, entries } = lookUp(idx, q, Math.min(givenNumber(a.limit) ?? 5, 15));
+    if (!note && !entries.length)
       return {
         output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,
         summary: 'no match',
       };
     return {
-      output: truncate(hits.map((e) => formatEntry(e)).join('\n\n'), 10000),
-      summary: `${hits.length} result${hits.length === 1 ? '' : 's'}`,
+      output: truncate([...(note ? [note] : []), ...entries.map((e) => formatEntry(e))].join('\n\n'), 10000),
+      summary: note ? 'no exact match' : countOf(entries.length, 'result'),
     };
   },
 });
