@@ -165,7 +165,13 @@ beforeEach(async () => {
   vi.mocked(search).mockClear();
 });
 
-async function chatTurn(tainted: boolean, ownWords?: string): Promise<AgentEvent[]> {
+const NEWS = 'what is new in the news today?';
+
+/** One turn; `words` says whose the message is, the owner's typing unless a test says otherwise. */
+async function chatTurn(
+  tainted: boolean,
+  words: { ownWords?: string; line?: string } = { ownWords: NEWS },
+): Promise<AgentEvent[]> {
   const { createSession } = await import('../src/modes');
   const config = {
     ...structuredClone(DEFAULTS),
@@ -178,10 +184,10 @@ async function chatTurn(tainted: boolean, ownWords?: string): Promise<AgentEvent
   if (tainted) s.egress.note('read ~/.zshrc (a secret file)');
   fake.script = [{ content: 'done' }];
   const events: AgentEvent[] = [];
-  for await (const ev of s.run('what is new in the news today?', {
+  for await (const ev of s.run(NEWS, {
     signal: new AbortController().signal,
     approve: async () => 'yes' as const,
-    ownWords,
+    ...words,
   })) {
     events.push(ev);
   }
@@ -212,8 +218,25 @@ describe('automatic web search for a message with piped text', () => {
   it('is planned from the words that were typed', async () => {
     const { complete } = await import('../src/llm/client');
     vi.mocked(complete).mockClear();
-    await chatTurn(false, `what is new?${inputBlock('Dear Ann, Clara is moving to Lisbon.')}`);
+    await chatTurn(false, { ownWords: `what is new?${inputBlock('Dear Ann, Clara is moving to Lisbon.')}` });
     const plan = vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
     expect(plan).toBe('Latest message: what is new?');
+  });
+});
+
+describe('automatic web search for a prompt the owner did not type', () => {
+  const planned = async (words: { line?: string }) => {
+    const { complete } = await import('../src/llm/client');
+    vi.mocked(complete).mockClear();
+    await chatTurn(false, words);
+    return vi.mocked(complete).mock.calls[0]?.[1].messages.at(-1)?.content;
+  };
+
+  it('is planned from the command they typed, never from the text it stands for', async () => {
+    expect(await planned({ line: '/news quails' })).toBe('Latest message: /news quails');
+  });
+
+  it('is not made when nothing says what they typed', async () => {
+    expect(await planned({})).toBeUndefined();
   });
 });

@@ -44,6 +44,8 @@ export interface TurnOptions {
   /** The owner's own words in the message, and the paths in them that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** The slash command the owner typed, when a command file, a skill or a server's prompt is the message. */
+  line?: string;
 }
 
 /** A pending approval: the request and the answer the agent loop is waiting on. */
@@ -273,6 +275,7 @@ export function useTurn({
         ...(opts.hooked ? { hooked: opts.hooked } : {}),
         ownWords: opts.ownWords,
         unread: opts.unread,
+        line: opts.line,
       })) {
         switch (ev.type) {
           case 'request':

@@ -160,12 +160,11 @@ export interface SessionInit {
   tools: ToolDef[];
   systemPrompt: (s: Session) => string;
   /** Runs before each turn; may yield UI events and return extra context for the user message. */
-  /** `typed` is what the owner typed of `input`; all of it for a prompt quail wrote, which stands for their words. */
   beforeTurn?: (
     s: Session,
     input: string,
     signal: AbortSignal,
-    typed: string,
+    words: TurnWords,
   ) => AsyncGenerator<AgentEvent, string | undefined>;
   id?: string;
   messages?: Message[];
@@ -233,7 +232,26 @@ type MessageOptions = TurnOptions & {
   unread?: string[];
   /** What the transcript and title show in place of a prompt quail wrote (StoredMessage.label). */
   label?: string;
+  /** What the owner typed for a prompt they didn't write: the slash command that ran a command file or a skill. */
+  line?: string;
 };
+
+/** What the owner said with a message, as what is looked up for it reads it (SessionInit.beforeTurn). */
+export interface TurnWords {
+  /** Chooses the memories: what they typed, or all of a prompt quail wrote, which stands for their words. */
+  typed: string;
+  /**
+   * Plans a web search, whose query leaves the machine: only what they typed. Such a prompt can hold a file or a
+   * command's output, so for one it is the slash command, and nothing when the caller doesn't say what was typed.
+   */
+  searchable: string;
+}
+
+function turnWords(input: string, { ownWords, line }: Pick<MessageOptions, 'ownWords' | 'line'>): TurnWords {
+  if (ownWords === undefined) return { typed: input, searchable: line ?? '' };
+  const typed = typedWords(ownWords);
+  return { typed, searchable: typed };
+}
 
 /** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
 export interface PromptHook {
@@ -1216,8 +1234,7 @@ export class Session {
 
     let extra: string | undefined;
     if (this.beforeTurn) {
-      const typed = opts.ownWords === undefined ? input : typedWords(opts.ownWords);
-      const gen = this.beforeTurn(this, input, opts.signal, typed);
+      const gen = this.beforeTurn(this, input, opts.signal, turnWords(input, opts));
       for (;;) {
         const r = await gen.next();
         if (r.done) {

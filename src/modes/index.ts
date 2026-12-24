@@ -5,7 +5,7 @@ import { detectBuild, detectTest } from '../agent/checks';
 import type { PinnedFacts } from '../agent/compaction';
 import type { Conversation } from '../agent/conversation';
 import { type FileHistory, forwardFileHistory, openFileHistory } from '../agent/filehistory';
-import type { AgentEvent } from '../agent/session';
+import type { AgentEvent, TurnWords } from '../agent/session';
 import { Session } from '../agent/session';
 import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
@@ -870,7 +870,7 @@ export function createSession(o: {
     s: Session,
     input: string,
     signal: AbortSignal,
-    typed: string,
+    { typed, searchable }: TurnWords,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (isProjectMode(s.mode)) yield* tellLeftOut(s);
     if (s.mode === 'work') {
@@ -924,7 +924,7 @@ export function createSession(o: {
       };
       return context;
     }
-    const grounded = yield* groundTurn(s.config, typed, s.conversation.view.messages, s.grounding, signal);
+    const grounded = yield* groundTurn(s.config, searchable, s.conversation.view.messages, s.grounding, signal);
     return [context, grounded].filter(Boolean).join('\n\n');
   }
 

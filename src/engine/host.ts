@@ -1207,7 +1207,7 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
-          ...(label ? { label } : {}),
+          ...optional({ label, line }),
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);
