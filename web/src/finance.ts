@@ -25,112 +25,6 @@ import { type CardClock, dayAndTime } from './weather';
 /** Prices older than this say when they were fetched: a reopened conversation can be days old. */
 export const STALE_MS = 15 * 60 * 1000;
 
-// ── geometry ────────────────────────────────────────────────────────────────
-
-/** The values at the bottom and the top of a drawing. */
-export interface Extent {
-  lo: number;
-  hi: number;
-}
-
-const isValue = (v: number | null): v is number => v !== null;
-
-/** How far down a height of `h` a value sits; the middle when the scale has no height of its own. */
-export const yOn = (scale: Extent, h: number) => (v: number) =>
-  scale.hi === scale.lo ? h / 2 : ((scale.hi - v) / (scale.hi - scale.lo)) * h;
-
-/** How far along a width of `w` the point at `i` of `count` sits. */
-export const xOf = (i: number, w: number, count: number) => (count > 1 ? (i / (count - 1)) * w : 0);
-
-const round = (n: number) => Math.round(n * 10) / 10;
-
-/**
- * An SVG path through `values`, evenly spaced over a box `w` by `h`, on `scale` or else on the values' own. Equal
- * values and a single one are a flat line through the middle, and none is no path. A null is a place with no value,
- * which the line passes over.
- */
-export function linePath(values: readonly (number | null)[], w: number, h: number, scale?: Extent): string {
-  const known = values.filter(isValue);
-  if (known.length === 0) return '';
-  const y = yOn(scale ?? { lo: Math.min(...known), hi: Math.max(...known) }, h);
-  if (values.length === 1) return `M0 ${round(y(known[0]))}L${round(w)} ${round(y(known[0]))}`;
-  const points = values.flatMap((v, i) => (isValue(v) ? [`${round(xOf(i, w, values.length))} ${round(y(v))}`] : []));
-  return `M${points.join('L')}`;
-}
-
-/** Which of `count` evenly spaced points is nearest to `x` on a width of `w`; 0 when there is nothing to choose from. */
-export function nearestIndex(x: number, w: number, count: number): number {
-  if (count < 2 || w <= 0) return 0;
-  return Math.min(count - 1, Math.max(0, Math.round((x / w) * (count - 1))));
-}
-
-/** The digits after the point it takes to write a step of a scale: 0 for 5, 1 for 0.5, 2 for 0.25. */
-function digitsOf(step: number): number {
-  for (let d = 0; d < 8; d++) if (Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-6) return d;
-  return 8;
-}
-
-/** Round values to rule across a chart from `lo` to `hi`, about `n` of them, and the digits their steps need. */
-export function scaleTicks(lo: number, hi: number, n: number): { values: number[]; digits: number } {
-  const raw = (hi - lo) / n;
-  if (!(raw > 0) || !Number.isFinite(raw)) return { values: [], digits: 0 };
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((k) => k * magnitude).find((s) => s >= raw * (1 - 1e-9)) ?? 10 * magnitude;
-  const digits = digitsOf(step);
-  const first = Math.ceil(lo / step - 1e-9);
-  const last = Math.floor(hi / step + 1e-9);
-  // Rounded to the step's digits, so 0.1 + 0.2 is 0.3; adding 0 turns -0 into 0.
-  const values = Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => {
-    return Number(((first + i) * step).toFixed(digits)) + 0;
-  });
-  return { values, digits };
-}
-
-/** Where an axis's words change, thinned evenly to at most `n`: the points that get a date under them. */
-export function axisIndexes(words: readonly string[], n: number): number[] {
-  const changes = words.flatMap((word, i) => (i > 0 && word !== words[i - 1] ? [i] : []));
-  const step = Math.ceil(changes.length / n);
-  return changes.filter((_, i) => i % step === Math.floor(step / 2));
-}
-
-/**
- * Where a label `width` wide fits beside a line ruled across a chart at `ruledY`: the place, over or under the rule,
- * that leaves the most room to the price line through `points`. In a fixed place it would sit on the price.
- */
-export function labelSpot(
-  points: readonly { x: number; y: number }[],
-  ruledY: number,
-  width: number,
-  to: number,
-): { x: number; y: number } {
-  const [ABOVE, BELOW, CAP, STEP, CLEAR] = [-6, 15, 10, 12, 6];
-  let best = { x: CLEAR, y: ruledY + ABOVE, room: Number.NEGATIVE_INFINITY };
-  for (let x = CLEAR; x + width <= to; x += STEP) {
-    const near = points.filter((p) => p.x >= x - CLEAR && p.x <= x + width + CLEAR);
-    for (const offset of [ABOVE, BELOW]) {
-      const y = ruledY + offset;
-      const [top, bottom] = [y - CAP, y + 3];
-      const gap = (at: number) => (at < top ? top - at : at > bottom ? at - bottom : -1);
-      const room = Math.min(...near.map((p) => gap(p.y)));
-      // A little more room is not worth moving the label for.
-      if (room > best.room + 4) best = { x, y, room };
-    }
-  }
-  return { x: best.x, y: best.y };
-}
-
-/** Labels' places down a chart `h` tall, `gap` apart at least and in the order given (top first), each near its own. */
-export function spreadLabels(ys: readonly number[], h: number, gap: number): number[] {
-  const out = [...ys];
-  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + gap);
-  for (let i = out.length - 1; i >= 0; i--) out[i] = Math.min(out[i], h - (out.length - 1 - i) * gap);
-  return out;
-}
-
-/** The value at `i`, or the last before it; undefined before the first. */
-export const readAt = (values: readonly (number | null)[], i: number): number | undefined =>
-  values.slice(0, i + 1).findLast(isValue);
-
 // ── words ───────────────────────────────────────────────────────────────────
 
 /** What a market's state adds to a card; an open market's price needs nothing said. */
@@ -174,6 +68,10 @@ function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
   return past === quotes.length ? 'last session' : 'today or last session';
 }
 
+/** The same in a sentence: "over 1 year", but "this year" and "today" as they are. */
+const spokenRange = (range: FinanceRange, quotes: readonly Quote[]) =>
+  `${range === '1d' || range === 'ytd' ? '' : 'over '}${rangeWords(range, quotes)}`;
+
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
@@ -213,10 +111,12 @@ const spokenMove = (move: Move) => `${MOVE_WORD[move.tone]}${move.text}`;
 const isIntraday = (range: FinanceRange) => range === '1d' || range === '5d';
 
 /**
- * The time zone a range's points are dated in. A daily close is stamped at its own market's open, so in the reader's
- * zone Tokyo's Tuesday would read as Monday in New York; in UTC it is the market's day.
+ * The time zone the points of a quote's range are dated in, and the only place that decides it. A time of day is in the
+ * reader's zone. A daily close is stamped at its own market's open and the payload does not say in which zone, so it
+ * is dated in UTC: right for New York, London and Tokyo, but a day early for a market far enough east to open before
+ * midnight UTC (Sydney's 22 December opens at 23:00 UTC on the 21st), until the payload carries the exchange's zone.
  */
-const zoneOf = (range: FinanceRange, clock: CardClock) => (isIntraday(range) ? clock.timeZone : 'UTC');
+const zoneOf = (_q: Quote, range: FinanceRange, clock: CardClock) => (isIntraday(range) ? clock.timeZone : 'UTC');
 
 /** How the axis under a chart names its points: hours in a day, then days, months and years. */
 const AXIS_DATE: Record<FinanceRange, Intl.DateTimeFormatOptions> = {
@@ -230,9 +130,14 @@ const AXIS_DATE: Record<FinanceRange, Intl.DateTimeFormatOptions> = {
   max: { year: 'numeric' },
 };
 
-/** The words for each point of a chart: its date under the crosshair, and the axis's. `t` is in seconds. */
-function pointDates(t: readonly number[], range: FinanceRange, clock: CardClock): { whens: string[]; axis: string[] } {
-  const timeZone = zoneOf(range, clock);
+/** The words for each point of a quote's chart: its date under the crosshair, and the axis's. `t` is in seconds. */
+function pointDates(
+  q: Quote,
+  t: readonly number[],
+  range: FinanceRange,
+  clock: CardClock,
+): { whens: string[]; axis: string[] } {
+  const timeZone = zoneOf(q, range, clock);
   const when = new Intl.DateTimeFormat(clock.locale, {
     month: 'short',
     day: 'numeric',
@@ -243,12 +148,22 @@ function pointDates(t: readonly number[], range: FinanceRange, clock: CardClock)
   return { whens: t.map((s) => when.format(s * 1000)), axis: t.map((s) => axis.format(s * 1000)) };
 }
 
-/** "Dec 23, 4:00 PM EST": a market's own time as the reader's clock has it, with the zone since it may not be theirs. */
+/** Whether a moment is in another year than now on the reader's clock: a card that old has to say which. */
+function inAnotherYear(at: number, { now, timeZone }: CardClock): boolean {
+  const year = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone });
+  return year.format(at) !== year.format(now);
+}
+
+/**
+ * "Dec 23, 4:00 PM EST": a market's own time as the reader's clock has it, with the zone since it may not be theirs,
+ * and the year when it is not this one.
+ */
 function marketTime(at: number, clock: CardClock): string {
   const { locale, timeZone } = clock;
   return new Intl.DateTimeFormat(locale, {
     month: 'short',
     day: 'numeric',
+    ...(inAnotherYear(at, clock) ? { year: 'numeric' } : {}),
     hour: 'numeric',
     minute: '2-digit',
     timeZoneName: 'short',
@@ -269,9 +184,13 @@ function asOf(quotes: readonly Quote[], clock: CardClock): string {
   return `${state ? `${capitalized(state)}. ` : ''}As of ${span}`;
 }
 
+/** When a card was fetched: "Tue 22 Dec, 4:00 PM", with the year when it is not this one. */
+const fetchedAt = (at: number, clock: CardClock) =>
+  dayAndTime(at, clock.locale, clock.timeZone, inAnotherYear(at, clock));
+
 /** "Prices from Tue 22 Dec, 4:00 PM" for a card fetched more than STALE_MS before now, else undefined. */
 const pricesFrom = (at: number, clock: CardClock): string | undefined =>
-  clock.now - at > STALE_MS ? `Prices from ${dayAndTime(at, clock.locale, clock.timeZone)}` : undefined;
+  clock.now - at > STALE_MS ? `Prices from ${fetchedAt(at, clock)}` : undefined;
 
 const sentence = (text: string | undefined) => (text ? [`${text}.`] : []);
 
@@ -357,22 +276,26 @@ function priceChart(q: Quote, series: PriceSeries, clock: CardClock): PriceChart
     baseLabel: day ? 'Previous close' : 'Start',
     dashed: day,
     prices: series.c.map((c) => formatPrice(c, q.decimals)),
-    ...pointDates(series.t, series.range, clock),
+    ...pointDates(q, series.t, series.range, clock),
   };
 }
 
-function quoteSummary(q: Quote, view: Omit<QuoteCardView, 'summary'>): string {
-  const { change, chart, year } = view;
+/** The lowest and highest price of a range: the day's own on `1d`, as the card's Day row has them, else its closes'. */
+function lowAndHigh(q: Quote, range: FinanceRange): { low: number; high: number } | undefined {
+  if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
+  const closes = seriesOf(q, range)?.c;
+  return closes && { low: Math.min(...closes), high: Math.max(...closes) };
+}
+
+function quoteSummary(q: Quote, range: FinanceRange, view: Omit<QuoteCardView, 'summary'>): string {
+  const { change, year } = view;
   const price = (n: number) => formatPrice(n, q.decimals);
-  const over = change && (/^\d/.test(change.when) || change.when === 'all time') ? `over ${change.when}` : change?.when;
+  const when = spokenRange(range, [q]);
+  const ends = lowAndHigh(q, range);
   return [
     `${q.name} (${q.symbol}), ${q.exchange}${view.state ? `, ${view.state}` : ''}: ${view.price} ${q.currency}.`,
-    ...sentence(change ? capitalized(`${spokenMove(change)} ${over}`) : view.noChange),
-    ...(chart && over
-      ? [
-          `${capitalized(over)}: from a low of ${price(Math.min(...chart.values))} to a high of ${price(Math.max(...chart.values))}.`,
-        ]
-      : []),
+    ...sentence(change ? capitalized(`${spokenMove(change)} ${when}`) : view.noChange),
+    ...(ends ? [`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`] : []),
     ...(year ? [`52-week range: ${year.low} to ${year.high}.`] : []),
     ...sentence(view.asOf),
     ...sentence(view.age),
@@ -411,7 +334,7 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     asOf: asOf([q], clock),
     ...(age ? { age } : {}),
   };
-  return { ...view, summary: quoteSummary(q, view) };
+  return { ...view, summary: quoteSummary(q, shown, view) };
 }
 
 // ── a comparison ────────────────────────────────────────────────────────────
@@ -479,7 +402,8 @@ function compareChart(d: QuoteDisplay, clock: CardClock): CompareChart | undefin
       }),
     };
   });
-  return { lines, ...pointDates(times, d.range, clock) };
+  // The times are shared, so they are dated as the first symbol's are.
+  return { lines, ...pointDates(d.quotes[0], times, d.range, clock) };
 }
 
 const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -631,7 +555,7 @@ export function companyCard(d: CompanyDisplay, clock: CardClock): CompanyCardVie
   const price = formatPrice(d.price, decimals);
   const reportsIn = d.financialCurrency ?? d.currency;
   const nextEarnings = d.nextEarnings && calendarDate(d.nextEarnings, clock.locale);
-  const fetched = `Fetched ${dayAndTime(d.at, clock.locale, clock.timeZone)}`;
+  const fetched = `Fetched ${fetchedAt(d.at, clock)}`;
   return {
     name: d.name,
     about: [d.symbol, d.exchange, d.sector].filter(Boolean).join(' · '),

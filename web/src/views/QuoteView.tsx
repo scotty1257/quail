@@ -1,100 +1,21 @@
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 import type { FinanceRange, QuoteDisplay } from '../../../src/interaction/finance';
+import { axisIndexes, labelSpot, linePath, readAt, scaleTicks, spreadLabels, xOf, yOn } from '../chart';
 import {
-  axisIndexes,
   type CompareCardView,
   type CompareChart,
   type CompareRow,
   compareCard,
-  labelSpot,
-  linePath,
   MOVE_GLYPH,
-  type Move,
   type PriceChart,
   percentLabel,
   quoteCard,
-  readAt,
-  scaleTicks,
-  spreadLabels,
   startRange,
-  xOf,
   type YearRange,
-  yOn,
 } from '../finance';
-import { useWidth } from '../usewidth';
 import type { CardClock } from '../weather';
+import { FinanceFigure, FinanceTabs, MoveText, type ReaderClock, useCardClock } from './FinanceParts';
 import { DateAxis, LineChart, type Plot } from './LineChart';
-
-/** The card's width under which it stacks as on a phone. */
-const NARROW_PX = 520;
-
-/** What every finance view is given beside its result: the reader's clock, which a test passes. */
-export type ReaderClock = Partial<CardClock>;
-
-/** The reader's clock for a card, read once when it is drawn: it only decides whether to say how old the prices are. */
-export function useCardClock({ now, locale, timeZone }: ReaderClock): CardClock {
-  const [mounted] = useState(Date.now);
-  const at = now ?? mounted;
-  return useMemo(() => ({ now: at, locale, timeZone }), [at, locale, timeZone]);
-}
-
-/** The frame every finance card shares: what a screen reader hears of its drawing, and the card, told when narrow. */
-export function FinanceFigure({
-  summary,
-  children,
-}: {
-  summary: string;
-  children: (narrow: boolean) => ReactNode;
-}): ReactNode {
-  const figure = useRef<HTMLElement>(null);
-  const narrow = useWidth(figure) < NARROW_PX;
-  return (
-    <figure className="finance" ref={figure} data-narrow={narrow ? '' : undefined}>
-      <figcaption className="sr-only">{summary}</figcaption>
-      <div className="finance-card">{children(narrow)}</div>
-    </figure>
-  );
-}
-
-/** A move in price: its arrow and size in its colour, then what it is measured over. */
-export function MoveText({ move }: { move: Move }): ReactNode {
-  return (
-    <>
-      <b className="finance-move" data-tone={move.tone}>{`${MOVE_GLYPH[move.tone]}${move.text}`}</b> {move.when}
-    </>
-  );
-}
-
-/** A row of buttons that choose one thing to show: a range, or years and quarters. */
-export function FinanceTabs<T extends string>({
-  label,
-  tabs,
-  chosen,
-  onChoose,
-}: {
-  label: string;
-  tabs: readonly { key: T; label: string; said?: string }[];
-  chosen: T | undefined;
-  onChoose: (key: T) => void;
-}): ReactNode {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a form's frame and legend to three buttons in a row.
-    <div className="finance-tabs" role="group" aria-label={label}>
-      {tabs.map((tab) => (
-        <button
-          type="button"
-          key={tab.key}
-          className="finance-tab-button"
-          aria-pressed={tab.key === chosen}
-          aria-label={tab.said}
-          onClick={() => onChoose(tab.key)}
-        >
-          {tab.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** Text widths are not known before drawing: a digit in the chart's 11px face, rounded up. */
 const CHAR_PX = 6.7;
@@ -222,7 +143,9 @@ function OneQuote({ quote, clock }: { quote: QuoteDisplay; clock: CardClock }): 
           <div className="finance-head">
             <p className="finance-id">
               <b>{view.name}</b>
-              {[view.symbol, view.exchange, view.state].map((part) => part && <span key={part}>{part}</span>)}
+              <span className="finance-id-part">{view.symbol}</span>
+              <span className="finance-id-part finance-exchange">{view.exchange}</span>
+              {view.state && <span className="finance-id-part">{view.state}</span>}
             </p>
             {view.tabs.length > 0 && (
               <FinanceTabs

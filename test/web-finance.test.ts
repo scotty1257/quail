@@ -4,21 +4,18 @@ import { describe, expect, it } from 'vitest';
 import type { CompanyDisplay, FinanceRange, Quote, QuoteDisplay } from '../src/interaction/finance';
 import {
   axisIndexes,
-  companyCard,
-  compareCard,
+  keyedIndex,
   labelSpot,
   linePath,
   nearestIndex,
-  quoteCard,
   readAt,
   scaleTicks,
   spreadLabels,
-  startRange,
-} from '../web/src/finance';
+} from '../web/src/chart';
+import { companyCard, compareCard, quoteCard, startRange } from '../web/src/finance';
 import { CompanyView } from '../web/src/views/CompanyView';
-import { keyedIndex } from '../web/src/views/LineChart';
 import { QuoteView } from '../web/src/views/QuoteView';
-import { contrast, paintToken, THEMES, token } from './css';
+import { contrast, declared, paintToken, THEMES, token } from './css';
 
 /** Wednesday 23 December 2026: the close at 21:00 UTC, and the fetch fourteen minutes after it. */
 const CLOSE = Date.UTC(2026, 11, 23, 21, 0);
@@ -247,13 +244,29 @@ describe('a quote card', () => {
   it('reads the numbers to a screen reader and hides only the drawing from it', () => {
     expect(plain(quote(one()).summary)).toBe(
       'Apple Inc. (AAPL), NasdaqGS, closed: 342.43 USD. Up 0.89 (+0.26%) last session. ' +
-        'Last session: from a low of 340.50 to a high of 343.00. 52-week range: 243.42 to 360.83. ' +
+        'Last session: from a low of 340.38 to a high of 343.11. 52-week range: 243.42 to 360.83. ' +
         'Closed. As of Dec 23, 9:00 PM UTC.',
     );
     const out = drawQuote(one());
     expect(out).toContain('<figcaption class="sr-only">Apple Inc. (AAPL)');
     expect(out).toMatch(/<svg[^>]*aria-hidden="true"/);
     expect(out).not.toMatch(/aria-hidden="true"[^>]*><div class="finance-tabs"/);
+  });
+
+  it('reads out the closes’ range where the day’s own is not known, and on longer ranges', () => {
+    const closes = quote(one({ dayLow: undefined })).summary;
+    expect(closes).toContain('Last session: from a low of 340.50 to a high of 343.00.');
+    const year = quote(one(), '1y').summary;
+    expect(year).toContain('Up 75.74 (+28.40%) over 1 year. Over 1 year: from a low of 266.69 to a high of 342.43.');
+    const early = quote(one({ series: [] })).summary;
+    expect(early).toContain('Last session: from a low of 340.38 to a high of 343.11.');
+  });
+
+  it('says "over" by the range and not by how its words begin', () => {
+    const said = (range: FinanceRange) => quote(one({ series: [series(range, [300, 342.43])] }, range)).summary;
+    expect(said('max')).toContain('over all time. Over all time:');
+    expect(said('5d')).toContain('over 5 days. Over 5 days:');
+    expect(said('ytd')).toContain(') this year. This year:');
   });
 
   it('switches ranges with real buttons and reads the chart as a slider the keyboard can move', () => {
@@ -278,6 +291,25 @@ describe('a quote card', () => {
     expect(old.summary).toContain('Prices from Wed');
     expect(drawQuote(one(), AT + DAY * 1000)).toContain('Prices from Wed, Dec 23, 9:14 PM');
     expect(drawQuote(one(), AT + DAY * 1000)).toContain('As of Dec 23, 9:00 PM UTC');
+  });
+});
+
+describe('a card reopened in another year', () => {
+  const LATER = Date.UTC(2027, 10, 24, 12);
+
+  it('dates its prices with their year', () => {
+    const view = quote(one(), '1d', LATER);
+    expect(plain(view.asOf)).toBe('Closed. As of Dec 23, 2026, 9:00 PM UTC');
+    expect(plain(view.age ?? '')).toBe('Prices from Wed, Dec 23, 2026, 9:14 PM');
+    expect(plain(companyCard(INTEL, clock(LATER)).asOf)).toBe('Fetched Wed, Dec 23, 2026, 9:14 PM');
+  });
+
+  it('counts the year on the reader’s own clock', () => {
+    // Half past midnight UTC on 1 January is still 2026 in New York and already 2027 in London.
+    const now = Date.UTC(2027, 0, 1, 0, 30);
+    const said = (timeZone: string) => quoteCard(one(), { now, locale: 'en-US', timeZone }, '1d').asOf;
+    expect(said('America/New_York')).not.toContain('2026');
+    expect(said('Europe/London')).toContain('2026');
   });
 });
 
@@ -345,6 +377,17 @@ describe('numbers that are not dollars and cents', () => {
     expect(toyota).toMatchObject({ price: '3,565', currency: 'JPY', reportsIn: 'JPY' });
     expect(toyota.facts[0]).toEqual({ label: 'Market cap', value: '4.98T' });
     expect(companyCard({ ...INTEL, currency: 'USD', financialCurrency: 'TWD' }, clock()).reportsIn).toBe('TWD');
+  });
+});
+
+describe('a long exchange name', () => {
+  it('is cut like the name, so the market’s state keeps its place', () => {
+    const out = drawQuote(one({ exchange: 'X'.repeat(40) }));
+    expect(out).toMatch(/finance-exchange">X{40}<\/span><span class="finance-id-part">closed<\/span>/);
+    for (const part of ['.finance-id > b', '.finance-exchange'])
+      expect([declared(part, 'overflow'), declared(part, 'text-overflow')]).toEqual(['hidden', 'ellipsis']);
+    expect(declared('.finance-id-part', 'flex')).toBe('none');
+    expect(declared('.finance-exchange', 'flex')).toBe('0 1 auto');
   });
 });
 

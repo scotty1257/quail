@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CompanyDisplay } from '../../../src/interaction/finance';
-import { type BarFigure, companyCard, type PeriodBars, type PeriodView, yOn } from '../finance';
+import { yOn } from '../chart';
+import { type BarFigure, companyCard, type PeriodBars, type PeriodView } from '../finance';
 import { useWidth } from '../usewidth';
-import { FinanceFigure, FinanceTabs, MoveText, type ReaderClock, useCardClock } from './QuoteView';
+import { FinanceFigure, FinanceTabs, MoveText, type ReaderClock, useCardClock } from './FinanceParts';
 
 /** A bar's outline: from the zero line at `zero` to `end`, above or below it, rounded at the end that is not on it. */
 function barPath(x: number, width: number, zero: number, end: number): string {

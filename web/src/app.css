@@ -6025,7 +6025,12 @@ button.row-title:disabled {
   padding: var(--spacing-3) var(--finance-inset) var(--spacing-2);
 }
 
-/* The name gives way first, so the symbol and the market's state always show. */
+/*
+ * The symbol and the market's state always show. The name gives way first, by a shrink so much larger than the
+ * exchange's that a short exchange stays whole (any share of the loss, however small, would cut it to an ellipsis).
+ * At 40px the name stops and the exchange gives way in its turn; a phone's column holds the exchange to 96px, so a
+ * long one leaves the name some room.
+ */
 .finance-id {
   display: flex;
   align-items: baseline;
@@ -6036,13 +6041,29 @@ button.row-title:disabled {
 }
 
 .finance-id > b {
+  flex-shrink: 99999;
+  min-inline-size: var(--spacing-10);
   overflow: hidden;
   color: var(--color-text-primary);
   font-size: var(--quail-message-size);
   text-overflow: ellipsis;
 }
 
-.finance-id > span::before {
+.finance-id-part {
+  flex: none;
+}
+
+.finance-exchange {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.finance[data-narrow] .finance-exchange {
+  max-inline-size: calc(var(--spacing-12) * 2);
+}
+
+.finance-id-part::before {
   margin-inline-end: var(--spacing-1-5);
   content: "·";
 }

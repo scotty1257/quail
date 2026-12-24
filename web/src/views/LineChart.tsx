@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import { nearestIndex, xOf } from '../finance';
+import { keyedIndex, nearestIndex, xOf } from '../chart';
 import { useWidth } from '../usewidth';
 
 /** The space around a chart's lines, in CSS pixels: room for its scale, its dates and the crosshair's words. */
@@ -17,25 +17,9 @@ export interface Plot {
   at: number | null;
 }
 
-/** How many points an arrow key moves with Shift held. */
-const BIG_STEP = 10;
 /** The least space between the crosshair's words and the chart's edge or, beside it, the crosshair. */
 const TIP_GAP = 4;
 const TIP_BESIDE = 12;
-
-/** The point a key moves the crosshair to from `from`, or undefined for a key that is not the chart's. */
-export function keyedIndex(key: string, big: boolean, from: number, count: number): number | undefined {
-  const step = big ? BIG_STEP : 1;
-  const to = {
-    ArrowLeft: from - step,
-    ArrowDown: from - step,
-    ArrowRight: from + step,
-    ArrowUp: from + step,
-    Home: 0,
-    End: count - 1,
-  }[key];
-  return to === undefined ? undefined : Math.min(count - 1, Math.max(0, to));
-}
 
 /**
  * A chart of `count` evenly spaced points with a crosshair, which follows the pointer or, with the chart focused, the

@@ -240,11 +240,15 @@ export function sunTime(hhmm: string, locale?: string): string {
   );
 }
 
-/** A moment as a card's age gives it: "Sun 20 Dec, 17:14". */
-export function dayAndTime(at: number, locale?: string, timeZone?: string): string {
-  const day = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone }).format(
-    at,
-  );
+/** A moment as a card's age gives it: "Sun 20 Dec, 17:14", or "Sun 20 Dec 2026, 17:14" `withYear`. */
+export function dayAndTime(at: number, locale?: string, timeZone?: string, withYear = false): string {
+  const day = new Intl.DateTimeFormat(locale, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+    timeZone,
+  }).format(at);
   return `${day}, ${new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone }).format(at)}`;
 }
 
