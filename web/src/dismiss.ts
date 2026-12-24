@@ -1,3 +1,5 @@
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
+
 /**
  * The two ways out of a card that waits in the page without being a modal dialog (a slash command's question in the
  * dock): Escape wherever the focus is, and a press outside the card. Kept out of React so a test can drive it.
@@ -39,7 +41,7 @@ export function watchDismiss(o: {
   };
   const onKey = (e: Event) => {
     const key = e as KeyboardEvent;
-    if (key.key !== 'Escape' || key.defaultPrevented || key.isComposing || key.repeat) return;
+    if (key.key !== 'Escape' || key.defaultPrevented || isImeKeyEvent(key) || key.repeat) return;
     o.onDismiss();
   };
 

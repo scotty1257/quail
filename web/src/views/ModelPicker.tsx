@@ -5,6 +5,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -195,15 +196,14 @@ function ModelRows({
     // Escape closes the menu and gives the focus back to its button. The press is claimed here, so Astryx's layer
     // stack (which honours a claimed press) does not close it a second time, and no Escape handler further out (the
     // dock's, which leaves an edit) acts on it too. An input method's Escape cancels its composition instead.
-    if (e.key === 'Escape' && onEscape && !e.nativeEvent.isComposing) {
+    if (e.key === 'Escape' && onEscape && !isImeKeyEvent(e.nativeEvent)) {
       e.preventDefault();
       e.stopPropagation();
       onEscape();
       return;
     }
-    // Enter picks the highlighted row, unless it is confirming an input method's composition (Safari reports that
-    // Enter after the composition has ended, with only the key code 229 to tell it apart).
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+    // Enter picks the highlighted row, unless it is confirming an input method's composition.
+    if (e.key === 'Enter' && !isImeKeyEvent(e.nativeEvent)) {
       e.preventDefault();
       if (rows[cursor]) onPick(rows[cursor].id);
       return;

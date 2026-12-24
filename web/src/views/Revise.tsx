@@ -328,7 +328,7 @@ export function useRevisions({
   );
 
   const onDockKeyDown = (e: KeyboardEvent) => {
-    if (!leavesEdit(e, store.current)) return;
+    if (!leavesEdit(e.nativeEvent, store.current)) return;
     e.preventDefault();
     step({ type: 'cancel' });
   };

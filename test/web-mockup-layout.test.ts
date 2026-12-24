@@ -97,10 +97,11 @@ describe('the version the pane shows', () => {
 });
 
 describe('Compare keys and focus', () => {
-  const key = (k: string, more: { defaultPrevented?: boolean; isComposing?: boolean } = {}) => ({
+  const key = (k: string, more: { defaultPrevented?: boolean; isComposing?: boolean; keyCode?: number } = {}) => ({
     key: k,
     defaultPrevented: false,
     isComposing: false,
+    keyCode: 0,
     ...more,
   });
 
@@ -109,5 +110,6 @@ describe('Compare keys and focus', () => {
     expect(closesCompare(key('Enter'))).toBe(false);
     expect(closesCompare(key('Escape', { defaultPrevented: true }))).toBe(false);
     expect(closesCompare(key('Escape', { isComposing: true }))).toBe(false);
+    expect(closesCompare(key('Escape', { keyCode: 229 }))).toBe(false);
   });
 });

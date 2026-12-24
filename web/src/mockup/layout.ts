@@ -1,3 +1,4 @@
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import type { Letter, MockupSummary } from '../../../src/mockup/limits';
 
 /**
@@ -82,6 +83,6 @@ export function shownVersion(
  * Whether a key closes Compare: Escape, as web/src/dismiss.ts reads it. It stands down when something nearer the key
  * has claimed it with preventDefault (a menu, the composer), and when it ends an input method's composition.
  */
-export function closesCompare(e: { key: string; defaultPrevented: boolean; isComposing: boolean }): boolean {
-  return e.key === 'Escape' && !e.defaultPrevented && !e.isComposing;
+export function closesCompare(e: Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 'isComposing' | 'keyCode'>): boolean {
+  return e.key === 'Escape' && !e.defaultPrevented && !isImeKeyEvent(e);
 }

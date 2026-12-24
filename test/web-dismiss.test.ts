@@ -130,6 +130,7 @@ describe('Escape while a question waits', () => {
   it('leaves an Escape that ends an input method composition to the input method', () => {
     const p = page();
     p.key('Escape', { isComposing: true });
+    p.key('Escape', { keyCode: 229 });
     expect(p.dismissed()).toBe(0);
   });
 });

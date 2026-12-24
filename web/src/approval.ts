@@ -1,3 +1,4 @@
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { APPROVAL_GRACE_MS, approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
 import { KeyPresses, LET_GO_MS } from '../../src/interaction/heldkey';
@@ -152,11 +153,16 @@ function escapeIsTaken(target: unknown): boolean {
   return el.ownerDocument != null && layerOpen(el.ownerDocument);
 }
 
+/** What approvalKey reads of a key event. */
+type PressedKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'> &
+  Partial<Pick<KeyboardEvent, 'repeat' | 'isComposing' | 'keyCode'>> & { target?: unknown };
+
 /**
  * What a key does on a waiting approval. Enter alone does nothing, so a message typed in a hurry never allows a
  * command; Cmd/Ctrl+Enter allows once and Escape declines, unless it was pressed where Escape means something else
  * (escapeIsTaken). A key that only repeats while held answers nothing: the press that closed a menu must not go on to
- * decline, and the one that allowed a call must not go on to allow the next, before anyone has seen it. With the
+ * decline, and the one that allowed a call must not go on to allow the next, before anyone has seen it. Nor does one
+ * that ends an input method's composition, which in Safari leaves the message box empty before the key comes. With the
  * Edit or the note form `open` no key answers: the owner has chosen to change the command or to decline with words, so
  * Cmd/Ctrl+Enter must not run the original, and Escape is left to the form. Undefined when the key does nothing.
  *
@@ -164,12 +170,9 @@ function escapeIsTaken(target: unknown): boolean {
  * or skip it, so only a press on one of the card's own buttons does. A question is told by what it carries, never by
  * its choices.
  */
-export function approvalKey(
-  e: { key: string; ctrlKey: boolean; metaKey: boolean; repeat?: boolean; target?: unknown },
-  block: Approval,
-  open?: 'edit' | 'feedback',
-): 'yes' | 'no' | undefined {
+export function approvalKey(e: PressedKey, block: Approval, open?: 'edit' | 'feedback'): 'yes' | 'no' | undefined {
   if (e.repeat || block.answer !== undefined || open !== undefined || block.question) return undefined;
+  if (isImeKeyEvent(e)) return undefined;
   if (e.key === 'Escape' && block.choices.includes('no')) return escapeIsTaken(e.target) ? undefined : 'no';
   if (isAllowKey(e) && block.choices.includes('yes')) return 'yes';
   return undefined;

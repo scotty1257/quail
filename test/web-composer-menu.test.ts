@@ -159,6 +159,15 @@ describe("the composer's menu in the page", () => {
     expect(p.listbox()).toBeNull();
   });
 
+  it('does not send it with the Enter that ends a composition in Safari, which has only the key code to tell it by', async () => {
+    const p = await page();
+    await p.focus(p.box);
+    await p.type('/model');
+    await p.pressed({ key: 'Enter', keyCode: 229 } as never);
+    expect(p.sent).toEqual([]);
+    expect(p.listbox()).not.toBeNull();
+  });
+
   it('puts the highlighted command in the box when more has to be typed, or another row is highlighted', async () => {
     const p = await page({ commands: [...COMMANDS, RENAME] });
     await p.focus(p.box);

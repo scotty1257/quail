@@ -1,3 +1,5 @@
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
+
 /**
  * Escape stops a running turn, as it does in the terminal, when nothing nearer the owner has a use for the key. Kept
  * out of React so a test can drive it.
@@ -68,11 +70,6 @@ function onlyStopsTooltip(doc: Pick<Document, 'querySelector'>): boolean {
   }
 }
 
-/** Whether the key belongs to an input method composing a word; some say so by the key code 229 alone. */
-function composing(key: KeyboardEvent): boolean {
-  return key.isComposing || key.keyCode === 229;
-}
-
 /**
  * Calls `stop` for an Escape that nothing else claims. `claimed` says whether the page has a use for it (a menu in the
  * composer, a recording, speech, an edit, a waiting approval). It is asked on the key's way down, before any of those
@@ -94,7 +91,7 @@ export function watchEscape(o: {
   const onDown = (e: Event) => {
     const key = e as KeyboardEvent;
     if (key.key !== 'Escape') return;
-    free = !composing(key) && !key.repeat && !pressedElsewhere(key.target as KeyTarget) && !o.claimed();
+    free = !isImeKeyEvent(key) && !key.repeat && !pressedElsewhere(key.target as KeyTarget) && !o.claimed();
     overTooltip = free && onlyStopsTooltip(o.doc);
   };
   const onBody = (e: Event) => {

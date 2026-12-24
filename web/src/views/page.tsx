@@ -3,6 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import {
   type ComponentProps,
   Fragment,
@@ -424,7 +425,7 @@ export const ownPress = {
  */
 export function onEscape(close: () => void): (e: ReactKeyboardEvent) => void {
   return (e) => {
-    if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+    if (e.key !== 'Escape' || isImeKeyEvent(e.nativeEvent)) return;
     e.preventDefault();
     e.stopPropagation();
     close();

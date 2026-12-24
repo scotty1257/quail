@@ -99,6 +99,13 @@ describe('renaming a row in place', () => {
     expect(win.document.activeElement).toBe(list.querySelector('.session-more'));
   });
 
+  it('stays open at the Escape that ends an input method’s composition', async () => {
+    const { field } = await renamingRow();
+    for (const init of [{ isComposing: true }, { keyCode: 229 }])
+      await act(async () => void field()?.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', ...init })));
+    expect(field()).not.toBeNull();
+  });
+
   it('stays open while it saves, when the focus leaves it', async () => {
     let finish = () => {};
     const { elsewhere, field, renames } = await renamingRow(

@@ -104,7 +104,10 @@ describe('Edit through the composer', () => {
       });
     const cancel = () =>
       act(async () =>
-        revisions?.onDockKeyDown({ key: 'Escape', defaultPrevented: false, preventDefault: () => {} } as never),
+        revisions?.onDockKeyDown({
+          nativeEvent: { key: 'Escape', defaultPrevented: false },
+          preventDefault: () => {},
+        } as never),
       );
     const close = async () => {
       disconnect();

@@ -1,6 +1,7 @@
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopBridge } from '../desktop';
 import {
@@ -146,7 +147,7 @@ export function FindBar({ desktop }: { desktop: Pick<DesktopBridge, 'onCommand'>
   if (!open) return null;
   const onKeyDown = (e: KeyboardEvent) => {
     // An input method's own Enter and Escape choose or drop what is being composed.
-    if (e.nativeEvent.isComposing) return;
+    if (isImeKeyEvent(e.nativeEvent)) return;
     const typing = e.target === input.current;
     if (e.key !== 'Escape' && !(e.key === 'Enter' && typing)) return;
     // The bar's own: Escape here must not stop a turn, answer an approval or close what is under it.

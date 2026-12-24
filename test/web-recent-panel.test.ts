@@ -222,6 +222,9 @@ describe("Recent on a phone's width", () => {
     await press(rowMenu?.querySelectorAll('[role="menuitem"]').find((i) => i.textContent === 'Rename'));
     const field = () => body.querySelector('form.shell-recent-rename')?.querySelector('input');
     await vi.waitFor(() => act(async () => expect(field()).toBeTruthy()), 4000);
+    // An input method's own Escape only drops what is being composed.
+    await act(async () => void field()?.dispatchEvent(new FakeEvent('keydown', { key: 'Escape', keyCode: 229 })));
+    expect(field()).toBeTruthy();
     await act(async () => {
       field()?.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
     });

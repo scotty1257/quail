@@ -246,6 +246,8 @@ describe('the approval card', () => {
     expect(key('Enter', { ctrlKey: true })).toBe('yes');
     expect(key('Enter', { metaKey: true })).toBe('yes');
     expect(key('Escape')).toBe('no');
+    // Safari's Escape that ends a composition comes once the message box is empty again.
+    expect(approvalKey({ key: 'Escape', ctrlKey: false, metaKey: false, keyCode: 229 }, block)).toBeUndefined();
     expect(approvalKey({ key: 'Enter', ctrlKey: true, metaKey: false }, approval({ answer: 'no' }))).toBeUndefined();
     // A held key repeats, and would allow each card as it appears.
     for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {

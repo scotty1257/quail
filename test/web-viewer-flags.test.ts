@@ -569,9 +569,13 @@ describe('the flag controls', () => {
     let cancelled = 0;
     let prevented = 0;
     const onKey = cancelOnEscape(() => cancelled++);
-    onKey({ key: 'a', preventDefault: () => prevented++ });
+    const press = (key: string, keyCode = 0) =>
+      onKey({ key, nativeEvent: { isComposing: false, keyCode } as KeyboardEvent, preventDefault: () => prevented++ });
+    press('a');
+    // An input method's own Escape, which only drops what is being composed.
+    press('Escape', 229);
     expect([cancelled, prevented]).toEqual([0, 0]);
-    onKey({ key: 'Escape', preventDefault: () => prevented++ });
+    press('Escape');
     expect([cancelled, prevented]).toEqual([1, 1]);
   });
 });

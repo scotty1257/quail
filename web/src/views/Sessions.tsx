@@ -84,6 +84,7 @@ import {
   folderName,
   LoadError,
   Loading,
+  onEscape,
   Page,
   type Request,
   RisingBanner,
@@ -513,13 +514,8 @@ export const SessionItem = memo(function SessionItem({
               hasAutoFocus
               status={refused ? { type: 'error', message: refused } : undefined}
               aria-describedby={keysId}
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return;
-                // Esc is the field's own here: it closes neither a dialog nor the Preview panel.
-                e.preventDefault();
-                e.stopPropagation();
-                setRenaming(false);
-              }}
+              // Esc is the field's own here: it closes neither a dialog nor the Preview panel.
+              onKeyDown={onEscape(() => setRenaming(false))}
             />
             {/* A touch screen has no Esc key: tapping away cancels there, and app.css shows the words for it. */}
             <span className="session-rename-keys" id={keysId}>

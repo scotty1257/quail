@@ -5,6 +5,7 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 
 import {
   type ClipboardEvent,
@@ -774,7 +775,7 @@ export function Composer({
   /** Enter and Escape belong to the recording while there is one, wherever the focus is in the composer. */
   function onDictationKey(e: React.KeyboardEvent) {
     const action = dictationKey(
-      { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
+      { key: e.key, shiftKey: e.shiftKey, composing: isImeKeyEvent(e.nativeEvent) },
       dictation.phase,
     );
     if (!action) return;
@@ -897,7 +898,7 @@ export function Composer({
     const box = e.currentTarget;
     const inFence = insideFence(text, box.selectionStart);
     const leaves = tabLeaves.current;
-    const composing = e.nativeEvent.isComposing;
+    const composing = isImeKeyEvent(e.nativeEvent);
     tabLeaves.current = tabLeavesAfter(e.key, { inFence, menuOpen: menu !== 'none', composing }, leaves);
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing, metaKey: e.metaKey, ctrlKey: e.ctrlKey },

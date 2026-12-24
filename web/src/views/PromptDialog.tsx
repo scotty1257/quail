@@ -4,6 +4,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { folded } from '../../../src/store/match';
 import { composerAsks } from '../composerask';
@@ -95,7 +96,7 @@ export function PromptDialog({
   useEffect(() => focusQuestion(card.current, asked), []);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (isImeKeyEvent(e.nativeEvent)) return;
     const field = card.current?.querySelector('input');
     const typing = field != null && e.target === field;
     const answers = [

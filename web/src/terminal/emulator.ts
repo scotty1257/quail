@@ -9,6 +9,7 @@
  * binary loader) and instantiated directly, which needs only `script-src 'wasm-unsafe-eval'`.
  */
 
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { FitAddon, Ghostty, type GhosttyTerminal, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
 import { type Clusters, clusterTable, type LaidOut } from './clusters';
@@ -405,7 +406,7 @@ function takeKeys(term: Terminal, parent: HTMLElement): { ownerOf: (e: KeyboardE
     const owner = keys.ownerOf(e);
     if (owner === 'shell') {
       // 229 is a key the input method took, as is every key while it composes.
-      const data = e.isComposing || e.keyCode === 229 ? undefined : encodeKey(e);
+      const data = isImeKeyEvent(e) ? undefined : encodeKey(e);
       if (data === undefined) return;
       term.input(data, true);
     }

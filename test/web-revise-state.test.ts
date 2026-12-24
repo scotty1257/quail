@@ -281,6 +281,12 @@ describe('Escape in the composer', () => {
     const sent = run([edit(TWO, 'u1'), { type: 'sending' }, { type: 'pending', on: true }]).state;
     expect(leavesEdit({ key: 'Escape', defaultPrevented: false }, sent)).toBe(false);
   });
+
+  it('leaves it open when the key only ends an input method’s composition', () => {
+    const key = { key: 'Escape', defaultPrevented: false };
+    expect(leavesEdit({ ...key, isComposing: true }, editing)).toBe(false);
+    expect(leavesEdit({ ...key, keyCode: 229 }, editing)).toBe(false);
+  });
 });
 
 type Revisions = ReturnType<typeof useRevisions>;
@@ -348,11 +354,10 @@ function drive(
     if (!found || !('onAct' in found)) throw new Error(`no ${action} under ${id}`);
     found.onAct();
   };
-  const key = (k: string) => {
+  const key = (k: string, keyCode = 0) => {
     let prevented = false;
     revisions.onDockKeyDown({
-      key: k,
-      defaultPrevented: false,
+      nativeEvent: { key: k, keyCode, defaultPrevented: false },
       preventDefault: () => {
         prevented = true;
       },
@@ -411,6 +416,8 @@ describe('the revisions hook', () => {
     const d = drive();
     d.composer.onDraftChange('my unsent note', []);
     d.press('u1', 'edit');
+    // Safari's Escape that ends a composition, told by its key code alone.
+    expect(d.key('Escape', 229)).toBe(false);
     expect(d.key('Escape')).toBe(true);
     expect(d.fills.at(-1)?.text).toBe('my unsent note');
     expect(d.composer.onSend).toBeUndefined();

@@ -2,6 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -736,7 +737,7 @@ export function ViewerPanel({
   }
 
   function onDraftKey(e: ReactKeyboardEvent<HTMLElement>) {
-    if (e.nativeEvent.isComposing) return;
+    if (isImeKeyEvent(e.nativeEvent)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       commitDraft();

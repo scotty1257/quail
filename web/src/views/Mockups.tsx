@@ -4,7 +4,17 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Switch } from '@astryxdesign/core/Switch';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { defaultKeepPath, type Letter, type MockupSummary, WIDTHS } from '../../../src/mockup/limits';
 import type { Connection } from '../connection';
 import { type Next, useFocusAfter } from '../focus';
@@ -294,8 +304,8 @@ function KeepFields({
       )
       .finally(() => setBusy(false));
   };
-  const onKeyDown = (e: { key: string; preventDefault(): void }) => {
-    if (e.key !== 'Escape') return;
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Escape' || isImeKeyEvent(e.nativeEvent)) return;
     e.preventDefault();
     if (keepEscape(step) === 'back') setStep(undefined);
     else onClose();

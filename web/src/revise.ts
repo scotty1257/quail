@@ -1,3 +1,4 @@
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import type { Block } from '../../src/interaction/blocks';
 import { routeInput } from '../../src/interaction/input';
 import { asideIds } from './activity';
@@ -369,9 +370,15 @@ export function escapeLeavesEdit(state: Revising): boolean {
   return state.editing !== undefined && !state.pending;
 }
 
-/** Whether this key in the composer's dock leaves the edit: Escape, when nothing nearer (a menu) used it. */
-export function leavesEdit(e: { key: string; defaultPrevented: boolean }, state: Revising): boolean {
-  return e.key === 'Escape' && !e.defaultPrevented && escapeLeavesEdit(state);
+/**
+ * Whether this key in the composer's dock leaves the edit: Escape, when nothing nearer (a menu) used it. One that only
+ * ends an input method's composition doesn't, since what was typed goes with the edit.
+ */
+export function leavesEdit(
+  e: { key: string; defaultPrevented: boolean; isComposing?: boolean; keyCode?: number },
+  state: Revising,
+): boolean {
+  return e.key === 'Escape' && !e.defaultPrevented && !isImeKeyEvent(e) && escapeLeavesEdit(state);
 }
 
 /**

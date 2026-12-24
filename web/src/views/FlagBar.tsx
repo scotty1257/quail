@@ -1,7 +1,8 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { ReactNode } from 'react';
+import { isImeKeyEvent } from '@astryxdesign/core/utils';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { ViewerSource } from '../viewer/link';
 
 /**
@@ -29,9 +30,11 @@ export function flagSave(editing: FlagEditing): Parameters<ViewerSource['sendFla
 }
 
 /** A key handler for the flag field: Escape closes the editor without saving, as Cancel does. */
-export function cancelOnEscape(cancel: () => void): (e: { key: string; preventDefault(): void }) => void {
+export function cancelOnEscape(
+  cancel: () => void,
+): (e: Pick<ReactKeyboardEvent, 'key' | 'nativeEvent' | 'preventDefault'>) => void {
   return (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || isImeKeyEvent(e.nativeEvent)) return;
     e.preventDefault();
     cancel();
   };

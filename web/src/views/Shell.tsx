@@ -37,7 +37,7 @@ import { type Route, routePath } from '../router';
 import { modeLabel, renameBlurCancels } from '../sessions';
 import { disclosure, marksPage, type NavPage, PAGE_ICON, setCollapsed, useCollapsible } from '../sidebar';
 import { Logo, type LogoSize } from './Logo';
-import { RisingBanner, saveAndClose, usePending } from './page';
+import { onEscape, RisingBanner, saveAndClose, usePending } from './page';
 import { type RenameKeeper, useKeptRename } from './renames';
 import { rowMenu } from './Sessions';
 
@@ -267,13 +267,8 @@ export function RecentRename({
         hasAutoFocus
         // Here, not on the page: on a phone the open drawer covers the page.
         status={refused ? { type: 'error', message: refused } : undefined}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
-          // Esc is the field's own here: it closes neither the phone's drawer nor a dialog.
-          e.preventDefault();
-          e.stopPropagation();
-          close(true);
-        }}
+        // Esc is the field's own here: it closes neither the phone's drawer nor a dialog.
+        onKeyDown={onEscape(() => close(true))}
       />
     </form>
   );
