@@ -9,7 +9,7 @@ import { decodeText, linesIn, linesInFile } from '../util/filetext';
 import { bytes } from '../util/format';
 import { readPlainFile, specialFileNote, specialKind } from '../util/plainfile';
 import { headText, splitsPair } from '../util/text';
-import { isUnclosed, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
+import { globProblem, matchesGlobs, patternMeant, rgGlobs, splitGlobs, writtenOut } from './globs';
 import { notFoundHint } from './nearfiles';
 import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
@@ -381,7 +381,10 @@ export const grepTool = defineTool({
         isError: true,
         summary: "can't be read",
       };
-    if (glob && isUnclosed(glob)) return invalidGlob(glob);
+    const problem = splitGlobs(glob ?? '')
+      .map(globProblem)
+      .find(Boolean);
+    if (glob && problem) return invalidGlob(glob, problem);
     const blocked = blockedFiles(ctx);
     // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
     const folder = info.isDirectory() ? target : dirname(target);
@@ -435,13 +438,13 @@ const noFileMatches = (glob = '', note = ''): GrepResult => ({
 });
 
 /** The answer to a glob that can't be read, in place of ripgrep's error, which doesn't say what to write. */
-const invalidGlob = (glob: string): GrepResult => ({
-  output: `The glob "${glob}" isn't valid, so nothing was searched. Close every { and [ in it, as in "*.{ts,tsx}", or give a simple one like "*.ts".`,
+const invalidGlob = (glob: string, advice?: string): GrepResult => ({
+  output: `The glob "${glob}" isn't valid, so nothing was searched. ${advice ? `${advice}, or give` : 'Give'} a simple one like "*.ts".`,
   isError: true,
   summary: 'invalid glob',
 });
 
-/** Whether a search failed on a glob that isUnclosed let through ("[z-a]"). */
+/** Whether a search failed on a glob that globProblem let through. */
 const isGlobError = (r: GrepResult) => !!r.isError && /error parsing glob/.test(r.output);
 
 type GrepResult = { output: string; summary?: string; isError?: boolean };

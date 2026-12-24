@@ -112,6 +112,19 @@ describe.each([
     },
   );
 
+  it.skipIf(skip).each([
+    ['[z-a]*.ts', 'Write a range from low to high, as in "[a-z]"'],
+    ['src/[a-c9-0]/*.ts', 'Write a range from low to high, as in "[a-z]"'],
+    ['*.ts\\', 'Leave out the \\ at the end'],
+  ])('says what is wrong with the glob %s', async (glob, advice) => {
+    const r = await run(project({ 'a.ts': 'needle\n' }), { pattern: 'needle', glob });
+    expect(r).toEqual({
+      output: `The glob "${glob}" isn't valid, so nothing was searched. ${advice}, or give a simple one like "*.ts".`,
+      isError: true,
+      summary: 'invalid glob',
+    });
+  });
+
   it.skipIf(skip)('takes a glob whose brackets are closed or escaped', async () => {
     const dir = project({ 'app/[id]/a.ts': 'needle\n', 'b{.ts': 'needle\n' });
     for (const [glob, name] of [

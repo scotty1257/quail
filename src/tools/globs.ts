@@ -80,10 +80,20 @@ export function rgGlobs(glob: string, root: string, folder: string): string[] {
   return [...globs.filter((g) => !leavesOut(g)), ...globs.filter(leavesOut)];
 }
 
-/** Whether a bracket or brace in `glob` has no partner, which ripgrep refuses. One after a backslash is plain text. */
-export function isUnclosed(glob: string): boolean {
-  // In "[]a]" and "[!]a]" the first closing bracket is one of the characters.
-  const rest = glob.replace(/\\.|\[[!^]?(?:\][^\]]*|[^\]]+)\]/gs, '');
+/** Characters in brackets, or one after a backslash. In "[]a]" and "[!]a]" the first closing bracket is one of them. */
+const ONE_CHARACTER = /\\.|\[[!^]?(\][^\]]*|[^\]]+)\]/gs;
+
+/** What to do about a glob that ripgrep refuses, or undefined for one that it takes. */
+export function globProblem(glob: string): string | undefined {
+  if (isUnclosed(glob)) return 'Close every { and [ in it, as in "*.{ts,tsx}"';
+  const ranges = [...glob.matchAll(ONE_CHARACTER)].flatMap(([, inside = '']) => [...inside.matchAll(/(.)-(.)/gs)]);
+  if (ranges.some(([, low, high]) => low > high)) return 'Write a range from low to high, as in "[a-z]"';
+  if (glob.replace(ONE_CHARACTER, '').endsWith('\\')) return 'Leave out the \\ at the end';
+}
+
+/** Whether a bracket or brace in `glob` has no partner. One after a backslash is plain text. */
+function isUnclosed(glob: string): boolean {
+  const rest = glob.replace(ONE_CHARACTER, '');
   let depth = 0;
   for (const c of rest) {
     if (c === '{') depth++;
