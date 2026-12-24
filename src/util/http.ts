@@ -27,3 +27,41 @@ export function isLocalHost(host: string): boolean {
     return false;
   }
 }
+
+/** What stands in for an address that can't be read: it isn't repeated, as any part of it could be a key. */
+const UNREADABLE = "an address quail can't read";
+
+/**
+ * A model server's address as quail shows it: scheme, host and path. A user name, a password and a query can each be a
+ * key, and an error is kept in the conversation and read on every page that has it open. Every message that names a
+ * provider's `baseUrl` or Ollama's `host` goes through here.
+ */
+export function shownAddress(address: string): string {
+  const hasScheme = address.includes('://');
+  try {
+    const { protocol, host, pathname } = new URL(hasScheme ? address : `http://${address}`);
+    return `${hasScheme ? `${protocol}//` : ''}${host}${pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+/**
+ * An MCP server's address as quail shows it: scheme and host, and `/…` when there is more. Unlike a model server's, its
+ * path is often the key itself.
+ */
+export function shownHost(address: string): string {
+  try {
+    const u = new URL(address);
+    return `${u.protocol}//${u.host}${u.pathname !== '/' || u.search || u.hash ? '/…' : ''}`;
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+/**
+ * An error's text with each address in it as `shown` gives it: `fetch` and Ollama's client quote the one they got. The
+ * full stop or bracket after an address is the sentence's, not its own.
+ */
+export const withShownAddresses = (text: string, shown = shownAddress) =>
+  text.replace(/\bhttps?:\/\/[^\s"'<>]*[^\s"'<>.,;:!?)\]]/gi, (address) => shown(address));

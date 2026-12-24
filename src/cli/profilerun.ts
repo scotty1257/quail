@@ -25,6 +25,7 @@ import {
 import { configPath } from '../paths';
 import { writePrivateFile } from '../privatefs';
 import { theme } from '../style';
+import { shownAddress } from '../util/http';
 import { wholeNumber } from '../util/number';
 
 const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
@@ -151,7 +152,7 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
   const reasoning = reasoningOf(a);
   const host = config.host;
   const version = await ollamaVersion(host);
-  if (!version) fail(`can't reach Ollama at ${host}`);
+  if (!version) fail(`can't reach Ollama at ${shownAddress(host)}`);
   const api = ollamaClient(host);
   let show: { template?: string; template_source?: string; modelfile?: string };
   try {
@@ -255,7 +256,7 @@ async function llamaProfile(a: ProfileArgs, id?: string) {
     props = (await res.json()) as typeof props;
   } catch (e) {
     const why = (e as Error).name === 'TimeoutError' ? ' (timed out: is it still loading the model?)' : '';
-    fail(`can't reach llama-server at ${url}${why}. Start it first, or use quail profile serve.`);
+    fail(`can't reach llama-server at ${shownAddress(url)}${why}. Start it first, or use quail profile serve.`);
   }
   const nCtx = props.default_generation_settings?.n_ctx ?? props.n_ctx ?? 0;
   const model =
@@ -300,7 +301,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
         const what =
           p.backend === 'ollama'
             ? `${p.model} ← ${p.base} · ctx ${p.numCtx} · KV ${p.env.OLLAMA_KV_CACHE_TYPE ?? 'f16'} · Ollama ${p.ollamaVersion}`
-            : `${p.provider}/${p.model} · ${p.url} · ctx ${p.nCtx}`;
+            : `${p.provider}/${p.model} · ${shownAddress(p.url)} · ctx ${p.nCtx}`;
         console.log(`  ${active ? hex(theme.accent)('★') : ' '} ${chalk.bold(p.id)}  ${dim(what)}`);
       }
       return;
@@ -341,7 +342,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
       if (!p) fail(id ? `no profile "${id}"` : 'no active profile — quail profile check <id>');
       console.log(
         dim(
-          `  checking ${p.id} against ${p.backend === 'ollama' ? (p.host ?? config.host) : p.url} (loads the model)…\n`,
+          `  checking ${p.id} against ${shownAddress(p.backend === 'ollama' ? (p.host ?? config.host) : p.url)} (loads the model)…\n`,
         ),
       );
       const checks = await checkProfile(p, config.host, { deep: true });

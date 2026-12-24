@@ -5,6 +5,7 @@ import { advice } from '../advice';
 import type { Config } from '../config';
 import { missingKey, remoteModel } from '../llm/providers';
 import { resolvePath } from '../pathutil';
+import { withShownAddresses } from '../util/http';
 import { defineTool, type ToolDef, type ToolResult } from './registry';
 import { secretPathReason } from './sensitive';
 import { imageMime, MAX_TOOL_IMAGE_BYTES, saveToolImage } from './toolimages';
@@ -113,7 +114,10 @@ export function imageGenTool(config: Config, options: ImageGenOptions = {}): Too
             'OpenRouter took over 2 minutes to make the picture. Try again, or set imageModel to another model.',
             'timed out',
           );
-        return fail(`The image request failed: ${e instanceof Error ? e.message : String(e)}.`, 'request failed');
+        return fail(
+          `The image request failed: ${withShownAddresses(e instanceof Error ? e.message : String(e))}.`,
+          'request failed',
+        );
       }
       if (!res.ok) return fail(`OpenRouter answered ${res.status}: ${await errorMessage(res)}`, `error ${res.status}`);
       const message = ((await res.json().catch(() => ({}))) as Reply).choices?.[0]?.message;

@@ -1,5 +1,6 @@
 import type { Message, ToolCall } from 'ollama';
 import { missingKeyAdvice, refusedKeyAdvice } from '../advice';
+import { shownAddress } from '../util/http';
 import {
   abortError,
   type Backend,
@@ -52,6 +53,9 @@ function headers(r: RemoteModel): Record<string, string> {
     ...r.headers,
   };
 }
+
+/** The provider and its address, for messages about a server that never answered. */
+const serverAt = (r: RemoteModel) => `${r.provider} at ${shownAddress(r.baseUrl)}`;
 
 /** Where a provider's address is set, for messages about a server that never answered. */
 const addressSetting = (r: RemoteModel) => `baseUrl under [providers.${r.provider}] in config.toml`;
@@ -321,7 +325,7 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   const s = res.status;
   if (HTML_PAGE.test(body))
     throw new RemoteError(
-      `${r.provider} answered ${s} with an HTML error page (likely a proxy in front of ${r.baseUrl}).`,
+      `${r.provider} answered ${s} with an HTML error page (likely a proxy in front of ${shownAddress(r.baseUrl)}).`,
       s,
     );
   let msg = body;
@@ -474,8 +478,8 @@ export class OpenAIBackend implements Backend {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
       const timeout = timeoutPhase(e);
-      if (timeout) throw timeoutError(`${r.provider} at ${r.baseUrl}`, timeout, addressSetting(r));
-      throw new BackendError(`Can't reach ${r.provider} at ${r.baseUrl}.`, 'unavailable', undefined, connectCode(e));
+      if (timeout) throw timeoutError(serverAt(r), timeout, addressSetting(r));
+      throw new BackendError(`Can't reach ${serverAt(r)}.`, 'unavailable', undefined, connectCode(e));
     }
     if (!res.ok || !res.body) await fail(res, r);
 
@@ -596,7 +600,7 @@ export class OpenAIBackend implements Backend {
       if (e instanceof SyntaxError)
         throw new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server');
       const timeout = timeoutPhase(e);
-      if (timeout) throw timeoutError(`${r.provider} at ${r.baseUrl}`, timeout, addressSetting(r));
+      if (timeout) throw timeoutError(serverAt(r), timeout, addressSetting(r));
       throw truncatedError(r.provider, (e as Error)?.message); // the connection dropped mid-reply ("terminated")
     } finally {
       req.signal?.removeEventListener('abort', onAbort);

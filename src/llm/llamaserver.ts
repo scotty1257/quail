@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { shownAddress } from '../util/http';
 import type { Capabilities, ChatRequest } from './backend';
 import { BackendError, connectCode } from './backend';
 import { explainRouterError, isRouterList } from './llamalog';
@@ -109,7 +110,12 @@ export class LlamaServerBackend extends OpenAIBackend {
         signal,
       });
     } catch (e) {
-      throw new BackendError(`Can't reach llama-server at ${this.root}.`, 'unavailable', undefined, connectCode(e));
+      throw new BackendError(
+        `Can't reach llama-server at ${shownAddress(this.root)}.`,
+        'unavailable',
+        undefined,
+        connectCode(e),
+      );
     }
     if (!res.ok)
       throw new BackendError(

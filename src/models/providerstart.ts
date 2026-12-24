@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { shownAddress } from '../util/http';
 import { untilStopped } from '../util/within';
 import { expandHome, llamaHealth, llamaHealthIn, managedLocal, readModelList } from './llamastart';
 
@@ -60,7 +61,7 @@ export function startableProvider(config: Config, model: string): StartableProvi
   if (!LOOPBACK.has(url.hostname) || url.protocol !== 'http:' || !Number.isInteger(port) || port <= 0) {
     // Shown without what can hold a password or key. Without a scheme, `user:password@host` is read as another one.
     const isWeb = url.protocol === 'http:' || url.protocol === 'https:';
-    const given = isWeb ? ` (it is ${url.origin}${url.pathname})` : '';
+    const given = isWeb ? ` (it is ${shownAddress(url.href)})` : '';
     throw new ProviderStartError(
       `[providers.${name}] baseUrl must be http://127.0.0.1:<port>/v1 for quail to start its server${given}`,
     );

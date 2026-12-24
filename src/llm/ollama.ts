@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Ollama, type ToolCall } from 'ollama';
 import { advice } from '../advice';
+import { shownAddress, withShownAddresses } from '../util/http';
 import {
   abortError,
   type Backend,
@@ -65,13 +66,14 @@ export const briefOllamaClient = (host: string, ms: number): Ollama =>
 
 export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;
-  const msg = (e as Error)?.message ?? String(e);
+  const msg = withShownAddresses((e as Error)?.message ?? String(e));
+  const server = `Ollama at ${shownAddress(host)}`;
   // ollama-js, when the response closed before its `done` chunk.
-  if (/did not receive done/i.test(msg)) return truncatedError(`Ollama at ${host}`);
+  if (/did not receive done/i.test(msg)) return truncatedError(server);
   // Before the "can't reach" check: a timeout also says "fetch failed" or "terminated", and restarting a server
   // that is busy loading a model would only make it slower.
   const timeout = timeoutPhase(e);
-  if (timeout) return timeoutError(`Ollama at ${host}`, timeout, '`host` in config.toml, or OLLAMA_HOST');
+  if (timeout) return timeoutError(server, timeout, '`host` in config.toml, or OLLAMA_HOST');
   // Ollama is up, but its model process died (often out of memory): it says "terminated", which the check below
   // would take for a server that went away. A smaller model or a lower num_ctx is the fix, not starting Ollama.
   if (RUNNER_CRASH.test(msg))
@@ -92,7 +94,7 @@ export function mapOllamaError(e: unknown, host: string): Error {
     code === 'ECONNREFUSED' ||
     code === 'UND_ERR_SOCKET'
   )
-    return new OllamaUnavailable(`Can't reach Ollama at ${host}. ${advice('ollamaDown')}`, code);
+    return new OllamaUnavailable(`Can't reach ${server}. ${advice('ollamaDown')}`, code);
   const status = (e as { status_code?: number })?.status_code;
   if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);
   if (/does not support tools/i.test(msg)) return new BackendError(msg, 'no_tools', status);
@@ -193,7 +195,7 @@ export class OllamaBackend implements Backend {
     }
     if (req.signal?.aborted) throw abortError();
     // ollama-js throws when the stream ends early; this guards a client that doesn't.
-    if (!done) throw truncatedError(`Ollama at ${this.host}`);
+    if (!done) throw truncatedError(`Ollama at ${shownAddress(this.host)}`);
 
     const d = done;
     const promptTokens = d.prompt_eval_count ?? 0;

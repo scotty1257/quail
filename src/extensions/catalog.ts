@@ -7,6 +7,7 @@ import type { McpServerConfig } from '../mcp/transport';
 import { configPath, extensionsStatePath } from '../paths';
 import { skillFolders } from '../settings';
 import { tildify } from '../util/format';
+import { shownHost } from '../util/http';
 import { mergeMcpServers } from './mcpservers';
 import { discoverPlugins, type Plugin } from './plugins';
 import { type ExtensionState, readExtensionState, skillItemId } from './state';
@@ -192,7 +193,7 @@ function serverRow(
     name,
     origin,
     transport: cfg.url ? 'http' : 'stdio',
-    summary: cfg.url ? safeUrl(cfg.url) : commandSummary(cfg),
+    summary: cfg.url ? shownHost(cfg.url) : commandSummary(cfg),
     enabled,
     active: enabled && defined,
     trust: cfg.trust === true,
@@ -214,16 +215,6 @@ function commandSummary(cfg: McpServerConfig): string {
   const n = cfg.args?.length ?? 0;
   const name = basename(cfg.command ?? '');
   return n ? `${name} · ${n} argument${n === 1 ? '' : 's'}` : name;
-}
-
-/** `scheme://host[:port]`, and `/…` when there is a path: a path, query or user part can carry a token. */
-function safeUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.protocol}//${u.host}${u.pathname !== '/' || u.search || u.hash ? '/…' : ''}`;
-  } catch {
-    return '(a url quail can’t read)';
-  }
 }
 
 /** A plugin and what it brings, counted from its folders whether or not it is on. */

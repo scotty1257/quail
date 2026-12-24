@@ -1,4 +1,5 @@
 import { expandEnvRefs, missingEnvRefs } from '../util/childenv';
+import { shownHost, withShownAddresses } from '../util/http';
 import { headText } from '../util/text';
 import {
   type McpServerConfig,
@@ -134,7 +135,8 @@ export class HttpTransport implements McpTransport {
         signal,
       });
     } catch (e) {
-      return fail(`can't reach ${this.cfg.url}: ${(e as Error).message}`);
+      const why = withShownAddresses((e as Error).message, shownHost);
+      return fail(`can't reach ${shownHost(this.cfg.url!)}: ${why}`);
     }
     if (res.status === 404 && sent !== undefined) {
       if (retry && (await this.renew(sent))) return this.post(body, signal, fail, false);
