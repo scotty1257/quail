@@ -148,6 +148,17 @@ it.each<[string, Written[], string[], ApprovalAnswer[]?]>([
   expect(asked).toEqual(labels);
 });
 
+it('asks in auto mode when a write_file from the text, refused since the file was not read, comes back (#446)', async () => {
+  const change = { path: 'a.txt', content: 'b\n' };
+  const asText = `<tool_call>\n${JSON.stringify({ name: 'write_file', arguments: change })}\n</tool_call>`;
+  const { asked, messages } = await turn([asText, [['write_file', change]], 'Done.'], (s) => {
+    s.auto = true;
+    writeFileSync(join(s.cwd, 'a.txt'), 'a\n');
+  });
+  expect(messages.find((m) => m.role === 'tool')?.content).toContain('you have not been shown all of it');
+  expect(asked).toEqual(['a.txt']);
+});
+
 it('asks in auto mode for a call in doubt also when only the continue nudge sent the reply back (#490)', async () => {
   const again = `${inDoubt}\nLet me run it.`;
   const { asked } = await turn([inDoubt, [run('mkdir b')], again, [run(quoted)], 'Done.'], (s) => {

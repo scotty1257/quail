@@ -37,6 +37,8 @@ import {
   HOOK_FEEDBACK,
   INTERRUPTED_BEFORE_RUN,
   INTERRUPTED_BY_USER,
+  type Refusal,
+  repeatedCall,
   runWithProgress,
   type ShownBeside,
   toolAsked,
@@ -201,25 +203,8 @@ export class ToolRunner {
     const isText = this.host.recovered(call);
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
     if ('refusal' in admitted) {
-      const { refusal } = admitted;
       if (isText) state.textNotRun(admitted.name);
-      answer.label = 'label' in refusal.shown ? refusal.shown.label : '';
-      if ('notice' in refusal.shown) {
-        answer.answer(refusal.history, undefined, { failed: true });
-        yield { type: 'notice', text: refusal.shown.notice };
-        answer.outcome({ ok: false, refused: refusal.refused });
-      } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
-      const why = refusal.shown.summary;
-      state.refused.add({
-        tool: admitted.name,
-        // A repeated call is told in one of two ways (admitCall), which may take turns: one reason, so its short form.
-        told: refusal.refused === 'repeated' ? why : refusal.history,
-        ...(refusal.refused === 'invalid_args'
-          ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(call.function.arguments) }
-          : { why }),
-      });
-      if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
-      else state.stepFailed = true;
+      yield* this.turnDown(admitted.refusal, answer, state, call.function.arguments);
       return;
     }
     const { name, tool } = admitted;
@@ -292,8 +277,16 @@ export class ToolRunner {
       yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
       return 'stop';
     }
+    const refused = await tool.refusal?.(args as never, this.host.ctx(opts.signal)).catch(() => undefined);
+    if (refused && isText) state.textNotRun(name, risk);
+    // What the repeat guard counts: a refused call by its answer too (see RepeatedCalls).
+    const counted = refused ? { ...admitted.args, refused: refused.output } : admitted.args;
+    if (refused && state.repeats.stuck(name, counted)) {
+      yield* this.turnDown(repeatedCall(name), answer, state, call.function.arguments);
+      return;
+    }
     let editedNote = '';
-    if (need.ask) {
+    if (need.ask && !refused) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
         const feedback =
@@ -356,11 +349,10 @@ export class ToolRunner {
         spawnAgent: (agent, task, signal, progress) =>
           this.host.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
       };
-      result = yield* runWithProgress(
-        (progress) => tool.run(args as never, { ...ctx, progress }),
-        answer.id,
-        opts.signal,
-      );
+      // A refused call is never run, not even to be refused again: nobody was asked about it.
+      result =
+        refused ??
+        (yield* runWithProgress((progress) => tool.run(args as never, { ...ctx, progress }), answer.id, opts.signal));
       if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
         const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
         result = r.result;
@@ -374,7 +366,7 @@ export class ToolRunner {
       if (result.wrote || result.edited) state.repeats.edited(name, admitted.args, result.wrote);
       state.repeats.ran(
         name,
-        admitted.args,
+        counted,
         !result.isError && (risk === 'write' || risk === 'exec' || !!result.edited),
         tool.rereads?.(args) ?? false,
         !result.isError && !!result.progressed,
@@ -384,7 +376,7 @@ export class ToolRunner {
       );
       state.repeats.safeToRepeat(name, admitted.args, !result.isError && !!tool.safeToRepeat?.(args));
       if (!result.isError && tool.changes?.(args)) state.repeats.changedOwn(name, admitted.args, result.moved);
-      state.repeats.said(name, admitted.args, result.output, {
+      state.repeats.said(name, counted, result.output, {
         moved: result.moved,
         // Only quail's own tool has an exit code to go by: an MCP tool may report a failure in any words.
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
@@ -497,6 +489,30 @@ export class ToolRunner {
     if (stuck) this.host.strike(state, 'kept failing the same tests after edits', true);
     else if (result.isError)
       this.host.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** Answers a call quail stops before it can run, and shows it as the refusal says. `sent` is what the model wrote. */
+  private *turnDown(refusal: Refusal, answer: CallAnswer, state: TurnState, sent: unknown): Generator<AgentEvent> {
+    if ('notice' in refusal.shown) {
+      answer.label = '';
+      answer.answer(refusal.history, undefined, { failed: true });
+      yield { type: 'notice', text: refusal.shown.notice };
+      answer.outcome({ ok: false, refused: refusal.refused });
+    } else {
+      answer.label = refusal.shown.label;
+      yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
+    }
+    const why = refusal.shown.summary;
+    state.refused.add({
+      tool: answer.name,
+      // A repeated call is told in one of two ways (repeatedCall), which may take turns: one reason, so its short form.
+      told: refusal.refused === 'repeated' ? why : refusal.history,
+      ...(refusal.refused === 'invalid_args'
+        ? { why: `${why}: ${firstIssue(refusal.history)}`, sent: JSON.stringify(sent) }
+        : { why }),
+    });
+    if (refusal.strike) this.host.strike(state, refusal.strike, refusal.escalate);
+    else state.stepFailed = true;
   }
 
   /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */

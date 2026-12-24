@@ -5,7 +5,8 @@ import type { WroteFile } from '../tools/registry';
  * The repeated-call guard. A stuck small model makes the same call over and over; normal work repeats calls too
  * (edit, run the tests, edit, run them again). A call counts as a repeat only while nothing changed since it last
  * ran: a successful write or command clears every other call's count, so only its own repeats keep counting.
- * Calls that were refused never ran, and are not recorded.
+ * Calls that were refused never ran, and are not recorded. The exception is one its tool can't carry out as it stands
+ * (ToolDef.refusal): it counts together with the answer it got, so the same call goes through once that answer changes.
  *
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
  * clearing each other's counts forever. So each exact call also has a per-turn total, which starts again only when the

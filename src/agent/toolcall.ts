@@ -194,6 +194,20 @@ export function toolAsked(call: ToolCall, byName: Map<string, ToolDef>): string 
 }
 
 /**
+ * The stop for a call made over and over with nothing new to show for it. `unseen`: it may have worked all the same
+ * (RepeatedCalls.mayHaveWorkedUnseen).
+ */
+export function repeatedCall(name: string, unseen = false): Refusal {
+  return {
+    history: unseen ? REPEATED_UNSEEN : REPEATED,
+    shown: { notice: `Stopped a repeated ${name} call`, summary: 'the same call again and again' },
+    refused: 'repeated',
+    strike: 'kept repeating the same call',
+    escalate: true,
+  };
+}
+
+/**
  * The checks that need no I/O, in order: the tool exists (call_tool unwrapped), its arguments parse, this agent may
  * use it, and it isn't the same call made over and over. No I/O (a same-output stop only tells the repeat guard it
  * stopped one), so the refusals' wording has a direct test. `unread` is the call's raw argument text when it could not
@@ -249,17 +263,7 @@ export function admitCall(
         refused: 'unknown_tool',
       },
     };
-  if (repeats.stuck(name, args))
-    return {
-      name,
-      refusal: {
-        history: repeats.mayHaveWorkedUnseen(name, args) ? REPEATED_UNSEEN : REPEATED,
-        shown: { notice: `Stopped a repeated ${name} call`, summary: 'the same call again and again' },
-        refused: 'repeated',
-        strike: 'kept repeating the same call',
-        escalate: true,
-      },
-    };
+  if (repeats.stuck(name, args)) return { name, refusal: repeatedCall(name, repeats.mayHaveWorkedUnseen(name, args)) };
   if (repeats.sameOutput(name)) {
     const error = repeats.firstError(name);
     const canRead = byName.has('read_file') && (!allowedTools || allowedTools.has('read_file'));

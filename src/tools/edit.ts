@@ -20,6 +20,7 @@ import { notFoundHint } from './nearfiles';
 import { newInPlace } from './places';
 import { stubsIn } from './pystub';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
+import { readTaintReason } from './sensitive';
 
 // ── reading and writing files ───────────────────────────────────────────────
 
@@ -1057,8 +1058,10 @@ export function closestRegion(text: string, oldStr: string): string | undefined 
     }
   }
   if (best < 0 || bestScore < 0.4) return;
-  const from = Math.max(0, best - 1);
-  const to = Math.min(lines.length, best + want.length + 1);
+  // The lines around the match are only there to place it, so one too long to show is left out.
+  const placesIt = (i: number) => lines[i] !== undefined && lines[i].length <= LONG_LINE_CHARS;
+  const from = placesIt(best - 1) ? best - 1 : best;
+  const to = best + want.length + (placesIt(best + want.length) ? 1 : 0);
   return lines
     .slice(from, to)
     .map((l, k) => `${String(from + k + 1).padStart(5)}  ${l}`)
@@ -1072,22 +1075,46 @@ export function closestRegion(text: string, oldStr: string): string | undefined 
  */
 const SHORT_FILE_LINES = 30;
 
-/** The most characters such a file has, and the longest line shown: a data file can be one line of megabytes (#446). */
+/** The most characters such a file has: a data file can be one line of megabytes (#446). */
 const SHORT_FILE_CHARS = 8000;
 
-/** What to copy old_string from after a miss: a short file whole (with write_file offered), else the closest lines. */
-function whereToCopy(text: string, oldStr: string): string {
+/**
+ * The longest line that a result of several lines is sure to show whole. The cap on a tool's output cuts a long result
+ * in the middle, and a line over about 6,600 characters is then cut with it, however often the model asks again.
+ */
+const LONG_LINE_CHARS = 4000;
+
+/** A short file whole, with line numbers; undefined for a longer one. */
+function shortFile(text: string): string | undefined {
   const lines = text.replace(/\n$/, '').split('\n');
-  if (lines.some((l) => l.length > SHORT_FILE_CHARS))
-    return '\nIts lines are too long to show here. Find the exact text with grep, and copy old_string from what it prints.';
-  if (lines.length <= SHORT_FILE_LINES && text.length <= SHORT_FILE_CHARS) {
-    const whole = lines.map((l, k) => `${String(k + 1).padStart(5)}  ${l}`).join('\n');
+  if (lines.length > SHORT_FILE_LINES || text.length > SHORT_FILE_CHARS) return;
+  return lines.map((l, k) => `${String(k + 1).padStart(5)}  ${l}`).join('\n');
+}
+
+/** What to copy old_string from after a miss: a short file whole (with write_file offered), else the closest lines. */
+function whereToCopy(path: string, text: string, oldStr: string): string {
+  const whole = shortFile(text);
+  if (whole !== undefined)
     return `\nThe whole file is:\n${whole}\nCopy old_string exactly from these lines (without the line numbers), or, since the file is short, replace it all with write_file (path and the complete new content).`;
-  }
   const near = closestRegion(text, oldStr);
+  // Old_string is a small part of a long line, so the two look alike to closestRegion only by luck.
+  const tooLong = (near ?? text).split('\n').filter((l) => l.length > LONG_LINE_CHARS);
+  if (tooLong.length) return printPartOfLine(path, tooLong, oldStr);
   return near
     ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).`
     : '';
+}
+
+/**
+ * How to see the text when it is in one of `lines`, which are too long to show: a command that prints some characters
+ * on each side of old_string's longest word. The grep tool cuts such a line, so what it shows may not hold the text.
+ */
+function printPartOfLine(path: string, lines: string[], oldStr: string): string {
+  const found = (oldStr.match(/\w+/g) ?? []).filter((w) => lines.some((l) => l.includes(w)));
+  const word = found.reduce((longest, w) => (w.length > longest.length ? w : longest), '').slice(0, 40);
+  if (!word) return '';
+  const file = /^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+  return `\nThe text may be in a line too long to show here. Copy old_string from what this prints with run_command: grep -oE '.{0,40}${word}.{0,40}' ${file}`;
 }
 
 /** A comment marker at the start of a line, and the comment text after it, minus any closing marker. */
@@ -1289,7 +1316,7 @@ type Applied =
   | { ok: false; error: string };
 
 /** Apply the call's changes in order (all or nothing), except one that `made` has and that is still there. */
-function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
+function applyAll(text: string, a: EditArgs & { path: string }, made: MadeEdit[]): Applied {
   const asked = changesIn(a);
   if (!asked.ok) return asked;
   const edits = asked.changes;
@@ -1324,7 +1351,7 @@ function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
       return {
         ok: false,
-        error: `${which}${m.error}${m.recopy ? whereToCopy(cur, e.old_string) : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
+        error: `${which}${m.error}${m.recopy ? whereToCopy(a.path, cur, e.old_string) : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
       };
     }
     cur = m.result;
@@ -1428,25 +1455,83 @@ function appended(before: string, added: string): string {
   return before + (before.endsWith('\n') ? '' : eol) + asLineEnds(added, eol);
 }
 
+/** How the model gets to see line `line`, the first it hasn't been shown, which has `length` characters. */
+function howToRead(line: number, length: number): string {
+  const instead = 'first, or change only the parts that need it with edit_file.';
+  if (length > SHORT_FILE_CHARS)
+    return `Line ${line} is too long to show whole (${length.toLocaleString('en-US')} characters): change it with edit_file or a command.`;
+  if (length > LONG_LINE_CHARS)
+    return `Read line ${line} by itself with read_file (offset ${line}, limit 1) ${instead}`;
+  return `Read ${line === 1 ? 'it with read_file' : `the rest with read_file (offset ${line})`} ${instead}`;
+}
+
 /**
- * Why write_file may not replace the file that holds `text`, with what to do instead: the model has not been shown all
- * of it, so what it writes would drop the rest unnoticed (#446). Undefined when it has, or when there is nothing to lose.
+ * Whether a refusal may show the file: never one that the deny or ask rules keep from read_file, or whose reading asks
+ * the owner (secretPathReason) or counts for the egress guard; readTaintReason covers those last two. It goes by the
+ * path as given, since a rule can name the link that leads to the file.
  */
-function unseenProblem(path: string, text: string, ctx: ToolContext): ToolResult | undefined {
+function mayShow(path: string, ctx: ToolContext): boolean {
+  const abs = resolvePath(ctx.cwd, path);
+  return ctx.readBlocked?.('read_file', abs) === false && !readTaintReason(abs, ctx.cwd);
+}
+
+/**
+ * Why write_file may not replace the file at `abs` that holds `text`, with what to do instead: the model has not been
+ * shown all of it, so what it writes would drop the rest unnoticed (#446). A short file is shown right there, so the
+ * next write can go ahead. Undefined when the model has seen it all, or when there is nothing to lose.
+ */
+function unseenProblem(path: string, abs: string, text: string, ctx: ToolContext): ToolResult | undefined {
   if (!text.trim()) return;
   // Without a conversation to ask, nothing is known to have been shown.
-  const line = ctx.firstUnseenLine ? ctx.firstUnseenLine(text) : 1;
+  const line = ctx.firstUnseenLine ? ctx.firstUnseenLine(abs, text) : 1;
   if (line === undefined) return;
-  const { length } = text.split(/\r\n?|\n/)[line - 1] ?? '';
+  const whole = mayShow(path, ctx) ? shortFile(text) : undefined;
   const next =
-    length > SHORT_FILE_CHARS
-      ? `Line ${line} is too long to show whole (${length.toLocaleString('en-US')} characters): change it with edit_file or a command.`
-      : `Read ${line === 1 ? 'it with read_file' : `the rest with read_file (offset ${line})`} first, or change only the parts that need it with edit_file.`;
+    whole === undefined
+      ? howToRead(line, (text.split(/\r\n?|\n/)[line - 1] ?? '').length)
+      : `The whole file is:\n${whole}\nChange only the parts that need it with edit_file, or, to replace all of it, call write_file again with the complete new content.`;
   return {
     output: `${path} already exists, and you have not been shown all of it, so replacing it would lose the rest. ${next}`,
     isError: true,
     summary: 'rewrite refused — not read whole',
   };
+}
+
+/** Why write_file may not replace a file with this many lines (edits.maxRewriteLines). */
+function tooLongProblem(path: string, text: string, ctx: ToolContext): ToolResult | undefined {
+  const limit = ctx.config.edits.maxRewriteLines;
+  const lines = text.split('\n').length;
+  if (limit <= 0 || lines <= limit) return;
+  return {
+    output: `${path} already exists (${lines} lines). Don't rewrite existing files — use edit_file with old_string and new_string to change just the parts that need changing.`,
+    isError: true,
+    summary: 'rewrite refused — use edit_file',
+  };
+}
+
+/** A file the edit tools can work with: one that isn't there yet, or text. */
+type Usable = Exclude<Loaded, { state: 'unusable' }>;
+
+/** What `file` holds after `content` was added to it. The model doesn't see a BOM, and mid-file it'd be a stray character. */
+const withAppended = (file: Usable, content: string) =>
+  file.state === 'text' ? appended(file.text, content.replace(/^\uFEFF/, '')) : content; // a new file is written as given
+
+/** Why a write_file call can't go ahead with `file` at `abs` as it is now, or undefined when it can. */
+function writeProblem(
+  a: { path: string; content: string; append?: boolean },
+  abs: string,
+  file: Usable,
+  ctx: ToolContext,
+): ToolResult | undefined {
+  if (file.state === 'text' && !a.append) {
+    const refused = tooLongProblem(a.path, file.text, ctx) ?? unseenProblem(a.path, abs, file.text, ctx);
+    if (refused) return refused;
+  }
+  const before = file.state === 'text' ? file.text : '';
+  // Judged in the file as it would be: a stub at the start of an append can belong to a function further up.
+  const after = a.append ? withAppended(file, a.content) : a.content;
+  const lazy = placeholderError('content', 'Write the complete content.', after, before, a.path);
+  return lazy ? { output: lazy, isError: true, summary: 'placeholder rejected' } : undefined;
 }
 
 export const writeFileTool = defineTool({
@@ -1469,26 +1554,20 @@ export const writeFileTool = defineTool({
     const before = file.state === 'text' ? file.text : '';
     return renderDiff(a.path, before, a.append ? appended(before, a.content) : a.content, 40).text;
   },
+  async refusal(a, ctx) {
+    const abs = targetPath(ctx.cwd, a.path);
+    const file = await load(abs, a.path);
+    if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    return writeProblem(a, abs, file, ctx);
+  },
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    const refused = writeProblem(a, abs, file, ctx);
+    if (refused) return refused;
     if (a.append) return appendTo(ctx, abs, a.path, a.content, file);
     const before = file.state === 'text' ? file.text : null;
-    const limit = ctx.config.edits.maxRewriteLines;
-    if (before !== null && limit > 0) {
-      const lines = before.split('\n').length;
-      if (lines > limit)
-        return {
-          output: `${a.path} already exists (${lines} lines). Don't rewrite existing files — use edit_file with old_string and new_string to change just the parts that need changing.`,
-          isError: true,
-          summary: 'rewrite refused — use edit_file',
-        };
-    }
-    const unseen = before === null ? undefined : unseenProblem(a.path, before, ctx);
-    if (unseen) return unseen;
-    const lazy = placeholderError('content', 'Write the complete content.', a.content, before ?? '', a.path);
-    if (lazy) return { output: lazy, isError: true, summary: 'placeholder rejected' };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.
     const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
     // An existing CRLF file keeps its line endings; an LF or a new file is written as given.
@@ -1524,18 +1603,9 @@ export function changedLines(d: { added: number; removed: number }): string {
  * write_file with append: adds `content` to the end of the file, creating it when it is missing. Not held to
  * edits.maxRewriteLines, which guards against a rewrite losing what was there: an append keeps every existing line.
  */
-async function appendTo(
-  ctx: ToolContext,
-  abs: string,
-  path: string,
-  content: string,
-  file: Exclude<Loaded, { state: 'unusable' }>,
-) {
+async function appendTo(ctx: ToolContext, abs: string, path: string, content: string, file: Usable) {
   const before = file.state === 'text' ? file.text : '';
-  // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
-  const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
-  const lazy = placeholderError('content', 'Write the complete content.', after, before, path);
-  if (lazy) return { output: lazy, isError: true, summary: 'placeholder rejected' };
+  const after = withAppended(file, content);
   const old = file.state === 'text' ? file.bytes : null;
   const bytes = encode(after, file.state === 'text' && file.bom);
   if (old?.equals(bytes)) return sameContent(path);

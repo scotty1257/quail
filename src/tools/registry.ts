@@ -72,8 +72,8 @@ export interface ToolContext {
   progress?: (text: string) => void;
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
   inContext?: (tool: string, output: string) => boolean;
-  /** The first line of `text`, a file's content, that the conversation doesn't show in full (see src/agent/seen.ts). */
-  firstUnseenLine?: (text: string) => number | undefined;
+  /** The first line of `text`, the content of the file at real path `abs`, the model wasn't shown (src/agent/seen.ts). */
+  firstUnseenLine?: (abs: string, text: string) => number | undefined;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
   /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
@@ -237,6 +237,12 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * then judge the call as if it had that `path`, so a deny or ask rule on the file covers it as it covers read_file.
    */
   ruleTarget?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  /**
+   * The answer to a call that can't go ahead as it stands, found without changing anything. It is asked for before the
+   * owner is, so nobody reads a diff and approves it only to see it refused. run() has to check again: what the call
+   * is about may change while the owner decides.
+   */
+  refusal?: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | undefined>;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

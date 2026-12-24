@@ -160,7 +160,7 @@ import {
 import { restartableServer, restartNotice } from './restart';
 import { titleFrom, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
-import { firstUnseenLine } from './seen';
+import { firstUnseenLine, textsOfFile } from './seen';
 import { withSpokenContext } from './spoken';
 import { heldInContext } from './storedcall';
 import { runSubagent } from './subagent';
@@ -1427,7 +1427,12 @@ export class Session {
       deleteRecoverable: this.history.deleteRecoverable,
       inContext: (tool, output) =>
         heldInContext(this.conversation.view.messages, tool, normalizeText(output), this.model),
-      firstUnseenLine: (text) => firstUnseenLine(text, this.conversation.view.messages),
+      firstUnseenLine: (abs, text) => {
+        const { messages } = this.conversation.view;
+        // What the reply's other calls answered came after the model wrote it, so it hasn't seen that yet.
+        const known = messages.slice(0, messages.findLastIndex((m) => m.role === 'assistant') + 1);
+        return firstUnseenLine(text, textsOfFile(abs, known, this.cwd, this.callable()));
+      },
     };
   }
 
