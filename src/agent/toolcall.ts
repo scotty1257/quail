@@ -2,7 +2,15 @@ import type { ToolCall } from 'ollama';
 import { resolveToolName } from '../llm/toolnames';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
-import { builtinTool, parseArgs, type Risk, type ToolDef, type ToolResult, traitsOf } from '../tools/registry';
+import {
+  builtinTool,
+  parseArgs,
+  type Risk,
+  type ToolDef,
+  type ToolResult,
+  traitsOf,
+  unreadableArguments,
+} from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { RepeatedCalls } from './repeats';
@@ -91,18 +99,33 @@ function repairList(name: string, calledAs: string | undefined, parsed: string[]
   return out;
 }
 
+/** The refusal of a call whose arguments don't parse; `error` says what is wrong and what the tool expects. */
+const badArguments = (error: string): Refusal => ({
+  history: error,
+  shown: { label: '', output: error, summary: 'bad arguments' },
+  refused: 'invalid_args',
+  strike: 'sent invalid tool arguments',
+});
+
 /**
  * The checks that need no I/O, in order: the tool exists (call_tool unwrapped), its arguments parse, this agent may
  * use it, and it isn't the same call made over and over. No I/O (a same-output stop only tells the repeat guard it
- * stopped one), so the refusals' wording has a direct test.
+ * stopped one), so the refusals' wording has a direct test. `unread` is the call's raw argument text when it could not
+ * be read as JSON.
  */
 export function admitCall(
   call: ToolCall,
   byName: Map<string, ToolDef>,
   allowedTools: Set<string> | undefined,
   repeats: RepeatedCalls,
+  unread?: string,
 ): Admitted | { name: string; refusal: Refusal } {
-  const unwrapped = unwrapCall(call.function.name, call.function.arguments);
+  const written = call.function.name;
+  const callTool = written === CALL_TOOL ? byName.get(CALL_TOOL) : undefined;
+  if (unread !== undefined && callTool)
+    return { name: written, refusal: badArguments(unreadableArguments(callTool, unread)) };
+  const unwrapped =
+    unread === undefined ? unwrapCall(written, call.function.arguments) : { name: written, args: unread };
   const resolved = resolveToolName(unwrapped.name, byName);
   const name = resolved.name;
   const raw = unwrapped.args;
@@ -121,16 +144,7 @@ export function admitCall(
     };
   }
   const parsed = parseArgs(tool, raw);
-  if (!parsed.ok)
-    return {
-      name,
-      refusal: {
-        history: parsed.error,
-        shown: { label: '', output: parsed.error, summary: 'bad arguments' },
-        refused: 'invalid_args',
-        strike: 'sent invalid tool arguments',
-      },
-    };
+  if (!parsed.ok) return { name, refusal: badArguments(parsed.error) };
   // Repaired before the label and the permission checks, so they see the arguments the tool will run with.
   const args = tool.fixArgs ? tool.fixArgs(parsed.args as never) : parsed.args;
   const repairs = repairList(

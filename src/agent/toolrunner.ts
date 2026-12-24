@@ -84,6 +84,8 @@ export interface ToolRunnerHost {
   approval(tool: ToolDef, args: Record<string, unknown>, risk: Risk, taint?: string, recovered?: boolean): Approval;
   /** The model wrote this call as text and the parser recovered it. */
   recovered(call: ToolCall): boolean;
+  /** The call's raw argument text, when it could not be read as JSON. */
+  unread(call: ToolCall): string | undefined;
   /** The context tools run with; `approved` is a path the user just approved this call to read. */
   ctx(signal: AbortSignal, approved?: string): ToolContext;
   /** Run the project's hooks for one event; undefined when it has none. */
@@ -168,7 +170,8 @@ export class ToolRunner {
     salvaged?: Salvaged,
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     if (salvaged) yield { type: 'notice', text: salvageNotice(salvaged) };
-    const admitted = admitCall(call, state.byName, this.host.allowedTools, state.repeats);
+    const unread = this.host.unread(call);
+    const admitted = admitCall(call, state.byName, this.host.allowedTools, state.repeats, unread);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
     const write = (content: string, images?: string[], shown?: ShownBeside) => {
       // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.

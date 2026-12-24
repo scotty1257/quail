@@ -130,6 +130,11 @@ export type BackendEvent =
        * never finished, and a cut-off write_file can be salvaged from them (src/agent/salvage.ts).
        */
       cutOffArguments?: string;
+      /**
+       * The raw argument text of each call whose arguments could not be read (see readArguments), by its place in
+       * `toolCalls`, where it has `{}`: a server refuses a conversation with invalid JSON in a call.
+       */
+      unreadArguments?: (string | undefined)[];
     };
 
 export type BackendErrorKind =

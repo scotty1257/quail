@@ -275,6 +275,11 @@ export class Session {
    */
   private textCalls = new WeakSet<ToolCall>();
   /**
+   * The raw argument text of calls quail could not read as JSON. History keeps them with `{}`, which every server
+   * takes back; the model sees its text in the call's result.
+   */
+  private unreadArguments = new WeakMap<ToolCall, string>();
+  /**
    * Command prefixes the user said to run outside the sandbox this session ("don't ask again" on the rerun dialog):
    * a matching auto-run command runs unsandboxed from the start (see matchesRerunPrefix).
    */
@@ -1425,6 +1430,8 @@ export class Session {
         if (ev.type === 'done') {
           const m = ev.message;
           if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
+          for (const [i, raw] of (ev.stats.unreadArguments ?? []).entries())
+            if (raw !== undefined && m.tool_calls?.[i]) this.unreadArguments.set(m.tool_calls[i], raw);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
           // Out of tokens while still thinking: nothing usable came back.
@@ -2153,6 +2160,7 @@ export class Session {
       visibleTools: () => s.visibleTools(),
       approval: (tool, args, risk, taint, recovered) => s.needsApproval(tool, args, risk, taint, recovered),
       recovered: (call) => s.textCalls.has(call),
+      unread: (call) => s.unreadArguments.get(call),
       ctx: (signal, approved) => s.ctx(signal, approved),
       runHook: (event, signal, payload) => s.runHook(event, signal, payload),
       sandboxesProjectCommands: () => s.sandboxesProjectCommands(),

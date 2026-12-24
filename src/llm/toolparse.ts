@@ -1,6 +1,6 @@
 import type { ToolCall } from 'ollama';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
-import { type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
+import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
 import { closedXmlCall, FUNCTION_TAG, functionTag, xmlCall } from './xmlcall';
 
 /**
@@ -328,9 +328,6 @@ function stripWrappers(text: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
-
-/** The keys models put a call's arguments under. */
-const ARGUMENT_KEYS = ['arguments', 'parameters', 'params', 'args', 'input', 'tool_input'];
 
 /**
  * First keys that can open a tool call written as JSON: the ones `normalize` reads a name from, and the keys models

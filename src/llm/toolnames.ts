@@ -93,6 +93,9 @@ export function resolveToolName(name: string, known: ToolNames): { name: string;
   return behind.calledAs ? { name: behind.name, calledAs: name } : behind;
 }
 
+/** The keys models put a call's arguments under. */
+export const ARGUMENT_KEYS = ['arguments', 'parameters', 'params', 'args', 'input', 'tool_input'];
+
 /**
  * Other harnesses' names for a required argument, keyed by the name quail uses. Small models trained on those
  * harnesses send them, and resending the same shape rarely helps, so quail renames the synonym instead of failing.

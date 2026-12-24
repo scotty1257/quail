@@ -19,7 +19,7 @@ import {
   truncatedError,
 } from './backend';
 import { explainRouterError } from './llamalog';
-import { parseNearJson } from './nearjson';
+import { readArguments } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
@@ -299,48 +299,6 @@ function deltaSlot(
   return last;
 }
 
-/**
- * `text` with the brackets it left open closed, so a stream that dropped the last `}` still parses. A string left
- * open is not closed: that means the value itself was cut off, and finishing it would write half a file as if whole.
- */
-function closeOpenBrackets(text: string): string | undefined {
-  const closers: string[] = [];
-  let inStr = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inStr) {
-      if (c === '\\') i++;
-      else if (c === '"') inStr = false;
-    } else if (c === '"') inStr = true;
-    else if (c === '{') closers.push('}');
-    else if (c === '[') closers.push(']');
-    else if (c === '}' || c === ']') closers.pop();
-  }
-  if (inStr) return undefined;
-  return text + closers.reverse().join('');
-}
-
-/**
- * The arguments of a streamed tool call. Valid JSON is taken as it is; otherwise toolparse's near-JSON repair runs,
- * first as written and then with the open brackets closed, since small models often drop the last brace. When
- * neither gives an object the call gets `{}`, as before. Small models' tool calls go through this on every backend,
- * so a bad brace is repaired here, not reported back as a missing required argument.
- */
-function callArguments(raw: string): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {}
-  for (const text of [raw, closeOpenBrackets(raw)]) {
-    if (text === undefined) continue;
-    try {
-      const v = parseNearJson(text);
-      if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
-    } catch {}
-  }
-  return {};
-}
-
 export class OpenAIBackend implements Backend {
   readonly name: string = 'openai';
   readonly caps: Capabilities = { ...NO_CAPS };
@@ -542,9 +500,13 @@ export class OpenAIBackend implements Backend {
     }
 
     const named = calls.filter((c) => c?.name);
-    const toolCalls: ToolCall[] = named.map((c) => ({ function: { name: c.name, arguments: callArguments(c.args) } }));
+    const read = named.map((c) => readArguments(c.args));
+    const toolCalls: ToolCall[] = named.map((c, i) => ({ function: { name: c.name, arguments: read[i] ?? {} } }));
     // Only the last call can have been cut off by the token limit; its raw text is what a salvage reads.
-    const cutOff = finish === 'length' && named.length ? { cutOffArguments: named[named.length - 1].args } : {};
+    const last = finish === 'length' ? named.length - 1 : -1;
+    const cutOff = named[last] ? { cutOffArguments: named[last].args } : {};
+    const unread = named.map((c, i) => (read[i] || i === last ? undefined : c.args));
+    const raw = { ...cutOff, ...(unread.some((args) => args !== undefined) ? { unreadArguments: unread } : {}) };
 
     const wallMs = Date.now() - started;
     const decodeTokens = timings?.predicted_n ?? usage.completion_tokens ?? 0;
@@ -568,7 +530,7 @@ export class OpenAIBackend implements Backend {
         content,
         thinking,
         toolCalls,
-        ...cutOff,
+        ...raw,
         metrics: {
           ...base,
           promptTokens: cached + evaluated,
@@ -592,7 +554,7 @@ export class OpenAIBackend implements Backend {
       content,
       thinking,
       toolCalls,
-      ...cutOff,
+      ...raw,
       metrics: {
         ...base,
         promptTokens,

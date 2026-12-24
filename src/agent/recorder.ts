@@ -49,13 +49,17 @@ function findPrefixBreak(
   return undefined;
 }
 
-/** Tool calls in a reply that name no callable tool or don't parse against its schema. */
-function countParseFailures(assistant: Message, byName: Map<string, ToolDef>): number {
+/** Tool calls in a reply that name no callable tool or don't parse, as JSON (`unread`) or against its schema. */
+function countParseFailures(
+  assistant: Message,
+  byName: Map<string, ToolDef>,
+  unread: Stats['unreadArguments'],
+): number {
   let failures = 0;
-  for (const call of assistant.tool_calls ?? []) {
+  for (const [i, call] of (assistant.tool_calls ?? []).entries()) {
     const u = unwrapCall(call.function.name, call.function.arguments);
     const t = byName.get(resolveToolName(u.name, byName).name);
-    if (!t || t.name === CALL_TOOL || !parseArgs(t, u.args).ok) failures++;
+    if (!t || t.name === CALL_TOOL || unread?.[i] !== undefined || !parseArgs(t, u.args).ok) failures++;
   }
   return failures;
 }
@@ -183,7 +187,7 @@ export class RequestRecorder {
       ownPromptTokens: estimateTokens(system + toolsJson + ser.join(''), { model: c.model, headroom: 0 }),
       think: think ?? c.think,
       ...(watchdog ? { watchdog } : {}),
-      parseFailures: countParseFailures(assistant, byName),
+      parseFailures: countParseFailures(assistant, byName, stats.unreadArguments),
       recoveredCalls: stats.recoveredCalls,
       ...(prefixBreak !== undefined ? { prefixBreak } : {}),
       ...(fullReprocess ? { fullReprocess } : {}),

@@ -70,6 +70,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
         recovered,
       }),
     recovered: () => false,
+    unread: () => undefined,
     ctx: (signal) => ({ cwd, config, signal }),
     runHook: async () => undefined,
     sandboxesProjectCommands: () => false,

@@ -6,7 +6,8 @@ import type { Source } from '../interaction/citations';
 import type { FinanceDisplay } from '../interaction/finance';
 import type { MapDisplay } from '../interaction/map';
 import type { WeatherDisplay } from '../interaction/weather';
-import { renameAliases } from '../llm/toolnames';
+import { readArguments } from '../llm/nearjson';
+import { ARGUMENT_KEYS, renameAliases } from '../llm/toolnames';
 import type { Mockups } from '../mockup/mockups';
 import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
@@ -373,18 +374,13 @@ export function parseArgs(
   t: ToolDef,
   raw: unknown,
 ): { ok: true; args: Record<string, unknown>; repairs?: string[] } | { ok: false; error: string } {
-  let input = raw;
-  if (typeof input === 'string') {
-    try {
-      input = JSON.parse(input);
-    } catch {
-      input = {};
-    }
-  }
+  const written = typeof raw === 'string' ? readArguments(raw) : ((raw ?? {}) as Record<string, unknown>);
+  if (!written) return { ok: false, error: unreadableArguments(t, raw as string) };
   const shape = t.schema.shape as Record<string, z.ZodType>;
   const required = requiredArguments(t);
-  const repairs: string[] = [];
-  const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required, repairs);
+  const inner = innerArguments(written, shape);
+  const repairs: string[] = inner ? ['arguments in arguments'] : [];
+  const named = renameAliases(inner ?? written, shape, required, repairs);
   const first = t.schema.safeParse(named);
   if (first.success) return okArgs(first.data as Record<string, unknown>, repairs);
 
@@ -416,6 +412,43 @@ export function parseArgs(
     ok: false,
     error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.`,
   };
+}
+
+/**
+ * The arguments in `{"arguments": {…}}`, a layer some models put around them. Not for a tool that takes an argument of
+ * that name, or that declares none, and not when anything stands beside it.
+ */
+function innerArguments(
+  written: Record<string, unknown>,
+  shape: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const [key, ...others] = Object.keys(written);
+  if (others.length || !ARGUMENT_KEYS.includes(key) || key in shape || !Object.keys(shape).length) return;
+  const inner = written[key];
+  if (typeof inner === 'string') return readArguments(inner);
+  return inner && typeof inner === 'object' && !Array.isArray(inner) ? (inner as Record<string, unknown>) : undefined;
+}
+
+/** How much of unreadable arguments the model is shown again: enough to see the slip, not a whole file. */
+const UNREADABLE_SHOWN = 1500;
+
+/**
+ * What the model is told about arguments quail can't read: what is wrong with them, and its own text, since the
+ * conversation keeps the call with empty arguments (a server refuses invalid JSON there).
+ */
+export function unreadableArguments(t: ToolDef, raw: string): string {
+  let problem = 'are not a JSON object';
+  try {
+    JSON.parse(raw);
+  } catch (e) {
+    problem = `are not valid JSON (${(e as Error).message})`;
+  }
+  return [
+    `The arguments of this ${t.name} call ${problem}. Nothing was run. You sent:`,
+    truncate(raw, UNREADABLE_SHOWN),
+    `Expected: ${signature(t)}`,
+    'Send the call again with its arguments as one JSON object. In a string, write a backslash as \\\\, a double quote as \\" and a line break as \\n.',
+  ].join('\n');
 }
 
 const requiredArguments = (t: ToolDef) => new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);

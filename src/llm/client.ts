@@ -31,6 +31,8 @@ export interface Stats {
   recoveredCalls: number;
   /** The last tool call's raw, unfinished arguments, when the reply ended for length (see BackendEvent 'done'). */
   cutOffArguments?: string;
+  /** The raw argument text of each call that could not be read, by its place in the message (see BackendEvent 'done'). */
+  unreadArguments?: (string | undefined)[];
 }
 
 export type StreamEvent =
@@ -178,6 +180,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
           metrics: m,
           recoveredCalls: recovered,
           ...(ev.cutOffArguments !== undefined ? { cutOffArguments: ev.cutOffArguments } : {}),
+          ...(ev.unreadArguments ? { unreadArguments: ev.unreadArguments } : {}),
         },
       };
     }
