@@ -209,6 +209,16 @@ describe('the lowest and highest', () => {
     expect(lowAndHigh(apple, '5y')).toBeUndefined();
   });
 
+  it("leave out last year's final close, which this year's change is measured from", () => {
+    const ytd = (c: number[]) => ({ ...apple, series: [{ range: 'ytd' as const, t: c.map((_, i) => i), c }] });
+    expect(lowAndHigh(ytd([365, 370, 380]), 'ytd')).toEqual({ low: 370, high: 380 });
+    expect(lowAndHigh(ytd([400, 370, 380]), 'ytd')).toEqual({ low: 370, high: 380 });
+    // Two points leave only one after it, which is no span.
+    expect(lowAndHigh(ytd([365, 370]), 'ytd')).toEqual({ low: 365, high: 370 });
+    // Any other range starts with a close of its own.
+    expect(lowAndHigh(apple, '1y')).toEqual({ low: 266.69, high: 342.43 });
+  });
+
   it('of a year need both ends, with something between them', () => {
     expect(yearRange({ yearLow: 1, yearHigh: 2 })).toEqual({ low: 1, high: 2 });
     expect(yearRange({ yearLow: -40, yearHigh: 0 })).toEqual({ low: -40, high: 0 });

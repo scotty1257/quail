@@ -167,10 +167,15 @@ export interface LowAndHigh {
   high: number;
 }
 
-/** The lowest and highest price of a range: the day's own on `1d` when both are known, else its closes'. */
+/**
+ * The lowest and highest price of a range: the day's own on `1d` when both are known, else its closes'. A `ytd` series
+ * starts at last year's final close, which the change is measured from but which is no price of this year, so it is left
+ * out while two or more are left.
+ */
 export function lowAndHigh(q: Quote, range: FinanceRange): LowAndHigh | undefined {
   if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
-  const closes = q.series.find((s) => s.range === range)?.c;
+  const all = q.series.find((s) => s.range === range)?.c;
+  const closes = range === 'ytd' && all && all.length > 2 ? all.slice(1) : all;
   return closes?.length ? { low: Math.min(...closes), high: Math.max(...closes) } : undefined;
 }
 

@@ -105,7 +105,6 @@ describe('quote, one symbol', () => {
     ['5d', 'over 5 days'],
     ['1mo', 'over 1 month'],
     ['6mo', 'over 6 months'],
-    ['ytd', 'this year'],
     ['1y', 'over 1 year'],
     ['5y', 'over 5 years'],
     ['max', 'all time'],
@@ -118,15 +117,15 @@ describe('quote, one symbol', () => {
   it('measures this year from last year’s final close, in the text and on the card', async () => {
     yahoo.charts.AAPL = (r: string) => {
       if (r !== 'ytd') return chartReply();
-      const body = chartReply({}, [250, 271.86, 271.01, 342.43]);
+      const body = chartReply({}, [250, 271.86, 272.01, 342.43]);
       body.chart.result[0].timestamp = ['2025-12-30', '2025-12-31', '2026-01-02', '2026-12-23'].map(
         (day) => Date.parse(`${day}T14:30:00Z`) / 1000,
       );
       return body;
     };
     const result = await quote('AAPL', 'ytd');
-    expect(result.output).toContain('342.43 USD, up 70.57 (+25.96%) this year. Range low 271.01, high 342.43.');
-    expect(quotesOf(result)[0].series.find((s) => s.range === 'ytd')?.c).toEqual([271.86, 271.01, 342.43]);
+    expect(result.output).toContain('342.43 USD, up 70.57 (+25.96%) this year. Range low 272.01, high 342.43.');
+    expect(quotesOf(result)[0].series.find((s) => s.range === 'ytd')?.c).toEqual([271.86, 272.01, 342.43]);
   });
 
   it('says a price that has not moved is unchanged', async () => {
