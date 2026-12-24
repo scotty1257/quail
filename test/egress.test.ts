@@ -484,6 +484,8 @@ describe('EgressGuard', () => {
       ['bash', { command: ['cat', '.env'] }],
       ['call_tool', { name: 'functions.bash', arguments: { cmd: 'cat .env' } }],
       ['read_file', { file_path: '.env', offset: 'the top' }],
+      ['read_file', { path: '.env:3' }],
+      ['Read', { file_path: '~/.zshrc:12:5' }],
     ] as const) {
       // With the tools here, and in a session that no longer declares them.
       for (const tools of [session, noTools]) {
@@ -493,7 +495,25 @@ describe('EgressGuard', () => {
       }
     }
     const g = new EgressGuard();
-    g.scan([saved('Read', { file_path: 'src/a.ts' }), saved('Bash', { cmd: 'ls src' })], project, session);
+    g.scan([saved('Read', { file_path: 'src/a.ts:1' }), saved('Bash', { cmd: 'ls src' })], project, session);
+    expect(g.taint).toBeUndefined();
+  });
+
+  it("judges a loaded call under the name it was written with too: an MCP tool's can be another name for quail's", () => {
+    for (const [name, args] of [
+      ['open_file', { target: '~/notes.txt' }],
+      ['search_files', { query: 'key', root: '~/Documents' }],
+      ['call_tool', { name: 'search_files', arguments: { command: 'cat .env' } }],
+    ] as const) {
+      const g = new EgressGuard();
+      g.scan([saved(name, args)], project, noTools);
+      expect(g.taint, `${name} ${JSON.stringify(args)}`).toBeDefined();
+    }
+    // No MCP tool can be called Write, and write_file shows the model nothing.
+    const g = new EgressGuard();
+    const session = new Map(['read_file', 'write_file'].map((name) => [name, builtinTool(name)!]));
+    const outside = { file_path: '~/out.md', content: '/etc/hosts lists them' };
+    g.scan([saved('Write', outside), saved('open_file', { path: 'src/a.ts' })], project, session);
     expect(g.taint).toBeUndefined();
   });
 });

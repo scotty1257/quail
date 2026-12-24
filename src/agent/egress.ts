@@ -204,20 +204,25 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
 }
 
 /**
- * A saved call as quail ran it: under its tool's name, with the arguments the tool was given. History keeps what the
- * model wrote, and `Bash {"cmd": "cat .env"}` read by that name and that key would look harmless. The tool is this
- * session's, or the built-in one when this session doesn't declare it.
+ * A saved call in each way it may have run, all to be judged, since a scan may only ever ask more. History keeps what
+ * the model wrote, and `Bash {"cmd": "cat .env"}` read by that name and that key would look harmless. So first under
+ * its tool's name, with the arguments the tool was given; the tool is this session's, or the built-in one when this
+ * session doesn't declare it. Then under the name it was written with, when that may be an MCP tool's whose server
+ * isn't here now: `open_file` is also another name for read_file, and an MCP name always has an underscore
+ * (mcpToolName).
  */
-function savedCall(
+function savedCalls(
   call: ToolCall,
   tools: ReadonlyMap<string, ToolDef>,
-): { name: string; args: Record<string, unknown> } {
+): { name: string; args: Record<string, unknown> }[] {
   const written = unwrapCall(call.function.name, call.function.arguments);
   const here = resolveToolName(written.name, tools).name;
   const name = tools.has(here) ? here : resolveToolName(written.name, registeredTools()).name;
   const args = canonicalArguments(written.args);
   const tool = tools.get(name) ?? builtinTool(name);
-  return { name, args: tool ? savedArgs(tool, args) : args };
+  const calls = (tool ? savedArgs(tool, args) : [args]).map((given) => ({ name, args: given }));
+  if (name !== written.name && written.name.includes('_')) calls.push({ name: written.name, args });
+  return calls;
 }
 
 /**
@@ -377,10 +382,9 @@ export class EgressGuard {
       this.seen.add(m);
       if (m.role === 'user') this.note(userTaint(m.content, cwd));
       if (tools && m.role === 'assistant')
-        for (const c of m.tool_calls ?? []) {
-          const { name, args } = savedCall(c, tools);
-          this.note(callTaint(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
-        }
+        for (const c of m.tool_calls ?? [])
+          for (const { name, args } of savedCalls(c, tools))
+            this.note(callTaint(name, args, { cwd, tool: tools.get(name), viewer3d: viewer }));
     }
   }
 

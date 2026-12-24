@@ -421,12 +421,15 @@ export function parseArgs(
 const requiredArguments = (t: ToolDef) => new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
 
 /**
- * A saved call's arguments as the tool was given them when it ran, renamed and repaired as parseArgs does. When the
- * tool no longer takes them, they are only renamed: whoever judges the call still sees what it named.
+ * A saved call's arguments as the tool was given them when it ran, renamed and repaired as parseArgs does, and, when
+ * the tool repairs its own (fixArgs), as that left them too. When the tool no longer takes them, they are only
+ * renamed: whoever judges the call still sees what it named.
  */
-export function savedArgs(t: ToolDef, args: Record<string, unknown>): Record<string, unknown> {
+export function savedArgs(t: ToolDef, args: Record<string, unknown>): Record<string, unknown>[] {
   const parsed = parseArgs(t, args);
-  return parsed.ok ? parsed.args : renameAliases(args, t.schema.shape, requiredArguments(t));
+  if (!parsed.ok) return [renameAliases(args, t.schema.shape, requiredArguments(t))];
+  const fixed = t.fixArgs ? t.fixArgs(parsed.args as never) : parsed.args;
+  return fixed === parsed.args ? [parsed.args] : [parsed.args, fixed];
 }
 
 /** A successful parse; `repairs` is attached only when there is one, so a clean call's result stays as it was. */
