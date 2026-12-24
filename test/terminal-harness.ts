@@ -43,6 +43,10 @@ export async function inPage({ entry, body, css = '', script }: PageRun): Promis
     // macOS finds the home folder by CFFIXED_USER_HOME; with HOME alone Electron would use the owner's own.
     env: { HOME: dir, CFFIXED_USER_HOME: dir, PATH: '/usr/bin:/bin' },
     timeout: 40_000,
+  }).catch((e) => {
+    // The answer counts once it is printed: macOS now and then kills Electron as it closes its window on the way out.
+    if (String(e.stdout).split('@@').length < 3) throw e;
+    return e;
   });
   const out = JSON.parse(stdout.split('@@')[1]);
   if (out.error) throw new Error(out.error);
