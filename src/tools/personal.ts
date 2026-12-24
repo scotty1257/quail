@@ -1,13 +1,16 @@
 import { z } from 'zod';
 import { addAppleNote, appleProblem, noteText, parseWhen } from '../apple';
-import { nowString } from '../clock';
+import { hoursAhead, nowString, timeIn, timeOfDayIn, userTimeZone } from '../clock';
+import { buildClockCard } from '../interaction/card';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
 import { looksSecret } from '../memory/secret';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { countOf } from '../util/count';
-import { defineTool, type ToolResult, traitsFor } from './registry';
+import { resolvePlace, sourceNote } from './location/geocode';
+import { placeTimeZone } from './location/weather';
+import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
 
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -24,14 +27,56 @@ function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined):
   return `delete the ${kind} "${short}"`;
 }
 
+/**
+ * The place a `now` call names, or undefined for the user's own time. A small model fills in an argument it does not
+ * use with "", so a blank one is no place; the risk, the label and the run all ask here, so they cannot disagree.
+ */
+const placeAsked = (place?: string): string | undefined => place?.trim() || undefined;
+
+/** "14 hours ahead of the user", "5.5 hours behind the user" or "the same time as the user". */
+function fromUser(hours: number): string {
+  if (hours === 0) return 'the same time as the user';
+  const size = Math.abs(hours);
+  return `${size} ${size === 1 ? 'hour' : 'hours'} ${hours > 0 ? 'ahead of' : 'behind'} the user`;
+}
+
+/** The city a time zone is named after, "New York" for America/New_York: a name for the user's own clock. */
+const zoneCity = (timeZone: string): string => (timeZone.split('/').at(-1) ?? timeZone).replaceAll('_', ' ');
+
+/** The time in a named place, with a clock card that sets it beside the user's own. */
+async function nowIn(query: string, ctx: ToolContext): Promise<ToolResult> {
+  const place = await resolvePlace(ctx.config, query, ctx.signal);
+  const timeZone = await placeTimeZone(place, ctx.signal);
+  // Read once, after the lookups: they can take seconds, and the text and the card must agree.
+  const now = new Date();
+  const home = userTimeZone();
+  const card = buildClockCard({
+    at: now.getTime(),
+    zones: [
+      { label: zoneCity(home), timeZone: home },
+      { label: place.town ?? place.label, timeZone },
+    ],
+  });
+  return {
+    output: `${place.label}${sourceNote(place)}: ${timeIn(timeZone, now)}, ${fromUser(hoursAhead(timeZone, now))}.`,
+    summary: timeOfDayIn(timeZone, now),
+    ...(card ? { card } : {}),
+  };
+}
+
+/** `now`: the user's own date and time, or with `place` the time there. Only a place needs the network. */
 export const nowTool = defineTool({
   name: 'now',
-  description: 'Get the current local date and time.',
-  schema: z.object({}),
-  risk: 'safe',
+  description: "Get the current date and time: the user's own, or in another place.",
+  schema: z.object({
+    place: z.string().optional().describe("City or place to get the time for; leave out for the user's own time"),
+  }),
+  risk: (a) => (placeAsked(a.place) ? 'network' : 'safe'),
   traits: traitsFor({}),
-  async run() {
-    return nowString();
+  label: (a) => placeAsked(a.place) ?? '',
+  async run({ place }, ctx) {
+    const query = placeAsked(place);
+    return query ? nowIn(query, ctx) : nowString();
   },
 });
 

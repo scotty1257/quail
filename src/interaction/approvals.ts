@@ -116,6 +116,7 @@ const SESSION_GRANT: Record<string, string> = {
   places: 'place searches',
   route: 'route lookups',
   weather: 'weather lookups',
+  now: 'time lookups',
   quote: 'quote lookups',
   company: 'company lookups',
   generate_image: 'image generation',
