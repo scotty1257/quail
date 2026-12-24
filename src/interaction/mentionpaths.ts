@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { folderEntries } from '../repo/tree';
 
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 export function listMentionPaths(cwd: string): string[] {
@@ -20,7 +20,7 @@ export function listMentionPaths(cwd: string): string[] {
   const walk = (dir: string, prefix: string, depth: number) => {
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = folderEntries(dir);
     } catch {
       return;
     }

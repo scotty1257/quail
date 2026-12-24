@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
-import { codeMap as regexCodeMap } from './codemap';
+import { MAX_MAPPED_FILES, codeMap as regexCodeMap } from './codemap';
 
 /**
  * Repo map (the Aider approach): parse every source file with tree-sitter, pull out definitions
@@ -89,7 +89,6 @@ const DEFS = new Set([
 /** Containers whose children are still "top level" (namespaces, export wrappers, impl/class bodies). */
 const BODY_FIELDS = ['body', 'declarations'];
 
-const MAX_FILES = 3000;
 const MAX_BYTES = 300_000;
 
 export interface Def {
@@ -249,7 +248,7 @@ const isTest = (f: string) => /(^|\/)(test|tests|__tests__|spec)\/|[._-](test|sp
 export async function buildRepoIndex(cwd: string, files: string[], budget = 7000): Promise<RepoIndex | undefined> {
   if (!(await init())) return;
   const tags = new Map<string, FileTags>();
-  for (const f of files.filter(isSource).slice(0, MAX_FILES)) {
+  for (const f of files.filter(isSource).slice(0, MAX_MAPPED_FILES)) {
     let text: string;
     try {
       const p = join(cwd, f);

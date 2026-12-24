@@ -112,9 +112,15 @@ export function symbolsOf(file: string, text: string): string[] {
   return out;
 }
 
-/** Build the map for a list of files, within a character budget. Source files closest to the root first. */
+/** The most source files a map is built from: each is read and parsed while everything else waits. */
+export const MAX_MAPPED_FILES = 3000;
+
+/**
+ * Build the map for a list of files, within a character budget. Source files closest to the root first; those past
+ * MAX_MAPPED_FILES are not read, and count as not shown.
+ */
 export function codeMap(cwd: string, files: string[], budget = 6000): string {
-  const candidates = files
+  const sources = files
     .filter(
       (f) =>
         byExt.has(extname(f).toLowerCase()) &&
@@ -124,8 +130,8 @@ export function codeMap(cwd: string, files: string[], budget = 6000): string {
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   const lines: string[] = [];
   let used = 0;
-  let skipped = 0;
-  for (const f of candidates) {
+  let skipped = Math.max(0, sources.length - MAX_MAPPED_FILES);
+  for (const f of sources.slice(0, MAX_MAPPED_FILES)) {
     let text: string;
     try {
       const p = join(cwd, f);

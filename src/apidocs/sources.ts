@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import type { Config } from '../config';
 import { configDir, dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
+import { listTree } from '../repo/tree';
 import { type ApiEntry, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from './parse';
 
 const DOC_EXTS = new Set(['.xml', '.json', '.jsonl', '.md']);
@@ -13,6 +14,13 @@ function expand(p: string, cwd: string): string {
   const home = p.startsWith('~') ? join(homedir(), p.slice(1)) : p;
   return isAbsolute(home) ? home : resolve(cwd, home);
 }
+
+/**
+ * The most files and folders looked at under one docs folder. Every turn looks for doc files again, so a path set to a
+ * huge folder must not hold it up: docs past this, the deepest ones, are not found.
+ */
+const MAX_DOC_TREE = 50_000;
+
 /** Every doc file quail reads for `cwd`: `[apiDocs] paths`, `.quail/apidocs/` in the project and `~/.config/quail/apidocs/`. */
 export function docSources(config: Config, cwd: string): string[] {
   const roots = [
@@ -26,8 +34,7 @@ export function docSources(config: Config, cwd: string): string[] {
       const st = statSync(r);
       if (st.isFile()) files.push(r);
       else if (st.isDirectory())
-        for (const f of readdirSync(r, { recursive: true, encoding: 'utf8' }))
-          if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
+        for (const f of listTree(r, MAX_DOC_TREE)) if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
     } catch {}
   }
   return [...new Set(files)];

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { listTree } from './tree';
 
 /**
  * Room for git's output. execFileSync's default is 1 MiB: a repository whose file names pass that made the call throw,
@@ -41,6 +41,12 @@ export function projectFiles(cwd: string): string[] {
   return listProjectFiles(cwd) ?? [];
 }
 
+/** The most files and folders listed in a folder outside a repository; the walk stops there. */
+const MAX_WALKED_PATHS = 2000;
+
+/** What the walk of a folder outside a repository leaves out, as a repository's .gitignore would. */
+const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__']);
+
 /**
  * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
  * failed or timed out inside a repository, or the walk of a folder outside one failed. A caller comparing two lists
@@ -52,9 +58,7 @@ export function listProjectFiles(cwd: string): string[] | undefined {
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
   if (insideGitWorkTree(cwd)) return undefined;
   try {
-    return readdirSync(cwd, { recursive: true, encoding: 'utf8' })
-      .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
-      .slice(0, 2000);
+    return listTree(cwd, MAX_WALKED_PATHS, NOT_PROJECT_FILES);
   } catch {
     return undefined;
   }
