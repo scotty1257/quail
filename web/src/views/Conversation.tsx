@@ -61,7 +61,7 @@ import { ContextMeter } from './ContextMeter';
 import { DiffPane } from './Diff';
 import { HatchHold } from './Hatch';
 import { JumpToLatest } from './JumpToLatest';
-import type { MessageAction } from './MessageActions';
+import { COPY_REFUSED, type MessageAction } from './MessageActions';
 import { MockupCompare } from './MockupCompare';
 import { MockupsPane, useMockupSource, usePictureTaker } from './Mockups';
 import { SessionModelPicker } from './ModelPicker';
@@ -69,7 +69,7 @@ import { PageNav } from './PageNav';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { useRevisions } from './Revise';
-import { downloadFile, ShareMenu } from './ShareMenu';
+import { copyText, downloadFile, ShareMenu } from './ShareMenu';
 import { SideRow } from './SideRow';
 import { StatusBar } from './StatusBar';
 import { TerminalPane } from './Terminal';
@@ -147,6 +147,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
           } else if ('show' in action) setOutputAt(conversations.get(sessionId)?.transcript.turnId ?? null);
           else setError(action.error);
         });
+        copyEffect(f, connection, setError);
       }),
     [connection, sessionId, onGo, askContext, conversations, setError],
   );
@@ -704,11 +705,24 @@ function Followed({
   );
 }
 
-/** Copy, save and open: what a command can only ask the page to do. */
+/** /copy's text goes on the clipboard, and quail hears of it once it is there; a browser that refuses is said here. */
+function copyEffect(f: EventFrame, connection: Pick<Connection, 'request'>, onError: (message: string) => void): void {
+  const effect = f.controller;
+  if (effect?.kind !== 'client.effect' || effect.effect !== 'copy' || effect.text === undefined) return;
+  const { sessionId } = f;
+  const { copyId } = effect;
+  void copyText(effect.text).then(
+    () => {
+      if (copyId) connection.request('copy.done', { sessionId, copyId }).catch(() => {});
+    },
+    () => onError(COPY_REFUSED),
+  );
+}
+
+/** Save and open: what else a command can only ask the page to do. */
 function clientEffect(f: EventFrame, onOpen?: (surface: string, arg?: string) => void): void {
   if (f.controller?.kind !== 'client.effect') return;
   const effect = f.controller;
-  if (effect.effect === 'copy' && effect.text !== undefined) void navigator.clipboard?.writeText(effect.text);
   if (effect.effect === 'save' && effect.text !== undefined) {
     downloadFile(savedFile({ name: effect.name, mime: effect.mime, text: effect.text }));
   }

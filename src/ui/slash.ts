@@ -137,7 +137,7 @@ export function commandHostFor(
       if (on !== session.auto) h.toggleAuto();
     },
     setPlanMode: (on) => h.setPlanMode(on),
-    copy: (text) => copyToClipboard(text),
+    copy: (text, done) => h.notice(copyToClipboard(text) ? done : 'Clipboard unavailable', 'ok'),
     // The type is for a browser's download; a file on disk is named by its path alone.
     save: (name, text) => {
       // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.

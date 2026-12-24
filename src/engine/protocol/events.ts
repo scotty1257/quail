@@ -452,7 +452,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   /**
-   * The messages that wait, oldest first. `forOwner` (1.24) is the places in `items` of those that go only when a client
+   * The messages that wait, oldest first. `forOwner` (1.25) is the places in `items` of those that go only when a client
    * sends one (`queue.send`), whatever turn ends; left out when there are none.
    */
   z.strictObject({
@@ -514,12 +514,14 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('command.output'), markdown: z.string() }),
   /**
    * 1.1: something only the client can do: copy text, save a file, open one of its own pages. A save carries the
-   * file's name and, since /export html, its MIME type; a client that gets none saves Markdown, as before.
+   * file's name and, since /export html, its MIME type; a client that gets none saves Markdown, as before. A copy
+   * carries a `copyId` (1.25), which the client names in copy.done once its clipboard took the text.
    */
   z.strictObject({
     kind: z.literal('client.effect'),
     effect: z.enum(['copy', 'save', 'open']),
     text: z.string().optional(),
+    copyId: z.string().optional(),
     name: z.string().optional(),
     mime: z.string().optional(),
     surface: z.string().optional(),

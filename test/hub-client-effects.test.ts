@@ -90,6 +90,32 @@ describe('client effects', () => {
     expect(effects(phone.events())).toEqual(['copy', 'save', 'open', 'open']);
   });
 
+  it('/copy says it copied only once the device says its clipboard took the text, and says it once', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const laptop = client();
+    const sessionId = (await laptop.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;
+    await laptop.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => ofKind(laptop.events(), 'turn.ended')[0], 'turn');
+    const phone = client();
+    await phone.result('session.attach', { sessionId, afterSeq: 0 });
+    const said = (c: typeof laptop) =>
+      c
+        .events()
+        .flatMap((f) => (f.event?.type === 'notice' && f.event.text.startsWith('Copied') ? [f.event.text] : []));
+
+    await phone.result('command.invoke', { sessionId, line: '/copy' });
+    await phone.result('command.invoke', { sessionId, line: '/copy html' });
+    expect(said(phone)).toEqual([]);
+    const [answer, page] = ofKind(phone.events(), 'client.effect').map((f) => f.controller as { copyId: string });
+    // The first one was refused, so the device says nothing of it. The second went through.
+    expect(answer.copyId).not.toBe(page.copyId);
+    expect(await phone.result('copy.done', { sessionId, copyId: page.copyId })).toEqual({ accepted: true });
+    expect(said(phone)).toEqual([expect.stringMatching(/^Copied answer as HTML \([\d,]+ chars\)$/)]);
+    expect(said(laptop)).toEqual(said(phone));
+    expect(await phone.result('copy.done', { sessionId, copyId: page.copyId })).toEqual({ accepted: false });
+    expect(said(phone)).toHaveLength(1);
+  });
+
   it('a command typed on one device still shows its output to the others', async () => {
     const laptop = client();
     const sessionId = (await laptop.result('session.open', { cwd: project(), mode: 'chat' })).sessionId;

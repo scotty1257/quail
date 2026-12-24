@@ -309,6 +309,8 @@ export type MethodResults = {
    * id, unless it waits in the queue.
    */
   'command.invoke': { ran: true; turn?: true; turnId?: string };
+  /** False when no copy waits under that id: it was said already. */
+  'copy.done': { accepted: boolean };
   'session.attach': AttachResult;
   /** `userName` (1.22) is what the owner's config says to call them; left out when it is not set. */
   'session.live': { sessions: LiveSession[]; roots: string[]; userName?: string };

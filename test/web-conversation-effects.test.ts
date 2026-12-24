@@ -2,6 +2,7 @@ import { act, createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { diffOpen, setDiffOpen } from '../web/src/diffpane';
 import { effectFloor } from '../web/src/surface';
+import { COPY_REFUSED } from '../web/src/views/MessageActions';
 import { installFakeWindow } from './fake-dom';
 
 /*
@@ -107,6 +108,61 @@ describe('after switching conversations', () => {
     expect([diffOpen('short'), diffOpen('long')]).toEqual([true, false]);
     setDiffOpen('short', false);
     await act(async () => root.unmount());
+  });
+});
+
+describe('/copy on the page', () => {
+  /** The page with a clipboard of the test's own, told to copy "The answer." as /copy asks. */
+  async function copying(clipboard: { writeText: (text: string) => Promise<void> } | undefined) {
+    vi.stubGlobal('navigator', { ...globalThis.navigator, clipboard });
+    const listeners = new Set<(f: unknown) => void>();
+    const requests: [string, unknown][] = [];
+    const connection = {
+      onEvent: (fn: (f: unknown) => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      onState: (fn: (s: string) => void) => {
+        fn('ready');
+        return () => {};
+      },
+      offers: () => false,
+      capabilities: [],
+      request: async (method: string, params: unknown) => {
+        requests.push([method, params]);
+        return {};
+      },
+    } as never;
+    const state = emptyConversation();
+    const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as never;
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(createElement(Conversation, { connection, conversations, sessionId: 's1' })));
+    const controller = { kind: 'client.effect', effect: 'copy', text: 'The answer.', copyId: 'c1' };
+    await act(async () => {
+      for (const fn of listeners) fn({ kind: 'event', sessionId: 's1', seq: 1, controller });
+    });
+    const page = { text: container.textContent, done: requests.filter(([method]) => method === 'copy.done') };
+    await act(async () => root.unmount());
+    return page;
+  }
+
+  it('tells quail once the browser took the text, which then says it copied', async () => {
+    const taken: string[] = [];
+    const page = await copying({ writeText: async (text) => void taken.push(text) });
+    expect(taken).toEqual(['The answer.']);
+    expect(page.done).toEqual([['copy.done', { sessionId: 's1', copyId: 'c1' }]]);
+    expect(page.text).not.toContain('did not let the page copy');
+  });
+
+  it.each([
+    ['refuses', { writeText: () => Promise.reject(new Error('Write permission denied.')) }],
+    ['has no clipboard for the page', undefined],
+  ])('says the copy was refused when the browser %s, and claims nothing', async (_, clipboard) => {
+    const page = await copying(clipboard);
+    expect(page.text).toContain(COPY_REFUSED);
+    expect(page.done).toEqual([]);
   });
 });
 

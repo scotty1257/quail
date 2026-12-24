@@ -110,8 +110,8 @@ export interface CommandHost {
   submit(text: string, opts?: { images?: string[] }): Promise<void>;
   setAuto(on: boolean): void;
   setPlanMode(on: boolean): void;
-  /** Put text on the clipboard; false when there is none to put it on. */
-  copy(text: string): boolean;
+  /** Put text on the clipboard, then say `done` ("Copied answer (15 chars)"); say why instead when it can't. */
+  copy(text: string, done: string): void;
   /**
    * Keep a file for the owner: written beside the session in the terminal, downloaded in the browser. `mime` is the
    * file's type (`text/html`, `text/markdown`), which a browser needs to download it as the right kind of file.

@@ -130,6 +130,8 @@ interface Live {
    * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
   working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
+  /** What to say of each copy a client was asked to make, by its id, until the client says its clipboard took it. */
+  copies: Map<string, string>;
   /**
    * Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. Saved
    * with the conversation, so what a stopped turn left waiting is offered again when it is next opened.
@@ -361,6 +363,8 @@ export class SessionHost {
         return this.sendQueued(live, frame.params, sender);
       case 'command.invoke':
         return this.invoke(live, frame.params, sender, frame.requestId);
+      case 'copy.done':
+        return this.copied(live, frame.params.copyId);
       case 'prompt.answer':
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
       case 'viewer.snapshot':
@@ -440,6 +444,7 @@ export class SessionHost {
       seq: 0,
       turns: 0,
       working: new Map(),
+      copies: new Map(),
       queue,
       closing: false,
       prompts: new Map(),
@@ -743,6 +748,15 @@ export class SessionHost {
     live.prompts.clear();
   }
 
+  /** A client's clipboard took what a command copied: every client reads so, as the terminal's owner does. */
+  private copied(live: Live, copyId: string): Served {
+    const text = live.copies.get(copyId);
+    if (text === undefined) return ok<'copy.done'>({ accepted: false });
+    live.copies.delete(copyId);
+    this.emitEvent(live, live.turn?.turnId, { type: 'notice', text });
+    return ok<'copy.done'>({ accepted: true });
+  }
+
   /** The front end a slash command sees in a client: everything goes out as frames to whoever is watching. */
   private commandHost(live: Live, sender: Sender, requestId: string): CommandHost {
     const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
@@ -814,9 +828,11 @@ export class SessionHost {
         if (on) live.session.auto = false;
         this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: on, auto: live.session.auto });
       },
-      copy: (text) => {
-        effect({ effect: 'copy', text });
-        return true;
+      // Only the client knows whether its clipboard took the text: `done` waits for its copy.done.
+      copy: (text, done) => {
+        const copyId = randomUUID();
+        live.copies.set(copyId, done);
+        effect({ effect: 'copy', text, copyId });
       },
       save: (name, text, mime) => {
         const refusal = tooLargeToSend({ name, text, ...optional({ mime }) });

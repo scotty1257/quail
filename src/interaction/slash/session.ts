@@ -89,11 +89,7 @@ export function cmdCopy(ctx: CommandContext) {
   if (arg === 'html') {
     // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
     const page = answerFile(last.content, s, 'html').text;
-    const copied = host.copy(page);
-    return notice(
-      copied ? `Copied answer as HTML (${page.length.toLocaleString()} chars)` : 'Clipboard unavailable',
-      'ok',
-    );
+    return host.copy(page, `Copied answer as HTML (${page.length.toLocaleString()} chars)`);
   }
   const pick = pickCopy(replyShown(last.content).text, arg);
   if (pick.kind === 'info') return notice(pick.text, 'info');
@@ -102,7 +98,7 @@ export function cmdCopy(ctx: CommandContext) {
     return;
   }
   const { text, what } = pick;
-  notice(host.copy(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
+  host.copy(text, `Copied ${what} (${text.length.toLocaleString()} chars)`);
 }
 
 /**

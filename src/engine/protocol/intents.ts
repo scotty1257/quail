@@ -127,6 +127,11 @@ export const methodSchemas = {
    */
   'command.invoke': z.strictObject({ sessionId, line: z.string(), images: z.array(z.string()).optional() }),
   /**
+   * 1.25: the client's clipboard took the text of a copy effect, so the engine says "Copied …" in the conversation. A
+   * client whose clipboard refused sends nothing and says so itself.
+   */
+  'copy.done': z.strictObject({ sessionId, copyId: z.string().min(1).max(64) }),
+  /**
    * Hub (1.1): follow a conversation the hub is running, from the frame after `afterSeq`. The reply is a snapshot;
    * the missed frames follow it, or, when the hub no longer holds them, `reset: true` and a replay of the saved
    * conversation. `generation` is the engine's id from the reply that gave the client its seq (every open or attach
