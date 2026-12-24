@@ -95,6 +95,8 @@ export interface ReadySession {
   model: string;
   config: Config;
   settings: { rules: Rules };
+  /** Session.retrySettings: the project's rules can be back since the last message, and they cover this one too. */
+  retrySettings(): void;
 }
 
 /** Why `model` can't take images, or undefined when it can. Passed in by tests; asks the model's server otherwise. */
@@ -156,6 +158,7 @@ export async function readyMessage(
 ): Promise<Readied> {
   if (draft.images?.some((image) => !isBase64(image))) return { refused: UNREADABLE_IMAGE };
   if (draft.images?.some((image) => !imageMimeOf(image))) return { refused: OTHER_IMAGE_TYPE };
+  s.retrySettings();
   const prepared = prepareMessage(draft, { cwd: s.cwd, rules: s.settings.rules }, sender);
   if (!prepared.images) return prepared;
   const blind = await vision(routeModel(s.config, s.model), s.config);

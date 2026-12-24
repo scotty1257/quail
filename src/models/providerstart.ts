@@ -48,8 +48,7 @@ export function startableProvider(config: Config, model: string): StartableProvi
       `${where} must be a list of strings, the program first: ["~/bin/llama-server", "-m", …]`,
     );
   const argv = p.start.map((a: string) => expandHome(a));
-  if (!isAbsolute(argv[0]))
-    throw new ProviderStartError(`${where} must start with the program's full path (or ~/…), not ${p.start[0]}`);
+  if (!isAbsolute(argv[0])) throw new ProviderStartError(`${where} must start with the program's full path (or ~/…)`);
   let url: URL;
   try {
     url = new URL(p.baseUrl ?? '');
@@ -57,10 +56,14 @@ export function startableProvider(config: Config, model: string): StartableProvi
     throw new ProviderStartError(`[providers.${name}] baseUrl isn't a URL, so quail won't start its server`);
   }
   const port = Number(url.port);
-  if (!LOOPBACK.has(url.hostname) || url.protocol !== 'http:' || !Number.isInteger(port) || port <= 0)
+  if (!LOOPBACK.has(url.hostname) || url.protocol !== 'http:' || !Number.isInteger(port) || port <= 0) {
+    // Shown without what can hold a password or key. Without a scheme, `user:password@host` is read as another one.
+    const isWeb = url.protocol === 'http:' || url.protocol === 'https:';
+    const given = isWeb ? ` (it is ${url.origin}${url.pathname})` : '';
     throw new ProviderStartError(
-      `[providers.${name}] baseUrl must be http://127.0.0.1:<port>/v1 for quail to start its server (it is ${p.baseUrl})`,
+      `[providers.${name}] baseUrl must be http://127.0.0.1:<port>/v1 for quail to start its server${given}`,
     );
+  }
   return { name, port, argv };
 }
 

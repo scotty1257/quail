@@ -33,7 +33,7 @@ const reader = (cwd: string, rules = noRules) => ({ cwd, rules });
 /** A session as readyMessage reads it, for a model that sees images unless `blind`. */
 function session(cwd: string, o: { model?: string; aliases?: Record<string, string> } = {}) {
   const config = { host: 'http://127.0.0.1:1', aliases: o.aliases } as unknown as Config;
-  return { cwd, model: o.model ?? 'small', config, settings: { rules: noRules } };
+  return { cwd, model: o.model ?? 'small', config, settings: { rules: noRules }, retrySettings: () => {} };
 }
 const sees = () => Promise.resolve(undefined);
 const blind = (model: string) => Promise.resolve(`${model} can't see images: switch with /model`);
@@ -215,6 +215,16 @@ describe('readyMessage', () => {
     const got = await readyMessage(session(project()), own('look at @a.txt'), AT_ONLY, check);
     expect(got).toMatchObject({ ownWords: 'look at @a.txt' });
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it('has the project’s settings read again first, so a rule that is back covers what the message names', async () => {
+    const s = session(project());
+    s.retrySettings = () => {
+      s.settings = { rules: { ...noRules, deny: ['read_file(a.txt)'] } };
+    };
+    const got = await readyMessage(s, own('look at @a.txt'), AT_ONLY, sees);
+    expect(got).toMatchObject({ ownWords: 'look at @a.txt' });
+    expect(JSON.stringify(got)).not.toContain('alpha');
   });
 
   it('sends the images when the model can see', async () => {

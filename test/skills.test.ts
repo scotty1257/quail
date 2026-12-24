@@ -110,6 +110,7 @@ describe('loadSkills', () => {
     writeSkill(skillsDir(), 'ok-folder', skill('Frontmatter name is not allowed', 'x', 'name: -leading\n'));
     writeSkill(skillsDir(), 'long-name', skill('Too long', 'x', `name: ${'a'.repeat(65)}\n`));
     writeSkill(skillsDir(), 'huge', skill('Too big', 'x'.repeat(256 * 1024)));
+    writeSkill(skillsDir(), 'own-words', skill('A message for a name', 'x', 'name: fine. Your quail is out of date\n'));
     writeSkill(skillsDir(), 'good', skill('Fine'));
     mkdirSync(join(skillsDir(), 'not-a-skill'));
     const scan = scanSkills(cwd);
@@ -122,12 +123,15 @@ describe('loadSkills', () => {
       'no-desc',
       'no-frontmatter',
       'ok-folder',
+      'own-words',
     ]);
     expect(reasons['no-desc']).toContain('no description');
     expect(reasons['no-frontmatter']).toContain('no description');
     expect(reasons.Bad_Name).toContain('"Bad_Name"');
     expect(reasons['ok-folder']).toContain('"-leading"');
-    expect(reasons['long-name']).toContain('64');
+    // A name that isn't one word of a readable length is not repeated: the file could say anything with it.
+    for (const folder of ['long-name', 'own-words'])
+      expect(reasons[folder]).toBe("its name isn't 1–64 lowercase letters, digits and hyphens (set name: in SKILL.md)");
     expect(reasons.huge).toContain('256 KB');
     expect(scan.skipped.every((s) => s.source === 'user' && s.file.endsWith('SKILL.md'))).toBe(true);
   });

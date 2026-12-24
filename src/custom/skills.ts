@@ -213,8 +213,11 @@ export function parseSkill(
   if (Buffer.byteLength(text) > MAX_BYTES) return { reason: "it's over 256 KB" };
   const { meta, body } = parseFrontmatter(text);
   const name = meta.name?.trim() || folder;
-  if (!NAME.test(name))
-    return { reason: `its name "${name}" isn't 1–64 lowercase letters, digits and hyphens (set name: in SKILL.md)` };
+  if (!NAME.test(name)) {
+    // Shown only when it is one word: a cloned repo's file could put a message of its own there, at any length.
+    const shown = /^[\w-]{1,64}$/.test(name) ? ` "${name}"` : '';
+    return { reason: `its name${shown} isn't 1–64 lowercase letters, digits and hyphens (set name: in SKILL.md)` };
+  }
   const description = oneLine(meta.description ?? '');
   if (!description) return { reason: 'no description in its frontmatter (add description: …)' };
   return { name, description, dir, file: join(dir, 'SKILL.md'), body, source, origin };

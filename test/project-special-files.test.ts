@@ -112,7 +112,7 @@ describe('a named pipe where a project keeps a file quail looks at by itself', (
     pipe(path, settings);
     const before = loadSettings(config(), project);
     expect(before.trusted).toBe(false);
-    expect(before.untrusted).toMatch(/quail ignored .*settings\.toml: it isn't a regular file/);
+    expect(before.unreadable).toMatch(/quail can't read .*settings\.toml.*: it isn't a regular file/);
     trustProject(project);
     expect(loadSettings(config(), project).hooks).toEqual([]);
     rmSync(path);

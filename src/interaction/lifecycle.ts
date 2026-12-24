@@ -125,6 +125,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
   next.egress = current.egress; // the same conversation, so the same taint
+  next.keepLooking(current);
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
   if (mode === 'code') next.plan = current.plan; // chat and work have no plan tool to keep it up to date
   return next;

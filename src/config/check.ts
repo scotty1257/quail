@@ -79,13 +79,14 @@ function distance(a: string, b: string): number {
 /** The closest of `keys` to a mistyped `key`, if one is near enough to suggest. */
 export function nearest(key: string, keys: string[]): string | undefined {
   return keys
+    .filter((k) => Math.abs(k.length - key.length) <= 2)
     .map((k) => [k, distance(key, k)] as const)
     .filter(([, n]) => n <= 2)
     .sort((a, b) => a[1] - b[1])[0]?.[0];
 }
 
 /** The keys a `[[hooks]]` table may have (src/config/index.ts Hook). */
-const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
+export const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
 
 /** Seconds a hook may run when its table gives no usable `timeout`. */
 const HOOK_TIMEOUT_SEC = 60;

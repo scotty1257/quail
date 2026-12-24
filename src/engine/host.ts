@@ -968,8 +968,9 @@ export class SessionHost {
    * earlier notices away.
    */
   private tellSettingsProblems(live: Live, told: string[] = []): void {
-    for (const text of settingsProblems(live.session))
-      if (!told.includes(text)) this.emitEvent(live, undefined, { type: 'notice', text });
+    const problems = settingsProblems(live.session);
+    for (const text of problems) if (!told.includes(text)) this.emitEvent(live, undefined, { type: 'notice', text });
+    live.session.settingsTold(problems);
   }
 
   /** Send the saved conversation as event frames to every client, as an open with resume does. */

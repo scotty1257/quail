@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,23 +82,26 @@ function client() {
     }));
     return replay(drawn as ReplayFrame[]).blocks.flatMap((b) => (b.kind === 'notice' ? [b.text] : []));
   };
-  /** Sends a message and waits until its turn has ended. */
-  async function ask(sessionId: string, text: string) {
+  /** Runs a request that starts a turn and waits until the turn has ended. */
+  async function turn(method: string, params: Record<string, unknown>) {
     const ended = () => events().filter((f) => f.controller?.kind === 'turn.ended').length;
     const before = ended();
-    await result('turn.submit', { sessionId, text });
+    await result(method, params);
     await vi.waitFor(() => expect(ended()).toBe(before + 1), { timeout: 15_000 });
   }
-  return { events, result, notices, ask };
+  const ask = (sessionId: string, text: string) => turn('turn.submit', { sessionId, text });
+  const retry = (sessionId: string) => turn('command.invoke', { sessionId, line: '/retry' });
+  return { events, result, notices, ask, retry };
 }
 
 function project(settings: string) {
   const dir = join(root, `p${++nextId}`);
   mkdirSync(join(dir, '.quail'), { recursive: true });
   writeFileSync(join(dir, 'a.txt'), 'alpha\n');
-  const write = (text: string) => writeFileSync(join(dir, '.quail', 'settings.toml'), text);
+  const file = join(dir, '.quail', 'settings.toml');
+  const write = (text: string) => writeFileSync(file, text);
   write(settings);
-  return { dir, write };
+  return { dir, write, remove: () => rmSync(file) };
 }
 
 const readsFile = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
@@ -193,6 +196,161 @@ describe('a project settings file quail can’t read, in a page', () => {
     await a.ask(sessionId, 'hi');
     expect(a.notices()).toHaveLength(2);
     expect(a.notices()[1]).toMatch(/don't apply .*line 4/);
+  });
+});
+
+describe('a project settings file with a mistake that is gone at a later message, in a page', () => {
+  const GONE = /^This project's settings file is gone/;
+  const APPLY_NOW = expect.stringContaining('rules apply now');
+  const hello = { content: 'Hello.' };
+
+  it('is said once, and the file is looked for until it is back: then its rules apply', async () => {
+    const { dir, write, remove } = project(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    remove();
+    fake.script = [hello, hello, readsFile, { content: 'I may not read it.' }];
+    await a.ask(sessionId, 'hi');
+    const gone = [expect.stringMatching(RULES_OFF), expect.stringMatching(GONE)];
+    expect(a.notices()).toEqual(gone);
+    await a.ask(sessionId, 'hi again');
+    expect(a.notices()).toEqual(gone);
+    write(RULES);
+    await a.ask(sessionId, 'read a.txt');
+    expect(sent(3).messages.at(-1)?.content).not.toContain('alpha');
+    expect(a.notices()).toEqual([...gone, APPLY_NOW]);
+    expect(sent(3).messages[0]).toEqual(sent(0).messages[0]);
+    expect(JSON.stringify(sent(3))).not.toMatch(/settings file is gone|rules apply now/);
+  });
+
+  it('leaves the conversation the rules it has from it, and says so', async () => {
+    const { dir, write, remove } = project(`${RULES}ASK = ["write_file"]\n`);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    remove();
+    fake.script = [readsFile, hello, hello];
+    await a.ask(sessionId, 'read a.txt');
+    expect(sent(1).messages.at(-1)?.content).not.toContain('alpha');
+    expect(a.notices().at(-1)).toMatch(/file is gone\. What this conversation already has from it still applies/);
+    write('[permissions]\nask = ["write_file"]\n');
+    await a.ask(sessionId, 'hi');
+    expect(a.notices().at(-1)).toEqual(APPLY_NOW);
+    await a.result('command.invoke', { sessionId, line: '/permissions' });
+    const said = JSON.stringify(a.events().slice(-6));
+    expect(said).toContain('- ask: `write_file`');
+    expect(said).toContain('- deny: `read_file(a.txt)`');
+  });
+
+  it('is said when it comes back with a mistake, the same one too', async () => {
+    const { dir, write, remove } = project(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    fake.script = [hello, hello];
+    remove();
+    await a.ask(sessionId, 'hi');
+    write(BROKEN);
+    await a.ask(sessionId, 'hi again');
+    const off = expect.stringMatching(RULES_OFF);
+    expect(a.notices()).toEqual([off, expect.stringMatching(GONE), off]);
+  });
+
+  it.each([['before'], ['after']])(
+    'is looked for in the mode the conversation goes on in, gone %s a message',
+    async (when) => {
+      const { dir, write, remove } = project(BROKEN);
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+      remove();
+      fake.script = [hello];
+      if (when === 'after') await a.ask(sessionId, 'hi');
+      await a.result('command.invoke', { sessionId, line: '/work' });
+      fake.script = [hello, readsFile, hello];
+      await a.ask(sessionId, 'hi');
+      expect(a.notices().filter((text) => GONE.test(text))).toHaveLength(1);
+      write(RULES);
+      await a.ask(sessionId, 'read a.txt');
+      expect(fake.requests.at(-1)?.messages.at(-1)?.content).not.toContain('alpha');
+      expect(a.notices().at(-1)).toEqual(APPLY_NOW);
+    },
+  );
+
+  it('leaves the rules in the mode the conversation goes on in too', async () => {
+    const { dir, remove } = project(`${RULES}ASK = ["write_file"]\n`);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    remove();
+    await a.result('command.invoke', { sessionId, line: '/work' });
+    fake.script = [readsFile, hello];
+    await a.ask(sessionId, 'read a.txt');
+    expect(fake.requests.at(-1)?.messages.at(-1)?.content).not.toContain('alpha');
+    expect(a.notices().at(-1)).toMatch(/file is gone\. What this conversation already has from it still applies/);
+  });
+
+  it('is not looked for once /trust has read the good file', async () => {
+    const { dir, write, remove } = project(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    remove();
+    fake.script = [hello, hello];
+    await a.ask(sessionId, 'hi');
+    write(RULES);
+    await a.result('command.invoke', { sessionId, line: '/trust' });
+    await a.ask(sessionId, 'hi again');
+    expect(a.notices().at(-1)).toMatch(/^Trusted /);
+  });
+});
+
+describe('the first message after the project settings file is fixed, in a page', () => {
+  const HOOK = '[[hooks]]\nevent = "UserPromptSubmit"\ncommand = "echo fake-hook"\n';
+
+  it('attaches nothing the rules deny, in the turn that says they apply', async () => {
+    const { dir, write } = project(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    write(RULES);
+    fake.script = [{ content: 'I may not read it.' }];
+    await a.ask(sessionId, 'what is in @a.txt?');
+    expect(JSON.stringify(sent(0))).toContain('@a.txt');
+    expect(JSON.stringify(sent(0))).not.toContain('alpha');
+    expect(a.notices()).toEqual([
+      expect.stringMatching(RULES_OFF),
+      expect.stringMatching(/^Not attached: a\.txt \(a deny rule/),
+      expect.stringContaining('rules apply now'),
+    ]);
+  });
+
+  it('is under them and the hooks you trusted when it is /retry', async () => {
+    const { dir, write } = project(RULES + HOOK);
+    trustProject(dir);
+    write(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    fake.script = [{ content: 'It says alpha.' }, { content: 'I may not read it.' }];
+    await a.ask(sessionId, 'what is in @a.txt?');
+    expect(JSON.stringify(sent(0))).toContain('alpha');
+    expect(JSON.stringify(sent(0))).not.toContain('fake-hook');
+
+    write(RULES + HOOK);
+    await a.retry(sessionId);
+    expect(JSON.stringify(sent(1))).toContain('@a.txt');
+    expect(JSON.stringify(sent(1))).not.toContain('alpha');
+    expect(JSON.stringify(sent(1))).toContain('fake-hook');
+    expect(a.notices()).toEqual([
+      'Retrying.',
+      expect.stringMatching(/^Not attached: a\.txt \(a deny rule/),
+      expect.stringContaining('rules apply now'),
+    ]);
+  });
+
+  it('says a new mistake once when it is /retry, which draws the conversation again', async () => {
+    const { dir, write } = project(BROKEN);
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: dir, mode: 'code' })).sessionId as string;
+    fake.script = [{ content: 'Hello.' }, { content: 'Hello again.' }];
+    await a.ask(sessionId, 'hi');
+    write('[permissions]\nDENY = ["read_file(a.txt)"]\n');
+    await a.retry(sessionId);
+    expect(a.notices()).toEqual([expect.stringContaining('permissions.DENY is not a setting (line 2)'), 'Retrying.']);
   });
 });
 

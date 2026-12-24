@@ -29,8 +29,13 @@ const PERMISSION_KEYS = [...LISTS, 'askNetworkAfterSecrets'];
 
 /** The most mistakes one file is told about at once; the others come up when these are fixed. */
 export const MAX_REPORTED = 10;
-/** The most lines settingLine tries. Each try parses the file up to it, and a cloned repo's file can be made slow. */
+/** The most lines tried for one setting (lineFinder). Each try parses the file up to that line. */
 const MAX_TRIED = 20;
+/**
+ * The most characters parsed to find the lines of all mistakes in one file, some 100 ms. A file of a few KB never gets
+ * there; one of 250 KB in a cloned repo could keep quail busy for seconds at each open and each message.
+ */
+const MAX_PARSED = 2_000_000;
 
 /** A rule's tool and pattern (`tool` or `tool(pattern)`), or undefined for text that is no rule and matches nothing. */
 export function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
@@ -38,8 +43,19 @@ export function parseRule(rule: string): { tool: string; pattern?: string } | un
   return m ? { tool: m[1], pattern: m[2]?.trim() } : undefined;
 }
 
-/** `run_command(a), read_file(b)` in one text: it reads as one rule with an odd pattern, which matches nothing. */
-const holdsSeveral = (rule: string) => /\)[\s,;]+[a-z]+(?:_[a-z]+)+\(/.test(rule);
+/**
+ * `run_command(a), read_file(b)` in one text: it reads as one rule with an odd pattern, which matches nothing. Only a
+ * tool named after the first rule's own bracket has closed counts: `run_command(python -c 'f(1), my_func(2)')` is one.
+ */
+function holdsSeveral(rule: string): boolean {
+  let open = 0;
+  for (const [found] of rule.matchAll(/\)[\s,;]+[a-z]+(?:_[a-z]+)+\(|[()]/g)) {
+    if (found.startsWith(')')) open--;
+    if (found.length > 1 && open <= 0) return true;
+    if (found.endsWith('(')) open++;
+  }
+  return false;
+}
 
 /**
  * What is wrong with the rules given with `flag`, as a sentence that says what to write; undefined when each can apply.
@@ -61,15 +77,26 @@ const holdsRules = (value: unknown) => Array.isArray(value) || (typeof value ===
 /**
  * Checks the permission rules in `raw`, a settings file parsed from `text`, and puts them in order in place: one text
  * for deny or ask becomes a list of one, and what can't apply is taken out. Returns an issue for each mistake, which
- * says which setting and line, that the rule doesn't apply and what to write, and never shows a value.
+ * says which setting and line, that the rule doesn't apply and what to write, and never shows a value. `lineOf` is
+ * for a caller that has more to look up in the same file (see MAX_PARSED).
  */
-export function checkRules(raw: Table, text: string): ConfigIssue[] {
+export function checkRules(raw: Table, text: string, lineOf = lineFinder(text)): ConfigIssue[] {
   const mistakes = [...misnamedTables(raw), ...misplacedLists(raw), ...permissionMistakes(raw)];
   return mistakes.slice(0, MAX_REPORTED).map(({ at, name, rules, message }) => {
-    const line = settingLine(text, at);
+    const line = lineOf(at);
     const where = [line && `line ${line}`, rules && whichRules(rules)].filter(Boolean).join('; ');
     return { path: name, message: message(where && ` (${where})`), rule: true };
   });
+}
+
+/**
+ * A name from a settings file as an issue shows it: `denny`, or `permissions.denny` in a `table`. Only for a name that is
+ * nearly one quail knows (`nearest`): a cloned repo's file could put any words, at any length, into quail's own notice
+ * with another. Even then a letter may not show, or turn the text around, so such a name is left out.
+ */
+export function shownName(name: string, table?: string): string {
+  if (!/^[ -~]*$/.test(name)) return table ? `an odd name in ${table}` : 'a table with an odd name';
+  return table ? `${table}.${tomlKey(name)}` : tomlKey(name);
 }
 
 /** `[permission]`, `[PERMISSIONS]`: a table nothing reads. */
@@ -77,7 +104,7 @@ function misnamedTables(raw: Table): Mistake[] {
   const names = Object.keys(raw).filter((name) => name !== 'permissions' && nearest(name, ['permissions']));
   return names.map((name) => {
     delete raw[name];
-    return notASetting([name], tomlKey(name), 'Did you mean [permissions]?');
+    return notASetting([name], shownName(name), 'Did you mean [permissions]?');
   });
 }
 
@@ -95,7 +122,8 @@ function misplacedLists(raw: Table): Mistake[] {
 function listsIn(table: Table, at: SettingPath): Mistake[] {
   // [models] ask and [think] ask are settings of their own, so elsewhere only what can't be anything else counts.
   const anyValue = at.length === 0 || at[0] === 'checks' || at[0] === 'hooks';
-  const names = Object.keys(table).filter((n) => LISTS.includes(n.toLowerCase()) && (anyValue || holdsRules(table[n])));
+  // Not by toLowerCase, which makes a letter that isn't ASCII (the Kelvin sign) a k.
+  const names = Object.keys(table).filter((n) => /^(allow|deny|ask)$/i.test(n) && (anyValue || holdsRules(table[n])));
   return names.map((name) => {
     delete table[name];
     const list = name.toLowerCase();
@@ -131,7 +159,7 @@ function unknownPermission(permissions: Table, name: string): Mistake[] {
   const sameName = near?.toLowerCase() === name.toLowerCase();
   if (near && LISTS.includes(near) && (sameName || !isPastedVariable(name, value))) {
     delete permissions[name];
-    return [notASetting(at, `permissions.${tomlKey(name)}`, `Did you mean \`permissions.${near}\`?`)];
+    return [notASetting(at, shownName(name, 'permissions'), `Did you mean \`permissions.${near}\`?`)];
   }
   if (!holdsRules(value)) return [];
   delete permissions[name];
@@ -192,32 +220,41 @@ function whichRules(numbers: number[]): string {
 const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
- * The line of `text`, from 1, that starts the statement giving the setting at `path`. The parser keeps no positions,
- * so it is asked instead: before that line the file is whole and doesn't have the setting, and after it the file has
- * it or is in the middle of it. A comment, or a line inside a longer text, that has the name is told apart that way.
- * A table in a list is looked for by the list's name. Undefined when the file doesn't have the setting, no line fits,
- * or finding it would take too many tries.
+ * Finds the lines of `text` that settings are on. What it returns gives the line, from 1, that starts the statement of
+ * the setting at `path`. The parser keeps no positions, so it is asked instead: before that line the file is whole and
+ * doesn't have the setting, and after it the file has it or is in the middle of it. A comment, or a line inside a longer
+ * text, that has the name is told apart that way. A table in a list is looked for by the list's name. The line is
+ * undefined when the file doesn't have the setting, no line fits, or finding it would take too long (MAX_TRIED for one
+ * setting, MAX_PARSED for all of them).
  */
-export function settingLine(text: string, path: SettingPath): number | undefined {
-  const name = String(path.findLast((key) => typeof key === 'string'));
-  const lines = text.split('\n');
-  const tried = lines.flatMap((line, i) => (line.includes(name) ? [i] : []));
-  if (tried.length > MAX_TRIED || !has(parsed(text), path)) return undefined;
-  // Each line keeps its end: a Windows one cut in half (\r without \n) is an error to the parser.
-  const upTo = (count: number) =>
-    parsed(
-      lines
-        .slice(0, count)
-        .map((line) => `${line}\n`)
-        .join(''),
-    );
-  const at = tried.findLast((i) => {
-    const before = upTo(i);
-    if (before === undefined || has(before, path)) return false;
-    const after = upTo(i + 1);
-    return after === undefined || has(after, path);
-  });
-  return at === undefined ? undefined : at + 1;
+export function lineFinder(text: string): (path: SettingPath) => number | undefined {
+  // Nothing is read until there is a mistake to find.
+  let file: { lines: string[]; whole: Table | undefined } | undefined;
+  let left = MAX_PARSED;
+  const upTo = (lines: string[], count: number) => {
+    // Each line keeps its end: a Windows one cut in half (\r without \n) is an error to the parser.
+    const start = lines
+      .slice(0, count)
+      .map((line) => `${line}\n`)
+      .join('');
+    left -= start.length;
+    return parsed(start);
+  };
+  return (path) => {
+    file ??= { lines: text.split('\n'), whole: parsed(text) };
+    const { lines, whole } = file;
+    const name = String(path.findLast((key) => typeof key === 'string'));
+    const tried = lines.flatMap((line, i) => (line.includes(name) ? [i] : []));
+    if (tried.length > MAX_TRIED || !has(whole, path)) return undefined;
+    const at = tried.findLast((i) => {
+      if (left <= 0) return false;
+      const before = upTo(lines, i);
+      if (before === undefined || has(before, path)) return false;
+      const after = upTo(lines, i + 1);
+      return after === undefined || has(after, path);
+    });
+    return at === undefined ? undefined : at + 1;
+  };
 }
 
 /** `text` parsed, or undefined when it isn't whole. */

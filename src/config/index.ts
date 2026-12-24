@@ -414,10 +414,10 @@ export function explainTomlError(message: string): string {
   const near = lines.map(number).find((n) => n);
   const code = line?.replace(/^\d+ *:\s*/, '') ?? '';
   // A value has to follow: a line of a private key can end in =, and what is before it is no name.
-  const name = /^([\w.-]+)\s*=\s*[^\s=]/.exec(code)?.[1].replace(SECRETISH, '…');
+  const name = /^([\w.-]{1,64})\s*=\s*[^\s=]/.exec(code)?.[1].replace(SECRETISH, '…');
   const where = line ? ` (line ${number(line)}${name ? `, \`${name} = …\`` : ''})` : near ? ` (near line ${near})` : '';
   let out = `${lines[0]}${where}`;
-  if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
+  if (/^(export\s+)?[A-Z][A-Z0-9_]{0,63}=/.test(code)) {
     const name = code.replace(/^export\s+/, '').split('=')[0];
     out += `\n\nThat line is shell syntax, not TOML. Environment variables don't go in this file: remove the line and put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc), or set apiKeyEnv = "${name}" on the provider.`;
   } else if (/=\s*[^"'[{\d\s tf-]/.test(code)) out += '\n\nText values need quotes, e.g. model = "qwen3.5:4b".';

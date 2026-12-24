@@ -1,9 +1,22 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parse } from 'smol-toml';
 import { describe, expect, it, vi } from 'vitest';
 import { CONFIG_TEMPLATE, loadConfig, parseConfigText } from '../src/config';
-import { flagProblem, settingLine } from '../src/config/rules';
+import { checkCommands } from '../src/config/commands';
+import { checkRules, flagProblem, lineFinder } from '../src/config/rules';
+
+/** How much text the TOML parser was given, to see that a file made for it can't keep quail busy. */
+const parser = vi.hoisted(() => ({ read: 0 }));
+vi.mock('smol-toml', async (original) => {
+  const toml = await original<typeof import('smol-toml')>();
+  const parse: typeof toml.parse = (text, ...rest) => {
+    parser.read += text.length;
+    return toml.parse(text, ...rest);
+  };
+  return { ...toml, parse };
+});
 
 /*
  * Mistakes in [permissions] that parse and would otherwise drop a rule without a word (#475). config.toml and a
@@ -65,7 +78,17 @@ describe('the rule lists of [permissions]', () => {
     expect(said).toEqual([
       'permissions.deny has several rules in one text (line 2), so they don\'t apply. Write each in its own quotes: deny = ["…", "…"].',
     ]);
-    expect(read('[permissions]', 'deny = ["run_command(python -c \'f(1), g(2)\'*)"]').said).toEqual([]);
+  });
+
+  it.each([
+    "run_command(python -c 'f(1), g(2)'*)",
+    "run_command(python -c 'foo(1), my_func(2)')",
+    'run_command(awk {f(x) g_h(y)}*)',
+  ])('take a command with brackets of its own as the one rule it is: %s', (rule) => {
+    const { raw, said } = read('[permissions]', `deny = ["${rule}"]`);
+    expect(raw).toEqual({ permissions: { deny: [rule] } });
+    expect(said).toEqual([]);
+    expect(flagProblem('--deny', [rule])).toBeUndefined();
   });
 });
 
@@ -113,10 +136,23 @@ describe('rules under a name quail doesn’t read', () => {
     ]);
   });
 
-  it('quotes a name that has more than letters in it, so it can’t draw on a terminal', () => {
-    const { said } = read('[permissions]', '"de\\u001bny" = ["fake"]');
+  it.each([
+    ['an escape', '\\u001b'],
+    ['text that runs the other way', '\u202e'],
+    ['a space of no width', '\u200b'],
+    ['a letter that looks like another', '\u0435'],
+  ])('leaves out a name with characters that don’t show or mislead: %s', (_what, odd) => {
+    const { said } = read('[permissions]', `"de${odd}ny" = ["fake"]`, `["permission${odd}"]`, 'deny = ["fake"]');
     expect(said).toEqual([
-      'permissions."de\\u001bny" is not a setting, so its rules don\'t apply. Did you mean `permissions.deny`?',
+      expect.stringMatching(/^a table with an odd name is not a setting.* Did you mean \[permissions\]\?$/),
+      expect.stringMatching(/^an odd name in permissions is not a setting.* Did you mean `permissions\.deny`\?$/),
+    ]);
+    expect(said.join()).toMatch(/^[ -~]*$/);
+  });
+
+  it('quotes a name with a space in it', () => {
+    expect(read('[permissions]', '"deny " = ["fake"]').said).toEqual([
+      'permissions."deny " is not a setting (line 2), so its rules don\'t apply. Did you mean `permissions.deny`?',
     ]);
   });
 
@@ -170,8 +206,8 @@ describe('the rules of --allow and --deny', () => {
   });
 });
 
-describe('settingLine', () => {
-  const at = (path: (string | number)[], ...text: string[]) => settingLine(lines(...text), path);
+describe('lineFinder', () => {
+  const at = (path: (string | number)[], ...text: string[]) => lineFinder(lines(...text))(path);
   it('finds the statement, not a comment, a text or another table that has the name', () => {
     const text = [
       '# deny = 1',
@@ -207,10 +243,44 @@ describe('settingLine', () => {
     expect(at(['x', 'hooks', 0], ...text)).toBe(7);
   });
   it('counts lines that end the Windows way', () => {
-    expect(settingLine('[a]\r\n\r\ndeny = 3\r\n', ['a', 'deny'])).toBe(3);
+    expect(lineFinder('[a]\r\n\r\ndeny = 3\r\n')(['a', 'deny'])).toBe(3);
   });
   it('gives up rather than read a huge file again and again', () => {
     expect(at(['a', 'deny'], ...Array(5000).fill('# deny'), '[a]', 'deny = 1')).toBeUndefined();
+  });
+});
+
+describe('a file made to keep quail busy', () => {
+  /** A file about as long as quail reads one, with `table` in it ten times. */
+  const long = (table: string) => `${table}\n#${'x'.repeat(25_000)}\n`.repeat(10);
+  /** The issues of a file, and how much the parser read to find their lines. */
+  function look(text: string, check: typeof checkRules | typeof checkCommands) {
+    const raw = parse(text);
+    parser.read = 0;
+    return { issues: check(raw, text), read: parser.read };
+  }
+
+  it.each([
+    ['rules', long('# deny\n[[t]]\ndeny = ["fake"]'), checkRules],
+    ['hooks', long('# hooks\n[[hooks]]\nevent = "fake"'), checkCommands],
+  ])('is parsed a few times, not again for every line that could be one of its %s', (_what, text, check) => {
+    const { issues, read } = look(text, check);
+    expect(issues).toHaveLength(10);
+    expect(read).toBeLessThan(12 * text.length);
+  });
+
+  it('has one limit for its rules, checks and hooks together', () => {
+    const text = long('# deny hooks\n[[t]]\ndeny = ["fake"]\n[[hooks]]\nevent = "fake"');
+    const raw = parse(text);
+    parser.read = 0;
+    const lineOf = lineFinder(text);
+    expect([...checkRules(raw, text, lineOf), ...checkCommands(raw, text, lineOf)]).toHaveLength(20);
+    expect(parser.read).toBeLessThan(12 * text.length);
+  });
+
+  it('is told apart from one with a few comments, whose mistakes have their lines', () => {
+    const { issues } = look(`${'# deny\n'.repeat(10)}[a]\ndeny = ["fake"]\n`, checkRules);
+    expect(issues[0].message).toContain('(line 12)');
   });
 });
 

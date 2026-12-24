@@ -48,6 +48,7 @@ import { localSampling } from '../models/local';
 import { noteServerSeen } from '../models/seen';
 import { canSandbox } from '../sandbox';
 import {
+  fileGone,
   loadSettings,
   projectProblem,
   type Rules,
@@ -361,6 +362,10 @@ export class Session {
   private makeAgent?: SessionInit['makeAgent'];
   /** The --allow and --deny rules this run was started with (kept when /resume switches sessions). */
   readonly cliRules?: Partial<Rules>;
+  /** The project's settings file had a mistake and is gone: it is still looked for (retrySettings). */
+  private settingsGone = false;
+  /** What retrySettings found that the next turn shows. */
+  private settingsNotice?: Extract<AgentEvent, { type: 'notice' }>;
   /** Whether the user sees this conversation where tool cards are drawn (SessionInit.drawsCards). */
   readonly drawsCards: boolean;
 
@@ -503,27 +508,53 @@ export class Session {
     return { role: 'system', content: this.frozenPrefix.system };
   }
 
+  /** Reads the settings again, for /trust. A project file that is gone is still looked for. */
   reloadSettings() {
     this.settings = loadSettings(this.config, this.cwd, this.cliRules);
+    this.settingsGone &&= !this.settings.projectFile;
   }
 
   /**
    * While the project's settings file has a mistake, looks again before each message, so that fixing the file is all it
-   * takes to get its deny and ask rules back. When part of the file already applies, the second look only adds rules
-   * (withAddedRules). Returns the notice to show when something changed. A subagent keeps the settings its parent
-   * handed it.
+   * takes to get its deny and ask rules back. A file that has gone since is looked for too. When part of the file
+   * already applies, another look only adds rules (withAddedRules). readyMessage calls it before it attaches what the
+   * message names, and the turn once more, for text that doesn't go through there; the turn then shows what changed. A
+   * subagent keeps the settings its parent handed it.
    */
-  private retrySettings(): AgentEvent | undefined {
+  retrySettings(): void {
     const held = this.settings;
     const before = projectProblem(held);
-    if (!before || this.ephemeral) return undefined;
-    this.reloadSettings();
-    const next = this.settings;
-    if (held.mistakes) this.settings = withAddedRules(held, next);
+    if (this.ephemeral || !(before || this.settingsGone)) return;
+    const next = loadSettings(this.config, this.cwd, this.cliRules);
+    const gone = !next.projectFile;
+    if (gone && this.settingsGone) return;
+    this.settingsGone = gone;
+    const kept = !!held.projectFile && !held.unreadable;
+    this.settings = kept ? withAddedRules(held, next) : next;
     const now = projectProblem(this.settings);
-    if (now === before) return undefined;
-    if (now) return { type: 'notice', text: now };
-    return { type: 'notice', text: readAgain(this.settings, next), tone: 'info' };
+    if (now && now === before) return;
+    const wrong = gone ? fileGone(kept) : now;
+    this.settingsNotice = wrong
+      ? { type: 'notice', text: wrong }
+      : { type: 'notice', text: readAgain(this.settings, next), tone: 'info' };
+  }
+
+  /**
+   * For the same conversation in another mode (switchMode), when the project's settings file had a mistake in `previous`
+   * and is gone: the settings `previous` has go on here, and so does looking for the file.
+   */
+  keepLooking(previous: Session): void {
+    if (this.settings.projectFile) return;
+    previous.retrySettings();
+    if (!previous.settingsGone) return;
+    this.settings = previous.settings;
+    this.settingsGone = true;
+    this.settingsNotice = previous.settingsNotice;
+  }
+
+  /** The front end has just shown `texts` (what is wrong with the settings), so the next turn doesn't say one again. */
+  settingsTold(texts: string[]): void {
+    if (this.settingsNotice && texts.includes(this.settingsNotice.text)) this.settingsNotice = undefined;
   }
 
   save() {
@@ -1164,8 +1195,9 @@ export class Session {
   }
 
   private async *turnEvents(input: string, opts: MessageOptions): AsyncGenerator<AgentEvent> {
-    const settingsNotice = this.retrySettings();
-    if (settingsNotice) yield settingsNotice;
+    this.retrySettings();
+    if (this.settingsNotice) yield this.settingsNotice;
+    this.settingsNotice = undefined;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;

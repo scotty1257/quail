@@ -8,7 +8,7 @@ import { parse } from 'smol-toml';
 import { type Checks, type Config, explainTomlError, type Hook, type HookEvent } from './config';
 import { type ConfigIssue, hookTimeout } from './config/check';
 import { checkCommands } from './config/commands';
-import { checkRules, flagProblem, MAX_REPORTED, parseRule } from './config/rules';
+import { checkRules, flagProblem, lineFinder, MAX_REPORTED, parseRule } from './config/rules';
 import { allProjectServerBinaries, realPath } from './lsp/find';
 import { configPath, dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
@@ -67,6 +67,7 @@ export interface Settings {
   mistakes?: string;
   /** The user trusted this project directory with its settings and command files as they are now (/trust). */
   trusted: boolean;
+  /** The project's settings.toml, when there is one, readable or not. */
   projectFile?: string;
   key: string;
 }
@@ -555,7 +556,9 @@ function readProjectSettings(cwd: string, file: TrustFile): ProjectFile {
   try {
     const parsed = parse(file.text) as Record<string, unknown>;
     // Rules first: checkRules also takes a rule list out of a table it was put in by mistake.
-    const issues = [...checkRules(parsed, file.text), ...checkCommands(parsed, file.text)].slice(0, MAX_REPORTED);
+    const { text } = file;
+    const lineOf = lineFinder(text);
+    const issues = [...checkRules(parsed, text, lineOf), ...checkCommands(parsed, text, lineOf)].slice(0, MAX_REPORTED);
     return { parsed, mistakes: issues.length ? issuesIn(projectSettingsPath(cwd), issues) : undefined };
   } catch (e) {
     const why = explainTomlError((e as Error).message).replace(/\n+/g, '. ');
@@ -610,6 +613,15 @@ export function readAgain(applied: Settings, next: Settings): string {
     !isDeepStrictEqual([applied.hooks, applied.checks], [next.hooks, next.checks]);
   const said = "quail has read this project's settings again: its deny and ask rules apply now.";
   return waits ? `${said} Changes to its hooks, checks and allow rules take effect with /trust.` : said;
+}
+
+/**
+ * What to say once the project's file, which had a mistake, is gone: deleted, or not on another git branch. `kept` when
+ * the conversation has the parts of it that applied.
+ */
+export function fileGone(kept: boolean): string {
+  const now = kept ? 'What this conversation already has from it still applies' : 'No rules come from it now';
+  return `This project's settings file is gone. ${now}, and quail looks for it again at each message.`;
 }
 
 /** `extra` is what this run was given with --allow and --deny. A rule there that is none is left out (flagProblem). */

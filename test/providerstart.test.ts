@@ -108,11 +108,26 @@ describe('which providers quail starts', () => {
     expect(refused('llama-server -m x')).toThrow(/must be a list of strings/);
     expect(refused([])).toThrow(/must be a list of strings/);
     expect(refused([BIN, 3])).toThrow(/must be a list of strings/);
-    expect(refused(['llama-server'])).toThrow(/full path/);
+    const whole = refused(['llama-server --api-key fake-key -m x.gguf']);
+    expect(whole).toThrow(
+      new ProviderStartError("[providers.quokka] start must start with the program's full path (or ~/…)"),
+    );
     expect(refused([BIN], 'https://example.com:8091/v1')).toThrow(/127\.0\.0\.1/);
     expect(refused([BIN], 'http://10.0.0.2:8091/v1')).toThrow(/127\.0\.0\.1/);
     expect(refused([BIN], 'http://127.0.0.1/v1')).toThrow(/127\.0\.0\.1/);
     expect(refused([BIN], 'nonsense')).toThrow(ProviderStartError);
+  });
+
+  it.each([
+    ['http://fake-user:fake-pass@10.0.0.2:8091/v1?key=fake-key#fake-part', ' (it is http://10.0.0.2:8091/v1)'],
+    ['fake-user:fake-pass@127.0.0.1:8091/v1', ''],
+    ['127.0.0.1:8091/v1', undefined],
+    ['localhost:8091/v1', ''],
+  ])('never shows the user, password or key of a baseUrl it refuses: %s', (baseUrl, shown) => {
+    const refused = () => startableProvider(configWith(8091, [BIN], 1, baseUrl), 'quokka/quokka');
+    const must = '[providers.quokka] baseUrl must be http://127.0.0.1:<port>/v1 for quail to start its server';
+    const noUrl = "[providers.quokka] baseUrl isn't a URL, so quail won't start its server";
+    expect(refused).toThrow(new ProviderStartError(shown === undefined ? noUrl : `${must}${shown}`));
   });
 });
 
