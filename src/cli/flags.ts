@@ -97,6 +97,18 @@ export function refuseUnreadFlags(args: CliArgs): void {
   throw new UsageError(`${refusal}. ${takes.length ? `It takes ${dashed(takes)}.` : 'It takes no options.'}`);
 }
 
+/** Two flags that ask for opposite things, or name two conversations: following one drops the other without a word. */
+const CONTRADICTIONS: readonly (readonly [Flag, Flag])[] = [
+  ['think', 'no-think'],
+  ['continue', 'resume'],
+];
+
+/** Throws a UsageError when the command line has both flags of such a pair. */
+export function refuseContradictions({ values }: CliArgs): void {
+  const both = CONTRADICTIONS.find((pair) => pair.every((flag) => values[flag] !== undefined));
+  if (both) throw new UsageError(`--${both[0]} and --${both[1]} contradict each other. Give one of them.`);
+}
+
 /** `quail code` for a named mode; plain `quail` for a bare prompt, whose first word is not a command. */
 const sessionName = ({ sub }: CliArgs) => (isMode(sub) || sub === 'today' ? `quail ${sub}` : 'quail');
 

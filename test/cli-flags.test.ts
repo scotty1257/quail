@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCliArgs, UsageError } from '../src/cli/args';
 import { COMMANDS } from '../src/cli/commands';
-import { refuseUnreadFlags } from '../src/cli/flags';
+import { refuseContradictions, refuseUnreadFlags } from '../src/cli/flags';
 import { wholeNumber } from '../src/util/number';
 
 const check = (...words: string[]) => refuseUnreadFlags(parseCliArgs(words));
@@ -69,6 +69,28 @@ describe('refuseUnreadFlags', () => {
       'models nvidia --refresh',
       'cmd --raw -- list files',
     ])
+      expect(() => check(...line.split(' ')), line).not.toThrow();
+  });
+});
+
+describe('refuseContradictions', () => {
+  const check = (...words: string[]) => refuseContradictions(parseCliArgs(words));
+
+  it('names the two flags that cannot both hold, whichever came first', () => {
+    expect(() => check('--think', '--no-think')).toThrow(UsageError);
+    for (const line of ['--think --no-think', 'code --no-think --think', '-p hi --think --no-think'])
+      expect(() => check(...line.split(' ')), line).toThrow(
+        '--think and --no-think contradict each other. Give one of them.',
+      );
+    for (const line of ['-c -r 1a2b', 'code --resume 1a2b --continue'])
+      expect(() => check(...line.split(' ')), line).toThrow(
+        '--continue and --resume contradict each other. Give one of them.',
+      );
+  });
+
+  it('lets through one of a pair, and flags that go together', () => {
+    // Plan mode ends when the plan is approved, and auto mode is for the work after it.
+    for (const line of ['--think', '--no-think -c', '-r 1a2b --think', 'code --plan --auto', '--allow a --deny a'])
       expect(() => check(...line.split(' ')), line).not.toThrow();
   });
 });

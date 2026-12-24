@@ -65,3 +65,12 @@ describe('a flag the subcommand does not read', () => {
     expect(r.stdout).toBe('');
   });
 });
+
+describe('two flags that contradict each other', () => {
+  it('are refused by name, before anything starts', () => {
+    const r = quail('--think', '--no-think', '-p', 'hi');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('--think and --no-think contradict each other. Give one of them.');
+    expect(r.stdout).toBe('');
+  });
+});

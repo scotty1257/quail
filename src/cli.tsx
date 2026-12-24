@@ -4,7 +4,7 @@ import { type CliArgs, parseCliArgs, UsageError } from './cli/args';
 import { onClosedPipe } from './cli/closedpipe';
 import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
-import { refuseUnreadFlags } from './cli/flags';
+import { refuseContradictions, refuseUnreadFlags } from './cli/flags';
 import { HELP } from './cli/help';
 import { gatherPrompt } from './cli/prompt';
 import { sessionCommand } from './cli/session';
@@ -30,6 +30,7 @@ async function main() {
     );
   const args = gatherPrompt(typed);
   refuseUnreadFlags(args);
+  refuseContradictions(args);
   const config = startupConfig(args);
   return (commandFor(args.sub) ?? sessionCommand)(config, args);
 }
