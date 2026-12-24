@@ -153,6 +153,7 @@ function home(): { home: string; env: Record<string, string>; dataDir: string; c
     QUAIL_CONFIG_DIR: configDir,
     QUAIL_DATA_DIR: dataDir,
     OLLAMA_HOST: fake.host,
+    QUAIL_OLLAMA_BIN: join(dir, 'no-ollama'),
     NODE_ENV: 'test',
   };
   return { home: dir, env, dataDir, configDir };

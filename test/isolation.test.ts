@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { describe, expect, inject, it } from 'vitest';
@@ -20,6 +30,20 @@ describe('test isolation', () => {
     expect(real.length).toBeGreaterThan(0);
     for (const p of [configDir(), dataDir(), dbPath(), credentialsPath()])
       for (const r of real) expect(inside(p, r), `${p} is inside ${r}`).toBe(false);
+  });
+});
+
+describe('a quail that a test starts as a program of its own', () => {
+  // It gets an environment the test builds, so what test/setup.ts sets doesn't reach it. Without QUAIL_OLLAMA_BIN it
+  // started a real `ollama serve` once the fake server had gone, and that kept running after the tests.
+  it('is told where Ollama is not, wherever its environment names the fake server', () => {
+    const files = readdirSync(import.meta.dirname).filter((f) => /\.tsx?$/.test(f));
+    const names = files.filter((f) => /\bOLLAMA_HOST: /.test(readFileSync(join(import.meta.dirname, f), 'utf8')));
+    expect(names.length).toBeGreaterThan(0);
+    const without = names.filter(
+      (f) => !/\bQUAIL_OLLAMA_BIN: /.test(readFileSync(join(import.meta.dirname, f), 'utf8')),
+    );
+    expect(without).toEqual([]);
   });
 });
 

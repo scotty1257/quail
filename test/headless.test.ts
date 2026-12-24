@@ -84,6 +84,7 @@ function envFor(home: string) {
     QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
     QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
     OLLAMA_HOST: fake.host,
+    QUAIL_OLLAMA_BIN: join(home, 'no-ollama'),
     NODE_ENV: 'production',
   };
 }
@@ -771,6 +772,7 @@ describe('quail started by its launcher', () => {
       QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
       QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
       OLLAMA_HOST: fake.host,
+      QUAIL_OLLAMA_BIN: join(home, 'no-ollama'),
     };
     const child = run(process.execPath, [launcherFile, '-m', 'small', '--auto', 'code', '-p', 'show the env'], {
       cwd,

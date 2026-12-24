@@ -87,6 +87,7 @@ function shell() {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: home,
       OLLAMA_HOST: fake.host,
+      QUAIL_OLLAMA_BIN: join(home, 'no-ollama'),
       PS1: 'READY> ',
       NODE: process.execPath,
       QUAIL: bundle,
