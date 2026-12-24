@@ -41,6 +41,8 @@ export interface Late extends Unsent {
   after?: boolean;
   /** A failed send's place among the sends: it goes between the ones typed before it and after it that failed too. */
   place?: number;
+  /** Pictures picked for an edit that ended first: the box holds an Enter that comes too soon for them to be seen. */
+  fromEdit?: boolean;
 }
 
 /** What a box holds once something late has joined it: neither side loses anything. */
@@ -92,7 +94,7 @@ export interface LiveBox {
   add(late: Late): void;
   /** `refused`: it says that a file picked for this box was not attached. */
   error(message: string, refused?: boolean): void;
-  /** Whether an Enter there waits for pictures. */
+  /** Whether an Enter there waits for pictures with the draft; one in an edit does not count. */
   waits?(): boolean;
 }
 
@@ -103,7 +105,7 @@ export interface UnsentStore {
   keep(sessionId: string | undefined, unsent: Unsent): void;
   /** The pictures still being read for this conversation's box, in this composer or one before it. */
   arriving(sessionId?: string): Set<Promise<boolean>>;
-  /** Whether this conversation's box is on the page with an Enter that waits for its pictures. */
+  /** Whether this conversation's box is on the page with an Enter that waits for the draft's pictures. */
   waits(sessionId?: string): boolean;
   /** The box for this conversation is on the page, until the returned function is called. */
   live(sessionId: string | undefined, box: LiveBox): () => void;

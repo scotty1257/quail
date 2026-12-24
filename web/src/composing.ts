@@ -275,6 +275,15 @@ const LEFT_WAITING = {
   home: 'Your message from New was not sent, because you left while its pictures were being read. It is in the message box there.',
 };
 const PICTURE_UNATTACHED = 'A picture for another conversation was not attached.';
+/** What is said of an Enter in the draft that was held for a picture an edit left to it (editPictureUnseen). */
+const PICTURE_FROM_EDIT =
+  'This message was not sent yet, because a picture you added while editing is now part of it. Press Enter to send both.';
+
+/** One pick of files for an edit (editPicks). */
+interface EditPick {
+  joined: boolean;
+  at: number;
+}
 
 /** Said when a message does not fit one frame, before anything is sent: the words and pictures are still in the box. */
 export const TEXT_TOO_LONG =
@@ -376,6 +385,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
    * (refusedUnseen).
    */
   let lastRefusal: { sessionId?: string; at: number } | undefined;
+  /**
+   * The picks for an edit, from when their files begin to be read until the edit shows them, or an Enter in the draft
+   * has been held for them. They go to the draft when the edit ends first (`joined`); `at` is when the box first
+   * showed them there, Infinity until then.
+   */
+  const editPicks = new Set<EditPick>();
   /** What onDraftChange last heard, so it hears each change once. */
   let told = { text: EMPTY.text, attached: EMPTY.attached };
   /**
@@ -578,10 +593,13 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   const editNow = () => diverted && edits;
 
   /**
-   * Reads the files and adds the pictures to the box they were picked for (`edit`, editNow as they were picked); false
-   * when one of the files was left out.
+   * Reads the files and adds the pictures to the box they were picked for (`edit`, editNow as they were picked), or to
+   * the draft when that edit has ended. False when an Enter that waits for them is to be held: one of the files was
+   * left out, or the draft has pictures it did not have as the Enter was pressed.
    */
   async function bringIn(files: File[], edit = editNow()): Promise<boolean> {
+    const pick: EditPick = { joined: false, at: Infinity };
+    if (edit) editPicks.add(pick);
     const pictures = files.filter(isPicture);
     const others = files.filter((f) => !isPicture(f)).map(({ name }) => ({ name, why: 'other' as const }));
     const first = snap.attached.length;
@@ -595,22 +613,48 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       messageRoom(),
     );
     const { added } = room;
-    const refused = [...unread, ...room.refused, ...others];
-    const late = { text: '', attached: added, after: true };
-    if (edit && edit === editNow() && !disposed) joinBox(late);
+    const refusal = refusalLine([...unread, ...room.refused, ...others]);
+    const inEdit = edit && edit === editNow() && !disposed;
+    // Nothing more to hold an Enter for: the edit shows them, or it is held for what is said of the refused ones.
+    if (inEdit || refusal) editPicks.delete(pick);
+    const late = { text: '', attached: added, after: true, fromEdit: editPicks.has(pick) };
+    if (inEdit) joinBox(late);
     else join(late);
-    const refusal = refusalLine(refused);
-    if (!refusal) return true;
+    if (!refusal) return !editPicks.has(pick) || !holdsWaiting(pick);
     complainRefused(refusal);
     return false;
   }
 
-  /** attachPasted's work: the paste's files, or the box's words with the paste in them when there were none. */
+  /** Whether an Enter in the draft waits for pictures. */
+  const draftWaits = () => snap.waiting && !diverted;
+
+  /** A pick for an edit is in the draft: seen from now on, or from the end of the edit that is open. */
+  function joinedDraft(pick: EditPick) {
+    pick.joined = true;
+    if (!diverted) pick.at = Date.now();
+    editPicks.add(pick);
+  }
+
+  /** Whether an Enter waits in the draft that a pick for an edit has just joined: it is held for that, and told why. */
+  function holdsWaiting(pick: EditPick): boolean {
+    joinedDraft(pick);
+    const waits = disposed ? deps.unsent?.waits(ctx.sessionId) : draftWaits();
+    if (!waits) return false;
+    editPicks.delete(pick);
+    complain(PICTURE_FROM_EDIT, MESSAGE_UNSENT);
+    return true;
+  }
+
+  /**
+   * attachPasted's work: the paste's files, or the box's words with the paste in them when there were none. The words
+   * of a paste for an edit that has ended go with that edit, as the words typed there do.
+   */
   async function bringPasted(...[coming, without]: Parameters<ComposerController['attachPasted']>): Promise<boolean> {
     const edit = editNow();
     const files = await coming;
     if (files.length) return bringIn(files, edit);
-    const words = disposed || ctx.held ? undefined : without(snap.text);
+    const ended = edit && edit !== editNow();
+    const words = disposed || ctx.held || ended ? undefined : without(snap.text);
     if (!words) return true;
     // Not setText: an Enter that waits was pressed after the paste, so the words go with it and stop nothing.
     set({ text: words.value });
@@ -633,6 +677,23 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     lastRefusal = undefined;
     if (!refusal || refusal.sessionId !== ctx.sessionId || keepsImages()) return false;
     return Date.now() - refusal.at < SEEN_AFTER_MS;
+  }
+
+  /**
+   * Whether an Enter in the draft comes too soon for the owner to have seen a picture that an edit left to it, one
+   * still being read included. It is held once, and told why.
+   */
+  function editPictureUnseen(): boolean {
+    if (diverted || keepsImages()) return false;
+    const unseen = [...editPicks].some((pick) => Date.now() - pick.at < SEEN_AFTER_MS);
+    editPicks.clear();
+    if (unseen) onError(PICTURE_FROM_EDIT);
+    return unseen;
+  }
+
+  /** The owner has changed the pictures in the box, so they have seen the ones there. */
+  function sawPictures() {
+    for (const pick of editPicks) if (pick.at !== Infinity) editPicks.delete(pick);
   }
 
   /**
@@ -736,7 +797,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
       if (snap.waiting || ctx.held || !snap.text.trim()) return;
       if (saidHere()) return;
-      if (refusedUnseen()) return;
+      if (refusedUnseen() || editPictureUnseen()) return;
       const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
       if (waits && !(await waitToSend())) return;
       await sendBox();
@@ -797,6 +858,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     detach(id) {
       if (ctx.held) return;
       stopSending();
+      sawPictures();
       set({ attached: snap.attached.filter((a) => a.id !== id) });
       shareAgain();
       // Its buttons are gone with it; the message box is where the owner was.
@@ -810,6 +872,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     replaceAttachment(id, picture) {
       if (ctx.held) return;
       stopSending();
+      sawPictures();
       set({ attached: snap.attached.map((a) => (a.id === id ? { ...picture, id, edited: true } : a)) });
     },
 
@@ -830,8 +893,11 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       // Edit names its send again after each change it hears of: only opening or ending an edit is news.
       if (send !== diverted) stopSending();
       if (send && !diverted) edits += 1;
+      const ended = diverted && !send;
       diverted = send;
       aside = holds;
+      // What joined the draft while it was set aside shows only now.
+      if (ended) for (const pick of editPicks) if (pick.joined && pick.at === Infinity) joinedDraft(pick);
     },
 
     pick(row) {
@@ -888,7 +954,12 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         if (refused) sayRefused(message);
         else onError(message);
       };
-      const gone = deps.unsent?.live(ctx.sessionId, { add: join, error, waits: () => snap.waiting });
+      const add = (late: Late) => {
+        join(late);
+        // The composer that read them holds an Enter that waits (holdsWaiting); this one holds the next.
+        if (late.fromEdit && !draftWaits()) joinedDraft({ joined: true, at: Infinity });
+      };
+      const gone = deps.unsent?.live(ctx.sessionId, { add, error, waits: draftWaits });
       const dropped = droppedLine(kept);
       if (dropped) {
         onError(`${failure}${dropped}`);

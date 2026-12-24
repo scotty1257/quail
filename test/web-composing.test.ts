@@ -1035,6 +1035,179 @@ describe('an Enter pressed just after a picture was refused', () => {
   });
 });
 
+describe('an Enter in the draft after an edit ended while a picture for it was being read', () => {
+  afterEach(() => vi.useRealTimers());
+  const SAID =
+    'This message was not sent yet, because a picture you added while editing is now part of it. Press Enter to send both.';
+
+  /** A draft with a picture of its own, back in the box after an edit; `read` ends the reading of the edit's file. */
+  function cancelled(files = [file('late')], o: Parameters<typeof composer>[0] = {}) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let done: (data?: string) => void = () => {};
+    const readFile = (f: File) => new Promise<string>((ok) => (done = (data = pngNamed(f.name)) => ok(data)));
+    const p = composer({ ...o, deps: { readFile, ...o.deps } });
+    p.c.fill({ text: 'my draft', images: [pngNamed('mine')] });
+    p.c.divert(async () => {});
+    p.c.fill({ text: 'question one', images: [] }, { replace: true });
+    const attaching = p.c.attach(files);
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: [pngNamed('mine')] }, { replace: true });
+    const read = async (data?: string) => {
+      done(data);
+      await attaching;
+    };
+    return { ...p, read };
+  }
+  const both = [pngNamed('mine'), pngNamed('late')];
+
+  it('is held at once, and the next one waits for the picture and sends it with the draft', async () => {
+    const p = cancelled();
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap()).toMatchObject({ text: 'my draft', waiting: false });
+    expect(p.errors).toEqual([SAID]);
+    const sending = p.c.submit();
+    expect(p.snap().waiting).toBe(true);
+    await p.read();
+    await sending;
+    expect(p.sent('turn.submit').map((s) => [s.text, s.images])).toEqual([['my draft', both]]);
+    expect(p.errors).toHaveLength(1);
+  });
+
+  it('is held once when the picture has only just come, and not when it has been in the box for a while', async () => {
+    const p = cancelled();
+    await p.read();
+    expect(p.snap().images).toEqual(both);
+    expect(p.errors).toEqual([]);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.errors).toEqual([SAID]);
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([both]);
+    const later = cancelled();
+    await later.read();
+    vi.setSystemTime(Date.now() + 1500);
+    await later.c.submit();
+    expect(later.sent('turn.submit').map((s) => s.images)).toEqual([both]);
+    expect(later.errors).toEqual([]);
+  });
+
+  it('is held for the refusal alone when the file could not be attached', async () => {
+    const p = cancelled();
+    await p.read('');
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.errors).toEqual([expect.stringMatching(/^“late” was not attached/)]);
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([[pngNamed('mine')]]);
+  });
+
+  it('is not held for a command, which takes no pictures, nor in a later edit, but still in the draft after', async () => {
+    const p = cancelled();
+    p.c.type('/help');
+    await p.c.submit();
+    expect(p.sent('command.invoke')).toHaveLength(1);
+    const edits: string[] = [];
+    p.c.divert(
+      async (text) => void edits.push(text),
+      () => {},
+    );
+    p.c.fill({ text: 'question two', images: [] }, { replace: true });
+    const sending = p.c.submit();
+    await p.read();
+    await sending;
+    expect(edits).toEqual(['question two']);
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: both }, { replace: true });
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.errors).toEqual([SAID]);
+  });
+
+  it('is not held for a picture the edit showed before it ended', async () => {
+    const p = composer();
+    p.c.divert(async () => {});
+    p.c.type('question one');
+    await p.c.attach([file('shown')]);
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: p.snap().images }, { replace: true });
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([[pngNamed('shown')]]);
+  });
+
+  it('is held after a second edit, however long the picture was in the draft behind it', async () => {
+    const p = cancelled();
+    p.c.divert(
+      async () => {},
+      () => {},
+    );
+    p.c.fill({ text: 'question two', images: [] }, { replace: true });
+    await p.read();
+    vi.setSystemTime(Date.now() + 5000);
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: both }, { replace: true });
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.errors).toEqual([SAID]);
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([both]);
+  });
+
+  it('does nothing in a draft without words, which is never sent, and is held once it has some', async () => {
+    const p = cancelled();
+    p.c.type('');
+    await p.read();
+    await p.c.submit();
+    expect([p.sent('turn.submit'), p.errors]).toEqual([[], []]);
+    p.c.type('with words');
+    await p.c.submit();
+    expect([p.sent('turn.submit'), p.errors]).toEqual([[], [SAID]]);
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => [s.text, s.images])).toEqual([['with words', both]]);
+  });
+
+  it('is not held once the owner has taken the picture out', async () => {
+    const p = cancelled();
+    await p.read();
+    p.c.detach(p.snap().attached[1].id);
+    await p.c.submit();
+    expect(p.sent('turn.submit').map((s) => s.images)).toEqual([[pngNamed('mine')]]);
+    expect(p.errors).toEqual([]);
+  });
+
+  it('is held as well when it waits for a paste that turns out to be a picture', async () => {
+    const p = composer();
+    p.c.divert(async () => {});
+    p.c.type('question one');
+    let clipboard: (files: File[]) => void = () => {};
+    const pasted = p.c.attachPasted(new Promise((resolve) => (clipboard = resolve)), () => undefined);
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: [] }, { replace: true });
+    const sending = p.c.submit();
+    clipboard([file('late')]);
+    await Promise.all([pasted, sending]);
+    expect(p.sent('turn.submit')).toEqual([]);
+    expect(p.snap()).toMatchObject({ text: 'my draft', waiting: false, images: [pngNamed('late')] });
+    expect(p.errors).toEqual([SAID]);
+    await p.c.submit();
+    expect(p.sent('turn.submit')).toHaveLength(1);
+  });
+
+  it('gets none of the words of a paste for the edit, as it gets none that were typed there', async () => {
+    const p = composer();
+    p.c.divert(async () => {});
+    p.c.type('question one');
+    let clipboard: (files: File[]) => void = () => {};
+    const paste = new Promise<File[]>((resolve) => (clipboard = resolve));
+    const pasted = p.c.attachPasted(paste, (now) => ({ value: `${now} pasted`, caret: 0 }));
+    p.c.divert(undefined);
+    p.c.fill({ text: 'my draft', images: [] }, { replace: true });
+    clipboard([]);
+    await pasted;
+    expect(p.snap().text).toBe('my draft');
+  });
+});
+
 describe('an Enter that waits for pictures', () => {
   /** A box whose files are read when the test says, with words, a picture already in it and one on its way. */
   async function waiting(o: Parameters<typeof composer>[0] = {}) {

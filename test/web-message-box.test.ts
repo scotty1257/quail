@@ -603,6 +603,62 @@ describe('a composer the owner has left', () => {
     expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
   });
 
+  /** Conversation a, left with an edit open and a picture for it being read, and come back to; `read` ends that. */
+  function backFromEdit() {
+    const errors: string[] = [];
+    const sent: unknown[] = [];
+    let read: (data: string) => void = () => {};
+    const deps = {
+      onError: (m: string) => errors.push(m),
+      request: async (method: string, params: { text?: string; images?: string[] }) => {
+        if (method === 'turn.submit') sent.push([params.text, params.images]);
+        return {};
+      },
+    };
+    const a = composer('a', { ...deps, readFile: () => new Promise((resolve) => (read = resolve)) });
+    a.c.type('my draft');
+    a.c.divert(async () => {});
+    a.c.fill({ text: 'question one', images: [] }, { replace: true });
+    const attaching = a.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+    a.leave();
+    const finish = async () => {
+      read('iVBORw0KGgoPNG');
+      await attaching;
+    };
+    return { errors, sent, back: composer('a', deps), read: finish };
+  }
+
+  it.each([
+    ['holds an Enter that waits there', true],
+    ['holds one pressed as it comes', false],
+  ])('left with a picture for an edit being read gets it in the draft, and %s, once', async (_what, waits) => {
+    const { errors, sent, back, read } = backFromEdit();
+    const sending = waits ? back.c.submit() : undefined;
+    await read();
+    await (sending ?? back.c.submit());
+    expect(sent).toEqual([]);
+    expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
+    expect(errors).toEqual([expect.stringContaining('a picture you added while editing is now part of it')]);
+    await back.c.submit();
+    expect(sent).toEqual([['my draft', ['iVBORw0KGgoPNG']]]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('left with a picture for an edit being read sends another edit made there meanwhile', async () => {
+    const { errors, sent, back, read } = backFromEdit();
+    const edits: string[] = [];
+    back.c.divert(
+      async (text) => void edits.push(text),
+      () => {},
+    );
+    back.c.fill({ text: 'question one, better', images: [] }, { replace: true });
+    const sending = back.c.submit();
+    await read();
+    await sending;
+    expect(edits).toEqual(['question one, better']);
+    expect([sent, errors]).toEqual([[], []]);
+  });
+
   describe('whose picture is refused', () => {
     afterEach(() => vi.useRealTimers());
 
