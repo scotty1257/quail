@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
 import { type Sender as MessageSender, type Readied, readyMessage, visionRefusal } from '../agent/ready';
+import { shownInstead } from '../agent/request';
 import { type RefusalReason, STOPPED_BEFORE_SENT, titleFromText, userTurns } from '../agent/revise';
 import {
   type AgentEvent,
@@ -631,7 +632,7 @@ export class SessionHost {
       }
     };
     const turn = this.newTurn(live);
-    turn.done = this.runTurn(live, turn, { text: '', line: name, label: name }, gather);
+    turn.done = this.runTurn(live, turn, { text: '', label: name }, gather);
   }
 
   private snapshot(live: Live): Served {
@@ -1393,7 +1394,7 @@ export class SessionHost {
         const hooked = await live.session.promptHook(ready.text, stop.signal);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
-        const sent = { unread: o?.unread, label: o?.label, pins: o?.pins, notAttached };
+        const sent = { unread: o?.unread, typedLine: o?.typedLine, label: o?.label, pins: o?.pins, notAttached };
         const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
         const send = () => {
           this.release(live, stop);
@@ -1759,8 +1760,9 @@ export class SessionHost {
    */
   private async runTurn(live: Live, turn: RunningTurn, input: Input, gather?: () => Promise<string>): Promise<void> {
     const { text, hooked, spoken, line, waited } = input;
-    // A command is shown as it was typed, however long it waited, also by a retry (StoredMessage.label).
-    const label = input.label ?? line;
+    // A command's message says what was typed for it, however long it waited; one sent again brings that with it.
+    const typedLine = input.typedLine ?? line;
+    const instead = shownInstead({ ...input, typedLine });
     const { turnId } = turn;
     const { session } = live;
     cancelCapture(session.id);
@@ -1771,14 +1773,14 @@ export class SessionHost {
     if (input.read) session.egress.note(input.read);
     if (input.pins?.model) await session.learnWhereModelsRun(turn.controller.signal);
     const { unpin, kept } = pinForTurn(session, input.pins ?? {});
-    const shown = label ?? pipedAlone(text) ?? text;
+    const shown = instead ?? pipedAlone(text) ?? text;
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
     if (kept && !turn.controller.signal.aborted) this.emitEvent(live, turnId, { type: 'notice', text: kept });
     // The model this turn answers with, when the command that started it names one.
     this.contextChanged(live);
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
     // client heard of that before the model's first step ended, and it sat in the list as untitled until then.
-    const firstTitle = session.title === null ? titleFromText(label ?? text) : null;
+    const firstTitle = session.title === null ? titleFromText(instead ?? text) : null;
     if (firstTitle) this.statusChanged(live, { title: firstTitle });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     let queued: true | undefined;
@@ -1802,7 +1804,7 @@ export class SessionHost {
           ...(spoken ? { spoken } : {}),
           ownWords: ready.ownWords,
           unread: input.unread,
-          ...optional({ label, line, waited }),
+          ...optional({ label: input.label, typedLine, waited }),
         });
         for await (const event of events) {
           turn.call = runningAfter(event, turn.call);

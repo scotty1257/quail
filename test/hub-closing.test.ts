@@ -724,11 +724,15 @@ describe('queueToSave and savedQueue', () => {
   it('keep everything a message was queued with, but hook answers, which are asked for again', () => {
     const typed: Input = { id: 'a', text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
     const pins = { model: 'big', think: true };
-    const written = { label: '/standup', pins, read: 'read .env' };
-    const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', ...written };
+    const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', pins, read: 'read .env' };
+    const again: Input = { id: 'd', text: 'Quail wrote this.', typedLine: '/standup', pins };
+    const briefing: Input = { id: 'e', text: 'Quail wrote this.', typedLine: '', label: "Today's briefing" };
+    const now = 'Quail wrote this. Now.';
+    const edited: Input = { id: 'f', text: now, ownWords: now, typedLine: '/standup\nNow' };
     const retried: Input = { id: 'c', text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'] };
     const retry: Input = { ...retried, hooked: {} as never, heldWith: Symbol('held'), kept: true };
-    expect(savedQueue(queueToSave([typed, command, retry]))).toEqual([typed, command, retried]);
+    const kept = [typed, command, again, briefing, edited];
+    expect(savedQueue(queueToSave([...kept, retry]))).toEqual([...kept, retried]);
     expect(queueToSave([])).toBeNull();
     expect(savedQueue(null)).toEqual([]);
   });
@@ -742,7 +746,7 @@ describe('queueToSave and savedQueue', () => {
 
   it.each([true, false, 'low', 'medium', 'high'] as const)('keep a command that asks for think: %s', (think) => {
     const pins = { model: 'big', think };
-    const command: Input = { id: 'a', text: 'Plan it.', line: '/plan-it', label: '/plan-it', pins };
+    const command: Input = { id: 'a', text: 'Plan it.', line: '/plan-it', pins };
     expect(savedQueue(queueToSave([command]))).toEqual([command]);
   });
 
@@ -763,6 +767,11 @@ describe('queueToSave and savedQueue', () => {
       JSON.stringify([{ id: 'a', text: 'hi', attached: 'hi @a', ownWords: 'hi @a', unread: 7 }]),
     );
     expect(read).toEqual({ id: 'a', text: 'hi', attached: 'hi @a' });
+  });
+
+  it('a typed line that cannot be read says that nothing was typed, not that all of it was', () => {
+    const [read] = savedQueue(JSON.stringify([{ id: 'a', text: 'wrote', ownWords: 'wrote', typedLine: 7 }]));
+    expect(read).toEqual({ id: 'a', text: 'wrote', ownWords: 'wrote', typedLine: '' });
   });
 
   it('what is not a queued message is left out', () => {

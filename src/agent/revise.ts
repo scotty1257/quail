@@ -3,9 +3,9 @@ import { namedPaths, pipedAlone, splitInput, stripContext } from '../attachments
 import { firstMessageTitle } from '../interaction/text';
 import { readPins, type TurnPins } from '../interaction/turnpins';
 import { traitsByName } from '../tools/registry';
-import { editedText } from './editedinput';
+import { editedText, typedAfterEdit } from './editedinput';
 import { isHarnessMessage, isOwnerMessage } from './kind';
-import { type StoredMessage, shownText } from './request';
+import { commandLine, type StoredMessage, shownText } from './request';
 import { ranTool } from './storedcall';
 import { wasDeclined } from './toolcall';
 
@@ -45,6 +45,8 @@ export interface UserTurn {
   own?: boolean;
   /** Paths in `text` that aren't the owner's. */
   unread?: string[];
+  /** What the owner typed for `text`, when they didn't write it, or not all of it (StoredMessage.typedLine). */
+  typedLine?: string;
   /**
    * The stored words, when `text` was piped in and nothing was typed: what a retry sends in place of `text`, so that it
    * still counts as piped (pipedAlone).
@@ -52,6 +54,8 @@ export interface UserTurn {
   piped?: string;
   /** What a transcript shows for it in place of a prompt quail wrote (StoredMessage.label). */
   label?: string;
+  /** The slash command it stands for, which a transcript shows in its place (commandLine). */
+  command?: string;
   /** The model and thinking the command that wrote it named (StoredMessage.pins). */
   pins?: TurnPins;
 }
@@ -65,8 +69,9 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
   messages.forEach((m, index) => {
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
-    const { ownWords, unread, label } = m as StoredMessage;
+    const { ownWords, unread, typedLine, label } = m as StoredMessage;
     const pins = readPins((m as StoredMessage).pins);
+    const command = commandLine(m as StoredMessage);
     const shown = stripContext(m.content);
     const alone = typeof ownWords === 'string' ? pipedAlone(ownWords) : undefined;
     const own = typeof ownWords === 'string' && alone === undefined;
@@ -78,8 +83,10 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
       ...(m.images?.length ? { images: m.images } : {}),
       ...(own ? { own } : {}),
       ...(unread?.length ? { unread } : {}),
+      ...(typeof typedLine === 'string' ? { typedLine } : {}),
       ...(alone !== undefined ? { piped: ownWords } : {}),
       ...(label ? { label } : {}),
+      ...(command ? { command } : {}),
       ...(pins ? { pins } : {}),
     });
   });
@@ -125,6 +132,8 @@ export interface Revision {
   own: boolean;
   /** Paths in `text` that are not to be read even so. */
   unread: string[];
+  /** What counts as typed of `text`, to keep with it (StoredMessage.typedLine); absent when `own` says it all. */
+  typedLine?: string;
 }
 
 /** What the analysis reads of a conversation (its View). */
@@ -210,10 +219,12 @@ export function planRevision(
     // The same message again: whoever's words it was, with the same paths left unread.
     const unread = turn.unread ?? [];
     const own = turn.own === true || turn.piped !== undefined;
-    return { ok: true, action: ask.action, turn, later, text: turn.piped ?? turn.text, own, unread };
+    const { typedLine } = turn;
+    return { ok: true, action: ask.action, turn, later, text: turn.piped ?? turn.text, own, unread, typedLine };
   }
   const text = editedText(turn, (ask.text ?? '').trim());
-  return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text) };
+  const typedLine = typedAfterEdit(turn, text);
+  return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text), typedLine };
 }
 
 /**

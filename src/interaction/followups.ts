@@ -30,10 +30,8 @@ export interface Followup {
   images?: string[];
   /** The owner's own words in the message (StoredMessage.ownWords). */
   ownWords?: string;
-  /** The slash command that wrote `text`: a search for it is planned from this, never from the text. */
-  line?: string;
-  /** What the saved conversation shows for a prompt a command wrote (StoredMessage.label). */
-  label?: string;
+  /** The slash command that wrote `text` (StoredMessage.typedLine): a search for it is planned from this alone. */
+  typedLine?: string;
   /** Paths in those words that aren't the owner's (StoredMessage.unread). */
   unread?: string[];
   /** What those words name that did not go with it (PreparedMessage), to say under the message once it starts. */
@@ -48,8 +46,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  const { display, typed, images, ownWords, unread, notAttached, line, label, model, think } = f;
-  return { display, typed, images, ownWords, unread, notAttached, line, label, model, think };
+  const { display, typed, images, ownWords, unread, notAttached, typedLine, model, think } = f;
+  return { display, typed, images, ownWords, unread, notAttached, typedLine, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;

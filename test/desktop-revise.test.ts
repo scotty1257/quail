@@ -347,7 +347,7 @@ describe('session.revise', () => {
     const message = saved?.messages.find((m) => m.role === 'user') as StoredMessage | undefined;
     expect(message?.content.endsWith(`\n\n${fixed}`)).toBe(true);
     expect(message?.ownWords).toBeDefined();
-    expect(typedWords(message?.ownWords)).toBe('');
+    expect(typedWords(message ?? {})).toBe('');
     expect(saved?.title).toBeNull();
   });
 

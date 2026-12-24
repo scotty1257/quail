@@ -157,10 +157,11 @@ type ReadyMessage = { send: () => void; stop?: AbortSignal };
 async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMessage | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
   const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
+  const typedLine = plan.typedLine === undefined ? undefined : { typedLine: plan.typedLine };
   // The same message again is shown as it was, and runs on what its command names; an edit's new text is the owner's.
   const label = plan.action === 'retry' ? plan.turn.label : undefined;
   const pins = plan.action === 'retry' ? retryPins(plan.turn, host.session().cwd) : undefined;
-  const opts = { ...images, ...own, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
+  const opts = { ...images, ...own, ...typedLine, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
   if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }
@@ -170,8 +171,8 @@ async function readyToSend(host: CommandHost, plan: Revision): Promise<ReadyMess
  * that is gone would fail every retry after the file was corrected. When the command itself is gone, only the thinking
  * stays: no file names the model any more.
  */
-const retryPins = ({ label, pins }: UserTurn, cwd: string) =>
-  readPins((label && pinsNow(label, cwd)) || { think: pins?.think });
+const retryPins = ({ command, pins }: UserTurn, cwd: string) =>
+  readPins((command && pinsNow(command, cwd)) || { think: pins?.think });
 
 /** `the message after it` or `the 3 messages after it`. */
 const after = (n: number) => (n === 1 ? 'the message after it' : `the ${n} messages after it`);

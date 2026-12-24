@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import type { Session } from '../../agent/session';
 import type { ContextBreakdown } from '../../interaction/contextview';
 import type { ViewerShown } from '../../interaction/slash';
-import type { TurnPins } from '../../interaction/turnpins';
+import type { SendAgain } from '../../interaction/slash/host';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
 import type { Followup } from '../followups';
@@ -67,7 +67,7 @@ export interface SlashContext {
    */
   prepareSend: (
     text: string,
-    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins },
+    opts?: SendAgain,
   ) => Promise<{ send: () => void; giveUp?: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;

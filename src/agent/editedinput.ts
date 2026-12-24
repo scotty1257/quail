@@ -1,3 +1,4 @@
+import { diffArrays } from 'diff';
 import { inputBlock, pipedAlone, splitInput, untypedBlock } from '../attachments';
 import type { UserTurn } from './revise';
 
@@ -23,6 +24,52 @@ export function editedText(turn: UserTurn, text: string): string {
   const around = linesAround(text, piped);
   if (around === undefined) return sharesWords(piped, text) ? untypedBlock(text) : text;
   return around ? around + inputBlock(piped) : untypedBlock(piped);
+}
+
+/**
+ * What counts as typed of an edited message whose old text the owner didn't write, or not all of it (typedLine): the
+ * line they typed for it, what is left of earlier edits, and what this one adds. The rest came from a command file, its
+ * commands' output or a calendar, and stays nobody's words. Undefined when nothing of the old text is left, and for any
+ * other message: then the text itself says what was typed.
+ */
+export function typedAfterEdit({ text: before, typedLine }: UserTurn, text: string): string | undefined {
+  if (typedLine === undefined || !sharesWords(before, text)) return undefined;
+  const [line, ...earlier] = typedLine.split('\n');
+  const kept = earlier.filter((passage) => text.includes(passage));
+  return [line, ...kept, ...added(before, text)].filter(Boolean).join('\n');
+}
+
+/** A word, as WORD has it, or one sign: what an edit is compared by. */
+const TOKEN = new RegExp(`${WORD.source}|\\S`, 'gu');
+
+/**
+ * How much comparing two texts may cost, in steps of the diff: well under half a second. An edit that needs more is a
+ * new text in all but name.
+ */
+const DIFF_BUDGET = 4_000_000;
+
+/**
+ * The passages of `text` that aren't in `before`, in their order. None when the two are too different to compare: too
+ * little counts as typed then, never too much.
+ */
+function added(before: string, text: string): string[] {
+  const old = before.match(TOKEN) ?? [];
+  const now = [...text.matchAll(TOKEN)].map((m) => ({ token: m[0], from: m.index, to: m.index + m[0].length }));
+  const shorter = Math.max(1, Math.min(old.length, now.length));
+  const parts = diffArrays(
+    old,
+    now.map((t) => t.token),
+    { maxEditLength: Math.max(Math.sqrt(DIFF_BUDGET), DIFF_BUDGET / shorter) },
+  );
+  const passages: string[] = [];
+  let at = 0;
+  for (const part of parts ?? []) {
+    if (part.removed) continue;
+    const from = at;
+    at += part.value.length;
+    if (part.added) passages.push(text.slice(now[from].from, now[at - 1].to));
+  }
+  return passages.filter((passage) => /[\p{L}\p{N}]/u.test(passage));
 }
 
 /** What was piped into a message, alone or after typed words, as the message holds it; undefined when nothing was. */

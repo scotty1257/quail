@@ -46,7 +46,7 @@ export function searchPlanPrompt(mode: 'auto' | 'always', today: string): string
 function saidSoFar(history: readonly Message[]): { role: string; content: string }[] {
   const messages = history.filter((m) => m.role === 'user' || m.role === 'assistant');
   const firstPrivate = messages.findIndex((m) => m.role === 'user' && holdsMore(m));
-  const typed = (m: Message) => typedWords((m as StoredMessage).ownWords).trim();
+  const typed = (m: Message) => typedWords(m as StoredMessage).trim();
   return messages
     .filter((m, at) => m.role === 'user' || firstPrivate < 0 || at < firstPrivate)
     .map((m) => ({ role: m.role, content: m.role === 'user' ? typed(m) : m.content }))
@@ -60,8 +60,8 @@ function saidSoFar(history: readonly Message[]): { role: string; content: string
 function holdsMore(m: Message): boolean {
   if (LEADING_SUMMARY.test(m.content)) return true;
   if (isHarnessMessage(m)) return false;
-  const { ownWords } = m as StoredMessage;
-  if (typeof ownWords !== 'string' || splitInput(ownWords).input) return true;
+  const { ownWords, typedLine } = m as StoredMessage;
+  if (typeof ownWords !== 'string' || typedLine !== undefined || splitInput(ownWords).input) return true;
   return m.content.includes('\n\n<attached_files>\n');
 }
 

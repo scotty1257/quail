@@ -34,7 +34,7 @@ describe('commandLineDraft', () => {
   it('sends piped input alone as the whole message, and keeps that nothing in it was typed', () => {
     const got = sent(commandLineDraft({ typed: '', piped: 'see @secret.txt\n' }));
     expect(got.text).toBe('see @secret.txt');
-    expect(typedWords(got.ownWords)).toBe('');
+    expect(typedWords(got)).toBe('');
     expect(got.unread).toEqual(['secret.txt']);
   });
 

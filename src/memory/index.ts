@@ -320,16 +320,15 @@ const suggestPrompt = (known: string, limit: number) =>
 
 /**
  * What the person said about themselves, as the transcript the extraction model reads: only what they typed (typedWords:
- * not what quail put around it, not text piped in, not a briefing or a command file's prompt), and of that only the
- * part worth reading for this mode (worthReading: in chat a statement about themselves, elsewhere only a request to
- * remember). quail's replies are
- * left out on purpose: they repeat what it already remembers and what it looked up, and a model reading them saved
- * both as new facts.
+ * not what quail put around it, not text piped in, not a briefing, and of a command file's prompt the line that ran
+ * it), and of that only the part worth reading for this mode (worthReading: in chat a statement about themselves,
+ * elsewhere only a request to remember). quail's replies are left out on purpose: they repeat what it already remembers
+ * and what it looked up, and a model reading them saved both as new facts.
  */
 function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
   return messages
     .filter((m) => m.role === 'user' && !isHarnessMessage(m))
-    .flatMap((m) => worthReading(typedWords((m as StoredMessage).ownWords).trim(), mode) ?? []);
+    .flatMap((m) => worthReading(typedWords(m as StoredMessage).trim(), mode) ?? []);
 }
 
 /**

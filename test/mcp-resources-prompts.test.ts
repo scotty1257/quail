@@ -422,7 +422,7 @@ describe('typing an MCP prompt command', () => {
     const host = fakeHost();
     await runSlash('/fake:greet bob', host);
     const line = '/fake:greet bob';
-    const typed = { display: line, typed: line, line, label: line };
+    const typed = { display: line, typed: line, typedLine: line };
     const [place] = vi.mocked(host.enqueue).mock.calls[0];
     expect(place).toMatchObject({ ...typed, readying: { waitsFor: 'command' } });
     expect(host.settle).toHaveBeenCalledWith(place, { ...typed, text: 'Say hello to bob.' });

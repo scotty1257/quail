@@ -54,9 +54,9 @@ export interface TurnOptions {
   unread?: string[];
   /** What those words name that did not go with the message, said under it. */
   notAttached?: string;
-  /** The slash command the owner typed, when a command file, a skill or a server's prompt is the message. */
-  line?: string;
-  /** What the saved conversation and its title show for a prompt a command wrote (StoredMessage.label). */
+  /** What the owner typed for text they didn't write, or did not write all of (StoredMessage.typedLine). */
+  typedLine?: string;
+  /** What the saved conversation and its title show for a prompt of quail's own, sent again (StoredMessage.label). */
   label?: string;
 }
 
@@ -321,7 +321,7 @@ export function useTurn({
         ...(opts.hooked ? { hooked: opts.hooked } : {}),
         ownWords: opts.ownWords,
         unread: opts.unread,
-        line: opts.line,
+        typedLine: opts.typedLine,
         ...(opts.label ? { label: opts.label } : {}),
       })) {
         switch (ev.type) {

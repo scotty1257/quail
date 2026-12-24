@@ -205,7 +205,7 @@ function numberedMessages(turns: UserTurn[]): string {
 }
 
 /** A message's words as the transcript shows them: a command as it was typed, not what it stands for. */
-const asShown = (turn: UserTurn) => turn.label ?? turn.text;
+const asShown = (turn: UserTurn) => turn.label ?? turn.command ?? turn.text;
 
 /** The first line of `text`, cut to `max` characters. */
 function oneLine(text: string, max: number): string {

@@ -30,6 +30,20 @@ export interface ModelChoices {
   select: (value: string) => void;
 }
 
+/** What goes with the message of a retry or an edit (CommandHost.prepare). */
+export interface SendAgain {
+  images?: string[];
+  /** The text is the owner's, so what it names is attached, less `unread`; without it nothing is. */
+  own?: boolean;
+  unread?: string[];
+  /** What they typed for text they didn't write, or not all of, to keep with the message (StoredMessage.typedLine). */
+  typedLine?: string;
+  /** What the transcript shows for a prompt of quail's own (StoredMessage.label), which a retry keeps. */
+  label?: string;
+  /** The model and thinking its command names, for that turn alone. */
+  pins?: TurnPins;
+}
+
 /**
  * What a slash command can ask of the front end running it. The terminal implements it over Ink (src/ui/slash.ts),
  * the session hub over the protocol (prompts become prompt.requested, output command.output). Commands never touch
@@ -101,15 +115,7 @@ export interface CommandHost {
    * `stop` is aborted when the owner stops the message once it is ready. A command that has changed nothing yet gives
    * it up. One that has goes on, and `send` starts the turn as a stopped one.
    */
-  prepare?(
-    text: string,
-    /**
-     * `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. `label`:
-     * what the transcript shows for text quail wrote (StoredMessage.label), which a retry keeps. `pins`: the model and
-     * thinking its command named, for that turn alone.
-     */
-    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins },
-  ): Promise<{ send: () => void; stop?: AbortSignal } | { refused: string }>;
+  prepare?(text: string, opts?: SendAgain): Promise<{ send: () => void; stop?: AbortSignal } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
    * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.

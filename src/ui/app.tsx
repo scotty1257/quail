@@ -8,6 +8,7 @@ import {
   type VisionCheck,
   visionRefusal,
 } from '../agent/ready';
+import { shownInstead } from '../agent/request';
 import { STOPPED_BEFORE_SENT } from '../agent/revise';
 import { type ApprovalAnswer, blockedByHook, type PromptHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
@@ -18,7 +19,8 @@ import type { ContextBreakdown } from '../interaction/contextview';
 import { editRefusal, routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
-import { readyOn, type TurnPins } from '../interaction/turnpins';
+import type { SendAgain } from '../interaction/slash/host';
+import { readyOn } from '../interaction/turnpins';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
@@ -504,13 +506,10 @@ export function App({
    * among those that wait, as `send` gives one, until it is sent or given up: the command still has the files to put
    * back and the conversation to cut.
    */
-  async function prepareSend(
-    v: string,
-    o: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins } = {},
-  ) {
+  async function prepareSend(v: string, o: SendAgain = {}) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
-    const { label, unread, pins } = o;
+    const { label, typedLine, unread, pins } = o;
     const readying: Readying = { waitsFor: undefined, stop: new AbortController(), again: true };
     const { signal } = readying.stop;
     const place: Followup = { text: v, readying };
@@ -546,8 +545,9 @@ export function App({
     const send = () => {
       queue.current.settle(place, undefined);
       const { text, images, ownWords, notAttached } = ready;
-      const display = label ?? ready.display;
-      void runTurn(text, { display, images, hooked, ownWords, unread, notAttached, label, ...pins });
+      const display = shownInstead({ label, typedLine, ownWords }) ?? ready.display;
+      const words = { ownWords, unread, typedLine, label };
+      void runTurn(text, { display, images, hooked, ...words, notAttached, ...pins });
     };
     return { send, giveUp: () => void settle(place) };
   }

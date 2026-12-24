@@ -54,35 +54,74 @@ const config = (): Config => ({
 const LINES = ['/news quails', '/digest today'];
 const PLANNED = LINES.map((line) => `Latest message: ${line}`);
 
+/** The terminal app on a chat of its own, driven by keys. */
+function terminal() {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+  Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+  Object.assign(stdout, { columns: 100, rows: 40 });
+  let screen = '';
+  watchWrites(stdout, (chunk) => {
+    screen = chunk.replace(/\x1b\[[0-9;]*m/g, '');
+  });
+  const session = createSession({ config: config(), mode: 'chat', cwd: tempDir('command-search'), model: 'small' });
+  const app = render(createElement(App, { session, version: 'test', showBanner: false }), {
+    stdin,
+    stdout,
+    debug: true,
+    patchConsole: false,
+    exitOnCtrlC: false,
+  });
+  const shows = (text: string) => vi.waitFor(() => expect(screen).toContain(text), { timeout: 10_000 });
+  return {
+    shows,
+    /** Types a line, waits until the prompt box has it, and presses Enter. */
+    async type(line: string) {
+      await vi.waitFor(() => expect(screen).not.toBe(''));
+      stdin.push(line);
+      await shows(line.trim());
+      stdin.push('\r');
+    },
+    /** Waits until the model has answered `turns` messages and the prompt takes the next one. */
+    async idle(turns: number) {
+      const answered = () => fake.requests.filter((r) => !isPlanner(r)).length;
+      await vi.waitFor(() => expect(answered()).toBe(turns), { timeout: 10_000 });
+      // The banner says how to interrupt too, so only what is under the answer counts.
+      const under = () => screen.split('the answer').slice(1).at(-1);
+      await vi.waitFor(() => expect(under()).not.toMatch(/esc to interrupt/i), { timeout: 10_000 });
+    },
+    close: () => app.unmount(),
+  };
+}
+
+/** A page connected to the hub. */
+function client(hub: SessionHub) {
+  const frames: Frame[] = [];
+  const page = hub.attach({ send: (f) => frames.push(f) });
+  let asked = 0;
+  return {
+    async ask(method: string, params: object) {
+      const requestId = `r${++asked}`;
+      await page.handle({ kind: 'request', requestId, method, params } as Extract<Frame, { kind: 'request' }>);
+      const reply = frames.find((f) => f.kind === 'reply' && f.requestId === requestId);
+      return (reply as { result?: { sessionId?: string } } | undefined)?.result;
+    },
+    async ended(turns: number) {
+      const ended = () => frames.filter((f) => f.kind === 'event' && f.controller?.kind === 'turn.ended').length;
+      await vi.waitFor(() => expect(ended()).toBe(turns), { timeout: 10_000 });
+    },
+  };
+}
+
 describe('a search for a command or a skill is planned from the line that was typed', () => {
   it('in the terminal', async () => {
-    const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
-    Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
-    const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
-    Object.assign(stdout, { columns: 100, rows: 40 });
-    let screen = '';
-    watchWrites(stdout, (chunk) => {
-      screen = chunk.replace(/\x1b\[[0-9;]*m/g, '');
-    });
-    const shows = (text: string) => vi.waitFor(() => expect(screen).toContain(text), { timeout: 10_000 });
-    for (const line of LINES) {
-      const session = createSession({ config: config(), mode: 'chat', cwd: tempDir('command-search'), model: 'small' });
-      const app = render(createElement(App, { session, version: 'test', showBanner: false }), {
-        stdin,
-        stdout,
-        debug: true,
-        patchConsole: false,
-        exitOnCtrlC: false,
-      });
+    for (const [i, line] of LINES.entries()) {
+      const t = terminal();
       try {
-        await vi.waitFor(() => expect(screen).not.toBe(''));
-        stdin.push(line);
-        await shows(line);
-        stdin.push('\r');
-        await shows('the answer');
+        await t.type(line);
+        await t.idle(i + 1);
       } finally {
-        app.unmount();
-        screen = '';
+        t.close();
       }
     }
     expect(planned()).toEqual(PLANNED);
@@ -93,24 +132,68 @@ describe('a search for a command or a skill is planned from the line that was ty
     const root = realpathSync(tempDir('command-search-root'));
     const hub = new SessionHub({ config: config(), roots: [root] });
     try {
-      for (const [i, line] of LINES.entries()) {
-        const frames: Frame[] = [];
-        const page = hub.attach({ send: (f) => frames.push(f) });
-        const ask = async (requestId: string, method: string, params: object) => {
-          await page.handle({ kind: 'request', requestId, method, params } as Extract<Frame, { kind: 'request' }>);
-          const reply = frames.find((f) => f.kind === 'reply' && f.requestId === requestId);
-          return (reply as { result?: { sessionId?: string } } | undefined)?.result;
-        };
-        const sessionId = (await ask(`open${i}`, 'session.open', { cwd: root, mode: 'chat' }))?.sessionId;
-        await ask(`run${i}`, 'command.invoke', { sessionId, line });
-        const ended = () => frames.some((f) => f.kind === 'event' && f.controller?.kind === 'turn.ended');
-        await vi.waitFor(() => expect(ended()).toBe(true), { timeout: 10_000 });
+      for (const line of LINES) {
+        const page = client(hub);
+        const sessionId = (await page.ask('session.open', { cwd: root, mode: 'chat' }))?.sessionId;
+        await page.ask('command.invoke', { sessionId, line });
+        await page.ended(1);
       }
     } finally {
       await hub.closeAll();
     }
     expect(planned()).toEqual(PLANNED);
   }, 30_000);
+});
+
+/** What the planner is shown for /news, sent again and then edited, and for the message after that. */
+const AGAIN = [
+  'Latest message: /news quails',
+  'Latest message: /news quails',
+  'Latest message: /news quails\nand cranes',
+  'Conversation so far:\nuser: /news quails\nand cranes\n\nLatest message: thanks',
+];
+const EXPANDED = 'Tell me the news about quails.\nbuild-key-7';
+
+describe('a search for a command that is sent again or edited is planned from the typed line too', () => {
+  it('in the terminal', async () => {
+    const t = terminal();
+    try {
+      await t.type('/news quails');
+      await vi.waitFor(() => expect(planned()).toHaveLength(1), { timeout: 10_000 });
+      await t.idle(1);
+      await t.type('/retry');
+      await t.idle(2);
+      await t.type('/edit');
+      await t.shows('Editing message 1');
+      await t.type(' and cranes');
+      await t.idle(3);
+      await t.type('thanks');
+      await t.idle(4);
+    } finally {
+      t.close();
+    }
+    expect(planned()).toEqual(AGAIN);
+  }, 60_000);
+
+  it('from a page', async () => {
+    const root = realpathSync(tempDir('command-search-again'));
+    const hub = new SessionHub({ config: config(), roots: [root] });
+    try {
+      const page = client(hub);
+      const sessionId = (await page.ask('session.open', { cwd: root, mode: 'chat' }))?.sessionId;
+      await page.ask('command.invoke', { sessionId, line: '/news quails' });
+      await page.ended(1);
+      await page.ask('session.revise', { sessionId, action: 'retry' });
+      await page.ended(2);
+      await page.ask('session.revise', { sessionId, action: 'edit', turn: 1, text: `${EXPANDED} and cranes` });
+      await page.ended(3);
+      await page.ask('turn.submit', { sessionId, text: 'thanks' });
+      await page.ended(4);
+    } finally {
+      await hub.closeAll();
+    }
+    expect(planned()).toEqual(AGAIN);
+  }, 60_000);
 });
 
 it('a search for an API client’s message is planned from that message', async () => {

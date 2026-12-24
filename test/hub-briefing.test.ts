@@ -97,6 +97,16 @@ describe("today's briefing while it gathers its data", () => {
     expect(page.controllers('turn.started')).toHaveLength(2);
   });
 
+  it('is saved as something nobody typed, so no search is planned from its name', async () => {
+    const { page, sessionId } = await openBriefing();
+    fake.script = [{ content: 'Good morning.' }];
+    gathered.resolve('BRIEFING DATA');
+    await ended(page);
+    const sent = store.loadSessionById(sessionId)?.messages.find((m) => m.role === 'user');
+    expect(sent).toMatchObject({ typedLine: '' });
+    expect(sent).not.toHaveProperty('ownWords');
+  });
+
   it('stops at once, asks the model nothing, and stays stopped when the data comes after all', async () => {
     const { page, sessionId } = await openBriefing();
     expect(await page.result('turn.interrupt', { sessionId })).toEqual({ interrupted: true });

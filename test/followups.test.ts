@@ -5,7 +5,7 @@ describe('follow-up queue', () => {
   it('runs a follow-up with the images, command line, model and think setting it was typed with', () => {
     const q = new FollowupQueue();
     q.push({ text: 'what is this?', display: 'what is this?  📎 a.png', images: ['/tmp/a.png'] });
-    q.push({ text: 'review body', display: '/review', line: '/review', model: 'big:9b', think: true });
+    q.push({ text: 'review body', display: '/review', typedLine: '/review', model: 'big:9b', think: true });
     const turn = vi.fn();
     const shell = vi.fn();
     expect(drainNext(q, { turn, shell })).toBe(true);
@@ -19,7 +19,7 @@ describe('follow-up queue', () => {
     expect(turn).toHaveBeenLastCalledWith('review body', {
       display: '/review',
       images: undefined,
-      line: '/review',
+      typedLine: '/review',
       model: 'big:9b',
       think: true,
     });

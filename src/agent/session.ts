@@ -158,6 +158,7 @@ import {
   type StoredMessage,
   sameFor,
   sending,
+  shownInstead,
 } from './request';
 import { restartableServer, restartNotice } from './restart';
 import { titleFrom, titleFromText, touchedPlan } from './revise';
@@ -278,8 +279,8 @@ type MessageOptions = TurnOptions & {
   unread?: string[];
   /** What the transcript and title show in place of a prompt quail wrote (StoredMessage.label). */
   label?: string;
-  /** What the owner typed for a prompt they didn't write: the slash command that ran a command file or a skill. */
-  line?: string;
+  /** What the owner typed for text they didn't write, or did not write all of (StoredMessage.typedLine). */
+  typedLine?: string;
   /** Where the message waited until this turn, noted as being sent until the conversation is saved with it. */
   waited?: Waited;
 };
@@ -290,21 +291,21 @@ export interface TurnWords {
   typed: string;
   /**
    * Plans a web search, whose query leaves the machine: only what they typed. Such a prompt can hold a file or a
-   * command's output, so for one it is the slash command, and nothing when the caller doesn't say what was typed.
+   * command's output, so for one it is the slash command and what an edit added (typedWords), and nothing when the
+   * caller doesn't say what was typed.
    */
   searchable: string;
   /** What a transcript shows for the message, which its checkpoint is named by. */
   shown: string;
 }
 
-function turnWords(
-  input: string,
-  { ownWords, line, label }: Pick<MessageOptions, 'ownWords' | 'line' | 'label'>,
-): TurnWords {
-  const shown = label ?? input;
-  if (ownWords === undefined) return { typed: input, searchable: line ?? '', shown };
-  const typed = typedWords(ownWords);
-  return { typed, searchable: typed, shown };
+function turnWords(input: string, words: Pick<MessageOptions, 'ownWords' | 'typedLine' | 'label'>): TurnWords {
+  const { ownWords } = words;
+  return {
+    typed: ownWords === undefined ? input : typedWords({ ownWords }),
+    searchable: typedWords(words),
+    shown: shownInstead(words) ?? input,
+  };
 }
 
 /** See Session.compact. */
@@ -318,6 +319,10 @@ function ownersMessage(content: string, opts: MessageOptions): StoredMessage {
   // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
   const message: StoredMessage = { role: 'user', kind: 'owner', content, at: Date.now() };
   if (opts.ownWords !== undefined) message.ownWords = opts.ownWords;
+  // Text that isn't the owner's always says what they typed for it, if only that it was nothing: an edit goes by that,
+  // and a message with neither is from before quail kept the line.
+  const typedLine = opts.typedLine ?? (opts.ownWords === undefined ? '' : undefined);
+  if (typedLine !== undefined) message.typedLine = typedLine;
   if (opts.unread?.length) message.unread = opts.unread;
   if (opts.label) message.label = opts.label;
   if (opts.images?.length) message.images = opts.images;

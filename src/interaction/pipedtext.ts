@@ -84,12 +84,15 @@ export function splitInput(text: string): { owned: string; input: string } {
 }
 
 /**
- * What the owner typed of a message, from the words stored with it (StoredMessage.ownWords): the only part that memory,
- * the summaries it recalls and a title may take as said by them. Nothing for text that was piped in, and nothing for a
- * message without stored words, which quail or a repository wrote (a briefing, a command file).
+ * What the owner typed of a message, from the words stored with it (StoredMessage): the only part that a web search,
+ * memory and the summaries it recalls may take as said by them. For text that a command file, a skill or a server's
+ * prompt wrote it is the line they typed for it, and what they added when they edited it. Nothing for text that was
+ * piped in, and nothing for a message without stored words, which quail or a repository wrote (a briefing).
  */
-export const typedWords = (ownWords: string | undefined): string =>
-  typeof ownWords === 'string' ? splitInput(ownWords).owned : '';
+export function typedWords({ ownWords, typedLine }: { ownWords?: unknown; typedLine?: unknown }): string {
+  const words = typeof typedLine === 'string' ? typedLine : ownWords;
+  return typeof words === 'string' ? splitInput(words).owned : '';
+}
 
 /** Whether a message with these stored words puts piped text in front of the model in an <input> block. */
 export const hasInputBlock = (ownWords: string | undefined): boolean =>

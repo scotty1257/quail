@@ -98,6 +98,11 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * <input> block in `ownWords`, also when the owner typed nothing and `content` is that text alone; typedWords leaves it
  * out.
  *
+ * `typedLine` is what the owner typed for text they didn't write: the slash command that ran a command file, a skill or
+ * a server's prompt, and '' for a prompt nobody typed anything for (a briefing). An edit keeps it and adds what was
+ * typed then, on lines after it (typedAfterEdit). typedWords reads it before `ownWords`, so a search and memory never
+ * take a command's output for the owner's words. A message a command wrote before quail kept it has neither.
+ *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *
  * `failed` marks the result of a call that changed no file though it was made to: one quail refused, or an edit or a
@@ -106,9 +111,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * `unstarted` marks the result of a call that never started, because the turn stopped at one before it in the step. A
  * reopened transcript has no row for it, as there was none.
  *
- * `label` is what a transcript and the conversation's title show in place of a prompt quail wrote for the owner:
- * Today's briefing by its name, a custom command, skill or MCP prompt as the line that was typed. The prompt itself,
- * shown as a message, read as one the owner had sent.
+ * `label` is what a transcript and the conversation's title show in place of a prompt of quail's own: Today's briefing
+ * by its name. A custom command, skill or MCP prompt is shown as its `typedLine` (shownInstead). The prompt itself, shown
+ * as a message, read as one the owner had sent.
  *
  * `pins` are the model and thinking a custom command's file named for the turn the message started (readPins): which
  * providers the conversation was sent to. A retry reads the file again (retryPins).
@@ -135,6 +140,7 @@ export type StoredMessage = Message & {
   failed?: true;
   unstarted?: true;
   ownWords?: string;
+  typedLine?: string;
   unread?: string[];
   label?: string;
   pins?: TurnPins;
@@ -180,11 +186,28 @@ export function withText<M extends Message>(m: M, change: (content: string) => s
 export const alwaysHolds = (m: StoredMessage, text: string): boolean =>
   [m, ...Object.values(m.sentTo ?? {})].every((t) => t.content.includes(text));
 
-/** What a transcript shows for a user-role message: its label (StoredMessage) when it has one, else its text. */
-export function shownText(m: Message): string {
-  const label = (m as StoredMessage).label;
-  return typeof label === 'string' && label.trim() ? label : m.content;
+/** What says whose words a message holds; a saved one can hold anything there. */
+interface Words {
+  ownWords?: unknown;
+  typedLine?: unknown;
+  label?: unknown;
 }
+
+/** A field of a saved message as text, unless it is blank or no text. */
+const saysText = (value: unknown) => (typeof value === 'string' && value.trim() ? value : undefined);
+
+/**
+ * The slash command a message stands for, as it was typed: for the text of a custom command, a skill or an MCP prompt.
+ * Not for one that was edited, which is the owner's text (`ownWords`) and stands for itself.
+ */
+export const commandLine = ({ ownWords, typedLine }: Words): string | undefined =>
+  ownWords === undefined ? saysText(typedLine) : undefined;
+
+/** What a transcript, a title and a checkpoint show in place of a message's text, if anything (StoredMessage). */
+export const shownInstead = (m: Words): string | undefined => saysText(m.label) ?? commandLine(m);
+
+/** What a transcript shows for a user-role message. */
+export const shownText = (m: Message): string => shownInstead(m as StoredMessage) ?? m.content;
 
 /** When a stored message was said, or undefined for one saved before messages carried a time. */
 export function saidAt(m: Message): number | undefined {

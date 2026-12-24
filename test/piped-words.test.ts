@@ -240,7 +240,7 @@ describe('an edit of a message with piped text', () => {
     if (!plan.ok) throw new Error(plan.message);
     const draft = { text: plan.text, own: { unread: plan.unread } };
     const sent = prepareMessage(draft, { cwd: tempDir('project'), rules: { allow: [], deny: [], ask: [] } }, {});
-    return { text: sent.text, typed: typedWords(sent.ownWords) };
+    return { text: sent.text, typed: typedWords(sent) };
   }
 
   it.each([

@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import type { StoredMessage } from '../agent/request';
-import { splitInput, stripContext } from '../attachments';
+import { splitInput, stripContext, typedWords } from '../attachments';
 import type { Config } from '../config';
 import { jsonObjectIn } from '../llm/nearjson';
 import { ftsQuery, getDb } from '../store/db';
@@ -39,9 +39,12 @@ interface EpisodeSource {
 
 /**
  * A user message as the summary reads it. Text that was piped in is only mentioned: read as the user speaking, a letter
- * that says "I am moving to Lisbon" would be recalled as the user's own move. The replies say what it was about.
+ * that says "I am moving to Lisbon" would be recalled as the user's own move. The replies say what it was about. What a
+ * command file or a briefing wrote is no different: only what was typed for it is the user speaking.
  */
 function sentByUser(m: Message): string {
+  if (typeof (m as StoredMessage).typedLine === 'string')
+    return typedWords(m as StoredMessage) || '(asked for something that quail wrote out)';
   const { owned, input } = splitInput((m as StoredMessage).ownWords ?? stripContext(m.content));
   return input ? `${owned} (piped in text that is not shown here)`.trim() : owned;
 }

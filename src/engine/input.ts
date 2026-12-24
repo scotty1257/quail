@@ -33,6 +33,8 @@ export interface Input {
   /** For such a message, the owner's own words in it and the paths that aren't theirs (StoredMessage). */
   ownWords?: string;
   unread?: string[];
+  /** For such a message, what the owner typed for text they didn't write all of (StoredMessage.typedLine). */
+  typedLine?: string;
   /** For such a message, what the owner is told of the files it names that were not attached (PreparedMessage). */
   notAttached?: string;
   /** The slash command that wrote `text`: what the queue shows and hands back, so the text is never re-sent as typed. */
@@ -102,9 +104,10 @@ export const queueLabel = (input: Input) => input.line ?? input.text;
 const thinkSchema: z.ZodType<Think> = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
 
 /**
- * A queued message as it is saved. A field that can't be read is left out and the words are kept, with two exceptions
- * that would let a message attach more than it may: unreadable mention limits allow no folder, and when the paths that
- * aren't the owner's can't be read, none of the words count as the owner's.
+ * A queued message as it is saved. A field that can't be read is left out and the words are kept, with three exceptions
+ * that would let a message attach more than it may, or pass for the owner's: unreadable mention limits allow no folder,
+ * when the paths that aren't the owner's can't be read, none of the words count as the owner's, and an unreadable typed
+ * line says that nothing was typed.
  */
 const savedInputSchema = z
   .object({
@@ -119,6 +122,7 @@ const savedInputSchema = z
       .catch({ mentionRoots: [] }),
     attached: z.string().optional().catch(undefined),
     ownWords: z.string().optional().catch(undefined),
+    typedLine: z.string().optional().catch(''),
     unread: z.array(z.string()).nullish().catch(null),
     line: z.string().optional().catch(undefined),
     label: z.string().optional().catch(undefined),

@@ -173,6 +173,17 @@ describe('what a search is planned from', () => {
     expect(await shown('any news today?', [briefing, said('Good morning.')])).not.toContain('Dentist');
   });
 
+  it('is the line typed for a command, and what an edit added, never the rest of its text or an answer to it', async () => {
+    const text = `Sum up:\n${LETTER}`;
+    const ran = { role: 'user', kind: 'owner', content: text, typedLine: '/sum' };
+    const edited = { ...typed(`${text}\nin Dutch`), typedLine: '/sum\nin Dutch' };
+    for (const message of [ran, edited]) {
+      expect(await shown('any news today?', [message, said('Clara moves in May.')])).toBe(
+        `Conversation so far:\nuser: ${message.typedLine}\n\nLatest message: any news today?`,
+      );
+    }
+  });
+
   it('is nothing at all when nothing was typed', async () => {
     expect(await shown('', [])).toBeUndefined();
   });
@@ -203,7 +214,7 @@ const NEWS = 'what is new in the news today?';
 /** One turn; `words` says whose the message is, the owner's typing unless a test says otherwise. */
 async function chatTurn(
   tainted: boolean,
-  words: { ownWords?: string; line?: string } = { ownWords: NEWS },
+  words: { ownWords?: string; typedLine?: string } = { ownWords: NEWS },
 ): Promise<AgentEvent[]> {
   const { createSession } = await import('../src/modes');
   const config = {
@@ -258,7 +269,7 @@ describe('automatic web search for a message with piped text', () => {
 });
 
 describe('automatic web search for a prompt the owner did not type', () => {
-  const planned = async (words: { line?: string }) => {
+  const planned = async (words: { typedLine?: string }) => {
     const { complete } = await import('../src/llm/client');
     vi.mocked(complete).mockClear();
     await chatTurn(false, words);
@@ -266,7 +277,7 @@ describe('automatic web search for a prompt the owner did not type', () => {
   };
 
   it('is planned from the command they typed, never from the text it stands for', async () => {
-    expect(await planned({ line: '/news quails' })).toBe('Latest message: /news quails');
+    expect(await planned({ typedLine: '/news quails' })).toBe('Latest message: /news quails');
   });
 
   it('is not made when nothing says what they typed', async () => {
