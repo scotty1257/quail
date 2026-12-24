@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import type { MenuItemConstructorOptions } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  closeQuestion,
   conversationHidden,
   conversationPath,
   dockUpdate,
   ENGINE_STOPPED,
   engineStoppedNotice,
-  QuitQuestion,
+  PendingQuestion,
   quitQuestion,
   quitStep,
   SAME_SIGNAL_MS,
@@ -826,6 +827,17 @@ describe('signalStep', () => {
   });
 });
 
+describe('closeQuestion', () => {
+  it('says what closing a pane or a window would end', () => {
+    expect(closeQuestion('pane')).toBe(
+      'A command is still running in this terminal. Close it anyway? Closing it ends the command.',
+    );
+    expect(closeQuestion('window')).toBe(
+      'A command is still running in a terminal in this window. Close it anyway? Closing it ends the command.',
+    );
+  });
+});
+
 describe('quitStep', () => {
   const running = { waiting: 0, running: 1 };
   const idle = { waiting: 2, running: 0 };
@@ -861,9 +873,9 @@ describe('quitStep', () => {
   });
 });
 
-describe('QuitQuestion', () => {
+describe('PendingQuestion', () => {
   it('is asking while the dialog is up and not after it is answered', async () => {
-    const question = new QuitQuestion();
+    const question = new PendingQuestion();
     let answer: (yes: boolean) => void = () => {};
     const asked = question.ask(() => new Promise((resolve) => (answer = resolve)));
     expect(question.asking).toBe(true);
@@ -873,7 +885,7 @@ describe('QuitQuestion', () => {
   });
 
   it('counts a dialog that fails as Cancel, so Quit is never left waiting on it', async () => {
-    const question = new QuitQuestion();
+    const question = new PendingQuestion();
     expect(await question.ask(() => Promise.reject(new Error('no window')))).toBe(false);
     expect(question.asking).toBe(false);
   });

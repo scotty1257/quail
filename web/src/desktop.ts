@@ -213,6 +213,8 @@ export interface TerminalBridge {
   /** Starts a login shell in `cwd`, which must be a folder this window opened, sized `cols` × `rows`. */
   open(o: { cwd: string; cols: number; rows: number }): Promise<TerminalOpened>;
   resize(id: string, cols: number, rows: number): void;
+  /** Whether the shell may be ended: true when nothing runs in it, else what the owner answers the app's question. */
+  mayClose(id: string): Promise<boolean>;
   /** Ends the shell (SIGHUP) and closes its port. Closing an id that is already gone does nothing. */
   close(id: string): void;
 }

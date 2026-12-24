@@ -53,6 +53,7 @@ import {
   totalConversations,
   writeGroupBy,
 } from '../web/src/sessions';
+import { liveTerminals } from '../web/src/terminal/live';
 import { messageTime } from '../web/src/time';
 import { unsentStore } from '../web/src/unsent';
 import { Page } from '../web/src/views/page';
@@ -423,6 +424,18 @@ describe('deleting', () => {
       'draft in open',
     ]);
     box();
+  });
+
+  it("ends a deleted conversation's terminal, which nobody could reach any more", async () => {
+    const ended: string[] = [];
+    for (const id of ['a', 'open'])
+      liveTerminals.acquire(id, () => ({ cwd: '/w', end: () => ended.push(id) }) as never);
+    const request = async (_method: string, params: unknown) => {
+      if ((params as { sessionIds: string[] }).sessionIds[0] === 'open') throw new Error(BUSY);
+    };
+    await deleteEach(request as never, ['a', 'open']);
+    expect(ended).toEqual(['a']);
+    liveTerminals.end('open');
   });
 
   describe('the line afterwards', () => {

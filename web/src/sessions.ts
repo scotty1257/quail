@@ -6,6 +6,8 @@ import type { SessionGlance, SessionRow } from '../../src/engine/protocol/result
 import type { Connection } from './connection';
 import { MODES } from './pickers';
 import { calendarDaysAgo } from './recent';
+import { liveTerminals } from './terminal/live';
+import { setTerminalOpen } from './terminal/pane';
 import { forgetUnsentIn } from './unsent';
 
 type Request = Connection['request'];
@@ -660,7 +662,7 @@ export interface DeleteOutcome {
 /**
  * Deletes conversations one at a time, each with the request a row's Delete sends. A list is not sent in one
  * request: the engine refuses a whole request when one conversation in it is open, and the rest should still go.
- * A refusal is kept with its reason and the next one is tried. What was left unsent in one that is gone goes too.
+ * A refusal is kept with its reason and the next one is tried. What this window kept for one that is gone goes too.
  */
 export async function deleteEach(
   request: Request,
@@ -672,12 +674,12 @@ export async function deleteEach(
     try {
       await request('sessions.delete', { sessionIds: [id] });
       outcome.deleted.push(id);
-      forgetUnsentIn(id);
+      forgetPageStateOf(id);
     } catch (e) {
       const code = (e as { code?: unknown } | null)?.code;
       if (code === 'notFound') {
         outcome.gone.push(id);
-        forgetUnsentIn(id);
+        forgetPageStateOf(id);
       } else {
         const reason = e instanceof Error ? e.message : String(e);
         outcome.failed.push({ id, reason, ...(typeof code === 'string' ? { code } : {}) });
@@ -686,6 +688,13 @@ export async function deleteEach(
     onProgress(i + 1);
   }
   return outcome;
+}
+
+/** Forgets what was left unsent in a deleted conversation and ends its terminal, which no page could show again. */
+function forgetPageStateOf(id: string): void {
+  forgetUnsentIn(id);
+  liveTerminals.end(id);
+  setTerminalOpen(id, false);
 }
 
 /** How many different reasons a delete's result spells out before it counts the rest. */

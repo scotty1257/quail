@@ -18,12 +18,7 @@ export function terminalOpen(sessionId: string): boolean {
   return open.has(sessionId);
 }
 
-/** Shows or hides a conversation's terminal (View ▸ Terminal, the toolbar button) and returns whether it is shown. */
-export function toggleTerminal(sessionId: string): boolean {
-  setTerminalOpen(sessionId, !open.has(sessionId));
-  return open.has(sessionId);
-}
-
+/** Shows or hides the pane alone; closeTerminal (live.ts) also ends the shell, asking first. */
 export function setTerminalOpen(sessionId: string, shown: boolean): void {
   if (shown === open.has(sessionId)) return;
   if (shown) open.add(sessionId);

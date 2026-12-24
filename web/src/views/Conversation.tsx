@@ -34,15 +34,8 @@ import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import { type ConversationState, type Conversations, steadyState } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
-import { liveTerminals } from '../terminal/live';
-import {
-  type SidePane,
-  setTerminalOpen,
-  sidePanes,
-  subscribeTerminal,
-  terminalOpen,
-  toggleTerminal,
-} from '../terminal/pane';
+import { toggleTerminal } from '../terminal/live';
+import { type SidePane, sidePanes, subscribeTerminal, terminalOpen } from '../terminal/pane';
 import { thinkLine } from '../thinkmenu';
 import { readToolImage } from '../toolimages';
 import { conversationHeading, watchScroll } from '../topbar';
@@ -235,12 +228,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   useEffect(() => {
     if (!shell) return;
     return desktopBridge()?.onCommand((c) => {
-      if (c.kind === 'toggleTerminal') toggleTerminal(sessionId);
+      if (c.kind === 'toggleTerminal') void toggleTerminal(sessionId);
     });
   }, [shell, sessionId]);
-  const closeTerminal = useCallback(() => setTerminalOpen(sessionId, false), [sessionId]);
-  // A terminal home handed this conversation that its pane never showed (the page left first) ends with the page.
-  useEffect(() => () => liveTerminals.end(sessionId), [sessionId]);
   // The changes: shown per conversation, toggled by View ▸ Changes in the app or the corner's button. The patch comes
   // from the engine, so quail web has the pane too.
   const diffShown = useSyncExternalStore(
@@ -386,7 +376,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
             label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
             tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
             icon={<Icon icon={TerminalIcon} />}
-            onClick={() => toggleTerminal(sessionId)}
+            onClick={() => void toggleTerminal(sessionId)}
           />
         )}
         {blocks.some((b) => b.kind !== 'output') && (
@@ -590,14 +580,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
     return (
       shell &&
       cwd && (
-        <TerminalPane
-          key={`terminal:${sessionId}`}
-          terminal={shell}
-          cwd={cwd}
-          owner={sessionId}
-          draftFor={sessionId}
-          onClose={closeTerminal}
-        />
+        <TerminalPane key={`terminal:${sessionId}`} terminal={shell} cwd={cwd} owner={sessionId} draftFor={sessionId} />
       )
     );
   };

@@ -34,18 +34,17 @@ export function homeTerminalFolder(
 
 /**
  * Moves home's terminal into conversation `sessionId`, opened in `cwd`, and shows it there; returns whether it moved.
- * A shell in another folder is ended instead. Either way home stops showing a terminal: it went with the start.
+ * A shell in another folder stays on home, still running.
  */
 export function carryHomeTerminal(
   sessionId: string,
   cwd: string,
   registry: TerminalRegistry<Owned> = liveTerminals,
 ): boolean {
-  if (!registry.get(HOME_TERMINAL)) return false;
-  const moved = registry.hand(HOME_TERMINAL, sessionId, cwd);
-  if (moved) setTerminalOpen(sessionId, true);
+  if (!registry.hand(HOME_TERMINAL, sessionId, cwd)) return false;
+  setTerminalOpen(sessionId, true);
   setTerminalOpen(HOME_TERMINAL, false);
-  return moved;
+  return true;
 }
 
 let folder: string | undefined;

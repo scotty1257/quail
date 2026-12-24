@@ -397,4 +397,21 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.app).toEqual({ sent: '', prevented: false });
     expect(got.shell).toEqual({ sent: '\x03', prevented: true });
   }, 60_000);
+
+  it('keeps its size, its text and its scrollback while no page shows it', async () => {
+    const got = await inTerminal(`
+      emu.write(Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\\r\\n'));
+      const before = emu.text();
+      box.remove();
+      const away = emu.fit();
+      emu.write(' and more');
+      document.body.appendChild(box);
+      const back = emu.fit();
+      return { size, away, back, before, after: emu.text() };
+    `);
+    expect(got.away).toEqual(got.size);
+    expect(got.back).toEqual(got.size);
+    expect(got.after.scrollback).toEqual(got.before.scrollback);
+    expect(got.after.screen.at(-1)).toBe('line 59 and more');
+  }, 60_000);
 });

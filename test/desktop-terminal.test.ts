@@ -468,6 +468,30 @@ describe('TerminalManager', () => {
     ptys[0].exit?.({ exitCode: 0 });
     expect(manager.hasBusyTerminal()).toBe(false);
   });
+
+  it('says whether one window or one of its terminals is busy, for closing just that', () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager();
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.open(2, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    ptys[1].process = 'npm';
+    expect([1, 2].map((id) => manager.hasBusyTerminal(id))).toEqual([true, false]);
+    expect(['t1', 't2', 't3', 't9'].map((id) => manager.isBusy(1, id))).toEqual([false, true, false, false]);
+    // Another window's terminal is none of this window's business.
+    expect(manager.isBusy(2, 't2')).toBe(false);
+  });
+
+  it('kills at once, when the app goes, a shell that has not hung up yet', () => {
+    const root = temp();
+    const { manager, connect, ptys } = fakeManager(undefined, 60_000);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.open(1, { cwd: root, cols: 80, rows: 24 }, [root], connect);
+    manager.closeAll();
+    ptys[0].exit?.({ exitCode: 0 });
+    manager.killRemaining();
+    expect(ptys.map((p) => p.killed)).toEqual([['SIGHUP'], ['SIGHUP', 'SIGKILL']]);
+  });
 });
 
 describe('terminalPortFrom', () => {

@@ -35,6 +35,12 @@ export function quitQuestion(c: AttentionCounts, terminalBusy = false): string |
   return undefined;
 }
 
+/** What closing a terminal's pane, or a window, asks while a command runs in what would close. */
+export function closeQuestion(what: 'pane' | 'window'): string {
+  const where = what === 'pane' ? 'in this terminal' : 'in a terminal in this window';
+  return `A command is still running ${where}. Close it anyway? Closing it ends the command.`;
+}
+
 /** What a Quit does next: nothing yet, ask Quit's question first, or save everything and quit. */
 export type QuitStep = { kind: 'wait' } | { kind: 'ask'; question: string } | { kind: 'shutDown' };
 
@@ -76,10 +82,11 @@ export function signalStep(s: { sinceLastMs?: number; shuttingDown: boolean }): 
 }
 
 /**
- * Quit's question, one at a time. `asking` is true while the dialog is up and false again however it ends: a dialog
- * that fails counts as Cancel, so quitStep can never be left waiting on a question nobody can answer.
+ * A question asked one at a time: Quit's, or a window's about closing. `asking` is true while the dialog is up and
+ * false again however it ends: a dialog that fails counts as Cancel, so quitStep can never be left waiting on a
+ * question nobody can answer.
  */
-export class QuitQuestion {
+export class PendingQuestion {
   asking = false;
 
   async ask(show: () => Promise<boolean>): Promise<boolean> {

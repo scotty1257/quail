@@ -21,7 +21,8 @@ import {
 } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, shownMode, showsProject } from '../pickers';
 import { carryHomeTerminal, HOME_TERMINAL, homeTerminalFolder, setHomeFolder, whenReported } from '../terminal/home';
-import { setTerminalOpen, subscribeTerminal, terminalOpen, toggleTerminal } from '../terminal/pane';
+import { liveTerminals, toggleTerminal } from '../terminal/live';
+import { subscribeTerminal, terminalOpen } from '../terminal/pane';
 import { browserStorage } from '../theme';
 import { forgetHomeUnsent } from '../unsent';
 import { useGreeting } from '../useGreeting';
@@ -296,6 +297,8 @@ export function HomePage({
       ? homeTerminalFolder({ mode, project: '' }, undefined)
       : homeTerminalFolder({ mode, project }, data?.roots, loaded.error !== undefined);
   const terminalCwd = 'cwd' in terminalWhere ? terminalWhere.cwd : undefined;
+  // A shell left running here shows at once on the way back, before home knows its folders again.
+  const paneCwd = terminalCwd ?? liveTerminals.get(HOME_TERMINAL)?.cwd;
   useEffect(() => {
     if (!shell) return;
     setHomeFolder(terminalCwd);
@@ -304,10 +307,9 @@ export function HomePage({
   useEffect(() => {
     if (!shell) return;
     return desktopBridge()?.onCommand((c) => {
-      if (c.kind === 'toggleTerminal') toggleTerminal(HOME_TERMINAL);
+      if (c.kind === 'toggleTerminal') void toggleTerminal(HOME_TERMINAL);
     });
   }, [shell]);
-  const closeTerminal = useCallback(() => setTerminalOpen(HOME_TERMINAL, false), []);
 
   // Mode, Project, then Model: the mode decides the model's default, so it is chosen first.
   const pickers = (
@@ -364,7 +366,7 @@ export function HomePage({
           label={terminalShown ? 'Hide the terminal' : 'Show the terminal'}
           tooltip={terminalShown ? 'Hide the terminal (⌃`)' : 'Show the terminal (⌃`)'}
           icon={<Icon icon={TerminalIcon} />}
-          onClick={() => toggleTerminal(HOME_TERMINAL)}
+          onClick={() => void toggleTerminal(HOME_TERMINAL)}
         />
       )}
     </>
@@ -414,21 +416,14 @@ export function HomePage({
   if (!shell) return page;
   // The pane stands beside home as it does beside a transcript, in SideRow's column; home keeps its place in the row.
   const pane =
-    terminalCwd === undefined ? (
+    paneCwd === undefined ? (
       <TerminalWaiting
         key="terminal"
         text={'waiting' in terminalWhere ? terminalWhere.waiting : ''}
-        onClose={closeTerminal}
+        owner={HOME_TERMINAL}
       />
     ) : (
-      <TerminalPane
-        key="terminal"
-        terminal={shell}
-        cwd={terminalCwd}
-        owner={HOME_TERMINAL}
-        before={whenReported}
-        onClose={closeTerminal}
-      />
+      <TerminalPane key="terminal" terminal={shell} cwd={paneCwd} owner={HOME_TERMINAL} before={whenReported} />
     );
   return <SideRow chat={page} side={terminalShown ? pane : undefined} />;
 }

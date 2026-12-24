@@ -1,16 +1,19 @@
 /**
  * The window's running terminals, kept apart from the panes that draw them. A pane attaches to its owner's terminal
- * when it mounts and lets go when it unmounts, which ends the shell, unless the terminal was handed to another owner
- * first: that is how a terminal opened on home moves into the conversation home starts, with the same shell, port and
- * scrollback, though home's page unmounts and the conversation's mounts. The registry lives as long as the page, as
- * the main process keeps a window's ptys across in-page routing.
+ * when it mounts and only lets go of it when it unmounts: the shell, its port and its scrollback wait for the owner's
+ * page to show again. A shell ends when its pane is closed (closeTerminal), which asks first while a command runs in
+ * it. A terminal opened on home can also be handed to the conversation home starts. The registry lives as long as the
+ * page, as the main process keeps a window's ptys across in-page routing and ends them with the window.
  */
 
 import type { Emulator } from './emulator';
+import { setTerminalOpen, terminalOpen } from './pane';
 
 /** What the registry needs of a terminal: the folder its shell started in, and the way to end it. */
 export interface Owned {
   readonly cwd: string;
+  /** Whether the shell may end: the app asks the owner first while a command runs in it (TerminalBridge.mayClose). */
+  mayEnd(): Promise<boolean>;
   /** Ends the shell and frees what draws it; a second call does nothing. */
   end(): void;
 }
@@ -19,15 +22,13 @@ export interface TerminalRegistry<T extends Owned> {
   /** The owner's terminal, if it has one. */
   get(owner: string): T | undefined;
   /**
-   * The owner's terminal in `cwd`: the one it has, or a new one from `make`. A terminal it has in another folder is
-   * ended first, so a pane never shows a shell somewhere its page doesn't work.
+   * The owner's terminal: the one it has, or a new one from `make`. One it has stays though its page works in another
+   * folder by now: a command may be running in it, and its pane names the folder it is in.
    */
-  acquire(owner: string, cwd: string, make: () => T): T;
-  /** Ends `terminal` if the owner still has it (its pane closed or its page left); one handed on is left running. */
-  release(owner: string, terminal: T): void;
+  acquire(owner: string, make: () => T): T;
   /**
    * Gives `from`'s terminal to `to` when its shell runs in `cwd`, and returns whether it moved. A terminal in another
-   * folder is ended rather than moved. Whatever `to` had is ended.
+   * folder stays `from`'s. Whatever `to` had is ended.
    */
   hand(from: string, to: string, cwd: string): boolean;
   /** Ends the owner's terminal, if it has one. */
@@ -43,24 +44,16 @@ export function terminalRegistry<T extends Owned>(): TerminalRegistry<T> {
   };
   return {
     get: (owner) => byOwner.get(owner),
-    acquire(owner, cwd, make) {
+    acquire(owner, make) {
       const had = byOwner.get(owner);
-      if (had && had.cwd === cwd) return had;
-      end(owner);
+      if (had) return had;
       const made = make();
       byOwner.set(owner, made);
       return made;
     },
-    release(owner, terminal) {
-      if (byOwner.get(owner) === terminal) end(owner);
-    },
     hand(from, to, cwd) {
       const terminal = byOwner.get(from);
-      if (!terminal) return false;
-      if (terminal.cwd !== cwd) {
-        end(from);
-        return false;
-      }
+      if (terminal?.cwd !== cwd) return false;
       byOwner.delete(from);
       if (to !== from) end(to);
       byOwner.set(to, terminal);
@@ -92,3 +85,30 @@ export interface LiveTerminal extends Owned {
 
 /** The window's terminals, by owner: a conversation's session id, or HOME_TERMINAL. */
 export const liveTerminals = terminalRegistry<LiveTerminal>();
+
+/** The terminals the app is asking the owner about, so a second press of Close asks nothing more. */
+const asking = new Set<Owned>();
+
+/**
+ * Closes the owner's pane and ends its shell, unless a command runs in it and the owner says to keep it. A question
+ * that fails keeps it too. Every way to close or hide the pane comes here.
+ */
+export async function closeTerminal(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): Promise<void> {
+  const terminal = registry.get(owner);
+  if (terminal) {
+    if (asking.has(terminal)) return;
+    asking.add(terminal);
+    const may = await terminal.mayEnd().catch(() => false);
+    asking.delete(terminal);
+    // Home's may have moved to a conversation while the question was up.
+    if (!may || registry.get(owner) !== terminal) return;
+    registry.end(owner);
+  }
+  setTerminalOpen(owner, false);
+}
+
+/** Shows the owner's terminal, or closes the one it shows (View ▸ Terminal, the toolbar button). */
+export async function toggleTerminal(owner: string, registry: TerminalRegistry<Owned> = liveTerminals): Promise<void> {
+  if (terminalOpen(owner)) await closeTerminal(owner, registry);
+  else setTerminalOpen(owner, true);
+}

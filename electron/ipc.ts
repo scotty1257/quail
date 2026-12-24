@@ -21,6 +21,7 @@ export const IPC = {
   terminalOpen: 'quail:terminal-open',
   terminalResize: 'quail:terminal-resize',
   terminalClose: 'quail:terminal-close',
+  terminalMayClose: 'quail:terminal-may-close',
   terminalPort: 'quail:terminal-port',
   glass: 'quail:glass',
   theme: 'quail:theme',

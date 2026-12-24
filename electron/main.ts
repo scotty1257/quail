@@ -55,11 +55,12 @@ import type { DesktopCommand, EngineInfo, KeySaved, TerminalOpened, WindowState 
 import { parseRoute } from '../web/src/router';
 import { storedTheme, themeStep, windowBackground } from './appearance';
 import {
+  closeQuestion,
   conversationHidden,
   conversationPath,
   dockUpdate,
   engineStoppedNotice,
-  QuitQuestion,
+  PendingQuestion,
   quitStep,
   signalStep,
   windowShowing,
@@ -271,7 +272,7 @@ let launched = false;
 let lastFocusedId: number | undefined;
 
 let quitting = false;
-const quitQuestion = new QuitQuestion();
+const quitQuestion = new PendingQuestion();
 let quitBySignal = false;
 let lastSignalAt: number | undefined;
 let engineClosed = false;
@@ -306,6 +307,7 @@ if (SMOKE) {
   // Whatever way the app ends, no shell outlives it, and nothing holds the Mac awake or stays in the menu bar.
   app.on('will-quit', () => {
     terminals.closeAll();
+    terminals.killRemaining();
     if (wakeLock !== undefined) powerSaveBlocker.stop(wakeLock);
     wakeLock = undefined;
     tray?.destroy();
@@ -534,6 +536,7 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   });
   const contents = win.webContents;
   const id = contents.id;
+  const closing = new PendingQuestion();
   // WebRTC is outside every page policy, the mockup frame's included: with no UDP that does not go through a proxy,
   // a mockup's script can't reach a STUN or TURN server to carry data out. Nothing in the app uses WebRTC.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -558,6 +561,18 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   contents.on('did-navigate-in-page', scheduleSaveWindows);
   win.on('moved', scheduleSaveWindows);
   win.on('resized', scheduleSaveWindows);
+  win.on('close', (event) => {
+    if (quitting || !terminals.hasBusyTerminal(id)) return;
+    event.preventDefault();
+    if (closing.asking) return;
+    void closing
+      .ask(() => askToEnd(win, 'Close', closeQuestion('window')))
+      .then((yes) => {
+        if (!yes || win.isDestroyed()) return;
+        terminals.closeWindow(id);
+        win.close();
+      });
+  });
   win.on('closed', () => {
     documents.closed(id);
     unsaved.delete(id);
@@ -763,6 +778,11 @@ function listenToPages(): void {
   listen(IPC.terminalClose, (event, id) => {
     const terminal = asTerminalId(id);
     if (terminal) terminals.close(event.sender.id, terminal);
+  });
+  answer(IPC.terminalMayClose, (event, id) => {
+    const terminal = asTerminalId(id);
+    if (!terminal || !terminals.isBusy(event.sender.id, terminal)) return true;
+    return askToEnd(BrowserWindow.fromWebContents(event.sender), 'Close', closeQuestion('pane'));
   });
   listen(IPC.glass, (event, width) => {
     const win = BrowserWindow.fromWebContents(event.sender);
@@ -1056,17 +1076,22 @@ function showConversation(sessionId: string): void {
 }
 
 /** Quit's question in a dialog: true for Quit, false for Cancel. */
-async function askToQuit(question: string): Promise<boolean> {
-  const options: MessageBoxOptions = {
-    type: 'warning',
-    message: question,
-    buttons: ['Quit', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-  };
+function askToQuit(question: string): Promise<boolean> {
   const win = BrowserWindow.getFocusedWindow();
   // Quit from the Dock's menu leaves the app in the background, where the question would go unseen.
   if (!win) app.focus({ steal: true });
+  return askToEnd(win, 'Quit', question);
+}
+
+/** Asks, on `win` when there is one, whether to end what still runs: true for `button`, false for Cancel. */
+async function askToEnd(win: BrowserWindow | null, button: 'Quit' | 'Close', question: string): Promise<boolean> {
+  const options: MessageBoxOptions = {
+    type: 'warning',
+    message: question,
+    buttons: [button, 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  };
   const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
   return response === 0;
 }

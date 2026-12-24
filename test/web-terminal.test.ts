@@ -27,11 +27,11 @@ import {
   TERMINAL_MODULE,
   terminalKeyAction,
   terminalOpen,
-  toggleTerminal,
 } from '../web/src/terminal/pane';
 import { terminalColors } from '../web/src/terminal/theme';
 import { Conversation } from '../web/src/views/Conversation';
 import { contrast, luminance } from './css';
+import { inPage } from './terminal-harness';
 
 const CWD = '/Users/scotty/source/quail';
 const where = { cwd: CWD, home: '/Users/scotty' };
@@ -141,12 +141,12 @@ describe("the terminal pane's logic", () => {
     const heard = vi.fn();
     const stop = subscribeTerminal(heard);
     expect(terminalOpen('a')).toBe(false);
-    expect(toggleTerminal('a')).toBe(true);
+    setTerminalOpen('a', true);
     expect(terminalOpen('a')).toBe(true);
     expect(terminalOpen('b')).toBe(false);
     setTerminalOpen('a', true);
     expect(heard).toHaveBeenCalledTimes(1);
-    expect(toggleTerminal('a')).toBe(false);
+    setTerminalOpen('a', false);
     expect(heard).toHaveBeenCalledTimes(2);
     stop();
   });
@@ -326,7 +326,12 @@ describe('the conversation page and the terminal', () => {
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId }));
   };
-  const terminal: TerminalBridge = { open: async () => ({ ok: true, id: 't1' }), resize: () => {}, close: () => {} };
+  const terminal: TerminalBridge = {
+    open: async () => ({ ok: true, id: 't1' }),
+    resize: () => {},
+    close: () => {},
+    mayClose: async () => true,
+  };
   const bridge = (o: Partial<DesktopBridge> = {}) =>
     ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;
 
@@ -367,4 +372,92 @@ describe('the conversation page and the terminal', () => {
     // Another conversation in the window keeps its own choice.
     expect(page('other')).not.toContain('terminal-pane');
   });
+});
+
+/** The conversation page, in a real page, with a shell already running in conversation `s`. */
+const CONVERSATION_PAGE = {
+  stdin: {
+    contents: `
+      import { createElement } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { emptyConversation } from './web/src/store';
+      import { liveTerminals } from './web/src/terminal/live';
+      import { setTerminalOpen } from './web/src/terminal/pane';
+      import { Conversation } from './web/src/views/Conversation';
+      const never = () => new Promise(() => {});
+      const parts = { request: never, offers: () => false, engineVersion: '0.4.0' };
+      // Whatever else the page asks of its connection is a listener to add.
+      const connection = new Proxy(parts, { get: (has, name) => has[name] ?? (() => () => {}) });
+      const state = emptyConversation({ cwd: '/w' });
+      const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 };
+      export const start = (at) => {
+        const element = document.createElement('div');
+        element.id = 'screen';
+        const shell = { cwd: '/w', element, phase: { kind: 'running' }, ended: false };
+        Object.assign(shell, {
+          end: () => { shell.ended = true; element.remove(); },
+          mayEnd: async () => shell.may,
+          watch: (fn) => { fn(shell.phase); return () => {}; },
+          emulator: () => undefined,
+          onAttach: () => {},
+        });
+        window.quailDesktop = {
+          onCommand: () => () => {},
+          terminal: { open: never, resize() {}, close() {}, mayClose: never },
+        };
+        liveTerminals.acquire('s', () => shell);
+        setTerminalOpen('s', true);
+        const root = createRoot(at);
+        const show = (id) => root.render(id && createElement(Conversation, { connection, conversations, sessionId: id, key: id }));
+        return { shell, show };
+      };`,
+    resolveDir: process.cwd(),
+    loader: 'tsx' as const,
+  },
+  external: ['*.woff2', '*.woff', '*.ttf'],
+};
+
+describe.runIf(process.platform === 'darwin')('leaving a conversation and closing its pane', () => {
+  it('keeps the shell and its screen while another page shows, and ends it only from the pane, if it may', async () => {
+    const got = await inPage({
+      entry: CONVERSATION_PAGE,
+      body: '<div id="root" style="width:800px;height:600px"></div>',
+      script: `
+        const { shell, show } = T.start(document.getElementById('root'));
+        const now = () => [shell.ended, !!document.getElementById('screen')];
+        const press = async (label) => {
+          document.querySelector('[aria-label="' + label + '"]').click();
+          await wait();
+        };
+        show('s');
+        await wait();
+        const shown = now();
+        show();
+        await wait();
+        const away = now();
+        show('other');
+        await wait();
+        const elsewhere = now();
+        show('s');
+        await wait();
+        const back = now();
+        shell.may = false;
+        await press('Close the terminal');
+        const refused = now();
+        await press('Hide the terminal');
+        const refusedAgain = now();
+        shell.may = true;
+        await press('Close the terminal');
+        return { shown, away, elsewhere, back, refused, refusedAgain, closed: now() };`,
+    });
+    expect(got).toEqual({
+      shown: [false, true],
+      away: [false, false],
+      elsewhere: [false, false],
+      back: [false, true],
+      refused: [false, true],
+      refusedAgain: [false, true],
+      closed: [true, false],
+    });
+  }, 60_000);
 });

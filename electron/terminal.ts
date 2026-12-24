@@ -313,6 +313,8 @@ interface Terminal {
  */
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>();
+  /** The shells told to go within killAfterMs, each with whether it has. */
+  private readonly ending = new Map<PtyProcess, () => boolean>();
   private nextId = 1;
 
   constructor(
@@ -435,23 +437,26 @@ export class TerminalManager {
     for (const [id, terminal] of this.terminals) this.close(terminal.windowId, id);
   }
 
-  /** Whether any terminal's shell is running a command (its foreground process or process group isn't the shell's), for Quit's question. */
-  hasBusyTerminal(): boolean {
-    for (const terminal of this.terminals.values()) {
-      if (terminal.exited) continue;
-      let foreground: string;
-      try {
-        foreground = terminal.pty.process;
-      } catch {
-        continue;
-      }
-      if (foregroundIsBusy(foreground, terminal.shell)) return true;
-      // The name says idle, but a script run by the shell's own interpreter has that name too: a foreground group
-      // other than the shell's own is a running job.
-      const groups = (this.o.processGroups ?? readProcessGroups)(terminal.pty.pid);
-      if (groups && groups.foreground !== groups.shell) return true;
-    }
+  /**
+   * Kills at once every shell that was ended and hasn't exited: the app is going, and with it the timer that would
+   * have killed one that ignores SIGHUP.
+   */
+  killRemaining(): void {
+    for (const [pty, exited] of this.ending) if (!exited()) killNow(pty);
+    this.ending.clear();
+  }
+
+  /** Whether a terminal, of any window or of one, is running a command: Quit's question, and closing a window's. */
+  hasBusyTerminal(windowId?: number): boolean {
+    for (const terminal of this.terminals.values())
+      if ((windowId === undefined || terminal.windowId === windowId) && this.runsCommand(terminal)) return true;
     return false;
+  }
+
+  /** Whether one of the window's terminals is running a command. False for an id it doesn't own. */
+  isBusy(windowId: number, id: string): boolean {
+    const terminal = this.owned(windowId, id);
+    return terminal !== undefined && this.runsCommand(terminal);
   }
 
   /** How many of the window's shells are still running; one that exited is forgotten as soon as it says so. */
@@ -459,6 +464,22 @@ export class TerminalManager {
     let n = 0;
     for (const terminal of this.terminals.values()) if (terminal.windowId === windowId && !terminal.exited) n++;
     return n;
+  }
+
+  /** Whether the shell is running something: its foreground process or process group isn't the shell's own. */
+  private runsCommand(terminal: Terminal): boolean {
+    if (terminal.exited) return false;
+    let foreground: string;
+    try {
+      foreground = terminal.pty.process;
+    } catch {
+      return false;
+    }
+    if (foregroundIsBusy(foreground, terminal.shell)) return true;
+    // The name says idle, but a script run by the shell's own interpreter has that name too: a foreground group
+    // other than the shell's own is a running job.
+    const groups = (this.o.processGroups ?? readProcessGroups)(terminal.pty.pid);
+    return groups !== undefined && groups.foreground !== groups.shell;
   }
 
   private owned(windowId: number, id: string): Terminal | undefined {
@@ -484,14 +505,19 @@ export class TerminalManager {
     try {
       pty.destroy?.();
     } catch {}
+    this.ending.set(pty, exited);
     const timer = setTimeout(() => {
-      if (exited()) return;
-      try {
-        pty.kill('SIGKILL');
-      } catch {}
+      this.ending.delete(pty);
+      if (!exited()) killNow(pty);
     }, this.o.killAfterMs ?? KILL_AFTER_MS);
     timer.unref?.();
   }
+}
+
+function killNow(pty: PtyProcess): void {
+  try {
+    pty.kill('SIGKILL');
+  } catch {}
 }
 
 function messageOf(error: unknown): string {

@@ -8,7 +8,7 @@ import { setDraft } from '../draft';
 import { Attachment, Refresh, Terminal as TerminalIcon, Xmark } from '../icons';
 import { attachBlock, homeOf, tildePath } from '../terminal/attach';
 import type { Emulator } from '../terminal/emulator';
-import { type LiveTerminal, liveTerminals, type Phase } from '../terminal/live';
+import { closeTerminal, type LiveTerminal, liveTerminals, type Phase } from '../terminal/live';
 import {
   coalescedResize,
   exitLine,
@@ -51,6 +51,7 @@ function startTerminal(
   element.className = 'terminal-screen';
   let gone = false;
   let emulator: Emulator | undefined;
+  let mayEnd = () => Promise.resolve(true);
   const undo: (() => void)[] = [];
   const watchers = new Set<(phase: Phase) => void>();
   const live: LiveTerminal = {
@@ -59,6 +60,7 @@ function startTerminal(
     phase: { kind: 'starting' },
     onAttach: () => {},
     emulator: () => emulator,
+    mayEnd: () => mayEnd(),
     watch(fn) {
       watchers.add(fn);
       fn(live.phase);
@@ -107,6 +109,7 @@ function startTerminal(
     }
     if (!opened.ok) return setPhase({ kind: 'failed', error: opened.error });
     undo.push(() => terminal.close(opened.id));
+    mayEnd = () => terminal.mayClose(opened.id);
     const port = await rendezvous.portFor(opened.id);
     if (gone) return port?.close();
     if (!port) {
@@ -153,9 +156,9 @@ function startTerminal(
  * A terminal pane (the Quail app only): a login shell run by the main process and drawn here by the emulator. Keys go
  * to the shell over the terminal's own port, output comes back on it. ⌘C copies a selection, ⌘V pastes, ⌘K clears,
  * and Attach to message (⌘⇧A) puts the selection or the screen in the composer for the owner to send. The shell is
- * `owner`'s in liveTerminals: it ends when the pane closes, unless it was handed on first (home's, to the
- * conversation it starts). The folder is read when the shell starts: a later `cwd` leaves the running shell alone,
- * and Restart starts the next one there.
+ * `owner`'s in liveTerminals: it goes on while another page shows, and ends when the pane is closed (closeTerminal).
+ * The folder is read when the shell starts: a later `cwd` leaves the running shell alone, and Restart starts the next
+ * one there.
  */
 export function TerminalPane({
   terminal,
@@ -163,7 +166,6 @@ export function TerminalPane({
   owner,
   draftFor,
   before,
-  onClose,
 }: {
   terminal: TerminalBridge;
   /** The folder the shell starts in. */
@@ -174,7 +176,6 @@ export function TerminalPane({
   draftFor?: string;
   /** Holds the shell back until the app will open it in its folder (home's, whenReported). */
   before?: (cwd: string) => Promise<void>;
-  onClose: () => void;
 }): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState<LiveTerminal>();
@@ -205,9 +206,7 @@ export function TerminalPane({
     const el = host.current;
     if (!el) return;
     const colors = () => terminalColors(themeNow.current);
-    const t = liveTerminals.acquire(owner, cwdNow.current, () =>
-      startTerminal(terminal, cwdNow.current, colors, beforeNow.current),
-    );
+    const t = liveTerminals.acquire(owner, () => startTerminal(terminal, cwdNow.current, colors, beforeNow.current));
     el.appendChild(t.element);
     t.emulator()?.setColors(colors());
     t.onAttach = () => attachNow.current();
@@ -217,7 +216,6 @@ export function TerminalPane({
       stop();
       t.onAttach = () => {};
       if (t.element.parentNode === el) el.removeChild(t.element);
-      liveTerminals.release(owner, t);
     };
   }, [terminal, owner, run]);
 
@@ -241,14 +239,7 @@ export function TerminalPane({
             icon={<Icon icon={Attachment} />}
             onClick={attach}
           />
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label="Close the terminal"
-            tooltip="Close (⌃`)"
-            icon={<Icon icon={Xmark} />}
-            onClick={onClose}
-          />
+          <CloseButton owner={owner} />
         </span>
       </div>
       {phase.kind === 'failed' && (
@@ -264,7 +255,10 @@ export function TerminalPane({
             variant="secondary"
             label="Restart"
             icon={<Icon icon={Refresh} />}
-            onClick={() => setRun((n) => n + 1)}
+            onClick={() => {
+              liveTerminals.end(owner);
+              setRun((n) => n + 1);
+            }}
           />
         </div>
       )}
@@ -273,11 +267,24 @@ export function TerminalPane({
   );
 }
 
+function CloseButton({ owner }: { owner: string }): ReactNode {
+  return (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label="Close the terminal"
+      tooltip="Close (⌃`)"
+      icon={<Icon icon={Xmark} />}
+      onClick={() => void closeTerminal(owner)}
+    />
+  );
+}
+
 /**
  * The terminal pane before it knows its folder (home, while the server's folders load): the bar with Close, and the
  * sentence that says why there is no shell yet, rather than a shell in a guessed folder.
  */
-export function TerminalWaiting({ text, onClose }: { text: string; onClose: () => void }): ReactNode {
+export function TerminalWaiting({ text, owner }: { text: string; owner: string }): ReactNode {
   return (
     <section className="terminal-pane" aria-label="Terminal">
       <div className="terminal-bar">
@@ -285,14 +292,7 @@ export function TerminalWaiting({ text, onClose }: { text: string; onClose: () =
           <Icon icon={TerminalIcon} />
         </span>
         <span className="terminal-actions">
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label="Close the terminal"
-            tooltip="Close (⌃`)"
-            icon={<Icon icon={Xmark} />}
-            onClick={onClose}
-          />
+          <CloseButton owner={owner} />
         </span>
       </div>
       <p className="terminal-waiting" role="status">

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closeQuestion } from '../electron/attention';
 import { IPC } from '../electron/ipc';
 import { APP_ORIGIN } from '../electron/scheme';
 import { THEME_COLOR } from '../web/src/theme';
@@ -26,6 +27,8 @@ const fake = await vi.hoisted(async () => {
     /* The answer to Quit's running-turn question: 0 quits, 1 cancels. */
     quit: 0,
     quitAsked: 0,
+    /* The questions asked with the app going on meanwhile (Quit's and closing a terminal's), in order. */
+    questions: [] as string[],
     nextId: 1,
     engine: undefined as any,
     exited: false,
@@ -83,6 +86,9 @@ const fake = await vi.hoisted(async () => {
       this.webContents.url = url;
     }
     close() {
+      let prevented = false;
+      this.emit('close', { preventDefault: () => (prevented = true) });
+      if (prevented) return false;
       if (this.dirty) {
         let discard = false;
         this.webContents.emit('will-prevent-unload', { preventDefault: () => (discard = true) });
@@ -159,8 +165,9 @@ const fake = await vi.hoisted(async () => {
         state.asked.push(o.message);
         return state.discard.shift() ?? 1;
       },
-      showMessageBox: async () => {
+      showMessageBox: async (...args: any[]) => {
         state.quitAsked++;
+        state.questions.push(args.at(-1).message);
         return { response: state.quit };
       },
       showErrorBox() {},
@@ -265,6 +272,7 @@ beforeEach(() => {
     asked: [],
     quit: 0,
     quitAsked: 0,
+    questions: [],
     exited: false,
     killed: [],
     engineHangs: false,
@@ -324,6 +332,71 @@ function canConnect(win: any): boolean {
   fromPage(win, IPC.requestPort);
   return win.webContents.sent.some((s: unknown[]) => s[0] === IPC.port);
 }
+
+describe('closing a window or a pane whose terminal runs a command', () => {
+  /* The app with a terminal in its Home window whose busy state the test sets. */
+  async function withTerminal() {
+    const { TerminalManager } = await import('../electron/terminal');
+    const busy = { now: true };
+    const ended: number[] = [];
+    const closeWindow = TerminalManager.prototype.closeWindow;
+    vi.spyOn(TerminalManager.prototype, 'hasBusyTerminal').mockImplementation(() => busy.now);
+    vi.spyOn(TerminalManager.prototype, 'isBusy').mockImplementation(() => busy.now);
+    vi.spyOn(TerminalManager.prototype, 'closeWindow').mockImplementation(function (this: any, id: number) {
+      ended.push(id);
+      busy.now = false;
+      closeWindow.call(this, id);
+    });
+    const home = await launchApp();
+    return { home, busy, ended };
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps the window and the command after Cancel, and closes once told to', async () => {
+    const { home, ended } = await withTerminal();
+    fake.state.quit = 1;
+    home.close();
+    // Pressing it again while the question is up asks nothing more.
+    home.close();
+    await settle();
+    expect(fake.state.questions).toEqual([closeQuestion('window')]);
+    expect(fake.windows).toEqual([home]);
+    expect(ended).toEqual([]);
+    fake.state.quit = 0;
+    home.close();
+    await settle();
+    expect(fake.state.questions).toHaveLength(2);
+    expect(fake.windows).toEqual([]);
+    expect(ended).toContain(home.webContents.id);
+  });
+
+  it('closes a window with nothing running without a question', async () => {
+    const { home, busy } = await withTerminal();
+    busy.now = false;
+    home.close();
+    expect(fake.windows).toEqual([]);
+    expect(fake.state.questions).toEqual([]);
+  });
+
+  it("asks for Quit once, not again for each window's terminal", async () => {
+    await withTerminal();
+    await quit();
+    expect(fake.state.questions).toEqual(['A command is still running in a terminal. Quit anyway? Quitting ends it.']);
+    expect(fake.state.exited).toBe(true);
+  });
+
+  it('answers a page whether its terminal may close: at once when idle, else as the owner says', async () => {
+    const { home, busy } = await withTerminal();
+    fake.state.quit = 1;
+    expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(false);
+    fake.state.quit = 0;
+    expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(true);
+    expect(fake.state.questions).toEqual([closeQuestion('pane'), closeQuestion('pane')]);
+    busy.now = false;
+    expect(await fromPage(home, IPC.terminalMayClose, 't1')).toBe(true);
+    expect(fake.state.questions).toHaveLength(2);
+  });
+});
 
 describe('Quit with unsaved changes in a document window', () => {
   it('leaves the engine and window saving as they were after Cancel', async () => {

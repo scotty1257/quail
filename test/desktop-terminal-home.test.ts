@@ -12,7 +12,7 @@ import {
   setHomeFolder,
   whenReported,
 } from '../web/src/terminal/home';
-import { type Owned, terminalRegistry } from '../web/src/terminal/live';
+import { closeTerminal, type Owned, terminalRegistry, toggleTerminal } from '../web/src/terminal/live';
 import { setTerminalOpen, terminalOpen } from '../web/src/terminal/pane';
 import { HomePage, startConversation } from '../web/src/views/Home';
 
@@ -21,6 +21,7 @@ function fake(cwd: string): Owned & { ended: boolean } {
   const t = {
     cwd,
     ended: false,
+    mayEnd: async () => true,
     end() {
       t.ended = true;
     },
@@ -63,46 +64,44 @@ describe('the registry of live terminals', () => {
   it('gives an owner its running terminal again, and makes one only when it has none', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
     const make = vi.fn(() => fake('/w'));
-    const first = r.acquire('s', '/w', make);
-    expect(r.acquire('s', '/w', make)).toBe(first);
+    const first = r.acquire('s', make);
+    expect(r.acquire('s', make)).toBe(first);
     expect(make).toHaveBeenCalledTimes(1);
   });
 
-  it('ends a terminal when the pane that owns it lets go', () => {
+  it('ends a terminal only when told to', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const t = r.acquire('s', '/w', () => fake('/w'));
-    r.release('s', t);
+    const t = r.acquire('s', () => fake('/w'));
+    r.end('s');
     expect(t.ended).toBe(true);
     expect(r.get('s')).toBeUndefined();
   });
 
-  it('moves a terminal to a new owner with the shell still running, so the old pane letting go leaves it alone', () => {
+  it('moves a terminal to a new owner with the shell still running', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    const t = r.acquire(HOME_TERMINAL, () => fake('/w'));
     expect(r.hand(HOME_TERMINAL, 's', '/w')).toBe(true);
-    r.release(HOME_TERMINAL, t);
+    expect(r.get(HOME_TERMINAL)).toBeUndefined();
     expect(t.ended).toBe(false);
     const make = vi.fn(() => fake('/w'));
-    expect(r.acquire('s', '/w', make)).toBe(t);
+    expect(r.acquire('s', make)).toBe(t);
     expect(make).not.toHaveBeenCalled();
   });
 
-  it('ends the terminal instead of moving it when the new owner works in another folder', () => {
+  it('leaves the terminal where it is, running, when the new owner works in another folder', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    const t = r.acquire(HOME_TERMINAL, () => fake('/w'));
     expect(r.hand(HOME_TERMINAL, 's', '/elsewhere')).toBe(false);
-    expect(t.ended).toBe(true);
-    expect(r.get(HOME_TERMINAL)).toBeUndefined();
+    expect(t.ended).toBe(false);
+    expect(r.get(HOME_TERMINAL)).toBe(t);
     expect(r.get('s')).toBeUndefined();
   });
 
-  it('starts afresh when the owner asks in a folder its terminal is not in', () => {
+  it('gives an owner its running terminal when its page now works in another folder', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const old = r.acquire('s', '/w', () => fake('/w'));
-    const next = r.acquire('s', '/v', () => fake('/v'));
-    expect(old.ended).toBe(true);
-    expect(next).not.toBe(old);
-    expect(r.get('s')).toBe(next);
+    const had = r.acquire('s', () => fake('/w'));
+    expect(r.acquire('s', () => fake('/v'))).toBe(had);
+    expect(had.ended).toBe(false);
   });
 
   it('moves nothing when there is nothing to move', () => {
@@ -119,7 +118,7 @@ describe("carrying home's terminal into the conversation it starts", () => {
 
   it('moves the shell and shows the conversation its terminal, and home no longer shows one', () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    const t = r.acquire(HOME_TERMINAL, () => fake('/w'));
     setTerminalOpen(HOME_TERMINAL, true);
     expect(carryHomeTerminal('s', '/w', r)).toBe(true);
     expect(r.get('s')).toBe(t);
@@ -128,14 +127,14 @@ describe("carrying home's terminal into the conversation it starts", () => {
     expect(terminalOpen(HOME_TERMINAL)).toBe(false);
   });
 
-  it("ends home's shell when the conversation opened in another folder, and opens it no terminal", () => {
+  it("leaves home's shell on home when the conversation opened in another folder, and opens it no terminal", () => {
     const r = terminalRegistry<ReturnType<typeof fake>>();
-    const t = r.acquire(HOME_TERMINAL, '/w', () => fake('/w'));
+    const t = r.acquire(HOME_TERMINAL, () => fake('/w'));
     setTerminalOpen(HOME_TERMINAL, true);
     expect(carryHomeTerminal('s', '/v', r)).toBe(false);
-    expect(t.ended).toBe(true);
+    expect(t.ended).toBe(false);
     expect(terminalOpen('s')).toBe(false);
-    expect(terminalOpen(HOME_TERMINAL)).toBe(false);
+    expect(terminalOpen(HOME_TERMINAL)).toBe(true);
   });
 
   it('leaves everything alone when home has no shell', () => {
@@ -150,7 +149,7 @@ describe("carrying home's terminal into the conversation it starts", () => {
     // The window's own registry: startConversation carries what home has there.
     const { liveTerminals } = await import('../web/src/terminal/live');
     const t = fake('/w');
-    liveTerminals.acquire(HOME_TERMINAL, '/w', () => t as never);
+    liveTerminals.acquire(HOME_TERMINAL, () => t as never);
     await startConversation(
       { open: async () => 's', show: () => void shown.push(liveTerminals.get('s') === (t as never)) },
       { cwd: '/w', mode: 'code' },
@@ -158,6 +157,67 @@ describe("carrying home's terminal into the conversation it starts", () => {
     expect(shown).toEqual([true]);
     liveTerminals.end('s');
     expect(t.ended).toBe(true);
+  });
+});
+
+describe('closing a terminal (the X, the toolbar button, View ▸ Terminal)', () => {
+  type Fake = ReturnType<typeof fake>;
+  /** The owner `s` with a terminal that is shown, and what the app answers when asked whether it may end. */
+  const shown = (mayEnd: () => Promise<boolean>) => {
+    const r = terminalRegistry<Fake>();
+    const t = r.acquire('s', () => Object.assign(fake('/w'), { mayEnd }));
+    setTerminalOpen('s', true);
+    return { r, t };
+  };
+  afterEach(() => setTerminalOpen('s', false));
+
+  it('hides the pane and ends the shell once the app says it may', async () => {
+    const { r, t } = shown(async () => true);
+    await closeTerminal('s', r);
+    expect(t.ended).toBe(true);
+    expect(r.get('s')).toBeUndefined();
+    expect(terminalOpen('s')).toBe(false);
+  });
+
+  it('leaves the pane and the shell as they are after Cancel, or when the app could not be asked', async () => {
+    for (const mayEnd of [async () => false, () => Promise.reject(new Error('no answer'))]) {
+      const { r, t } = shown(mayEnd);
+      await closeTerminal('s', r);
+      expect(t.ended).toBe(false);
+      expect(terminalOpen('s')).toBe(true);
+    }
+  });
+
+  it('asks once however often it is told to close while the question is up', async () => {
+    let answer = (_yes: boolean) => {};
+    const mayEnd = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const { r, t } = shown(mayEnd);
+    const first = closeTerminal('s', r);
+    const second = toggleTerminal('s', r);
+    expect(mayEnd).toHaveBeenCalledTimes(1);
+    answer(true);
+    await Promise.all([first, second]);
+    expect(t.ended).toBe(true);
+    // The second press didn't open it again.
+    expect(terminalOpen('s')).toBe(false);
+  });
+
+  it('leaves alone a shell that moved to a conversation while the question was up', async () => {
+    let answer = (_yes: boolean) => {};
+    const { r, t } = shown(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const closing = closeTerminal('s', r);
+    r.hand('s', 'other', '/w');
+    answer(true);
+    await closing;
+    expect(t.ended).toBe(false);
+  });
+
+  it('hides a pane that has no shell yet, and toggling shows a hidden one', async () => {
+    const r = terminalRegistry<Fake>();
+    await toggleTerminal('s', r);
+    expect(terminalOpen('s')).toBe(true);
+    await toggleTerminal('s', r);
+    expect(terminalOpen('s')).toBe(false);
   });
 });
 
@@ -199,7 +259,12 @@ describe('the folder a window reports, which the app lets a terminal open in', (
 });
 
 describe('the home page and the terminal', () => {
-  const terminal: TerminalBridge = { open: async () => ({ ok: true, id: 't1' }), resize: () => {}, close: () => {} };
+  const terminal: TerminalBridge = {
+    open: async () => ({ ok: true, id: 't1' }),
+    resize: () => {},
+    close: () => {},
+    mayClose: async () => true,
+  };
   const bridge = (o: Partial<DesktopBridge> = {}) =>
     ({ onCommand: (_fn: (c: DesktopCommand) => void) => () => {}, ...o }) as DesktopBridge;
   const page = () =>
