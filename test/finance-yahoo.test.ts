@@ -195,11 +195,12 @@ describe('fetchChart', () => {
       ['5d', '30m'],
       ['1mo', '1d'],
       ['6mo', '1d'],
-      ['ytd', '1d'],
+      // By its bounds: see "this year's chart".
+      [null, '1d'],
       ['1y', '1d'],
       ['5y', '1wk'],
       ['max', '3mo'],
-    ] satisfies [FinanceRange, string][]);
+    ] satisfies [FinanceRange | null, string][]);
     expect(asked[0].url.pathname).toBe('/v8/finance/chart/%5EGSPC');
   });
 
@@ -297,6 +298,76 @@ describe('fetchChart', () => {
     }
     chartWith({ instrumentType: 'OPTION' });
     await expect(fetchChart('AAPL', '1d', signal)).rejects.toThrow(UNREADABLE);
+  });
+});
+
+describe("this year's chart", () => {
+  /** A chart whose daily closes are stamped at `times`: 1, 2, 3 and so on. */
+  const daily = (meta: Json, times: string[]) => {
+    const body = fixture('chart-aapl-1d');
+    const [result] = body.chart.result;
+    Object.assign(result.meta, meta);
+    result.timestamp = times.map((time) => Date.parse(time) / 1000);
+    result.indicators.quote[0].close = times.map((_, i) => i + 1);
+    chart = () => json(body);
+  };
+  const ytd = async () => {
+    const { t, c } = await fetchChart('ANY', 'ytd', signal);
+    return { first: new Date(t[0] * 1000).toISOString(), c };
+  };
+
+  it('is asked for from 22 December of last year until now, and not as a range', async () => {
+    await fetchChart('AAPL', 'ytd', signal);
+    expect(Object.fromEntries(asked[0].url.searchParams)).toEqual({
+      period1: String(Date.parse('2025-12-22T00:00:00Z') / 1000),
+      period2: String(Date.parse('2026-12-23T18:00:00Z') / 1000),
+      interval: '1d',
+    });
+  });
+
+  it("starts at a share's final close of last year", async () => {
+    daily({}, ['2025-12-30T14:30:00Z', '2025-12-31T14:30:00Z', '2026-01-02T14:30:00Z', '2026-12-23T14:30:00Z']);
+    expect(await ytd()).toEqual({ first: '2025-12-31T14:30:00.000Z', c: [2, 3, 4] });
+  });
+
+  it("starts at a future's too, whatever Yahoo gives as the close before the range", async () => {
+    // Midnight in New York, as Yahoo stamps gold.
+    daily({ instrumentType: 'FUTURE', chartPreviousClose: 99 }, [
+      '2025-12-30T05:00:00Z',
+      '2025-12-31T05:00:00Z',
+      '2026-01-02T05:00:00Z',
+    ]);
+    expect(await ytd()).toEqual({ first: '2025-12-31T05:00:00.000Z', c: [2, 3] });
+  });
+
+  it('is the points there are for a listing from this year', async () => {
+    daily({}, ['2026-03-10T13:30:00Z', '2026-03-11T13:30:00Z']);
+    expect(await ytd()).toEqual({ first: '2026-03-10T13:30:00.000Z', c: [1, 2] });
+  });
+
+  it('does not take a first session stamped on 31 December UTC for last year’s', async () => {
+    const times = ['2025-12-30T23:00:00Z', '2025-12-31T23:00:00Z', '2026-01-01T23:00:00Z'];
+    // 10:00 on 31 December, 1 January and 2 January in Sydney.
+    daily({ exchangeTimezoneName: 'Australia/Sydney' }, times);
+    expect(await ytd()).toEqual({ first: '2025-12-30T23:00:00.000Z', c: [1, 2, 3] });
+    // With no zone the days are UTC's.
+    daily({ exchangeTimezoneName: undefined }, times);
+    expect(await ytd()).toEqual({ first: '2025-12-31T23:00:00.000Z', c: [2, 3] });
+  });
+
+  it('starts at the last day that has a close, and is thinned after the cut', async () => {
+    const start = Date.parse('2025-12-22T14:30:00Z');
+    daily(
+      {},
+      Array.from({ length: 367 }, (_, i) => new Date(start + i * 86_400_000).toISOString()),
+    );
+    const body = (await (chart() as Response).json()) as Json;
+    // No close on 31 December, the tenth day.
+    body.chart.result[0].indicators.quote[0].close[9] = null;
+    chart = () => json(body);
+    const { first, c } = await ytd();
+    expect(first).toBe('2025-12-30T14:30:00.000Z');
+    expect([c.length, c[0], c.at(-1)]).toEqual([FINANCE_MAX_POINTS, 9, 367]);
   });
 });
 

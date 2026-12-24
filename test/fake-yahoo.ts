@@ -22,7 +22,7 @@ export function chartReply(meta: Json = {}, close?: (number | null)[], from = 'c
 export class FakeYahoo {
   /** Every address asked for, in order. */
   asked: URL[] = [];
-  /** A chart by symbol and then range; a number is an HTTP status, and a symbol that is missing is a 404. */
+  /** A chart by symbol and then range (see rangeOf); a number is an HTTP status, and a symbol that is missing is a 404. */
   charts: Record<string, Json | number | ((range: string) => Json | number)> = {};
   /** A search reply by its query; none is an empty result. */
   searches: Record<string, Json> = {};
@@ -40,7 +40,7 @@ export class FakeYahoo {
   get chartsAsked(): string[] {
     return this.asked
       .filter((u) => u.pathname.startsWith('/v8/finance/chart/'))
-      .map((u) => `${lastPart(u)} ${u.searchParams.get('range')}`);
+      .map((u) => `${lastPart(u)} ${rangeOf(u)}`);
   }
   get searched(): (string | null)[] {
     return this.asked.filter((u) => u.pathname === '/v1/finance/search').map((u) => u.searchParams.get('q'));
@@ -56,13 +56,15 @@ export class FakeYahoo {
       return answer(this.searches[url.searchParams.get('q') ?? ''] ?? { quotes: [] });
     if (url.pathname.startsWith('/v8/finance/chart/')) {
       const chart = this.charts[lastPart(url)];
-      return answer(typeof chart === 'function' ? chart(url.searchParams.get('range') ?? '') : chart);
+      return answer(typeof chart === 'function' ? chart(rangeOf(url)) : chart);
     }
     if (url.pathname.startsWith('/v10/finance/quoteSummary/')) return answer(this.companies[lastPart(url)]);
     return new Response('unavailable', { status: 503 });
   }
 }
 
+/** The range a chart was asked for; explicit bounds are how quail asks for this year. */
+const rangeOf = ({ searchParams: p }: URL) => p.get('range') ?? (p.has('period1') && p.has('period2') ? 'ytd' : '');
 const lastPart = (url: URL) => decodeURIComponent(url.pathname.split('/').at(-1) ?? '');
 const answer = (body: Json | number | undefined) =>
   typeof body === 'number' || body === undefined

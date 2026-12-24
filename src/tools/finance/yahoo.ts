@@ -19,9 +19,11 @@ import {
   isFinanceWebsite,
   isFinanceZone,
   type MarketState,
+  marketZone,
   type Quote,
   thinSeries,
 } from '../../interaction/finance';
+import { yearIn } from '../../interaction/financewords';
 import { plainLabel } from '../../interaction/plainline';
 import { isWeatherDate as isCalendarDate } from '../../interaction/weather';
 import { headText } from '../../util/text';
@@ -267,22 +269,47 @@ function readMeta(meta: unknown, range: FinanceRange): Meta {
 }
 
 /**
+ * How a chart is asked for. This year is asked for by its bounds: Yahoo's own `ytd` starts at the year's first close,
+ * which leaves out that session's move, and the `chartPreviousClose` it gives beside it is wrong for a future. From 22
+ * December, last year's final close is there whatever days a market was shut.
+ */
+function chartParams(range: FinanceRange): Record<string, string> {
+  const interval = INTERVALS[range];
+  if (range !== 'ytd') return { range, interval };
+  const now = Date.now();
+  const from = Date.UTC(new Date(now).getUTCFullYear() - 1, 11, 22);
+  return { period1: String(from / 1000), period2: String(Math.floor(now / 1000)), interval };
+}
+
+/**
+ * This year's points and last year's final one before them, or this year's alone for a listing from this year. The year
+ * is read in the market's zone: Sydney's first session is stamped on 31 December in UTC.
+ */
+function sinceLastYear<T extends { time: number }>(points: T[], zone: string): T[] {
+  const lastYear = String(new Date(Date.now()).getUTCFullYear() - 1);
+  const final = points.findLastIndex((p) => yearIn(p.time * 1000, zone) === lastYear);
+  return points.slice(Math.max(0, final));
+}
+
+/**
  * A symbol's price now and its closes over `range`. The series can come back with fewer than two points (before the
  * open, or a listing from today), which no card can chart.
  */
 export async function fetchChart(symbol: string, range: FinanceRange, signal: AbortSignal): Promise<ChartData> {
   const path = `/v8/finance/chart/${encodeURIComponent(symbol)}`;
-  const body = await getJson(path, { range, interval: INTERVALS[range] }, signal).catch(orNotFound(symbol));
+  const body = await getJson(path, chartParams(range), signal).catch(orNotFound(symbol));
   const result = at(body, 'chart', 'result', 0);
   const meta = readMeta(at(result, 'meta'), range);
   const isClose = meta.asset === 'future' ? finite : positive;
   const closes = listAt(result, 'indicators', 'quote', 0, 'close');
   const points = listAt(result, 'timestamp').flatMap((v, i) => {
-    return isFinanceSeconds(v) ? [{ time: v, close: isClose(closes[i]) ?? null }] : [];
+    const close = isClose(closes[i]);
+    return isFinanceSeconds(v) && close !== undefined ? [{ time: v, close }] : [];
   });
+  const kept = range === 'ytd' ? sinceLastYear(points, marketZone(meta)) : points;
   const series = thinSeries(
-    points.map((p) => p.time),
-    points.map((p) => p.close),
+    kept.map((p) => p.time),
+    kept.map((p) => p.close),
   );
   return { meta, ...series };
 }
