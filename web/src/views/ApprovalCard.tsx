@@ -366,7 +366,7 @@ export function Preview({
   if (kind === 'plan')
     return (
       <div className="approval-preview approval-plan">
-        <Markdown text={text} />
+        <Markdown text={text} plan />
       </div>
     );
   if (kind === 'args')
@@ -417,10 +417,11 @@ function useMoreBelow(fold: RefObject<HTMLDivElement | null>, shown: boolean) {
 function diffLines(text: string): ReactNode[] {
   return text.split('\n').map((line, i) => {
     const kind = diffLineKind(line);
+    const shown = <InOrder text={line} />;
     return (
       <Fragment key={i}>
         {i > 0 && '\n'}
-        {kind ? <span className={`diff-${kind}`}>{line}</span> : line}
+        {kind ? <span className={`diff-${kind}`}>{shown}</span> : shown}
       </Fragment>
     );
   });

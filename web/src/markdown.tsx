@@ -2,7 +2,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
-import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../../src/util/mdtext';
+import { decodeEntities, isLineBreak, keepUnusedDefinitions, planText, writeOutNumbered } from '../../src/util/mdtext';
 import { answerText, plainBreaks, withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
@@ -55,20 +55,24 @@ interface Draw {
  * `sources` (an answer's, from the search before it) turns its citations, `[1]` or `[1, 3]`, into links to them: in
  * prose only, never in code, math or another link's text. Each number is its own link and the brackets stay text, so
  * the answer reads as the model wrote it and its rendered length is the same with links as without.
+ *
+ * `plan`: the text is a plan to approve, so what can't be seen in it is written out, where an answer leaves it out.
  */
 export function Markdown({
   text,
   cuts,
   sources,
+  plan = false,
 }: {
   text: string;
   cuts?: readonly Cut[];
   sources?: readonly Source[];
+  plan?: boolean;
 }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
-  return (
-    <div className="md">{blocks(keepUnusedDefinitions(LEXER.lexer(answerText(plainBreaks(text))), LEXER), draw)}</div>
-  );
+  const tokens = keepUnusedDefinitions(LEXER.lexer(plan ? planText(text) : answerText(plainBreaks(text))), LEXER);
+  if (plan) writeOutNumbered(tokens, LEXER);
+  return <div className="md">{blocks(tokens, draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {

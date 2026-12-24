@@ -34,7 +34,7 @@ export function previewRows(req: ApprovalRequest, width: number): string[] {
       : kind === 'args'
         ? argsJson(req.args, ARGS_SHOWN)
         : req.tool.name === 'exit_plan'
-          ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), inner)
+          ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), inner, { plan: true })
           : changeRows(req.tool.name, String(req.preview));
   return wrapAnsi(text, inner, { hard: true, trim: false }).split('\n');
 }

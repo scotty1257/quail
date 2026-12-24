@@ -2288,7 +2288,6 @@ interface ApprovalWords {
  * An approval as a client draws it: the characters that can't be seen in what it says would run or change, why it
  * asks and what a grant would allow, written as escapes, so a card shows all of it, in the order it is written.
  * `command` is left as it is: it is what the owner edits, and sending it back unchanged must run what was asked about.
- * A plan is left too: it is prose, drawn as Markdown, where a direction mark can belong to an Arabic sentence.
  */
 export function inPlainSight<T extends ApprovalWords>(card: T): T {
   const shown = (text: string | undefined) => (text === undefined ? undefined : writtenOut(text));
@@ -2296,8 +2295,7 @@ export function inPlainSight<T extends ApprovalWords>(card: T): T {
     ...card,
     label: writtenOut(card.label),
     ...optional({
-      preview:
-        card.tool === 'exit_plan' || card.preview === undefined ? card.preview : shownPreview(card.tool, card.preview),
+      preview: card.preview === undefined ? undefined : shownPreview(card.tool, card.preview),
       reason: shown(card.reason),
       rule: shown(card.rule),
       rerunPrefix: shown(card.rerunPrefix),

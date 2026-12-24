@@ -7,6 +7,7 @@
  */
 
 import type { Links, Marked, Token, Tokens } from 'marked';
+import { plainBreaks, writtenOut } from './text';
 
 const ENTITIES: Record<string, string> = {
   '&amp;': '&',
@@ -101,4 +102,20 @@ export function keepUnusedDefinitions(tokens: Token[], marked: Pick<Marked, 'wal
     Object.assign(token, { type: 'paragraph', text: words, tokens: [{ type: 'text', raw: words, text: words }] });
   }
   return tokens;
+}
+
+/**
+ * The Markdown of a plan the owner is asked to approve, with what can't be seen in it written out: prose, so a joiner
+ * that is part of a word stays. Writing it out twice changes nothing.
+ */
+export const planText = (plan: string): string => writtenOut(plainBreaks(plan), { prose: true });
+
+/**
+ * The same for a character the plan names by its number (`&#27;`), which marked turns into the character itself in the
+ * words of its tokens. Code and addresses show the number as it was written, so nothing is hidden there.
+ */
+export function writeOutNumbered(tokens: Token[], marked: Pick<Marked, 'walkTokens'>): void {
+  marked.walkTokens(tokens, (token) => {
+    if (token.type === 'text' || token.type === 'image') token.text = writtenOut(token.text, { prose: true });
+  });
 }

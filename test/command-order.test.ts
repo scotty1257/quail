@@ -105,6 +105,48 @@ describe.runIf(process.platform === 'darwin')('the words of a command', { timeou
   });
 });
 
+describe.runIf(process.platform === 'darwin')('the lines of a change', { timeout: 60_000 }, () => {
+  const LINE = ['=', 'אבג', '*', 'דהו', ';'];
+
+  it('stand in the order the file has them, on the card and in the Changes pane, with the path over them', async () => {
+    const preview = '   1 - x = 1;\n   1 + x = אבג * דהו;\n   2   y = אבג * דהו;';
+    const patch =
+      'diff --git a/אבג/דהו.ts b/אבג/דהו.ts\n--- a/אבג/דהו.ts\n+++ b/אבג/דהו.ts\n@@ -1,2 +1,2 @@\n-x = 1;\n+x = אבג * דהו;\n y = אבג * דהו;\n';
+    const got = await inView(`
+      const block = ${JSON.stringify(approval({ tool: 'edit_file', label: 'a.ts', command: undefined, preview }))};
+      const card = T.draw('ApprovalCard', { block, onAnswer: async () => true, autoFocus: false });
+      const pane = T.draw('DiffBody', { reply: { heading: 'h', patch: ${JSON.stringify(patch)}, truncated: false } });
+      const [added, same] = [pane.querySelector('.diff-line.diff-add'), pane.querySelector('.diff-line.diff-context')];
+      const parts = ${JSON.stringify(LINE)};
+      const code = card.querySelector('.approval-preview');
+      return {
+        card: drawn(code.querySelector('.diff-add'), ['1 +', 'x', ...parts]),
+        pane: [added, same].map((line) => drawn(line.querySelector('.diff-text'), parts)),
+        path: drawn(pane.querySelector('.diff-path'), ['אבג', 'דהו', '.ts']),
+        text: code.textContent,
+      };
+    `);
+    expect(got).toEqual({
+      card: ['1 +', 'x', ...LINE],
+      pane: [LINE, LINE],
+      path: ['אבג', 'דהו', '.ts'],
+      text: preview,
+    });
+  });
+});
+
+describe.runIf(process.platform === 'darwin')('a word with a joiner in it', { timeout: 60_000 }, () => {
+  it('stays one word in a change, read from right to left', async () => {
+    const preview = '   1 + می\u200Cخواهم';
+    const got = await inView(`
+      const block = ${JSON.stringify(approval({ tool: 'edit_file', label: 'a.ts', command: undefined, preview }))};
+      const card = T.draw('ApprovalCard', { block, onAnswer: async () => true, autoFocus: false });
+      return drawn(card.querySelector('.approval-preview'), ['1 +', 'می', 'خواهم']);
+    `);
+    expect(got).toEqual(['1 +', 'خواهم', 'می']);
+  });
+});
+
 describe.runIf(process.platform === 'darwin')('words that are no command', { timeout: 60_000 }, () => {
   it('read as their language does: a search, a question and its options', async () => {
     const question = { text: 'איזה מסד נתונים?', options: ['אבג דהו'] };
@@ -130,6 +172,9 @@ describe.runIf(process.platform === 'darwin')('words that are no command', { tim
     const got = await inView(`
       const card = T.draw('ApprovalCard', { block: ${JSON.stringify(approval({ label: command, command }))}, onAnswer: async () => true, autoFocus: false });
       const before = card.querySelector('.approval-unseen');
+      // A click counts once the card has been in sight for a moment (APPROVAL_GRACE_MS).
+      await wait();
+      await wait();
       button('Edit first').click();
       await wait();
       const box = card.querySelector('textarea');

@@ -86,18 +86,29 @@ export function withoutReversal(s: string): string {
  * surrogate pair, and the letters, selectors and symbols that are blank.
  */
 const HIDDEN = String.raw`(?![\t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]`;
+/** What looks like a space or like nothing at all and yet splits no command: a shell reads `a<U+00A0>b` as one word. */
+const NO_PLAIN_SPACE = String.raw`(?! )\p{Zs}|\uFFFC`;
 /**
  * Where such a character is part of a word: the joiner between two emoji and the selector that gives one its colours,
- * a keycap's selector, and the joiners between two Arabic-script letters (Persian has them in ordinary words).
+ * a keycap's selector, the joiners between two Arabic-script letters (Persian has them in ordinary words) and after a
+ * virama, the sign that joins two letters in Sinhala, Malayalam and the other scripts of India. The flags of England,
+ * Scotland and Wales are a black flag and their names in tags: those three alone, as tags can carry any sentence.
  */
 const PART_OF_A_WORD = [
   String.raw`(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})`,
   String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
   String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
   String.raw`(?<=(?=\p{L})\p{Script=Arabic}\p{M}*)[\u200C\u200D](?=(?=\p{L})\p{Script=Arabic})`,
+  String.raw`(?<=[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA])[\u200C\u200D]`,
+  ...['gbeng', 'gbsct', 'gbwls'].map((place) => `\u{1F3F4}${inTags(place)}\u{E007F}`),
 ].join('|');
-const EVERY_HIDDEN = new RegExp(HIDDEN, 'gu');
-const HIDDEN_IN_PROSE = new RegExp(`(?!${PART_OF_A_WORD})${HIDDEN}`, 'gu');
+const EVERY_HIDDEN = new RegExp(`${HIDDEN}|${NO_PLAIN_SPACE}`, 'gu');
+const HIDDEN_IN_PROSE = new RegExp(`(${PART_OF_A_WORD})|${HIDDEN}`, 'gu');
+
+/** A word in tag characters, which draw nothing. */
+function inTags(word: string): string {
+  return word.replace(/./g, (letter) => String.fromCodePoint(0xe0000 + letter.charCodeAt(0)));
+}
 
 /** A character as JavaScript writes it: `\u202e`, or `\u{e0041}` outside the basic plane, where four digits end early. */
 function escaped(char: string): string {
@@ -108,11 +119,16 @@ function escaped(char: string): string {
 /**
  * `s` with each character that can't be seen written as an escape (`\u202e`), for what the owner is asked to allow: a
  * command, a path, an argument. Taking such characters out, as displaySafe does, would show less than what is about to
- * run, and leaving them in an emoji would leave them where nobody looks. `prose` is for text that is only read or
- * written, the content of a changed file: there a joiner that is part of an emoji or a Persian word stays.
+ * run, and leaving them in an emoji would leave them where nobody looks. A carriage return and a space that is not the
+ * plain one are among them, since a shell passes both on. `prose` is for text that is only read or written, the
+ * content of a changed file or a plan: there a joiner that is part of an emoji or a word stays, and so do such spaces
+ * and the carriage return of a line's end.
  */
 export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {}): string {
-  return s.replaceAll('\r\n', '\n').replace(prose ? HIDDEN_IN_PROSE : EVERY_HIDDEN, escaped);
+  if (!prose) return s.replace(EVERY_HIDDEN, escaped);
+  return s
+    .replaceAll('\r\n', '\n')
+    .replace(HIDDEN_IN_PROSE, (found, partOfAWord: string | undefined) => partOfAWord ?? escaped(found));
 }
 
 /** `s` with each control character but a tab and a line break written as an escape, for a box the text is typed in. */
@@ -122,7 +138,7 @@ export function controlsWrittenOut(s: string): string {
 
 /** The characters of `s` that can't be seen, each once, as writtenOut writes them. */
 export function unseenIn(s: string): string[] {
-  return [...new Set(s.replaceAll('\r\n', '\n').match(EVERY_HIDDEN)?.map(escaped))];
+  return [...new Set(s.match(EVERY_HIDDEN)?.map(escaped))];
 }
 
 /**

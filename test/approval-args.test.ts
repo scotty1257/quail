@@ -32,9 +32,12 @@ describe('the arguments of a request, as text', () => {
   });
 
   it('indents the later lines of a value, so no value can pass for another argument', () => {
-    for (const line of ['\n', '\r\n']) {
+    for (const [line, shown] of [
+      ['\n', ''],
+      ['\r\n', '\\u000d'],
+    ]) {
       expect(request('t', { repo: 'acme/live', body: `Steps:${line}repo: acme/safe` })).toBe(
-        'repo: acme/live\nbody: Steps:\n  repo: acme/safe',
+        `repo: acme/live\nbody: Steps:${shown}\n  repo: acme/safe`,
       );
     }
   });
@@ -94,7 +97,10 @@ describe('the arguments of a request, as text', () => {
     const body = `Fix a typo\n${' \t\n'.repeat(8000)}close_all_others: false`;
     expect(request('t', { body })).toBe('body: Fix a typo\n  (8,000 blank lines)\n  close_all_others: false');
     expect(request('t', { body: `ok${' '.repeat(400)}close: false` })).toBe('body: ok (400 spaces) close: false');
-    expect(request('t', { body: `ok${'\u00a0'.repeat(9000)}!` })).toBe('body: ok (9,000 spaces) !');
+    // A space a shell doesn't split at is written out, and a lot of them counted, as of any such character.
+    expect(request('t', { body: `ok${'\u00a0'.repeat(9000)}!` })).toBe('body: ok (9,000 × \\u00a0) !');
+    expect(request('t', { body: `ok${'\u{e0041}'.repeat(50)}!` })).toBe('body: ok (50 × \\u{e0041}) !');
+    expect(request('t', { body: `a${'\r\n'.repeat(9000)}b` })).toBe('body: a\\u000d\n  (8,999 blank lines)\n  b');
     // Layout as people write it stays.
     const markdown = 'Steps\n\n\n1. Go\n        indented code';
     expect(request('t', { markdown })).toBe('markdown: Steps\n  \n  \n  1. Go\n          indented code');
@@ -135,7 +141,8 @@ describe('the arguments of a request, as text', () => {
 
   it('stays far inside a frame, whatever the model sends', () => {
     const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, i) => [`argument_${i}`, 'v'.repeat(50)]));
-    const worst = [{ body: '\u0001'.repeat(2_000_000) }, { ['n'.repeat(3_000_000)]: 1 }, many];
+    // Two characters in turn: a run of the same one is counted.
+    const worst = [{ body: '\u0001\u0002'.repeat(1_000_000) }, { ['n'.repeat(3_000_000)]: 1 }, many];
     for (const args of worst) {
       const text = request('t', args) as string;
       expect(text).toContain('not shown');

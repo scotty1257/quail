@@ -1,3 +1,4 @@
+import { planText } from '../util/mdtext';
 import { writtenOut } from '../util/text';
 
 /*
@@ -23,9 +24,11 @@ export function diffLineKind(line: string): DiffLineKind | undefined {
 }
 
 /**
- * A preview with what can't be seen in it written out. The content of a file keeps the joiners that are part of its
- * emoji and its Persian words; any other preview is a call's own words, of which every one counts.
+ * A preview with what can't be seen in it written out. The content of a file and the words of a plan keep the joiners
+ * that are part of their emoji and their Persian words; any other preview is a call's own words, of which every one
+ * counts.
  */
 export function shownPreview(tool: string, preview: string): string {
+  if (tool === 'exit_plan') return planText(preview);
   return writtenOut(preview, { prose: DIFF_TOOLS.has(tool) });
 }

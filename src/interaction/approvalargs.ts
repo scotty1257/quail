@@ -17,9 +17,15 @@ const INDENT = '  ';
 /** About how many characters a card or a terminal fits in a row; only the order of the arguments hangs on it. */
 const ROW_CHARS = 80;
 
-/** Blank lines or spaces in a row beyond these are counted, not drawn: enough of either pushes the rest out of view. */
+/**
+ * Blank lines, spaces or one escape (writtenOut's) in a row beyond these are counted, not drawn: enough of any pushes
+ * the rest out of view.
+ */
 const MAX_BLANK_LINES = 3;
 const LONG_SPACES = /[^\S\n]{41,}/g;
+const LONG_ESCAPES = /(\\u(?:[0-9a-f]{4}|\{[0-9a-f]+\}))\1{40,}/g;
+/** A line with nothing on it but the carriage return it ends with, written out. */
+const ENDS_IN_RETURN = /\\u000d$/;
 
 /** A name written as it is. Any other is quoted, so a name can't hold a value of its own or start with an indent. */
 const PLAIN_NAME = /^[\w$.-]+$/;
@@ -72,9 +78,11 @@ const nameText = (name: string): string => (PLAIN_NAME.test(name) ? name : legib
 const valueText = (value: unknown): string =>
   legible(typeof value === 'string' && value.trim() ? value : JSON.stringify(value));
 
-/** The text with nothing in it that can't be seen: escapes for such characters, and long blank stretches counted. */
+/** The text with nothing in it that can't be seen: escapes for such characters, and long stretches of them counted. */
 function legible(text: string): string {
-  return countBlankLines(writtenOut(text)).replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `);
+  return countBlankLines(writtenOut(text))
+    .replace(LONG_SPACES, (run) => ` (${count(run.length)} spaces) `)
+    .replace(LONG_ESCAPES, (run, one: string) => ` (${count(run.length / one.length)} × ${one}) `);
 }
 
 /** The text with every run of more than MAX_BLANK_LINES blank lines as one line that says how many there were. */
@@ -87,7 +95,7 @@ function countBlankLines(text: string): string {
     blank = [];
   };
   for (const line of text.split('\n')) {
-    if (!line.trim()) {
+    if (!line.replace(ENDS_IN_RETURN, '').trim()) {
       blank.push(line);
       continue;
     }

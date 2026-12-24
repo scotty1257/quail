@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MethodResult } from '../../../src/engine/protocol/results';
+import { writtenOut } from '../../../src/util/text';
 import { type Connection, untilAnswered } from '../connection';
 import {
   type DiffFile,
@@ -18,6 +19,7 @@ import {
 } from '../diffpane';
 import { type Next, useFocusAfter } from '../focus';
 import { GitCompare, Refresh, Xmark } from '../icons';
+import { InOrder } from '../inorder';
 
 /** What session.diff replied. */
 export type DiffReply = MethodResult<'session.diff'>;
@@ -401,8 +403,14 @@ function FileChanges({ file }: { file: DiffFile }): ReactNode {
   return (
     <details className="diff-file" open data-diff-path={file.path}>
       <summary className="diff-file-head">
-        <bdi className="diff-path">{file.path}</bdi>
-        {file.oldPath && <span className="diff-from">renamed from {file.oldPath}</span>}
+        <bdi className="diff-path">
+          <InOrder text={writtenOut(file.path)} />
+        </bdi>
+        {file.oldPath && (
+          <span className="diff-from">
+            renamed from <InOrder text={writtenOut(file.oldPath)} />
+          </span>
+        )}
         <span className="diff-counts">
           {file.status === 'binary' ? (
             <span>binary</span>
@@ -427,7 +435,10 @@ function FileChanges({ file }: { file: DiffFile }): ReactNode {
 
 const SIGN: Record<DiffLine['kind'], string> = { add: '+', del: '-', context: ' ', hunk: '' };
 
-/** A line in the code face: the old number, the new number, then the line with its sign. */
+/**
+ * A line in the code face: the old number, the new number, then the line with its sign, in the order the file has it
+ * and with what can't be seen in it written out, as on the card that asks before a change.
+ */
 function Line({ line }: { line: DiffLine }): ReactNode {
   return (
     <div className={`diff-line diff-${line.kind}`}>
@@ -437,7 +448,9 @@ function Line({ line }: { line: DiffLine }): ReactNode {
       <span className="diff-no" aria-hidden="true">
         {line.newNo}
       </span>
-      <span className="diff-text">{`${SIGN[line.kind]}${line.text}`}</span>
+      <span className="diff-text">
+        <InOrder text={writtenOut(`${SIGN[line.kind]}${line.text.replace(/\r$/, '')}`, { prose: true })} />
+      </span>
     </div>
   );
 }

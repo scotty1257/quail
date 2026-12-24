@@ -2,14 +2,18 @@ import type { ReactNode } from 'react';
 import { callLabel, showsWhole } from '../../src/interaction/calllabel';
 
 /*
- * A command or a path in the order it is written. The browser turns neighbouring words in a right-to-left script round
+ * A command, a path or a line of a change in the order it is written. The browser turns neighbouring words in a right-to-left script round
  * as one phrase, spaces, quotes and slashes between them too, so `cp A B` in Hebrew would show B before A. Each run of
  * such letters is set apart from the rest instead: it reads right to left inside, and the runs stand where the command
  * has them. Nothing is added to the text, so it is copied as it was asked. Prose is left to the browser's own rules.
  */
 
-/** The letters, marks and digits of the right-to-left scripts: the blocks Unicode gives them. */
-const RIGHT_TO_LEFT = /([\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]+)/u;
+/**
+ * A run of the letters, marks and digits of the right-to-left scripts: the blocks Unicode gives them. A joiner between
+ * two of them is part of a word (Persian), which only the content of a change still holds as a character.
+ */
+const RUN = String.raw`[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]+`;
+const RIGHT_TO_LEFT = new RegExp(String.raw`(${RUN}(?:[\u200C\u200D]${RUN})*)`, 'u');
 
 /** `text` with each of its right-to-left runs apart. Text without one is drawn as it is. */
 export function InOrder({ text }: { text: string }): ReactNode {

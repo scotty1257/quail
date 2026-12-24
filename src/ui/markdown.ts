@@ -15,6 +15,8 @@ import {
   keepUnusedDefinitions,
   labelOf,
   listedDefinitions,
+  planText,
+  writeOutNumbered,
 } from '../util/mdtext';
 import { displaySafe, plainBreaks, withoutReversal } from '../util/text';
 import { gradient } from './gradient';
@@ -169,6 +171,8 @@ const CODE_FOLD = 12;
 const CODE_PEEK = 6;
 
 export interface RenderOptions {
+  /** A plan to approve: what can't be seen in it is written out (planText), where an answer leaves it out. */
+  plan?: boolean;
   /** Fold long code blocks (the transcript's default; ctrl+o expands everything). */
   collapse?: boolean;
   /** Streaming: show the tail of a long open code block instead of its head. */
@@ -495,11 +499,12 @@ const blocks = (tokens: Token[], width: number, depth: number, o: RenderOptions)
 
 export function renderMarkdown(src: string, width = process.stdout.columns || 80, o: RenderOptions = {}): string {
   // Line breaks first: detab would take a lone carriage return out as a control character.
-  src = detab(plainBreaks(src));
+  src = detab(o.plan ? planText(src) : plainBreaks(src));
   const w = Math.max(30, width);
   try {
     const tokens = lex(src, o.links);
     keepUnusedDefinitions(tokens, LEXER, o.links);
+    if (o.plan) writeOutNumbered(tokens, LEXER);
     if (!o.live) return blocks(tokens, w, 0, o);
     // What a block's drawing depends on besides its own text.
     const context = [w, o.collapse, o.tail, o.sources, JSON.stringify(tokens.links)];

@@ -16,12 +16,13 @@ import { inPlainSight } from '../src/engine/host';
 import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { Block } from '../src/interaction/blocks';
-import { callLabel } from '../src/interaction/calllabel';
+import { callLabel, unseenNote } from '../src/interaction/calllabel';
 import { diffLineKind } from '../src/interaction/changepreview';
 import { markdownToHtml } from '../src/interaction/share';
 import { quietWebLink, setLinks, webLink } from '../src/links';
 import * as store from '../src/store/db';
 import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { exitPlanTool } from '../src/tools/plan';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
 import { terminalTitle } from '../src/ui/chrome';
@@ -34,6 +35,8 @@ import { displaySafe, writtenOut } from '../src/util/text';
 import { draftWords } from '../web/src/activity';
 import { Markdown } from '../web/src/markdown';
 import { turnChanges } from '../web/src/steps';
+import { Preview } from '../web/src/views/ApprovalCard';
+import { DiffBody } from '../web/src/views/Diff';
 import { Transcript } from '../web/src/views/Transcript';
 import { FakeOllama } from './fake-ollama';
 import { inTerminal } from './terminal-harness';
@@ -328,9 +331,11 @@ describe('an approval frame', () => {
     });
   });
 
-  it('leaves a plan as it was written, and adds no part that was not there', () => {
-    const plan = { tool: 'exit_plan', label: 'plan', preview: 'مرحبا\u200F (1)' };
-    expect(inPlainSight(plan)).toStrictEqual(plan);
+  it('writes out what can’t be seen in a plan, as in other prose, and adds no part that was not there', () => {
+    const plan = (preview: string) => ({ tool: 'exit_plan', label: 'plan', preview });
+    const prose = '1. می\u200Cخواهم 👩\u200D💻\n2. 10\u00A0km `&#27;`\n';
+    expect(inPlainSight(plan(prose))).toStrictEqual(plan(prose));
+    expect(inPlainSight(plan(`1. ${hidden}\r\n2. b\u200Bc`)).preview).toBe(`1. ${shown}\n2. b\\u200bc`);
   });
 });
 
@@ -384,6 +389,19 @@ describe('the row of a call that ran', () => {
   });
 });
 
+describe('the Changes pane', () => {
+  it('writes out what can’t be seen in a path or a line, as /diff does', () => {
+    const patch = `diff --git a/x${REVERSED}.txt b/x${REVERSED}.txt\n--- a/x${REVERSED}.txt\n+++ b/x${REVERSED}.txt\n@@ -1 +1 @@\n-a\u200Bb\n+👩\u200D💻${REVERSED}c\r\n`;
+    const drawn = renderToStaticMarkup(
+      createElement(DiffBody, { reply: { heading: 'h', patch, truncated: false } as never }),
+    );
+    const words = drawn.replace(/ data-diff-path="[^"]*"/g, '').replace(/<[^>]*>/g, '');
+    for (const part of ['x\\u202e.txt', '-a\\u200bb', '+👩\u200D💻\\u202ec']) expect(words).toContain(part);
+    expect(words).not.toContain('\\u000d');
+    expect(turns(words)).toBe(false);
+  });
+});
+
 describe('writtenOut', () => {
   it('writes what can’t be seen as an escape, so a command shows all of itself', () => {
     expect(writtenOut('rm a\x1b]0; rm b\x07')).toBe('rm a\\u001b]0; rm b\\u0007');
@@ -392,7 +410,23 @@ describe('writtenOut', () => {
 
   it('leaves ordinary text alone: line breaks, tabs, emoji and Arabic', () => {
     for (const text of ['a\n\tb', '👩 ❤', 'é e\u0301', 'مرحبا (١)']) expect(writtenOut(text)).toBe(text);
-    expect(writtenOut('a\r\nb')).toBe('a\nb');
+  });
+
+  it('writes a carriage return out of a command, which a shell passes on, and reads it as a line break in prose', () => {
+    expect(writtenOut('echo a\r\necho b\r')).toBe('echo a\\u000d\necho b\\u000d');
+    expect(writtenOut('a\r\nb', { prose: true })).toBe('a\nb');
+    expect(unseenNote('echo a\r\necho b')).toContain('\\u000d');
+  });
+
+  it('writes a space out that no shell splits a command at, and the sign for an object, but not in prose', () => {
+    const spaces = [0xa0, 0x1680, 0x2000, 0x2002, 0x2009, 0x200a, 0x202f, 0x205f, 0x3000, 0xfffc];
+    for (const code of spaces) {
+      const text = `rm a${String.fromCodePoint(code)}b c`;
+      const written = `rm a\\u${code.toString(16).padStart(4, '0')}b c`;
+      expect(writtenOut(text), written).toBe(written);
+      expect(writtenOut(text, { prose: true }), written).toBe(text);
+    }
+    expect(unseenNote('rm a\u00A0b c')).toContain('\\u00a0');
   });
 
   it('knows every character that draws nothing: blank letters, joiners, selectors and tags', () => {
@@ -416,6 +450,27 @@ describe('writtenOut', () => {
     expect(writtenOut('rm\u200Ca', { prose: true })).toBe('rm\\u200ca');
     expect(writtenOut('❤\uFE0F\uFE0F', { prose: true })).toBe('❤\uFE0F\\ufe0f');
     expect(writtenOut(`a${REVERSED}b\u{E0041}`, { prose: true })).toBe('a\\u202eb\\u{e0041}');
+  });
+
+  it('leaves the joiners of Sinhala, Malayalam and the like in prose, where they shape a letter', () => {
+    // Sri Lanka in Sinhala, "in Sri Lanka" in Hindi with a joiner shown apart, and a Malayalam word that ends in one.
+    for (const text of ['ශ්\u200Dරී', 'क्\u200Cष', 'അവന്\u200D']) {
+      expect(writtenOut(text, { prose: true }), text).toBe(text);
+      expect(writtenOut(text), text).toMatch(/\\u200[cd]/);
+    }
+    expect(writtenOut('ශ්\u200D\u200Dරී', { prose: true })).toBe('ශ්\u200D\\u200dරී');
+    expect(writtenOut('ශ\u200Dර', { prose: true })).toBe('ශ\\u200dර');
+  });
+
+  it('leaves the three flags that are made of tags in prose, and no other words in tags', () => {
+    const tags = (word: string) => [...word].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+    const END = '\u{E007F}';
+    for (const flag of ['gbeng', 'gbsct', 'gbwls'].map((place) => `🏴${tags(place)}${END}`)) {
+      expect(writtenOut(`${flag} won`, { prose: true })).toBe(`${flag} won`);
+      expect(writtenOut(flag)).toMatch(/^🏴\\u\{e0067\}/);
+    }
+    for (const hidden of [`🏴${tags('gbeng')}`, `🏴${tags('run this')}${END}`, `${tags('gbeng')}${END}`])
+      expect(writtenOut(hidden, { prose: true })).not.toMatch(/[\u{E0000}-\u{E007F}]/u);
   });
 });
 
@@ -564,6 +619,35 @@ describe('a line break written as a carriage return alone', () => {
   it.each(surfaces)('keeps the words around it apart, %s', (_, draw) => {
     expect(draw('one\rtwo')).toMatch(/one\s+two/);
     expect(draw('one\r\rtwo')).not.toMatch(/onetwo/);
+  });
+});
+
+describe('a plan on its approval card', () => {
+  const page = (text: string) => renderToStaticMarkup(createElement(Preview, { kind: 'plan', text }));
+  const terminal = async (plan: string) =>
+    stripVTControlCharacters(await terminalCard({ tool: exitPlanTool as never, preview: plan }));
+  const cards: [string, (plan: string) => string | Promise<string>][] = [
+    ['in the terminal', terminal],
+    ['on the page', page],
+  ];
+
+  it.each(cards)('writes out what can’t be seen, typed raw or named by its number, %s', async (_, draw) => {
+    const raw = 'one\x1b\x07\u202E\u200B two';
+    const named = 'one&#27;&#x7;&#8238;&#x200B; two';
+    for (const text of [raw, named, `**${raw}**`, `**${named}**`, `# ${named}`, `- ${named}`, `| ${named} |\n|---|`])
+      expect(await draw(text), text.replace(/[^ -~]/g, '?')).toContain('one\\u001b\\u0007\\u202e\\u200b two');
+    expect(await draw(`\`${raw}\``)).toContain('one\\u001b\\u0007\\u202e\\u200b two');
+  });
+
+  it.each(cards)('keeps what belongs to its words, and code as it is written, %s', async (_, draw) => {
+    for (const text of ['می\u200Cخواهم', 'می&#8204;خواهم', '👩\u200D💻', '👩&#x200D;💻', '10\u00A0km'])
+      expect(await draw(text), text).not.toMatch(/\\u/);
+    expect((await draw('`a &#27; b`')).replaceAll('&amp;', '&')).toContain('a &#27; b');
+  });
+
+  it('says where a link in it goes, in the terminal, with nothing left out', async () => {
+    expect(await terminal(`[docs](https://quail.test/${REVERSED}gpj)`)).toContain('(https://quail.test/\\u202egpj)');
+    expect(await terminal('[docs](https://quail.test/&#8238;gpj)')).toContain('(https://quail.test/&#8238;gpj)');
   });
 });
 
