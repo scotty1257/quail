@@ -426,8 +426,8 @@ it, since the message says what the command wrote. A message the owner typed has
 
 A `queue.updated` event names each of its `items` in `ids`, in the same order. `queue.send` and `queue.recall` take that
 `id` beside the place and the words, and then act on that message or, once it is no longer queued, on none; without it
-they take the nearest one with the same words, which may be another. An id is good for as long as the conversation stays
-open in the engine that gave it.
+they take the nearest one with the same words, which may be another. An id is the message's for as long as it waits, also
+in another engine on the same conversation and after a restart.
 
 A custom command with a shell part, or an MCP prompt, can take a while to write its message, and it keeps its place
 meanwhile. With nothing else running it holds the conversation, as `/compact` does (`busy` in `status.changed`), so a

@@ -3,7 +3,7 @@ import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
-import type { CompactedCount, Revision } from '../store/db';
+import type { CompactedCount, SavedAt } from '../store/db';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -20,8 +20,7 @@ export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number; cap
 }
 
 /** A saved session as /resume loads it (the parts that make a Session). */
-export interface SavedSession {
-  id: string;
+export interface SavedSession extends SavedAt {
   mode: string;
   model: string;
   title: string | null;
@@ -39,8 +38,6 @@ export interface SavedSession {
   compacted?: CompactedCount | null;
   /** Where it holds a call written as text that didn't run (Session.textHeldBack); absent for none. */
   textHeldBack?: number;
-  /** Which state of the conversation was read, for its next save to go on from. */
-  rev: Revision;
 }
 
 /**
@@ -62,7 +59,7 @@ export function savedConversation(saved: SavedSession | undefined) {
     textHeldBack: saved.textHeldBack,
     view3d: saved.view3d,
     savedMockups: saved.mockups,
-    rev: saved.rev,
+    savedAt: { id: saved.id, uid: saved.uid, rev: saved.rev },
   };
 }
 

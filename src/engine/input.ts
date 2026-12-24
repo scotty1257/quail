@@ -36,8 +36,8 @@ export interface Input {
   /** What the transcript and the title show in place of `text`, quail's own prompt (StoredMessage.label). */
   label?: string;
   /**
-   * In the queue: its name for the clients (queue.updated), so that what one asks of it never falls to another message
-   * with the same words. Random and not saved: a name from before a restart is nobody's.
+   * In the queue: its name, for the clients (queue.updated) and for another engine on the same conversation
+   * (sharedQueue), so that what is asked of it or done with it never falls to another message with the same words.
    */
   id?: string;
   /**
@@ -79,6 +79,7 @@ export const queueLabel = (input: Input) => input.line ?? input.text;
  */
 const savedInputSchema = z
   .object({
+    id: z.string().optional().catch(undefined),
     text: z.string(),
     images: z.array(z.string()).optional().catch(undefined),
     spoken: z.boolean().optional().catch(undefined),
@@ -101,15 +102,13 @@ const savedInputSchema = z
   );
 
 /**
- * The messages waiting in a conversation as its saved row holds them (store.saveQueue), or null when none wait. What
+ * The messages waiting in a conversation as its saved row holds them (store.changeQueue), or null when none wait. What
  * the hooks said of a message is not kept: they are asked again when it is sent. A command still being written has no
  * message to keep.
  */
 export function queueToSave(queue: readonly Input[]): string | null {
   const written = queue.filter((input) => !input.writing);
-  return written.length
-    ? JSON.stringify(written.map(({ hooked: _asked, id: _id, heldWith: _held, ...input }) => input))
-    : null;
+  return written.length ? JSON.stringify(written.map(({ hooked: _asked, heldWith: _held, ...input }) => input)) : null;
 }
 
 /** The messages queueToSave wrote, in their order; what is not a message is left out. */
@@ -123,4 +122,23 @@ export function savedQueue(saved: string | null): Input[] {
   }
   if (!Array.isArray(stored)) return [];
   return stored.flatMap((entry) => savedInputSchema.safeParse(entry).data ?? []);
+}
+
+/**
+ * The queue `here` brought together with the one in the saved conversation, which another engine may have open too.
+ * `known` are the messages (Input.id) both held when they last agreed: one of those that is missing on either side was
+ * sent, dropped or taken along there and is gone, and any other is new and joins. The order here stays, so a command
+ * still being written, which is in no saved queue, keeps its place; a new one goes after the one it follows there.
+ */
+export function sharedQueue(here: readonly Input[], saved: readonly Input[], known: ReadonlySet<string>): Input[] {
+  const idsOf = (queue: readonly Input[]) => new Set(queue.map((input) => input.id));
+  const [mine, theirs] = [idsOf(here), idsOf(saved)];
+  const heardOf = ({ id }: Input) => id !== undefined && known.has(id);
+  const queue = here.filter((input) => theirs.has(input.id) || !heardOf(input));
+  saved.forEach((input, i) => {
+    if (mine.has(input.id) || heardOf(input)) return;
+    const before = queue.findIndex(({ id }) => id === saved[i - 1]?.id);
+    queue.splice(before + 1, 0, input);
+  });
+  return queue;
 }

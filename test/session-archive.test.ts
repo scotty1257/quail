@@ -31,10 +31,13 @@ const saved = (id: string) =>
 
 it('a save leaves the messages queued in the conversation as they are', () => {
   saved('live');
-  store.saveQueue('live', '[{"text":"next"}]');
+  queue('live', '[{"text":"next"}]');
   saved('live');
   expect(store.loadSessionById('live')?.queued).toBe('[{"text":"next"}]');
 });
+
+/** Leaves these messages waiting in the conversation saved under `id`. */
+const queue = (id: string, queued: string) => store.changeQueue(store.loadSessionById(id)?.uid ?? '', () => queued);
 
 describe('archiveSession', () => {
   it('moves the whole saved conversation to the new id and leaves nothing under the old one', () => {
@@ -55,11 +58,11 @@ describe('archiveSession', () => {
     expect(store.pinnedSessions().map((r) => r.id)).toEqual(['archived']);
   });
 
-  it('leaves the messages still queued to the live conversation, so they are not offered in both', () => {
+  it('takes the queued messages along, which another window may have left in it', () => {
     saved('live');
-    store.saveQueue('live', '[{"text":"next"}]');
+    queue('live', '[{"text":"next"}]');
     store.archiveSession('live', 'archived');
-    expect(store.loadSessionById('archived')?.queued).toBeNull();
+    expect(store.loadSessionById('archived')?.queued).toBe('[{"text":"next"}]');
   });
 
   it('moves nothing when no conversation is saved under the id', () => {

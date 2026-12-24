@@ -389,6 +389,7 @@ describe('switching to and from work mode', () => {
       model: 'small',
       title: 'Letter',
       messages: [],
+      uid: 'u1',
       rev: 'r1',
     });
     expect(next.mode).toBe('work');

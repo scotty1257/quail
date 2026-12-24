@@ -51,7 +51,7 @@ export { projectFiles };
 import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
-import type { CompactedCount, Memory, Revision } from '../store/db';
+import type { CompactedCount, Memory, SavedAt } from '../store/db';
 import { firstLines } from '../util/count';
 import { headText } from '../util/text';
 import { groundTurn } from './grounding';
@@ -803,7 +803,7 @@ export function createSession(o: {
   /** The mockups a resumed session saved (JSON text), put back in new ones (see Mockups.restoreSaved). */
   savedMockups?: string | null;
   /** The revision of the saved row a resumed session was read from (with `id`); absent for a new conversation. */
-  rev?: Revision;
+  savedAt?: SavedAt;
   /** Where a conversation handed over with `conversation` is saved. */
   savedCopy?: SavedCopy;
 }): Session {
@@ -988,8 +988,7 @@ export function createSession(o: {
       return def ? createAgentSession(parent, def, shownProject?.block ?? projectFilesBlock(parent).text) : undefined;
     },
   });
-  if (o.rev !== undefined)
-    session.resumed({ id, rev: o.rev, view3d: o.view3d ?? null, mockups: o.savedMockups ?? null });
+  if (o.savedAt) session.resumed({ ...o.savedAt, view3d: o.view3d ?? null, mockups: o.savedMockups ?? null });
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';

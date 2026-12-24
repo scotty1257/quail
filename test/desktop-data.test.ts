@@ -257,8 +257,10 @@ describe('sessions', () => {
   });
 
   describe('messages still waiting in a saved conversation', () => {
+    const saveQueue = (id: string, queued: string) =>
+      store.changeQueue(store.loadSessionById(id)?.uid ?? '', () => queued);
     const wait = (id: string, queue: { text: string; line?: string; images?: string[] }[]) =>
-      store.saveQueue(id, JSON.stringify(queue));
+      saveQueue(id, JSON.stringify(queue));
     const waiting = async (params = {}) => {
       const rows = (await result('sessions.list', params)).sessions as { id: string; waiting?: number }[];
       return Object.fromEntries(rows.map((r) => [r.id, r.waiting]));
@@ -281,7 +283,7 @@ describe('sessions', () => {
 
     it('are not counted when they cannot be read, and do not keep the conversation from being deleted', async () => {
       saveSession('s-bad', 'Bad');
-      store.saveQueue('s-bad', '[{"text":');
+      saveQueue('s-bad', '[{"text":');
       expect(await waiting()).toEqual({ 's-bad': undefined });
       expect(await result('sessions.delete', { sessionIds: ['s-bad'] })).toEqual({ deleted: 1 });
     });

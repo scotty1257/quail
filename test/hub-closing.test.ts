@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
-import { type Input, queueToSave, savedQueue } from '../src/engine/input';
+import { type Input, queueToSave, savedQueue, sharedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import * as store from '../src/store/db';
 import { activeRecords } from '../src/store/memory';
@@ -605,6 +605,32 @@ describe('a queued message when its conversation closes', () => {
       expect(sent).toContain('outside.txt');
       expect(sent.includes('words from outside')).toBe(reached);
     }
+  });
+});
+
+describe('sharedQueue: the messages waiting here and in the saved conversation, which another engine may change', () => {
+  const queue = (...ids: string[]): Input[] => ids.map((id) => ({ id, text: id }));
+  const ids = (list: Input[]) => list.map((input) => input.id);
+
+  it.each([
+    ['a new one here stays', ['a', 'b'], ['a'], ['a'], ['a', 'b']],
+    ['a new one there joins after the one it follows', ['a', 'c'], ['a', 'b'], ['a'], ['a', 'b', 'c']],
+    ['new ones there come first when nothing here is before them', ['c'], ['a', 'b', 'c'], ['c'], ['a', 'b', 'c']],
+    ['one sent or dropped there goes', ['a', 'b'], ['b'], ['a', 'b'], ['b']],
+    ['one sent or dropped here stays gone', ['b'], ['a', 'b'], ['a', 'b'], ['b']],
+    ['one here goes and one there comes at once', ['a'], ['b'], ['a'], ['b']],
+    ['one taken along to another conversation leaves only what was not known here', [], ['a', 'b'], ['a'], ['b']],
+  ])('%s', (_what, here, saved, known, both) => {
+    expect(ids(sharedQueue(queue(...here), queue(...saved), new Set(known)))).toEqual(both);
+  });
+
+  it('keeps a command that is still being written in its place, though no saved queue has it', () => {
+    const [before, after] = queue('before', 'after');
+    const slow: Input = { id: 'slow', text: '', line: '/slow', writing: new AbortController() };
+    const here = [before, slow, after];
+    expect(savedQueue(queueToSave(here))).toEqual([before, after]);
+    expect(sharedQueue(here, [before, after], new Set(['before', 'after']))).toEqual(here);
+    expect(sharedQueue(here, [], new Set(['before', 'after']))).toEqual([slow]);
   });
 });
 

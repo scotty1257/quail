@@ -38,9 +38,8 @@ export function cutConversation(s: Session, count: number, o: { resending?: bool
  */
 export async function caughtUp(host: CommandHost): Promise<string | undefined> {
   const news = host.session().catchUp();
-  if (!news) return;
-  await host.resetTranscript();
-  return news.notice;
+  if (news) await host.resetTranscript();
+  return news;
 }
 
 /** What a revision gets when the conversation is no longer the one it was planned against. */

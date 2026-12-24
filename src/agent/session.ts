@@ -187,14 +187,6 @@ export { type Approval, approvalFor } from './approval';
 export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 export { type AgentReport, parseReport, renderReport } from './report';
 
-/** What a session took in from another window (Session.catchUp). */
-export interface News {
-  /** The sentence that tells the owner. */
-  notice: string;
-  /** What waits in the saved conversation's queue now (store.saveQueue), for a host that keeps one. */
-  queued: string | null;
-}
-
 export interface SessionInit {
   config: Config;
   mode: Mode;
@@ -828,17 +820,18 @@ export class Session {
   /**
    * Take in what another window saved to this conversation since this session read or saved it. For the moment before
    * the owner's next message or change, and when a page opens the conversation again (`reopened`, which also brings a
-   * second copy back to the conversation it came from). Undefined when there was nothing new, or this side has unsaved
-   * words of its own: then the save decides.
+   * second copy back to the conversation it came from). Returns the sentence that tells the owner; undefined when there
+   * was nothing new, or this side has unsaved words of its own: then the save decides.
    *
    * Turns added at the end are added here, so the bytes already sent stay as they were and the model's cached prefix
    * holds. A conversation that was cut or compacted elsewhere is read again whole; the frozen prefix still stays.
    */
-  catchUp(o: { reopened?: boolean } = {}): News | undefined {
+  catchUp(o: { reopened?: boolean } = {}): string | undefined {
     if (this.ephemeral) return;
-    const secondCopy = this.savedCopy.id === this.id ? undefined : this.title;
-    const newer = this.savedCopy.newer(this.snapshot(), o.reopened ? this.id : undefined);
+    const before = this.snapshot();
+    const newer = this.savedCopy.newer(before, o.reopened ? this.id : undefined);
     if (!newer) return;
+    const elsewhere = this.savedCopy.uid !== newer.uid && this.savedCopy.id !== undefined;
     this.conversation = this.conversation.goneOn(newer, { newestCheckpointCount: this.history.adopt(newer.id) });
     this.title = newer.title;
     this.noteRead(newer.egress);
@@ -847,19 +840,22 @@ export class Session {
     if (newer.mockups) this.mockups?.restoreSaved(newer.mockups);
     this.lastPromptTokens = 0; // measured again with the next reply
     this.savedCopy.read(newer, this.snapshot());
-    const cameHome = secondCopy !== undefined && newer.id === this.id;
-    const notice = cameHome
-      ? `This is how the conversation went on in the other window. What was said here is saved as “${secondCopy}”.`
+    return elsewhere
+      ? `This is how the conversation went on in the other window. What was said here is saved as “${before.about.title}”.`
       : 'This conversation went on in another window. It is up to date here now.';
-    return { notice, queued: newer.queued };
   }
 
   /**
-   * The id to come back to this conversation with: its own, or that of the second copy it is saved as; undefined once
-   * it was deleted elsewhere.
+   * The id to come back to this conversation with: its own, that of the second copy it is saved as, or the one /clear
+   * in another window gave it; undefined once its saved row is gone.
    */
   get savedId(): string | undefined {
     return this.savedCopy.id;
+  }
+
+  /** Which saved conversation this is, wherever it is saved (SavedAt.uid); undefined while it is not saved. */
+  get savedUid(): string | undefined {
+    return this.savedCopy.uid;
   }
 
   /** The owner names the conversation, here and in its saved row. */

@@ -3,16 +3,17 @@ import { firstCharacters } from '../interaction/text';
 import {
   type AboutColumns,
   aboutColumns,
-  deleteConversation,
+  emptyConversation,
   type LoadedSession,
   loadSessionById,
-  type Revision,
   renameSession,
   type SavedAbout,
   type SavedAt,
   type SavedWords,
+  type Standing,
   saveAbout,
   saveConversation,
+  saveNewConversation,
   standing,
 } from '../store/db';
 
@@ -25,15 +26,14 @@ export interface Snapshot {
   cwd: string;
 }
 
-/** What the saved row held when this process last read or wrote it. */
-interface Seen {
-  rev: Revision;
+/** The saved row when this process last read or wrote it. */
+interface Seen extends SavedAt {
   generation: number;
   about: AboutColumns;
 }
 
 /** What SavedCopy needs of the saved row a conversation was read from. */
-export type ReadRow = Pick<LoadedSession, 'id' | 'rev' | 'view3d' | 'mockups'>;
+export type ReadRow = SavedAt & Pick<LoadedSession, 'view3d' | 'mockups'>;
 
 const DELETED =
   'This conversation was deleted in another window, so what is said here is not saved. /clear starts a new one.';
@@ -54,7 +54,8 @@ const COPY = ' (second copy)';
  * - never brings back a row that was deleted;
  * - never writes over words that came from elsewhere. The two are not joined up: either side may have cut or compacted
  *   the conversation, and a tool call must stay next to its result. The side that saves second goes on in a row of its
- *   own, a second copy, from then on, so both are whole and nothing splits twice.
+ *   own, a second copy, from then on, so both are whole and nothing splits twice;
+ * - follows the row by its `uid` when /clear on a page moves it, and never writes to the conversation that gets its id.
  *
  * One per conversation, shared by every Session it passes through (/code, /chat), as its mockups are.
  */
@@ -67,11 +68,32 @@ export class SavedCopy {
   private failure?: string;
   private failureTold = false;
 
+  /** `row`: the id the conversation is saved under, or will be. */
   constructor(private row: string) {}
 
-  /** The id the conversation is saved under: its Session's own, or its second copy's. None once it was deleted. */
+  /**
+   * The id the conversation is saved under now: its Session's own, its second copy's, or where /clear on a page moved
+   * it. None once its row is gone.
+   */
   get id(): string | undefined {
-    return this.gone ? undefined : this.row;
+    return typeof this.follow() === 'string' ? undefined : this.row;
+  }
+
+  /** Which conversation it is, wherever its row goes (SavedAt.uid); undefined while it is not saved. */
+  get uid(): string | undefined {
+    return this.seen?.uid;
+  }
+
+  /** Looks where the row is now, and how it stands. Undefined when nothing is saved yet, or it can't be read now. */
+  private follow(): Standing | undefined {
+    if (this.gone) return 'deleted';
+    try {
+      const at = this.seen && standing(this.seen);
+      if (typeof at === 'object') this.row = at.id;
+      return at;
+    } catch {
+      // The database is busy: where it was last seen is the best answer there is.
+    }
   }
 
   /** The conversation was read from `saved`, and `now` is how the Session has it, before anything is said. */
@@ -105,8 +127,12 @@ export class SavedCopy {
     // The model, the mode and the taint go with the new words; the rest stays unless it was changed here, so a name
     // given elsewhere is not put back.
     const about = { ...changed, model: all.model, mode: all.mode, egress: all.egress };
-    const saved = saveConversation({ id: this.row, cwd: now.cwd, rev: this.seen?.rev }, about, now.words);
-    if (saved === 'changed') return this.split(now, all);
+    if (!this.seen) return this.start(this.row, now, about);
+    const saved = saveConversation(this.seen, about, now.words);
+    if (saved === 'changed') return this.split(this.seen, now, all);
+    // The words cut elsewhere are still on screen here, and go on as the conversation they were. Its old id may be
+    // another conversation's by now.
+    if (saved === 'emptied') return this.start(randomUUID(), now, overlaid(this.seen.about, all));
     if (saved !== 'deleted') return this.wrote(saved, now, about);
     this.gone = true;
     this.notice = DELETED;
@@ -114,34 +140,35 @@ export class SavedCopy {
 
   private writeAbout(seen: Seen, now: Snapshot, changed: AboutColumns): undefined {
     if (Object.values(changed).every((v) => v === null)) return;
-    saveAbout({ id: this.row, rev: seen.rev }, changed);
-    this.wrote({ id: this.row, rev: seen.rev }, now, changed);
+    saveAbout(seen, changed);
+    this.wrote(seen, now, changed);
   }
 
-  /** Saves the conversation as one of its own; returns its title. */
-  private split(now: Snapshot, all: AboutColumns): string {
-    const title = `${firstCharacters(now.about.title ?? 'untitled', COPIED_TITLE_CHARS)}${COPY}`;
-    const about = { ...overlaid(this.seen?.about, all), title };
-    const saved = saveConversation({ id: randomUUID(), cwd: now.cwd }, about, now.words);
-    if (typeof saved === 'string') throw new Error('a new id was already taken');
+  /** Saves the conversation in a row of its own. */
+  private start(id: string, now: Snapshot, about: AboutColumns): undefined {
+    const saved = saveNewConversation({ id, cwd: now.cwd }, about, now.words);
     this.seen = undefined;
     this.wrote(saved, now, about);
+  }
+
+  /** Goes on as a second copy of the conversation, which changed elsewhere since it was `seen`; returns its title. */
+  private split(seen: Seen, now: Snapshot, all: AboutColumns): string {
+    const title = `${firstCharacters(now.about.title ?? 'untitled', COPIED_TITLE_CHARS)}${COPY}`;
+    this.start(randomUUID(), now, { ...overlaid(seen.about, all), title });
     this.notice = splitNotice(title);
     return title;
   }
 
   /** The row holds `now`, with `about` the columns written: a null one was left as it was. */
-  private wrote(saved: SavedAt, now: Snapshot, about: AboutColumns): undefined {
-    this.row = saved.id;
-    this.seen = { rev: saved.rev, generation: now.generation, about: overlaid(this.seen?.about, about) };
+  private wrote({ id, uid, rev }: SavedAt, now: Snapshot, about: AboutColumns): undefined {
+    this.row = id;
+    this.seen = { id, uid, rev, generation: now.generation, about: overlaid(this.seen?.about, about) };
   }
 
   /** Gives the saved conversation a name now, whatever else happened to it. */
   rename(title: string): void {
-    if (!this.seen || this.gone) return;
-    const at = standing({ id: this.row, rev: this.seen.rev });
-    if (typeof at !== 'string') this.row = at.id;
-    if (renameSession(this.row, title)) this.seen.about.title = title;
+    const { id } = this;
+    if (this.seen && id && renameSession(id, title)) this.seen.about.title = title;
   }
 
   /** Nothing was said or cut here since the row was last read or written. */
@@ -151,25 +178,27 @@ export class SavedCopy {
 
   /**
    * The saved conversation when it went on elsewhere and this side has added nothing: what the Session should take in.
-   * With `home`, a second copy also gives way to the conversation it came from: for a page that opens it afresh by that
-   * id, where the other side would otherwise stay out of sight for as long as this one is open.
+   * With `home`, a conversation that is saved elsewhere by now (a second copy, one that /clear in another window moved)
+   * also gives way to the one saved there: for a page that opens it afresh by that id, where the other side would
+   * otherwise stay out of sight for as long as this one is open.
    */
   newer(now: Snapshot, home?: string): LoadedSession | undefined {
     if (!this.seen || this.gone || !this.unsaid(now)) return;
     try {
-      const saved = loadSessionById(this.goneOnAs(this.seen, home) ?? '');
+      const saved = loadSessionById(this.goneOnAs(home) ?? '');
       return saved && { ...saved, ...this.paneNews(this.seen, now, saved) };
     } catch {
       // It can't be read now (its messages are damaged, the database is busy): the next save finds out what to do.
     }
   }
 
-  /** The id of the conversation to take in, or undefined when the saved one is still as it was seen. */
-  private goneOnAs(seen: Seen, home?: string): string | undefined {
-    if (home !== undefined && home !== this.row) return home;
-    const at = standing({ id: this.row, rev: seen.rev });
-    if (typeof at !== 'string') this.row = at.id;
-    return at === 'changed' ? this.row : undefined;
+  /** The id of the conversation to take in, or undefined when the saved one is still as it was seen, or gone. */
+  private goneOnAs(home?: string): string | undefined {
+    const at = this.follow();
+    if (at === undefined) return;
+    const saved = typeof at === 'object';
+    if (home !== undefined && !(saved && at.id === home)) return home;
+    return saved && at.changed ? at.id : undefined;
   }
 
   /** The part and the mockups, which change without a turn, on the page: news when changed there and not here. */
@@ -181,7 +210,7 @@ export class SavedCopy {
 
   /** Every message was cut here: the saved row goes too, and what is said next is saved as a new conversation. */
   remove(): void {
-    if (this.seen) deleteConversation({ id: this.row, rev: this.seen.rev });
+    if (this.seen) emptyConversation(this.seen);
     this.seen = undefined;
     this.gone = false;
   }

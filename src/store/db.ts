@@ -123,10 +123,14 @@ function initSchema(handle: DB): void {
     // As sessions_pinned below: only the rows with something queued. It holds how many, so queuedCounts reads neither
     // the conversations nor the pictures that wait in them.
     handle.exec(`CREATE INDEX IF NOT EXISTS sessions_queued ON sessions(id, ${QUEUED_COUNT}) WHERE queued IS NOT NULL`);
-    // Which state of the words the row holds (see Revision); rows from before it get one here. A row is looked up by it.
-    addColumn(handle, 'sessions', 'rev', 'TEXT');
-    handle.exec('CREATE INDEX IF NOT EXISTS sessions_rev ON sessions(rev)');
-    handle.exec('UPDATE sessions SET rev = lower(hex(randomblob(16))) WHERE rev IS NULL');
+    // Which conversation the row is, and which state of its words it holds (see SavedAt); rows from before get them here.
+    for (const column of ['uid', 'rev']) {
+      addColumn(handle, 'sessions', column, 'TEXT');
+      handle.exec(`UPDATE sessions SET ${column} = lower(hex(randomblob(16))) WHERE ${column} IS NULL`);
+    }
+    handle.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(uid)');
+    // The conversations whose every message was cut, by their uid: their row went, but nobody deleted them.
+    handle.exec('CREATE TABLE IF NOT EXISTS emptied_sessions (uid TEXT PRIMARY KEY)');
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -317,11 +321,16 @@ export interface SavedWords extends Pick<SavedKept, 'pinned' | 'summary' | 'comp
 }
 
 /**
- * Names one state of a saved conversation's words: every save of them gives the row a new one, so two processes that
- * have the same conversation open can tell whether it is still as they last saw it. A random name and not a count,
- * because a row can go and another take its id (/clear on a page).
+ * Where a process has a conversation open from, and how the saved row was when it last read or wrote it. The id alone
+ * can't tell: /clear on a page moves the row to another id and gives its own to the next conversation.
  */
-export type Revision = string;
+export interface SavedAt {
+  id: string;
+  /** Which conversation it is, for as long as it is saved and wherever its row goes. A second copy is another one. */
+  uid: string;
+  /** Which state of its words: every save of them gives the row a new one. */
+  rev: string;
+}
 
 const wordsColumns = (w: SavedWords) => [
   JSON.stringify(w.messages.map(stripImages)),
@@ -330,20 +339,22 @@ const wordsColumns = (w: SavedWords) => [
   w.compacted ? JSON.stringify(w.compacted) : null,
 ];
 
-function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): Revision {
+function insertRow(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): SavedAt {
+  const uid = randomUUID();
   const rev = randomUUID();
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, cwd, created, updated, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sessions
+       (id, cwd, created, updated, uid, rev, ${ABOUT.join(', ')}, messages, pinned, summary, compacted)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(at.id, at.cwd, now, now, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
-  return rev;
+    .run(at.id, at.cwd, now, now, uid, rev, ...ABOUT.map((c) => about[c]), ...wordsColumns(words));
+  return { id: at.id, uid, rev };
 }
 
 /** Updates a row's words, its revision and its date. */
-function updateWords(id: string, words: SavedWords): Revision {
+function updateWords(id: string, words: SavedWords): string {
   const rev = randomUUID();
   getDb()
     .prepare(
@@ -381,42 +392,43 @@ export function saveSession(
   updateWords(s.id, words);
 }
 
-/** The saved row a process has a conversation open from: its id, and its revision when last read or written. */
-export interface SavedAt {
-  id: string;
-  rev: Revision;
-}
-
 /**
- * How a saved conversation stands now against how it was last seen: under which id its words are still as they were
- * (another one after a /clear on a page, which moves the row and its revision), 'changed' when something else is
- * saved there, 'deleted' when nothing is.
+ * How a saved conversation stands now: the id it is under, and whether its words changed since they were last seen; or
+ * why it has no row, which someone deleted or left without a message (emptyConversation).
  */
-export function standing({ id, rev }: SavedAt): { id: string } | 'changed' | 'deleted' {
-  const same = getDb().prepare('SELECT id FROM sessions WHERE rev = ?').get(rev) as { id: string } | undefined;
-  if (same) return { id: same.id };
-  return hasSession(id) ? 'changed' : 'deleted';
+export type Standing = { id: string; changed: boolean } | 'deleted' | 'emptied';
+
+/** Looks a conversation up by its `uid`, wherever its row is now. */
+export function standing({ uid, rev }: SavedAt): Standing {
+  const row = getDb().prepare('SELECT id, rev FROM sessions WHERE uid = ?').get(uid) as
+    | Pick<SavedAt, 'id' | 'rev'>
+    | undefined;
+  if (row) return { id: row.id, changed: row.rev !== rev };
+  return getDb().prepare('SELECT 1 FROM emptied_sessions WHERE uid = ?').get(uid) ? 'emptied' : 'deleted';
 }
 
 /**
- * Save what was said unless someone else changed or deleted the conversation since `at`, which is then the answer and
- * nothing is written: what to do about it is the caller's (src/agent/savedcopy.ts). Without a `rev` it is not saved
- * yet, and a row that is there already is someone else's. The check and the write are one transaction, so of two
- * processes saving at once the second sees what the first wrote.
+ * Save what was said since `seen`, unless someone else changed, deleted or emptied the conversation meanwhile, which is
+ * then the answer and nothing is written: what to do about it is the caller's (src/agent/savedcopy.ts). The check and
+ * the write are one transaction, so of two processes saving at once the second sees what the first wrote.
  */
 export function saveConversation(
-  at: { id: string; cwd: string; rev?: Revision },
+  seen: SavedAt,
   about: AboutColumns,
   words: SavedWords,
-): SavedAt | 'changed' | 'deleted' {
-  const { id, rev } = at;
+): SavedAt | 'changed' | 'deleted' | 'emptied' {
   return inTransaction(() => {
-    if (rev === undefined) return hasSession(id) ? 'changed' : { id, rev: insertRow(at, about, words) };
-    const now = standing({ id, rev });
+    const now = standing(seen);
     if (typeof now === 'string') return now;
+    if (now.changed) return 'changed';
     updateAbout(now.id, about);
-    return { id: now.id, rev: updateWords(now.id, words) };
+    return { id: now.id, uid: seen.uid, rev: updateWords(now.id, words) };
   });
+}
+
+/** Save a conversation that has no row yet, under `at.id` or, when another one is saved there, under an id of its own. */
+export function saveNewConversation(at: { id: string; cwd: string }, about: AboutColumns, words: SavedWords): SavedAt {
+  return inTransaction(() => insertRow(hasSession(at.id) ? { ...at, id: randomUUID() } : at, about, words));
 }
 
 /**
@@ -426,15 +438,20 @@ export function saveConversation(
 export function saveAbout(at: SavedAt, about: AboutColumns): void {
   inTransaction(() => {
     const now = standing(at);
-    if (typeof now !== 'string') updateAbout(now.id, about);
+    if (typeof now !== 'string' && !now.changed) updateAbout(now.id, about);
   });
 }
 
-/** Delete a saved conversation that is still as it was at `at`; one that changed elsewhere is left alone. */
-export function deleteConversation(at: SavedAt): void {
+/**
+ * Every message of the conversation was cut, so its row goes, unless it changed elsewhere since `at`. That is noted: a
+ * window that still has the words on screen may go on with them, which one that was deleted never does.
+ */
+export function emptyConversation(at: SavedAt): void {
   inTransaction(() => {
     const now = standing(at);
-    if (typeof now !== 'string') removeSession(now.id);
+    if (typeof now === 'string' || now.changed) return;
+    removeSession(now.id);
+    getDb().prepare('INSERT INTO emptied_sessions (uid) VALUES (?)').run(at.uid);
   });
 }
 
@@ -453,15 +470,24 @@ function inTransaction<T>(work: () => T): T {
 }
 
 /**
- * Keep the messages queued in a saved conversation (`queued`: queueToSave in src/engine/input.ts; null when none
- * wait). Apart from saveSession, which leaves them as they are: the terminal saves a conversation without knowing
- * that a page left something queued in it. Whether something is saved under `id`: nothing there keeps nothing.
+ * Change the messages queued in the saved conversation `uid` (queueToSave in src/engine/input.ts writes them; null when
+ * none wait). `change` gets what is there now, since another engine may have queued or sent one, and may be called
+ * twice: with nothing to change nothing is written, so a busy database holds nobody up. Whether it is saved: nothing
+ * there keeps nothing. A save of the conversation leaves the queue as it is, since a terminal knows nothing of it.
  */
-export function saveQueue(id: string, queued: string | null): boolean {
-  return getDb().prepare('UPDATE sessions SET queued = ? WHERE id = ?').run(queued, id).changes > 0;
+export function changeQueue(uid: string, change: (queued: string | null) => string | null): boolean {
+  const find = getDb().prepare('SELECT queued FROM sessions WHERE uid = ?');
+  const saved = () => find.get(uid) as { queued: string | null } | undefined;
+  const before = saved();
+  if (!before || change(before.queued) === before.queued) return before !== undefined;
+  return inTransaction(() => {
+    const now = saved();
+    if (now) getDb().prepare('UPDATE sessions SET queued = ? WHERE uid = ?').run(change(now.queued), uid);
+    return now !== undefined;
+  });
 }
 
-/** What is queued in a saved conversation, as saveQueue took it (JSON text: savedQueue checks it); null when nothing. */
+/** What is queued in a saved conversation, as changeQueue left it (JSON text: savedQueue checks it); null when nothing. */
 export function queuedIn(id: string): string | null {
   const row = getDb().prepare('SELECT queued FROM sessions WHERE id = ? AND queued IS NOT NULL').get(id);
   return (row as { queued: string } | undefined)?.queued ?? null;
@@ -541,7 +567,8 @@ type StoredSession = SessionRow & {
   mockups?: string | null;
   text_held_back?: unknown;
   queued?: string | null;
-  rev: Revision;
+  uid: string;
+  rev: string;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -555,10 +582,11 @@ export type LoadedSession = SessionRow &
     mockups: string | null;
     /** Session.textHeldBack as saved; absent for none, 0 (the call asks) when it can't be read. */
     textHeldBack?: number;
-    /** The messages still queued, as saveQueue took them (JSON text, unchecked: savedQueue checks it); null for none. */
+    /** The messages still queued, as changeQueue left them (JSON text, unchecked: savedQueue checks it); null for none. */
     queued: string | null;
-    /** Which state of the conversation this is, for the save that goes on from it (saveConversation). */
-    rev: Revision;
+    /** Which conversation, and which state of it, for the save that goes on from it (SavedAt). */
+    uid: string;
+    rev: string;
   };
 
 /**
@@ -662,6 +690,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     mockups: row.mockups || null,
     textHeldBack: readHeldBack(row.text_held_back),
     queued: row.queued || null,
+    uid: row.uid,
     rev: row.rev,
   };
 }
@@ -803,34 +832,23 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
 
 /**
  * Move the conversation saved under `id` to `archivedId`, so `id` is free for a new conversation: the cleared one stays
- * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column is
- * copied (the pin included: it is the saved conversation's, not the id's; and `rev`, by which another window that has
- * the conversation open finds where it went) but `queued`, whose messages still wait in the live one, then the old row
- * goes, in one transaction.
+ * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column goes along,
+ * in one transaction: the pin is the saved conversation's, not the id's, and by `uid` another window that has the
+ * conversation open finds where it went. The engine takes the queued messages it holds itself out (SessionHost).
  * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
  * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
- * anyway, since they may exist without one. Nor does a row that only holds messages that wait: moved without them it
- * would be listed as an empty conversation. Returns whether a row moved.
+ * anyway, since they may exist without one. Nor does a row that only holds messages that wait: they stay with the
+ * live conversation, and the row would be listed as an empty one. Returns whether a row moved.
  */
 export function archiveSession(id: string, archivedId: string): boolean {
-  const handle = getDb();
-  handle.exec('BEGIN IMMEDIATE');
-  try {
-    const columns =
-      'mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted, view3d, mockups, text_held_back, rev, pinned_at';
-    const copied = handle
-      .prepare(
-        `INSERT INTO sessions (id, ${columns}) SELECT ?, ${columns} FROM sessions WHERE id = ? AND messages != '[]'`,
-      )
-      .run(archivedId, id).changes;
-    if (copied) handle.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  return inTransaction(() => {
+    const moved =
+      getDb()
+        .prepare("UPDATE sessions SET id = ? WHERE id = ? AND (messages <> '[]' OR summary IS NOT NULL)")
+        .run(archivedId, id).changes > 0;
     journal.moveSessionRecords(id, archivedId);
-    handle.exec('COMMIT');
-    return copied > 0;
-  } catch (e) {
-    if (handle.isTransaction) handle.exec('ROLLBACK');
-    throw e;
-  }
+    return moved;
+  });
 }
 
 /**

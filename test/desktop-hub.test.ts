@@ -1105,7 +1105,8 @@ describe('what became of a request whose reply was lost (request.outcome, protoc
     function saved(sessionId: string, signIn?: string) {
       const save = () => store.saveSession({ id: sessionId, mode: 'chat', model: 'm', title: null, cwd: '/tmp/x' }, []);
       save();
-      store.saveQueue(sessionId, JSON.stringify([{ text: 'two' }]));
+      const queued = JSON.stringify([{ text: 'two' }]);
+      store.changeQueue(store.loadSessionById(sessionId)?.uid ?? '', () => queued);
       const a = client(signIn);
       const remove = (requestId: string) =>
         a.conn.handle({ kind: 'request', requestId, method: 'sessions.delete', params: { sessionIds: [sessionId] } });

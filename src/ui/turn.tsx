@@ -200,7 +200,7 @@ export function useTurn({
     const news = s.catchUp();
     if (!news) return;
     await redrawFrom(s);
-    notice(news.notice, 'info');
+    notice(news, 'info');
   }
 
   // ── one conversation turn ─────────────────────────────────────────────────

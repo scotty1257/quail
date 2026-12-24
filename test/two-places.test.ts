@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Session } from '../src/agent/session';
 import { type Config, DEFAULTS, type Mode } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
+import { savedQueue } from '../src/engine/input';
 import type { Frame } from '../src/engine/protocol/frames';
 import { savedConversation } from '../src/interaction/lifecycle';
 import { cutConversation } from '../src/interaction/revise';
@@ -33,6 +34,7 @@ beforeEach(() => {
   vi.stubEnv('QUAIL_DATA_DIR', data);
   vi.stubEnv('QUAIL_CONFIG_DIR', data);
   vi.stubEnv('QUAIL_DB', dbFile);
+  vi.stubEnv('SHELL', '/bin/sh');
   store.closeDb();
   fake.reset();
   root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-two-root-')));
@@ -65,10 +67,10 @@ const rows = () => store.listSessions(undefined, 50);
 const backdate = (id: string) => store.getDb().prepare('UPDATE sessions SET updated = 1000 WHERE id = ?').run(id);
 
 /** The conversation open in a terminal: read from its saved row, as `quail -r` does. */
-function terminal(id?: string, mode: Mode = 'chat', checkpoints = false): Session {
+function terminal(id?: string, mode: Mode = 'chat', checkpoints = false, folder?: string): Session {
   const row = id === undefined ? undefined : store.loadSessionById(id);
   if (id !== undefined && !row) throw new Error(`no row ${id}`);
-  const cwd = row?.cwd ?? join(root, `t${++n}`);
+  const cwd = row?.cwd ?? folder ?? join(root, `t${++n}`);
   mkdirSync(cwd, { recursive: true });
   return createSession({ config: { ...config(), checkpoints }, mode, cwd, ...savedConversation(row) });
 }
@@ -138,6 +140,11 @@ async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+/** A message typed in a terminal, which first takes in what another window added; returns the notices of its turn. */
+async function type(s: Session, text: string): Promise<string[]> {
+  s.catchUp();
+  return say(s, text);
 }
 /** A saved chat of one turn, “first”. */
 async function chat(): Promise<string> {
@@ -359,6 +366,147 @@ describe('a queued message, with two engines on the conversation', () => {
     expect(saved(id)).toEqual(['first', 'long one', 'and the hotel']);
     expect(rows()).toHaveLength(1);
   });
+
+  it('that the other is just sending is not sent again, also before a word of its turn is saved', async () => {
+    const { id, first, second } = await both('and the hotel');
+    fake.script = [{ hang: true }];
+    const { turnId } = await second.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
+    expect(await first.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' })).toEqual({
+      turnId: null,
+    });
+    await second.result('turn.interrupt', { sessionId: id });
+    await second.ended(turnId);
+  });
+
+  it('sent by one is gone from the other as soon as that shows the turn, so Retry and then Send sends nothing', async () => {
+    const { id, first, second } = await both('and the hotel');
+    await second.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
+    await waitFor(() => (saved(id).length === 3 ? true : undefined), 'the turn');
+    expect(waiting(first)).toMatchObject({ items: ['and the hotel'] });
+    expect(await first.call('session.revise', { sessionId: id, action: 'retry' })).toMatchObject({ ok: false });
+    expect(waiting(first)).toEqual({ kind: 'queue.updated', items: [] });
+    expect(await first.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' })).toEqual({
+      turnId: null,
+    });
+    expect(saved(id)).toEqual(['first', 'long one', 'and the hotel']);
+  });
+
+  /** Has a page's turn stopped with `text` waiting behind it. */
+  async function queueBehindStopped(page: ReturnType<typeof client>, id: string, text: string) {
+    fake.script = [{ hang: true }];
+    const asked = fake.requests.length;
+    const { turnId } = await page.result('turn.submit', { sessionId: id, text: `before ${text}` });
+    await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+    await page.result('turn.submit', { sessionId: id, text, queue: true });
+    await page.result('turn.interrupt', { sessionId: id });
+    await page.ended(turnId);
+    fake.script = [];
+  }
+  const waitingIn = (id: string) => savedQueue(queued(id)).map((input) => input.text);
+
+  it('queued by one is not erased when the other, which has not heard of it, drops one of its own', async () => {
+    const { id, hub, first, second } = await both('and the hotel');
+    await queueBehindStopped(second, id, 'and the train');
+    expect(waitingIn(id)).toEqual(['and the hotel', 'and the train']);
+    await first.result('queue.recall', { sessionId: id, index: 0, text: 'and the hotel' });
+    expect(waitingIn(id)).toEqual(['and the train']);
+    expect(waiting(first)).toMatchObject({ items: ['and the train'] });
+    await hub.closeAll();
+    expect(waitingIn(id)).toEqual(['and the train']);
+  });
+
+  it('stays with the first conversation when the other side goes on as a second copy', async () => {
+    const id = await chat();
+    const one = client(newHub());
+    const other = client(newHub());
+    await one.result('session.open', { cwd: root, resume: id });
+    await other.result('session.open', { cwd: root, resume: id });
+    fake.script = [{ hang: true }];
+    const asked = fake.requests.length;
+    const { turnId } = await one.result('turn.submit', { sessionId: id, text: 'on one' });
+    await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+    await one.result('turn.submit', { sessionId: id, text: 'one waits', queue: true });
+    fake.script = [];
+    await say(terminal(id), 'in the terminal');
+    await queueBehindStopped(other, id, 'other waits');
+    await one.result('turn.interrupt', { sessionId: id });
+    await one.ended(turnId);
+
+    const copy = rows().find((r) => r.id !== id)?.id ?? '';
+    expect(saved(copy)).toEqual(['first', 'on one']);
+    expect(waitingIn(copy)).toEqual(['one waits']);
+    expect(waitingIn(id)).toEqual(['other waits']);
+  });
+
+  it('stays with the conversation that /clear in the other window moved', async () => {
+    const id = await chat();
+    const clearing = client(newHub());
+    await clearing.result('session.open', { cwd: root, resume: id });
+    const hub = newHub();
+    const page = client(hub);
+    await page.result('session.open', { cwd: root, resume: id });
+    await queueBehindStopped(page, id, 'and the hotel');
+    await clearing.result('command.invoke', { sessionId: id, line: '/clear' });
+    await clearing.turn(id, 'a new subject');
+    await hub.closeAll();
+    const moved = rows().find((r) => r.id !== id)?.id ?? '';
+    expect(waitingIn(moved)).toEqual(['and the hotel']);
+    expect(waitingIn(id)).toEqual([]);
+  });
+
+  it('goes along with /clear where it was shown, and is then in that conversation only', async () => {
+    const { id, hub, second } = await both('and the hotel');
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    await second.turn(id, 'a new subject');
+    await hub.closeAll();
+    const moved = rows().find((r) => r.id !== id)?.id ?? '';
+    expect(waitingIn(moved)).toEqual([]);
+    expect(waitingIn(id)).toEqual(['and the hotel']);
+  });
+
+  it('is still there after every earlier message was deleted and something new was said', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    expect(await first.call('session.revise', { sessionId: id, action: 'delete', turn: 1 })).toMatchObject({
+      ok: true,
+    });
+    await first.turn(id, 'a new start');
+    await hub.closeAll();
+    const again = client(newHub());
+    await again.result('session.open', { cwd: root, resume: id });
+    expect(waiting(again)).toMatchObject({ items: ['and the hotel'] });
+  });
+
+  it('leaves a command that is still being prepared in the queue when the other side queued or sent something', async () => {
+    const commands = join(process.env.QUAIL_CONFIG_DIR ?? '', 'commands');
+    mkdirSync(commands);
+    const cwd = join(root, 'slow');
+    mkdirSync(cwd);
+    writeFileSync(join(commands, 'slow.md'), 'Slow !`while [ ! -e gate ]; do sleep 0.01; done; echo opened`');
+    const started = terminal(undefined, 'chat', false, cwd);
+    await say(started, 'first');
+    const { id } = started;
+    const page = client(newHub());
+    await page.result('session.open', { cwd, resume: id });
+    fake.script = [{ hang: true }];
+    const asked = fake.requests.length;
+    const { turnId } = await page.result('turn.submit', { sessionId: id, text: 'long one' });
+    await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+    const command = page.result('command.invoke', { sessionId: id, line: '/slow' });
+    await waitFor(() => (waiting(page) ? true : undefined), 'the queue');
+    await page.result('turn.interrupt', { sessionId: id });
+    await page.ended(turnId);
+
+    const other = client(newHub());
+    await other.result('session.open', { cwd, resume: id });
+    await queueBehindStopped(other, id, 'and the hotel');
+    await page.result('session.attach', { sessionId: id, afterSeq: page.seq() });
+    expect(waiting(page)).toMatchObject({ items: expect.arrayContaining(['/slow', 'and the hotel']) });
+    writeFileSync(join(cwd, 'gate'), '');
+    expect(await command).toEqual({ ran: true, turn: true });
+    expect(savedQueue(queued(id)).map((input) => input.text)).toEqual(
+      expect.arrayContaining([expect.stringContaining('opened'), 'and the hotel']),
+    );
+  });
 });
 
 describe('a conversation deleted elsewhere', () => {
@@ -448,10 +596,103 @@ describe('changes that shorten a conversation on purpose', () => {
     await page.result('session.open', { cwd: root, resume: id });
     await page.result('command.invoke', { sessionId: id, line: '/clear' });
     await page.turn(id, 'a new subject');
-    expect(await say(s, 'the old subject')).toEqual([]);
+    expect(await type(s, 'the old subject')).toEqual([]);
     expect(rows().map((r) => saved(r.id))).toEqual([['first', 'the old subject'], ['a new subject']]);
     expect(saved(id)).toEqual(['a new subject']);
   });
+
+  it.each([
+    ['before anything new is said there', []],
+    ['after something new was said there', ['a new subject']],
+  ])(
+    '/clear on a page after a turn the terminal has not seen: %s, its words still land in the old one',
+    async (_when, after) => {
+      const id = await chat();
+      const s = terminal(id);
+      const page = client(newHub());
+      await page.result('session.open', { cwd: root, resume: id });
+      await page.turn(id, 'on the page');
+      await page.result('command.invoke', { sessionId: id, line: '/clear' });
+      for (const text of after) await page.turn(id, text);
+
+      expect(await type(s, 'the old subject')).toEqual([]);
+      const moved = rows().find((r) => r.id !== id)?.id ?? '';
+      expect(saved(moved)).toEqual(['first', 'on the page', 'the old subject']);
+      expect(saved(id)).toEqual(after);
+      expect(rows()).toHaveLength(1 + after.length);
+      expect(s.savedId).toBe(moved);
+    },
+  );
+
+  it('/clear in both windows: neither new conversation gets the words of the other, and neither is called a copy', async () => {
+    const id = await chat();
+    const pages = [client(newHub()), client(newHub())];
+    for (const page of pages) await page.result('session.open', { cwd: root, resume: id });
+    await pages[0].result('command.invoke', { sessionId: id, line: '/clear' });
+    await pages[0].turn(id, 'one subject');
+    await pages[1].result('command.invoke', { sessionId: id, line: '/clear' });
+    await pages[1].turn(id, 'another subject');
+    await pages[0].turn(id, 'more of the one');
+    await pages[1].turn(id, 'more of the other');
+    expect(rows().map((r) => saved(r.id))).toEqual([
+      ['another subject', 'more of the other'],
+      ['one subject', 'more of the one'],
+      ['first'],
+    ]);
+    expect(rows().map((r) => r.title)).toEqual(['another subject', 'one subject', 'first']);
+  });
+
+  it('a page that opens the conversation again after /clear elsewhere shows the new one, and says where the old one is', async () => {
+    const id = await chat();
+    const page = client(newHub());
+    await page.result('session.open', { cwd: root, resume: id });
+    const clearing = client(newHub());
+    await clearing.result('session.open', { cwd: root, resume: id });
+    await clearing.result('command.invoke', { sessionId: id, line: '/clear' });
+    await clearing.turn(id, 'a new subject');
+    await page.result('session.attach', { sessionId: id, afterSeq: 0 });
+    expect(page.shown()).toEqual(['a new subject']);
+    expect(page.notices().at(-1)).toMatch(/saved as “first”/);
+    await page.turn(id, 'more of it');
+    expect(saved(id)).toEqual(['a new subject', 'more of it']);
+  });
+
+  it('a name given to the new conversation after /clear elsewhere is not given to the old one', async () => {
+    const id = await chat();
+    const page = client(newHub());
+    await page.result('session.open', { cwd: root, resume: id });
+    const clearing = client(newHub());
+    await clearing.result('session.open', { cwd: root, resume: id });
+    await clearing.result('command.invoke', { sessionId: id, line: '/clear' });
+    await clearing.turn(id, 'a new subject');
+    await page.result('sessions.rename', { sessionId: id, title: 'New name' });
+    expect(store.loadSessionById(id)?.title).toBe('New name');
+    expect(rows().find((r) => r.id !== id)?.title).toBe('first');
+  });
+
+  it.each([
+    ['before anything new is said there', []],
+    ['after something new was said there', ['a new start']],
+  ])(
+    'every message cut elsewhere, %s: what is said here is saved with what is on screen here',
+    async (_when, after) => {
+      const id = await chat();
+      const s = terminal(id);
+      const emptied = terminal(id);
+      cutConversation(emptied, 0);
+      for (const text of after) await say(emptied, text);
+
+      expect(await type(s, 'the old subject')).toEqual([]);
+      const own = s.savedId ?? '';
+      expect(saved(own)).toEqual(['first', 'the old subject']);
+      expect(store.loadSessionById(own)?.title).toBe('first');
+      expect(own).not.toBe(id);
+      expect(saved(id)).toEqual(after);
+      await say(emptied, 'and on');
+      expect(saved(id)).toEqual([...after, 'and on']);
+      expect(rows().map((r) => r.title)).not.toContainEqual(expect.stringContaining('copy'));
+    },
+  );
 });
 
 // Each checkpoint is several runs of git, slow on a busy machine.

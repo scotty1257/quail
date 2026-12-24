@@ -7,10 +7,13 @@ import * as store from '../src/store/db';
 
 const DAY = 86_400_000;
 
+const saveQueue = (id: string, queued: string | null) =>
+  store.changeQueue(store.loadSessionById(id)?.uid ?? '', () => queued);
+
 /** Saves a conversation last used `days` days ago, with these messages still waiting behind its turn. */
 function save(id: string, days: number, ...waiting: Input[]) {
   store.saveSession({ id, mode: 'chat', model: 'm', cwd: '/x', title: id }, [{ role: 'user', content: id }]);
-  store.saveQueue(id, queueToSave(waiting));
+  saveQueue(id, queueToSave(waiting));
   store
     .getDb()
     .prepare('UPDATE sessions SET updated = ? WHERE id = ?')
@@ -95,7 +98,7 @@ describe('deleting a conversation in which messages still wait (#514)', () => {
   it('says nothing more when no message waits or none can be read', async () => {
     save('aaaa1111-1', 40);
     save('bbbb1111-1', 40);
-    store.saveQueue('bbbb1111-1', '[{"text":');
+    saveQueue('bbbb1111-1', '[{"text":');
     expect(await printed('rm', 'aaaa')).toBe('Deleted 1 session.\n');
     expect(await printed('prune', '30')).toBe('Deleted 1 session older than 30 days.\n');
   });
