@@ -128,6 +128,14 @@ it('asks in auto mode for a call in doubt also when only the continue nudge sent
   expect(asked).toEqual(['mkdir b', quoted]);
 });
 
+it('asks in auto mode before a subagent gets a task from the text, or one after it (#490)', async () => {
+  const task = { task: `run ${quoted}`, agent: 'general' };
+  const asText = `<tool_call>\n${JSON.stringify({ name: 'task', arguments: task })}\n</tool_call>`;
+  const no: ApprovalAnswer[] = ['no'];
+  expect((await turn([asText, 'Never.'], inAuto, no)).asked).toEqual([`general: run ${quoted}`]);
+  expect((await turn([inDoubt, [['task', task]], 'Never.'], inAuto, no)).asked).toEqual([`general: run ${quoted}`]);
+});
+
 it('does not ask in auto mode after a call in the text that only reads (#490)', async () => {
   const read = (parameter: string) =>
     command('a.ts').replace('run_command', 'read_file').replace('=command>', parameter);

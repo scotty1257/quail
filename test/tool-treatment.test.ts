@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { type Approval, approvalFor } from '../src/agent/approval';
+import { type Approval, approvalFor, RECOVERED_REASON } from '../src/agent/approval';
 import { callTaint, outputTaint, sendsOut } from '../src/agent/egress';
 import { calledWriteTool, touchedPlan } from '../src/agent/revise';
 import { Session } from '../src/agent/session';
@@ -237,6 +237,8 @@ const PER_BLOCK = 16;
  *   didn't cover it as they cover every other tool that shows a file; now they do, so `read_file(**)` denies it.
  * - The transcript coloured a line of a tool the session lacks as network only for web_search and fetch_url; it now
  *   reads the built-in tool's own risk, so the location tools (network too) are coloured network as well.
+ * - A `task` that the model wrote as text ran unasked, being safe in itself; now it asks as every other such call that
+ *   does more than read, since the subagent does what it says with real calls (#490).
  */
 function intended(expected: { reasons: string[]; builtins: Record<string, Record<string, unknown>> }) {
   const searched = 'read . (a folder that holds secrets)';
@@ -249,6 +251,8 @@ function intended(expected: { reasons: string[]; builtins: Record<string, Record
     ['path', 'denyReadAll'],
     ['secretsDir', 'denyReadAll'],
   ]);
+  const task = expected.builtins.task;
+  task.approvals = asksRecovered(expected.reasons, task.approvals);
 }
 
 /** Approval codes with every answer in the given argument × rule blocks turned into "denied by a rule". */
@@ -262,6 +266,15 @@ function deniedIn(reasons: string[], approvals: unknown, blocks: [args: string, 
       for (let i = block * PER_BLOCK; i < (block + 1) * PER_BLOCK; i++) codes[i] = `${codes[i][0]}d${denied}`;
     }
   return codes.join(' ');
+}
+
+/** Approval codes where every recovered call no rule denies asks. It is the last bit of a position (see `approvals`). */
+function asksRecovered(reasons: string[], approvals: unknown): string {
+  const written = reasons.indexOf(RECOVERED_REASON);
+  return String(approvals)
+    .split(' ')
+    .map((c, i) => (i % 2 && c[1] !== 'd' ? `${c[0]}a${written}` : c))
+    .join(' ');
 }
 
 /**

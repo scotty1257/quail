@@ -14,8 +14,12 @@ export type Approval = { ask: boolean; reason?: string; deny?: string };
 export const RECOVERED_REASON =
   'the model wrote this call, or one shortly before it, as text instead of a real tool call, so it may come from something it read';
 
-/** Whether a call of the tool asks when the model wrote it as text: all but a plain read. */
-export const asksAsText = (t: ToolDef, risk: ToolDef['risk'] = t.risk): boolean => risk !== 'safe';
+/**
+ * Whether a call of the tool asks when the model wrote it as text: all but a plain read. Starting a subagent is safe in
+ * itself, but what the task tells it to do it then does with real calls, which auto mode covers.
+ */
+export const asksAsText = (t: ToolDef, risk: ToolDef['risk'] = t.risk): boolean =>
+  risk !== 'safe' || traitsOf(t).runsAgent;
 
 /** What approvalFor reads from the session. */
 export interface ApprovalState {

@@ -2,7 +2,7 @@
   "reasons": [
     "a deny rule in your permissions",
     "an \"ask\" rule in your permissions",
-    "the model wrote this call as text instead of a real tool call, so it may come from something it read",
+    "the model wrote this call, or one shortly before it, as text instead of a real tool call, so it may come from something it read",
     "this conversation read a secret, so network calls ask first"
   ],
   "builtins": {
