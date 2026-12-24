@@ -39,6 +39,7 @@ function newHub(o: HubSetup = {}): SessionHub {
     checkpoints: false,
     models: { ...models, embed: '' },
     memory: { capture: o.capture ?? 'off', remote: '' },
+    compaction: { ...DEFAULTS.compaction, target: 0.01 }, // so /compact has something to take out of a short chat
   };
   const mcp = o.ready && ({ ready: o.ready } as never);
   return new SessionHub({ config, roots: o.roots ?? [root], idleCloseMs: o.idleCloseMs, mcp });
@@ -476,7 +477,7 @@ describe('a queued message when its conversation closes', () => {
       const sessionId = await open(c);
       fake.script = [{ content: 'Hello.' }, { content: 'Fine.' }, { hang: true }, { content: 'one' }];
       for (const text of ['Hi.', 'How are you?']) {
-        await c.result('turn.submit', { sessionId, text });
+        await c.result('turn.submit', { sessionId, text: `${text} ${'lorem ipsum '.repeat(600)}` });
         await quiet();
       }
       const summary = c.result('command.invoke', { sessionId, line: '/compact' });
