@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ComposerContext, type ComposerDeps, createComposer, forgetCommands } from '../web/src/composing';
+import { RequestError } from '../web/src/connection';
 import { setDraft, suggest, takeDraft } from '../web/src/draft';
 import { rememberSent, sentImages } from '../web/src/sent';
 
@@ -416,6 +417,22 @@ describe('the menu', () => {
     await tick();
     expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }, {}]);
     expect(p.snap().rows.map((r) => r.label)).toEqual(['/model', '/help']);
+  });
+
+  it('asks for the conversation’s list again when the connection dropped, rather than leave its own skills out', async () => {
+    let drops = 2;
+    const own = [{ name: '/ship', help: 'Ships it.', source: 'skill' }];
+    const p = composer({
+      answer: (_m, params) => {
+        if (drops-- > 0) return Promise.reject(new RequestError('offline', 'The connection dropped.'));
+        return { commands: COMMANDS, ...(params.sessionId ? { own } : {}) };
+      },
+    });
+    p.c.focused(0);
+    p.c.type('/');
+    await tick();
+    expect(p.sent('command.list')).toEqual([{ sessionId: 's1' }, { sessionId: 's1' }, { sessionId: 's1' }]);
+    expect(p.snap().rows.map((r) => r.label)).toContain('/ship');
   });
 
   it('reads a reply whose list of your own is not a list as built-ins alone', async () => {

@@ -55,10 +55,13 @@ class FakeSocket implements WebSocketLike {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: ((ev: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
+  /** The methods the page has asked for on this socket, in order. */
+  readonly asked: string[] = [];
   private conn = hub.attach({ send: (f) => this.deliver(f) });
   private open = true;
 
-  constructor() {
+  /** `dropOn`: the network goes away as the page asks for this method, before any answer. */
+  constructor(private readonly dropOn?: string) {
     setTimeout(() => this.onopen?.(), 0);
   }
 
@@ -66,7 +69,9 @@ class FakeSocket implements WebSocketLike {
     const decoded = decodeFrame(text);
     if (!decoded.ok) throw new Error(decoded.message);
     const frame = decoded.frame;
-    if (frame.kind === 'hello') {
+    if (frame.kind === 'request') this.asked.push(frame.method);
+    if (frame.kind === 'request' && frame.method === this.dropOn) this.drop();
+    else if (frame.kind === 'hello') {
       this.deliver({
         kind: 'ready',
         protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
@@ -95,13 +100,17 @@ class FakeSocket implements WebSocketLike {
   }
 }
 
-function connect(schedule: (ms: number, fn: () => void) => void = (_ms, fn) => setTimeout(fn, 0)) {
+/** A page's connection to the hub. `dropsOn` names, for each socket in turn, the request it drops on (FakeSocket). */
+function connect(
+  schedule: (ms: number, fn: () => void) => void = (_ms, fn) => setTimeout(fn, 0),
+  dropsOn: (string | undefined)[] = [],
+) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState[] = [];
   const connection = new Connection({
     url: 'wss://quail.example/ws',
     socket: () => {
-      const s = new FakeSocket();
+      const s = new FakeSocket(dropsOn[sockets.length]);
       sockets.push(s);
       return s;
     },
@@ -333,6 +342,98 @@ describe('Connection', () => {
     connection.connect();
     await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
     expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe('a connection that drops again before the engine has answered', () => {
+  it('still follows its conversation: the attach is asked for again on the next socket', async () => {
+    fake.script = [{ content: 'First answer.' }, { content: 'Second answer.' }];
+    // The first socket is dropped by hand; the second drops as the page attaches, and so does the third.
+    const { connection, sockets, states } = connect(undefined, [undefined, 'session.attach', 'session.attach']);
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    await conversations.submit(id, 'one');
+    await waitFor(() => ended(conversations.get(id)), 'the first turn');
+    sockets[0].drop();
+    await waitFor(() => (sockets.length === 4 && states.at(-1) === 'ready' ? 1 : undefined), 'the fourth socket');
+    await conversations.submit(id, 'two');
+    expect(sockets[3].asked[0]).toBe('session.attach');
+    const answers = () => conversations.get(id)?.transcript.blocks.filter((b) => b.kind === 'assistant') ?? [];
+    await waitFor(() => (answers().length === 2 ? 1 : undefined), 'the second answer');
+    expect(conversations.get(id)?.transcript.gapDetected).toBe(false);
+  });
+
+  it('opens a conversation from its link once the connection holds, and says nothing of the drop', async () => {
+    fake.script = [{ content: 'First answer.' }];
+    const first = new Conversations(connect().connection);
+    const id = await first.open({ cwd: project(), mode: 'chat' });
+    await first.submit(id, 'one');
+    await waitFor(() => ended(first.get(id)), 'the turn');
+
+    const link = connect(undefined, ['session.attach', 'session.attach']);
+    const conversations = new Conversations(link.connection);
+    await conversations.attach(id);
+    expect(link.sockets).toHaveLength(3);
+    await waitFor(() => (conversations.caughtUp(id) ? 1 : undefined), 'the replay');
+    expect(ended(conversations.get(id))?.transcript.blocks.map((b) => b.kind)).toEqual(['user', 'assistant']);
+  });
+
+  it("gives the engine's refusal of a link it was asked for again over a drop", async () => {
+    const link = connect(undefined, ['session.attach']);
+    await expect(new Conversations(link.connection).attach('nope')).rejects.toMatchObject({ code: 'notFound' });
+    expect(link.sockets).toHaveLength(2);
+  });
+
+  /** What the page asks for on the socket after the one where the engine answered its attach with `code`. */
+  async function askedAfter(code: string): Promise<string[]> {
+    const asked: string[][] = [];
+    const sockets: WebSocketLike[] = [];
+    const states: ConnectionState[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        const mine: string[] = [];
+        asked.push(mine);
+        const answer = (frame: object) => setTimeout(() => s.onmessage?.({ data: JSON.stringify(frame) }), 0);
+        const s: WebSocketLike = {
+          onopen: null,
+          onmessage: null,
+          onclose: null,
+          onerror: null,
+          close() {},
+          send(text) {
+            const frame = JSON.parse(text);
+            if (frame.kind === 'hello') return void answer({ kind: 'ready', engine: { version: 'test' } });
+            mine.push(frame.method);
+            answer({ kind: 'reply', requestId: frame.requestId, ok: false, error: { code, message: 'No.' } });
+          },
+        };
+        sockets.push(s);
+        setTimeout(() => s.onopen?.(), 0);
+        return s;
+      },
+      schedule: (_ms, fn) => setTimeout(fn, 0),
+    });
+    connection.onState((s) => states.push(s));
+    connection.follow('s1', { lastSeq: () => 0, attached: () => {} });
+    connection.connect();
+    // Answered after the attach was: the refusal has been read by now.
+    const settled = async () => {
+      await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+      await connection.request('session.live', {}).catch(() => {});
+    };
+    await settled();
+    sockets[0].onclose?.({ code: 1006 });
+    await settled();
+    expect(asked[0]).toEqual(['session.attach', 'session.live']);
+    return asked[1];
+  }
+
+  it('lets go of a conversation only when the engine says there is none', async () => {
+    expect(await askedAfter('notFound')).toEqual(['session.live']);
+    // Being deleted, or an engine that could not open it just now: worth asking again on the next connection.
+    expect(await askedAfter('busy')).toEqual(['session.attach', 'session.live']);
+    expect(await askedAfter('unavailable')).toEqual(['session.attach', 'session.live']);
   });
 });
 

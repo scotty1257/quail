@@ -1,5 +1,6 @@
 import { act, createElement } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RequestError } from '../web/src/connection';
 import type { DiffScope } from '../web/src/diffpane';
 import { type DiffReply, type Loaded, readingCue } from '../web/src/views/Diff';
 import { FakeEvent, installFakeWindow } from './fake-dom';
@@ -23,6 +24,8 @@ interface Asked {
   scope: DiffScope;
   answer: (reply: DiffReply) => Promise<void>;
   fail: (message: string) => Promise<void>;
+  /** The connection drops before the answer. */
+  drop: () => Promise<void>;
 }
 
 function fakeEngine() {
@@ -34,6 +37,7 @@ function fakeEngine() {
           scope: params.scope,
           answer: (reply) => act(async () => resolve(reply)),
           fail: (message) => act(async () => reject(new Error(message))),
+          drop: () => act(async () => reject(new RequestError('offline', 'The connection dropped.'))),
         });
       }),
   };
@@ -129,6 +133,18 @@ describe('when the changes pane reads', () => {
     expect(page.loaded()).toEqual({ reading: false, error: "Couldn't get the diff: git timed out" });
     await page.refresh();
     expect(page.loaded().error).toBeUndefined();
+  });
+
+  it('keeps the changes on screen when the connection drops, and reads them once it is back', async () => {
+    const page = await mount();
+    await page.asked[0].answer(reply('Changes this session'));
+    await page.refresh();
+    await page.asked[1].drop();
+    expect(page.loaded()).toEqual({ reply: reply('Changes this session'), scope: 'session', reading: true });
+    // Asked again: the connection holds the request until its next socket is ready.
+    expect(page.asked).toHaveLength(3);
+    await page.asked[2].answer({ heading: 'Changes this session', patch: 'diff --git a/x b/x\n' });
+    expect(page.loaded()).toMatchObject({ reply: { patch: 'diff --git a/x b/x\n' }, reading: false });
   });
 
   it('says it is reading in the bar while it reads again over what it shows, and only then', async () => {

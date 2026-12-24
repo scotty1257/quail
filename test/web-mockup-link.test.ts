@@ -7,7 +7,7 @@ import { SessionHub } from '../src/engine/hub';
 import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/engine/protocol';
 import type { MockupSummary } from '../src/mockup/limits';
 import { MOCKUP_TOOL } from '../src/tools/mockup';
-import { Connection, type EventFrame, type WebSocketLike } from '../web/src/connection';
+import { Connection, type EventFrame, RequestError, type WebSocketLike } from '../web/src/connection';
 import { type MockupConnection, sessionMockupSource } from '../web/src/mockup/link';
 import { Conversations } from '../web/src/store';
 import { FakeOllama } from './fake-ollama';
@@ -196,6 +196,17 @@ describe('sessionMockupSource', () => {
     fail = false;
     expect(await source.fetchHtml('login form', 'A', 1)).toEqual({ html: '<p>x</p>', width: 'phone' });
     expect(requests).toHaveLength(2);
+  });
+
+  it('fetchHtml gets the page once the connection is back when it dropped before the answer', async () => {
+    let drops = 2;
+    const { connection, requests } = fakeConnection(async () => {
+      if (drops-- > 0) throw new RequestError('offline', 'The connection dropped.');
+      return { html: '<p>x</p>', width: 'phone' };
+    });
+    const source = sessionMockupSource(connection, 's1');
+    expect(await source.fetchHtml('login form', 'A', 1)).toEqual({ html: '<p>x</p>', width: 'phone' });
+    expect(requests).toHaveLength(3);
   });
 
   it("onPictureRequest passes each pictureId once and ignores another session's", () => {

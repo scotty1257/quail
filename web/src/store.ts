@@ -6,7 +6,7 @@ import { EMPTY_TURN_STATS_STATE, foldTurnStats, type TurnStatsState } from '../.
 import type { MockupSummary } from '../../src/mockup/limits';
 import type { Scene } from '../../src/model3d/scene';
 import type { Draft } from './activity';
-import type { Connection, EventFrame, MethodParams } from './connection';
+import { type Connection, type EventFrame, type MethodParams, untilAnswered } from './connection';
 import { oncePerFrame } from './frames';
 import { keepSame, sameFields } from './keep';
 import { type Phase, phaseOf, type WatchedTurn, watchTurn } from './phase';
@@ -486,17 +486,19 @@ export class Conversations {
     return sessionId;
   }
 
-  /** Follows a conversation the hub is already running (another tab's, or one reopened from a link). */
+  /**
+   * Follows a conversation the hub is already running (another tab's, or one reopened from a link). Rejects only with
+   * the engine's refusal: over a dropped connection it goes on waiting, as the page shows that it is reconnecting.
+   */
   async attach(sessionId: string): Promise<void> {
     this.follow(sessionId);
-    this.attached(
-      sessionId,
-      await this.connection.request('session.attach', {
+    const ask = () =>
+      this.connection.request('session.attach', {
         sessionId,
         afterSeq: this.lastSeq(sessionId),
         ...this.generationOf(sessionId),
-      }),
-    );
+      });
+    this.attached(sessionId, await untilAnswered(ask));
   }
 
   submit(sessionId: string, text: string, o: { queue?: boolean; images?: string[] } = {}) {

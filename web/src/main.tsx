@@ -248,12 +248,16 @@ function App() {
     };
   }, [go, show]);
 
-  // An error belongs to the page it happened on (a refused folder, a conversation that didn't attach).
+  // An error belongs to the page it happened on (a refused folder, a conversation that didn't attach). An attach made
+  // while offline is answered only after the reconnect, when the owner may be on another page.
   useEffect(() => {
     setError(undefined);
-    if (route.page === 'conversation' && !conversations.get(route.id)) {
-      conversations.attach(route.id).catch((e: Error) => setError(e.message));
-    }
+    if (route.page !== 'conversation' || conversations.get(route.id)) return;
+    let here = true;
+    conversations.attach(route.id).catch((e: Error) => here && setError(e.message));
+    return () => {
+      here = false;
+    };
   }, [route]);
 
   // A conversation opens and shows; what home hands it (its first message) waits for its composer, which sends it.
