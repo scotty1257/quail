@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { withoutReversal } from './util/text';
 
 /** Terminals known to open OSC 8 hyperlinks (others may print them oddly, so they're off there by default). */
 export function terminalSupportsLinks(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -26,9 +27,12 @@ export function fileLink(path: string, text: string, cwd = process.cwd()): strin
   return `\x1b]8;;${pathToFileURL(abs).href}\x07${text}\x1b]8;;\x07`;
 }
 
-/** An http or https address with no control character in it: the only kind that goes inside a link's escape. */
+/**
+ * An http or https address with no control character in it, nor a mark that turns its reading direction round: the
+ * only kind that goes inside a link's escape, or is written out.
+ */
 function plainWebAddress(url: string): boolean {
-  if (/[\x00-\x1f\x7f]/.test(url)) return false;
+  if (/[\x00-\x1f\x7f-\x9f]/.test(url) || withoutReversal(url) !== url) return false;
   try {
     return ['http:', 'https:'].includes(new URL(url).protocol);
   } catch {

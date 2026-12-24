@@ -3,6 +3,7 @@ import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../../src/util/mdtext';
+import { withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
@@ -74,9 +75,11 @@ export function renderMarkdown(text: string): ReactNode {
 
 /**
  * One run of text, counted into the rendered length. Without cuts, or with none in it, it is the string itself;
- * otherwise its pieces, each new one in an Arrive.
+ * otherwise its pieces, each new one in an Arrive. A link's words are often its address, so they are drawn without the
+ * marks that turn the reading direction round, which could make one address read as another.
  */
-function leaf(text: string, d: Draw, key?: number): ReactNode {
+function leaf(written: string, d: Draw, key?: number): ReactNode {
+  const text = d.inLink ? withoutReversal(written) : written;
   const start = d.offset;
   d.offset += text.length;
   if (!d.cuts?.length) return text;

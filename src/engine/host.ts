@@ -55,6 +55,7 @@ import * as store from '../store/db';
 import { sessionContext } from '../telemetry/contextbreakdown';
 import { briefingPrompt } from '../today';
 import type { ToolDef, ToolResult } from '../tools/registry';
+import { writtenOut } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
 import { within } from '../util/within';
 import type { ClientId } from './asked';
@@ -1961,7 +1962,7 @@ export class SessionHost {
       offered: choices,
       ...optional({ picks: question?.options.length }),
     });
-    const requested = {
+    const requested = inPlainSight({
       kind: 'approval.requested' as const,
       decisionId,
       tool: req.tool.name,
@@ -1975,7 +1976,7 @@ export class SessionHost {
       ...optional({ rerunPrefix: req.sandboxBlocked?.prefix || undefined }),
       ...optional({ question }),
       choices,
-    };
+    });
     live.approvals.set(decisionId, { turnId, requested });
     this.emitController(live, turnId, requested);
     const settled = await answer;
@@ -2270,6 +2271,36 @@ export function queuedAt(queue: readonly string[], at?: QueuedName): number | un
   if (!at) return queue.length > 0 ? queue.length - 1 : undefined;
   for (let i = Math.min(at.index, queue.length - 1); i >= 0; i--) if (queue[i] === at.text) return i;
   return undefined;
+}
+
+/** The parts of an approval frame a client shows in words. */
+interface ApprovalWords {
+  tool: string;
+  label: string;
+  preview?: string;
+  reason?: string;
+  rule?: string;
+  rerunPrefix?: string;
+}
+
+/**
+ * An approval as a client draws it: the characters that can't be seen in what it says would run or change, why it
+ * asks and what a grant would allow, written as escapes, so a card shows all of it, in the order it is written.
+ * `command` is left as it is: it is what the owner edits, and sending it back unchanged must run what was asked about.
+ * A plan is left too: it is prose, drawn as Markdown, where a direction mark can belong to an Arabic sentence.
+ */
+export function inPlainSight<T extends ApprovalWords>(card: T): T {
+  const shown = (text: string | undefined) => (text === undefined ? undefined : writtenOut(text));
+  return {
+    ...card,
+    label: writtenOut(card.label),
+    ...optional({
+      preview: card.tool === 'exit_plan' ? card.preview : shown(card.preview),
+      reason: shown(card.reason),
+      rule: shown(card.rule),
+      rerunPrefix: shown(card.rerunPrefix),
+    }),
+  };
 }
 
 /**

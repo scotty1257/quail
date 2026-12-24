@@ -12,6 +12,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
+import { withoutReversal } from '../util/text';
 import { harnessNoteLine, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
@@ -353,9 +354,12 @@ const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s\p{Cc}\p{Cf}]+$/iu;
 
 function linkHtml(link: Tokens.Link): string {
   const href = decodeEntities(link.href).trim();
-  if (!SAFE_HREF.test(href)) return escapeHtml(link.raw);
+  // The words of a link are often its address, so they read in the order written, as the terminal and the page do.
+  if (!SAFE_HREF.test(href)) return withoutReversal(escapeHtml(link.raw));
   const title = link.title ? ` title="${proseHtml(link.title)}"` : '';
-  return `<a href="${escapeHtml(href)}"${title} rel="noopener noreferrer">${inlinesHtml(link.tokens)}</a>`;
+  return withoutReversal(
+    `<a href="${escapeHtml(href)}"${title} rel="noopener noreferrer">${inlinesHtml(link.tokens)}</a>`,
+  );
 }
 
 /** An image whose bytes are in the message itself. SVG is left out: it is a document, not just pixels. */

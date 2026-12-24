@@ -75,6 +75,26 @@ const ANY_CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
  */
 const BIDI_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
+/** `s` without the marks that turn the reading direction round, so an address or a name reads in the order written. */
+export function withoutReversal(s: string): string {
+  return s.replace(BIDI_CONTROL, '');
+}
+
+/**
+ * What can't be seen but changes what a text says or how it reads: every control character but a tab and a line
+ * break, the other line separators, the bidirectional controls, and the zero-width characters that join nothing. The
+ * joiners in an emoji or a Persian word are left out: there they are part of the word.
+ */
+const HIDDEN = /(?![\t\n])[\p{Cc}\u2028\u2029\u00AD\u200B\u2060\uFEFF\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+
+/**
+ * `s` with each character that can't be seen written as an escape (`\u202e`), for what the owner is asked to allow: a
+ * command, a change. Taking such characters out, as displaySafe does, would show less than what is about to run.
+ */
+export function writtenOut(s: string): string {
+  return s.replaceAll('\r\n', '\n').replace(HIDDEN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 /**
  * One line of untrusted text made safe to print: terminal escapes (including the 8-bit CSI), C0 and C1 controls and
  * bidirectional controls removed, and tabs and line breaks turned into spaces. For strings from the network, such as
@@ -82,12 +102,13 @@ const BIDI_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
  * as another name.
  */
 export function displayText(s: string): string {
-  return s
-    .replace(/[\t\n\r]/g, ' ') // first, so that a title over several lines goes whole
-    .replace(ANSI, '')
-    .replace(C1_CSI, '')
-    .replace(ANY_CONTROL, '')
-    .replace(BIDI_CONTROL, '');
+  return withoutReversal(
+    s
+      .replace(/[\t\n\r]/g, ' ') // first, so that a title over several lines goes whole
+      .replace(ANSI, '')
+      .replace(C1_CSI, '')
+      .replace(ANY_CONTROL, ''),
+  );
 }
 
 /**
@@ -112,18 +133,29 @@ export const plainLine = (text: string): string => withoutUnseen(text).replace(/
 const OSC = /(?:\x1b\]|\x9d)[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\)?/g;
 // eslint-disable-next-line no-control-regex
 const DEVICE_STRING = /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x9c\x1b]*(?:\x9c|\x1b\\)?/g;
+/** The other sequences whole (CSI, 7-bit and 8-bit, and a character set's), then any control character left over. */
 // eslint-disable-next-line no-control-regex
-const C1_CONTROL = /[\x80-\x9f]/g;
+const SEQUENCE_OR_CONTROL = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]+[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+/** A colour or a text style (SGR), the only sequence kept. */
+// eslint-disable-next-line no-control-regex
+const COLOUR = /^\x1b\[[0-9;:]*m$/;
 
 /**
- * Untrusted text (tool output, model text, file names) made safe for the transcript, keeping its layout and colours.
- * Ink passes OSC sequences through untouched, so a command's output could write the clipboard (OSC 52), plant a
- * hyperlink (OSC 8) or retitle the terminal: every OSC goes, with device strings (DCS, APC, PM, SOS) and 8-bit C1
- * controls. SGR colour stays; Ink drops other CSI itself. quail adds its own links after this, so they survive.
+ * Untrusted text (tool output, model text, file names) made safe to print, keeping its layout and colours: a terminal
+ * finds nothing in it to act on but line breaks, tabs and SGR colour. Ink drops much of this itself, but it lets a
+ * hyperlink (OSC 8) through, and not all text goes through Ink (`quail -p`, `quail memory`). quail adds its own
+ * links after this, so they survive.
+ *
+ * It must be the last thing done to a text before it is styled: a decoder run later can put a control character back.
+ * An escape never stays unless its whole colour sequence is there, so neither a text that comes in pieces nor two
+ * texts printed side by side can make a sequence together.
  */
 export function displaySafe(s: string): string {
-  if (!/[\x1b\x80-\x9f]/.test(s)) return s;
-  return s.replace(OSC, '').replace(DEVICE_STRING, '').replace(C1_CONTROL, '');
+  if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(s)) return s;
+  return s
+    .replace(OSC, '')
+    .replace(DEVICE_STRING, '')
+    .replace(SEQUENCE_OR_CONTROL, (found) => (COLOUR.test(found) ? found : ''));
 }
 
 /**

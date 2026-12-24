@@ -3,6 +3,7 @@ import { PIPED_NOTE } from '../agent/contextnote';
 import { inputBlock } from '../attachments';
 import type { Config } from '../config';
 import { theme } from '../style';
+import { displaySafe, writtenOut } from '../util/text';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 import { suggestCommand } from './shellcmd';
@@ -22,7 +23,8 @@ export async function cmdCommand(config: Config, { rest, values }: CliArgs) {
     const { command, explanation } = await suggestCommand(config, request + (await pipedInput()), process.cwd());
     if (!command) fail('No command suggested.');
     if (values.raw) return process.stdout.write(command);
-    console.log(`\n  ${chalk.hex(theme.cream)(command)}\n  ${chalk.hex(theme.faint)(explanation)}\n`);
+    const [shown, why] = [writtenOut(command), displaySafe(explanation)];
+    console.log(`\n  ${chalk.hex(theme.cream)(shown)}\n  ${chalk.hex(theme.faint)(why)}\n`);
   } catch (e) {
     fail((e as Error).message);
   }

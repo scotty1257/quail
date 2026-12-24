@@ -12,7 +12,7 @@ import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import { isLookStuck } from '../tools/envvalues';
 import type { ToolResult } from '../tools/registry';
-import { displayText } from '../util/text';
+import { displaySafe, displayText } from '../util/text';
 import { lookForReader, onClosedPipe } from './closedpipe';
 import { nothingToSend } from './draft';
 import { fail } from './fail';
@@ -22,6 +22,14 @@ const ALLOW_ONE = 'To go on, open the conversation with `quail -c` and allow one
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';
+
+/**
+ * Writes the run's words. A terminal gets them with nothing in them it would act on, whatever the model, a tool or a
+ * file name put there (displaySafe, which is as safe on an answer that comes in pieces); a pipe gets them as they are.
+ */
+function print(stream: NodeJS.WriteStream, text: string): void {
+  stream.write(stream.isTTY ? displaySafe(text) : text);
+}
 
 /**
  * The headless front end: `-p`, ask mode writing to a pipe, or no terminal to draw on. Warns about what the UI
@@ -34,11 +42,11 @@ export async function runHeadless(session: Session, message: Draft, format: Outp
   tightenPermissions();
   // Mistakes in the rules of your own config.toml are on stderr already, with its other issues (src/cli.tsx).
   for (const text of [nothingToContinue, ...runProblems(session), session.settings.untrusted])
-    if (text) process.stderr.write(chalk.hex(theme.warn)(`quail: ${text}\n`));
+    if (text) print(process.stderr, chalk.hex(theme.warn)(`quail: ${text}\n`));
   const recovered = takeDbRecovery();
-  if (recovered) process.stderr.write(chalk.hex(theme.warn)(`quail: ${recovered}\n`));
+  if (recovered) print(process.stderr, chalk.hex(theme.warn)(`quail: ${recovered}\n`));
   const autoWarning = autoModeWarning(session);
-  if (autoWarning) process.stderr.write(chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
+  if (autoWarning) print(process.stderr, chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
   try {
     return await headless(session, message, format);
   } finally {
@@ -163,8 +171,8 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
   });
   lookForReader(process.stdout);
   const err = (s: string) =>
-    format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
-  const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
+    format === 'text' && process.stderr.isTTY && print(process.stderr, chalk.hex(theme.faint)(s));
+  const emit = (o: Record<string, unknown>) => print(process.stdout, JSON.stringify(o) + '\n');
   const started = Date.now();
   let failed = false;
   let lastText = '';
@@ -181,7 +189,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
   const endedBy = (text: string) => {
     if (error) return;
     error = text;
-    if (format === 'text') process.stderr.write(`quail: ${text}\n`);
+    if (format === 'text') print(process.stderr, `quail: ${text}\n`);
   };
   if (format === 'stream-json')
     emit({
@@ -222,15 +230,15 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
       }
       if (ev.type === 'notice' && ev.discard) {
         // The step is redone: end the partial text and drop it from the answer.
-        if (format === 'text' && lastText) process.stdout.write(`${lastText.endsWith('\n') ? '' : '\n'}\n`);
-        if (format === 'text' && !process.stderr.isTTY) process.stderr.write(`quail: ${ev.text}\n`);
+        if (format === 'text' && lastText) print(process.stdout, `${lastText.endsWith('\n') ? '' : '\n'}\n`);
+        if (format === 'text' && !process.stderr.isTTY) print(process.stderr, `quail: ${ev.text}\n`);
         lastText = '';
       }
       if (ev.type === 'text') {
-        if (format === 'text') process.stdout.write(ev.text);
+        if (format === 'text') print(process.stdout, ev.text);
         lastText += ev.text;
       } else if (ev.type === 'assistant') {
-        if (format === 'text' && lastText && !lastText.endsWith('\n')) process.stdout.write('\n');
+        if (format === 'text' && lastText && !lastText.endsWith('\n')) print(process.stdout, '\n');
         if (ev.message.content.trim()) final = ev.message.content.trim();
         promptTokens += ev.stats.promptTokens;
         outputTokens += ev.stats.evalTokens;
@@ -255,7 +263,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
               ? `${declinedReason}. ${ALLOW_ONE}`
               : (declinedReason ?? 'headless runs only change files or run commands with --auto');
           if (format === 'text')
-            process.stderr.write(`quail: skipped ${displayText(`${ev.name} ${ev.label}`)} — ${reason}\n`);
+            print(process.stderr, `quail: skipped ${displayText(`${ev.name} ${ev.label}`)} — ${reason}\n`);
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') {
@@ -275,7 +283,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     .reverse()
     .find((c) => c.function.name === 'exit_plan');
   if (session.planMode && planCall) final = String((planCall.function.arguments as { plan?: string }).plan ?? final);
-  if (format === 'text' && session.planMode && planCall) process.stdout.write(`${final}\n`);
+  if (format === 'text' && session.planMode && planCall) print(process.stdout, `${final}\n`);
   const result = {
     type: 'result',
     result: final,
@@ -289,7 +297,7 @@ async function headless(session: Session, message: Draft, format: OutputFormat =
     usage: { prompt_tokens: promptTokens, output_tokens: outputTokens, ...estimatedUsage(estimated) },
     duration_ms: Date.now() - started,
   };
-  if (format === 'json') process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  if (format === 'json') print(process.stdout, JSON.stringify(result, null, 2) + '\n');
   else if (format === 'stream-json') emit(result);
   if (error) process.exitCode = 1;
   else if (failed) process.exitCode = 2;

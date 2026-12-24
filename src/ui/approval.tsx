@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
+import { writtenOut } from '../util/text';
 import {
   type ApprovalWords,
   approvalFit,
@@ -120,7 +121,7 @@ export function Approval({
     preview,
     reasons: reasons(req, auto),
     question: blocked ? undefined : question(req),
-    options: options.map((o, k) => `❯ ${k + 1}. ${o.label}`),
+    options: options.map((o, k) => `❯ ${k + 1}. ${writtenOut(o.label)}`),
     hint: autoAvailable && !req.reason && !isPlan ? 'shift+tab to turn on auto mode' : undefined,
     typing: typing && {
       hint: typingHint(typing, req),
@@ -269,7 +270,7 @@ export function Approval({
 
 /** What the title names after the tool: the file, the page or the search. A command and a plan are shown under it. */
 const subject = (req: ApprovalRequest): string =>
-  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : req.label;
+  req.tool.name === 'run_command' || req.tool.name === 'exit_plan' ? '' : writtenOut(req.label);
 
 /** Why the box asks, a line each. */
 function reasons(req: ApprovalRequest, auto: boolean): string[] {
@@ -279,7 +280,7 @@ function reasons(req: ApprovalRequest, auto: boolean): string[] {
     : reason
       ? [`Needs your OK${auto ? ' even in auto mode' : ''}: ${reason}`]
       : [];
-  return lines.map((line) => `▲ ${line}`);
+  return lines.map((line) => `▲ ${writtenOut(line)}`);
 }
 
 /** What the answers answer. It is never cut, so it is where the box says that a command goes on after the turn. */
@@ -297,8 +298,8 @@ function typingHint(typing: 'feedback' | 'edit', req: ApprovalRequest): string {
 
 /** An answer's words, with the command it names in italic, as the web card sets it. */
 function ChoiceLabel({ choice }: { choice: ApprovalChoice }) {
-  if (!choice.parts) return <>{choice.label}</>;
-  const [before, command, after] = choice.parts;
+  if (!choice.parts) return <>{writtenOut(choice.label)}</>;
+  const [before, command, after] = choice.parts.map(writtenOut);
   return (
     <>
       {before}

@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import type { Session } from '../agent/session';
 import { tildify } from '../util/format';
+import { displayText } from '../util/text';
 import { headerParts, WORDMARK } from './barlayout';
 import { theme } from './theme';
 
@@ -22,8 +23,8 @@ export function branchLabel(s: Pick<Session, 'gitBranch' | 'worktree' | 'gitChan
 export function Header({ session, columns }: { session: Session; columns: number }) {
   const titled = !!session.title;
   const p = headerParts({
-    title: session.title || UNTITLED,
-    folder: tildify(session.cwd),
+    title: displayText(session.title ?? '') || UNTITLED,
+    folder: displayText(tildify(session.cwd)),
     branch: branchLabel(session),
     width: Math.max(0, columns - 4),
   });

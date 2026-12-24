@@ -16,7 +16,7 @@ import {
   labelOf,
   listedDefinitions,
 } from '../util/mdtext';
-import { displaySafe } from '../util/text';
+import { displaySafe, withoutReversal } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
 import { latexToUnicode } from './latex';
@@ -69,11 +69,11 @@ const hex = (h: string) => chalk.hex(h);
 const mathStyle = (s: string) => hex(theme.cream)(s);
 
 /** Inline math on one line: a display that breaks lines (`\\`) is joined with semicolons where it sits. */
-const inlineMath = (tex: string) => mathStyle(latexToUnicode(tex).split('\n').join('; '));
+const inlineMath = (tex: string) => mathStyle(detab(latexToUnicode(tex)).split('\n').join('; '));
 
 /** A display block: each line on its own, indented under the paragraph before it. */
 const displayMath = (tex: string) =>
-  latexToUnicode(tex)
+  detab(latexToUnicode(tex))
     .split('\n')
     .map((line) => `    ${mathStyle(line)}`)
     .join('\n');
@@ -101,7 +101,11 @@ function citation(raw: string, base: Style, sources: readonly Source[]): string 
     .join('');
 }
 
-/** Inline tokens as styled text. `sources` link the citations in prose; a link's own text gets none. */
+/**
+ * Inline tokens as styled text. marked decodes references as it parses and decodeEntities the rest, so each piece of
+ * text is made safe here, after both and before its style (detab), whatever the source looked like. `sources` link the
+ * citations in prose; a link's own text gets none, and its words and address read in the order they are written.
+ */
 function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: readonly Source[]): string {
   if (!tokens) return '';
   return tokens
@@ -111,9 +115,9 @@ function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: r
         case 'text':
           return 'tokens' in t && t.tokens
             ? inline(t.tokens, base, sources)
-            : prose(decodeEntities(t.text), base, sources);
+            : prose(detab(decodeEntities(t.text)), base, sources);
         case 'escape':
-          return base(decodeEntities(t.text));
+          return base(detab(decodeEntities(t.text)));
         case 'strong':
           return chalk.bold(inline(t.tokens, (s) => hex(theme.cream)(s), sources));
         case 'em':
@@ -121,24 +125,24 @@ function inline(tokens: Token[] | undefined, base: Style = (s) => s, sources?: r
         case 'del':
           return chalk.strikethrough(inline(t.tokens, base, sources));
         case 'codespan':
-          return hex(theme.code)(t.text);
+          return hex(theme.code)(detab(t.text));
         case 'link': {
-          const label = inline(t.tokens, (s) => hex(theme.link).underline(s));
+          const label = withoutReversal(inline(t.tokens, (s) => hex(theme.link).underline(s)));
           return t.text === t.href || t.href.startsWith('mailto:')
             ? label
-            : `${label}${hex(theme.faint)(` (${decodeEntities(t.href)})`)}`;
+            : `${label}${hex(theme.faint)(` (${withoutReversal(detab(decodeEntities(t.href)))})`)}`;
         }
         case 'image':
-          return hex(theme.muted)(`[image: ${decodeEntities(t.text || t.href)}]`);
+          return hex(theme.muted)(`[image: ${detab(decodeEntities(t.text || t.href))}]`);
         case 'br':
           return '\n';
         case 'html':
-          return isLineBreak(t.text) ? '\n' : base(t.text);
+          return isLineBreak(t.text) ? '\n' : base(detab(t.text));
         case 'checkbox':
           // list() draws a task's box as its marker; in a list with blank lines the box is in the paragraph as well.
           return '';
         default:
-          return base('raw' in t ? String(t.raw) : '');
+          return base('raw' in t ? detab(String(t.raw)) : '');
       }
     })
     .join('');
@@ -460,7 +464,7 @@ function block(t: Token, width: number, depth: number, o: RenderOptions): string
         width,
       );
     case 'code':
-      return codeBlock(t.text, t.lang, width, o);
+      return codeBlock(detab(t.text), t.lang && detab(t.lang), width, o);
     case 'list':
       return list(t as Tokens.List, width, depth, o);
     case 'blockquote':
@@ -473,13 +477,13 @@ function block(t: Token, width: number, depth: number, o: RenderOptions): string
     case 'hr':
       return gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.border]);
     case 'html':
-      return isLineBreak(t.text) ? '' : hex(theme.muted)(t.text.trim());
+      return isLineBreak(t.text) ? '' : hex(theme.muted)(detab(t.text).trim());
     case 'space':
     // A link definition (`[d]: https://…`): marked has already put its address on the links that use it.
     case 'def':
       return '';
     default:
-      return 'raw' in t ? String(t.raw).trim() : '';
+      return 'raw' in t ? detab(String(t.raw)).trim() : '';
   }
 }
 
@@ -490,7 +494,8 @@ const blocks = (tokens: Token[], width: number, depth: number, o: RenderOptions)
   stack(tokens.map((t) => block(t, width, depth, o)));
 
 export function renderMarkdown(src: string, width = process.stdout.columns || 80, o: RenderOptions = {}): string {
-  src = detab(src);
+  // A lone carriage return is a line break in Markdown; detab would take it out as a control character.
+  src = detab(src.replace(/\r\n?/g, '\n'));
   const w = Math.max(30, width);
   try {
     const tokens = lex(src, o.links);

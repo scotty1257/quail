@@ -9,6 +9,7 @@ import { truncateEnd } from '../ui/graphemes';
 import { countOf } from '../util/count';
 import { tildify } from '../util/format';
 import { wholeNumber } from '../util/number';
+import { displayText } from '../util/text';
 import type { CliArgs } from './args';
 import { fail, failWhenPrinted } from './fail';
 
@@ -91,10 +92,12 @@ async function sessions(args: string[]) {
     const room = process.stdout.columns ? process.stdout.columns - TITLE_COLUMN - 1 : Number.POSITIVE_INFINITY;
     for (const r of rows) {
       console.log(
-        `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`,
+        `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${displayText(r.title ?? 'untitled')
+          .slice(0, 60)
+          .padEnd(60)}  ${dim(`${ago(r.updated)} · ${displayText(tildify(r.cwd))}`)}`,
       );
       const under = store.lineUnder(r);
-      if (under) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(under, room)}`));
+      if (under) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(displayText(under), room)}`));
     }
     console.log(
       dim(

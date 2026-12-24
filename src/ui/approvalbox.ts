@@ -1,8 +1,9 @@
 import wrapAnsi from 'wrap-ansi';
 import type { ApprovalRequest } from '../agent/session';
 import { argsJson } from '../interaction/approvalargs';
-import { displayWidth, truncateEnd } from './graphemes';
-import { detab, renderMarkdown } from './markdown';
+import { writtenOut } from '../util/text';
+import { displayWidth, expandTabs, truncateEnd } from './graphemes';
+import { renderMarkdown } from './markdown';
 import { wrappedLines } from './questionbox';
 import { listFit, PANEL_EDGE, textRows } from './viewport';
 
@@ -27,12 +28,12 @@ export function previewRows(req: ApprovalRequest, width: number): string[] {
   const inner = Math.max(1, width - PANEL_EDGE - (kind === 'args' ? 0 : PREVIEW_PADDING));
   const text =
     kind === 'command'
-      ? `$ ${detab(String(req.args.command))}`
+      ? `$ ${expandTabs(writtenOut(String(req.args.command)))}`
       : kind === 'args'
         ? argsJson(req.args, ARGS_SHOWN)
         : req.tool.name === 'exit_plan'
           ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), inner)
-          : detab(String(req.preview));
+          : expandTabs(writtenOut(String(req.preview)));
   return wrapAnsi(text, inner, { hard: true, trim: false }).split('\n');
 }
 

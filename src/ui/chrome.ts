@@ -5,6 +5,7 @@ import type { ApprovalRequest } from '../agent/session';
 import type { Config } from '../config';
 import { shutdown } from '../shutdown';
 import { duration, tildify } from '../util/format';
+import { withoutReversal } from '../util/text';
 import { notify, speakable } from '../voice';
 import { noteShellEnter, whileAway } from './keyinput';
 import { withoutMouse } from './mouse';
@@ -15,7 +16,7 @@ import { toolVerb } from './theme';
  * escapes) and a marker while quail works or waits for an answer, so a backgrounded tab tells you when it's done.
  */
 export function terminalTitle(cwd: string, state: { busy: boolean; waiting: boolean }): string {
-  const project = basename(cwd).replace(/[\x00-\x1f\x7f]/g, '');
+  const project = withoutReversal(basename(cwd).replace(/[\x00-\x1f\x7f-\x9f]/g, ''));
   const [mark, tail] = state.waiting ? ['⏸ ', ' — waiting for you'] : state.busy ? ['◐ ', ' — working'] : ['', ''];
   return `${mark}quail · ${project}${tail}`;
 }

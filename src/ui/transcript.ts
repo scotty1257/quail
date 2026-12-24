@@ -115,7 +115,7 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
     chalk
       .hex(theme.accent)
       .bold(
-        `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(last.label.split('\n')[0], 80)}` : ''}`,
+        `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(detab(last.label).split('\n')[0], 80)}` : ''}`,
       ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
   return { rendered: [head, ...body].join('\n') };
 }
