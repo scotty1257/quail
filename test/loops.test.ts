@@ -46,8 +46,8 @@ const FILES: Record<string, string> = {
   'same.sh': 'echo "19 tests failed"',
   // What a run prints that differs each time and says nothing: a process number, a temp folder, an address.
   'pid.sh': 'echo "19 tests failed in worker $$"',
-  'temp.sh': 'echo "19 tests failed, see /tmp/run-$RANDOM$RANDOM"',
-  'hex.sh': 'echo "19 tests failed: <Parser at 0x$RANDOM$RANDOM>"',
+  'temp.sh': 'echo "19 tests failed, see /tmp/run-$$"',
+  'hex.sh': 'echo "19 tests failed: <Parser at 0x$$>"',
 };
 
 /** The step whose call was the first to be refused, and the step that ended the turn; the step limit is neither. */
@@ -156,6 +156,25 @@ describe('a loop', { timeout: 30_000 }, () => {
     ['two parts opened in turn', [open('other.stl'), open('cube.stl')], { refused: 5, ended: 7 }],
   ])('of %s in the 3D viewer is refused and ends the turn', async (_, round, at) => {
     expect(await loop(round, { first: [open('cube.stl')] })).toEqual(at);
+  });
+});
+
+describe('a screen step that moves the window on and on', () => {
+  it('is stopped after ten, though another step or a wait comes before each look', () => {
+    const calls = new RepeatedCalls();
+    const scroll = { action: 'scroll', dy: 5 };
+    const look = { action: 'look' };
+    let scrolls = 0;
+    for (let n = 0; n < 20; n++) {
+      if (!calls.stuck('screen', scroll)) {
+        calls.ran('screen', scroll, true);
+        scrolls++;
+      }
+      calls.ran('run_command', { command: 'sleep 1' }, true);
+      calls.ran('screen', look, false, true);
+      calls.looked('screen', look, `page ${n}`);
+    }
+    expect(scrolls).toBe(RepeatedCalls.MAX_MOVES);
   });
 });
 

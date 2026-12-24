@@ -30,6 +30,8 @@ export class RepeatedCalls {
   private rereaders = new Set<string>();
   /** Per exact look (see `looked`): a hash of what it showed last, and of all it showed this turn without timings. */
   private shown = new Map<string, { last: string; all: Set<string> }>();
+  /** Per exact step: its runs since a look last showed something else, whatever other calls changed in between. */
+  private sinceLook = new Map<string, number>();
 
   /** Consecutive polls of a running job that returned nothing new, per exact call; new output clears them. */
   private idle = new Map<string, number>();
@@ -123,6 +125,7 @@ export class RepeatedCalls {
     this.runs.set(k, n);
     this.totals.set(k, (this.totals.get(k) ?? 0) + 1);
     if (rereads) this.rereaders.add(k);
+    else this.sinceLook.set(k, (this.sinceLook.get(k) ?? 0) + 1);
   }
 
   /**
@@ -150,7 +153,8 @@ export class RepeatedCalls {
    * is it known whether the steps before it, a scroll or Tab, did anything. When the same look showed something else
    * last time they did, so none of them is a repeat and they start counting again, up to MAX_MOVES of each. Their
    * per-turn totals do only when this turn has not shown it before: steps that undo each other are still stopped, and
-   * so is one without effect while a clock ticks beside it.
+   * so is one without effect while a clock ticks beside it. The first look of a turn has nothing to compare with, so
+   * the steps before it get the benefit of the doubt.
    */
   looked(name: string, args: unknown, shows: string) {
     const k = key(name, args);
@@ -159,12 +163,13 @@ export class RepeatedCalls {
     const seen = digest(withoutTimings(shows));
     const isNew = !before?.all.has(seen);
     this.shown.set(k, { last, all: (before?.all ?? new Set()).add(seen) });
-    if (!before || before.last === last) return;
+    if (before?.last === last) return;
     const isStep = (call: string) => call.startsWith(`${name}:`) && !this.rereaders.has(call);
-    for (const [call, runs] of this.runs) {
+    for (const [call, runs] of this.sinceLook) {
       if (!isStep(call)) continue;
       this.moves.set(call, (this.moves.get(call) ?? 0) + runs);
       this.runs.delete(call);
+      this.sinceLook.delete(call);
     }
     if (isNew) for (const call of this.totals.keys()) if (isStep(call)) this.totals.delete(call);
   }

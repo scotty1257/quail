@@ -757,6 +757,12 @@ describe('screen in a session', () => {
       expect((await refused([look, tab, tab, tab, look], focused)).at).toEqual([3]);
     });
 
+    it('goes on when the turn begins with two steps and looks only then', async () => {
+      const inTextEdit = { ...scroll, app: 'TextEdit' };
+      const calls = Array.from({ length: 3 }, () => [inTextEdit, inTextEdit, look]).flat();
+      expect((await refused(calls, scrolled)).at).toEqual([]);
+    });
+
     it('stops two steps that undo each other, and ends the turn', async () => {
       const up = { action: 'scroll', dy: -5 };
       const { at, events } = await refused(looking(12, scroll, up), (n) => scrolled(n % 2));
