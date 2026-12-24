@@ -51,6 +51,11 @@ export interface ToolContext {
    * build output. Unset when checkpoints are off, and then `rm -r`/`rm -f` always asks.
    */
   deleteRecoverable?: (paths: string[]) => boolean;
+  /**
+   * The user sees this conversation where quail draws its cards (SessionInit.drawsCards), so a tool may tell the model
+   * that what it found is on one. Unset, it may not: nothing says there is a card.
+   */
+  drawsCards?: boolean;
   /** The session's plan (the plan tool reads and updates it). */
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;

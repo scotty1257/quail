@@ -16,12 +16,20 @@ export function searchableText(content: string): string {
 
 /**
  * A stored tool result as a search matches it: without the reminder quail appends to the newest message before each
- * request (src/agent/session.ts, writeReminder) or the <api_reference> it appends to a failed check (withHints in
- * src/agent/feedback.ts), which would otherwise match most conversations for words such as "read-only".
+ * request (src/agent/session.ts, writeReminder), the <api_reference> it appends to a failed check (withHints in
+ * src/agent/feedback.ts) or the line it closes a list on a card with (LIST_CARD_LINE), which would otherwise match most
+ * conversations for words such as "read-only" or "card".
  */
 export function searchableToolText(content: string): string {
-  return cutTrailing(cutTrailing(content, ...REMINDER), ...API_REFERENCE);
+  const text = cutTrailing(cutTrailing(content, ...REMINDER), ...API_REFERENCE);
+  return text.endsWith(`\n${LIST_CARD_LINE}`) ? text.slice(0, -LIST_CARD_LINE.length - 1) : text;
 }
+
+/**
+ * The closing line of a todo list or a notes search whose card the user sees (src/tools/personal.ts): the list is
+ * already on screen, so the answer should say what matters about it rather than read it out again.
+ */
+export const LIST_CARD_LINE = 'The user sees this list on a card: say what matters about it without reading it back.';
 
 /** The blocks quail appends to a stored message, each as the text that opens it and the tag that closes it. */
 const REMINDER = ['\n\n<reminder>', '</reminder>'] as const;

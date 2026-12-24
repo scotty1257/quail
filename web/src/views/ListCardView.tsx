@@ -1,25 +1,21 @@
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import type { ListCard } from '../../../src/interaction/card';
 import { type ListItemView, listView, TODO_GONE } from '../cards';
 import { Check, WarningTriangle } from '../icons';
+import { type Ticks, type TickTodo, type TodoTick, TodoTicks, ticksOf } from '../ticks';
 import type { CardClock } from '../weather';
 import { CardFrame, CardHead, type CardSlot, LeftOut } from './CardFrame';
 
-/** Ticks or unticks a todo in the owner's list; 'gone' when it was deleted since the card was drawn. */
-export type TickTodo = (id: number, done: boolean) => Promise<'ok' | 'gone'>;
-
-/** What was ticked on this card since it was drawn, by todo; 'gone' for one no longer on the list. */
-type Ticks = ReadonlyMap<number, boolean | 'gone'>;
-
-/** The card with the reader's own ticks on it. A todo he ticked is not the one quail just touched any more. */
+/** The card with what became of its todos since. One the reader ticked last is not the one quail just touched any more. */
 function withTicks(card: ListCard, ticks: Ticks): ListCard {
   if (ticks.size === 0) return card;
+  const touched = card.changed === undefined ? undefined : ticks.get(card.changed);
   return {
     ...card,
-    changed: card.changed !== undefined && ticks.has(card.changed) ? undefined : card.changed,
+    changed: touched?.done !== undefined && !touched.told ? undefined : card.changed,
     items: card.items
-      .filter((item) => ticks.get(item.id) !== 'gone')
-      .map(({ done, ...item }) => ((ticks.get(item.id) ?? done) ? { ...item, done: true as const } : item)),
+      .filter((item) => ticks.get(item.id)?.done !== 'gone')
+      .map(({ done, ...item }) => ((ticks.get(item.id)?.done ?? done) ? { ...item, done: true as const } : item)),
   };
 }
 
@@ -57,31 +53,55 @@ function TodoBox({ item, gone, onTick }: { item: ListItemView; gone: boolean; on
   );
 }
 
-function TodoRow({ item, gone, onTick }: { item: ListItemView; gone: boolean; onTick?: () => void }): ReactNode {
+/**
+ * A todo's row. One whose box can be pressed always has its status, empty until a tick went wrong or the todo turned
+ * out to be gone: a screen reader announces a change to an element it already knows, and may miss one that arrives
+ * with its text. "Saving…" is there from the start too, unseen, so its row keeps its shape when it shows.
+ */
+function TodoRow({
+  item,
+  gone,
+  tick,
+  problem,
+  onTick,
+}: {
+  item: ListItemView;
+  gone: boolean;
+  tick?: TodoTick;
+  problem?: string;
+  onTick?: () => void;
+}): ReactNode {
   return (
     <li
       className="card-todo"
       data-done={item.done && !gone ? '' : undefined}
       data-changed={item.changed ? '' : undefined}
       data-gone={gone ? '' : undefined}
+      data-saving={tick?.slow ? '' : undefined}
+      aria-busy={tick?.waiting}
     >
       <TodoBox item={item} gone={gone} onTick={onTick} />
       <span className="card-todo-text">{item.text}</span>
-      {gone ? (
-        <span className="card-todo-gone" role="status">
-          {TODO_GONE}
+      {!gone && item.note && (
+        <span className="card-todo-due" data-late={item.late ? '' : undefined}>
+          {item.late && <WarningTriangle aria-hidden="true" />}
+          {item.note}
         </span>
-      ) : (
-        item.note && (
-          <span className="card-todo-due" data-late={item.late ? '' : undefined}>
-            {item.late && <WarningTriangle aria-hidden="true" />}
-            {item.note}
+      )}
+      {onTick && (
+        <>
+          <span className="card-todo-saving">Saving…</span>
+          <span className="card-todo-gone" role="status">
+            {gone ? TODO_GONE : problem}
           </span>
-        )
+        </>
       )}
     </li>
   );
 }
+
+/** For a card whose boxes can't be pressed, and for notes and memories, whose ids are not a todo's. */
+const NO_TICKS = new TodoTicks(async () => 'gone');
 
 /** A note or a memory: its words and the day it was saved. */
 function SavedRow({ item }: { item: ListItemView }): ReactNode {
@@ -95,8 +115,7 @@ function SavedRow({ item }: { item: ListItemView }): ReactNode {
 
 /**
  * The owner's todos, notes or memories. `onTick` makes a todo's box one he can press; without it the boxes are drawn
- * and do nothing. A tick shows at once and goes back if the engine refuses it; the box takes no second press while
- * the first is on its way.
+ * and do nothing. A tick shows at once, then as the engine answers (TodoTicks).
  */
 export function ListCardView({
   card,
@@ -109,24 +128,11 @@ export function ListCardView({
   clock: CardClock;
   onTick?: TickTodo;
 }): ReactNode {
-  const [ticks, setTicks] = useState<Ticks>(new Map());
-  const [asking, setAsking] = useState<ReadonlySet<number>>(new Set());
+  const kept = card.of === 'todos' && onTick ? ticksOf(onTick) : NO_TICKS;
+  const ticks = useSyncExternalStore(kept.subscribe, kept.read, kept.read);
   const view = useMemo(() => listView(card, clock), [card, clock]);
   const now = useMemo(() => listView(withTicks(card, ticks), clock), [card, ticks, clock]);
   const drawn = new Map(now.items.map((item) => [item.id, item]));
-
-  const tick = (item: ListItemView) => {
-    if (!onTick || asking.has(item.id)) return;
-    const put = (to: boolean | 'gone') => setTicks((was) => new Map(was).set(item.id, to));
-    setAsking((was) => new Set(was).add(item.id));
-    put(!item.done);
-    void onTick(item.id, !item.done)
-      .then(
-        (said) => said === 'gone' && put('gone'),
-        () => put(item.done),
-      )
-      .finally(() => setAsking((was) => new Set([...was].filter((id) => id !== item.id))));
-  };
 
   return (
     <CardFrame name={view.title} slot={slot} foot={view.left && <LeftOut text={view.left} />}>
@@ -137,7 +143,17 @@ export function ListCardView({
           const item = drawn.get(given.id) ?? given;
           if (card.of !== 'todos') return <SavedRow key={given.id} item={item} />;
           const gone = !drawn.has(given.id);
-          return <TodoRow key={given.id} item={item} gone={gone} onTick={onTick ? () => tick(item) : undefined} />;
+          const tick = ticks.get(given.id);
+          return (
+            <TodoRow
+              key={given.id}
+              item={item}
+              gone={gone}
+              tick={tick}
+              problem={tick?.on === card ? tick.problem : undefined}
+              onTick={onTick && (() => void kept.toggle(item.id, item.done, card))}
+            />
+          );
         })}
       </ul>
     </CardFrame>

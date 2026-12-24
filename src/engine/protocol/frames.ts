@@ -65,6 +65,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('memory.people'),
   requestFor('memory.profile'),
   requestFor('episodes.list'),
+  requestFor('todos.set'),
   requestFor('config.fields'),
   requestFor('config.set'),
   requestFor('doctor.run'),

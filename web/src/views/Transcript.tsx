@@ -50,6 +50,7 @@ import {
   withoutDocked,
 } from '../rows';
 import type { StepKind } from '../steps';
+import type { TickTodo } from '../ticks';
 import { messageTime, timeZone } from '../time';
 import type { ReadToolImage } from '../toolimages';
 import {
@@ -108,6 +109,8 @@ interface Drawing {
   watch?: string;
   /** Fetches a tool's saved image (image.read); without it the thumbnails stay placeholders. */
   readImage?: ReadToolImage;
+  /** Ticks a todo on its list card (todos.set); without it the boxes are only drawn. */
+  onTick?: TickTodo;
   /** The conversation shown, whose Changes pane a change chip opens. */
   session: string;
   row: MessageRow;
@@ -138,6 +141,7 @@ export function Transcript({
   marked: startsMarked,
   sentImages,
   readImage,
+  onTick,
   editing,
   session = '',
   caughtUp = false,
@@ -179,6 +183,8 @@ export function Transcript({
   sentImages?: ReadonlyMap<string, string[]>;
   /** Fetches a tool's saved image by path (image.read); without it the thumbnails stay placeholders. */
   readImage?: ReadToolImage;
+  /** Ticks a todo on its list card (todos.set); without it the boxes are only drawn. */
+  onTick?: TickTodo;
   /** The owner's message being edited in the composer. */
   editing?: string;
   /** Something over the transcript is waiting for Escape (a question card, Compare): the Copy mark leaves it the key. */
@@ -220,6 +226,7 @@ export function Transcript({
     marked,
     editing,
     readImage,
+    onTick,
     session,
     arrived: arrivedHere(arrivals.arrived, fromDock),
     watch: arrivals.caughtUp ? `${session}#${arrivals.watch}` : undefined,
@@ -547,7 +554,8 @@ const pieceFinances = (finances: readonly TurnFinance[], drawing: Drawing) =>
 
 /** A display card that is part of the answer: a table, a calculation, the pages read, a list or a clock. */
 function AnswerCard({ card, drawing }: { card: MergedCard['card']; drawing: Drawing }): ReactNode {
-  return <CardView card={card} slot={ANSWER_SLOT} now={drawing.row.now} locale={drawing.row.locale} />;
+  const { now, locale } = drawing.row;
+  return <CardView card={card} slot={ANSWER_SLOT} now={now} locale={locale} onTick={drawing.onTick} />;
 }
 
 const ANSWER_SLOT = { place: 'answer' } as const;

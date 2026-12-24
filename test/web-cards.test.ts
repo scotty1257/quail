@@ -19,7 +19,8 @@ import {
   TODO_GONE,
   tableView,
 } from '../web/src/cards';
-import type { TickTodo } from '../web/src/views/ListCardView';
+import { type Connection, type EventFrame, RequestError } from '../web/src/connection';
+import { type TickTodo, tickTodo } from '../web/src/ticks';
 import { declared } from './css';
 import { FakeEvent, type FakeNode, installFakeWindow } from './fake-dom';
 
@@ -580,30 +581,275 @@ describe('the cards as drawn', () => {
     expect(out).not.toContain('<button');
   });
 
+  const FEED: ListCard = { kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] };
+  const boxOf = (node: FakeNode) => node.querySelector('[role="checkbox"]') as FakeNode;
+  const checked = (node: FakeNode) => boxOf(node).getAttribute('aria-checked');
+
   it('ticks a todo where it can, and says when it is no longer on the list', async () => {
-    const said: Awaited<ReturnType<TickTodo>>[] = ['ok', 'gone'];
-    const onTick = vi.fn<TickTodo>(async () => said.shift() ?? 'ok');
-    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
-    const box = () => node.querySelector('[role="checkbox"]');
-    await press(box() as FakeNode);
+    const said: Awaited<ReturnType<TickTodo>>[] = [{ done: true, at: 1 }];
+    const onTick = vi.fn<TickTodo>(async () => said.shift() ?? 'gone');
+    const node = await mount({ ...FEED }, { onTick });
+    const box = boxOf(node);
+    await press(box);
     expect(onTick).toHaveBeenLastCalledWith(7, true);
-    expect(box()?.getAttribute('aria-checked')).toBe('true');
-    box()?.focus();
-    await press(box() as FakeNode);
+    expect(checked(node)).toBe('true');
+    box.focus();
+    await press(box);
     expect(onTick).toHaveBeenLastCalledWith(7, false);
-    expect(node.textContent).toContain(TODO_GONE);
+    expect(node.querySelector('[role="status"]')?.textContent).toBe(TODO_GONE);
     // The box stays, and the focus on it, but does nothing more.
-    expect(win.document.activeElement).toBe(box());
-    expect(box()?.getAttribute('aria-disabled')).toBe('true');
-    await press(box() as FakeNode);
+    expect(win.document.activeElement).toBe(boxOf(node));
+    expect(box.getAttribute('aria-disabled')).toBe('true');
+    await press(box);
     expect(onTick).toHaveBeenCalledTimes(2);
   });
 
-  it('puts a tick back when the engine refuses it', async () => {
-    const onTick = vi.fn<TickTodo>(async () => Promise.reject(new Error('offline')));
-    const node = await mount({ kind: 'list', of: 'todos', items: [{ id: 7, text: 'Feed' }] }, { onTick });
-    await press(node.querySelector('[role="checkbox"]') as FakeNode);
-    expect(node.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('false');
+  it('puts a tick back when the engine refuses it, says why, and keeps the focus on the box', async () => {
+    let fail = true;
+    const onTick = vi.fn<TickTodo>(async () => {
+      if (fail) throw new Error('The connection dropped.');
+      return { done: true, at: 1 };
+    });
+    const node = await mount({ ...FEED }, { onTick });
+    const box = boxOf(node);
+    // There before it has anything to say, so a screen reader hears it change.
+    const status = node.querySelector('[role="status"]') as FakeNode;
+    expect(status.textContent).toBe('');
+    box.focus();
+    await press(box);
+    expect(checked(node)).toBe('false');
+    expect(status.textContent).toBe('Could not confirm the change. The connection dropped. Try again.');
+    expect(win.document.activeElement).toBe(box);
+    fail = false;
+    await press(box);
+    expect(checked(node)).toBe('true');
+    expect(status.textContent).toBe('');
+  });
+
+  it('shows the state the engine answers with over the one it assumed', async () => {
+    const node = await mount({ ...FEED }, { onTick: async () => ({ done: false, at: 1 }) });
+    await press(boxOf(node));
+    expect(checked(node)).toBe('false');
+    expect(node.querySelector('[role="status"]')?.textContent).toBe('');
+  });
+
+  it('holds a second tick on a row until the first is answered, and leaves the other rows usable', async () => {
+    const answers: ((said: { done: boolean; at: number }) => void)[] = [];
+    const onTick = vi.fn<TickTodo>(() => new Promise((resolve) => answers.push(resolve)));
+    const card: ListCard = { ...FEED, items: [...FEED.items, { id: 8, text: 'Clean' }] };
+    const node = await mount(card, { onTick });
+    const [first, second] = node.querySelectorAll('[role="checkbox"]');
+    // Both in one go, before the page has drawn the first.
+    await act(async () => {
+      first.dispatchEvent(new FakeEvent('click'));
+      first.dispatchEvent(new FakeEvent('click'));
+      second.dispatchEvent(new FakeEvent('click'));
+    });
+    expect(onTick.mock.calls).toEqual([
+      [7, true],
+      [8, true],
+    ]);
+    await act(async () => answers[0]({ done: true, at: 1 }));
+    await press(first);
+    expect(onTick).toHaveBeenLastCalledWith(7, false);
+  });
+
+  it('asks the engine by todos.set, and tells a todo that is gone from a request that failed', async () => {
+    const request = vi.fn();
+    const tick = tickTodo({ request, onEvent: () => () => {} });
+    request.mockResolvedValueOnce({ todo: { id: 7, text: 'Feed', done: true }, at: 5 });
+    expect(await tick(7, true)).toEqual({ done: true, at: 5 });
+    expect(request).toHaveBeenCalledWith('todos.set', { id: 7, done: true });
+    request.mockRejectedValueOnce(new RequestError('notFound', 'gone'));
+    expect(await tick(7, true)).toBe('gone');
+    request.mockRejectedValueOnce(new RequestError('offline', 'The connection dropped.'));
+    await expect(tick(7, true)).rejects.toThrow('The connection dropped.');
+  });
+
+  /**
+   * A page's connection to an engine whose clock reads `clock.at`, which stamps its answers and the live cards it
+   * sends (`hear`). `hold` keeps the next answers back until `settle` or `refuse`.
+   */
+  function engine(at = Date.now()) {
+    const listeners = new Set<(frame: EventFrame) => void>();
+    const clock = { at };
+    const held: { settle: () => void; refuse: (e: Error) => void }[] = [];
+    const holding = { on: false };
+    const connection = {
+      request: (_: string, { done }: { done: boolean }) => {
+        const answer = { todo: { id: 7, text: 'Feed', done }, at: clock.at };
+        if (!holding.on) return Promise.resolve(answer);
+        return new Promise((resolve, refuse) => held.push({ settle: () => resolve(answer), refuse }));
+      },
+      onEvent: (fn: (frame: EventFrame) => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    } as unknown as Pick<Connection, 'request' | 'onEvent'>;
+    const hear = (card: ListCard, at?: number) =>
+      act(async () => {
+        const event = { type: 'tool_end', id: 'c', name: 'todos', label: '', ms: 1, result: { output: '', card } };
+        const frame = { kind: 'event', sessionId: 's', seq: 1, ...(at === undefined ? {} : { at }), event };
+        for (const fn of listeners) fn(frame as unknown as EventFrame);
+      });
+    const settle = () => act(async () => held.shift()?.settle());
+    const refuse = () => act(async () => held.shift()?.refuse(new Error('The connection dropped.')));
+    return { connection, clock, holding, hear, settle, refuse };
+  }
+  const DONE: ListCard = { ...FEED, items: [{ id: 7, text: 'Feed', done: true }] };
+  const problemOf = (node: FakeNode) => node.querySelector('[role="status"]')?.textContent;
+  const DROPPED = 'Could not confirm the change. The connection dropped. Try again.';
+
+  it('keeps a tick by its todo for as long as the page is open, on every card that has it', async () => {
+    const { connection } = engine();
+    const first = await mount({ ...FEED }, { onTick: tickTodo(connection) });
+    const second = await mount({ ...FEED }, { onTick: tickTodo(connection) });
+    await press(boxOf(first));
+    expect([checked(first), checked(second)]).toEqual(['true', 'true']);
+    // Edit, Retry and /compact replay the conversation: the same card again, as a new object.
+    expect(checked(await mount({ ...FEED }, { onTick: tickTodo(connection) }))).toBe('true');
+    // Another engine's todo 7 is another todo.
+    expect(checked(await mount({ ...FEED }, { onTick: tickTodo(engine().connection) }))).toBe('false');
+  });
+
+  it('goes by a card made after the tick, not by one made before it or replayed, whatever the page’s clock says', async () => {
+    // The engine's clock 5 s behind the page's, and 5 s ahead of it.
+    for (const apart of [-5000, 5000]) {
+      const { connection, clock, hear } = engine(Date.now() + apart);
+      const onTick = tickTodo(connection);
+      const old = await mount({ ...FEED }, { onTick });
+      await press(boxOf(old));
+      await hear({ ...FEED });
+      await hear({ ...FEED }, clock.at - 1000);
+      expect(checked(old), `${apart}`).toBe('true');
+      // quail opened it again since, so both cards say so, and the new one keeps its mark on the todo quail touched.
+      const newer: ListCard = { ...FEED, changed: 7 };
+      await hear(newer, clock.at + 1000);
+      const fresh = await mount(newer, { onTick });
+      expect([checked(old), checked(fresh)], `${apart}`).toEqual(['false', 'false']);
+      expect(fresh.querySelector('[data-changed]')).not.toBeNull();
+      // A later tick wins again.
+      clock.at += 2000;
+      await press(boxOf(old));
+      expect([checked(old), checked(fresh)], `${apart}`).toEqual(['true', 'true']);
+    }
+  });
+
+  it('leaves two cards that disagree as they were when a tick fails, and says why on the one pressed', async () => {
+    const { connection, holding, hear, refuse } = engine();
+    const onTick = tickTodo(connection);
+    const old = await mount({ ...FEED }, { onTick });
+    const changed: ListCard = { ...DONE, changed: 7 };
+    const newer = await mount(changed, { onTick });
+    holding.on = true;
+    await press(boxOf(old));
+    await refuse();
+    expect([checked(old), checked(newer)]).toEqual(['false', 'true']);
+    expect([problemOf(old), problemOf(newer)]).toEqual([DROPPED, '']);
+    expect(newer.querySelector('[data-changed]')).not.toBeNull();
+    // The page still knows nothing of the todo, so a frame sent again after a reconnect changes neither card.
+    await hear({ ...FEED }, 1);
+    expect([checked(old), checked(newer)]).toEqual(['false', 'true']);
+    // The box works again, and the reason goes.
+    holding.on = false;
+    await press(boxOf(old));
+    expect([checked(old), checked(newer)]).toEqual(['true', 'true']);
+    expect(problemOf(old)).toBe('');
+  });
+
+  it('goes back to what the page knew before a tick that failed, on both cards', async () => {
+    const { connection, clock, holding, hear, refuse } = engine();
+    const onTick = tickTodo(connection);
+    const [old, other] = [await mount({ ...FEED }, { onTick }), await mount({ ...FEED }, { onTick })];
+    await press(boxOf(old));
+    holding.on = true;
+    await press(boxOf(old));
+    expect([checked(old), checked(other)]).toEqual(['false', 'false']);
+    // Older than what the page knew, so it says nothing new.
+    await hear({ ...FEED }, clock.at - 1000);
+    await refuse();
+    expect([checked(old), checked(other)]).toEqual(['true', 'true']);
+    expect([problemOf(old), problemOf(other)]).toEqual([DROPPED, '']);
+  });
+
+  it('remembers the latest card while a tick waits: used when it fails, or when made after the answer', async () => {
+    for (const apart of [-5000, 5000]) {
+      const cases = [
+        { cards: [1000], end: 'refuse', now: 'false' },
+        { cards: [1000], end: 'settle', now: 'false' },
+        { cards: [-1000], end: 'settle', now: 'true' },
+        // The latest by its own time, not the last to come.
+        { cards: [1000, -1000], end: 'settle', now: 'false' },
+      ] as const;
+      for (const { cards, end, now } of cases) {
+        const { connection, clock, holding, hear, ...ends } = engine(Date.now() + apart);
+        const node = await mount({ ...FEED }, { onTick: tickTodo(connection) });
+        holding.on = true;
+        await press(boxOf(node));
+        for (const after of cards) await hear(after > 0 ? { ...FEED } : { ...DONE }, clock.at + after);
+        // It still shows what was pressed, and waits.
+        expect(checked(node)).toBe('true');
+        expect(node.querySelector('.card-todo')?.getAttribute('aria-busy')).toBe('true');
+        await ends[end]();
+        expect(checked(node), JSON.stringify({ apart, cards, end })).toBe(now);
+        expect(node.querySelector('.card-todo')?.getAttribute('aria-busy')).toBeNull();
+      }
+    }
+  });
+
+  it('takes a refused tick back to a card that came meanwhile, over the state the pressed card had', async () => {
+    const { connection, clock, holding, hear, refuse } = engine();
+    const node = await mount({ ...FEED }, { onTick: tickTodo(connection) });
+    holding.on = true;
+    await press(boxOf(node));
+    await hear({ ...DONE }, clock.at + 1000);
+    await refuse();
+    expect([checked(node), problemOf(node)]).toEqual(['true', DROPPED]);
+  });
+
+  it('says a tick is on its way: busy at once, and in words after a second, until the answer or the error', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (const refused of [true, false]) {
+        let end = () => {};
+        const onTick: TickTodo = () =>
+          new Promise((resolve, reject) => {
+            end = () => (refused ? reject(new Error('No.')) : resolve({ done: true, at: 1 }));
+          });
+        const node = await mount({ ...FEED }, { onTick });
+        const row = node.querySelector('.card-todo') as FakeNode;
+        const saving = node.querySelector('.card-todo-saving') as FakeNode;
+        // Its place is kept from the start, so nothing moves when it shows.
+        expect(saving.textContent).toBe('Saving…');
+        const shown = () => [row.getAttribute('aria-busy'), row.hasAttribute('data-saving')];
+        expect(shown()).toEqual([null, false]);
+        await press(boxOf(node));
+        expect(shown()).toEqual(['true', false]);
+        await act(async () => void vi.advanceTimersByTime(999));
+        expect(shown()).toEqual(['true', false]);
+        await act(async () => void vi.advanceTimersByTime(1));
+        expect(shown()).toEqual(['true', true]);
+        await act(async () => end());
+        expect(shown()).toEqual([null, false]);
+      }
+      // One answered within the second never says it.
+      const node = await mount({ ...FEED }, { onTick: async () => ({ done: true, at: 1 }) });
+      await press(boxOf(node));
+      await act(async () => void vi.advanceTimersByTime(5000));
+      expect(node.querySelector('.card-todo')?.hasAttribute('data-saving')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps room for "Saving…" without showing it, and puts it where the due date is', () => {
+    for (const part of ['.card-todo-saving', '.card-todo-due']) expect(declared(part, 'grid-area')).toBe('1 / 3');
+    expect(declared('.card-todo-saving', 'visibility')).toBe('hidden');
+    expect(declared('.card-todo[data-saving] .card-todo-saving', 'visibility')).toBe('inherit');
+    expect(declared('.card-todo[data-saving] .card-todo-due', 'visibility')).toBe('hidden');
+    // A narrow card has the date under the words, where nothing covers it.
+    expect(declared('.tool-card[data-narrow] .card-todo-due', 'visibility')).toBe('inherit');
+    expect(declared('.tool-card[data-narrow] .card-todo-due', 'grid-area')).toBe('2 / 2 / auto / -1');
   });
 
   it('makes a button of a path only where it opens something', async () => {

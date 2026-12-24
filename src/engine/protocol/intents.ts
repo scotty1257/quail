@@ -186,6 +186,8 @@ function dataMethodSchemas() {
     'memory.people': z.strictObject({}),
     'memory.profile': z.strictObject({ rebuild: z.boolean().optional() }),
     'episodes.list': z.strictObject({ query: z.string().optional() }),
+    /** 1.24: tick a todo of the owner's list, or untick it, from its card. The id is the card item's. */
+    'todos.set': z.strictObject({ id: z.number().int().positive(), done: z.boolean() }),
     'config.fields': z.strictObject({}),
     'config.set': z.strictObject({ key: z.string().min(1), value: z.union([z.string(), z.number(), z.boolean()]) }),
     'doctor.run': z.strictObject({}),

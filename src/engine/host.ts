@@ -450,6 +450,8 @@ export class SessionHost {
       cwd: params.cwd,
       model,
       ...savedConversation(resumed),
+      // The page draws cards. The Mac app, which the stdio helper serves, has none.
+      drawsCards: this.hubServed,
     });
     const live: Live = {
       session,
