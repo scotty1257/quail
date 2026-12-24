@@ -4,8 +4,10 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { composerAsks } from '../composerask';
 import { watchDismiss } from '../dismiss';
+import { focusQuestion, nextAnswer, typesWord } from '../questionfocus';
 import type { PromptRequest } from '../store';
 
 type PickItem = PromptRequest['items'][number];
@@ -42,21 +44,27 @@ export function cancelsOnOutsidePress(prompt: PromptRequest): boolean {
 
 /**
  * A slash command's question. A pick lists its items with a Cancel, and a long one (every model /model can switch to)
- * has a search box where Enter takes the first match; a confirm shows what it is about (and the patch,
+ * has a search box where Enter takes the first match of what is typed; a confirm shows what it is about (and the patch,
  * for /rewind) with its answers as buttons. The answer goes to whichever tab asked; every tab closes the dialog when
  * prompt.closed arrives. `null` cancels, and so does Escape wherever the focus is; a press on the page outside a pick
  * cancels it too (`cancelsOnOutsidePress`).
  *
  * `later` is how many more questions wait behind this one, which the card says. The next one takes its place, so the
  * second press of a double click is no answer: it was meant for the question before.
+ *
+ * The keys are the terminal's: the arrows move through the answers and Enter gives the one that has the focus. A
+ * question this page asked for (`asked`) takes the focus as it appears (focusQuestion). A word typed at one is not
+ * lost: it goes on in the search box, or without one in the message box.
  */
 export function PromptDialog({
   prompt,
   later = 0,
+  asked = false,
   onAnswer,
 }: {
   prompt: PromptRequest;
   later?: number;
+  asked?: boolean;
   onAnswer: (value: string | null) => void;
 }): ReactNode {
   const confirm = prompt.type === 'confirm';
@@ -79,12 +87,36 @@ export function PromptDialog({
       }),
     [presses],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the question appears; it never takes the focus later.
+  useEffect(() => focusQuestion(card.current, asked), []);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    const field = card.current?.querySelector('input');
+    const typing = field != null && e.target === field;
+    const answers = [
+      ...(card.current?.querySelector('.prompt-items, .prompt-answers')?.querySelectorAll('button') ?? []),
+    ];
+    const at = answers.indexOf(e.target as HTMLButtonElement);
+    const next = nextAnswer(e.key, { at, count: answers.length, typing });
+    if (next !== undefined) {
+      e.preventDefault();
+      answers[next].focus();
+    } else if (!typing && typesWord(e)) {
+      // Moved as the key goes down, so the character itself is typed where the focus went.
+      if (field) field.focus();
+      else composerAsks.ask('focus');
+    }
+  };
+
   return (
     <Card
       ref={card}
       className="prompt"
       role="dialog"
       aria-label={prompt.title}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
       onClickCapture={(e) => {
         if (e.detail > 1) e.stopPropagation();
       }}
@@ -109,10 +141,9 @@ export function PromptDialog({
               label="Search"
               placeholder={`${prompt.items.length} to choose from`}
               value={query}
-              // The dialog opened because the owner asked to choose, so typing is next.
-              hasAutoFocus
               onChange={setQuery}
-              onEnter={() => shown[0] && onAnswer(shown[0].value)}
+              // With nothing typed there is no match to take, only the Enter that ran the command, pressed twice.
+              onEnter={() => query.trim() && shown[0] && onAnswer(shown[0].value)}
             />
           )}
           {searchable && shown.length === 0 && <Text type="supporting">Nothing matches {query}.</Text>}

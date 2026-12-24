@@ -278,6 +278,25 @@ export function hintsDescription(hints: readonly ComposerHint[]): string {
 export const BANG_REFUSAL =
   'Running a shell command with ! works in the terminal, not in the browser. Your text is still in the box. Ask Quail to run it instead, and you will get to approve it.';
 
+/** How many commands this page has sent to each conversation that have yet to reply. */
+const running = new Map<string, number>();
+
+/**
+ * Whether a command sent from this page is still running in the conversation. One that asks replies only once it is
+ * answered, so a question that comes meanwhile is the one the owner asked for here, not another device's.
+ */
+export const commandRunning = (sessionId: string): boolean => (running.get(sessionId) ?? 0) > 0;
+
+/** `reply`, with the command it answers counted as running until it comes. */
+function whileRunning<T>(sessionId: string, reply: Promise<T>): Promise<T> {
+  running.set(sessionId, (running.get(sessionId) ?? 0) + 1);
+  return reply.finally(() => {
+    const left = (running.get(sessionId) ?? 1) - 1;
+    if (left > 0) running.set(sessionId, left);
+    else running.delete(sessionId);
+  });
+}
+
 /**
  * Whether a line runs one of quail's own commands (/model), which take no images: what is attached stays in the box for
  * the next message. A custom command, a skill or an MCP prompt starts a turn, and the images go with it.
@@ -306,7 +325,7 @@ export function sendLine(
   if (route.kind === 'slash') {
     // /model save moves a mode's default, so the list home remembers (with each mode's default) is read again.
     if (changesDefaults(line)) forgetModels();
-    return connection.request('command.invoke', { sessionId, line, ...images });
+    return whileRunning(sessionId, connection.request('command.invoke', { sessionId, line, ...images }));
   }
   return connection.request('turn.submit', { sessionId, text: line, ...images, queue: true });
 }

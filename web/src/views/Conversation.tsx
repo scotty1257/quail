@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
+import { commandRunning } from '../composer';
 import { useComposerController } from '../composing';
 import type { Connection, EventFrame } from '../connection';
 import { desktopBridge } from '../desktop';
@@ -30,6 +31,7 @@ import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons'
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
+import { useFocusAfterQuestion } from '../questionfocus';
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
@@ -101,6 +103,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
   };
   const state = useSyncExternalStore((fn) => conversations.subscribe(fn), now, now);
   const { text: error, say: setError, sending } = useErrorLine();
+  // One question at a time, the oldest: the one being read is never swapped for a newer one under the owner's finger.
+  const question = state?.prompts.at(0);
+  useFocusAfterQuestion(question?.promptId);
   // The last tool's output, opened by /output at the end of the transcript: the turn it was opened after (null before
   // the first). The next turn closes it, or that turn would run above it.
   const [outputAt, setOutputAt] = useState<string | null>();
@@ -337,8 +342,6 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
         ? connection.request('session.setAuto', { sessionId, auto: step.on })
         : connection.request('command.invoke', { sessionId, line: step.on ? '/plan on' : '/plan off' }),
     );
-  // One question at a time, the oldest: the one being read is never swapped for a newer one under the owner's finger.
-  const question = state.prompts.at(0);
   const line = 'busyLine' in state.phase ? state.phase.busyLine : undefined;
   const busyLine =
     line &&
@@ -458,6 +461,7 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   key={question.promptId}
                   prompt={question}
                   later={state.prompts.length - 1}
+                  asked={commandRunning(sessionId)}
                   onAnswer={(value) =>
                     void connection
                       .request('prompt.answer', { sessionId, promptId: question.promptId, value })
@@ -502,8 +506,9 @@ function ConversationView({ connection, conversations, sessionId, onGo }: Conver
                   prompt: question !== undefined,
                   comparing: comparing !== undefined,
                 })}
-                // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too.
-                onCycleMode={cycleStep && !approvalWaiting ? () => takeStep(cycleStep) : undefined}
+                // Shift+Tab, as in the terminal; while an approval waits the switches are off, so the key is too, and
+                // while a command asks something it is the way back to the question, above the box.
+                onCycleMode={cycleStep && !approvalWaiting && !question ? () => takeStep(cycleStep) : undefined}
                 queue={state.queue}
                 queueIds={state.queueIds}
                 queueForOwner={state.queueForOwner}

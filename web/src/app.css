@@ -3367,6 +3367,12 @@ button.row-title:disabled {
   overflow-y: auto;
 }
 
+/* The question takes the focus as it appears, before any answer has it: the ring says where the keyboard went. */
+.prompt:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
 .prompt-answers {
   display: flex;
   flex-wrap: wrap;
@@ -7572,16 +7578,18 @@ button.row-title:disabled {
 }
 
 /*
- * The rows of the model picker are chosen as a menu's are: each is rounded as a menu's row is, so the highlight reads
+ * The rows of the model picker, and a command's question's, are chosen as a menu's are: each is rounded as a menu's row is, so the highlight reads
  * as one. The focus goes to the button inside a row, whose ring Astryx draws round the row: here it is drawn inside
  * the row, where it does not overlap the rows beside it. The highlight keeps Astryx's own quick fade: it follows the
  * pointer, and three steps behind it read as lag.
  */
-.model-rows .astryx-list-item {
+.model-rows .astryx-list-item,
+.prompt-items .astryx-list-item {
   border-radius: var(--radius-element);
 }
 
-.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible) {
+.model-rows .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible),
+.prompt-items .astryx-list-item:has(> [data-astryx-focus-owner]:focus-visible) {
   outline: none;
   box-shadow: inset 0 0 0 var(--focus-outline-width) var(--color-accent);
 }
