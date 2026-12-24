@@ -16,7 +16,7 @@ import { readPlainFile, SpecialFileError, specialFileNote } from '../util/plainf
 import { breaksBlocks } from './blocks';
 import { rel, writeAskReason } from './fs';
 import { notFoundHint } from './nearfiles';
-import { isStubBody } from './pystub';
+import { isStubBody, renamedStub } from './pystub';
 import { defineTool, type ToolContext, traitsFor } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
@@ -1093,6 +1093,20 @@ export function lazyPlaceholder(newText: string, oldText = '', path = ''): strin
     ?.trim();
 }
 
+/**
+ * Why `newText` is refused when it has a placeholder (lazyPlaceholder): `what` it is, and `advice` on what to write.
+ * Only a stub under a new name can be meant, so only then does it say how to add one where code goes.
+ */
+function placeholderError(what: string, advice: string, newText: string, oldText: string, path: string) {
+  const lazy = lazyPlaceholder(newText, oldText, path);
+  if (!lazy) return undefined;
+  const stub = isPython(path) ? renamedStub(newText, oldText) : undefined;
+  const ifMeant = stub
+    ? ` If "${stub}" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.`
+    : '';
+  return `${what} contains a placeholder ("${lazy}") instead of real code. ${advice}${ifMeant}`;
+}
+
 /** Show the edited region with line numbers, so the next edit can be made without another read. */
 function echoRegion(result: string, written: string): string {
   if (!written.trim()) return '';
@@ -1221,12 +1235,9 @@ function applyAll(text: string, a: EditArgs, made: MadeEdit[]): Applied {
       applied.push({ ...e, written: before?.written ?? e.new_string });
       continue;
     }
-    const lazy = lazyPlaceholder(e.new_string, e.old_string, a.path);
-    if (lazy)
-      return {
-        ok: false,
-        error: `new_string contains a placeholder ("${lazy}") instead of real code. Never elide code: replace only the exact lines you are changing, and write them out in full.`,
-      };
+    const advice = 'Never elide code: replace only the exact lines you are changing, and write them out in full.';
+    const lazy = placeholderError('new_string', advice, e.new_string, e.old_string, a.path);
+    if (lazy) return { ok: false, error: lazy };
     const m = applyEdit(cur, e.old_string, e.new_string, e.replace_all, a.path);
     if (!m.ok) {
       const missing = m.error.startsWith('old_string not found');
@@ -1377,13 +1388,8 @@ export const writeFileTool = defineTool({
           summary: 'rewrite refused — use edit_file',
         };
     }
-    const lazy = lazyPlaceholder(a.content, before ?? '', a.path);
-    if (lazy)
-      return {
-        output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
-        isError: true,
-        summary: 'placeholder rejected',
-      };
+    const lazy = placeholderError('content', 'Write the complete content.', a.content, before ?? '', a.path);
+    if (lazy) return { output: lazy, isError: true, summary: 'placeholder rejected' };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.
     const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
     // An existing CRLF file keeps its line endings; an LF or a new file is written as given.
@@ -1428,13 +1434,8 @@ async function appendTo(
   const before = file.state === 'text' ? file.text : '';
   // The model doesn't see the file's BOM, and mid-file one would be a stray character; a new file is written as given.
   const after = appended(before, file.state === 'text' ? content.replace(/^\uFEFF/, '') : content);
-  const lazy = lazyPlaceholder(after, before, path);
-  if (lazy)
-    return {
-      output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
-      isError: true,
-      summary: 'placeholder rejected',
-    };
+  const lazy = placeholderError('content', 'Write the complete content.', after, before, path);
+  if (lazy) return { output: lazy, isError: true, summary: 'placeholder rejected' };
   const old = file.state === 'text' ? file.bytes : null;
   const bytes = encode(after, file.state === 'text' && file.bom);
   if (old?.equals(bytes)) return sameContent(path);

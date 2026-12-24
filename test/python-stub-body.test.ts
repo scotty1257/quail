@@ -76,6 +76,16 @@ describe('"..." as the body of a Python function or class (#369)', () => {
       'class F:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n',
       'class F:\n    def a(self):\n        return 1\n\n    def c(self):\n        ...\n',
     ],
+    [
+      'a method of a class',
+      'class F:\n    def a(self):\n        return 1\n',
+      'class G:\n    def b(self):\n        ...\n',
+    ],
+    [
+      'one method of a class',
+      'class F(A):\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n',
+      'class G(A):\n    def a(self):\n        return 1\n\n    async def c(self):\n        ...\n',
+    ],
   ])('is a placeholder in %s that gets another name in the same edit', async (_, before, after) => {
     const dir = tempDir('stub-renamed');
     writeFileSync(join(dir, 'a.py'), before);
@@ -94,9 +104,53 @@ describe('"..." as the body of a Python function or class (#369)', () => {
       'def f(x):\n    return x\n',
       'def h(x):\n    return x\n\ndef g(x):\n    ...\n',
     ],
+    [
+      'in a new class, where another class is renamed with its method and keeps its code',
+      'class F:\n    def a(self):\n        return 1\n',
+      `${PROTOCOL}\nclass G:\n    def b(self):\n        return 1\n`,
+    ],
     ['where a function without code goes', 'def f(x):\n    pass\n', 'def g(x):\n    ...\n'],
   ])('is code in a function with a new name %s', (_, before, after) => {
     expect(lazyPlaceholder(after, before, 'a.py')).toBeUndefined();
+  });
+
+  const TWO_EDITS =
+    'If "b" is meant as a new stub and the old code should go, make two separate edits: remove the old code first, then add the stub.';
+
+  it('says that two separate edits work when the function has a new name, and they do', async () => {
+    const dir = tempDir('stub-two-edits');
+    const before = 'class F:\n    def a(self):\n        return 1\n';
+    const after = 'class G:\n    def b(self):\n        ...\n';
+    writeFileSync(join(dir, 'a.py'), before);
+    const ctx = toolCtx(dir) as never;
+    const change = (old_string: string, new_string: string) =>
+      editFileTool.run({ path: 'a.py', old_string, new_string } as never, ctx) as Promise<ToolResult>;
+    expect((await change(before, after)).output).toBe(
+      `new_string contains a placeholder ("...") instead of real code. Never elide code: replace only the exact lines you are changing, and write them out in full. ${TWO_EDITS}`,
+    );
+    const wrote = (await writeFileTool.run({ path: 'a.py', content: after } as never, ctx)) as ToolResult;
+    expect(wrote.output).toBe(
+      `content contains a placeholder ("...") instead of real code. Write the complete content. ${TWO_EDITS}`,
+    );
+
+    expect((await change(before, 'class G:\n    pass\n')).isError).toBeFalsy();
+    expect((await change('    pass\n', '    def b(self):\n        ...\n')).isError).toBeFalsy();
+    expect(readFileSync(join(dir, 'a.py'), 'utf8')).toBe(after);
+  });
+
+  it.each([
+    ['a function that keeps its name', 'def b(x):\n    return x\n', 'def b(x):\n    ...\n'],
+    ['part of a function', 'def a(x):\n    y = x\n    return y\n', 'def b(x):\n    ...\n    return y\n'],
+    ['a comment', 'def a(x):\n    return x\n', 'def b(x):\n    # ... existing code ...\n'],
+  ])('does not offer two edits for a placeholder in place of %s', async (_, before, after) => {
+    const dir = tempDir('stub-one-edit');
+    writeFileSync(join(dir, 'a.py'), before);
+    const r = await editFileTool.run(
+      { path: 'a.py', old_string: before, new_string: after } as never,
+      toolCtx(dir) as never,
+    );
+    expect((r as ToolResult).summary).toBe('placeholder rejected');
+    expect((r as ToolResult).output).toMatch(/write them out in full\.$/);
   });
 
   it('is a placeholder where the real body was on the line of the header', () => {
