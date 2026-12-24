@@ -976,7 +976,7 @@ function createAgentSession(parent: Session, def: AgentDef, project: string): Se
     project,
     `[subagent: ${def.name}] You are now working as a subagent for the main agent, in a separate conversation.`,
     def.prompt,
-    `Tools you may use here: ${[...child.allowedTools].join(', ')}. Any other tool will be refused.`,
+    `Tools you may use here: ${[...child.allowedTools].join(', ') || 'none'}. Any other tool will be refused.`,
     `Working directory: ${parent.cwd}`,
   ].join('\n\n');
   return child;

@@ -74,33 +74,59 @@ export const MAX_BYTES = MAX_TRUST_FILE;
 /** The longest description, in characters: the list of skills goes into the model's prompt. */
 export const MAX_DESCRIPTION = 200;
 
+/** One key of a file's frontmatter: the text after its colon, and the lines after that up to the next key, as written. */
+interface Entry {
+  key: string;
+  first: string;
+  rest: string[];
+}
+
+/** A Markdown file's frontmatter keys in order and the text after them; no `entries` for a file without frontmatter. */
+function splitFrontmatter(text: string): { entries?: Entry[]; body: string } {
+  const t = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const fm = t.match(/^---[ \t]*\n(?:([\s\S]*?)\n)?---[ \t]*(?:\n|$)/);
+  if (!fm) return { body: t.trim() };
+  const entries: Entry[] = [];
+  for (const line of (fm[1] ?? '').split('\n')) {
+    const m = line.match(/^(["']?)([\w-]+)\1[ \t]*:[ \t]*(.*)$/);
+    if (m) entries.push({ key: m[2], first: m[3].trim(), rest: [] });
+    else entries.at(-1)?.rest.push(line);
+  }
+  return { entries, body: t.slice(fm[0].length).trim() };
+}
+
 /**
  * Splits a Markdown file into its frontmatter and body. A small YAML subset, enough for skill, command and agent
  * files: `key: value` lines (keys may hold hyphens), single- or double-quoted values, indented continuation lines,
- * and `>` (folded) or `|` (literal) blocks. Anything else in the frontmatter is ignored rather than rejected.
+ * and `>` (folded) or `|` (literal) blocks. Anything else in the frontmatter is ignored rather than rejected. A value
+ * is text: frontmatterList reads a list, frontmatterFlag an on/off value.
  */
 export function parseFrontmatter(text: string): { meta: Record<string, string>; body: string } {
-  const t = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n');
-  const fm = t.match(/^---[ \t]*\n(?:([\s\S]*?)\n)?---[ \t]*(?:\n|$)/);
-  if (!fm) return { meta: {}, body: t.trim() };
+  const { entries = [], body } = splitFrontmatter(text);
   const meta: Record<string, string> = {};
-  const lines = (fm[1] ?? '').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^([\w-]+):[ \t]*(.*)$/);
-    if (!m) continue;
-    const more: string[] = [];
-    while (i + 1 < lines.length && (/^[ \t]/.test(lines[i + 1]) || !lines[i + 1].trim())) more.push(lines[++i].trim());
+  for (const { key, first, rest } of entries) {
+    const more = indented(rest).map((l) => l.trim());
     while (more.length && !more[more.length - 1]) more.pop();
-    meta[m[1]] = scalarValue(m[2].trim(), more);
+    meta[key] = scalarValue(first, more);
   }
-  return { meta, body: t.slice(fm[0].length).trim() };
+  return { meta, body };
+}
+
+/** The lines YAML reads as more of a value that has begun: up to the first that is neither indented nor blank. */
+function indented(rest: string[]): string[] {
+  const end = rest.findIndex((l) => l.trim() && !/^[ \t]/.test(l));
+  return end < 0 ? rest : rest.slice(0, end);
 }
 
 /** A frontmatter value from its first line and its (trimmed) continuation lines. */
 function scalarValue(first: string, more: string[]): string {
-  const block = first.match(/^([>|])[+-]?\d*$/);
+  const block = first.match(/^([>|])[+\-\d]*(?:[ \t]+#.*)?$/);
   if (block) return block[1] === '|' ? more.join('\n') : more.filter(Boolean).join(' ');
-  const value = [first, ...more].filter(Boolean).join(' ');
+  // After a quoted value a `#` can only start a comment. After a plain one it is kept: "closes issue #12".
+  const value = [first, ...more]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]+#.*$/, '$1');
   if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/g, "'");
   if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
     try {
@@ -112,9 +138,47 @@ function scalarValue(first: string, more: string[]): string {
   return value;
 }
 
+/** Text without the YAML comment that ends it, for a value that never holds a ` #` of its own (a model, a tool). */
+export const withoutComment = (text: string) => text.replace(/(^|\s)#.*$/, '').trim();
+
+/** An on/off frontmatter value: YAML's `true`, `yes` and `on` in any case are on. Undefined when it isn't set. */
+export function frontmatterFlag(value: string | undefined): boolean | undefined {
+  const set = withoutComment(value ?? '');
+  return set ? /^(true|yes|on)$/i.test(set) : undefined;
+}
+
+/**
+ * The names a frontmatter key lists: `a, b`, `[a, b]` on one line or several, or one `- a` per line. Undefined when the
+ * file doesn't have the key, or has it with no value.
+ *
+ * Read strictly, because an agent's `tools` is what it may use: a commented-out name isn't listed, `Bash(ls, Write)`
+ * is one name, and a value that isn't a plain list (a map such as `write_file: false`, a list in a list, a
+ * frontmatter that is never closed) gives no names at all, so the caller never falls back to more than was asked for.
+ */
+export function frontmatterList(text: string, key: string): string[] | undefined {
+  const { entries, body } = splitFrontmatter(text);
+  if (!entries) return /^---[ \t]*\n/.test(body) && new RegExp(`^${key}[ \\t]*:`, 'im').test(body) ? [] : undefined;
+  const entry = entries.findLast((e) => e.key.toLowerCase() === key);
+  if (!entry) return undefined;
+  const first = withoutComment(entry.first);
+  // A `- a` line or a closing `]` need not be indented, so a list that is still open takes every line up to the next key.
+  const open = !first || /^\[[^\]]*$/.test(first);
+  const lines = [first, ...(open ? entry.rest : indented(entry.rest)).map(withoutComment)].filter(Boolean);
+  if (!lines.length) return undefined;
+  if (/^[>|][+\-\d]*$/.test(lines[0])) lines.shift();
+  const dashed = lines.every((l) => /^-\s/.test(l));
+  const value = dashed ? lines.map((l) => l.slice(1)).join(',') : lines.join(' ').replace(/^\[|\]$/g, '');
+  const names = value.match(/(?:\([^)]*\)?|[^,(])+/g) ?? [];
+  if (names.some((n) => /[[\]{}]|:(\s|$)/.test(n.replace(/\(.*$/, '')))) return [];
+  return names.map((n) => n.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+}
+
+/** Text on one line: a description is a row in a menu, and part of a tool's description. */
+export const onOneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 /** A description cut to one line of at most 200 characters. */
 function oneLine(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
+  const line = onOneLine(text);
   return line.length <= MAX_DESCRIPTION ? line : `${line.slice(0, MAX_DESCRIPTION - 1).trimEnd()}…`;
 }
 

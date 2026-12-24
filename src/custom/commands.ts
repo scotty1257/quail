@@ -6,11 +6,12 @@ import { enabledPlugins, readPluginFile } from '../extensions/plugins';
 import { commandsDir } from '../paths';
 import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from '../settings';
 import { readSmallFile } from '../util/smallfile';
+import { frontmatterFlag, onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md, the commands/ folder of each
  * Claude Code plugin turned on in quail (named /<plugin>:<file>), or <project>/.quail/commands/*.md (project wins).
- * Optional frontmatter:
+ * Optional frontmatter, read as a skill's is (parseFrontmatter):
  *
  *   ---
  *   description: Review the staged diff
@@ -60,25 +61,15 @@ function parse(file: string, source: CustomCommand['source'], prefix = '', root?
   const found = root ? readPluginFile(root, file, MAX_TRUST_FILE) : readSmallFile(file, MAX_TRUST_FILE);
   if (!found || !('text' in found)) return;
   const raw = found.text;
-  let text = raw;
-  const meta: Record<string, string> = {};
-  const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
-  if (fm) {
-    for (const line of fm[1].split('\n')) {
-      const m = line.match(/^(\w+):\s*(.*)$/);
-      if (m) meta[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-    text = text.slice(fm[0].length);
-  }
+  const { meta, body } = parseFrontmatter(raw);
   const name = `/${prefix}${slug(basename(file, '.md'))}`;
-  const body = text.trim();
   if (!body) return;
   return {
     name,
-    description: meta.description || body.split('\n')[0].slice(0, 60),
+    description: onOneLine(meta.description ?? '') || body.split('\n')[0].slice(0, 60),
     body,
-    model: meta.model || undefined,
-    think: meta.think ? meta.think === 'true' : undefined,
+    model: withoutComment(meta.model ?? '') || undefined,
+    think: frontmatterFlag(meta.think),
     source,
     file,
     text: raw,

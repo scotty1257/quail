@@ -6,6 +6,7 @@ import { agentsDir } from '../paths';
 import { MAX_TRUST_FILE, trustedAgentFiles } from '../settings';
 import { defineTool, type ToolDef, traitsFor } from '../tools/registry';
 import { smallFileText } from '../util/smallfile';
+import { frontmatterFlag, frontmatterList, onOneLine, parseFrontmatter, withoutComment } from './skills';
 
 /**
  * Subagents run a task in a fresh, separate context and report back a short summary.
@@ -29,7 +30,10 @@ import { smallFileText } from '../util/smallfile';
 export interface AgentDef {
   name: string;
   description: string;
-  /** Tool names it may use (task, exit_plan, skill and ask_user are never available to subagents). */
+  /**
+   * Tool names it may use (task, exit_plan, skill and ask_user are never available to subagents). Empty when its file
+   * lists none, or has a `tools` that can't be read as a list.
+   */
   tools: string[];
   model?: string;
   think?: boolean;
@@ -91,9 +95,10 @@ function listDir(dir: string): string[] {
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
 
 /**
- * A plugin's agent, named `<plugin>:<file>`: its Claude tool names become quail's (none known means the read-only
- * set, never everything) and its model is dropped. Read with a cap, and only from inside the plugin's folder: its
- * description goes into the task tool's, so a link to a credentials file must not be followed.
+ * A plugin's agent, named `<plugin>:<file>`: its Claude tool names become quail's (when quail knows none of them, the
+ * read-only set, never everything; a list that is empty or can't be read stays empty) and its model is dropped. Read
+ * with a cap, and only from inside the plugin's folder: its description goes into the task tool's, so a link to a
+ * credentials file must not be followed.
  */
 function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
   const found = readPluginFile(plugin.root, file, MAX_TRUST_FILE);
@@ -102,34 +107,22 @@ function readPluginAgent(file: string, plugin: Plugin): AgentDef | undefined {
   if (!a) return;
   const { model: _ignored, ...rest } = a;
   const tools = mapClaudeTools(a.tools);
-  return { ...rest, name: `${slug(plugin.name)}:${a.name}`, tools: tools.length ? tools : READ_ONLY_TOOLS };
+  return {
+    ...rest,
+    name: `${slug(plugin.name)}:${a.name}`,
+    tools: tools.length || !a.tools.length ? tools : READ_ONLY_TOOLS,
+  };
 }
 
 function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
-  const meta: Record<string, string> = {};
-  const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
-  if (fm) {
-    for (const line of fm[1].split('\n')) {
-      const m = line.match(/^(\w+):\s*(.*)$/);
-      if (m) meta[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
-    }
-    text = text.slice(fm[0].length);
-  }
-  const prompt = text.trim();
+  const { meta, body: prompt } = parseFrontmatter(text);
   if (!prompt) return;
-  const tools = meta.tools
-    ? meta.tools
-        .replace(/^\[|\]$/g, '')
-        .split(',')
-        .map((t) => t.trim().replace(/^["']|["']$/g, ''))
-        .filter(Boolean)
-    : READ_ONLY_TOOLS;
   return {
     name: slug(basename(file, '.md')),
-    description: meta.description || prompt.split('\n')[0].slice(0, 80),
-    tools,
-    model: meta.model || undefined,
-    think: meta.think ? meta.think === 'true' : undefined,
+    description: onOneLine(meta.description ?? '') || prompt.split('\n')[0].slice(0, 80),
+    tools: frontmatterList(text, 'tools') ?? READ_ONLY_TOOLS,
+    model: withoutComment(meta.model ?? '') || undefined,
+    think: frontmatterFlag(meta.think),
     prompt,
     source,
   };
