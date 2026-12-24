@@ -126,9 +126,6 @@ function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
 const spokenRange = (range: FinanceRange, quotes: readonly Quote[]) =>
   `${range === '1d' || range === 'ytd' ? '' : 'over '}${rangeWords(range, quotes)}`;
 
-/** When a price is from, with the year when it is not this one: a card reopened a year on must not read as current. */
-const timeOf = (at: number) => fetchedAt(at, Date.now());
-
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
@@ -255,7 +252,6 @@ function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[]
     ...header({ ...q, price: priceOf(q) }, width),
     ...changeAndYear(changed, yearRange(q.price, q.decimals, q.yearLow, q.yearHigh), width),
     ...chart.map((row) => [seg(' '.repeat(CHART_INDENT)), seg(row, tone)]),
-    [seg(`As of ${timeOf(q.marketTime)}`, 'faint')],
   ];
 }
 
@@ -273,7 +269,7 @@ function quoteSentences(q: Quote, range: FinanceRange): string[] {
       `${capitalized(when)}: from a low of ${price(Math.min(...closes))} to a high of ${price(Math.max(...closes))}.`,
     );
   sentences.push(...yearSentence(yearRange(q.price, q.decimals, q.yearLow, q.yearHigh)));
-  return [...sentences, `As of ${timeOf(q.marketTime)}.`];
+  return sentences;
 }
 
 const changeSentence = (abs: number, pct: number, decimals: number, when: string) =>
@@ -337,11 +333,7 @@ function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
     if (barRoom >= BAR_MIN && pct !== undefined) line.push(gap, ...changeBar(pct, lo, hi, barRoom, move.tone));
     return line;
   });
-  return [
-    [seg(`Percent change, ${rangeWords(d.range, d.quotes)}`, 'muted')],
-    ...drawn,
-    [seg(`Fetched ${timeOf(d.at)}`, 'faint')],
-  ];
+  return [[seg(`Percent change, ${rangeWords(d.range, d.quotes)}`, 'muted')], ...drawn];
 }
 
 function comparisonSentences(d: QuoteDisplay): string[] {
@@ -349,7 +341,7 @@ function comparisonSentences(d: QuoteDisplay): string[] {
     const change = pct === undefined ? NO_HISTORY : `${move.word}${signedPercent(pct)}`;
     return `${q.name} (${q.symbol}): ${priceOf(q)}, ${change}.`;
   });
-  return [`Percent change, ${rangeWords(d.range, d.quotes)}.`, ...rows, `Fetched ${timeOf(d.at)}.`];
+  return [`Percent change, ${rangeWords(d.range, d.quotes)}.`, ...rows];
 }
 
 // ── a company ───────────────────────────────────────────────────────────────
@@ -452,7 +444,7 @@ function companyLines(d: CompanyDisplay, width: number): FinanceLine[] {
   if (about.length) lines.push([seg(about.join(' · '), 'muted')]);
   lines.push(...factLines(d, width));
   if (d.years.length) lines.push([seg(yearsTitle(d), 'muted')], ...yearLines(d.years, width));
-  return [...lines, [seg(`Fetched ${timeOf(d.at)}`, 'faint')]];
+  return lines;
 }
 
 function companySentences(d: CompanyDisplay): string[] {
@@ -468,7 +460,7 @@ function companySentences(d: CompanyDisplay): string[] {
   sentences.push(
     ...d.years.map((y) => `${y.label}: revenue ${formatBig(y.revenue)}, earnings ${formatBig(y.earnings)}.`),
   );
-  return [...sentences, `Fetched ${timeOf(d.at)}.`];
+  return sentences;
 }
 
 // ── the card ────────────────────────────────────────────────────────────────
@@ -487,6 +479,15 @@ function cutLine(line: FinanceLine, width: number): FinanceLine {
   return out;
 }
 
+/**
+ * When the numbers are from: a quote's own market time, or when several symbols or a company were fetched. The year is
+ * named when it is not the year of `now`, so a card reopened long after does not read as current.
+ */
+function timeText(d: FinanceDisplay, now: number): string {
+  if (d.kind === 'quote' && d.quotes.length === 1) return `As of ${fetchedAt(d.quotes[0].marketTime, now)}`;
+  return `Fetched ${fetchedAt(d.at, now)}`;
+}
+
 function drawnLines(d: FinanceDisplay, width: number): FinanceLine[] {
   if (d.kind === 'company') return companyLines(d, width);
   return d.quotes.length === 1 ? quoteLines(d.quotes[0], d.range, width) : comparisonLines(d, width);
@@ -499,15 +500,20 @@ function sentences(d: FinanceDisplay): string[] {
 
 /**
  * The terminal's finance card for a value already checked by readFinanceDisplay, as lines no wider than `width`.
- * `plain` (a screen reader) is sentences with the same numbers and no chart, bar or arrow. `light` is the terminal's
- * background; the card has no colours of its own, only tones the theme already fits to it, so it changes nothing yet.
+ * `now` is the clock to judge its age by. `plain` (a screen reader) is sentences with the same numbers and no chart, bar
+ * or arrow. `light` is the terminal's background; the card has no colours of its own, only tones the theme already fits
+ * to it, so it changes nothing yet.
  */
-export function financeCard(d: FinanceDisplay, opts: { width: number; plain: boolean; light: boolean }): FinanceLine[] {
+export function financeCard(
+  d: FinanceDisplay,
+  opts: { width: number; now: number; plain: boolean; light: boolean },
+): FinanceLine[] {
   const width = Math.max(1, opts.width);
   if (opts.plain)
-    return sentences(d)
+    return [...sentences(d), `${timeText(d, opts.now)}.`]
       .flatMap((s) => wrappedLines(s, width))
       .map((s) => cutLine([seg(s)], width));
   const drawn = Math.min(CARD_MAX, width);
-  return drawnLines(d, drawn).map((line) => cutLine(line, drawn));
+  const lines = [...drawnLines(d, drawn), [seg(timeText(d, opts.now), 'faint')]];
+  return lines.map((line) => cutLine(line, drawn));
 }

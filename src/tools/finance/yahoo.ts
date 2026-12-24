@@ -208,6 +208,19 @@ function previousClose(meta: unknown, range: FinanceRange, isPrice: (v: unknown)
   return isPrice(Number((now - change).toPrecision(12)));
 }
 
+/** What is bought and sold in whole yen when it is priced in yen. */
+const IN_WHOLE_UNITS: ReadonlySet<AssetKind> = new Set(['stock', 'etf', 'fund']);
+
+/**
+ * The digits a price is written with: Yahoo's hint, except that it hints 2 for Tokyo shares, where yen has no smaller
+ * unit and the company card writes it whole. That stops at shares and funds: a pair or an index in yen is a rate or a
+ * level, not an amount of yen, and dollar-yen at 155.93 would lose the digits that move.
+ */
+function priceDecimals(asset: AssetKind, currency: string, hint = 2): number {
+  if (IN_WHOLE_UNITS.has(asset) && currencyDecimals(currency) === 0) return 0;
+  return Math.min(hint, FINANCE_MAX_DECIMALS);
+}
+
 function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
   const asset = ASSETS.get(at(meta, 'instrumentType'));
   // Only a future's price can be zero or below. For anything else a zero is Yahoo's way of having no figure.
@@ -226,8 +239,7 @@ function readMeta(meta: unknown, range: FinanceRange): Omit<Quote, 'series'> {
       ASSET_WORDS[asset],
     asset,
     currency,
-    // Yahoo hints 2 for Tokyo shares, but yen has no smaller unit, and the company card writes it whole.
-    decimals: currencyDecimals(currency) && Math.min(count(at(meta, 'priceHint')) ?? 2, FINANCE_MAX_DECIMALS),
+    decimals: priceDecimals(asset, currency, count(at(meta, 'priceHint'))),
     price,
     // A listing from today has no close before it, and shows as unchanged.
     previousClose: previousClose(meta, range, isPrice) ?? price,

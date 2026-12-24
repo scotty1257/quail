@@ -537,7 +537,7 @@ const FINANCE_COLOR: Record<FinanceTone, keyof typeof theme> = {
 function FinanceCard({ result, width }: { result: ToolResult; width: number }) {
   const finance = result.isError ? undefined : readFinanceDisplay(result.finance);
   if (!finance) return null;
-  const card = financeCard(finance, { width, plain: screenReader(), light: look.light });
+  const card = financeCard(finance, { width, now: Date.now(), plain: screenReader(), light: look.light });
   return (
     <Box flexDirection="column">
       {card.map((line, i) => (

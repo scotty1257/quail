@@ -272,6 +272,25 @@ describe('a price in a currency with no minor unit', () => {
     chart = () => json(toyota);
     expect((await fetchChart('7203.T', '1y', signal)).meta.decimals).toBe(0);
   });
+
+  it.each(['ETF', 'MUTUALFUND'])('is written whole for a fund too (%s)', async (instrumentType) => {
+    chartWith({ instrumentType }, undefined, 'chart-7203t-1y');
+    expect((await fetchChart('1306.T', '1y', signal)).meta.decimals).toBe(0);
+  });
+
+  it.each([
+    // Dollar-yen at 155.93: whole yen would print a day's move of 0.34 as 0.
+    [
+      'a currency pair',
+      { symbol: 'USDJPY=X', instrumentType: 'CURRENCY', regularMarketPrice: 155.93, priceHint: 3 },
+      3,
+    ],
+    ['an index', { symbol: '^N225', instrumentType: 'INDEX', regularMarketPrice: 50_123.45, priceHint: 2 }, 2],
+  ])("keeps Yahoo's hint for %s", async (_what, meta, decimals) => {
+    chartWith(meta, undefined, 'chart-7203t-1y');
+    const read = (await fetchChart(meta.symbol, '1y', signal)).meta;
+    expect(read).toMatchObject({ currency: 'JPY', decimals });
+  });
 });
 
 describe('a card without an exchange name', () => {

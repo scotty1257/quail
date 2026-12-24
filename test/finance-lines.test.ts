@@ -1,26 +1,19 @@
 import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CompanyDisplay, FinanceDisplay, FinanceRange, Quote, QuoteDisplay } from '../src/interaction/finance';
 import { ToolLine } from '../src/ui/components';
 import { brailleChart, type FinanceLine, financeCard } from '../src/ui/financelines';
 
 const text = (line: { text: string }[]) => line.map((s) => s.text).join('');
-const lines = (d: FinanceDisplay, width: number, plain = false) =>
-  financeCard(d, { width, plain, light: false }).map((line) => text(line).trimEnd());
+const lines = (d: FinanceDisplay, width: number, plain = false, now = AT) =>
+  financeCard(d, { width, now, plain, light: false }).map((line) => text(line).trimEnd());
 const toneOf = (card: FinanceLine[], part: string) => card.flat().find((s) => s.text.includes(part))?.tone;
 
 /** Wednesday 23 December 2026, 5:14 PM on the clock of whoever runs the test, as the card prints it. */
 const AT = new Date(2026, 11, 23, 17, 14).getTime();
 const CLOSE = new Date(2026, 11, 23, 16, 0).getTime();
-
-// The card names the year of a price from another year, so the clock is held.
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(AT);
-});
-afterEach(() => void vi.useRealTimers());
 
 const series = (range: FinanceRange, c: number[]) => ({ range, t: c.map((_, i) => 1_798_036_200 + i * 300), c });
 
@@ -233,7 +226,7 @@ describe('the quote card', () => {
   });
 
   it('marks a rise and a fall by shape and tone, and no change by neither', () => {
-    const card = (price: number) => financeCard(quote({ price }), { width: 80, plain: false, light: false });
+    const card = (price: number) => financeCard(quote({ price }), { width: 80, now: AT, plain: false, light: false });
     expect(toneOf(card(342.43), '▲ 0.89 (+0.26%)')).toBe('up');
     expect(toneOf(card(336.76), '▼ 4.78 (-1.40%)')).toBe('down');
     expect(text(card(341.54)[1])).toMatch(/^0\.00 \(0\.00%\) last session/);
@@ -305,7 +298,7 @@ describe('numbers that are not dollars and cents', () => {
   });
 
   it('writes a market cap in trillions and a loss with its minus sign, in the down tone', () => {
-    const card = financeCard(company, { width: 80, plain: false, light: false });
+    const card = financeCard(company, { width: 80, now: AT, plain: false, light: false });
     expect(card.map(text).join('\n')).toMatch(/Market cap +4\.98T/);
     expect(toneOf(card, '-2.1M')).toBe('down');
     expect(toneOf(card, '93.74B')).toBe('text');
@@ -363,21 +356,21 @@ describe('the company card', () => {
 });
 
 describe('when the numbers are from', () => {
-  const last = (d: FinanceDisplay, plain: boolean) => lines(d, 80, plain).at(-1);
+  const last = (d: FinanceDisplay, plain: boolean, now: number) => lines(d, 80, plain, now).at(-1);
 
   it('leaves the year out while it is still that year', () => {
-    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
-    expect(last(quote(), false)).toBe('As of Wed 23 Dec, 4:00 PM');
-    expect(last(company, false)).toBe('Fetched Wed 23 Dec, 5:14 PM');
+    const now = new Date(2026, 11, 31, 23, 59).getTime();
+    expect(last(quote(), false, now)).toBe('As of Wed 23 Dec, 4:00 PM');
+    expect(last(company, false, now)).toBe('Fetched Wed 23 Dec, 5:14 PM');
   });
 
   it('names the year on a card reopened in another one, drawn or in sentences', () => {
-    vi.setSystemTime(new Date(2027, 0, 1, 0, 1));
+    const now = new Date(2027, 0, 1, 0, 1).getTime();
     for (const plain of [false, true]) {
       const stop = plain ? '.' : '';
-      expect(last(quote(), plain)).toBe(`As of Wed 23 Dec 2026, 4:00 PM${stop}`);
-      expect(last(comparison, plain)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
-      expect(last(company, plain)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
+      expect(last(quote(), plain, now)).toBe(`As of Wed 23 Dec 2026, 4:00 PM${stop}`);
+      expect(last(comparison, plain, now)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
+      expect(last(company, plain, now)).toBe(`Fetched Wed 23 Dec 2026, 5:14 PM${stop}`);
     }
   });
 });
@@ -477,7 +470,10 @@ describe('the card under a tool row', () => {
       createElement(ToolLine, { name: 'quote', label: 'apple', risk: 'network', result, compact, width: 80 } as never),
       { columns: 100 },
     ).replace(/\x1b\[[0-9;]*m/g, '');
-  afterEach(() => void vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
 
   it('is drawn on the normal and the compact row, and for a replayed result', () => {
     const live = { output: 'text', summary: 'AAPL 342.43', finance: quote() };
@@ -485,6 +481,12 @@ describe('the card under a tool row', () => {
       expect(out).toContain('▲ 0.89 (+0.26%) last session');
       expect(out).toMatch(/[\u2801-\u28ff]/);
     }
+  });
+
+  it('judges the year by the clock when it is drawn', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2028, 0, 1));
+    expect(render({ output: 'text', finance: quote() })).toContain('As of Wed 23 Dec 2026, 4:00 PM');
   });
 
   it('is left out for a failed call or numbers that do not check out', () => {
