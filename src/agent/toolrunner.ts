@@ -358,8 +358,8 @@ export class ToolRunner {
         // Only quail's own tool has an exit code to go by: an MCP tool may report a failure in any words.
         passed: name === 'run_command' && !result.isError && commandPassed(String(args.command), result.output),
       });
-      if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows);
-      result = { ...result, shows: undefined, wrote: undefined }; // both were for the guard only
+      if (result.shows !== undefined) state.repeats.looked(name, admitted.args, result.shows, result.showsPart);
+      result = { ...result, shows: undefined, showsPart: undefined, wrote: undefined }; // for the guard only
       // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
       outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
       if (traits.writesPath && !result.isError) {

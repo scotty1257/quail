@@ -763,6 +763,28 @@ describe('screen in a session', () => {
       expect((await refused(calls, scrolled)).at).toEqual([]);
     });
 
+    describe('when the window has more elements than a look lists (#514)', () => {
+      const cut = (tree: Tree): Tree => ({ ...tree, truncated: true });
+
+      it.each([
+        ['scroll', scroll],
+        ['Tab', tab],
+        ['click on Next', next],
+      ])('goes on with the %s though the list stays the same: the rest may have moved', async (_, step) => {
+        expect((await refused(looking(9, step), () => cut(TREE))).at).toEqual([]);
+      });
+
+      it('stops the eleventh, and the third in a row made without a look', async () => {
+        expect((await refused(looking(12, scroll), () => cut(TREE))).at[0]).toBe(21);
+        expect((await refused([look, tab, tab, tab, look], () => cut(TREE))).at).toEqual([3]);
+      });
+
+      it('stops two steps that undo each other as early as ever when the list shows it', async () => {
+        const up = { action: 'scroll', dy: -5 };
+        expect((await refused(looking(12, scroll, up), (n) => cut(scrolled(n % 2)))).at[0]).toBe(27);
+      });
+    });
+
     it('stops two steps that undo each other, and ends the turn', async () => {
       const up = { action: 'scroll', dy: -5 };
       const { at, events } = await refused(looking(12, scroll, up), (n) => scrolled(n % 2));

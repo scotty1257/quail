@@ -368,6 +368,7 @@ async function runAction(
         summary: `${countOf(tree.elements.length, 'element')} in ${app.name}`,
         // The elements, not the lines above: a document scrolled by a few lines lists the same controls, moved.
         shows: JSON.stringify(tree.elements),
+        showsPart: tree.truncated,
       };
     }
     case 'screenshot': {

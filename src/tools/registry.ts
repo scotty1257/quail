@@ -126,6 +126,8 @@ export interface ToolResult {
    * the looks before and after it. The guard reads it and nobody else: it never reaches the model or a client.
    */
   shows?: string;
+  /** `shows` is only the first part of what there is: when it stays the same, the rest may still have changed. */
+  showsPart?: boolean;
   /**
    * edit_file and write_file: the file the call changed, with a hash of its content before and after. By it the
    * repeated-call guard tells an edit that made something new from one that undoes another. It stays with the guard.

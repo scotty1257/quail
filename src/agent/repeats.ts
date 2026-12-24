@@ -36,8 +36,8 @@ export class RepeatedCalls {
   private moves = new Map<string, number>();
   /** Calls recorded with `rereads`, whose totals a change resets. */
   private rereaders = new Set<string>();
-  /** Per exact look (see `looked`): a hash of what it showed last, and of all it showed this turn without timings. */
-  private shown = new Map<string, { last: string; all: Set<string> }>();
+  /** Per exact look (see `looked`): hashes of what it showed last, and of all it showed this turn without timings. */
+  private shown = new Map<string, { last: string; seen: string; all: Set<string> }>();
   /** Per exact step: its runs since a look last showed something else, whatever other calls changed in between. */
   private sinceLook = new Map<string, number>();
 
@@ -170,16 +170,18 @@ export class RepeatedCalls {
    * last time they did, so none of them is a repeat and they start counting again, up to MAX_MOVES of each. Their
    * per-turn totals do only when this turn has not shown it before: steps that undo each other are still stopped, and
    * so is one without effect while a clock ticks beside it. The first look of a turn has nothing to compare with, so
-   * the steps before it get the benefit of the doubt.
+   * the steps before it get the benefit of the doubt. So do those before a look that shows only the first `part` of the
+   * window, the same as last time: a scroll may have moved what comes after it (#514).
    */
-  looked(name: string, args: unknown, shows: string) {
+  looked(name: string, args: unknown, shows: string, part = false) {
     const k = key(name, args);
     const before = this.shown.get(k);
     const last = digest(shows);
     const seen = digest(withoutTimings(shows));
     const isNew = !before?.all.has(seen);
-    this.shown.set(k, { last, all: (before?.all ?? new Set()).add(seen) });
-    if (before?.last === last) return;
+    this.shown.set(k, { last, seen, all: (before?.all ?? new Set()).add(seen) });
+    const cannotTell = part && before?.seen === seen;
+    if (before?.last === last && !cannotTell) return;
     const isStep = (call: string) => call.startsWith(`${name}:`) && !this.rereaders.has(call);
     for (const [call, runs] of this.sinceLook) {
       if (!isStep(call)) continue;
@@ -187,7 +189,7 @@ export class RepeatedCalls {
       this.runs.delete(call);
       this.sinceLook.delete(call);
     }
-    if (isNew) for (const call of this.totals.keys()) if (isStep(call)) this.totals.delete(call);
+    if (isNew || cannotTell) for (const call of this.totals.keys()) if (isStep(call)) this.totals.delete(call);
   }
 
   /**
