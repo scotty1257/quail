@@ -67,7 +67,10 @@ export function sessionViewerSource(
     for (const fn of sceneListeners) tell(fn);
   };
 
-  const stopStore = conversations?.subscribe(() => changed(conversations.get(sessionId)?.viewer));
+  const takeStored = () => {
+    if (conversations) changed(conversations.get(sessionId)?.viewer);
+  };
+  const stopStore = conversations?.subscribe(takeStored);
   const stopEvents = connection.onEvent((frame) => {
     if (frame.sessionId !== sessionId) return;
     const c = frame.controller;
@@ -75,6 +78,9 @@ export function sessionViewerSource(
     if (c?.kind !== 'viewer.snapshot.requested' || asked.includes(c.snapshotId)) return;
     asked.push(c.snapshotId);
     if (asked.length > REMEMBERED_SNAPSHOTS) asked.shift();
+    // While it catches up after a reconnect the store holds a new scene but tells nobody: without this, the picture
+    // would be of the part that was open before.
+    takeStored();
     for (const fn of snapshotListeners) fn(c.snapshotId, c.numbers);
   });
 

@@ -222,6 +222,28 @@ describe('sessionMockupSource', () => {
     expect(asked).toEqual(['p1:login form:B']);
   });
 
+  it('passes on the new summary before a request that comes while the store is still catching up', async () => {
+    const { connection, emit } = fakeConnection();
+    // Attached again after a drop: the summary comes with the reply, and what ends the catch-up is still on its way.
+    const reconnected = {
+      ...connection,
+      follow: () => {},
+      request: (method: string) =>
+        method === 'session.snapshot' ? new Promise(() => {}) : Promise.resolve({ mockups: summary(1) }),
+    } as unknown as Connection;
+    const conversations = new Conversations(reconnected);
+    await conversations.attach('s1');
+    const source = sessionMockupSource(connection, 's1', conversations);
+    const heard: unknown[] = [];
+    source.onMockups((m) => heard.push(m?.sets[0].versions[0].changedAt));
+    source.onPictureRequest((r) => heard.push(r.pictureId));
+    // The version is replaced, then its picture is asked for: a page fetched for changedAt 1 would be the old one.
+    emit('s1', { kind: 'mockups.changed', mockups: summary(2) });
+    emit('s1', { kind: 'mockup.picture.requested', pictureId: 'p1', set: 'login form', letter: 'A' });
+    expect(conversations.caughtUp('s1')).toBe(false);
+    expect(heard).toEqual([1, 2, 'p1']);
+  });
+
   it('answerPicture sends once per pictureId', () => {
     const { connection, requests } = fakeConnection();
     const source = sessionMockupSource(connection, 's1');

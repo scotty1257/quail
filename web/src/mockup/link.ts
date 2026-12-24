@@ -72,12 +72,18 @@ export function sessionMockupSource(
     for (const fn of listeners) fn(current);
   };
 
-  const stopStore = stores?.subscribe(() => changed(stores.get(sessionId)?.mockups));
+  const takeStored = () => {
+    if (stores) changed(stores.get(sessionId)?.mockups);
+  };
+  const stopStore = stores?.subscribe(takeStored);
   const stopEvents = connection.onEvent((frame) => {
     if (frame.sessionId !== sessionId) return;
     const c = frame.controller;
     if (c?.kind === 'mockups.changed' && !stores) changed(c.mockups);
     if (c?.kind !== 'mockup.picture.requested' || !remember(asked, c.pictureId)) return;
+    // While it catches up after a reconnect the store holds a new summary but tells nobody: without this, a version
+    // just replaced would be drawn from the page kept for it before.
+    takeStored();
     for (const fn of pictureListeners) fn({ pictureId: c.pictureId, set: c.set, letter: c.letter });
   });
 

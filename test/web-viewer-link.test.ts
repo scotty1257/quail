@@ -271,6 +271,30 @@ describe('snapshot requests', () => {
     ]);
   });
 
+  it('passes on the new scene before a request that comes while the store is still catching up', async () => {
+    const { connection, emit } = fakeConnection();
+    const sceneOf = (name: string) => ({ file: { path: `/p/${name}.stl` } }) as Scene;
+    // Attached again after a drop: the scene comes with the reply, and what ends the catch-up is still on its way.
+    const reconnected = {
+      ...connection,
+      follow: () => {},
+      request: (method: string) =>
+        method === 'session.snapshot'
+          ? new Promise(() => {})
+          : Promise.resolve({ viewer: { scene: sceneOf('old'), meshId: 'mesh-1' } }),
+    } as unknown as Connection;
+    const conversations = new Conversations(reconnected);
+    await conversations.attach('s1');
+    const source = sessionViewerSource(connection, 's1', conversations);
+    const heard: (string | undefined)[] = [];
+    source.onScene((_, meshId) => heard.push(meshId));
+    source.onSnapshotRequest((id) => heard.push(id));
+    emit('s1', { kind: 'viewer.scene', scene: sceneOf('new'), meshId: 'mesh-2' });
+    emit('s1', request('a'));
+    expect(conversations.caughtUp('s1')).toBe(false);
+    expect(heard).toEqual(['mesh-1', 'mesh-2', 'a']);
+  });
+
   it('sends an error answer with empty lists and no picture', () => {
     const { connection, requests } = fakeConnection();
     const source = sessionViewerSource(connection, 's1');
