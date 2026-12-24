@@ -78,7 +78,7 @@ import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
 import { unlessStopped } from '../util/unlessstopped';
-import { within } from '../util/within';
+import { untilStopped, within } from '../util/within';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
 import { autoVerify } from './checks';
@@ -703,11 +703,11 @@ export class Session {
    * their context windows, the first time only. Waits at most two seconds: a slow provider finishes in the background
    * and the window applies from the next step.
    */
-  private async learnContextWindows(): Promise<void> {
+  private async learnContextWindows(signal: AbortSignal): Promise<void> {
     const heavy = this.config.models.heavy && routeModel(this.config, this.config.models.heavy);
     const models = [...new Set([this.model, heavy])].filter((m): m is string => !!m && wantsRemoteContext(m));
     if (!models.length) return;
-    await within(2000, Promise.all(models.map((m) => learnRemoteContext(m))));
+    await untilStopped(signal, within(2000, Promise.all(models.map((m) => learnRemoteContext(m)))));
   }
 
   /**
@@ -1239,7 +1239,7 @@ export class Session {
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
-    await this.learnContextWindows();
+    await this.learnContextWindows(opts.signal);
     // A provider with a start command is started now, and a local/… model stops what quail started for one.
     const { prepareModelServer } = await import('../models/providerstart');
     for await (const text of prepareModelServer(this.config, this.model, { signal: opts.signal }))
@@ -1431,6 +1431,7 @@ export class Session {
     if (!messages.some((m) => m.images?.length)) return false;
     const { model } = this;
     const sees = await unlessStopped(signal, () => visionAtOnce(this.config.host, model));
+    if (signal.aborted) return false;
     const seen = leaveOutUnseen(messages, model, sees);
     const leftOut = (list: readonly StoredMessage[]) => list.filter((m) => m.picturesLeftOut).length;
     const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => seen });

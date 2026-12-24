@@ -24,8 +24,8 @@ export function untilStopped<T>(signal: AbortSignal | undefined, work: Promise<T
 }
 
 /** untilStopped for a step of the turn: it rejects as a stopped request does, so the step ends as interrupted. */
-export async function unlessStopped<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+export async function unlessStopped<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
   const result = await untilStopped(signal, work);
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   return result as T;
 }

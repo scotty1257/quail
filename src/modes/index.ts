@@ -907,7 +907,8 @@ export function createSession(o: {
     }
     let context: string | undefined;
     if (s.mode === 'chat') {
-      s.turn.memories = await memoriesForPrompt(s.config, typed);
+      s.turn.memories = await untilStopped(signal, memoriesForPrompt(s.config, typed));
+      if (signal.aborted) return;
       context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);

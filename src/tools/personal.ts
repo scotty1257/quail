@@ -10,6 +10,7 @@ import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import * as store from '../store/db';
 import { countOf, firstLines } from '../util/count';
 import { isBlank } from '../util/text';
+import { unlessStopped } from '../util/within';
 import { resolvePlace, sourceNote } from './location/geocode';
 import { placeTimeZone } from './location/weather';
 import { defineTool, type ToolContext, type ToolResult, traitsFor } from './registry';
@@ -166,7 +167,7 @@ export const memoryTool = defineTool({
     }
     const query = text?.trim();
     const shown = query ? 8 : 20;
-    const hits = query ? await matching(ctx.config, query, shown) : store.allMemories(-1);
+    const hits = query ? await unlessStopped(ctx.signal, matching(ctx.config, query, shown)) : store.allMemories(-1);
     if (query && !hits.length && !store.ftsQuery(query)) return unsearchable(query);
     const found = query ? searchEpisodes(query, 4) : []; // one more than is shown, to know whether these are all
     const past = found.slice(0, 3);
