@@ -128,9 +128,9 @@ export async function reviseConversation(
 async function readyToSend(host: CommandHost, plan: Revision): Promise<{ send: () => void } | { refused: string }> {
   const images = plan.turn.images?.length ? { images: plan.turn.images as string[] } : undefined;
   const own = plan.own ? { own: true, ...(plan.unread.length ? { unread: plan.unread } : {}) } : undefined;
-  // The same message again is shown as it was; an edit's new text is the owner's, and shown itself.
-  const label = plan.action === 'retry' && plan.turn.label ? { label: plan.turn.label } : undefined;
-  const opts = { ...images, ...own, ...label };
+  // The same message again is shown as it was, and runs on what its command named; an edit's new text is the owner's.
+  const { label, pins } = plan.action === 'retry' ? plan.turn : {};
+  const opts = { ...images, ...own, ...(label ? { label } : {}), ...(pins ? { pins } : {}) };
   if (host.prepare) return host.prepare(plan.text, Object.keys(opts).length ? opts : undefined);
   return { send: () => void host.submit(plan.text, images) };
 }

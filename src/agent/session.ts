@@ -15,6 +15,7 @@ import {
   routeModel,
 } from '../config';
 import { INTERRUPTED_NOTE } from '../interaction/strip';
+import type { TurnPins } from '../interaction/turnpins';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import {
@@ -246,6 +247,13 @@ export class Session {
   mode: Mode;
   cwd: string;
   model: string;
+  /**
+   * The conversation's own model while a turn runs on another: the one a custom command names (pinForTurn) or the heavy
+   * one (handOver).
+   */
+  awayFrom?: string;
+  /** What the custom command that started the running turn names for it (pinForTurn); stored with its message. */
+  pins?: TurnPins;
   /** Off, on, or a level; `true` is the provider's default. Set from the model's starting level. */
   think: Think;
   auto: boolean;
@@ -356,6 +364,14 @@ export class Session {
   readonly cliRules?: Partial<Rules>;
   /** Whether the user sees this conversation where tool cards are drawn (SessionInit.drawsCards). */
   readonly drawsCards: boolean;
+
+  /**
+   * The model the conversation is on, whatever the running turn uses: the one its saved copy names, so that a crash
+   * mid-turn doesn't reopen it on a command's or the heavy one, and the one its prompt is written for.
+   */
+  get ownModel(): string {
+    return this.awayFrom ?? this.model;
+  }
 
   /**
    * Whether the model may leave something to a card this turn. Not in Talk mode: the user hears the reply, and may not
@@ -516,7 +532,7 @@ export class Session {
     try {
       const { messages, pinned, summary, compacted } = this.conversation.view.saved;
       saveSession(
-        { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
+        { id: this.id, mode: this.mode, model: this.ownModel, title: this.title, cwd: this.cwd },
         messages,
         this.egress.taint ?? '',
         {
@@ -1141,6 +1157,7 @@ export class Session {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
+    const { awayFrom } = this;
     this.turn = opts.spoken ? { spoken: true } : {};
     this.stoppedBy = undefined;
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
@@ -1194,6 +1211,7 @@ export class Session {
     if (opts.ownWords !== undefined) userMsg.ownWords = opts.ownWords;
     if (opts.unread?.length) userMsg.unread = opts.unread;
     if (opts.label) userMsg.label = opts.label;
+    if (this.pins) userMsg.pins = this.pins;
     if (opts.images?.length) userMsg.images = opts.images;
     this.conversation.apply({ kind: 'append', messages: [userMsg], told: this.turnTells });
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
@@ -1279,6 +1297,7 @@ export class Session {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
         this.model = startModel;
       }
+      this.awayFrom = awayFrom;
       // Last, so a consumer that stops reading here skips nothing else.
       const unsaved = this.saveAndReport();
       if (unsaved) yield unsaved;
@@ -2058,6 +2077,7 @@ export class Session {
     const from = this.model;
     state.handedOverFrom = from;
     await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
+    this.awayFrom ??= from;
     this.model = heavy;
     state.refused.reset();
     yield { type: 'escalated', from, to: heavy, reason };

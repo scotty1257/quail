@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { namedPaths, pipedAlone, splitInput, stripContext } from '../attachments';
 import { firstMessageTitle } from '../interaction/text';
+import { readPins, type TurnPins } from '../interaction/turnpins';
 import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
 import { type StoredMessage, shownText } from './request';
@@ -50,6 +51,8 @@ export interface UserTurn {
   piped?: string;
   /** What a transcript shows for it in place of a prompt quail wrote (StoredMessage.label). */
   label?: string;
+  /** The model and thinking the command that wrote it named (StoredMessage.pins). */
+  pins?: TurnPins;
 }
 
 /**
@@ -62,6 +65,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
     if (!isOwnerMessage(m)) return;
     const number = compactedTurns + turns.length + 1;
     const { ownWords, unread, label } = m as StoredMessage;
+    const pins = readPins((m as StoredMessage).pins);
     const shown = stripContext(m.content);
     const alone = typeof ownWords === 'string' ? pipedAlone(ownWords) : undefined;
     const own = typeof ownWords === 'string' && alone === undefined;
@@ -75,6 +79,7 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
       ...(unread?.length ? { unread } : {}),
       ...(alone !== undefined ? { piped: ownWords } : {}),
       ...(label ? { label } : {}),
+      ...(pins ? { pins } : {}),
     });
   });
   return turns;

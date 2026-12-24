@@ -27,7 +27,7 @@ import { type ReplayBody, replayFrames, withoutOpenCalls } from '../interaction/
 import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, PAGE_SHORTCUTS, type PickItem, runCommand, type Tone } from '../interaction/slash';
-import { pinForTurn } from '../interaction/turnpins';
+import { pinForTurn, readyOn } from '../interaction/turnpins';
 import { offeredLevels, type ThinkLevel } from '../llm/thinklevels';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -849,12 +849,12 @@ export class SessionHost {
       prepare: async (text, o) => {
         // What can refuse a message here: the message itself (readyMessage), and the UserPromptSubmit hooks.
         const draft = { text, images: o?.images, ...(o?.own ? { own: { unread: o.unread } } : {}) };
-        const ready = await readyMessage(live.session, draft, messageSender(sender));
+        const ready = await readyMessage(readyOn(live.session, o?.pins), draft, messageSender(sender));
         if ('refused' in ready) return ready;
         const hooked = await live.session.promptHook(ready.text);
         if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
         const { images, ownWords, notAttached } = ready;
-        const sent = { unread: o?.unread, label: o?.label, notAttached };
+        const sent = { unread: o?.unread, label: o?.label, pins: o?.pins, notAttached };
         const input = { text, attached: ready.text, images, hooked, ownWords, ...sent };
         return { send: () => void this.startTurn(live, input) };
       },

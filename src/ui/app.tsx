@@ -10,6 +10,7 @@ import type { ContextBreakdown } from '../interaction/contextview';
 import { editRefusal, routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
 import type { ViewerShown } from '../interaction/slash';
+import { readyOn, type TurnPins } from '../interaction/turnpins';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
@@ -429,11 +430,11 @@ export function App({
    */
   async function prepareSend(
     v: string,
-    o: { images?: string[]; own?: boolean; unread?: string[]; label?: string } = {},
+    o: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins } = {},
   ) {
     const s = sessionRef.current;
     const draft = { text: v, images: o.images, ...(o.own ? { own: { unread: o.unread } } : {}) };
-    const ready = await readyMessage(s, draft, TERMINAL);
+    const ready = await readyMessage(readyOn(s, o.pins), draft, TERMINAL);
     if ('refused' in ready) return ready;
     const hooked = await s.promptHook(ready.text);
     if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
@@ -441,7 +442,7 @@ export function App({
     const { label, unread } = o;
     const display = label ?? ready.display;
     const send = () => {
-      void runTurn(text, { display, images, hooked, ownWords, unread, label });
+      void runTurn(text, { display, images, hooked, ownWords, unread, label, ...o.pins });
       sayNotAttached(ready);
     };
     return { send };

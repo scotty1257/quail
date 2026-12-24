@@ -109,6 +109,8 @@ export class FakeOllama {
   psCalls = 0;
   /** What /api/show reports each model can do. */
   capabilities = ['completion', 'tools', 'thinking'];
+  /** The models that also see pictures. */
+  vision: string[] = [];
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -135,7 +137,7 @@ export class FakeOllama {
           return res.end(
             JSON.stringify({
               template: `template for ${j.model}`,
-              capabilities: this.capabilities,
+              capabilities: [...this.capabilities, ...(this.vision.includes(j.model) ? ['vision'] : [])],
               parameters: 'num_ctx 8192',
               details: {},
             }),
@@ -244,6 +246,7 @@ export class FakeOllama {
     this.ps = [];
     this.psCalls = 0;
     this.capabilities = ['completion', 'tools', 'thinking'];
+    this.vision = [];
   }
 
   close() {

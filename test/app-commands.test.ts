@@ -241,6 +241,12 @@ describe("the owner's own commands in the terminal (#352)", { timeout: 30_000 },
       await until(() => a.plain().includes('Ask quail to build'), 'the retry to end');
       expect(a.plain()).toContain('/recipe waffles');
       expect(a.plain()).not.toContain('Write a recipe for');
+      // It is the same turn again, so it runs on the command's model and thinking (#500).
+      expect(fake.requests.slice(3).map((r) => [r.model, r.think])).toEqual([
+        ['big', true],
+        ['big', true],
+      ]);
+      expect([a.session.model, a.session.think]).toEqual(['small', false]);
     } finally {
       a.stop();
       vi.stubEnv('QUAIL_CONFIG_DIR', undefined);

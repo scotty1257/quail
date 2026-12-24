@@ -1,0 +1,147 @@
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentEvent, Session } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { pinForTurn, type TurnPins } from '../src/interaction/turnpins';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { createSession } from '../src/modes';
+import { closeDb, loadSessionById } from '../src/store/db';
+import { FakeOllama } from './fake-ollama';
+import { FakeOpenAI } from './fake-openai';
+
+/**
+ * A turn on another model than its conversation's: a custom command's (`model:` in its file) or the heavy model's
+ * (#500). The conversation stays on its own model, whatever the turn runs on.
+ */
+
+const HOSTED = 'https://hosted.example';
+const ollama = new FakeOllama();
+const hosted = new FakeOpenAI('openai');
+
+beforeAll(async () => {
+  await ollama.start();
+  await hosted.start();
+});
+afterAll(async () => {
+  await ollama.close();
+  await hosted.close();
+  setProviders(DEFAULT_PROVIDERS);
+});
+beforeEach(() => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-command-model-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  ollama.reset();
+  hosted.script = [];
+  hosted.requests = [];
+  const provider = { baseUrl: `${HOSTED}/v1`, apiKey: 'test-key' };
+  setProviders({ ...DEFAULT_PROVIDERS, hosted: provider, elsewhere: provider });
+  // The hosted providers' address goes to the fake server on this machine; nothing leaves it.
+  const real = globalThis.fetch;
+  vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    return real(url.startsWith(HOSTED) ? hosted.base + url.slice(HOSTED.length) : input, init);
+  });
+});
+afterEach(() => {
+  closeDb();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+function session(model = 'small', over: Partial<Config> = {}): Session {
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: ollama.host,
+    grounding: 'off',
+    checkpoints: false,
+    sandbox: false,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+    local: { ...DEFAULTS.local, start: false, port: 9 },
+    memory: { ...DEFAULTS.memory, capture: 'off' },
+    models: { ...DEFAULTS.models, code: model, chat: model, fast: model, heavy: model },
+    ...over,
+  };
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-command-model-cwd-')));
+  return createSession({ config, mode: 'code', cwd, model });
+}
+
+/** Runs one turn on what `pins` names, as both front ends do for a custom command, and returns what it told. */
+async function turn(s: Session, text: string, pins: TurnPins = {}): Promise<AgentEvent[]> {
+  const unpin = pinForTurn(s, pins);
+  const events: AgentEvent[] = [];
+  const opts = { signal: new AbortController().signal, approve: async () => 'yes' as const };
+  for await (const event of s.run(text, opts)) events.push(event);
+  unpin();
+  return events;
+}
+
+/** The system prompt of the `n`th request to the local model. */
+const systemSent = (n: number) => ollama.requests[n].messages[0].content;
+
+describe("the conversation's own model while a turn runs on another (#500)", () => {
+  it('is what the saved copy names all through a command’s turn, so a crash leaves the conversation on it', async () => {
+    const s = session();
+    const saved: (string | undefined)[] = [];
+    ollama.responder = (request) => {
+      saved.push(request.model, loadSessionById(s.id)?.model);
+      return { content: 'A recipe.' };
+    };
+    await turn(s, 'Write a recipe', { model: 'big' });
+    expect(saved).toEqual(['big', 'small']);
+    expect(s.model).toBe('small');
+    expect(loadSessionById(s.id)?.model).toBe('small');
+  });
+
+  it('is what the saved copy names while the heavy model has the turn', async () => {
+    const s = session('small', { escalation: 'handover', escalateAfter: 2 });
+    s.config.models.heavy = 'big';
+    const saved: Record<string, string | undefined> = {};
+    const missing = (path: string) => ({
+      tool_calls: [{ function: { name: 'read_file', arguments: { path } } }],
+    });
+    let asked = 0;
+    ollama.responder = (request) => {
+      asked += 1;
+      saved[`${asked} ${request.model}`] = loadSessionById(s.id)?.model;
+      return asked < 5 ? missing(`missing${asked}.txt`) : { content: 'done' };
+    };
+    await turn(s, 'look around');
+    expect(saved).toEqual({
+      '1 small': 'small',
+      '2 small': 'small',
+      '3 big': 'small',
+      '4 big': 'small',
+      '5 big': 'small',
+    });
+    expect(s.model).toBe('small');
+  });
+
+  it('chooses the style of the prompt, also when a command’s turn is the first', async () => {
+    const own = session();
+    await turn(own, 'hello');
+    const s = session();
+    hosted.script = [{ content: 'A plan.' }];
+    await turn(s, 'Plan it', { model: 'hosted/m1' });
+    await turn(s, 'thanks');
+    expect(hosted.requests).toHaveLength(1);
+    expect(systemSent(1)).toBe(systemSent(0));
+    expect(hosted.requests[0].messages).toMatchObject([{ role: 'system', content: systemSent(0) }, { role: 'user' }]);
+  });
+});
+
+describe('the thinking of a command that names only a model (#500)', () => {
+  it('is the level that model starts at, not the conversation’s', async () => {
+    const s = session();
+    s.think = false;
+    s.config.thinking.models = { 'gpt-oss:20b': 'medium' };
+    await turn(s, 'Plan it', { model: 'gpt-oss:20b' });
+    await turn(s, 'thanks');
+    expect(ollama.requests.map((r) => [r.model, r.think])).toEqual([
+      ['gpt-oss:20b', 'medium'],
+      ['small', false],
+    ]);
+  });
+});

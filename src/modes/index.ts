@@ -528,12 +528,12 @@ const PROJECT_FILES_RULES = [
 ].join('\n');
 
 /**
- * Code mode's system prompt. `style` defaults to the session's current model; createSession passes the one it pinned
+ * Code mode's system prompt. `style` defaults to the conversation's own model's; createSession passes the one it pinned
  * for the conversation, so /model mid-conversation leaves the prompt as it was. Nothing in it names the project or
  * the date, so it is byte-identical in every project and the server's cache of it (and a saved slot) carries over;
  * the project's section goes in the conversation's first message instead (projectFilesBlock).
  */
-export function codePrompt(s: Session, style = promptStyle(s.config, s.model)): string {
+export function codePrompt(s: Session, style = promptStyle(s.config, s.ownModel)): string {
   const docs = hasApiDocs(s.config, s.cwd);
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
@@ -763,14 +763,15 @@ export function createSession(o: {
   const prompt = PROMPTS[o.mode];
   // Code mode's prompt is built once per conversation and never changes afterwards, so model servers can cache its
   // tokens. Keyed by conversation id: /clear starts a new conversation, so it may rebuild the prompt once, but within a
-  // conversation the text never changes. The rules' style is pinned on that build: a /model switch later must not
-  // turn a checklist prompt into a prose one (or back). The other modes' prompts are cheap to build, and the session
+  // conversation the text never changes. The rules' style is pinned on that build, from the conversation's own model: a
+  // /model switch later must not turn a checklist prompt into a prose one (or back), nor a first message whose command
+  // names another model. The other modes' prompts are cheap to build, and the session
   // freezes the first one it gets.
   let cached: { id: string; text: string } | undefined;
   const systemPrompt =
     o.mode === 'code'
       ? (s: Session) => {
-          if (cached?.id !== s.id) cached = { id: s.id, text: codePrompt(s, promptStyle(s.config, s.model)) };
+          if (cached?.id !== s.id) cached = { id: s.id, text: codePrompt(s, promptStyle(s.config, s.ownModel)) };
           return cached.text;
         }
       : prompt;

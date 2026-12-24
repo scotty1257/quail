@@ -71,7 +71,7 @@ export function clampLevel(level: ThinkLevel, offered: ThinkLevel[]): ThinkLevel
   return best;
 }
 
-const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
+export const isLevel = (v: unknown): v is ThinkLevel => SCALE.includes(v as ThinkLevel);
 
 /**
  * The level a model starts at: the one saved for it under `[thinking.models]`, else the mode's `[think]` switch

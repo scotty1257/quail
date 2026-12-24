@@ -1,5 +1,6 @@
 import type { Session } from '../../agent/session';
 import type { OfferedModels } from '../modellist';
+import type { TurnPins } from '../turnpins';
 
 /** How a notice reads: the terminal colours it, the browser styles it. */
 export type Tone = 'info' | 'warn' | 'error' | 'ok';
@@ -101,9 +102,10 @@ export interface CommandHost {
     text: string,
     /**
      * `own`: the text is the owner's, so what it names is attached, less `unread`; without it nothing is. `label`:
-     * what the transcript shows for text quail wrote (StoredMessage.label), which a retry keeps.
+     * what the transcript shows for text quail wrote (StoredMessage.label), which a retry keeps. `pins`: the model and
+     * thinking its command named, for that turn alone.
      */
-    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string },
+    opts?: { images?: string[]; own?: boolean; unread?: string[]; label?: string; pins?: TurnPins },
   ): Promise<{ send: () => void } | { refused: string }>;
   /**
    * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined

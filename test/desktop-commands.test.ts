@@ -1042,6 +1042,50 @@ describe("the owner's own commands (#352)", { timeout: TIMEOUT_MS }, () => {
     expect(controllers('turn.started').at(-1)?.input).toBe('/recipe pancakes');
     expect(userTexts()).toEqual(['Write a recipe for: pancakes\nLong house rules.']);
   });
+
+  it.each([
+    ['', async () => {}],
+    [
+      ' after the conversation was opened again',
+      async (sessionId: string) => {
+        await host.closeAll();
+        host = newHost();
+        await call('session.open', { cwd: homedir(), mode: 'code', resume: sessionId });
+        await call('command.invoke', { sessionId, line: '/think off' });
+        frames = [];
+      },
+    ],
+  ])('retries one on the model and thinking its file names%s (#500)', async (_when, between) => {
+    const sessionId = await openQuiet();
+    await call('command.invoke', { sessionId, line: '/recipe pancakes' });
+    await turnsEnded(1);
+    await between(sessionId);
+    const ended = controllers('turn.ended').length;
+    fake.script = [{ content: 'Another recipe.' }, { content: 'Yes.' }, { content: 'Edited.' }];
+    await call('session.revise', { sessionId, action: 'retry' });
+    await turnsEnded(ended + 1);
+    await call('command.invoke', { sessionId, line: '/retry' });
+    await turnsEnded(ended + 2);
+    expect(asked()).toEqual([COMMANDS, COMMANDS, COMMANDS]);
+    // An edit's words are the owner's own, and go to the conversation's model.
+    await call('session.revise', { sessionId, action: 'edit', turn: 1, text: 'Just a pancake.' });
+    await turnsEnded(ended + 3);
+    expect(asked().at(-1)).toEqual(OWN);
+  });
+
+  it('checks a retried picture against the command’s model, which can see it (#500)', async () => {
+    writeFileSync(join(commandsDir(), 'look.md'), '---\nmodel: eyes\n---\nDescribe $ARGUMENTS');
+    fake.vision = ['eyes'];
+    const sessionId = await openQuiet();
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await call('command.invoke', { sessionId, line: '/look this', images: [png] });
+    await turnsEnded(1);
+    fake.script = [{ content: 'Another recipe.' }];
+    const retried = await call('session.revise', { sessionId, action: 'retry' });
+    expect(retried).toMatchObject({ ok: true });
+    await turnsEnded(2);
+    expect(fake.requests.map((r) => r.model)).toEqual(['eyes', 'eyes']);
+  });
 });
 
 describe('think: in the file of a command or an agent (#481)', { timeout: TIMEOUT_MS }, () => {
@@ -1066,7 +1110,7 @@ describe('think: in the file of a command or an agent (#481)', { timeout: TIMEOU
     await turnsEnded(2);
     expect(asked()).toEqual([
       ['gpt-oss:20b', 'low'],
-      ['gpt-oss:20b', false],
+      ['gpt-oss:20b', 'high'], // the level that model starts at
     ]);
     const warning = noticeEvents()[before];
     expect(warning.text).toMatch(
