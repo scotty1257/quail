@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compactNotice } from '../src/agent/compaction';
 import { Conversation } from '../src/agent/conversation';
+import type { ApprovalRequest } from '../src/agent/events';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama, held, renderFake } from './fake-ollama';
@@ -142,6 +143,43 @@ describe("tool calls named after another harness's tools", () => {
     const result = s.conversation.view.messages.find((m) => m.role === 'tool');
     expect(result?.content).toMatch(/^\(ran as run_command\)\nhi/);
     expect(result?.tool_name).toBe('bash');
+  });
+});
+
+describe('tool calls whose name is spelled another way (#317)', () => {
+  it('runs a native functions.read_file without a strike, and keeps it under the name quail knows', async () => {
+    const s = await session('code', { escalateAfter: 1 });
+    writeFileSync(join(s.cwd, 'a.txt'), 'the text');
+    fake.script = [call('functions.read_file', { path: 'a.txt' }), { content: 'done' }];
+    const evs = await collect(s.run('read a.txt', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'read_file').map((e) => e.result.isError ?? false)).toEqual([false]);
+    expect(evs.some((e) => e.type === 'escalated')).toBe(false);
+    const [asked, result] = s.conversation.view.messages.slice(-3);
+    expect(asked.tool_calls?.map((c) => c.function.name)).toEqual(['read_file']);
+    expect(result).toMatchObject({ role: 'tool', tool_name: 'read_file' });
+    expect(result.content).toContain('the text');
+  });
+
+  it('runs a bash call written as text, after asking', async () => {
+    const s = await session('code', { escalateAfter: 1 });
+    s.auto = true;
+    fake.script = [
+      { content: 'Making it.\n{"name":"bash","arguments":{"command":"mkdir made"}}' },
+      { content: 'done' },
+    ];
+    const asked: string[] = [];
+    const approve = async (r: ApprovalRequest) => {
+      asked.push(r.tool.name);
+      return 'yes' as const;
+    };
+    const evs = await collect(s.run('make a folder', { signal: sig(), approve }));
+    expect(asked).toEqual(['run_command']);
+    expect(ends(evs, 'run_command').map((e) => e.result.isError ?? false)).toEqual([false]);
+    expect(existsSync(join(s.cwd, 'made'))).toBe(true);
+    expect(s.conversation.view.messages.find((m) => m.role === 'assistant')).toMatchObject({
+      content: 'Making it.',
+      tool_calls: [{ function: { name: 'run_command', arguments: { command: 'mkdir made' } } }],
+    });
   });
 });
 

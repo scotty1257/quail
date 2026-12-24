@@ -62,6 +62,14 @@ describe('admitCall', () => {
     expect('calledAs' in r).toBe(false);
   });
 
+  it('admits a name with a namespace in front, as the tool or the alias behind it', () => {
+    const read = admitCall(call('functions.read_file', { path: 'a.txt' }), byName, undefined, new RepeatedCalls());
+    expect(read).toMatchObject({ name: 'read_file' });
+    expect('calledAs' in read).toBe(false);
+    const shell = admitCall(call('functions.bash', { command: 'ls' }), withShell, undefined, new RepeatedCalls());
+    expect(shell).toMatchObject({ name: 'run_command', calledAs: 'functions.bash' });
+  });
+
   it('refuses an alias whose quail tool is not available here', () => {
     const r = admitCall(call('bash', { command: 'ls' }), byName, undefined, new RepeatedCalls());
     expect('refusal' in r && r.refusal).toMatchObject({

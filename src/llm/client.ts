@@ -14,6 +14,7 @@ import { noteModelUse } from './modeluse';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
+import { resolveToolName } from './toolnames';
 import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
 
 export type { Message, RequestMetrics, Think, Tool, ToolCall };
@@ -204,6 +205,17 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   }
 }
 
+/**
+ * A native call under the declared name of the tool it spells another way (Read_File, functions.read_file), so that
+ * everything that reads the stored call by name (a reopened transcript, /retry, the egress guard) finds the tool, and
+ * a hosted API that refuses a dot in a name takes the conversation back. An alias (bash) stays as the model wrote it:
+ * its result says which tool ran.
+ */
+function underDeclaredName(call: ToolCall, names: Set<string>): ToolCall {
+  const { name, calledAs } = resolveToolName(call.function.name, names);
+  return calledAs || name === call.function.name ? call : { ...call, function: { ...call.function, name } };
+}
+
 function assistantMessage(
   content: string,
   thinking: string,
@@ -211,10 +223,11 @@ function assistantMessage(
   tools?: Tool[],
   extra: string[] = [],
 ): { message: Message; recovered: number } {
+  const names = new Set([...(tools ?? []).map((t) => t.function.name!), ...extra]);
+  toolCalls = toolCalls.map((call) => underDeclaredName(call, names));
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
   if (!toolCalls.length && tools?.length) {
-    const names = new Set([...tools.map((t) => t.function.name!), ...extra]);
     let found = extractToolCalls(content, names);
     if (!found.calls.length && names.has('edit_file')) found = extractEditBlocks(content);
     if (found.calls.length) {

@@ -1,47 +1,109 @@
 import type { ToolCall } from 'ollama';
+import { resolveToolName } from './toolnames';
 
 /**
  * Recover tool calls that a small model wrote as plain text, e.g.
  *   <tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>
  *   ```json\n{"name": "read_file", "arguments": {...}}\n```
  *   {"tool": "read_file", "parameters": {...}}
- * Only names in `known` are accepted, so ordinary JSON in an answer is left alone.
+ * Only a name that stands for a tool in `known` is accepted (resolveToolName, as for a native call), and the call gets
+ * that tool's name, so ordinary JSON in an answer is left alone. A name that is not exactly the tool's needs more to be
+ * taken for a call: see `madeAsCall`. `before` is the reply up to `text`, when `text` is only its end.
  */
-export function extractToolCalls(text: string, known: Set<string>): { calls: ToolCall[]; rest: string } {
-  const xml = extractFunctionCalls(text, known);
+export function extractToolCalls(text: string, known: Set<string>, before = ''): { calls: ToolCall[]; rest: string } {
+  const xml = extractFunctionCalls(text, known, before);
   const calls: ToolCall[] = [...xml.calls];
-  let rest = xml.rest;
+  let rest = '';
+  let kept = 0;
 
   // The JSON scan runs on the text without the XML calls, so a parameter value that looks like JSON is not a call.
   const source = xml.rest;
-  for (const { start, end, json } of jsonObjects(source)) {
-    let obj: unknown;
-    try {
-      obj = parseNearJson(json);
-    } catch {
-      continue;
-    }
-    const found = callCandidates(obj)
-      .map((candidate) => normalize(candidate, known))
-      .filter((call): call is ToolCall => call !== undefined);
+  for (const { start, end } of jsonObjects(source)) {
+    const place = () => placeOf(before + source, before.length + start, before.length + end);
+    const found = callsAt(source, start, end, known, place);
     if (!found.length) continue;
     calls.push(...found);
-    rest = rest.replace(source.slice(start, end), '');
+    rest += source.slice(kept, start);
+    kept = end;
   }
+  rest += source.slice(kept);
 
   if (calls.length) rest = stripWrappers(rest);
   return { calls, rest };
 }
 
+/** The calls the JSON at `text[start, end)` makes; none when it is not a call. `place` is how it stands in the reply. */
+function callsAt(text: string, start: number, end: number, known: Set<string>, place: () => Place): ToolCall[] {
+  let obj: unknown;
+  try {
+    obj = parseNearJson(text.slice(start, end));
+  } catch {
+    return [];
+  }
+  return callCandidates(obj)
+    .map((candidate) => normalize(candidate, known, place))
+    .filter((call): call is ToolCall => call !== undefined);
+}
+
+/**
+ * How a possible call stands in the text around it. `marked`: a marker such as `<tool_call>` opens it. `reads`:
+ * - 'quoted' when the answer only shows it: in inline code, or in a sentence or code block that words follow;
+ * - 'open' when nothing follows it in its sentence or code block yet: a call, unless the reply goes on in words;
+ * - 'call' otherwise.
+ */
+interface Place {
+  marked: boolean;
+  reads: 'call' | 'open' | 'quoted';
+}
+
+/** A marker right before the call. */
+const MARKER_BEFORE = /(?:<\|?tool_calls?(?:_start|_begin)?\|?>|\[TOOL_CALLS\]|<function_calls?>)\s*$/i;
+/** What closes a call: its end marker, and the fence of the code block it is in. */
+const CALL_END = /^\s*(?:<[/|][^>\n]*>\s*|\[\/TOOL_CALLS\]\s*)?(?:```\s*)?/;
+/** Another call, or a code block that may hold one, comes next. */
+const NEXT_CALL = /^(?:```|<\|?(?:tool_call|function)|\[TOOL_CALLS\]|\[?\s*\{)/;
+/** Too little of what comes next has arrived to tell: nothing, or the start of a fence or a marker. */
+const UNFINISHED = /^(?:`{0,2}|<[^>\s]*|\[\/?\w*)$/;
+
+/** How the possible call at `text[start, end)` stands in `text`. */
+function placeOf(text: string, start: number, end: number): Place {
+  const before = text.slice(0, start);
+  const lead = before.replace(MARKER_BEFORE, '');
+  const marked = lead !== before;
+  if (/(?<!`)`$/.test(lead)) return { marked, reads: 'quoted' };
+  const inBlock = (lead.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1;
+  const inSentence = !marked && !/(?:^|\n)[ \t]*$/.test(lead);
+  if (!inBlock && !inSentence) return { marked, reads: 'call' };
+  const next = text.slice(end).replace(CALL_END, '');
+  if (UNFINISHED.test(next)) return { marked, reads: 'open' };
+  return { marked, reads: NEXT_CALL.test(next) ? 'call' : 'quoted' };
+}
+
+/**
+ * Whether a call under a name that only stands for a tool (bash, Read, functions.grep) is being made. Such names are
+ * common words, so a package.json, a menu or a tool's definition can hold one: it has to say its arguments, as an
+ * object that is not a JSON Schema, unless a marker says it is a call. One the answer quotes is never made.
+ */
+function madeAsCall(place: Place, stated: boolean, args: object): boolean {
+  if (place.reads === 'quoted') return false;
+  const isSchema = 'properties' in args && (args as { type?: unknown }).type === 'object';
+  return place.marked || (stated && !Array.isArray(args) && !isSchema);
+}
+
+const FUNCTION_BLOCK = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g;
+
 /**
  * Recover calls in the Qwen-style XML shape, `<function=name><parameter=key>value</parameter>…</function>`, with or
  * without a `<tool_call>` wrapper (which stripWrappers removes). Values stay strings: the markup carries no types.
- * A block that names a function not in `known` is left in the text.
+ * A block that names no known tool is left in the text, and so is one the answer quotes under another name.
  */
-function extractFunctionCalls(text: string, known: Set<string>): { calls: ToolCall[]; rest: string } {
+function extractFunctionCalls(text: string, known: Set<string>, before: string): { calls: ToolCall[]; rest: string } {
   const calls: ToolCall[] = [];
-  const rest = text.replace(/<function=([^>\s]+)>([\s\S]*?)<\/function>/g, (block, name: string, body: string) => {
+  const rest = text.replace(FUNCTION_BLOCK, (block, written: string, body: string, at: number) => {
+    const { name } = resolveToolName(written, known);
     if (!known.has(name)) return block;
+    const start = before.length + at;
+    if (name !== written && placeOf(before + text, start, start + block.length).reads === 'quoted') return block;
     calls.push({ function: { name, arguments: parameters(body) } });
     return '';
   });
@@ -189,8 +251,8 @@ export class ToolCallFilter {
   private shown = 0;
   /** Where the held candidate starts, while one is held. */
   private hold = -1;
-  /** The held candidate's JSON, scanned incrementally: where it starts, how far the scan got, and its state. */
-  private json = { start: -1, at: 0, depth: 0, inStr: false };
+  /** The held candidate's JSON, scanned incrementally: where it starts and ends, how far the scan got, and its state. */
+  private json = { start: -1, end: -1, at: 0, depth: 0, inStr: false };
   /** A call to a known tool was found: everything from `hold` on waits for the end of the reply. */
   private call = false;
 
@@ -226,10 +288,11 @@ export class ToolCallFilter {
    * the held text as it was, or, after a recovered call, the held part's text without the call and its wrapper.
    */
   finish(recovered: boolean): string {
+    const shown = this.content.slice(0, this.shown);
     const unshown = this.content.slice(this.shown);
     this.shown = this.content.length;
     if (!recovered) return unshown;
-    const r = extractToolCalls(unshown, this.known);
+    const r = extractToolCalls(unshown, this.known, shown);
     return r.calls.length ? r.rest : unshown;
   }
 
@@ -248,12 +311,16 @@ export class ToolCallFilter {
       const j = jsonStart(s, this.hold);
       if (j === 'wait') return 'wait';
       if (typeof j === 'object') return j.release;
-      this.json = { start: j, at: j, depth: 0, inStr: false };
+      this.json = { start: j, end: -1, at: j, depth: 0, inStr: false };
     }
-    const end = this.scan();
+    if (this.json.end < 0) this.json.end = this.scan();
+    const { start, end } = this.json;
     if (end < 0) return 'wait';
-    if (!extractToolCalls(s.slice(this.json.start, end), this.known).calls.length) return end;
-    this.call = true;
+    const place = placeOf(s, start, end);
+    const callsAs = (reads: Place['reads']) => callsAt(s, start, end, this.known, () => ({ ...place, reads })).length;
+    if (!callsAs(place.reads)) return end;
+    // Still open, and not a call if it turns out to be quoted: what the reply says next decides.
+    this.call = place.reads !== 'open' || callsAs('quoted') > 0;
     return 'wait';
   }
 
@@ -286,11 +353,15 @@ export function parseNearJson(text: string): unknown {
   }
 }
 
+/** A control character as JSON writes it inside a string: a newline as `\n`. */
+const escaped = (c: string) => JSON.stringify(c).slice(1, -1);
+
 /**
- * Turns the near-JSON small models write into JSON: a comma before `}` or `]`, and Python's True/False/None. Text
- * inside double quotes is copied untouched, so `"x, }"` stays as written. Single quotes are left alone: ToolCallFilter
- * only holds back an object whose first key is double-quoted, so a single-quoted call would show on screen and then
- * run, and swapping quotes would turn an escaped apostrophe in a string into a double quote.
+ * Turns the near-JSON small models write into JSON: a comma before `}` or `]`, Python's True/False/None, and a raw
+ * newline, tab or other control character inside a string, which is escaped. Other text inside double quotes is copied
+ * untouched, so `"x, }"` stays as written. Single quotes are left alone: ToolCallFilter only holds back an object whose
+ * first key is double-quoted, so a single-quoted call would show on screen and then run, and swapping quotes would turn
+ * an escaped apostrophe in a string into a double quote.
  */
 function repairJson(text: string): string {
   const word = /[A-Za-z_]\w*/y;
@@ -300,9 +371,12 @@ function repairJson(text: string): string {
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (inStr) {
-      out += c;
-      if (c === '\\') out += text[++i] ?? '';
-      else if (c === '"') inStr = false;
+      if (c < ' ') out += escaped(c);
+      // A backslash before a raw newline is the shell's line continuation, not an escape: both are the string's text.
+      else if (c === '\\' && text[i + 1] < ' ') out += '\\\\';
+      else if (c === '\\') out += c + (text[++i] ?? '');
+      else out += c;
+      if (c === '"') inStr = false;
       continue;
     }
     // A comma with nothing but space before the closing bracket is a trailing comma: drop it.
@@ -336,13 +410,17 @@ function flatArguments(fn: Record<string, unknown>): Record<string, unknown> {
   );
 }
 
-function normalize(o: unknown, known: Set<string>): ToolCall | undefined {
+/** The call `o` makes, under the name of the tool it stands for; undefined when it is not a call. */
+function normalize(o: unknown, known: Set<string>, place: () => Place): ToolCall | undefined {
   if (!o || typeof o !== 'object') return;
   const r = o as Record<string, unknown>;
   const fn = (r.function && typeof r.function === 'object' ? r.function : r) as Record<string, unknown>;
-  const name = (fn.name ?? fn.tool ?? fn.tool_name) as string | undefined;
-  if (!name || !known.has(name)) return;
-  let args: unknown = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? flatArguments(fn);
+  const written = fn.name ?? fn.tool ?? fn.tool_name;
+  if (typeof written !== 'string') return;
+  const { name } = resolveToolName(written, known);
+  if (!known.has(name)) return;
+  const stated = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? undefined;
+  let args: unknown = stated ?? flatArguments(fn);
   if (typeof args === 'string') {
     try {
       args = parseNearJson(args);
@@ -351,11 +429,12 @@ function normalize(o: unknown, known: Set<string>): ToolCall | undefined {
     }
   }
   if (typeof args !== 'object' || args === null) return;
+  if (name !== written && !madeAsCall(place(), stated !== undefined, args)) return;
   return { function: { name, arguments: args as Record<string, unknown> } };
 }
 
 /** Yield balanced top-level {...} or [...] spans, respecting strings. */
-function* jsonObjects(s: string): Generator<{ start: number; end: number; json: string }> {
+function* jsonObjects(s: string): Generator<{ start: number; end: number }> {
   for (let i = 0; i < s.length; i++) {
     const open = s[i];
     if (open !== '{' && open !== '[') continue;
@@ -373,7 +452,7 @@ function* jsonObjects(s: string): Generator<{ start: number; end: number; json: 
       else if (c === '}' || c === ']') {
         depth--;
         if (depth === 0) {
-          yield { start: i, end: j + 1, json: s.slice(i, j + 1) };
+          yield { start: i, end: j + 1 };
           i = j;
           break;
         }

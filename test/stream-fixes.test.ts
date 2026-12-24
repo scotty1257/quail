@@ -356,6 +356,35 @@ describe('AGENT-11: a tool call written as text', () => {
     }
   });
 
+  it("holds back a call under another harness's name, or with a raw newline in a string (#317)", () => {
+    for (const call of [
+      '{"name":"Read","arguments":{"path":"a.ts"}}',
+      '```json\n{"name":"functions.read_file","arguments":{"path":"a.ts"}}\n```',
+      '<tool_call>{"name":"Read_File","path":"a.ts"}</tool_call>',
+      '<tool_call>{"name":"read_file","arguments":{"path":"a\n\t.ts"}}</tool_call>',
+    ]) {
+      const { live, all } = stream(`Let me look.\n${call}`);
+      expect(live, call).toBe('Let me look.\n');
+      expect(all, call).toBe('Let me look.\n');
+    }
+  });
+
+  it('holds back such a call right after a code block, with words after it (#317)', () => {
+    const block = 'Run this:\n```sh\nnpm test\n```\n';
+    const { all } = stream(`${block}{"name":"Read","arguments":{"path":"a.ts"}}\nThen I will fix it.`);
+    expect(all).toBe(`${block}\nThen I will fix it.`);
+  });
+
+  it('streams on past a call that the answer only quotes (#317)', () => {
+    const json = '{"name":"Read","arguments":{"path":"a.ts"}}';
+    for (const text of [
+      `quail runs \`${json}\` as read_file, and so on.`,
+      `Another harness sends this:\n\`\`\`json\n${json}\n\`\`\`\nquail runs it as read_file.`,
+      `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as read_file.`,
+    ])
+      expect(stream(text).live, text).toBe(text);
+  });
+
   it('streams the text after a JSON block that is not a call through chatStream, word by word', async () => {
     ollama.script = [{ content: 'Your package.json:\n```json\n{"name": "my-app"}\n```\nThen run npm install now.' }];
     const tools = [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: {} } }];
@@ -440,6 +469,21 @@ describe('#45: streamed tool calls keep their arguments', () => {
     expect(done).toMatchObject({
       type: 'done',
       toolCalls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+    });
+  });
+
+  it('reads arguments whose string holds a raw newline or tab, in any split (#317)', async () => {
+    const done = await toolCallsFrom([
+      {
+        tool_calls: [
+          { index: 0, id: 'a', function: { name: 'write_file', arguments: '{"path":"a.py","content":"if x:\n' } },
+        ],
+      },
+      { tool_calls: [{ index: 0, function: { arguments: '\tprint(x)\n"' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [{ function: { name: 'write_file', arguments: { path: 'a.py', content: 'if x:\n\tprint(x)\n' } } }],
     });
   });
 

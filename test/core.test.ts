@@ -160,6 +160,109 @@ describe('extractToolCalls repairs near-JSON', () => {
   });
 });
 
+describe('extractToolCalls reads a tool name the way a native call is read (#317)', () => {
+  const tools = new Set(['read_file', 'run_command', 'grep', 'edit_file']);
+  const ls = { function: { name: 'run_command', arguments: { command: 'ls' } } };
+  const readA = { function: { name: 'read_file', arguments: { path: 'a.ts' } } };
+
+  it("recovers another harness's name, another case and a namespace prefix, under quail's own name", () => {
+    for (const [text, call] of [
+      ['{"name":"bash","arguments":{"command":"ls"}}', ls],
+      ['{"name":"Bash","input":{"command":"ls"}}', ls],
+      ['{"name":"functions.bash","arguments":"{\\"command\\":\\"ls\\"}"}', ls],
+      ['{"name":"Read_File","arguments":{"path":"a.ts"}}', readA],
+      ['{"name":"functions.read_file","arguments":{"path":"a.ts"}}', readA],
+      ['{"tool":"default_api.read_file","parameters":{"path":"a.ts"}}', readA],
+      ['{"tool_calls":[{"type":"function","function":{"name":"Read","arguments":{"path":"a.ts"}}}]}', readA],
+      ['```json\n{"name":"Read","arguments":{"path":"a.ts"}}\n```', readA],
+      ['<tool_call>{"name":"bash","arguments":{"command":"ls"}}</tool_call>', ls],
+      ['```\n<tool_call>{"name":"bash","command":"ls"}</tool_call>\n```', ls],
+      ['<function=Bash><parameter=command>ls</parameter></function>', ls],
+    ] as const) {
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [call], rest: '' });
+    }
+  });
+
+  it('takes arguments written beside such a name only inside a tool-call marker', () => {
+    const flat = '{"name":"bash","command":"ls"}';
+    expect(extractToolCalls(`Listing. <tool_call>${flat}</tool_call>`, tools)).toEqual({
+      calls: [ls],
+      rest: 'Listing.',
+    });
+    expect(extractToolCalls(`[TOOL_CALLS][${flat}]`, tools).calls).toEqual([ls]);
+    expect(extractToolCalls(flat, tools)).toEqual({ calls: [], rest: flat });
+  });
+
+  it('recovers such a call at the end of a sentence, and only the one that is not quoted', () => {
+    const json = '{"name":"bash","arguments":{"command":"ls"}}';
+    expect(extractToolCalls(`Let me look. ${json}`, tools)).toEqual({ calls: [ls], rest: 'Let me look.' });
+    expect(extractToolCalls(`I will send \`${json}\` now.\n${json}`, tools)).toEqual({
+      calls: [ls],
+      rest: `I will send \`${json}\` now.`,
+    });
+  });
+
+  it('recovers several fenced calls in a row', () => {
+    const fence = (name: string) => `\`\`\`json\n{"name":"${name}","arguments":{"path":"a.ts"}}\n\`\`\``;
+    expect(extractToolCalls(`Reading.\n${fence('Read')}\n${fence('View')}`, tools)).toEqual({
+      calls: [readA, readA],
+      rest: 'Reading.',
+    });
+  });
+
+  it('leaves JSON alone that only shares a common word with a tool', () => {
+    for (const text of [
+      '{"name": "shell", "version": "1.0.0", "scripts": {"test": "vitest"}}',
+      '[{"name": "Search", "href": "/search"}, {"name": "Edit", "href": "/edit"}]',
+      '{"name": "bash", "type": "stdio", "command": "bash", "args": ["-lc", "server"]}',
+      '{"name": "search", "description": "Search", "parameters": {"type": "object", "properties": {"q": {}}}}',
+      '{"name": "search", "input": "a word"}',
+      '{"name": 5, "arguments": {}}',
+      '{"name": "functions.launch_rockets", "arguments": {}}',
+      '```json\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n```',
+    ])
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [], rest: text });
+  });
+
+  it('leaves a call that an answer about quail quotes', () => {
+    const json = '{"name":"Bash","arguments":{"command":"ls"}}';
+    for (const text of [
+      `quail runs \`${json}\` as run_command.`,
+      `quail runs \`<tool_call>${json}</tool_call>\` as run_command.`,
+      `quail runs \`<function=Bash><parameter=command>ls</parameter></function>\` as run_command.`,
+      `Another harness sends ${json} for a shell command.`,
+      `Another harness sends this:\n\`\`\`json\n${json}\n\`\`\`\nquail runs it as run_command.`,
+      `Another harness sends this:\n\`\`\`\n<tool_call>${json}</tool_call>\n\`\`\`\nquail runs it as run_command.`,
+    ])
+      expect(extractToolCalls(text, tools), text).toEqual({ calls: [], rest: text });
+  });
+});
+
+describe('extractToolCalls repairs raw control characters inside strings (#317)', () => {
+  const known = new Set(['write_file', 'run_command']);
+  const args = (json: string) => extractToolCalls(`<tool_call>${json}</tool_call>`, known).calls[0]?.function.arguments;
+
+  it('keeps a raw newline, carriage return or tab as the character it is', () => {
+    const content = 'if x:\r\n\tprint(x, "}")\n';
+    const raw = content.replaceAll('"', '\\"');
+    expect(args(`{"name":"write_file","arguments":{"path":"a.py","content":"${raw}"}}`)).toEqual({
+      path: 'a.py',
+      content,
+    });
+  });
+  it('leaves an escaped newline beside a raw one as it was written', () => {
+    expect(args('{"name":"write_file","arguments":{"path":"a.py","content":"a\\nb\nc\\\\n"}}')).toEqual({
+      path: 'a.py',
+      content: 'a\nb\nc\\n',
+    });
+  });
+  it('keeps the backslash of a shell line continuation', () => {
+    expect(args('{"name":"run_command","arguments":{"command":"echo a \\\n  b"}}')).toEqual({
+      command: 'echo a \\\n  b',
+    });
+  });
+});
+
 describe('extractToolCalls reads calls inside an OpenAI-shaped wrapper', () => {
   const readA = { function: { name: 'read_file', arguments: { path: 'a.ts' } } };
   const readB = { function: { name: 'read_file', arguments: { path: 'b.ts' } } };
