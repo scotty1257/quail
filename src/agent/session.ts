@@ -176,6 +176,11 @@ export interface SessionInit {
    * saved before quail kept it.
    */
   egress?: string | null;
+  /**
+   * The folder the saved messages' calls ran in, when the conversation goes on in another: the project, for a worktree
+   * of it. Judged from the worktree, a file read in the project counted as one outside it, from then on.
+   */
+  savedIn?: string;
   /** The pinned facts and summary a saved session carried (see saveSession); absent for one saved before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
@@ -426,7 +431,8 @@ export class Session {
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     const { messages, summary } = this.conversation.view;
-    this.egress.resume(messages, { cwd: o.cwd, tools: this.tools, saved: o.egress, viewer3d: this.viewer3d });
+    const ranIn = o.savedIn ?? o.cwd;
+    this.egress.resume(messages, { cwd: ranIn, tools: this.tools, saved: o.egress, viewer3d: this.viewer3d });
     const summarized = legacy || !!summary || messages.some((m) => m.content.includes('<conversation_summary>'));
     if (o.egress == null && summarized) this.egress.note(UNKNOWN_COMPACTED);
     // Code and work call the web tools themselves; automatic grounding is for ask and chat.

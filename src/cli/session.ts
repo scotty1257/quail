@@ -156,6 +156,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     cwd,
     model,
     ...savedConversation(resumed),
+    savedIn: worktree && resumed?.cwd === startedIn ? startedIn : undefined,
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
     drawsCards: !headlessRun,
   });

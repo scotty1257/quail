@@ -319,6 +319,19 @@ describe('quail -c', () => {
     expect(asked()).toEqual(['start here', 'go on', 'and on']);
   }, 60_000);
 
+  it('with --worktree, does not count what was read in the project as read outside it', async () => {
+    const { home, cwd } = dirs();
+    await repository(home, cwd);
+    const read = { function: { name: 'read_file', arguments: { path: join(realpathSync(cwd), 'a.txt') } } };
+    fake.script = [{ tool_calls: [read] }, { content: 'done' }];
+    await quail(home, cwd, ['code', '-m', 'small', '-p', 'read it']);
+    await send(home, cwd, ['code', '--worktree', '-c'], 'go on');
+    const db = new DatabaseSync(join(home, '.local', 'share', 'quail', 'quail.db'), { readOnly: true });
+    const saved = db.prepare('SELECT egress FROM sessions').all();
+    db.close();
+    expect(saved).toEqual([{ egress: '' }]);
+  }, 60_000);
+
   it('with the --worktree=name of an earlier one, carries on with what was said there', async () => {
     const { home, cwd } = dirs();
     await repository(home, cwd);

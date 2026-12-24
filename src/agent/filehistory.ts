@@ -158,7 +158,7 @@ class ProjectHistory implements FileHistory {
   }
 
   get saved() {
-    return this.cps?.list;
+    return this.cps?.saved;
   }
 
   get deleteRecoverable() {
@@ -205,7 +205,7 @@ class ProjectHistory implements FileHistory {
   cut(end: number) {
     // Checkpoints of dropped turns are kept, so /rewind can still put their files back, but they now point at the
     // cut: left pointing past it, a later /rewind would truncate a regrown conversation in the middle of a turn.
-    for (const cp of this.cps?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
+    for (const cp of this.saved ?? []) cp.messageCount = Math.min(cp.messageCount, end);
   }
 
   planRestore(cp: Checkpoint) {

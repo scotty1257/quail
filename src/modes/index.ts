@@ -765,6 +765,8 @@ export function createSession(o: {
   rules?: Partial<Rules>;
   /** The egress taint saved with a resumed session (see SessionInit.egress). */
   egress?: string | null;
+  /** Where the saved messages' calls ran, when that isn't `cwd` (see SessionInit.savedIn). */
+  savedIn?: string;
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
   pinned?: PinnedFacts;
   summary?: string;
@@ -960,6 +962,7 @@ export function createSession(o: {
     rules: o.rules,
     drawsCards: o.drawsCards,
     egress: o.egress,
+    savedIn: o.savedIn,
     pinned: o.pinned,
     summary: o.summary,
     compacted: o.compacted,

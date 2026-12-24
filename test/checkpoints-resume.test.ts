@@ -48,6 +48,27 @@ describe('checkpoints after /resume (#42)', () => {
     expect((await resumed.history.checkpoints()).map((c) => c.label)).toEqual(['real']);
   });
 
+  // `quail code --worktree -c`: each folder has a shadow repository of its own, and one can't restore the other's.
+  it('a turn in a worktree leaves the checkpoints of the project saved, and the other way round', async () => {
+    const project = tempDir('resume-cp-project');
+    const worktree = tempDir('resume-cp-worktree');
+    const first = createSession({ config: config(), mode: 'code', cwd: project, model: 'small' });
+    /** Takes the conversation up in `cwd`, returns the turns /rewind offers there, and goes on with one more. */
+    async function goOn(cwd: string, label: string): Promise<string[]> {
+      const s = createSession({ config: config(), mode: 'code', cwd, model: 'small', id: first.id });
+      const offered = (await s.history.checkpoints()).map((c) => c.label);
+      await s.history.startTurn(label, 0);
+      s.conversation.apply({ kind: 'append', messages: [{ role: 'user', kind: 'owner', content: label }] });
+      s.save();
+      return offered;
+    }
+    expect(await goOn(project, 'one')).toEqual([]);
+    expect(await goOn(worktree, 'two')).toEqual([]);
+    expect(await goOn(project, 'three')).toEqual(['one']);
+    expect(await goOn(worktree, 'four')).toEqual(['two']);
+    expect(await goOn(project, 'five')).toEqual(['one', 'three']);
+  });
+
   it('a /clear while the saved checkpoints are still being read keeps them out of the new conversation (#215)', async () => {
     const cwd = tempDir('resume-cp-clear');
     writeFileSync(join(cwd, 'a.txt'), 'a0\n');

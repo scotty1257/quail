@@ -185,6 +185,11 @@ export class Checkpoints {
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
   list: Checkpoint[] = [];
+  /**
+   * The conversation's saved checkpoints that this folder's repository doesn't hold. One that goes on in a worktree has
+   * the project's here, and the other way round: neither can restore the other's, and saving must not lose them.
+   */
+  private elsewhere: Checkpoint[] = [];
   /** How many conversations this project's session has started with /clear; resume() compares it to drop a stale read. */
   private conversations = 0;
 
@@ -708,26 +713,29 @@ export class Checkpoints {
   }
 
   /**
-   * Take over the checkpoints a resumed session saved (#42). Commits housekeeping has since deleted are dropped. The
-   * settled tree is not carried over: what changed since the last saved turn is compared with that turn's snapshot,
-   * so edits made while the session was closed are conflicts, never casualties.
+   * Take over the checkpoints a resumed session saved (#42). Those whose commits aren't here are only kept to be saved
+   * again (elsewhere). The settled tree is not carried over: what changed since the last saved turn is compared with
+   * that turn's snapshot, so edits made while the session was closed are conflicts, never casualties.
    */
   resume(saved: Checkpoint[]): Promise<void> {
     const conversation = this.conversations;
     return this.exclusive(async () => {
       if (!saved.length || !(await this.init())) return;
       const kept: Checkpoint[] = [];
+      const elsewhere: Checkpoint[] = [];
       for (const cp of saved) {
         try {
           await this.git(['cat-file', '-e', `${cp.sha}^{commit}`]);
           kept.push({ ...cp });
         } catch {
-          // gone with a repository housekeeping removed, or never there
+          // in the repository of another folder, or gone with one that housekeeping removed
+          elsewhere.push({ ...cp });
         }
       }
       // /clear came while the list was being read: these belong to the conversation it replaced.
       if (conversation !== this.conversations) return;
       this.list = kept;
+      this.elsewhere = elsewhere;
       this.settled = undefined;
       this.turnTree = undefined;
     });
@@ -742,6 +750,12 @@ export class Checkpoints {
   startConversation(): void {
     this.conversations += 1; // a resume still reading the old conversation's list must not write it back (resume)
     this.list = [];
+    this.elsewhere = [];
+  }
+
+  /** The checkpoints to save with the conversation: the ones to rewind to here, and those of other folders. */
+  get saved(): Checkpoint[] {
+    return this.elsewhere.length ? [...this.elsewhere, ...this.list] : this.list;
   }
 
   /** Resolves once the git work queued so far (a resume, a settle) is done. */
@@ -1366,6 +1380,7 @@ export class Checkpoints {
     this.turnTree = undefined;
     const dropped = this.list.filter((c) => c.time > cp.time);
     this.list = this.list.filter((c) => c.time <= cp.time);
+    this.elsewhere = this.elsewhere.filter((c) => c.time <= cp.time);
     await Promise.all(dropped.map((c) => rm(this.heldRecord(c), { force: true }).catch(() => {})));
     return { changed, untouched };
   }
