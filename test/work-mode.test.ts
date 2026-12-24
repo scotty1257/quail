@@ -307,7 +307,7 @@ describe('switching to and from work mode', () => {
     const switchSession = vi.fn();
     const notice = vi.fn();
     const s = { mode: 'work', messages: [], cwd: projectDir() };
-    const host = { s, busy: false, notice, switchSession } as unknown as SlashHost;
+    const host = { s, busy: () => false, notice, switchSession } as unknown as SlashHost;
     await runSlash('/work', host);
     expect(switchSession).not.toHaveBeenCalled();
     expect(notice).toHaveBeenCalledWith('Already in work mode', 'info');
@@ -344,7 +344,13 @@ describe('switching to and from work mode', () => {
     const code = createSession({ config: testConfig(), mode: 'code', cwd: projectDir(), skills: false });
     code.planMode = true;
     const notice = vi.fn();
-    const host = { s: code, busy: false, notice, switchSession: vi.fn(), rerender: vi.fn() } as unknown as SlashHost;
+    const host = {
+      s: code,
+      busy: () => false,
+      notice,
+      switchSession: vi.fn(),
+      rerender: vi.fn(),
+    } as unknown as SlashHost;
     await runSlash('/work', host);
     expect(notice).toHaveBeenCalledWith(expect.stringMatching(/^Work mode: .* Plan mode is off\.$/), 'ok');
 

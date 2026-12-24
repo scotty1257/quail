@@ -47,7 +47,8 @@ export async function fullscreenApp(fake: FakeOllama, o: { columns: number; rows
     models: { ...DEFAULTS.models, chat: 'small', code: 'small', fast: 'small', heavy: 'small' },
     ui: { ...DEFAULTS.ui, notify: false },
   };
-  const session = createSession({ config, mode, cwd: tempDir('small-terminal-cwd'), model: 'small' });
+  const cwd = tempDir('small-terminal-cwd');
+  const session = createSession({ config, mode, cwd, model: 'small' });
   const ink = render(createElement(App, { session, version: 'test', fullscreen: true }), {
     stdin,
     stdout,
@@ -62,6 +63,8 @@ export async function fullscreenApp(fake: FakeOllama, o: { columns: number; rows
   };
   await until(() => has(mode === 'code' ? 'Ask quail to build' : 'Message quail'), 'the prompt');
   return {
+    session,
+    cwd,
     screen,
     has,
     writes,

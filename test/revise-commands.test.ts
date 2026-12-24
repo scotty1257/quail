@@ -600,7 +600,7 @@ describe('/edit and /delete in the terminal', () => {
     const host: SlashHost & { send: typeof send } = {
       send,
       s,
-      busy: false,
+      busy: () => false,
       commands: helpList([]),
       notice: vi.fn(),
       md: vi.fn(),
@@ -708,7 +708,7 @@ describe('/edit and /delete in the terminal', () => {
 
   it('wait until quail is idle', async () => {
     const s = session();
-    const host = terminal(s, { busy: true });
+    const host = terminal(s, { busy: () => true });
     await runSlash('/edit', host);
     await runSlash('/delete', host);
     expect(host.notice).toHaveBeenCalledWith(

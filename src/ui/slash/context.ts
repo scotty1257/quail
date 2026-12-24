@@ -36,7 +36,11 @@ export interface SlashContext {
   arg: string;
   /** The trimmed arguments split on whitespace. */
   rest: string[];
-  busy: boolean;
+  /**
+   * Whether quail is working or follow-ups wait to start. Asked when it matters: a command can wait (for a shell part,
+   * a hook, the model's server), and a turn may have started since it was typed.
+   */
+  busy: () => boolean;
   /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   notice: Transcript['notice'];

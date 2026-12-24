@@ -15,6 +15,8 @@ export interface Followup {
   ownWords?: string;
   /** The slash command that wrote `text`: a search for it is planned from this, never from the text. */
   line?: string;
+  /** Paths in those words that aren't the owner's (StoredMessage.unread). */
+  unread?: string[];
   model?: string;
   think?: boolean;
   /** A `!cmd` typed while busy: run in the shell, not sent to the model. */
@@ -23,7 +25,8 @@ export interface Followup {
 
 /** The run options a follow-up carries into `runTurn`. */
 function turnOptions(f: Followup) {
-  return { display: f.display, images: f.images, ownWords: f.ownWords, line: f.line, model: f.model, think: f.think };
+  const { display, images, ownWords, unread, line, model, think } = f;
+  return { display, images, ownWords, unread, line, model, think };
 }
 
 const asTyped = (f: Followup): string => f.typed ?? f.display ?? f.text;

@@ -24,7 +24,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
   } as unknown as Session;
   const host: SlashHost = {
     s,
-    busy: false,
+    busy: () => false,
     commands: helpList([]),
     notice: vi.fn(),
     md: vi.fn(),

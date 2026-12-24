@@ -15,6 +15,7 @@ import { copyToClipboard } from './clipboard';
 import type { SelectItem } from './components';
 import type { ConflictChoice, ConflictOption } from './conflict';
 import { renderDiff } from './diffview';
+import type { Followup } from './followups';
 import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
@@ -53,7 +54,7 @@ export function commandHostFor(
   let session = h.s;
   const host: CommandHost = {
     session: () => session,
-    busy: () => h.busy,
+    busy: h.busy,
     commands: () => h.commands,
     say: (md) => h.md(md),
     notice: (text, tone) => h.notice(text, tone),
@@ -236,7 +237,12 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   // Keyword commands compare a trimmed word; free text (custom commands, /rename) gets `args` as typed.
   const arg = args.trim();
   const rest = arg ? arg.split(/\s+/) : [];
-  const { s, busy, notice } = host;
+  const { s, notice } = host;
+  /** Starts the turn a command's text makes, or queues it if quail is busy now, when the text is ready. */
+  const send = (run: Followup) => {
+    if (host.busy()) host.enqueue(run);
+    else void host.runTurn(run.text, run);
+  };
 
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
   // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
@@ -244,17 +250,11 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     const expanded = await expandCommand(customCmd, args, s.cwd);
     if (expanded.notice) notice(expanded.notice, 'warn');
     const { model, think } = customCmd;
-    const run = { text: expanded.text, display: line, typed: line, line, model, think };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
-    return;
+    return send({ text: expanded.text, display: line, typed: line, line, model, think });
   }
   const skill = slashSkill(cmd, s.cwd);
   if (skill) {
-    const run = { text: skillMessage(skill, args), display: line, typed: line, line };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
-    return;
+    return send({ text: skillMessage(skill, args), display: line, typed: line, line });
   }
   const prompt = await expandPromptCommand(line, mcpPromptCommands());
   if (prompt) {
@@ -262,14 +262,11 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
       notice(prompt.error, 'warn');
       return;
     }
-    const run = { text: prompt.text, display: line, typed: line, line };
-    if (busy) host.enqueue(run);
-    else void host.runTurn(run.text, run);
-    return;
+    return send({ text: prompt.text, display: line, typed: line, line });
   }
 
   const command = findCommand(cmd);
-  if (busy && command?.waitsForIdle) {
+  if (host.busy() && command?.waitsForIdle) {
     notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
     return;
   }

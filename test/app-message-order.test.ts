@@ -1,5 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Capture from '../src/memory/capture';
 import { FakeOllama, held } from './fake-ollama';
 import { fullscreenApp, until, wait } from './fullscreen-app';
 import { tempDir } from './helpers';
@@ -8,6 +9,20 @@ import { tempDir } from './helpers';
  * Messages sent one right after the other in the terminal app, the first of which takes a moment to ready: they reach
  * the model in the order they were sent.
  */
+
+/** Called as a turn of any app ends, just before the queued message after it is to start. */
+const turnEnds = vi.hoisted(() => ({ act: undefined as ((config: unknown) => void) | undefined }));
+vi.mock('../src/memory/capture', async (original) => {
+  const real = await original<typeof Capture>();
+  return {
+    ...real,
+    scheduleCapture: (...args: Parameters<typeof real.scheduleCapture>) => {
+      turnEnds.act?.(args[0]);
+      return real.scheduleCapture(...args);
+    },
+  };
+});
+
 const fake = new FakeOllama();
 let dir = '';
 beforeAll(async () => {
@@ -121,6 +136,74 @@ describe('messages sent one right after the other', { timeout: 30_000 }, () => {
       expect(Math.max(...asked.map((limit) => limit.ms))).toBeLessThanOrEqual(5000);
     } finally {
       a.release();
+      a.stop();
+    }
+  });
+});
+
+describe('what is sent in the moment between a turn and the queued message after it', { timeout: 30_000 }, () => {
+  afterEach(() => {
+    turnEnds.act = undefined;
+  });
+
+  it.each([
+    ['a message', 'third', 'third'],
+    ['a ! line', '!echo third', '! echo third'],
+    ['a custom command', '/later third', '/later third'],
+  ])('waits behind that one: %s', async (_what, line, queued) => {
+    mkdirSync(`${dir}/commands`, { recursive: true });
+    writeFileSync(`${dir}/commands/later.md`, 'Do this: $ARGUMENTS');
+    const first = held();
+    const second = held();
+    fake.responder = (req) => {
+      const asked = String(req.messages.at(-1)?.content);
+      return { content: 'Done.', until: asked.includes('second') ? second.until : first.until };
+    };
+    const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+    try {
+      await a.press('first\r');
+      await until(() => !!said('first'), 'the first message');
+      await a.press('second\r');
+      await until(() => a.has('queued: second'), 'the second to wait');
+      turnEnds.act = (config) => {
+        if (config !== a.session.config) return;
+        turnEnds.act = undefined;
+        void a.press(`${line}\r`);
+      };
+      first.release();
+      await until(() => a.has(`queued: ${queued}`), 'the third to wait');
+      await until(() => !!said('second'), 'the second message');
+      expect(said('second')).toEqual(['first', 'second']);
+      expect(a.has(`queued: ${queued}`)).toBe(true);
+      expect(said('third')).toBeUndefined();
+      second.release();
+      await until(() => !!said('third') || a.has('added to context'), 'the third');
+    } finally {
+      first.release();
+      second.release();
+      a.stop();
+    }
+  });
+
+  it('starts no second turn when a custom command is ready while another message is answered', async () => {
+    mkdirSync(`${dir}/commands`, { recursive: true });
+    writeFileSync(`${dir}/commands/slow.md`, 'Do !`until [ -f gate ]; do sleep 0.05; done; echo first`');
+    const answer = held();
+    fake.responder = () => ({ content: 'Done.', until: answer.until });
+    const a = await fullscreenApp(fake, { columns: 100, rows: 30 });
+    try {
+      await a.press('/slow\r');
+      await a.press('second\r');
+      await until(() => !!said('second'), 'the message');
+      writeFileSync(`${a.cwd}/gate`, '');
+      await until(() => a.has('queued: /slow'), 'the command to wait');
+      expect(said('first')).toBeUndefined();
+      answer.release();
+      await until(() => !!said('first'), 'the command');
+      expect(said('first')).toEqual(['second', 'first']);
+    } finally {
+      writeFileSync(`${a.cwd}/gate`, '');
+      answer.release();
       a.stop();
     }
   });

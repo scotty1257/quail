@@ -14,7 +14,7 @@ it.each([
   vi.mocked(copyToClipboard).mockReturnValue(took);
   const conversation = Conversation.load({ messages: [{ role: 'assistant', content: 'The answer.' }] });
   const notice = vi.fn();
-  await runSlash('/copy', { s: { conversation }, busy: false, notice } as unknown as SlashHost);
+  await runSlash('/copy', { s: { conversation }, busy: () => false, notice } as unknown as SlashHost);
   expect(copyToClipboard).toHaveBeenCalledWith('The answer.');
   expect(notice.mock.calls).toEqual([[said, 'ok']]);
 });

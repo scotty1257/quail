@@ -77,6 +77,8 @@ export function usePromptKeys(o: {
   fullscreen: boolean;
   /** Whether quail is working now, not as of the last frame: keys of one read come before the next. */
   isBusy: () => boolean;
+  /** Whether what is sent now has to join the queue: quail is working, or follow-ups wait (see app.tsx). */
+  mustQueue: () => boolean;
   phase: Phase;
   approval: PendingApproval | null;
   setApproval: (a: PendingApproval | null) => void;
@@ -130,7 +132,7 @@ export function usePromptKeys(o: {
     if (route.kind === 'shell') {
       const start = async () => {
         // Started, not awaited: what is sent while it runs joins the queue.
-        if (!o.isBusy()) guarded(() => o.runBang(route.cmd), o.failed);
+        if (!o.mustQueue()) guarded(() => o.runBang(route.cmd), o.failed);
         // A shell command typed while busy waits its turn and still runs in the shell.
         else if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
       };

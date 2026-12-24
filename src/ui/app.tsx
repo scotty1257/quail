@@ -203,9 +203,15 @@ export function App({
   // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(followups ?? new FollowupQueue());
   const [queued, setQueued] = useState<string[]>([]);
+  /**
+   * Whether what is sent now has to wait: for the work that runs, or behind the follow-ups that wait for it. A turn is
+   * over a moment before the next follow-up starts, and a message sent in that moment must not go in front of it.
+   */
+  const mustQueue = () => isBusy() || queue.current.length > 0;
   const enqueue = (f: Followup) => {
     queue.current.push(f);
     setQueued(queue.current.labels());
+    if (!isBusy()) drainQueue();
   };
   const recallQueued = () => {
     const back = queue.current.recall();
@@ -216,13 +222,15 @@ export function App({
   const [inOrder] = useState(oneAtATime);
   const exiting = useRef(false);
   /**
-   * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not while
-   * quail is leaving, which stops the turn too: what still waits is said on the way out (unsentNote).
+   * Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. Not when
+   * something else has started by then, which drains the queue as it ends: two turns at once would both write to the
+   * conversation. Nor while quail is leaving, which stops the turn too: what still waits is said on the way out
+   * (unsentNote).
    */
   const drainQueue = () => {
     if (!queue.current.length) return;
     setTimeout(() => {
-      if (exiting.current) return;
+      if (exiting.current || isBusy()) return;
       const failed = (message: string) => notice(`That failed: ${message}`, 'error');
       drainNext(queue.current, {
         turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
@@ -319,7 +327,7 @@ export function App({
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
     showViewer,
-    busy: isBusy(),
+    busy: mustQueue,
     commands,
     notice,
     md,
@@ -405,28 +413,29 @@ export function App({
    * or quail's briefing. A one-shot run that can't send it says why and exits with an error.
    */
   async function sendFirst(draft: Draft) {
-    const ready = await readyMessage(sessionRef.current, draft, TERMINAL);
-    if (!('refused' in ready)) {
-      const { text, display, images, ownWords, unread } = ready;
-      void runTurn(text, { display, images, ownWords, unread });
-      return sayNotAttached(ready);
-    }
-    notice(ready.refused, 'warn');
-    if (!oneShot) return;
+    if ((await send(draft)) || !oneShot) return;
     process.exitCode = 1;
     exit();
   }
 
-  /** Readying a message can wait for the model's server (an image), so the ones after it wait for it here. */
-  const submitMessage = (v: string, typed?: string) =>
+  /**
+   * Readies a message and starts it, or queues it. False when it is refused, which the user is told. Readying can wait
+   * for the model's server (an image), so the messages after it wait for it here.
+   */
+  const send = (draft: Draft) =>
     inOrder(async () => {
-      const ready = await readyMessage(sessionRef.current, { text: v, typed, own: {} }, TERMINAL);
-      if ('refused' in ready) return notice(ready.refused, 'warn');
-      const { text, display, images, ownWords } = ready;
-      if (isBusy()) enqueue({ text, display, typed: typed ?? v, images, ownWords });
-      else void runTurn(text, { display, images, ownWords });
+      const ready = await readyMessage(sessionRef.current, draft, TERMINAL);
+      if ('refused' in ready) {
+        notice(ready.refused, 'warn');
+        return false;
+      }
+      const { text, display, images, ownWords, unread } = ready;
+      if (mustQueue()) enqueue({ text, display, typed: draft.typed ?? draft.text, images, ownWords, unread });
+      else void runTurn(text, { display, images, ownWords, unread });
       sayNotAttached(ready);
+      return true;
     });
+  const submitMessage = async (v: string, typed?: string) => void (await send({ text: v, typed, own: {} }));
 
   /**
    * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
@@ -505,6 +514,7 @@ export function App({
     oneShot,
     fullscreen,
     isBusy,
+    mustQueue,
     phase,
     approval,
     setApproval,
