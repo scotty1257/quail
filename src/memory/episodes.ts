@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
-import { stripContext } from '../attachments';
+import type { StoredMessage } from '../agent/request';
+import { splitInput, stripContext } from '../attachments';
 import type { Config } from '../config';
 import { ftsQuery, getDb } from '../store/db';
 import { completeFast } from '../util/llm';
@@ -35,6 +36,15 @@ interface EpisodeSource {
   messages: readonly Message[];
 }
 
+/**
+ * A user message as the summary reads it. Text that was piped in is only mentioned: read as the user speaking, a letter
+ * that says "I am moving to Lisbon" would be recalled as the user's own move. The replies say what it was about.
+ */
+function sentByUser(m: Message): string {
+  const { owned, input } = splitInput((m as StoredMessage).ownWords ?? stripContext(m.content));
+  return input ? `${owned} (piped in text that is not shown here)`.trim() : owned;
+}
+
 const userTurns = (messages: readonly Message[]) =>
   messages.filter((m) => m.role === 'user' && !isHarnessMessage(m)).length;
 
@@ -46,9 +56,8 @@ export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Epi
   if (userTurns(s.messages) < MIN_USER_TURNS) return;
   const transcript = s.messages
     .filter((m) => (m.role === 'user' && !isHarnessMessage(m)) || (m.role === 'assistant' && m.content))
-    .map(
-      (m) =>
-        `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${(m.role === 'user' ? stripContext(m.content) : m.content).slice(0, 1500)}`,
+    .map((m) =>
+      m.role === 'user' ? `USER: ${sentByUser(m).slice(0, 1500)}` : `ASSISTANT: ${m.content.slice(0, 1500)}`,
     )
     .join('\n')
     .slice(-12000);

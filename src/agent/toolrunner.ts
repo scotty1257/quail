@@ -302,6 +302,11 @@ export class ToolRunner {
     let stopAfter = false;
     try {
       yield answer.start();
+      // Telling a client that the call starts can be what finds it gone (`| head -1`), which stops the turn.
+      if (opts.signal.aborted) {
+        yield answer.refuse(INTERRUPTED_BEFORE_RUN, 'interrupted');
+        return 'stop';
+      }
       started = Date.now();
       const ctx: ToolContext = {
         ...this.host.ctx(opts.signal, approvedPathFor(name, args, this.host.cwd, need.ask, tool)),

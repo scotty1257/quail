@@ -810,6 +810,7 @@ export function createSession(o: {
     s: Session,
     input: string,
     signal: AbortSignal,
+    typed: string,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'work') {
       // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
@@ -841,7 +842,7 @@ export function createSession(o: {
     }
     let context: string | undefined;
     if (s.mode === 'chat') {
-      s.turn.memories = await memoriesForPrompt(s.config, input);
+      s.turn.memories = await memoriesForPrompt(s.config, typed);
       context = chatContext(s, panes);
     } else {
       const about = profileForPrompt(s.mode);

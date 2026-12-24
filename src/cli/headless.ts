@@ -9,6 +9,7 @@ import { takeDbRecovery } from '../store/db';
 import { theme } from '../style';
 import type { ToolResult } from '../tools/registry';
 import { onClosedPipe } from './closedpipe';
+import { nothingToSend } from './draft';
 import { fail } from './fail';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
@@ -19,7 +20,7 @@ export type OutputFormat = 'text' | 'json' | 'stream-json';
  * would show as notices, runs one turn, and then runs the shutdown steps whatever happened.
  */
 export async function runHeadless(session: Session, message: Draft, format: OutputFormat) {
-  if (!message.text) fail('Nothing to do: pass a prompt to -p');
+  if (nothingToSend(message)) fail('Nothing to do: pass a prompt to -p');
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
   if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));

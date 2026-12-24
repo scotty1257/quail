@@ -1,6 +1,6 @@
 /** Commands about the session as a whole: switching mode, /resume, /copy, /export, /memory, /todos and /config. */
 import { advice } from '../../advice';
-import { stripContext } from '../../attachments';
+import { titleFrom } from '../../agent/revise';
 import { ensureConfigFile } from '../../config';
 import { runMemoryCommand } from '../../memory/commands';
 import { commandsDir, configPath, personaPath } from '../../paths';
@@ -43,7 +43,7 @@ export async function cmdResume(ctx: CommandContext) {
   const { host, cmd, arg } = ctx;
   const s = host.session();
   const notice = host.notice;
-  store.repairTitles(stripContext);
+  store.repairTitles(titleFrom);
   const sessions = store.describeSessions(
     (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
       (x) => x.id !== s.id,

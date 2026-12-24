@@ -89,7 +89,9 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
  * whose @mentions and image paths are read for it. It is stored because it can't be recovered from `content` (text from
  * a web page or a hook can survive stripContext). It is never set on text quail or a repository wrote (a custom
  * command, a skill, an MCP prompt, a briefing), and a message without it attaches nothing (fails closed). `unread` are
- * paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread.
+ * paths in `ownWords` that the owner didn't write: an edit of such text keeps them there unread. Piped text is in its
+ * <input> block in `ownWords`, also when the owner typed nothing and `content` is that text alone; typedWords leaves it
+ * out.
  *
  * `kind` stays out of the request too: the same bytes reach the model whether a message carries one or not.
  *

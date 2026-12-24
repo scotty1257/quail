@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { typedMessage } from './helpers';
 
 const client = vi.hoisted(() => ({
   embed: vi.fn(),
@@ -103,7 +104,7 @@ describe('suggesting memories at the end of a chat', () => {
   // about the user; injected into every later chat, they sent the model reading ~/.zshrc for a key.
   it('asks for facts about the person and skips technical details of the work', async () => {
     client.complete.mockResolvedValue('{"facts": []}');
-    await memory.suggestMemories(config(), [{ role: 'user', content: 'Add an NVIDIA provider; my key is in .zshrc' }]);
+    await memory.suggestMemories(config(), [typedMessage('Add an NVIDIA provider; my key is in .zshrc')]);
     const system = client.complete.mock.calls[0][1].messages[0].content as string;
     expect(system).toMatch(/who they are, a standing preference, a relationship, a routine, a goal/);
     // A long-running project the person names earns a memory; the details of the work on it never do.
@@ -118,8 +119,9 @@ describe('suggesting memories at the end of a chat', () => {
     client.complete.mockResolvedValue('{"facts": []}');
     const facts = Array.from({ length: 40 }, (_, i) => `- fact number ${i + 1} about something`).join('\n');
     const context = `<context>\nCurrent time: now\nWhat you remember about the user:\n${facts}\n</context>`;
+    const words = 'I always want metric units, I am a nurse in Leeds.';
     await memory.suggestMemories(config(), [
-      { role: 'user', content: `${context}\n\nI always want metric units, I am a nurse in Leeds.` },
+      typedMessage(words, `${context}\n\n${words}`),
       { role: 'assistant', content: 'Noted.' },
     ]);
     const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
@@ -131,7 +133,7 @@ describe('suggesting memories at the end of a chat', () => {
     client.complete.mockResolvedValue('{"facts": []}');
     await memory.suggestMemories(config(), [
       { role: 'user', content: '[automatic check] npm test failed: 3 tests broken' },
-      { role: 'user', content: 'I live in Leeds.' },
+      typedMessage('I live in Leeds.'),
     ]);
     const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
     expect(transcript).not.toContain('automatic check');

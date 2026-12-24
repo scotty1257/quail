@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { typedMessage } from './helpers';
 
 const client = vi.hoisted(() => ({
   embed: vi.fn(),
@@ -42,7 +43,7 @@ const session = (id: string, turns: number) => ({
   mode: 'chat',
   cwd: '/Users/me',
   messages: Array.from({ length: turns }, (_, i): Message[] => [
-    { role: 'user', content: `Question ${i + 1} about Kyoto` },
+    typedMessage(`Question ${i + 1} about Kyoto`),
     { role: 'assistant', content: 'An answer.' },
   ]).flat(),
 });

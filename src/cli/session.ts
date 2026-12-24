@@ -19,7 +19,7 @@ import { theme } from '../style';
 import { briefingPrompt } from '../today';
 import { killAllJobs } from '../tools/shell';
 import type { CliArgs } from './args';
-import { commandLineDraft } from './draft';
+import { commandLineDraft, nothingToSend } from './draft';
 import { fail } from './fail';
 import { type OutputFormat, runHeadless } from './headless';
 import { offerTrust, runInteractive } from './interactive';
@@ -166,7 +166,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (headlessRun) return runHeadless(session, message, format as OutputFormat);
   return runInteractive(session, {
     config,
-    prompt: message.text ? message : undefined,
+    prompt: nothingToSend(message) ? undefined : message,
     interactive: mode !== 'ask' && !today,
     inline: !!values.inline,
     worktree,

@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
+import type { StoredMessage } from '../src/agent/request';
 import { type Config, DEFAULTS } from '../src/config';
 
 /**
@@ -47,3 +48,11 @@ export function watchWrites(stdout: NodeJS.WriteStream, see: (text: string) => v
     return write(chunk, ...rest);
   }) as typeof stdout.write;
 }
+
+/** A message the owner typed, as a session stores it. */
+export const typedMessage = (words: string, content = words): StoredMessage => ({
+  role: 'user',
+  kind: 'owner',
+  content,
+  ownWords: words,
+});

@@ -6,6 +6,7 @@ import {
   notAttachedLine,
   noVisionNotice,
   outsideFolders,
+  pipedAlone,
   readImageMentions,
   skippedNote,
   splitInput,
@@ -46,7 +47,8 @@ export interface Draft {
   typed?: string;
   /**
    * Text that came with the owner's words but isn't theirs (what was piped into `quail ask`): sent after them in an
-   * <input> block, and nothing it names is read, now or on a retry (its paths go in `unread`).
+   * <input> block, or alone when they typed nothing (pipedAlone). Nothing it names is read, now or on a retry (its
+   * paths go in `unread`).
    */
   input?: string;
   /** Images (base64) that came with it: pasted, sent by a page, or kept by a retried or edited message. */
@@ -66,7 +68,10 @@ export interface PreparedMessage {
   display?: string;
   /** Base64 images: the ones it came with, then the ones it names. */
   images?: string[];
-  /** The message without what was attached, to keep for a retry (StoredMessage.ownWords); absent for quail's text. */
+  /**
+   * The message without what was attached, to keep for a retry (StoredMessage.ownWords); absent for quail's text. Piped
+   * text is in its <input> block here even when `text` is that text alone.
+   */
   ownWords?: string;
   /** Paths in `ownWords` that aren't the owner's, to keep for a retry (StoredMessage.unread); absent when none. */
   unread?: string[];
@@ -121,7 +126,7 @@ export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): Pr
     ? extractImages(value, cwd, rules, unread, refuses)
     : readImageMentions(value, cwd, rules, refuses, unread);
   const ownWords = att.text + kept + input;
-  const text = withAttached(ownWords, [...mentions.blocks, ...att.skipped.map(skippedNote)]);
+  const text = withAttached(pipedAlone(ownWords) ?? ownWords, [...mentions.blocks, ...att.skipped.map(skippedNote)]);
   const notAttached = notAttachedLine([...mentions.skipped, ...att.skipped]);
   const shown = mentions.files.length || att.images.length ? stripContext(text) : typed;
   const chips = attachmentChips(mentions.files, att.names);

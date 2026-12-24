@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { stripContext } from '../attachments';
+import { titleFrom } from '../agent/revise';
 import type { Config } from '../config';
 import * as store from '../store/db';
 import { theme } from '../style';
@@ -34,7 +34,7 @@ function sessions(args: string[]) {
     return d < 1 / 24 ? 'just now' : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`;
   };
   if (action === 'search' && !rest.length) fail('Usage: quail sessions search <words>');
-  store.repairTitles(stripContext);
+  store.repairTitles(titleFrom);
   if (action === 'list' || action === 'search' || /^\d+$/.test(action)) {
     // `search` always searches, even for a number; `list 5` and `sessions 5` limit the list, `list <words>` searches.
     const numeric = (w?: string) => w !== undefined && /^\d+$/.test(w);

@@ -314,6 +314,8 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
     o.timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), Math.min(o.timeoutMs, MAX_TIMER_MS));
   const onAbort = () => stop('abort');
   o.signal?.addEventListener('abort', onAbort, { once: true });
+  // A signal that fired before now tells its new listeners nothing.
+  if (o.signal?.aborted) onAbort();
   const done = () => {
     clearTimeout(timer);
     o.signal?.removeEventListener('abort', onAbort);

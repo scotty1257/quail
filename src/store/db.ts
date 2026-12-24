@@ -4,7 +4,6 @@ import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { searchableText, searchableToolText } from '../interaction/strip';
-import { firstMessageTitle } from '../interaction/text';
 import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
@@ -540,18 +539,17 @@ function parsePinnedJson(raw: string | null | undefined): PinnedFacts | undefine
 
 /**
  * Sessions saved before titles were cleaned were named after the raw first message (<context>, <git_status>,
- * <user_shell …>). Recompute those titles from the messages with `clean`; returns how many were fixed.
+ * <user_shell …>). Recompute those titles from the messages with `titleOf`; returns how many were fixed.
  */
-export function repairTitles(clean: (content: string) => string): number {
+export function repairTitles(titleOf: (messages: Message[]) => string | null): number {
   const rows = getDb().prepare(`SELECT id, messages FROM sessions WHERE title LIKE '<%'`).all() as {
     id: string;
     messages: string;
   }[];
   const update = getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`);
   for (const r of rows) {
-    // A session whose messages cannot be read has no first message to be named after.
-    const first = readMessages(r.messages)?.find((m) => m.role === 'user')?.content ?? '';
-    update.run(firstMessageTitle(clean(first)), r.id);
+    // A session whose messages cannot be read has no message to be named after.
+    update.run(titleOf(readMessages(r.messages) ?? []), r.id);
   }
   return rows.length;
 }

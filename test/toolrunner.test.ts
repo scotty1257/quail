@@ -94,9 +94,16 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
   });
   const runner = new ToolRunner(host);
   const asked: ApprovalRequest[] = [];
-  const run = async (name: string, args: Record<string, unknown>, answer: 'yes' | 'no' = 'yes') => {
+  /** Runs a call; `seen` hears each event as a client does, and may abort `turn`. */
+  const run = async (
+    name: string,
+    args: Record<string, unknown>,
+    answer: 'yes' | 'no' = 'yes',
+    seen: (ev: AgentEvent, turn: AbortController) => void = () => {},
+  ) => {
+    const turn = new AbortController();
     const opts: CallOptions = {
-      signal: new AbortController().signal,
+      signal: turn.signal,
       approve: async (r) => {
         asked.push(r);
         return answer;
@@ -109,6 +116,7 @@ function harness(tools: ToolDef[], o: { planMode?: boolean; auto?: boolean; deny
     let next = await gen.next();
     while (!next.done) {
       events.push(next.value);
+      seen(next.value, turn);
       next = await gen.next();
     }
     return { stopped: next.value === 'stop', events, result: messages.at(-1)?.content };
@@ -134,6 +142,22 @@ describe('ToolRunner', () => {
     expect(ran).toHaveLength(0);
     expect(r.result).toMatch(/declined/);
   });
+
+  // `quail code --auto -p "…" | head -1`: writing the event that says a call starts is what finds the reader gone.
+  it.each(['write', 'exec'] as const)(
+    'does not run a %s call when the turn stops as its start is told',
+    async (risk) => {
+      const { tool, ran } = probe('change', risk);
+      const h = harness([tool], { auto: true });
+      const r = await h.run('change', { path: 'a.txt' }, 'yes', (ev, turn) => {
+        if (ev.type === 'tool_start') turn.abort();
+      });
+      expect(ran).toHaveLength(0);
+      expect(r.stopped).toBe(true);
+      expect(r.result).toBe('Interrupted before it ran.');
+      expect(r.events.at(-1)).toMatchObject({ type: 'tool_end', result: { summary: 'interrupted' } });
+    },
+  );
 
   it('refuses a call a deny rule covers, in auto mode too, without asking or running it', async () => {
     const { tool, ran } = probe('change', 'write');

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { titleFrom } from '../src/agent/revise';
 import * as store from '../src/store/db';
 import { capturedUpto, setCapturedUpto } from '../src/store/memory';
 
@@ -822,7 +823,7 @@ describe('loading a session whose saved messages are damaged', () => {
   it('lists, describes and retitles damaged sessions without throwing', () => {
     store.getDb(tempDb());
     for (const [n, [, messages]] of DAMAGED.entries()) save(`bad${n}-0000`, { title: `<context> ${n}`, messages });
-    expect(() => store.repairTitles((content) => content.trim())).not.toThrow();
+    expect(() => store.repairTitles(titleFrom)).not.toThrow();
     const rows = store.describeSessions(store.listSessions(undefined, 50));
     expect(rows).toHaveLength(DAMAGED.length);
     // A title is only ever words: nothing that was not a message's text became one.

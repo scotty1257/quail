@@ -182,9 +182,10 @@ export function namedPaths(text: string): Set<string> {
 
 /** Where piped input (`curl page | quail ask "summarise"`) starts in a message: always after the owner's words. */
 const INPUT_MARK = '\n\n<input>\n';
+const INPUT_END = '\n</input>';
 
 /** `input` in the <input> block a message carries it in, after the owner's words. */
-export const inputBlock = (input: string) => `${INPUT_MARK}${input}\n</input>`;
+export const inputBlock = (input: string) => `${INPUT_MARK}${input}${INPUT_END}`;
 
 /**
  * A message split into the owner's typed words and the piped input after them, which is never read for mentions or
@@ -195,6 +196,24 @@ export const inputBlock = (input: string) => `${INPUT_MARK}${input}\n</input>`;
 export function splitInput(text: string): { owned: string; input: string } {
   const at = text.indexOf(INPUT_MARK);
   return at < 0 ? { owned: text, input: '' } : { owned: text.slice(0, at), input: text.slice(at) };
+}
+
+/**
+ * What the owner typed of a message, from the words stored with it (StoredMessage.ownWords): the only part that memory,
+ * the summaries it recalls and a title may take as said by them. Nothing for text that was piped in, and nothing for a
+ * message without stored words, which quail or a repository wrote (a briefing, a command file).
+ */
+export const typedWords = (ownWords: string | undefined): string =>
+  typeof ownWords === 'string' ? splitInput(ownWords).owned : '';
+
+/**
+ * The piped text of a message with nothing typed (`quail -p "" < question.txt`), or undefined when something was. That
+ * text is the whole message, so the model gets it without the <input> block. The stored words keep the block, which is
+ * how whatever looks back at the message, or sends it again, knows that nobody typed it.
+ */
+export function pipedAlone(ownWords: string): string | undefined {
+  if (!ownWords.startsWith(INPUT_MARK)) return undefined;
+  return ownWords.slice(INPUT_MARK.length, ownWords.endsWith(INPUT_END) ? -INPUT_END.length : undefined);
 }
 
 /** `@path` tokens in a message: what is before the `@`, and the path as written (writtenPath). */

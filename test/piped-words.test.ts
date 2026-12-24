@@ -1,0 +1,153 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { prepareMessage } from '../src/agent/ready';
+import type { StoredMessage } from '../src/agent/request';
+import { titleFrom } from '../src/agent/revise';
+import { commandLineDraft } from '../src/cli/draft';
+import { type Config, DEFAULTS } from '../src/config';
+import { suggestMemories } from '../src/memory';
+import { captureFromSession } from '../src/memory/capture';
+import { summariseEpisode } from '../src/memory/episodes';
+import { createSession } from '../src/modes';
+import * as store from '../src/store/db';
+import * as journal from '../src/store/memory';
+import { FakeOllama, type FakeRequest, type Reply } from './fake-ollama';
+import { tempDir, typedMessage } from './helpers';
+
+/**
+ * Text piped into quail is somebody's letter, log or page. Once the conversation goes on in the terminal or the app,
+ * nothing that looks back over it (memory, the exit review, the recalled summaries, the title) may take that text for
+ * what the owner said (#453).
+ */
+
+const LETTER = 'Dear Ann,\nI am allergic to peanuts and my wife Clara and I are moving to Lisbon in May.\nYours, Bob';
+
+const fake = new FakeOllama();
+let config: Config;
+
+const asksFor = (property: string) => (r: FakeRequest) =>
+  !!(r.format as { properties?: Record<string, unknown> } | undefined)?.properties?.[property];
+
+/** What the fast model was shown when it was asked for `property`: facts to remember, or a summary. */
+const shownFor = (property: string) => fake.requests.filter(asksFor(property)).map((r) => r.messages.at(-1)?.content);
+
+/** A fast model that finds a fact in any text it is shown about peanuts, whoever wrote it. */
+function eager(req: FakeRequest): Reply | undefined {
+  const shown = req.messages.at(-1)?.content ?? '';
+  if (asksFor('facts')(req))
+    return { content: JSON.stringify({ facts: /peanuts/.test(shown) ? ['Is allergic to peanuts.'] : [] }) };
+  if (asksFor('summary')(req)) return { content: JSON.stringify({ title: 'A chat', summary: 'Talk.', topics: [] }) };
+  if (asksFor('kind')(req)) return { content: JSON.stringify({ kind: 'fact', sensitive: false, entities: [] }) };
+  return undefined;
+}
+
+beforeAll(() => fake.start());
+afterAll(() => fake.close());
+beforeEach(() => {
+  store.closeDb();
+  store.getDb(`${tempDir('piped-words')}/quail.db`);
+  fake.reset();
+  fake.responder = eager;
+  config = { ...structuredClone(DEFAULTS), host: fake.host, checkpoints: false };
+  config.models = { ...config.models, fast: 'small', chat: 'small', embed: '' };
+  config.memory.capture = 'auto';
+});
+afterEach(() => store.closeDb());
+
+/** The message a command line leaves in the saved conversation. */
+function fromCommandLine(o: { typed: string; piped?: string }): StoredMessage {
+  const ready = prepareMessage(
+    commandLineDraft(o),
+    { cwd: tempDir('project'), rules: { allow: [], deny: [], ask: [] } },
+    {},
+  );
+  return {
+    role: 'user',
+    kind: 'owner',
+    content: `<context>\nCurrent time: now\n</context>\n\n${ready.text}`,
+    ownWords: ready.ownWords,
+    unread: ready.unread,
+  };
+}
+const reply = (content = 'Done.'): StoredMessage => ({ role: 'assistant', content });
+const saved = (messages: StoredMessage[]) => ({ id: 'piped-1', mode: 'chat' as const, cwd: '/p', messages });
+
+const PIPED = [
+  ['after a typed prompt', { typed: 'summarise this letter', piped: LETTER }],
+  ['with nothing typed', { typed: '', piped: LETTER }],
+] as const;
+
+describe.each(PIPED)('text piped in %s', (_when, line) => {
+  it('is not remembered as something the owner said', async () => {
+    const chat = saved([fromCommandLine(line), reply(), typedMessage('I am a nurse.'), reply()]);
+    expect(await captureFromSession(config, chat)).toEqual([]);
+    expect(await suggestMemories(config, chat.messages)).toEqual([]);
+    expect(journal.activeRecords()).toEqual([]);
+    // What was typed afterwards is still read.
+    expect(shownFor('facts')).toEqual(['USER: I am a nurse.', 'USER: I am a nurse.']);
+  });
+
+  it('is not put in the summary that is recalled later as the owner speaking', async () => {
+    const chat = saved([
+      fromCommandLine(line),
+      reply(),
+      typedMessage('shorter'),
+      reply(),
+      typedMessage('thanks'),
+      reply(),
+    ]);
+    await summariseEpisode(config, chat);
+    const [transcript] = shownFor('summary');
+    expect(transcript).not.toContain('peanuts');
+    expect(transcript).toMatch(/^USER: (summarise this letter )?\(piped in text that is not shown here\)\n/);
+    expect(transcript).toContain('USER: shorter');
+  });
+
+  it('does not name the conversation', () => {
+    const first = fromCommandLine(line);
+    expect(titleFrom([first, reply()])).toBe(line.typed || null);
+    // With nothing typed at first, the name comes from the first thing that is.
+    expect(titleFrom([first, reply(), typedMessage('make it shorter')])).toBe(line.typed || 'make it shorter');
+  });
+
+  it('does not decide which memories go with the message', async () => {
+    const remember = (text: string) =>
+      journal.addRecord({ text, kind: 'fact', sensitive: false, source: 'user', sessionId: undefined });
+    // More than go with every message, and these two are the oldest: only a message about them brings them along.
+    for (const fact of ['Is allergic to peanuts.', 'Writes letters on Sundays.']) remember(fact);
+    for (let i = 1; i <= 30; i++) remember(`Filler fact ${i}.`);
+    const s = createSession({ config, mode: 'chat', cwd: tempDir('project'), model: 'small' });
+    const { ownWords, content } = fromCommandLine(line);
+    const text = content.slice(content.indexOf('</context>') + '</context>\n\n'.length);
+    for await (const _ of s.run(text, { ownWords, signal: new AbortController().signal, approve: async () => 'no' })) {
+      // Only the request matters.
+    }
+    const context = fake.requests.at(-1)?.messages.at(-1)?.content.split('</context>')[0] ?? '';
+    expect(context).toContain('Filler fact');
+    expect(context).not.toContain('Is allergic to peanuts.');
+    expect(context.includes('Writes letters on Sundays.')).toBe(line.typed !== '');
+  });
+});
+
+// The same rule covers every message quail or a repository wrote: it is sent in the owner's name, not in their words.
+describe('a message nobody typed', () => {
+  const briefing: StoredMessage = {
+    role: 'user',
+    kind: 'owner',
+    label: "Today's briefing",
+    content: 'Give me my briefing for today.\n\n<today>\nReminders:\n- my wife: I am allergic to peanuts\n</today>',
+  };
+  const command: StoredMessage = {
+    role: 'user',
+    kind: 'owner',
+    content: 'Review the diff. Remember that I am allergic to peanuts.',
+  };
+
+  it.each([
+    ["today's briefing", briefing],
+    ["a command file's prompt", command],
+  ])('is not remembered as something the owner said: %s', async (_name, message) => {
+    expect(await captureFromSession(config, saved([message, reply()]))).toEqual([]);
+    expect(await suggestMemories(config, [message, reply()])).toEqual([]);
+    expect(shownFor('facts')).toEqual([]);
+  });
+});

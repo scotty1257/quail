@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { namedPaths, splitInput, stripContext } from '../attachments';
+import { namedPaths, pipedAlone, splitInput, stripContext } from '../attachments';
 import { firstMessageTitle } from '../interaction/text';
 import { traitsByName } from '../tools/registry';
 import { isHarnessMessage, isOwnerMessage } from './kind';
@@ -32,7 +32,7 @@ export interface UserTurn {
   number: number;
   /** Where the message is in the conversation's messages. */
   index: number;
-  /** What the owner typed, without the context quail put around it. */
+  /** What the owner sent, without the context quail put around it. */
   text: string;
   /** What a client shows for it (stripContext), when that differs from `text`. */
   shown?: string;
@@ -42,6 +42,11 @@ export interface UserTurn {
   own?: boolean;
   /** Paths in `text` that aren't the owner's. */
   unread?: string[];
+  /**
+   * The stored words, when `text` was piped in and nothing was typed: what a retry sends in place of `text`, so that it
+   * still counts as piped (pipedAlone).
+   */
+  piped?: string;
 }
 
 /**
@@ -55,15 +60,17 @@ export function userTurns(messages: readonly Message[], compactedTurns = 0): Use
     const number = compactedTurns + turns.length + 1;
     const { ownWords, unread } = m as StoredMessage;
     const shown = stripContext(m.content);
-    const own = typeof ownWords === 'string';
+    const alone = typeof ownWords === 'string' ? pipedAlone(ownWords) : undefined;
+    const own = typeof ownWords === 'string' && alone === undefined;
     turns.push({
       number,
       index,
-      text: own ? ownWords : shown,
+      text: alone ?? (own ? ownWords : shown),
       ...(own && shown !== ownWords ? { shown } : {}),
       ...(m.images?.length ? { images: m.images } : {}),
       ...(own ? { own } : {}),
       ...(unread?.length ? { unread } : {}),
+      ...(alone !== undefined ? { piped: ownWords } : {}),
     });
   });
   return turns;
@@ -189,7 +196,8 @@ export function planRevision(
   if (ask.action !== 'edit') {
     // The same message again: whoever's words it was, with the same paths left unread.
     const unread = turn.unread ?? [];
-    return { ok: true, action: ask.action, turn, later, text: turn.text, own: turn.own === true, unread };
+    const own = turn.own === true || turn.piped !== undefined;
+    return { ok: true, action: ask.action, turn, later, text: turn.piped ?? turn.text, own, unread };
   }
   const text = (ask.text ?? '').trim();
   return { ok: true, action: ask.action, turn, later, text, own: true, unread: notAdded(turn, text) };
@@ -262,13 +270,30 @@ export function touchedPlan(messages: readonly Message[]): boolean {
   return called(messages, (name) => traitsByName(name).touchesPlan);
 }
 
-/** The title a message's text gives a conversation (firstMessageTitle), without what quail added to the message. */
+/**
+ * The title a message's text gives a conversation (firstMessageTitle), without what quail added to the message or what
+ * was piped in with it: a letter's first line is not what the owner calls the conversation.
+ */
 export function titleFromText(text: string): string | null {
-  return firstMessageTitle(stripContext(text));
+  return firstMessageTitle(stripContext(splitInput(text).owned));
 }
 
-/** The title a conversation gets from its first message: what the owner typed, or its label for a prompt quail wrote. */
+/**
+ * The title a conversation gets from its first message that has one: what the owner typed, or the message's label for a
+ * prompt quail wrote. A picture or piped text sent with nothing typed has none, so a later message names it.
+ */
 export function titleFrom(messages: readonly Message[]): string | null {
-  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m));
-  return first ? titleFromText(shownText(first)) : null;
+  for (const m of messages) {
+    if (m.role !== 'user' || isHarnessMessage(m)) continue;
+    const title = titleFromText(titleSource(m));
+    if (title) return title;
+  }
+  return null;
+}
+
+/** The text a message names its conversation by: its label, else the owner's stored words, else what it holds. */
+function titleSource(m: Message): string {
+  const shown = shownText(m);
+  const { ownWords } = m as StoredMessage;
+  return shown === m.content && typeof ownWords === 'string' ? ownWords : shown;
 }

@@ -22,7 +22,7 @@ import * as journal from '../src/store/memory';
 import { memoryTool } from '../src/tools/personal';
 import { type ToolResult, toOllamaTool } from '../src/tools/registry';
 import { FakeOllama, type FakeRequest, type Reply } from './fake-ollama';
-import { tempDir, toolCtx } from './helpers';
+import { tempDir, toolCtx, typedMessage } from './helpers';
 
 /**
  * Issue #179: quail remembered nearly everything. In the owner's journal 26 of 27 memories came from automatic
@@ -103,7 +103,7 @@ const chat = (id: string, turns: [user: string, assistant: string][], mode = 'ch
   mode,
   cwd: tmpdir(),
   messages: turns.flatMap(([user, assistant]): Message[] => [
-    { role: 'user', content: user },
+    typedMessage(user),
     { role: 'assistant', content: assistant },
   ]),
 });
@@ -169,7 +169,7 @@ describe('the rule each saving path gives its model', () => {
   });
 
   it('is in the extraction prompt with two examples of what not to save, and stays short', async () => {
-    await memory.suggestMemories(config, [{ role: 'user', content: 'I am vegetarian.' }]);
+    await memory.suggestMemories(config, [typedMessage('I am vegetarian.')]);
     const system = extractions()[0].messages[0].content;
     expect(system).toContain(WORTH_SAVING);
     expect(system).toContain(`Never save ${NEVER_SAID}.`);
@@ -414,7 +414,7 @@ describe('automatic capture', () => {
   });
 
   it('keeps at most five facts from one capture, and offers at most eight for review at exit', async () => {
-    const ten: Message[] = [{ role: 'user', content: 'I want to tell you ten things about me.' }];
+    const ten: Message[] = [typedMessage('I want to tell you ten things about me.')];
     expect(await memory.suggestMemories(config, ten)).toHaveLength(8);
     expect(extractions().at(-1)?.messages[0].content).toMatch(/At most 8\./);
     expect(await captureFromSession(config, { id: 'many', mode: 'chat', cwd: tmpdir(), messages: ten })).toHaveLength(

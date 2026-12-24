@@ -83,12 +83,12 @@ describe('switching a session to another mode', () => {
 describe('title repair', () => {
   it('recomputes raw titles from the first message', async () => {
     const store = await import('../src/store/db');
-    const { stripContext } = await import('../src/attachments');
+    const { titleFrom } = await import('../src/agent/revise');
     store.saveSession({ id: 'cccc3333', mode: 'chat', model: 'm', title: '<context> Current time: now', cwd: '/x' }, [
       { role: 'user', content: '<context>\nCurrent time: now\n</context>\n\nplan my week' },
     ]);
-    expect(store.repairTitles(stripContext)).toBe(1);
+    expect(store.repairTitles(titleFrom)).toBe(1);
     expect(store.loadSession('cccc')?.title).toBe('plan my week');
-    expect(store.repairTitles(stripContext)).toBe(0);
+    expect(store.repairTitles(titleFrom)).toBe(0);
   });
 });

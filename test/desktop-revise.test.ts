@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { prepareMessage } from '../src/agent/ready';
+import { commandLineDraft } from '../src/cli/draft';
 import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/engine/hub';
 import { decodeFrame, type Frame } from '../src/engine/protocol/frames';
@@ -284,6 +286,37 @@ describe('session.revise', () => {
     ]);
     expect(a.texts()).not.toContain('three');
     expect(a.texts()).toContain('Retrying.');
+  });
+
+  it('retries text that was piped in with nothing typed as it was, and never names the conversation after it', async () => {
+    const letter = 'I am allergic to peanuts, see @notes.md';
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'notes.md'), 'the notes themselves');
+    const { text, ownWords, unread } = prepareMessage(
+      commandLineDraft({ typed: '', piped: letter }),
+      { cwd, rules: { allow: [], deny: [], ask: [] } },
+      {},
+    );
+    const stored = { role: 'user', kind: 'owner', content: text, ownWords, unread } as Message;
+    store.saveSession({ id: 'piped-alone', mode: 'chat', model: 'small', title: null, cwd }, [
+      stored,
+      { role: 'assistant', content: 'one' },
+    ]);
+    const a = client();
+    await a.result('session.open', { cwd, mode: 'chat', resume: 'piped-alone' });
+    fake.script = [{ content: 'one, again' }];
+    await a.result('session.revise', { sessionId: 'piped-alone', action: 'retry' });
+    await waitFor(() => a.texts().includes('one, again') && a.ended() > 0, 'the retried answer');
+
+    expect(a.userBlocks()).toEqual([[1, letter]]);
+    const sent = fake.requests.at(-1)?.messages.at(-1)?.content ?? '';
+    expect(sent.endsWith(`\n\n${letter}`)).toBe(true);
+    expect(sent).not.toContain('<input>');
+    const saved = store.loadSession('piped-alone');
+    expect(saved?.title).toBeNull();
+    expect(saved?.messages.find((m) => m.role === 'user')).toMatchObject({ ownWords, unread });
+    const titles = a.events().flatMap((f) => (f.controller?.kind === 'status.changed' ? [f.controller.title] : []));
+    expect(titles.filter(Boolean)).toEqual([]);
   });
 
   it('refuses with a sentence, and changes nothing', async () => {

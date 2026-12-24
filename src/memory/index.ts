@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
-import { stripContext } from '../attachments';
+import type { StoredMessage } from '../agent/request';
+import { typedWords } from '../attachments';
 import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
@@ -270,7 +271,11 @@ export async function matching(c: Config, query: string, k: number): Promise<sto
     .map(({ m: { id, text, created } }) => ({ id, text, created }));
 }
 
-/** Memories to put in the system prompt: everything when there are few, otherwise relevant + recent. */
+/**
+ * Memories to put in the message's context: everything when there are few, otherwise relevant + recent. `userText` is
+ * what the owner typed. A file piped in or attached would have every word of it looked up (3 seconds for 60,000), and
+ * a stranger's text would choose what quail recalls.
+ */
 export async function memoriesForPrompt(c: Config, userText: string): Promise<store.Memory[]> {
   const chosen = await chooseForPrompt(c, userText);
   // Use counts feed the Memory page (what quail actually leans on); a failure here must not cost the turn.
@@ -316,16 +321,17 @@ const suggestPrompt = (known: string, limit: number) =>
   ].join('\n');
 
 /**
- * What the person said about themselves, as the transcript the extraction model reads: their own messages only,
- * without the <context> block the harness puts in front, and of those only the part worth reading for this mode
- * (worthReading: in chat a statement about themselves, elsewhere only a request to remember). quail's replies are
+ * What the person said about themselves, as the transcript the extraction model reads: only what they typed (typedWords:
+ * not what quail put around it, not text piped in, not a briefing or a command file's prompt), and of that only the
+ * part worth reading for this mode (worthReading: in chat a statement about themselves, elsewhere only a request to
+ * remember). quail's replies are
  * left out on purpose: they repeat what it already remembers and what it looked up, and a model reading them saved
  * both as new facts.
  */
 function saidAboutSelf(messages: readonly Message[], mode: string): string[] {
   return messages
     .filter((m) => m.role === 'user' && !isHarnessMessage(m))
-    .flatMap((m) => worthReading(stripContext(m.content).trim(), mode) ?? []);
+    .flatMap((m) => worthReading(typedWords((m as StoredMessage).ownWords).trim(), mode) ?? []);
 }
 
 /**

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
+import { typedWords } from '../attachments';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -145,7 +146,13 @@ export interface SessionInit {
   tools: ToolDef[];
   systemPrompt: (s: Session) => string;
   /** Runs before each turn; may yield UI events and return extra context for the user message. */
-  beforeTurn?: (s: Session, input: string, signal: AbortSignal) => AsyncGenerator<AgentEvent, string | undefined>;
+  /** `typed` is what the owner typed of `input`; all of it for a prompt quail wrote, which stands for their words. */
+  beforeTurn?: (
+    s: Session,
+    input: string,
+    signal: AbortSignal,
+    typed: string,
+  ) => AsyncGenerator<AgentEvent, string | undefined>;
   id?: string;
   messages?: Message[];
   title?: string | null;
@@ -1126,7 +1133,8 @@ export class Session {
 
     let extra: string | undefined;
     if (this.beforeTurn) {
-      const gen = this.beforeTurn(this, input, opts.signal);
+      const typed = opts.ownWords === undefined ? input : typedWords(opts.ownWords);
+      const gen = this.beforeTurn(this, input, opts.signal, typed);
       for (;;) {
         const r = await gen.next();
         if (r.done) {

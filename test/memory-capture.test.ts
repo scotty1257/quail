@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { typedMessage } from './helpers';
 
 const client = vi.hoisted(() => ({
   embed: vi.fn(),
@@ -43,7 +44,7 @@ const chat = (id: string, ...userLines: string[]) => ({
   mode: 'chat' as const,
   cwd: tmpdir(),
   messages: userLines.flatMap((content): Message[] => [
-    { role: 'user', content },
+    typedMessage(content),
     { role: 'assistant', content: 'Noted.' },
   ]),
 });
@@ -107,7 +108,7 @@ describe('captureFromSession', () => {
     replies({ facts: [] });
     const s = chat('s2', 'I am a nurse.');
     await capture.captureFromSession(config(), s);
-    s.messages.push({ role: 'user', content: 'I also keep bees.' }, { role: 'assistant', content: 'Nice.' });
+    s.messages.push(typedMessage('I also keep bees.'), { role: 'assistant', content: 'Nice.' });
     await capture.captureFromSession(config(), s);
     const transcript = String(client.complete.mock.calls.at(-1)?.[1].messages[1].content);
     expect(transcript).toContain('I also keep bees.');
@@ -281,7 +282,7 @@ describe('scheduleCapture across /clear', () => {
     const s = clearable();
     capture.scheduleCapture(config(), s, vi.fn());
     s.clear();
-    s.messages = [{ role: 'user', content: 'I like jazz.' }];
+    s.messages = [typedMessage('I like jazz.')];
     await vi.advanceTimersByTimeAsync(30_000);
     const asked = client.complete.mock.calls
       .filter((c) => /what a personal assistant should remember/.test(String(c[1].messages[0].content)))
@@ -317,7 +318,7 @@ describe('scheduleCapture across a /clear that keeps the id', () => {
     expect(capture.captureScheduled('live')).toBe(false);
     expect(capture.captureScheduled('archived')).toBe(true);
     s.clear();
-    s.messages = [{ role: 'user', content: 'I like jazz.' }];
+    s.messages = [typedMessage('I like jazz.')];
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(journal.activeRecords().map((r) => [r.text, r.sessionId])).toEqual([

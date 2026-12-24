@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { editFeedback } from '../src/agent/feedback';
 import { DEFAULTS } from '../src/config';
 import { stopLspIn } from '../src/lsp';
@@ -45,11 +45,15 @@ describe('a language server that fails to start after an edit', () => {
     expect((await edit(folder(), 'a.ts')).notice).toMatch(/checks after edits are off/i);
   });
 
+  // The timers this edit starts are watched themselves. Counting the process's timers let one of vitest's own that
+  // ended meanwhile hide the one left running.
   it('leaves no time limit running, which would hold quail -p open after its answer', async () => {
-    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
-    const before = timers();
+    const started = vi.spyOn(globalThis, 'setTimeout');
+    onTestFinished(() => started.mockRestore());
     await edit(folder(), 'a.ts');
-    expect(timers()).toBeLessThanOrEqual(before);
+    const waits = started.mock.results.flatMap((r, i) => (started.mock.calls[i][1] === 8000 ? [r.value] : []));
+    expect(waits).toHaveLength(1);
+    expect(waits.filter((timer: NodeJS.Timeout) => timer.hasRef())).toEqual([]);
   });
 
   it('stays quiet for a file no language server is known for', async () => {

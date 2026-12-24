@@ -10,6 +10,7 @@ import {
   blockedByHook,
   type Session,
 } from '../agent/session';
+import { pipedAlone } from '../attachments';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { expandCommand, loadCommands, parseSlash } from '../custom/commands';
 import { ownCommands, ownHelp } from '../custom/owncommands';
@@ -1133,7 +1134,8 @@ export class SessionHost {
     const { session } = live;
     cancelCapture(session.id);
     const typedBefore = lastTyped(session);
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: label ?? text, ...optional({ line }) });
+    const shown = label ?? pipedAlone(text) ?? text;
+    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: shown, ...optional({ line }) });
     // The conversation's name from the moment its first message is sent. The save names it by the same rule, but no
     // client heard of that before the model's first step ended, and it sat in the list as untitled until then.
     const firstTitle = session.title === null ? titleFromText(label ?? text) : null;
