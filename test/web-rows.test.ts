@@ -961,6 +961,11 @@ describe('the cards of a turn', () => {
     expect(ids(adding, call('c2', 'calculate', sum(2)))).toEqual(['c1']);
   });
 
+  it('says in its row where a call checked the time, or only that it did', () => {
+    const verb = (label: string) => onlyCall(rows([tool({ id: 'n1', callId: 'n1', name: 'now', label })])).verb;
+    expect([verb('Tokyo'), verb('')]).toEqual(['Checked the time in', 'Checked the time']);
+  });
+
   it('gives no exact count in the row of a search that found at least so many', () => {
     const row = (summary: string, partial?: true) => {
       const card = { ...MATCHES, ...(partial ? { partial } : {}) } as CardDisplay;

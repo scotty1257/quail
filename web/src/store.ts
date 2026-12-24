@@ -235,7 +235,9 @@ function withCardOutput(s: ConversationState, callId: string, output: string): C
   const block = s.transcript.blocks.findLast((b) => b.kind === 'tool' && b.callId === callId);
   if (output === '' || block?.kind !== 'tool' || !block.card) return s.cardOutputs;
   if (cardPlacement(block.card, block.name) !== 'detail') return s.cardOutputs;
-  return trimOutputs({ ...s.cardOutputs, [block.id]: output });
+  // Taken out first: a key set again keeps its old place, and the oldest are the first to go.
+  const { [block.id]: _, ...others } = s.cardOutputs;
+  return trimOutputs({ ...others, [block.id]: output });
 }
 
 /** The most characters of output a conversation keeps for its cards; past it the oldest rows lose Show output. */

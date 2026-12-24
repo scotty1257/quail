@@ -347,6 +347,7 @@ describe("the line's summary, once the answer has arrived", () => {
 
   it('names another tool, with how many times it ran', () => {
     expect(activitySummary([tool('calculate', '2 + 2')])).toEqual({ text: 'Used calculate' });
+    expect(activitySummary([tool('now', 'Tokyo')])).toEqual({ text: 'Used now' });
     expect(activitySummary([search('a'), tool('memory', 'save'), tool('memory', 'save')])).toEqual({
       text: 'Searched the web, used memory 2 times',
     });
@@ -405,6 +406,7 @@ describe('the step the line names while the turn runs', () => {
   it('names another tool with what it was given, or alone when it was given nothing', () => {
     expect(currentStep([tool('calculate', '2 + 2', { state: 'running' })])).toBe('Calculating 2 + 2…');
     expect(currentStep([tool('now', '', { state: 'running' })])).toBe('Checking the time…');
+    expect(currentStep([tool('now', 'Tokyo', { state: 'running' })])).toBe('Checking the time in Tokyo…');
   });
 
   it('says quail is thinking while a thought streams and between steps, when the model is deciding what next', () => {

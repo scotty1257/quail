@@ -752,7 +752,8 @@ describe('tool rows, plan steps and thinking', () => {
   });
 
   it('words each tool as chat’s activity line does, and a tool it does not know as using it', () => {
-    const verbs = (name: string) => (['running', 'done', 'unrun'] as const).map((phase) => toolRowVerb(name, phase));
+    const verbs = (name: string) =>
+      (['running', 'done', 'unrun'] as const).map((phase) => toolRowVerb(name, phase, 'x'));
     expect(verbs('read_file')).toEqual(['Reading', 'Read', 'Read']);
     expect(verbs('grep')).toEqual(['Searching for', 'Searched for', 'Search for']);
     expect(verbs('run_command')).toEqual(['Running', 'Ran', 'Run']);
@@ -765,6 +766,14 @@ describe('tool rows, plan steps and thinking', () => {
       'Used github__create_issue',
       'Use github__create_issue',
     ]);
+  });
+
+  it('leads into what a tool acted on, and drops the word that did when nothing is named', () => {
+    const verbs = (label: string) =>
+      (['running', 'done', 'unrun'] as const).map((phase) => toolRowVerb('now', phase, label));
+    expect(verbs('Tokyo')).toEqual(['Checking the time in', 'Checked the time in', 'Check the time in']);
+    expect(verbs('')).toEqual(['Checking the time', 'Checked the time', 'Check the time']);
+    expect(toolRowVerb('grep', 'done', ' ')).toBe('Searched');
   });
 
   it('opens a row with the last output, a chevron and the full call', () => {

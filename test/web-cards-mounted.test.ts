@@ -176,6 +176,30 @@ describe('a card on the page', () => {
     }
   });
 
+  it('looks again when the box or what is in it changes size', async () => {
+    const watched = new Map<unknown, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly fire: () => void) {}
+        observe(el: unknown) {
+          watched.set(el, this.fire);
+        }
+        disconnect() {}
+      },
+    );
+    const node = await show({ kind: 'table', columns: [{ label: 'A' }], rows: [['x']] });
+    const box = node.querySelector('.card-table') as FakeNode;
+    for (const [el, scrollWidth] of [
+      [box, 500],
+      [box.querySelector('table'), 300],
+    ] as const) {
+      Object.assign(box, { scrollWidth, clientWidth: 300, scrollLeft: 0 });
+      await act(async () => watched.get(el)?.());
+      expect(box.hasAttribute('data-more')).toBe(scrollWidth === 500);
+    }
+  });
+
   it('lets the keyboard reach a calculation wider than its card, and keeps it there at the end', async () => {
     const node = await show({ kind: 'calc', lines: [{ expression: '1+1', result: '2' }] });
     const box = node.querySelector('.card-calc-expression') as FakeNode;

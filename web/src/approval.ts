@@ -401,7 +401,7 @@ export function keptWith(kept: ReadonlySet<string>, decisionId: string, keep: bo
 export function answeredAsk(block: Pick<Approval, 'tool' | 'label' | 'question'>): string | undefined {
   if (block.question) return block.question.text;
   if (block.tool === 'exit_plan') return undefined;
-  return `${toolRowVerb(block.tool, 'unrun')} ${block.label}`.trim();
+  return `${toolRowVerb(block.tool, 'unrun', block.label)} ${block.label}`.trim();
 }
 
 /**

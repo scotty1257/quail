@@ -358,6 +358,19 @@ describe('a path that opens in the Changes pane', () => {
     expect(changedFile('web/package.json', ['package.json'], '/work', 'any')).toBeUndefined();
   });
 
+  it('may start with ./, as gcc writes it', () => {
+    expect(changedFile('./src/a.ts', ['src/a.ts'], '/work')).toBe('src/a.ts');
+    expect(changedFile('./src/a.ts', ['web/src/a.ts'], '/work', 'any')).toBe('web/src/a.ts');
+    expect(changedFile('./a.ts', ['web/a.ts'], '/work', 'any')).toBeUndefined();
+    expect(changedFile('src/a.ts', ['./src/a.ts'], '/work')).toBe('src/a.ts');
+  });
+
+  it('is never the end of a changed file outside the project', () => {
+    expect(changedFile('src/a.ts', ['/tmp/src/a.ts'], '/work', 'any')).toBeUndefined();
+    expect(changedFile('src/a.ts', ['~/src/a.ts'], '/work', 'any')).toBeUndefined();
+    expect(changedFile('src/a.ts', ['/tmp/src/a.ts', 'web/src/a.ts'], '/work', 'any')).toBe('web/src/a.ts');
+  });
+
   it('may be the end of a changed path for a compiler, which can run in a folder of the project', () => {
     const of = (path: string, ...changed: string[]) => changedFile(path, changed, '/work', 'any');
     expect(of('src/index.ts', 'web/src/index.ts')).toBe('web/src/index.ts');
@@ -659,8 +672,21 @@ describe('the cards’ stylesheet', () => {
     expect(declared('.card-sort-name > svg', 'position')).toBe('absolute');
     expect(declared('.card-sort-name > svg', 'inset-inline')).toBe('var(--card-arrow-side)');
     expect(declared('.card-sort-button', '--card-arrow-side')).toBe('100% auto');
+    // Clear of the name on either side, and with that no wider than the padding it sits in.
+    expect(declared('.card-sort-name > svg', 'margin-inline')).toBe('var(--spacing-0-5)');
+    expect(declared('.card-sort-name > svg', 'width')).toBe('calc(var(--spacing-3) - var(--spacing-0-5))');
     expect(draw(STATES)).toMatch(/<span class="card-sort-name">State<svg/);
     expect(declared('.card-table [data-look="number"] > .card-sort-button', '--card-arrow-side')).toBe('auto 100%');
+  });
+
+  it('never cuts a search’s short count in its row to make room for the search', () => {
+    // Not for a failed search, whose detail is up to 80 characters of its error, nor without the sidebar, where the
+    // count has a line of its own: there each would push the row past its edge.
+    const shell = '.astryx-app-shell:has(.astryx-app-shell-sidenav)';
+    const search = '.tool[data-tool-kind="search"]';
+    expect(declared(`${shell} ${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBe('0');
+    expect(declared(`${search}:not(.tool-error) .tool-detail`, 'flex-shrink')).toBeUndefined();
+    expect(declared(`${shell} ${search} .tool-detail`, 'flex-shrink')).toBeUndefined();
   });
 
   it('fades the end of what scrolls sideways only while it is marked as having more', () => {
