@@ -11,6 +11,7 @@
 
 import { FitAddon, Ghostty, Terminal } from 'ghostty-web';
 import wasm from 'ghostty-web/ghostty-vt.wasm';
+import { pastedText } from './input';
 import { clearSequence, joinRows, type Row, selectedText } from './lines';
 import { addScrollbar, withoutOwnScrollbar } from './scrollbar';
 import type { TerminalColors } from './theme';
@@ -76,6 +77,7 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
   withoutOwnScrollbar(term);
   term.open(parent);
   const scrollbar = addScrollbar(term, parent);
+  takePastes(term, parent);
   return {
     write(data) {
       term.write(data);
@@ -163,6 +165,20 @@ export async function createEmulator(parent: HTMLElement, o: EmulatorOptions): P
       term.dispose();
     },
   };
+}
+
+/**
+ * Gives a paste to `term.paste`, which brackets it for a program that asked (zsh, vim), so its lines wait for Return.
+ * ghostty-web's own listener on the pane sends the clipboard's text bare, and each line break would run a command.
+ */
+function takePastes(term: Terminal, parent: HTMLElement): void {
+  const paste = (e: ClipboardEvent) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const text = pastedText(e.clipboardData?.getData('text/plain') ?? '');
+    if (text) term.paste(text);
+  };
+  parent.addEventListener('paste', paste, { capture: true });
 }
 
 /**

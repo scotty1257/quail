@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pastedText } from '../web/src/terminal/input';
 import { clearSequence, joinRows, selectedText } from '../web/src/terminal/lines';
 import { inTerminal } from './terminal-harness';
 
@@ -56,6 +57,26 @@ describe('clearSequence', () => {
   });
 });
 
+describe('pastedText', () => {
+  it('leaves text with several lines, tabs and any script as it is', () => {
+    expect(pastedText('touch a\n\techo "é 日本 👩‍👩‍👧"\n')).toBe('touch a\n\techo "é 日本 👩‍👩‍👧"\n');
+  });
+
+  it('takes out the code that ends a paste, however it is put together', () => {
+    expect(pastedText('safe\x1b[201~rm -rf x\n')).toBe('saferm -rf x\n');
+    expect(pastedText('a\x1b[20\x1b[201~1~b')).not.toContain('\x1b');
+    expect(pastedText('a\x9b201~b')).not.toContain('\x9b');
+  });
+
+  it('takes out the control characters a key would send', () => {
+    expect(pastedText('a\x00\x03\x04\x08\x15\x1b\x7f\x85b')).toBe('ab');
+  });
+
+  it('makes a Windows or an old Mac line ending one line break', () => {
+    expect(pastedText('a\r\nb\rc')).toBe('a\nb\nc');
+  });
+});
+
 /* These run the real emulator and the real ghostty WASM in a hidden Electron window (test/terminal-harness.ts). */
 describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', () => {
   it('⌘K clears the scrollback and leaves the line being typed at the top', async () => {
@@ -76,7 +97,6 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
 
   it('leaves room for the scrollbar beside the last column, before and after there is scrollback', async () => {
     const got = await inTerminal(`
-      const box = document.getElementById('t');
       const canvas = box.querySelector('canvas');
       const bar = () => box.querySelector('.terminal-scrollbar').getBoundingClientRect();
       const right = () => canvas.getBoundingClientRect().right;
@@ -106,7 +126,6 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     const got = await inTerminal(`
       for (let i = 0; i < 200; i++) emu.write('line ' + i + '\\r\\n');
       await wait();
-      const box = document.getElementById('t');
       const canvas = box.querySelector('canvas');
       const bar = box.querySelector('.terminal-scrollbar');
       const thumbTop = () => bar.firstElementChild.getBoundingClientRect().top;
@@ -161,15 +180,37 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     expect(got.lines).toEqual([got.words, 'y'.repeat(got.cols), 'next']);
   }, 60_000);
 
+  it('brackets a paste for a program that asked, once, and sends it as it is to one that did not', async () => {
+    const got = await inTerminal(`
+      const paste = (text, target = box) => {
+        sent.length = 0;
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+        const e = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+        target.dispatchEvent(e);
+        return { sent: [...sent], prevented: e.defaultPrevented };
+      };
+      const plain = paste('one\\ntwo\\n');
+      emu.write('\\x1b[?2004h');
+      const bracketed = paste('one\\ntwo\\n');
+      const breakout = paste('one\\x1b[201~\\ntwo\\n');
+      const hiddenField = paste('one\\ntwo', box.querySelector('textarea'));
+      return { plain, bracketed, breakout, hiddenField, nothing: paste('\\x1b').sent };
+    `);
+    expect(got.plain).toEqual({ sent: ['one\ntwo\n'], prevented: true });
+    expect(got.bracketed).toEqual({ sent: ['\x1b[200~one\ntwo\n\x1b[201~'], prevented: true });
+    expect(got.breakout.sent).toEqual(['\x1b[200~one\ntwo\n\x1b[201~']);
+    expect(got.hiddenField.sent).toEqual(['\x1b[200~one\ntwo\x1b[201~']);
+    expect(got.nothing).toEqual([]);
+  }, 60_000);
+
   it("sends the shell its own keys only, and leaves the app's to the menu", async () => {
     const got = await inTerminal(`
-      const sent = [];
-      emu.onData((d) => sent.push(d));
       emu.onKey((e) => ({ p: 'pane', a: 'app' })[e.key] ?? 'shell');
       const press = (key, code) => {
         sent.length = 0;
         const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true });
-        document.getElementById('t').dispatchEvent(e);
+        box.dispatchEvent(e);
         return { sent: sent.join(''), prevented: e.defaultPrevented };
       };
       return { pane: press('p', 'KeyP'), app: press('a', 'KeyA'), shell: press('c', 'KeyC') };

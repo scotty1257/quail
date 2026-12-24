@@ -65,17 +65,24 @@ app.whenReady().then(async () => {
 }
 
 /**
- * Runs web/src/terminal/emulator.ts, the real one with the real ghostty WASM: `script` runs in the page with `emu` and
- * `size` (its columns and rows).
+ * Runs web/src/terminal/emulator.ts, the real one with the real ghostty WASM: `script` runs in the page with `emu`,
+ * `size` (its columns and rows), `box` (its element) and `sent`, what it has sent the shell so far. The page's
+ * clipboard is a stub that records into `copies`: a test must never touch the clipboard of the Mac it runs on.
  */
 export function inTerminal(script: string): Promise<any> {
   return inPage({
     entry: { entryPoints: ['web/src/terminal/emulator.ts'] },
     body: '<div id=t style="width:640px;height:400px"></div>',
     script: `
+    const copies = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => void copies.push(text) } });
+    document.execCommand = (command) => void copies.push('execCommand ' + command);
     const c = { foreground: '#000000', background: '#ffffff', cursor: '#000000', cursorAccent: '#ffffff', selectionBackground: '#cccccc', selectionForeground: '#000000' };
-    const emu = await T.createEmulator(document.getElementById('t'), { colors: c, fontFamily: 'Menlo', fontSize: 13 });
+    const box = document.getElementById('t');
+    const emu = await T.createEmulator(box, { colors: c, fontFamily: 'Menlo', fontSize: 13 });
     const size = emu.fit();
+    const sent = [];
+    emu.onData((data) => sent.push(data));
     ${script}`,
   });
 }
