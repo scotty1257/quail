@@ -186,6 +186,15 @@ describe('saving a fact when the fast model names a wrong candidate', () => {
 });
 
 describe('telling two facts apart when a symbol changes their meaning', () => {
+  it('takes one fact in two spellings of its accents for the same, but not one without them', async () => {
+    client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');
+    const c = config();
+    const jose = await saveId(c, 'Has a brother named José.');
+    expect(await saveId(c, 'Has a brother named José.'.normalize('NFD'))).toBe(jose);
+    expect(await saveId(c, 'Has a brother named Jose.'.normalize('NFD'))).not.toBe(jose);
+    expect(store.allMemories().map((m) => m.text)).toContain('Has a brother named José.');
+  });
+
   it('keeps C# apart from C', async () => {
     client.embed.mockResolvedValue([[1, 0, 0]]);
     client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');

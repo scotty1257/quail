@@ -463,7 +463,8 @@ export interface MarkedPart {
 export function markedParts(text: string, words: string[]): MarkedPart[] {
   const unique = [...new Set(words.filter(Boolean).flatMap(writtenForms))].sort((a, b) => b.length - a.length);
   if (!unique.length) return [{ text, mark: false }];
-  const pattern = new RegExp(unique.map(literally).join('|'), 'giu');
+  // And what belongs to the last letter found: an accent stored after its letter, the rest of a Korean syllable.
+  const pattern = new RegExp(`(?:${unique.map(literally).join('|')})[\\p{M}\\u1160-\\u11ff]*`, 'giu');
   const parts: MarkedPart[] = [];
   let from = 0;
   for (const match of text.matchAll(pattern)) {

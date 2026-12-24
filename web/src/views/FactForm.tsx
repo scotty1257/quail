@@ -1,7 +1,8 @@
 import { Button } from '@astryxdesign/core/Button';
 import { TextArea } from '@astryxdesign/core/TextArea';
-import { type ReactNode, type RefObject, useEffect, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { MemoryRecord } from '../../../src/engine/protocol/results';
+import { DOUBLE_PRESS_MS } from '../questionfocus';
 import type { MemoryActions } from './Memory';
 import { ownPress, RisingBanner, RowForm, usePending } from './page';
 
@@ -54,12 +55,19 @@ export function FactForm({
   const [since, setSince] = useState<Since>();
   const [saving, runSave] = usePending();
   const gone = since !== undefined && since.kind !== 'changed';
+  /** When the form last said what became of the fact: Save means something else from then on. */
+  const saidAt = useRef(Number.NEGATIVE_INFINITY);
+  const say = (what: Since) => {
+    saidAt.current = performance.now();
+    setSince(what);
+  };
 
   const look = async () => {
     const now = await actions.now(memory.uid);
-    if (now.status !== 'active') return setSince({ kind: now.status === 'superseded' ? 'replaced' : 'forgotten' });
+    if (now.status !== 'active') return say({ kind: now.status === 'superseded' ? 'replaced' : 'forgotten' });
     setWas(now.text);
-    setSince((said) => (now.text === was ? stillThere(said) : { kind: 'changed', text: now.text }));
+    if (now.text === was) setSince(stillThere);
+    else say({ kind: 'changed', text: now.text });
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: once each time the fact leaves the list or is back in it.
   useEffect(() => {
@@ -70,7 +78,8 @@ export function FactForm({
 
   const save = () => {
     const words = text.trim();
-    if (!words) return;
+    // The second of two quick presses was made before the owner could read what the form says now.
+    if (!words || performance.now() - saidAt.current < DOUBLE_PRESS_MS) return;
     onError(undefined);
     const saved = runSave(async () => {
       try {

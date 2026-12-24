@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { embed, listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import * as store from '../store/db';
+import { folded } from '../store/match';
 import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
 import { completeFast } from '../util/llm';
@@ -80,7 +81,7 @@ function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number | undefined 
  * "C"), and so is a `.` or `,` between two digits ("7.5 kg" is not "75 kg"); other punctuation goes.
  */
 const norm = (s: string, name = '') =>
-  dropSubject(s.toLowerCase(), name)
+  dropSubject(folded(s), name)
     .replace(/[^\p{L}\p{N} #+.,]|(?<!\d)[.,]|[.,](?!\d)/gu, '')
     .replace(/\s+/g, ' ')
     .trim();

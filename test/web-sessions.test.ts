@@ -734,6 +734,13 @@ describe('grouping by project', () => {
 });
 
 describe('a search’s words, marked', () => {
+  it('marks whole letters, whose accent may be stored after them', () => {
+    const marked = (text: string, words: string) =>
+      markedParts(text.normalize('NFD'), searchWords(words)).flatMap((p) => (p.mark ? [p.text.normalize('NFC')] : []));
+    expect(marked('The café opens', 'cafe')).toEqual(['café']);
+    expect(marked('한국어 수업', '하')).toEqual(['한']);
+  });
+
   it('splits a text into its parts, the words marked wherever they are, in any case', () => {
     expect(markedParts('Fix the Parser, then the parser tests', ['parser'])).toEqual([
       { text: 'Fix the ', mark: false },

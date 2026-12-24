@@ -4,6 +4,8 @@
  * (src/memory/index.ts), because shared words alone can't tell "prefers tea to coffee" from its opposite.
  */
 
+import { folded } from '../store/match';
+
 /** Words whose presence changes nothing: "Is willing to travel" and "Willing to travel" say the same. */
 const ARTICLES = new Set(['a', 'an', 'the', 'is', 'are', 'am']);
 
@@ -23,7 +25,7 @@ const FRAME_WORDS = stems('has have had own use like love enjoy prefer want need
 
 /** Remove a leading "the user", "user" or the user's own name (taken literally, never as a pattern). */
 export function dropSubject(s: string, name: string): string {
-  const prefixes = ['the user', 'user', ...(name ? [name.toLowerCase()] : [])];
+  const prefixes = ['the user', 'user', ...(name ? [folded(name)] : [])];
   for (const p of prefixes) {
     const m = s.startsWith(p) ? /^\s+/.exec(s.slice(p.length)) : null;
     if (m) return s.slice(p.length + m[0].length);
@@ -36,7 +38,7 @@ export function dropSubject(s: string, name: string): string {
  * a word are kept, so "C#" is not "C" and "7.5" is not "75".
  */
 function words(text: string, name: string): string[] {
-  const tokens = dropSubject(text.toLowerCase(), name).match(/[\p{L}\p{N}#+]+(?:[.,'’][\p{L}\p{N}#+]+)*/gu) ?? [];
+  const tokens = dropSubject(folded(text), name).match(/[\p{L}\p{N}#+]+(?:[.,'’][\p{L}\p{N}#+]+)*/gu) ?? [];
   return tokens.map((t) => stem(t.replace(/['’]s$/, ''))).filter((t) => !ARTICLES.has(t));
 }
 

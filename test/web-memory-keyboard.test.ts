@@ -14,8 +14,17 @@ let MemoryPage: typeof import('../web/src/views/Memory').MemoryPage;
 beforeAll(async () => {
   ({ MemoryPage } = await import('../web/src/views/Memory'));
 });
-afterEach(() => page.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  return page.close();
+});
 afterAll(() => vi.unstubAllGlobals());
+
+/** Lets the owner read what the page says: a press from now on is not the second of a double press. */
+function read() {
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + 1000);
+}
 
 const fact = (uid: string, text: string, kind = 'fact', created = 0) =>
   ({ uid, kind, text, source: 'user', created, sensitive: false, status: 'active' }) as unknown as MemoryRecord;
@@ -188,6 +197,7 @@ describe('Edit on a fact that changes on another device meanwhile', () => {
     // The row itself says so too, and the focus has not moved.
     expect(page.win.document.querySelectorAll('.row-title')[0].textContent).toContain('Likes coffee');
     expect(page.focused()).toBe('Save');
+    read();
     await page.submit();
     expect(state.facts[0].text).toBe('Likes green tea');
     expect(page.controls('Fact')).toHaveLength(0);
@@ -203,9 +213,26 @@ describe('Edit on a fact that changes on another device meanwhile', () => {
     elsewhere.edit('a', 'Likes coffee');
     await page.submit();
     elsewhere.edit('a', 'Likes cocoa');
+    read();
     await page.submit();
     expect(state.facts[0].text).toBe('Likes cocoa');
     expect(page.text()).toContain('It now says “Likes cocoa”.');
+  });
+
+  it.each(['edit', 'forget'] as const)('does not take the second of two quick presses for it (%s)', async (what) => {
+    const { request, state, elsewhere } = engine(THREE());
+    await show(request);
+    await page.press('Edit', 0);
+    await type('Fact', 'Likes green tea');
+    elsewhere[what]('a', what === 'edit' ? 'Likes coffee' : 'deleted');
+    const left = state.facts;
+    await page.submit();
+    await page.submit();
+    expect(state.facts).toEqual(left);
+    expect(typed('Fact')).toBe('Likes green tea');
+    read();
+    await page.submit();
+    expect(state.facts.map((f) => f.text)).toContain('Likes green tea');
   });
 
   it('does not take the rest of a double click, or of a held Enter, for the second Save', async () => {
@@ -277,6 +304,7 @@ describe('Edit on a fact that is forgotten on another device meanwhile', () => {
       expect(page.text()).toContain(said);
       // The row stays where it was, between its neighbours.
       expect(page.text()).toMatch(/Likes tea.*Lives in Porto.*Rides a bike/);
+      read();
       await page.press('Save as a new fact');
       page.controls('Fact')[0].focus();
       await page.submit();

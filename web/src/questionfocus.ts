@@ -45,8 +45,11 @@ export function useFocusAfterQuestion(promptId: string | undefined): () => void 
   }, [promptId]);
 }
 
-/** How long after a question was answered, or took another's place, a press may be the second of a double press. */
-const DOUBLE_PRESS_MS = 400;
+/**
+ * How long after a question was answered, or took another's place, or a form said something new, a press may be the
+ * second of a double press.
+ */
+export const DOUBLE_PRESS_MS = 400;
 
 /** When a question or an approval was last answered from this page, on the page's clock. */
 let answeredAt = Number.NEGATIVE_INFINITY;
