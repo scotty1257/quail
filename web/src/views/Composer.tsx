@@ -67,6 +67,7 @@ import {
   roomAround,
   scrollToShow,
 } from '../slashmenu';
+import { type StopTarget, sendStop } from '../stop';
 import { isKeyboardFold, watchKeyboardFold } from '../viewport';
 import { sayHere } from '../voice/say';
 import { stopSpeaking } from '../voice/speaker';
@@ -552,6 +553,7 @@ export function Composer({
   voice = false,
   talk,
   beforeSend,
+  stop = sessionId === undefined ? undefined : { sessionId },
 }: {
   connection: Pick<Connection, 'request'>;
   /** The composer's state, when the page shares it (a conversation's Edit fills it); else the composer makes its own. */
@@ -585,6 +587,8 @@ export function Composer({
   talk?: ReactNode;
   /** What sits just before Send: a conversation's context meter. */
   beforeSend?: ReactNode;
+  /** What Stop is for: the turn that runs now (stopOf). */
+  stop?: StopTarget;
 }): ReactNode {
   const say = (arg: string) => sayHere(arg, { voice, hush: stopSpeaking });
   const composer = useComposerController({ connection, onError, onDraftChange, say }, controller);
@@ -633,7 +637,7 @@ export function Composer({
   /** Stops the turn, and an Enter that waits: a stopped turn starts nothing after it. */
   function stopTurn() {
     composer.stopSending();
-    if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
+    if (stop) sendStop(request, stop).catch((e: Error) => onError(e.message));
   }
   // Escape stops the turn wherever the focus is, unless something nearer has a use for it: an open menu, a recording,
   // an open ``` block (where it frees Tab), the approval card (where it declines), or what the page names.

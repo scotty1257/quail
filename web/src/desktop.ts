@@ -6,8 +6,10 @@
  */
 
 import type { ComposerAsk } from './composerask';
+import type { Connection } from './connection';
 import type { Mode } from './pickers';
 import type { Route } from './router';
+import { type StopTarget, sendStop } from './stop';
 import type { ThemeChoice } from './themecolor';
 
 /** A folder opened in the app, with the mode it was opened in: Home and Projects offer these, newest first. */
@@ -272,6 +274,8 @@ export function desktopBridge(): DesktopBridge | undefined {
  * it offers.
  */
 export interface CommandView {
+  /** The Stop for what the open conversation is doing, read when the command arrives. */
+  stop?: StopTarget;
   /** The page the window shows: only home and a conversation have a message box. */
   page?: Route['page'];
   sessionId?: string;
@@ -290,6 +294,7 @@ export interface CommandView {
  * ask of the message box.
  */
 export interface CommandAction {
+  stop?: StopTarget;
   request?: [method: string, params: Record<string, unknown>];
   go?: Route;
   reveal?: string;
@@ -308,9 +313,7 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
   switch (c.kind) {
     case 'stop':
       // As the Stop button does: a stopped turn starts nothing after it, a message that waits for its pictures neither.
-      return view.sessionId
-        ? { request: ['turn.interrupt', { sessionId: view.sessionId }], composer: 'stopSending' }
-        : undefined;
+      return view.stop && { stop: view.stop, composer: 'stopSending' };
     case 'allowOnce':
       return view.allowHeld || view.tooSoon || asksQuestion(view) ? undefined : answerAction(view, 'yes');
     case 'decline':
@@ -382,6 +385,7 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   if (!action) return;
   const failed = (e: unknown) => h.fail(e instanceof Error ? e.message : String(e));
   if (action.request) h.request(...action.request).catch(failed);
+  if (action.stop) sendStop(h.request as Connection['request'], action.stop).catch(failed);
   if (action.go) h.go(action.go);
   // After `go`: on its way home the page has no box yet, so the ask is kept for the one home mounts.
   if (action.composer) h.composer(action.composer);

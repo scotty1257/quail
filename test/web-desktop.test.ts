@@ -137,10 +137,8 @@ describe('commandAction', () => {
   const view = { sessionId: 's1', cwd: '/work/app', pending };
 
   it('stops the open conversation, and a message that waits for its pictures', () => {
-    expect(commandAction({ kind: 'stop' }, view)).toEqual({
-      request: ['turn.interrupt', { sessionId: 's1' }],
-      composer: 'stopSending',
-    });
+    const stop = { sessionId: 's1', turnId: 't2', generation: 'g' };
+    expect(commandAction({ kind: 'stop' }, { ...view, stop })).toEqual({ stop, composer: 'stopSending' });
     expect(commandAction({ kind: 'stop' }, {})).toBeUndefined();
   });
 
@@ -251,7 +249,8 @@ describe('runCommand', () => {
 
   it("shows why a Stop, Allow Once or Decline the engine refused didn't happen", async () => {
     const { shown, h } = handlers({ request: () => Promise.reject(new Error('The conversation is closed.')) });
-    for (const kind of ['stop', 'allowOnce', 'decline'] as const) runCommand({ kind }, view, h);
+    const stopping = { ...view, stop: { sessionId: 's1' } };
+    for (const kind of ['stop', 'allowOnce', 'decline'] as const) runCommand({ kind }, stopping, h);
     await tick();
     expect(shown).toEqual([
       'The conversation is closed.',
@@ -263,7 +262,7 @@ describe('runCommand', () => {
   it('shows nothing when the command works, and goes where it says', async () => {
     const { shown, went, h } = handlers();
     runCommand({ kind: 'openFolder', path: '/Users/me/app' }, {}, h);
-    runCommand({ kind: 'stop' }, view, h);
+    runCommand({ kind: 'stop' }, { ...view, stop: { sessionId: 's1' } }, h);
     runCommand({ kind: 'settings' }, {}, h);
     await tick();
     expect(shown).toEqual([]);

@@ -367,7 +367,7 @@ export class SessionHost {
           frame.params.queue,
         );
       case 'turn.interrupt':
-        return this.interrupt(live);
+        return this.interrupt(live, frame.params.turnId);
       case 'session.setAuto':
         return this.setAuto(live, frame.params.auto);
       case 'decision.answer':
@@ -1020,7 +1020,15 @@ export class SessionHost {
     // Retry on a turn that is still going. Messages waiting in the queue are shown again for the same reason.
     const busy = live.turn !== undefined || live.working.size > 0;
     const holding = [
-      ...(busy ? [{ body: { controller: statusFrame(session, true) } }] : []),
+      // It names the running turn, as the frames that said so are not in the replay: a Stop there is for that turn.
+      ...(busy
+        ? [
+            {
+              ...(live.turn ? { turnId: live.turn.turnId } : {}),
+              body: { controller: statusFrame(session, true) },
+            },
+          ]
+        : []),
       ...(live.queue.length ? [{ body: { controller: queueFrame(live) } }] : []),
     ];
     // The call that is running and the decisions still waiting come last: a page that starts over from this replay has
@@ -1062,9 +1070,13 @@ export class SessionHost {
     if (live) this.emitEvent(live, undefined, { type: 'notice', text, tone: 'accent' });
   }
 
-  /** Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. */
-  private interrupt(live: Live): Served {
+  /**
+   * Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. A Stop
+   * that names a turn stops that one or nothing.
+   */
+  private interrupt(live: Live, turnId?: string): Served {
     const turn = live.turn;
+    if (turnId !== undefined && turn?.turnId !== turnId) return ok<'turn.interrupt'>({ interrupted: false });
     if (!turn && !live.working.size) return ok<'turn.interrupt'>({ interrupted: false });
     for (const stop of live.working.keys()) stop.abort();
     if (turn) {

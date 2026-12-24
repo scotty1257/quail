@@ -35,6 +35,7 @@ import { portSocket } from './portsocket';
 import { RECENT_LIMIT, recentItems, withActivity } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { savedStore, useSaved } from './saved';
+import { stopOf } from './stop';
 import { Conversations, isWorking } from './store';
 import { pageName, TabTitle } from './tabtitle';
 import { homeFolder, noteReported, subscribeHomeFolder } from './terminal/home';
@@ -426,8 +427,7 @@ function useDesktopWindow(
         runCommand(
           command,
           {
-            ...view.current,
-            allowHeld: allowHeld(),
+            ...commandView(view.current),
             tooSoon: command.kind === 'allowOnce' && !menuMayAllow(view.current.pending?.decisionId, performance.now()),
           },
           {
@@ -442,6 +442,13 @@ function useDesktopWindow(
       ),
     [],
   );
+}
+
+/** The view with what is read as a command arrives (CommandView says why). */
+function commandView(view: CommandView): CommandView {
+  const { sessionId } = view;
+  const stop = sessionId ? stopOf(sessionId, conversations.get(sessionId)) : undefined;
+  return { ...view, allowHeld: allowHeld(), stop };
 }
 
 /** A conversation's page, with why the page does not hear from it when it does not, and what it cannot say arrived. */

@@ -500,5 +500,11 @@ a conversation is saved or titled by its own turns, and the stdio helper never s
 sent however old it is, so the client knows when it was last saved. An id nothing is saved under adds no row. A list
 cut by `limit` keeps room for the newest three conversations however many are pinned.
 
+`turn.interrupt` takes an optional `turnId`, the turn the owner pressed Stop on, and `generation`, the engine that
+numbered it (as in `session.attach`). A Stop can arrive long after it was pressed. One that names another turn than the
+one running, or another engine, stops nothing and answers `interrupted: false`, so a client may send it again until it is
+answered. Without a `turnId` it stops whatever runs, as before; a client sends that for a command such as `/compact`,
+which is no turn. The `status.changed` that ends a rebuilt replay carries the running turn's `turnId`.
+
 Each row of `episodes.list` also says `saved`: whether the conversation it sums up is saved here. Memory keeps the
 summary of one that was deleted, and of one from another machine, so a client links only the saved ones.

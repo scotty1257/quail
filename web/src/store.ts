@@ -96,6 +96,10 @@ export interface ConversationState {
    * is doing. Gone once the reply or anything after it arrives.
    */
   draft?: Draft;
+  /** The id of the turn that runs now, for a Stop to name (stop.ts); undefined when none does, or only a command. */
+  running?: string;
+  /** The engine generation that numbers the turns, from the last open or attach reply. */
+  generation?: string;
   /** How the last turn ended, from its turn.ended; cleared when the next turn starts. */
   ended?: { turnId: string; outcome: 'done' | 'interrupted' | 'error' };
   /**
@@ -224,6 +228,7 @@ function foldFrame(s: ConversationState, f: EventFrame): ConversationState {
     stats: foldTurnStats(s.stats, f),
     awaiting: awaitingAfter(s, f),
     draft: draftAfter(s, f),
+    running: runningAfter(s, f),
     lastSeq: f.seq,
   };
   if (f.event?.type === 'tool_end') {
@@ -297,6 +302,18 @@ function draftAfter(s: ConversationState, f: EventFrame): Draft | undefined {
   if (f.event && (f.event.type === 'request' || ANSWERS_A_REQUEST.has(f.event.type))) return undefined;
   if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return undefined;
   return s.draft;
+}
+
+/**
+ * The running turn's id after this frame. A status that says a turn runs names it too, as a page that is sent a rebuilt
+ * conversation in the middle of a turn gets no turn.started for it (host.ts replayForReset).
+ */
+function runningAfter(s: ConversationState, f: EventFrame): string | undefined {
+  const c = f.controller;
+  if (c?.kind === 'turn.started') return c.turnId;
+  if (c?.kind === 'turn.ended') return undefined;
+  if (c?.kind === 'status.changed' && c.busy !== undefined) return c.busy ? (f.turnId ?? s.running) : undefined;
+  return s.running;
 }
 
 /** The frames that stream, many a second: the page draws what they changed once per frame (see Conversations.set). */
@@ -568,7 +585,7 @@ export class Conversations {
     // A page that still holds this conversation from an earlier engine (closed and reopened since) starts it over:
     // the new engine numbers its frames from 1, and applyFrame drops any at or below the old lastSeq.
     const otherEngine = this.generationChanged(sessionId, result);
-    this.noteGeneration(sessionId, result);
+    const engine = this.noteGeneration(sessionId, result);
     if (otherEngine) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       resetSentImages(sessionId, 'missed');
@@ -577,7 +594,7 @@ export class Conversations {
     if ('reset' in result && result.reset === true) this.rebuilding.add(sessionId);
     const known = otherEngine ? undefined : this.states.get(sessionId);
     const opened = known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result), ...mockupsFrom(result) };
-    this.set(sessionId, withPhase({ ...opened, caughtUp: false }, sessionId));
+    this.set(sessionId, withPhase({ ...opened, ...engine, caughtUp: false }, sessionId));
     this.follow(sessionId);
     // A resumed conversation's history follows the reply, and so does a running one's: the hub answers an open that
     // resumes it with its attach reply, which says nothing of `resumed`. A new conversation pays one round trip.
@@ -660,27 +677,31 @@ export class Conversations {
     return before !== undefined && typeof result.generation === 'string' && result.generation !== before;
   }
 
-  private noteGeneration(sessionId: string, result: Record<string, unknown>): void {
-    if (typeof result.generation === 'string') this.generations.set(sessionId, result.generation);
+  /** Notes the engine's generation in an open or attach reply, and gives it for the conversation's state. */
+  private noteGeneration(sessionId: string, { generation }: Record<string, unknown>): { generation?: string } {
+    if (typeof generation !== 'string') return {};
+    this.generations.set(sessionId, generation);
+    return { generation };
   }
 
   private attached(sessionId: string, result: Record<string, unknown>): void {
     this.stops.delete(sessionId);
     this.closed.delete(sessionId);
-    this.noteGeneration(sessionId, result);
+    const engine = this.noteGeneration(sessionId, result);
     const status = statusFrom(result);
     if (result.reset === true) {
       this.rebuilding.add(sessionId);
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
       // Frames were missed: no image can be tied to a replayed message by its number and words any more.
       resetSentImages(sessionId, 'missed');
-      const fresh = { ...emptyConversation(status), ...viewerFrom(result), ...mockupsFrom(result) };
+      const fresh = { ...emptyConversation(status), ...engine, ...viewerFrom(result), ...mockupsFrom(result) };
       this.set(sessionId, withPhase(fresh, sessionId));
     } else {
       const state = this.states.get(sessionId) ?? emptyConversation();
       const next = {
         ...state,
         status: { ...state.status, ...status },
+        ...engine,
         ...viewerFrom(result),
         ...mockupsFrom(result),
         caughtUp: false,

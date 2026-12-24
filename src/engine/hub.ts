@@ -398,6 +398,14 @@ export class SessionHub {
     if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
     if (frame.method === 'image.read') return this.sendImage(client, conversation.host, frame);
     if (frame.method === 'request.outcome') return this.tellOutcome(client, frame);
+    if (frame.method === 'turn.interrupt') {
+      // Every engine counts its turns from t1, so a Stop for a turn of an earlier one is for none of this one's.
+      const { generation } = frame.params;
+      if (generation !== undefined && generation !== conversation.generation) {
+        const result: MethodResult<'turn.interrupt'> = { interrupted: false };
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result });
+      }
+    }
     // Only the desktop app's own window may attach, with an @mention, what lies outside the folders quail may use.
     const sender = client.operator ? {} : { mentionRoots: this.roots };
     if (ONCE_METHODS.has(frame.method)) {

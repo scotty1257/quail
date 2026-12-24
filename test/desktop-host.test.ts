@@ -431,6 +431,16 @@ describe('session host', () => {
     expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
   });
 
+  it('stops nothing for an interrupt that names another turn', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'one two three', delayMs: 60 }];
+    await submit(sessionId, 'count');
+    const other = request('turn.interrupt', { sessionId, turnId: 't7' });
+    await host.handle(other);
+    expect(replyFor(other.requestId)).toMatchObject({ ok: true, result: { interrupted: false } });
+    expect(await waitForController('turn.ended')).toMatchObject({ turnId: 't1', outcome: 'done' });
+  });
+
   // An interrupt that lands while the model is answering makes the request throw; the turn was stopped, not broken.
   it.each([
     ['while the answer streams', { content: 'one two three four five six seven eight', delayMs: 40 }, 'agent' as const],

@@ -62,6 +62,7 @@ import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/eng
 import { type ComposerController, createComposer } from '../web/src/composing';
 import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
 import { sentImages } from '../web/src/sent';
+import { sendStop, stopOf } from '../web/src/stop';
 import { Conversations } from '../web/src/store';
 import { forgetUnsentOnSignOut, type UnsentStore, unsentStore } from '../web/src/unsent';
 
@@ -317,7 +318,7 @@ describe('a connection that drops around a message', () => {
     w.context();
     return w;
   }
-  const settled = () => new Promise((r) => setTimeout(r, 60));
+  const settled = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 
   it('does not offer a message for sending again when the engine took it', async () => {
     fake.script = [{ content: 'Hello.' }, { content: 'Hello again.' }];
@@ -539,25 +540,124 @@ describe('a connection that drops around a message', () => {
     expect(await waitFor(() => p.conversations.get(id)?.ended?.outcome, 'the turn to end')).toBe('done');
   });
 
-  it('keeps a Stop that arrives late from stopping the next turn', async () => {
-    fake.script = [
-      { content: 'One.', delayMs: 300 },
-      { content: 'Two.', delayMs: 300 },
-    ];
-    const p = page();
-    const id = await p.conversations.open({ cwd: project(), mode: 'chat' });
-    /** How the turn ended, once it has. */
-    const ending = (turnId: string) =>
-      waitFor(() => {
-        const ended = p.conversations.get(id)?.ended;
-        return ended?.turnId === turnId ? ended.outcome : undefined;
-      }, `${turnId} to end`);
-    await p.conversations.submit(id, 'one');
-    p.sockets[0].cutAt = { method: 'turn.interrupt', heard: false, lateMs: 450 };
-    await expect(p.connection.request('turn.interrupt', { sessionId: id })).rejects.toMatchObject({ code: 'offline' });
-    expect(await ending('t1')).toBe('done');
-    await p.conversations.submit(id, 'two');
-    expect(await ending('t2')).toBe('done');
+  describe('a Stop', () => {
+    /** Two messages, the second queued behind the first, on a page that is back only when `online` says so. */
+    async function twoTurns() {
+      fake.script = [
+        { content: 'One.', delayMs: 200 },
+        { content: 'Two.', delayMs: 900 },
+      ];
+      const late: (() => void)[] = [];
+      const w = await writing(page((_ms, fn) => late.push(fn)));
+      const ends: string[] = [];
+      hub.observe(({ frame }) => {
+        const c = frame.controller;
+        if (c?.kind === 'turn.ended') ends.push(`${c.turnId} ${c.outcome}`);
+      });
+      const asked = fake.requests.length;
+      await w.send('one');
+      await w.send('two');
+      await waitFor(() => w.at()?.running, 'the first turn on the page');
+      return {
+        ...w,
+        ends,
+        stop: () => sendStop(w.connection.request.bind(w.connection), stopOf(w.id, w.at())),
+        away: () => waitFor(() => (late.length ? 1 : undefined), 'the drop'),
+        online: () => {
+          for (const fn of late.splice(0)) fn();
+        },
+        second: () => waitFor(() => (fake.requests.length >= asked + 2 ? 1 : undefined), 'the second turn'),
+      };
+    }
+
+    it('pressed while offline stops the turn it was pressed for, never the one that runs when it goes', async () => {
+      const w = await twoTurns();
+      w.sockets[0].drop();
+      await w.away();
+      const stopped = w.stop();
+      await w.second();
+      w.online();
+      expect(await stopped).toBeUndefined();
+      await w.idle();
+      expect(w.ends).toEqual(['t1 done', 't2 done']);
+    });
+
+    it('that reaches the engine late, before the page is back, stops no later turn either', async () => {
+      const w = await twoTurns();
+      w.sockets[0].cutAt = { method: 'turn.interrupt', heard: false, lateMs: 600 };
+      const stopped = w.stop();
+      await w.second();
+      await settled(600);
+      w.online();
+      await stopped;
+      await w.idle();
+      expect(w.ends).toEqual(['t1 done', 't2 done']);
+    });
+
+    it('the connection lost is sent again, and the page says it waits until then', async () => {
+      fake.script = [{ content: 'A long answer.', delayMs: 3000 }];
+      const late: (() => void)[] = [];
+      const w = await writing(page((_ms, fn) => late.push(fn)));
+      await w.send('one');
+      await waitFor(() => w.at()?.running, 'the turn on the page');
+      w.sockets[0].cutAt = { method: 'turn.interrupt', heard: false };
+      const stopped = sendStop(w.connection.request.bind(w.connection), stopOf(w.id, w.at()));
+      await waitFor(() => (late.length ? 1 : undefined), 'the drop');
+      await settled();
+      expect(w.connection.unsure(w.id)).toEqual([{ stop: true, sent: true }]);
+      for (const fn of late.splice(0)) fn();
+      await stopped;
+      expect(w.connection.unsure(w.id)).toEqual([]);
+      await waitFor(() => (w.at()?.ended?.outcome === 'interrupted' ? 1 : undefined), 'the turn to stop');
+    });
+
+    it('for a turn of an engine that has restarted stops nothing, though the new one counts from t1 too', async () => {
+      const late: (() => void)[] = [];
+      fake.script = [{ content: 'One.', delayMs: 100 }];
+      const w = await writing(page((_ms, fn) => late.push(fn)));
+      await w.send('one');
+      await waitFor(() => w.at()?.running, 'the turn on the page');
+      const target = stopOf(w.id, w.at());
+      await w.idle();
+      w.sockets[0].drop();
+      await waitFor(() => (late.length ? 1 : undefined), 'the drop');
+      const stopped = sendStop(w.connection.request.bind(w.connection), target);
+      await newHub({});
+      fake.script = [{ content: 'Two.', delayMs: 600 }];
+      const laptop = page();
+      await laptop.conversations.attach(w.id);
+      await laptop.conversations.submit(w.id, 'two');
+      const again = await waitFor(() => laptop.conversations.get(w.id)?.running, 'the new engine’s turn');
+      expect(again).toBe(target.turnId);
+      for (const fn of late.splice(0)) fn();
+      await stopped;
+      const ended = await waitFor(() => laptop.conversations.get(w.id)?.ended, 'the turn to end');
+      expect(ended).toEqual({ turnId: again, outcome: 'done' });
+    });
+
+    it('names the running turn on a page that was sent a rebuilt conversation in the middle of it', async () => {
+      await newHub({ eventBuffer: 5 });
+      fake.script = [
+        { content: 'A first answer, of a good many words, to fill the hub.' },
+        { content: 'Two.', delayMs: 800 },
+      ];
+      const laptop = await writing();
+      await laptop.send('one');
+      await waitFor(() => (laptop.at()?.ended ? 1 : undefined), 'the first turn');
+      await laptop.send('two');
+      const running = await waitFor(() => laptop.at()?.running, 'the second turn');
+      const phone = page();
+      await phone.conversations.attach(laptop.id);
+      await waitFor(() => (phone.conversations.caughtUp(laptop.id) ? 1 : undefined), 'caught up');
+      expect(phone.conversations.resets(laptop.id)).toBeGreaterThan(0);
+      expect(phone.conversations.get(laptop.id)?.running).toBe(running);
+      await sendStop(
+        phone.connection.request.bind(phone.connection),
+        stopOf(laptop.id, phone.conversations.get(laptop.id)),
+      );
+      await waitFor(() => (laptop.at()?.ended?.outcome === 'interrupted' ? 1 : undefined), 'the turn to stop');
+      await laptop.idle();
+    });
   });
 
   it('says which message it cannot tell about until it can', async () => {

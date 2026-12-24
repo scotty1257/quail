@@ -21,7 +21,7 @@ import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
 import { commandRunning } from '../composer';
 import { type ComposerController, useComposerController } from '../composing';
-import type { Connection, EventFrame, UnsureMessage } from '../connection';
+import type { Connection, EventFrame, Unsure } from '../connection';
 import { desktopBridge } from '../desktop';
 import { diffOpen, setDiffOpen, subscribeDiff, toggleDiff } from '../diffpane';
 import { sendWaitingFor } from '../draft';
@@ -37,6 +37,7 @@ import { noteAnswer, useFocusAfterQuestion, useJustReplaced } from '../questionf
 import type { Route } from '../router';
 import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
+import { stopOf } from '../stop';
 import { type ConversationState, type Conversations, type Stopped, steadyState } from '../store';
 import { effectFloor, surfaceAction } from '../surface';
 import { toggleTerminal } from '../terminal/live';
@@ -97,8 +98,8 @@ interface ConversationProps {
   sessionId: string;
   /** Why the page does not hear from the conversation (Conversations.stopped); none while it does or is asking. */
   stopped?: Stopped;
-  /** The messages sent here that the page cannot say arrived (Connection.unsure). */
-  unsure?: readonly UnsureMessage[];
+  /** The messages and Stops sent here that the page cannot say arrived (Connection.unsure). */
+  unsure?: readonly Unsure[];
   /** A command asked for another page: /settings, or /exit for home. */
   onGo?: (route: Route) => void;
 }
@@ -523,7 +524,7 @@ function ConversationView({
               // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the composer leaves an edit; the box is the control.
               <div className="dock" ref={measureDock} onKeyDown={revisions.onDockKeyDown}>
                 {stoppedLine}
-                <UnsureLine messages={unsure} />
+                <UnsureLine unsure={unsure} />
                 <ErrorLine text={error} onDismiss={() => setError(undefined)} />
                 {question && (
                   <PromptDialog
@@ -571,6 +572,7 @@ function ConversationView({
                   controller={composer}
                   sessionId={sessionId}
                   busy={state.status.busy}
+                  stop={stopOf(sessionId, state)}
                   approvalWaiting={approvalWaiting}
                   escapeTaken={pageTakesEscape({
                     speaking: speaking || talk.phase === 'speaking',

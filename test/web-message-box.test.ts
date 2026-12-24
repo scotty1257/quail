@@ -909,7 +909,7 @@ describe('the message box on the page', () => {
     it('stops with the turn when the app’s menu stops it, and leaves the focus where it is', async () => {
       const p = await waiting({ busy: true });
       p.box.blur();
-      await act(async () => runCommand({ kind: 'stop' }, { sessionId: 's1' }, menu));
+      await act(async () => runCommand({ kind: 'stop' }, { sessionId: 's1', stop: { sessionId: 's1' } }, menu));
       expect(win.document.activeElement).not.toBe(p.box);
       await p.read();
       expect(p.sent()).toBe(false);

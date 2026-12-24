@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { Connection } from '../web/src/connection';
+import type { Connection, Unsure } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
 import { conversationHeading, watchScroll } from '../web/src/topbar';
 import { Conversation } from '../web/src/views/Conversation';
@@ -49,7 +49,7 @@ describe('a conversation the page stopped hearing from', () => {
 });
 
 describe('a message the page cannot say arrived', () => {
-  const draw = (unsure: { text: string; sent: boolean }[]) => {
+  const draw = (unsure: Unsure[]) => {
     const state = asked({ mode: 'chat' });
     const conversations = { subscribe: () => () => {}, get: () => state, resets: () => 0 } as unknown as Conversations;
     return renderToStaticMarkup(createElement(Conversation, { connection, conversations, sessionId: 's', unsure }));
@@ -66,10 +66,43 @@ describe('a message the page cannot say arrived', () => {
       { text: 'buy milk', sent: false },
       { text: `and ${'eggs '.repeat(200)}`, sent: false },
     ]);
-    expect(out).toContain('Your messages go when Quail is connected again. Any that can’t come back here.');
+    expect(out).toContain(
+      'Your messages go when Quail is connected again. Any that can’t be sent will come back here.',
+    );
     expect(out).toContain('buy milk');
     // A long one is cut: the line is a reminder, not the message.
     expect(out.match(/eggs/g)?.length).toBeLessThan(60);
+  });
+
+  it('is not said to be checked when it was only written while offline', () => {
+    const out = draw([
+      { text: 'buy milk', sent: true },
+      { text: 'and eggs', sent: false },
+    ]);
+    const [checking, waiting] = out.split('Your message goes when Quail is connected again.');
+    expect(checking).toContain('Checking whether your last message arrived.');
+    expect(checking).toContain('buy milk');
+    expect(checking).not.toContain('and eggs');
+    expect(waiting).toContain('and eggs');
+  });
+
+  it('says of several that any that did not arrive will come back', () => {
+    const out = draw([
+      { text: 'buy milk', sent: true },
+      { text: 'and eggs', sent: true },
+    ]);
+    expect(out).toContain('Checking whether your last messages arrived. Any that didn’t arrive will come back here.');
+  });
+
+  it('shows a Stop that waits for the connection, once however often it was pressed', () => {
+    const waits = 'Your Stop reaches Quail when it is connected again.';
+    const out = draw([
+      { stop: true, sent: true },
+      { stop: true, sent: false },
+    ]);
+    expect(out.split(waits)).toHaveLength(2);
+    expect(out).not.toMatch(/Checking whether|Your message/);
+    expect(draw([{ text: 'buy milk', sent: true }])).not.toContain(waits);
   });
 
   it('says nothing otherwise', () => {

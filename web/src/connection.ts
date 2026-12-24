@@ -69,7 +69,15 @@ export interface UnsureMessage {
   sent: boolean;
 }
 
-const NONE_UNSURE: readonly UnsureMessage[] = [];
+/** A Stop the page cannot say arrived. */
+export interface UnsureStop {
+  stop: true;
+  sent: boolean;
+}
+
+export type Unsure = UnsureMessage | UnsureStop;
+
+const NONE_UNSURE: readonly Unsure[] = [];
 
 export interface ConnectionOptions {
   url: string;
@@ -158,14 +166,15 @@ export class Connection {
     string,
     /**
      * `sent` once it has gone out on a socket: until then the engine cannot have heard of it. `attaches` is the
-     * conversation a session.attach is for, and `message` what a turn.submit says.
+     * conversation a session.attach is for, and `told` what the page says of the request while it can't tell whether it
+     * arrived (saidOf).
      */
     {
       resolve: (r: Record<string, unknown>) => void;
       reject: (e: Error) => void;
       sent?: true;
       attaches?: string;
-      message?: { sessionId: string; text: string };
+      told?: Said;
     }
   >();
   /** How many connections in a row have dropped with each conversation's attach unanswered; none once it is answered. */
@@ -186,10 +195,10 @@ export class Connection {
     string,
     { resolve: (r: { result: Record<string, unknown>; bytes: ArrayBuffer }) => void; reject: (e: Error) => void }
   >();
-  /** The messages each conversation's page cannot say arrived, oldest first, by request id. */
-  private readonly unsures = new Map<string, { requestId: string; message: UnsureMessage }[]>();
+  /** The messages and Stops each conversation's page cannot say arrived, oldest first, by request id. */
+  private readonly unsures = new Map<string, { requestId: string; unsure: Unsure }[]>();
   /** What unsure() gives for each conversation: a new array each time it changes, as useSyncExternalStore needs. */
-  private readonly unsureViews = new Map<string, readonly UnsureMessage[]>();
+  private readonly unsureViews = new Map<string, readonly Unsure[]>();
   private readonly unsureListeners = new Set<() => void>();
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
   private readonly liveListeners = new Set<(frame: LiveFrame) => void>();
@@ -262,7 +271,7 @@ export class Connection {
         resolve,
         reject,
         ...(method === 'session.attach' ? { attaches: sessionId } : {}),
-        ...messageOf(method, params),
+        ...saidOf(method, params),
       });
       this.ask(requestId, method, params);
     });
@@ -271,7 +280,7 @@ export class Connection {
       ONCE_METHODS.has(method) && sessionId !== undefined
         ? reply.catch((e) => this.outcomeOf(e, { sessionId, asked: requestId, epoch }))
         : reply;
-    if (method === 'turn.submit' && sessionId !== undefined) {
+    if (SAID_WHILE_UNSURE.has(method) && sessionId !== undefined) {
       const known = () => this.setUnsure(sessionId, requestId, undefined);
       heard.then(known, known);
     }
@@ -317,8 +326,8 @@ export class Connection {
       return;
     }
     this.queued.push(request);
-    const message = this.pending.get(requestId)?.message;
-    if (message) this.setUnsure(message.sessionId, requestId, { text: message.text, sent: false });
+    const told = this.pending.get(requestId)?.told;
+    if (told) this.setUnsure(told.sessionId, requestId, { ...told.said, sent: false });
   }
 
   /** Puts a request on the socket, unless it has failed meanwhile. */
@@ -327,26 +336,26 @@ export class Connection {
     if (!waiting) return;
     waiting.sent = true;
     this.socket?.send(text);
-    if (waiting.message) this.setUnsure(waiting.message.sessionId, requestId, undefined);
+    if (waiting.told) this.setUnsure(waiting.told.sessionId, requestId, undefined);
   }
 
-  /** Notes that the page can't say a message arrived, or (undefined) that it knows, or will be told on this socket. */
-  private setUnsure(sessionId: string, requestId: string, message: UnsureMessage | undefined): void {
+  /** Notes that the page can't say a request arrived, or (undefined) that it knows, or will be told on this socket. */
+  private setUnsure(sessionId: string, requestId: string, unsure: Unsure | undefined): void {
     const before = this.unsures.get(sessionId) ?? [];
     const after = before.filter((u) => u.requestId !== requestId);
-    if (message) after.push({ requestId, message });
+    if (unsure) after.push({ requestId, unsure });
     else if (after.length === before.length) return;
     if (after.length) this.unsures.set(sessionId, after);
     else this.unsures.delete(sessionId);
     this.unsureViews.set(
       sessionId,
-      after.map((u) => u.message),
+      after.map((u) => u.unsure),
     );
     for (const fn of this.unsureListeners) fn();
   }
 
-  /** The messages sent to a conversation that the page cannot say arrived: the connection is away, or just back. */
-  unsure(sessionId: string): readonly UnsureMessage[] {
+  /** What was sent to a conversation and the page cannot say arrived: the connection is away, or just back. */
+  unsure(sessionId: string): readonly Unsure[] {
     return this.unsureViews.get(sessionId) ?? NONE_UNSURE;
   }
 
@@ -543,8 +552,8 @@ export class Connection {
    */
   private lost(): void {
     const cut = [...this.pending.values()].flatMap((w) => (w.sent && w.attaches !== undefined ? [w.attaches] : []));
-    for (const [requestId, { sent, message }] of this.pending)
-      if (sent && message) this.setUnsure(message.sessionId, requestId, { text: message.text, sent: true });
+    for (const [requestId, { sent, told }] of this.pending)
+      if (sent && told) this.setUnsure(told.sessionId, requestId, { ...told.said, sent: true });
     this.failWaiting();
     for (const sessionId of new Set(cut)) this.attachCut(sessionId);
     this.setState('offline');
@@ -639,11 +648,18 @@ function sessionOf(params: unknown): { sessionId?: string } {
   return typeof id === 'string' ? { sessionId: id } : {};
 }
 
-/** The conversation and the words of a message being sent, for saying which one the page cannot tell about. */
-function messageOf(method: Method, params: unknown): { message?: { sessionId: string; text: string } } {
-  if (method !== 'turn.submit') return {};
-  const { sessionId, text } = params as MethodParams<'turn.submit'>;
-  return { message: { sessionId, text } };
+/** What the page says of a request it cannot tell about: a message by its words, a Stop as one. */
+interface Said {
+  sessionId: string;
+  said: { text: string } | { stop: true };
+}
+
+const SAID_WHILE_UNSURE: ReadonlySet<Method> = new Set(['turn.submit', 'turn.interrupt']);
+
+function saidOf(method: Method, params: unknown): { told?: Said } {
+  if (!SAID_WHILE_UNSURE.has(method)) return {};
+  const { sessionId, text } = params as { sessionId: string; text?: string };
+  return { told: { sessionId, said: text === undefined ? { stop: true } : { text } } };
 }
 
 /** `bytes` random bytes in hex. Not crypto.randomUUID, which a page has only over https or on localhost. */

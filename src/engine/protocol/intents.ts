@@ -119,7 +119,16 @@ export const methodSchemas = {
      */
     spoken: z.boolean().optional(),
   }),
-  'turn.interrupt': z.strictObject({ sessionId }),
+  /**
+   * 1.25: `turnId` is the turn to stop, and `generation` the engine that numbered it (session.attach's). A Stop can
+   * arrive long after it was pressed, when another turn runs: it then stops nothing. Without a `turnId` it stops
+   * whatever runs, a command (/compact) included.
+   */
+  'turn.interrupt': z.strictObject({
+    sessionId,
+    turnId: z.string().min(1).optional(),
+    generation: z.string().min(1).optional(),
+  }),
   /** Auto mode on or off, the terminal's shift+tab. */
   'session.setAuto': z.strictObject({ sessionId, auto: z.boolean() }),
   /**

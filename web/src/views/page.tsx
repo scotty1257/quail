@@ -17,7 +17,7 @@ import {
   useState,
 } from 'react';
 import { afterPageLoad } from '../arrive';
-import { type Connection, connectionDropped, type UnsureMessage } from '../connection';
+import { type Connection, connectionDropped, type Unsure, type UnsureMessage } from '../connection';
 import { messageBox, type Next, useFirstLoaded, useFocusAfter } from '../focus';
 import { type NavPage, PAGE_ICON } from '../sidebar';
 import type { Stopped } from '../store';
@@ -291,24 +291,40 @@ const UNSURE_SHOWN = 200;
 const excerpt = (text: string) => (text.length > UNSURE_SHOWN ? `${text.slice(0, UNSURE_SHOWN).trimEnd()}…` : text);
 
 /**
- * The messages the page cannot say arrived, by the box they left: without this they are nowhere on screen while the
- * connection is away, and the owner types them again.
+ * What the page cannot say arrived, by the box it left: without this a message is nowhere on screen while the
+ * connection is away, and the owner types it again. A Stop that waits is said too, since the answer goes on meanwhile.
  */
-export function UnsureLine({ messages }: { messages: readonly UnsureMessage[] }) {
-  if (messages.length === 0) return null;
-  const one = messages.length === 1;
-  const title = messages.some((m) => m.sent)
-    ? one
-      ? 'Checking whether your last message arrived. If it didn’t, it comes back here.'
-      : 'Checking whether your last messages arrived. Any that didn’t come back here.'
-    : one
-      ? 'Your message goes when Quail is connected again. If it can’t, it comes back here.'
-      : 'Your messages go when Quail is connected again. Any that can’t come back here.';
+export function UnsureLine({ unsure }: { unsure: readonly Unsure[] }) {
+  const messages = unsure.filter((u) => 'text' in u);
+  return (
+    <>
+      {unsure.some((u) => 'stop' in u) && <Waiting title="Your Stop reaches Quail when it is connected again." />}
+      <WaitingMessages
+        messages={messages.filter((m) => m.sent)}
+        one="Checking whether your last message arrived. If it didn’t, it comes back here."
+        several="Checking whether your last messages arrived. Any that didn’t arrive will come back here."
+      />
+      <WaitingMessages
+        messages={messages.filter((m) => !m.sent)}
+        one="Your message goes when Quail is connected again. If it can’t, it comes back here."
+        several="Your messages go when Quail is connected again. Any that can’t be sent will come back here."
+      />
+    </>
+  );
+}
+
+function WaitingMessages(p: { messages: readonly UnsureMessage[]; one: string; several: string }) {
+  if (p.messages.length === 0) return null;
+  const words = p.messages.map((m) => excerpt(m.text)).join('\n');
+  return <Waiting title={p.messages.length === 1 ? p.one : p.several} words={words} />;
+}
+
+function Waiting({ title, words }: { title: string; words?: string }) {
   return (
     <RisingBanner
       status="info"
       title={title}
-      description={<span className="unsure-text">{messages.map((m) => excerpt(m.text)).join('\n')}</span>}
+      description={words && <span className="unsure-text">{words}</span>}
       role="status"
       collapsible={false}
     />
