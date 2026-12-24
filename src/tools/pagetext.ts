@@ -1,5 +1,4 @@
 import { convert, type DomNode, type FormatCallback } from 'html-to-text';
-import { writtenTitle } from './pagemeta';
 import { truncate } from './registry';
 
 /** What stands beside a page's content. */
@@ -45,12 +44,6 @@ function partFirst(body: DomNode[], whole: string, max: number): string {
   const first = truncate(text, Math.max(max * 0.9, max - rest.length));
   return `${first}\n\n[The rest of the page:]\n\n${truncate(rest, max - first.length)}`;
 }
-
-/** The page's `<title>` on one line, with its entities (`&amp;`, `&mdash;`) as characters. */
-export const pageTitle = (html: string): string =>
-  convert(writtenTitle(html) ?? '', { wordwrap: false })
-    .replace(/\s+/g, ' ')
-    .trim();
 
 /**
  * The part of a page to read first, with the page's headline when that stands outside it, or undefined when no part

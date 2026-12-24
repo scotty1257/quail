@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Net } from '../src/tools/netguard';
-import { capNesting, pageText, pageTitle } from '../src/tools/pagetext';
+import { pageTitle } from '../src/tools/pagemeta';
+import { capNesting, pageText } from '../src/tools/pagetext';
 import { fetchUrlTool, readUrl } from '../src/tools/web';
 import { toolCtx } from './helpers';
 

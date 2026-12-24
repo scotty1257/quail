@@ -7,8 +7,8 @@ import { buildSources } from '../interaction/citations';
 import { countOf } from '../util/count';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET, systemNet } from './netguard';
-import { type PageMeta, pageMeta, writtenTitle } from './pagemeta';
-import { pageText, pageTitle } from './pagetext';
+import { type PageMeta, pageMeta, pageTitle, writtenTitle } from './pagemeta';
+import { pageText } from './pagetext';
 import { defineTool, givenNumber, type ToolResult, traitsFor, truncate } from './registry';
 
 const UA = USER_AGENT;

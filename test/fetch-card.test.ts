@@ -31,6 +31,8 @@ const PAGES: Record<string, { type?: string; body: string }> = {
   },
   '/bare': { body: page('<title>Bare</title>') },
   '/untitled': { body: page('') },
+  '/hostile': { body: page('<title>&#27;]52;c;ZXZpbA==&#7;\x1b[31mRED &#8238;txt.exe</title>') },
+  '/hidden': { body: page('<title>&#8238;</title>') },
   '/long': { body: page('<title>Long</title>', `<p>${'word '.repeat(700)}</p>`) },
   '/longer': { body: page('<title>Longer</title>', `<p>${'word '.repeat(6900)}</p>`) },
   '/cut': { body: page('<title>Cut</title>', '<p>word </p>'.repeat(250_000)) },
@@ -102,6 +104,14 @@ describe('fetch_url carries a page card', () => {
     const untitled = await card('/untitled?token=abc#part');
     expect(untitled.title).toBe('www.site.example/untitled');
     expect(untitled.url).toBe('http://www.site.example/untitled?token=abc#part');
+  });
+
+  it('gives the title without what could act on a terminal or turn the line round', async () => {
+    const { output, summary } = await read('/hostile');
+    expect(output.split('\n')[0]).toBe('# ]52;c;ZXZpbA== [31mRED txt.exe');
+    expect(summary).toMatch(/^\]52;c;ZXZpbA== \[31mRED txt\.exe · /);
+    // A title of only hidden marks is none, as on the card.
+    expect((await read('/hidden')).output.split('\n')[0]).toBe('# http://www.site.example/hidden');
   });
 
   it('counts the words of the text at 230 a minute', async () => {

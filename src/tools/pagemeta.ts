@@ -82,6 +82,9 @@ function decoded(raw: string | undefined): string | undefined {
   return (escaped && plainLabel(convert(escaped, { wordwrap: false }), MAX_VALUE)) || undefined;
 }
 
+/** The page's `<title>` as the reader sees it, on one line, or undefined when it has none to see. */
+export const pageTitle = (html: string): string | undefined => decoded(writtenTitle(html));
+
 /** The day a timestamp names, when it starts with a real calendar date. */
 function calendarDate(raw: string | undefined): string | undefined {
   const day = raw?.match(/^\s*(\d{4}-\d{2}-\d{2})(?!\d)/)?.[1];
