@@ -117,7 +117,8 @@ export interface UnsentStore {
   /**
    * Something failed for a composer that has gone. Its conversation's box says `message` when it is on the page;
    * another conversation's box says `elsewhere`, which names what failed; with no box on the page, `message` waits
-   * for the conversation to be opened again. `refused` goes with it to that conversation's box (LiveBox.error).
+   * for the conversation to be opened again. `refused` goes with it to that conversation's box (LiveBox.error), which
+   * says it in any case when it is opened: the message there is short of a file.
    */
   fail(sessionId: string | undefined, message: string, elsewhere: string, refused?: boolean): void;
 }
@@ -245,10 +246,11 @@ export const unsentStore: UnsentStore = {
     if (closed) return;
     const own = live.get(sessionId);
     const other = [...live.values()].at(-1);
-    if (own) own.error(message, refused);
-    else if (other) other.error(elsewhere);
-    else if (moved.has(sessionId)) failures.set(HOME, { message: elsewhere });
-    else failures.set(sessionId, { message, refused });
+    if (own) return own.error(message, refused);
+    other?.error(elsewhere);
+    if (moved.has(sessionId)) {
+      if (!other) failures.set(HOME, { message: elsewhere });
+    } else if (refused || !other) failures.set(sessionId, { message, refused });
   },
 };
 

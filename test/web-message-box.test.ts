@@ -671,14 +671,22 @@ describe('a composer the owner has left', () => {
       expect(p.sent).toEqual(['look at this']);
     });
 
-    it('sends at once when it was said in another conversation', async () => {
+    it('is said again to an owner who was in another conversation, and holds an Enter there once', async () => {
       const p = leaving();
       const b = composer('b', { onError: (m) => p.errors.push(m) });
       await p.refuse();
-      expect(p.errors).toHaveLength(1);
+      expect(p.errors).toEqual([expect.stringMatching(/^A picture for another conversation was not attached\. “shot/)]);
       b.leave();
-      await p.comeBack().c.submit();
+      const back = p.comeBack();
+      expect(p.errors.slice(1)).toEqual([expect.stringMatching(/^“shot\.png” was not attached/)]);
+      await back.c.submit();
+      expect(p.sent).toEqual([]);
+      await back.c.submit();
       expect(p.sent).toEqual(['look at this']);
+      // Said once there: the next time the conversation is opened it is old news.
+      back.leave();
+      p.comeBack();
+      expect(p.errors).toHaveLength(2);
     });
   });
 

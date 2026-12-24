@@ -1,6 +1,6 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { render } from 'ink';
 import { createElement } from 'react';
@@ -52,6 +52,69 @@ describe('what the owner is told of the files a message names', () => {
     expect(notAttached).toBe('Not attached: gone.png (not found in the project)');
     const denied = prepareMessage(own('see @notes.md'), reader(cwd, ['read_file(notes.md)']), TERMINAL);
     expect(denied.notAttached).toBe('Not attached: notes.md (a deny rule in your permissions covers it)');
+  });
+
+  it('is one entry and one note for a file that is not there, however it is written', () => {
+    const cwd = project();
+    for (const sender of [TERMINAL, {}]) {
+      for (const text of [`see @${join(cwd, 'gone.png')}`, `see @${join(cwd, 'gone.md')} and @gone.md, @./gone.md`]) {
+        const r = prepareMessage(own(text), reader(cwd), sender);
+        expect(r.notAttached).toMatch(/^Not attached: \S+\/gone\.(png|md) \(not found in the project\)$/);
+        expect(r.text.match(/<skipped /g)).toHaveLength(1);
+      }
+    }
+  });
+
+  // Root reads everything, so there is nothing to refuse it.
+  it.skipIf(process.getuid?.() === 0)(
+    'is a picture quail has no permission to read, named with an @ or without',
+    () => {
+      const cwd = project();
+      chmodSync(join(cwd, 'shot.png'), 0);
+      mkdirSync(join(cwd, 'locked'));
+      writeFileSync(join(cwd, 'locked', 'in.png'), 'x');
+      chmodSync(join(cwd, 'locked'), 0);
+      try {
+        for (const path of ['shot.png', 'locked/in.png']) {
+          const said = `Not attached: ${path} (couldn't read it (EACCES))`;
+          for (const [text, sender] of [
+            [`look at ${path}`, TERMINAL],
+            [`look at @${path}`, TERMINAL],
+            [`look at @${path}`, {}],
+          ] as const) {
+            const r = prepareMessage(own(text), reader(cwd), sender);
+            expect(r.notAttached).toBe(said);
+            expect(r.text.match(/<skipped /g)).toHaveLength(1);
+          }
+        }
+      } finally {
+        chmodSync(join(cwd, 'locked'), 0o700);
+      }
+    },
+  );
+
+  it('is the same for a sender held to its folders whether or not there is a file outside them', () => {
+    const cwd = realpathSync(project());
+    const outside = realpathSync(tempDir('outside'));
+    for (const name of ['here.txt', 'here.png']) writeFileSync(join(outside, name), 'x');
+    mkdirSync(join(outside, 'here'));
+    symlinkSync(join(outside, 'here.loop'), join(outside, 'here.loop'));
+    symlinkSync(join(outside, 'here.txt'), join(cwd, 'here.link'));
+    symlinkSync(join(outside, 'gone.txt'), join(cwd, 'gone.link'));
+    const sender = { mentionRoots: [cwd] };
+    const told = (text: string) => prepareMessage(own(text), reader(cwd), sender);
+    const out = `@${outside}/`;
+    for (const mention of ['here.txt', 'here.png', 'here.txt:2', 'here', 'here.loop', 'here.txt/more.md']
+      .map((name) => out + name)
+      .concat('@here.link', `@../${basename(outside)}/here.txt`)) {
+      const there = told(`read ${mention}`);
+      const missing = told(`read ${mention.replaceAll('here', 'gone')}`);
+      expect(there.notAttached).toMatch(/^Not attached: \S+ \(it is outside the folders quail may use here\)$/);
+      expect(missing.notAttached?.replaceAll('gone', 'here')).toBe(there.notAttached);
+      expect(missing.text.replaceAll('gone', 'here')).toBe(there.text);
+    }
+    // Inside them it still says what it finds.
+    expect(told('read @gone.md').notAttached).toBe('Not attached: gone.md (not found in the project)');
   });
 
   it('names five and counts the rest, since pasted code is full of what looks like a missing file', () => {

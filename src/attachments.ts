@@ -65,6 +65,26 @@ export interface NotAttached {
   why: string;
 }
 
+/** Why a file that is there wasn't read. */
+const unreadable = (e: unknown) => `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`;
+
+/** Whether a file system error says that quail may not look, not that nothing is there. */
+const isDenied = (e: unknown) => ['EACCES', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+/**
+ * What is at `p` (absolute): its stats, or why it may not be read; undefined when nothing is there. `refuses` is asked
+ * before quail looks: "not found" would tell a sender held to its folders what there is outside them.
+ */
+function lookAt(p: string, refuses?: Refuses): { info: Stats } | { why: string } | undefined {
+  const refused = refuses?.(p);
+  if (refused) return { why: refused };
+  try {
+    return { info: statSync(p) };
+  } catch (e) {
+    return isDenied(e) ? { why: unreadable(e) } : undefined;
+  }
+}
+
 /**
  * An image file as the base64 a model gets, or why it isn't attached. Its bytes say what it is, whatever its name
  * says: a type models don't read (a HEIC photo, a BMP) is converted where quail can, and a photo that lies on its side
@@ -84,9 +104,9 @@ function readImage(p: string): { data: string } | { why: string } {
  *
  * `text` is only ever what the owner typed or pasted: run over attached file contents, a file that merely named an
  * image (`"icon": "/somewhere/passport.png"`) sent it to the model (#230). A read deny rule (or `refuses`) wins here as
- * it does for @file mentions, with a note in `skipped`; so does an image over 20 MB. A path that isn't there is left as
- * prose. The marker left in the text is the path from `cwd`, so the egress guard (userTaint) can tell an image from
- * outside the project; `names` are the file names, for the transcript's chips.
+ * it does for @file mentions, with a note in `skipped`; so does an image over 20 MB, or one quail has no permission to
+ * read. A path that isn't there is left as prose. The marker left in the text is the path from `cwd`, so the egress
+ * guard (userTaint) can tell an image from outside the project; `names` are the file names, for the transcript's chips.
  */
 export function extractImages(
   text: string,
@@ -105,18 +125,18 @@ export function extractImages(
     if (!IMAGE_RE.test(token) || unread.has(token)) continue;
     const p = resolvePath(cwd, token);
     const rel = relative(cwd, p) || token;
-    // Refused before quail looks, so a sender held to its folders can't learn what exists outside them.
-    const outside = refuses?.(p);
-    if (outside) {
-      skipped.set(rel, { path: rel, why: outside });
+    const found = lookAt(p, refuses);
+    if (!found) continue;
+    if ('why' in found) {
+      skipped.set(rel, { path: rel, why: found.why });
+      continue;
+    }
+    if (!found.info.isFile()) continue;
+    if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
+      skipped.set(rel, { path: rel, why: DENIED });
       continue;
     }
     try {
-      if (!statSync(p).isFile()) continue;
-      if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
-        skipped.set(rel, { path: rel, why: DENIED });
-        continue;
-      }
       if (!attached.has(p)) {
         const image = readImage(p);
         if ('why' in image) {
@@ -129,8 +149,8 @@ export function extractImages(
       }
       const punctuation = raw.slice(withoutPunctuation(raw).length);
       markers.push({ start, end, text: `[image: ${rel}]${punctuation}` });
-    } catch {
-      // Not there, or unreadable: leave the path in the text as typed.
+    } catch (e) {
+      skipped.set(rel, { path: rel, why: unreadable(e) });
     }
   }
   return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
@@ -233,7 +253,8 @@ export function pipedAlone(ownWords: string): string | undefined {
  * something to work on with the tools, not to look at. An attached one becomes `[image: <path as written>]`, so the
  * model can still name it to its tools, and userTaint can tell what was read. Read rules apply as for @file mentions
  * (expandMentions): a deny rule or `refuses` skips the image with a note in `skipped`; a secret or a file outside the
- * project is attached, since the owner named it, and taints the conversation for the egress guard.
+ * project is attached, since the owner named it, and taints the conversation for the egress guard. One that isn't
+ * there has its note from expandMentions, as every such mention does.
  */
 export function readImageMentions(
   text: string,
@@ -252,14 +273,19 @@ export function readImageMentions(
     if (!IMAGE_RE.test(path) || unread.has(path)) continue;
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
-    const refused = refuses?.(p) ?? (decide(rules, 'read_file', { path: p }, cwd) === 'deny' ? DENIED : undefined);
-    if (refused) {
-      skipped.set(rel, { path: rel, why: refused });
+    const found = lookAt(p, refuses);
+    if (!found) continue;
+    if ('why' in found) {
+      skipped.set(rel, { path: rel, why: found.why });
+      continue;
+    }
+    if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
+      skipped.set(rel, { path: rel, why: DENIED });
       continue;
     }
     try {
       if (!attached.has(p)) {
-        const image = statSync(p).isFile() ? readImage(p) : { why: 'not a regular file' };
+        const image = found.info.isFile() ? readImage(p) : { why: 'not a regular file' };
         if ('why' in image) {
           skipped.set(rel, { path: rel, why: image.why });
           continue;
@@ -271,7 +297,7 @@ export function readImageMentions(
       const end = start + 1 + withoutPunctuation(raw).length;
       markers.push({ start, end, text: `[image: ${path}]` });
     } catch (e) {
-      skipped.set(rel, { path: rel, why: `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})` });
+      skipped.set(rel, { path: rel, why: unreadable(e) });
     }
   }
   return { text: withReplacements(text, markers), images, names, skipped: [...skipped.values()] };
@@ -286,13 +312,13 @@ export type Refuses = (abs: string) => string | undefined;
 /**
  * Refuses what is not inside one of `roots` (real paths) once symlinks are followed, so a client that isn't at this
  * machine can't have quail read its own keys or another part of the disk by naming them. Fails closed: a path quail
- * can't follow is refused.
+ * can't follow is refused, in the same words, since others would say that there is something there.
  */
 export function outsideFolders(roots: string[]): Refuses {
   return (abs) => {
     const real = realTarget(abs);
-    if (real === undefined) return "quail can't tell where it leads";
-    if (!roots.some((root) => within(root, real))) return 'it is outside the folders quail may use here';
+    const inside = real !== undefined && roots.some((root) => within(root, real));
+    return inside ? undefined : 'it is outside the folders quail may use here';
   };
 }
 
@@ -322,7 +348,11 @@ export function expandMentions(
   const files: string[] = [];
   const blocks: string[] = [];
   const skipped: NotAttached[] = [];
-  const skip = (path: string, why: string) => {
+  const noted = new Set<string>();
+  /** Notes the file at `p` once, by the first of the ways it is written. */
+  const skip = (p: string, path: string, why: string) => {
+    if (noted.has(p)) return;
+    noted.add(p);
     skipped.push({ path, why });
     blocks.push(skippedNote({ path, why }));
   };
@@ -330,46 +360,46 @@ export function expandMentions(
   for (const { raw: written } of mentionsIn(text)) {
     const raw = writtenPath(written);
     if (unread.has(raw)) continue;
-    const found = statMention(cwd, raw);
+    const found = findMention(cwd, raw, refuses);
     if (!found) {
-      if (looksLikePath(withoutPunctuation(written))) skip(raw, 'not found in the project');
+      if (looksLikePath(withoutPunctuation(written))) skip(resolvePath(cwd, raw), raw, 'not found in the project');
       continue;
     }
-    if (IMAGE_RE.test(raw)) continue; // images are attached separately (src/agent/ready.ts)
-    const { p, info } = found;
+    if (IMAGE_RE.test(raw)) continue; // images are attached, or refused, separately (src/agent/ready.ts)
+    const { p } = found;
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;
-    const refused = refuses?.(p);
-    if (refused) {
-      skip(rel, refused);
+    if ('why' in found) {
+      skip(p, rel, found.why);
       continue;
     }
+    const { info } = found;
     if (!info.isDirectory() && !info.isFile()) {
-      skip(rel, 'not a regular file');
+      skip(p, rel, 'not a regular file');
       continue;
     }
     if (decide(rules, info.isDirectory() ? 'list_dir' : 'read_file', { path: p }, cwd) === 'deny') {
-      skip(rel, DENIED);
+      skip(p, rel, DENIED);
       continue;
     }
     const cap = Math.min(30_000, budget);
     if (info.isFile() && info.size > 2_000_000) {
-      skip(rel, 'it is over 2 MB');
+      skip(p, rel, 'it is over 2 MB');
       continue;
     }
     if (info.isFile() && cap <= 0) {
-      skip(rel, `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`);
+      skip(p, rel, `the ${MENTION_BUDGET.toLocaleString('en-US')}-character limit for attached files was used up`);
       continue;
     }
     let block: { text: string; chars: number } | undefined;
     try {
       block = info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap);
     } catch (e) {
-      skip(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`);
+      skip(p, rel, unreadable(e));
       continue;
     }
     if (!block) {
-      skip(rel, 'it is a binary file, not text');
+      skip(p, rel, 'it is a binary file, not text');
       continue;
     }
     budget -= block.chars;
@@ -408,17 +438,18 @@ export function notAttachedLine(skipped: readonly NotAttached[]): string | undef
 const looksLikePath = (written: string) => /[./\\]/.test(written);
 
 /**
- * The path a mention names and its stats, or undefined when neither the name nor the name without a location suffix
- * is there. The full name is tried first, so a file that really is called `a:2` still wins.
+ * The path a mention names, with its stats or why it may not be read; undefined when neither the name nor the name
+ * without a location suffix is there. The full name is tried first, so a file that really is called `a:2` still wins.
  */
-function statMention(cwd: string, raw: string): { p: string; info: Stats } | undefined {
+function findMention(
+  cwd: string,
+  raw: string,
+  refuses?: Refuses,
+): { p: string; info: Stats } | { p: string; why: string } | undefined {
   for (const name of [raw, withoutLocation(raw)].filter((n): n is string => n !== undefined)) {
     const p = resolvePath(cwd, name);
-    try {
-      return { p, info: statSync(p) };
-    } catch {
-      // Not there: try the next name.
-    }
+    const found = lookAt(p, refuses);
+    if (found) return { p, ...found };
   }
   return undefined;
 }
