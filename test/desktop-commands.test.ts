@@ -332,6 +332,37 @@ describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () =
     expect(controllers('queue.updated').at(-1)?.items).toEqual(['left waiting']);
   });
 
+  it.each(['/rewind', '/compact'])('%s sends the one written meanwhile, past one that Stop left', async (line) => {
+    const { sessionId } = await openProject();
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId, text: 'first change' });
+    await turnsEnded(1);
+    await turnUnderWay(sessionId, 'second');
+    await call('turn.submit', { sessionId, text: 'left waiting', queue: true });
+    await call('turn.interrupt', { sessionId });
+    await turnsEnded(2);
+    fake.responder = undefined;
+    fake.script = [{ content: 'Fine.' }, { content: 'Should not be asked.' }];
+    if (line === '/compact')
+      fake.script.unshift({
+        content: '{"task":"t","constraints":[],"decisions":[],"files":[],"progress":"p"}',
+        delayMs: 40,
+      });
+
+    const rewind = line === '/rewind' ? await ask(sessionId, line) : undefined;
+    const done = rewind?.done ?? call('command.invoke', { sessionId, line });
+    await rewind?.answer(rewind.asked.items.at(-1)!.value);
+    await waitFor(() => controllers('status.changed').at(-1)?.busy, `${line} to hold the conversation`);
+    expect(await call('turn.submit', { sessionId, text: 'written meanwhile', queue: true })).toMatchObject({
+      result: { queued: true },
+    });
+    await done;
+    await turnsEnded(3);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(controllers('turn.started').map((t) => t.input)).toEqual(['first change', 'second', 'written meanwhile']);
+    expect(controllers('queue.updated').at(-1)).toMatchObject({ items: ['left waiting'], forOwner: [0] });
+  });
+
   it('says to wait while the files go back, since Stop does not stop that', async () => {
     const { sessionId } = await openProject();
     fake.script = editing('a.txt', 'v1', 'v2');
