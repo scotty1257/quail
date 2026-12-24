@@ -50,6 +50,7 @@ import { type ComposerController, type SendTo, useComposerController, useCompose
 import type { Connection } from '../connection';
 import { desktopBridge } from '../desktop';
 import { blankIn } from '../draft';
+import { insertUndoable } from '../editinsert';
 import { watchEscape } from '../escape';
 import { carriesFiles } from '../filedrop';
 import { highlight } from '../highlight';
@@ -476,17 +477,15 @@ export function ComposerMirror({ text, mirrorRef }: { text: string; mirrorRef?: 
 
 /**
  * Puts `next` in the box as the browser's own typing would, so Command+Z undoes it like a key: the one changed range
- * (editBetween) goes through insertText, and the selection is set to `start`..`end` (a caret when they are equal).
- * When the text would not change, nothing is touched, the selection included. Where insertText is refused, the
+ * (editBetween) goes in as an undoable edit, and the selection is set to `start`..`end` (a caret when they are equal).
+ * When the text would not change, nothing is touched, the selection included. Where that edit is refused, the
  * composer takes the text instead (its undo history lost, as a paste the page held back loses it).
  */
 function editBox(box: HTMLTextAreaElement, next: Indented, fallback: () => void) {
   if (next.value === box.value) return;
   const edit = editBetween(box.value, next.value);
   box.setSelectionRange(edit.start, edit.end);
-  const done = edit.insert
-    ? box.ownerDocument.execCommand('insertText', false, edit.insert)
-    : box.ownerDocument.execCommand('delete');
+  const done = edit.insert ? insertUndoable(box, edit) : box.ownerDocument.execCommand('delete');
   if (!done) {
     fallback();
     // The fallback's text reaches the field when React draws it, which puts the caret at the end: set it after.
@@ -645,7 +644,8 @@ export function Composer({
       types: [...e.clipboardData.types],
       bridge: typeof bridge?.clipboardImages === 'function',
     });
-    const text = e.clipboardData.getData('text/plain');
+    // A field keeps every line break as \n: a file with Windows line ends would not compare equal, or place the caret.
+    const text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
     const box = e.currentTarget;
     const selection = { start: box.selectionStart, end: box.selectionEnd };
     /** The words as they go in: a paste that looks like code in a fence of its own (fencedPaste), else as it is. */
