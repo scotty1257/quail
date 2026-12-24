@@ -49,6 +49,15 @@ export const LONG_TITLE = tooLong("A conversation's name", GIVEN_TITLE_CHARS);
 /** Whether a name typed for a conversation is longer than sessionTitle keeps: a page says so, where /rename cuts it. */
 export const isLongTitle = (typed: string): boolean => sessionTitle(typed) !== visibleText(typed).trim();
 
+/**
+ * At most the first `max` UTF-16 units of `text`, fewer when the cut would fall inside a character as a reader counts
+ * them: "👩‍💻" goes whole or not at all. For text whose size matters, where firstCharacters counts what is seen.
+ */
+export function wholeCharacters(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, segmenter.segment(text).containing(max)?.index ?? max);
+}
+
 /** What `/rename` and the pages say when sessionTitle leaves nothing. */
 export const BLANK_TITLE = 'Give the conversation a name with at least one visible character.';
 

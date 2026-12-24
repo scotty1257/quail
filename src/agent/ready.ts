@@ -11,6 +11,7 @@ import {
   skippedNote,
   splitInput,
   stripContext,
+  untypedBlock,
   withAttached,
 } from '../attachments';
 import { type Config, routeModel } from '../config';
@@ -111,7 +112,7 @@ export function attachmentChips(files: string[], images: string[]): string {
  */
 export function prepareMessage(draft: Draft, reader: Reader, sender: Sender): PreparedMessage {
   const carried = draft.images ?? [];
-  const input = draft.input === undefined ? '' : inputBlock(draft.input);
+  const input = draft.input === undefined ? '' : (draft.text ? inputBlock : untypedBlock)(draft.input);
   if (!draft.own) return { text: draft.text + input, ...(carried.length ? { images: carried } : {}) };
   const { cwd, rules } = reader;
   const { typed } = draft;

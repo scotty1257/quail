@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { connectAdvice, installHeavyAdvice } from '../advice';
-import { typedWords } from '../attachments';
+import { hasInputBlock, typedWords } from '../attachments';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -92,6 +92,7 @@ import {
   withDigests,
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
+import { withPipedNote } from './contextnote';
 import { continuation, standalone, standaloneText } from './continuation';
 import { Conversation, danglingResults, type Memo } from './conversation';
 import { DraftedCalls } from './draftcall';
@@ -1147,6 +1148,7 @@ export class Session {
 
     // Said aloud in Talk mode: the message's own <context> asks for a spoken answer (never the cached prefix).
     if (opts.spoken) extra = withSpokenContext(extra);
+    if (hasInputBlock(opts.ownWords)) extra = withPipedNote(extra);
 
     const h = (opts.hooked ?? (await this.promptHook(input, opts.signal))).outcome;
     if (h) {

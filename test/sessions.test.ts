@@ -50,6 +50,28 @@ describe('deleting by a prefix that matches several sessions', () => {
     expect(store.loadSession(second)?.id).toBe(second);
   });
 
+  // `quail sessions rm abcd1111 abcd` deleted both: with the first gone, the second id matched one session only.
+  it.each([[['abcd1111', 'abcd']], [['abcd', 'abcd1111']]])('finds every id before it deletes any: %j', (ids) => {
+    const [third, fourth] = ['efab1111-0000', 'efab2222-0000'];
+    for (const id of [third, fourth])
+      store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);
+    expect(store.deleteSessions(ids.map((id) => id.replace('abcd', 'efab')))).toEqual({
+      deleted: 1,
+      ambiguous: [{ prefix: 'efab', ids: [third, fourth] }],
+      missing: [],
+    });
+    expect(store.loadSession(third)).toBeUndefined();
+    expect(store.loadSession(fourth)?.id).toBe(fourth);
+    expect(store.deleteSessions([fourth])).toMatchObject({ deleted: 1 });
+  });
+
+  it('counts a session named twice once, and does not call it missing', () => {
+    store.saveSession({ id: 'cafe1111-0000', mode: 'chat', model: 'm', title: 'x', cwd: '/x' }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    expect(store.deleteSessions(['cafe1111', 'cafe'])).toEqual({ deleted: 1, ambiguous: [], missing: [] });
+  });
+
   it('deletes only the one session a longer prefix matches', () => {
     expect(store.deleteSessions(['abcd1'])).toEqual({ deleted: 1, ambiguous: [], missing: [] });
     expect(store.loadSession(first)).toBeUndefined();

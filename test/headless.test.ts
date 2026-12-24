@@ -8,7 +8,9 @@ import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: a plain .mjs build script without type declarations.
 import { launcher } from '../scripts/launcher.mjs';
+import { PIPED_NOTE } from '../src/agent/contextnote';
 import { canSandbox } from '../src/sandbox';
+import { wellFormed } from '../src/util/text';
 import { FakeOllama } from './fake-ollama';
 
 const run = promisify(execFile);
@@ -332,6 +334,7 @@ describe('what goes with quail -p', () => {
       fake.script = [{ content: 'fine' }];
       await quail(home, cwd, args, 'PIPED TEXT\n');
       expect(lastUserMessage()).toMatch(/summarise this\n\n<input>\nPIPED TEXT\n<\/input>$/);
+      expect(lastUserMessage()).toContain(PIPED_NOTE);
     },
     60_000,
   );
@@ -414,7 +417,7 @@ describe('quail cmd with piped text', () => {
     fake.script = [{ content: '{"command":"sort -u","explanation":"sorts"}' }];
     const { stdout } = await quail(home, cwd, ['cmd', '--raw', 'sort', 'these'], 'pear\napple\n');
     expect(stdout).toBe('sort -u');
-    expect(lastUserMessage()).toMatch(/^sort these\s+<input>\s*pear\napple\s*<\/input>\s*$/);
+    expect(lastUserMessage()).toBe(`sort these\n\n<input>\npear\napple\n</input>\n\n${PIPED_NOTE}`);
   });
 
   it('sends the request as it is when nothing is piped', async () => {
@@ -424,6 +427,16 @@ describe('quail cmd with piped text', () => {
     expect(lastUserMessage()).toBe('list files');
   });
 
+  it('takes the start of an input that never ends', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: '{"command":"wc -l","explanation":"counts"}' }];
+    const { stdout, stderr } = await shell(home, cwd, 'yes 🐦 | quail cmd --raw count these || true');
+    expect(stdout).toBe('wc -l');
+    expect(stderr).toContain('quail: only the first 8,000 characters of what was piped in went with the request.');
+    expect(lastUserMessage()).toContain('🐦\n🐦');
+    expect(wellFormed(lastUserMessage())).toBe(lastUserMessage());
+  }, 60_000);
+
   it('sends only the start of a long one, and says so', async () => {
     const { home, cwd } = dirs();
     fake.script = [{ content: '{"command":"ls","explanation":"lists"}' }];
@@ -431,7 +444,7 @@ describe('quail cmd with piped text', () => {
     expect(stderr).toContain('quail: only the first 8,000 characters of what was piped in went with the request.');
     expect(lastUserMessage()).toContain('first');
     expect(lastUserMessage()).not.toContain('last');
-    expect(lastUserMessage().length).toBeLessThan(8200);
+    expect(lastUserMessage().length).toBeLessThan(8400);
   });
 });
 

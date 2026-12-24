@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { PIPED_NOTE } from '../agent/contextnote';
 import { inputBlock } from '../attachments';
 import type { Config } from '../config';
 import { theme } from '../style';
@@ -27,15 +28,18 @@ export async function cmdCommand(config: Config, { rest, values }: CliArgs) {
   }
 }
 
-/** The piped text as the block that follows the request, cut to PIPED_CHARS; empty when there is none. */
+/**
+ * The piped text as the block that follows the request, with the note that it is data; empty when there is none. At
+ * most PIPED_CHARS are read, so an input that never ends (`yes | quail cmd …`) still gets its answer.
+ */
 async function pipedInput(): Promise<string> {
-  const text = await pipedText(PIPE_WAIT_MS);
+  const { text, cut } = await pipedText({ waitMs: PIPE_WAIT_MS, maxChars: PIPED_CHARS });
   if (!text) return '';
-  if (text.length > PIPED_CHARS)
+  if (cut)
     process.stderr.write(
       chalk.hex(theme.warn)(
         `quail: only the first ${PIPED_CHARS.toLocaleString('en-US')} characters of what was piped in went with the request.\n`,
       ),
     );
-  return inputBlock(text.slice(0, PIPED_CHARS));
+  return `${inputBlock(text)}\n\n${PIPED_NOTE}`;
 }

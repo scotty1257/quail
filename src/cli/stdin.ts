@@ -1,5 +1,7 @@
 import type { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import chalk from 'chalk';
+import { wholeCharacters } from '../interaction/text';
 import { theme } from '../style';
 import { fail } from './fail';
 
@@ -10,27 +12,62 @@ import { fail } from './fail';
  */
 export const PIPE_WAIT_MS = 5000;
 
+/** How much blank space is read past `maxChars` in search of text: an input of nothing but blank lines may not end. */
+const BLANK_CHARS = 64_000;
+
+/** How readPiped reads. */
+export interface PipeLimits {
+  /** Give up when nothing came within this time; without it, wait for the first text for as long as it takes. */
+  waitMs?: number;
+  /** Stop once there is more text than this, not counting blank space around it; without it, read to the end. */
+  maxChars?: number;
+}
+
+/** Piped text without the blank space around it, and whether it was cut at `maxChars`. */
+export interface Piped {
+  text: string;
+  cut: boolean;
+}
+
 /**
- * Everything piped into `input`, up to its end, or undefined when nothing came within `waitMs` (no limit when absent).
- * Once some text has come it waits for the rest however long that takes.
+ * What is piped into `input`, or undefined when nothing came within `waitMs`. Once some text has come it waits for the
+ * rest however long that takes, up to `maxChars`: `yes | quail cmd …` never ends.
  */
-export function readPiped(input: Readable, waitMs?: number): Promise<string | undefined> {
+export function readPiped(
+  input: Readable,
+  { waitMs, maxChars = Infinity }: PipeLimits = {},
+): Promise<Piped | undefined> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    const decoder = new StringDecoder('utf8');
+    const parts: string[] = [];
+    let length = 0;
+    const read = (): Piped => {
+      const text = parts.join('').trim();
+      return { text: wholeCharacters(text, maxChars).trimEnd(), cut: text.length > maxChars };
+    };
+    // Paused, not only ignored: a stdin still being read keeps the process alive after its answer.
+    const stop = () => void input.off('data', add).pause();
     const add = (chunk: Buffer) => {
       clearTimeout(timer);
-      chunks.push(chunk);
+      const part = decoder.write(chunk);
+      parts.push(part);
+      length += part.length;
+      if (length <= maxChars) return;
+      const soFar = read();
+      if (!soFar.cut && length <= maxChars + BLANK_CHARS) return;
+      stop();
+      resolve({ ...soFar, cut: true });
     };
     const giveUp = () => {
-      // Paused, not only ignored: a stdin still being read keeps the process alive after its answer.
-      input.off('data', add).pause();
+      stop();
       resolve(undefined);
     };
     const timer = waitMs === undefined ? undefined : setTimeout(giveUp, waitMs);
     input.on('data', add);
     input.once('end', () => {
       clearTimeout(timer);
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      parts.push(decoder.end());
+      resolve(read());
     });
     input.once('error', (e) => {
       clearTimeout(timer);
@@ -43,16 +80,17 @@ export function readPiped(input: Readable, waitMs?: number): Promise<string | un
  * What was piped in to go with the prompt; empty at a terminal. Without `waitMs` it waits for as long as it takes, as
  * `quail ask` does; with it, quail goes on without the text when none has come by then, and says so.
  */
-export async function pipedText(waitMs?: number): Promise<string> {
-  if (process.stdin.isTTY) return '';
-  const text = await readPiped(process.stdin, waitMs).catch((e: Error) =>
+export async function pipedText(limits: PipeLimits = {}): Promise<Piped> {
+  const none = { text: '', cut: false };
+  if (process.stdin.isTTY) return none;
+  const piped = await readPiped(process.stdin, limits).catch((e: Error) =>
     fail(`Couldn't read what was piped in: ${e.message}`),
   );
-  if (text === undefined)
+  if (piped === undefined)
     process.stderr.write(
       chalk.hex(theme.warn)(
-        `quail: nothing was piped in within ${(waitMs ?? 0) / 1000} seconds, so the prompt was sent alone. For a slow command, save its output to a file and add < file. To skip this wait, add < /dev/null.\n`,
+        `quail: nothing was piped in within ${(limits.waitMs ?? 0) / 1000} seconds, so the prompt was sent alone. For a slow command, save its output to a file and add < file. To skip this wait, add < /dev/null.\n`,
       ),
     );
-  return text?.trim() ?? '';
+  return piped ?? none;
 }

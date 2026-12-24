@@ -640,7 +640,8 @@ export const MIN_ID_PREFIX = 4;
 /**
  * Delete the session each prefix (at least MIN_ID_PREFIX characters) identifies. A short prefix can match several
  * sessions, and a delete can't be undone, so a prefix that matches more than one is left alone and its ids are
- * returned instead. `missing` are the prefixes that match none, or are too short to be tried.
+ * returned instead. `missing` are the prefixes that match none, or are too short to be tried. All are looked up before
+ * any session goes: with `cccc1111` deleted first, `cccc` would match one session where the owner's list showed two.
  */
 export function deleteSessions(prefixes: string[]): {
   deleted: number;
@@ -648,17 +649,17 @@ export function deleteSessions(prefixes: string[]): {
   missing: string[];
 } {
   const find = getDb().prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id`);
-  let deleted = 0;
+  const found = new Set<string>();
   const ambiguous: { prefix: string; ids: string[] }[] = [];
   const missing: string[] = [];
   for (const prefix of prefixes) {
     const long = prefix.length >= MIN_ID_PREFIX;
     const ids = long ? (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id) : [];
     if (ids.length > 1) ambiguous.push({ prefix, ids });
-    else if (ids.length === 1 && removeSession(ids[0])) deleted += 1;
+    else if (ids.length === 1) found.add(ids[0]);
     else missing.push(prefix);
   }
-  return { deleted, ambiguous, missing };
+  return { deleted: [...found].filter(removeSession).length, ambiguous, missing };
 }
 
 /**

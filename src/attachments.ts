@@ -10,6 +10,7 @@ import { decide, type Rules, readBlocked } from './settings';
 import { imageMime } from './tools/toolimages';
 import { convertPicture, uprightPhoto } from './util/convertpicture';
 import { decodeText } from './util/filetext';
+import { mentionsIn, PATH_SPACE, pathsIn } from './util/pathwords';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 /** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
@@ -18,22 +19,6 @@ const PUNCTUATION = ',.;:!?)';
 const DENIED = 'a deny rule in your permissions covers it';
 /** The largest image quail attaches from disk. */
 const MAX_IMAGE_BYTES = 20_000_000;
-
-/**
- * ASCII whitespace, the only whitespace that ends a path. Of all spaces a terminal escapes just these when a file is
- * dragged in, and macOS puts a narrow no-break space (U+202F) before AM/PM in a screenshot's name: `\s` would split
- * `Screenshot … 10.00.00 AM.png` there (as it would at U+00A0 or U+3000).
- */
-const SPACE = ' \\t\\n\\r\\f\\v';
-
-/**
- * A path's characters in a message: anything but whitespace, or any character after a backslash. A terminal puts one
- * before everything a shell would read when a file is dragged in: `photo\ \(1\).png`, `Al\'s\ cat.png`.
- */
-const PATH_CHARS = `(?:[^${SPACE}\\\\]|\\\\.)`;
-
-/** What could be an image path in a message: a quoted span, or a word with any escaped characters. */
-const PATH_CANDIDATES = new RegExp(`'([^']+)'|"([^"]+)"|(${PATH_CHARS}+)`, 'g');
 
 /**
  * A path as written, without the sentence punctuation after it. An escaped character is part of the name, and so is a
@@ -115,9 +100,7 @@ export function extractImages(
   const skipped = new Map<string, NotAttached>();
   const attached = new Set<string>();
   const markers: Replacement[] = [];
-  for (const m of text.matchAll(PATH_CANDIDATES)) {
-    const raw = m[1] ?? m[2] ?? m[3];
-    if (!raw) continue;
+  for (const { start, end, raw } of pathsIn(text)) {
     const token = pathToken(raw);
     if (!IMAGE_RE.test(token) || unread.has(token)) continue;
     const p = resolvePath(cwd, token);
@@ -145,7 +128,7 @@ export function extractImages(
         names.push(basename(p));
       }
       const punctuation = raw.slice(withoutPunctuation(raw).length);
-      markers.push({ start: m.index, end: m.index + m[0].length, text: `[image: ${rel}]${punctuation}` });
+      markers.push({ start, end, text: `[image: ${rel}]${punctuation}` });
     } catch {
       // Not there, or unreadable: leave the path in the text as typed.
     }
@@ -161,6 +144,18 @@ export function withAttached(message: string, blocks: string[]): string {
   return blocks.length ? `${message}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>` : message;
 }
 
+/** Whitespace between words, but not the kind a terminal escaped inside a path. */
+const UNESCAPED_SPACE = new RegExp(`(?<!\\\\)[${PATH_SPACE}]+`);
+
+/** A word without the quotes and brackets around it. */
+function withoutBrackets(word: string): string {
+  let start = 0;
+  let end = word.length;
+  while (start < end && `"'(<[`.includes(word[start])) start++;
+  while (end > start && `"'>]`.includes(word[end - 1])) end--;
+  return word.slice(start, end);
+}
+
 /**
  * Every path `text` could have quail attach: its @mentions and bare or quoted image paths, keyed as expandMentions
  * and extractImages read them. An edit compares the old message's with the new one's, so that only paths the owner
@@ -168,13 +163,13 @@ export function withAttached(message: string, blocks: string[]): string {
  */
 export function namedPaths(text: string): Set<string> {
   const paths = new Set<string>();
-  for (const m of text.matchAll(AT_TOKEN)) paths.add(writtenPath(m[2]));
-  for (const m of text.matchAll(PATH_CANDIDATES)) {
-    const token = pathToken(m[1] ?? m[2] ?? m[3]);
+  for (const { raw } of mentionsIn(text)) paths.add(writtenPath(raw));
+  for (const { raw } of pathsIn(text)) {
+    const token = pathToken(raw);
     if (IMAGE_RE.test(token)) paths.add(token);
   }
-  for (const word of text.split(new RegExp(`(?<!\\\\)[${SPACE}]+`))) {
-    const token = pathToken(word.replace(/^["'(<[]+|["'>\]]+$/g, ''));
+  for (const word of text.split(UNESCAPED_SPACE)) {
+    const token = pathToken(withoutBrackets(word));
     if (IMAGE_RE.test(token)) paths.add(token);
   }
   return paths;
@@ -184,8 +179,20 @@ export function namedPaths(text: string): Set<string> {
 const INPUT_MARK = '\n\n<input>\n';
 const INPUT_END = '\n</input>';
 
-/** `input` in the <input> block a message carries it in, after the owner's words. */
-export const inputBlock = (input: string) => `${INPUT_MARK}${input}${INPUT_END}`;
+/** The start of a closing tag that would end the block early, in any spelling a model reads as one. */
+const CLOSING_TAG = /<(?=\s*\/\s*input\b)/gi;
+
+/**
+ * `input` in the <input> block a message carries it in, after the owner's words. A closing tag of its own is written
+ * `<\/input>`: a page that closed the block could put what follows it in the owner's mouth.
+ */
+export const inputBlock = (input: string) => `${INPUT_MARK}${input.replace(CLOSING_TAG, '<\\')}${INPUT_END}`;
+
+/**
+ * The stored words of a message that is piped text and nothing else. The text is kept as it came: pipedAlone reads it
+ * back from here for the model, which never sees this block.
+ */
+export const untypedBlock = (input: string) => `${INPUT_MARK}${input}${INPUT_END}`;
 
 /**
  * A message split into the owner's typed words and the piped input after them, which is never read for mentions or
@@ -206,6 +213,10 @@ export function splitInput(text: string): { owned: string; input: string } {
 export const typedWords = (ownWords: string | undefined): string =>
   typeof ownWords === 'string' ? splitInput(ownWords).owned : '';
 
+/** Whether a message with these stored words puts piped text in front of the model in an <input> block. */
+export const hasInputBlock = (ownWords: string | undefined): boolean =>
+  typeof ownWords === 'string' && pipedAlone(ownWords) === undefined && splitInput(ownWords).input !== '';
+
 /**
  * The piped text of a message with nothing typed (`quail -p "" < question.txt`), or undefined when something was. That
  * text is the whole message, so the model gets it without the <input> block. The stored words keep the block, which is
@@ -215,9 +226,6 @@ export function pipedAlone(ownWords: string): string | undefined {
   if (!ownWords.startsWith(INPUT_MARK)) return undefined;
   return ownWords.slice(INPUT_MARK.length, ownWords.endsWith(INPUT_END) ? -INPUT_END.length : undefined);
 }
-
-/** `@path` tokens in a message: what is before the `@`, and the path as written (writtenPath). */
-const AT_TOKEN = new RegExp(`(^|[${SPACE}])@(${PATH_CHARS}+)`, 'g');
 
 /**
  * The images a message names with `@` (`@shot.png`), read: what a sender whose images arrive as data (a page, the
@@ -239,8 +247,8 @@ export function readImageMentions(
   const skipped = new Map<string, NotAttached>();
   const attached = new Set<string>();
   const markers: Replacement[] = [];
-  for (const m of text.matchAll(AT_TOKEN)) {
-    const path = writtenPath(m[2]);
+  for (const { start, raw } of mentionsIn(text)) {
+    const path = writtenPath(raw);
     if (!IMAGE_RE.test(path) || unread.has(path)) continue;
     const p = resolvePath(cwd, path);
     const rel = relative(cwd, p) || path;
@@ -260,8 +268,7 @@ export function readImageMentions(
         images.push(image.data);
         names.push(basename(p));
       }
-      const start = m.index + m[1].length;
-      const end = start + 1 + withoutPunctuation(m[2]).length;
+      const end = start + 1 + withoutPunctuation(raw).length;
       markers.push({ start, end, text: `[image: ${path}]` });
     } catch (e) {
       skipped.set(rel, { path: rel, why: `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})` });
@@ -320,12 +327,12 @@ export function expandMentions(
     blocks.push(skippedNote({ path, why }));
   };
   let budget = MENTION_BUDGET;
-  for (const m of text.matchAll(AT_TOKEN)) {
-    const raw = writtenPath(m[2]);
+  for (const { raw: written } of mentionsIn(text)) {
+    const raw = writtenPath(written);
     if (unread.has(raw)) continue;
     const found = statMention(cwd, raw);
     if (!found) {
-      if (looksLikePath(withoutPunctuation(m[2]))) skip(raw, 'not found in the project');
+      if (looksLikePath(withoutPunctuation(written))) skip(raw, 'not found in the project');
       continue;
     }
     if (IMAGE_RE.test(raw)) continue; // images are attached separately (src/agent/ready.ts)
