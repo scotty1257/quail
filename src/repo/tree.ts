@@ -44,6 +44,8 @@ export interface Listing {
    * was cut, and in a folder that was read in part or not at all: a path missing there may still be on the disk.
    */
   covers: (path: string) => boolean;
+  /** Git ignores everything here, so the list is what the disk holds (listProjectFiles). */
+  ignored?: true;
 }
 
 /** Whether `a` comes after `b` in listTree's order: shallower first, then folder by folder by the bytes of the name. */

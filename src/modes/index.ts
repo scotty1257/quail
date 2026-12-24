@@ -554,6 +554,9 @@ function visibleFiles(s: Session, files: string[]): string[] {
   return denied ? files.filter((f) => !denied(f)) : files;
 }
 
+/** Above the files of a folder that a .gitignore further up covers: git tells nothing about them. */
+const IGNORED_NOTE = "(git ignores this folder's files, so git status and git diff don't show changes to them)\n";
+
 /**
  * Code mode's <project_files> block: the Environment, the trusted project instructions, the file list and the repo
  * map, as the system prompt carried them before they moved out of it. `listing` is the list it was built from, which
@@ -593,7 +596,7 @@ export function projectFilesBlock(s: Session): { text: string; listing: Listing 
     ].join('\n'),
     instructions && `## Project instructions\n${instructions}`,
     files
-      ? `## Files\n${repoMap([...files]) || '(empty directory)'}`
+      ? `## Files\n${listing.ignored && files.length ? IGNORED_NOTE : ''}${repoMap([...files]) || '(empty directory)'}`
       : '## Files\n(the file list could not be read: use list_dir and grep)',
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
   ];

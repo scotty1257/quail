@@ -61,16 +61,36 @@ const MAX_WALKED_PATHS = 2000;
 const NOT_PROJECT_FILES = new Set(['node_modules', '.git', 'dist', 'build', '.venv', '__pycache__']);
 
 /**
+ * Whether `cwd` is below the top of a repository that ignores what it holds: a `.gitignore` further up names the
+ * folder, or everything (a home folder kept in git often does). A repository's own top folder is never taken for one:
+ * what is ignored there is the project's own choice.
+ */
+function ignoredFromAbove(cwd: string): boolean {
+  if (!sh(cwd, 'git', ['rev-parse', '--show-prefix'])) return false;
+  return sh(cwd, 'git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory']) !== '';
+}
+
+/**
  * The files of the project as projectFiles names them, or undefined when they could not be listed: `git ls-files`
  * failed or timed out inside a repository, or a folder outside one could not be read. A caller comparing two lists
  * (code mode's "Files changed this session") must not read a failed listing as every file deleted, nor a path only one
- * of them has as created or deleted (see filesChanged).
+ * of them has as created or deleted (see filesChanged). A project that a parent folder's .gitignore hides is walked
+ * like a folder outside a repository: git gives an empty list for it, and the model took the folder for empty (#517).
  */
 export function listProjectFiles(cwd: string): Listing | undefined {
   const listed = run(cwd, 'git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], false);
-  if (listed !== undefined) return { paths: listed.split('\0').filter(Boolean), covers: () => true };
+  if (listed !== undefined) {
+    const paths = listed.split('\0').filter(Boolean);
+    if (paths.length || !ignoredFromAbove(cwd)) return { paths, covers: () => true };
+    const walked = walkProject(cwd);
+    return walked && { ...walked, ignored: true };
+  }
   // Inside a repository a failed listing stays failed: the walk below can't tell ignored files from the rest.
-  if (insideGitWorkTree(cwd)) return undefined;
+  return insideGitWorkTree(cwd) ? undefined : walkProject(cwd);
+}
+
+/** The files and folders on the disk, for a folder git can't list; undefined when it can't be read. */
+function walkProject(cwd: string): Listing | undefined {
   try {
     return listTree(cwd, MAX_WALKED_PATHS, NOT_PROJECT_FILES);
   } catch {
