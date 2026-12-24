@@ -191,8 +191,11 @@ describe('what a change is over', () => {
 
   it('has words for a market that is not open, and for a change that cannot be measured', () => {
     expect(STATES.map((state) => STATE_WORD[state])).toEqual([undefined, 'after hours', 'pre-market', 'closed']);
-    expect(noChangeText('1d')).toBe('No previous close to compare with');
-    expect(noChangeText('5y')).toBe('No price history for 5 years');
+    for (const hasSeries of [true, false])
+      expect(noChangeText('1d', hasSeries)).toBe('No previous close to compare with');
+    expect(noChangeText('5y', false)).toBe('No price history for 5 years');
+    // A future whose first close was exactly zero has a history, only no percentage.
+    expect(noChangeText('5y', true)).toBe('No starting price to compare with');
     expect(capitalized('after hours')).toBe('After hours');
   });
 });

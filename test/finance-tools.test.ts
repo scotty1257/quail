@@ -127,19 +127,38 @@ describe('quote, one symbol', () => {
     expect(quotesOf(await quote('AAPL', '1y'))[0].previousClose).toBe(341.54);
   });
 
-  it('still answers when some ranges fail, and the card lacks them', async () => {
-    yahoo.charts.AAPL = (r: string) => (r === '1y' ? chartReply() : 503);
-    const result = await quote('AAPL');
-    expect(result.output).toContain('342.43 USD, up 0.89 (+0.26%) last session.');
-    expect(quotesOf(result)[0].series.map((s) => s.range)).toEqual(['1y']);
+  it('still answers when only ranges for the card’s tabs fail, says nothing of them, and the card lacks them', async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '1d' || r === '6mo' ? chartReply() : 429);
+    const day = await quote('AAPL');
+    expect(day.output).toContain('342.43 USD, up 0.89 (+0.26%) last session.');
+    expect(day.output).not.toMatch(/Yahoo|history/);
+    expect(quotesOf(day)[0].series.map((s) => s.range)).toEqual(['1d']);
+    expect(quotesOf(await quote('AAPL', '6mo'))[0].series.map((s) => s.range)).toEqual(['1d', '6mo']);
   });
 
-  it('says so when the asked range is the one that failed', async () => {
-    yahoo.charts.AAPL = (r: string) => (r === '6mo' ? 503 : chartReply());
+  it.each([
+    ['asked range', '1y'],
+    ['day, which gives the price and yesterday’s close,', '1d'],
+  ])('is an error when the %s is refused, and never "no history" or "unchanged"', async (_what, failing) => {
+    yahoo.charts.AAPL = (r: string) => (r === failing ? 429 : chartReply());
+    await expect(quote('AAPL', '1y')).rejects.toThrow(
+      'Yahoo Finance refused the request (HTTP 429). Wait a minute and ask again.',
+    );
+  });
+
+  it('says there is no history only when Yahoo answered with none', async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '6mo' ? chartReply({}, [null, null]) : chartReply());
     const result = await quote('AAPL', '6mo');
     expect(result.output).toContain('342.43 USD. No price history for 6 months. As of Wed 23 Dec');
     expect(result.summary).toBe('AAPL 342.43 USD');
     expect(result.finance).toBeDefined();
+  });
+
+  it('says there is no starting price for a future whose first close was zero', async () => {
+    const oil = { symbol: 'CL=F', instrumentType: 'FUTURE' };
+    yahoo.charts['CL=F'] = (r: string) => chartReply(oil, r === '1y' ? [0, 5, 342.43] : undefined);
+    const { output } = await quote('oil', '1y');
+    expect(output).toContain('342.43 USD. No starting price to compare with. Range low 0.00, high 342.43.');
   });
 
   it('leaves out a series that cannot be charted, and keeps the numbers', async () => {
@@ -358,6 +377,13 @@ describe('quote, a comparison', () => {
       expect(others).toEqual([]);
       expect(only.series.map((s) => s.range).sort()).toEqual([...new Set(['1d', '1mo', '1y', '5y', range])].sort());
     }
+  });
+
+  it('keeps its asked range when it was named twice and the day cannot be had after', async () => {
+    yahoo.charts.AAPL = (r: string) => (r === '1d' ? 429 : chartReply());
+    const result = await quote('AAPL, apple', '6mo');
+    expect(quotesOf(result)[0].series.map((s) => s.range)).toEqual(['6mo', '1mo', '1y', '5y']);
+    expect(result.output).not.toContain('HTTP 429');
   });
 
   it('keeps the one quote it has when the other ranges cannot be had', async () => {

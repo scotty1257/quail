@@ -147,9 +147,14 @@ export function comparedWhen(range: FinanceRange, quotes: readonly Dated[], at: 
 /** What a company's change is over. Its card does not say whether the market is open, so this names no day. */
 export const SINCE_CLOSE = 'since last close';
 
-/** What stands in a change's place when there is nothing to measure it from. */
-export const noChangeText = (range: FinanceRange): string =>
-  range === '1d' ? 'No previous close to compare with' : `No price history for ${RANGE_WORDS[range]}`;
+/**
+ * What stands in a change's place when there is nothing to measure it from. A longer range that has a series
+ * (`hasSeries`) does have a history: its first close was zero, as a future's can be.
+ */
+export function noChangeText(range: FinanceRange, hasSeries: boolean): string {
+  if (range === '1d') return 'No previous close to compare with';
+  return hasSeries ? 'No starting price to compare with' : `No price history for ${RANGE_WORDS[range]}`;
+}
 
 /** What stands in a compared symbol's change's place when there is nothing to measure it from. */
 export const NO_HISTORY = 'no history';

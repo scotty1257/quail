@@ -7,6 +7,7 @@ import {
   type FinanceRange,
   formatPrice,
   type MarketState,
+  type PriceSeries,
   type Quote,
   rangeChange,
 } from '../../interaction/finance';
@@ -25,7 +26,7 @@ import { plainLabel } from '../../interaction/plainline';
 import { defineTool, traitsFor } from '../registry';
 import { looksLikeSymbol, withSymbol } from './symbols';
 import { currencyWords, FINANCE_CARD_LINE, priceTime } from './text';
-import { fetchChart, SymbolNotFound } from './yahoo';
+import { type ChartData, fetchChart, SymbolNotFound } from './yahoo';
 
 /** The ranges the page's card switches between without another request; the day comes first, for its previous close. */
 const CARD_RANGES: readonly FinanceRange[] = ['1d', '1mo', '1y', '5y'];
@@ -38,22 +39,48 @@ const STATE_WORDS: Record<MarketState, string> = {
   closed: 'market closed',
 };
 
+/** A symbol's chart over one of the ranges asked for. */
+interface RangeChart extends ChartData {
+  range: FinanceRange;
+}
+
 /**
- * A symbol's price now and its closes over each of `ranges`. A range that fails is only missing from the card, as long
- * as one came back: the price and yesterday's close are the first's that did.
+ * A symbol's charts over `ranges`, in that order. When one of `needed` fails, so does the whole, with that request's own
+ * error: the model would otherwise read a refused request as "no price history" or "unchanged". Any other range is only
+ * a tab on the page's card, and is left out.
  */
-async function fetchQuote(symbol: string, ranges: readonly FinanceRange[], signal: AbortSignal): Promise<Quote> {
+async function fetchCharts(
+  symbol: string,
+  ranges: readonly FinanceRange[],
+  needed: readonly FinanceRange[],
+  signal: AbortSignal,
+): Promise<RangeChart[]> {
   const results = await Promise.allSettled(ranges.map((range) => fetchChart(symbol, range, signal)));
   signal.throwIfAborted();
-  const charts = results.flatMap((r, i) => (r.status === 'fulfilled' ? [{ range: ranges[i], ...r.value }] : []));
-  if (!charts.length) throw (results[0] as PromiseRejectedResult).reason;
-  const { meta } = charts[0];
-  return {
-    ...meta,
-    // Zero is how Yahoo says it has no volume, for a currency pair for one.
-    volume: meta.volume || undefined,
-    series: charts.flatMap(({ range, t, c }) => (t.length >= 2 ? [{ range, t, c }] : [])),
-  };
+  return results.flatMap((r, i) => {
+    const range = ranges[i];
+    if (r.status === 'fulfilled') return [{ range, ...r.value }];
+    if (needed.includes(range)) throw r.reason;
+    return [];
+  });
+}
+
+/** The charts a card can draw. */
+const seriesOf = (charts: readonly RangeChart[]): PriceSeries[] =>
+  charts.flatMap(({ range, t, c }) => (t.length >= 2 ? [{ range, t, c }] : []));
+
+/** A quote's figures. Zero is how Yahoo says it has no volume, for a currency pair for one. */
+const figuresOf = ({ meta }: RangeChart) => ({ ...meta, volume: meta.volume || undefined });
+
+/** A symbol's price now, by the first of `ranges`, and its closes over each. */
+async function fetchQuote(
+  symbol: string,
+  ranges: readonly FinanceRange[],
+  needed: readonly FinanceRange[],
+  signal: AbortSignal,
+): Promise<Quote> {
+  const charts = await fetchCharts(symbol, ranges, needed, signal);
+  return { ...figuresOf(charts[0]), series: seriesOf(charts) };
 }
 
 /** Which way a price moved over a range and how far, or undefined when there is nothing to measure from. */
@@ -71,7 +98,11 @@ function changeOf(q: Quote, range: FinanceRange): { move: Move; size: string; pe
 /** `, up 0.89 (+0.26%) today.`, or a sentence saying there is nothing to measure from. */
 function changeWords(q: Quote, range: FinanceRange, at: number): string {
   const change = changeOf(q, range);
-  if (!change) return `. ${noChangeText(range)}.`;
+  if (!change)
+    return `. ${noChangeText(
+      range,
+      q.series.some((s) => s.range === range),
+    )}.`;
   return `, ${spokenMove(change.move, change.size)} ${spokenChangeWhen(range, q, at, at)}.`;
 }
 
@@ -101,9 +132,14 @@ function summaryOf(quotes: Quote[], range: FinanceRange): string {
 }
 
 /** Every quote that could be had, once each, and what went wrong with the others. Throws when there is none at all. */
-async function fetchQuotes(names: string[], ranges: readonly FinanceRange[], signal: AbortSignal) {
+async function fetchQuotes(
+  names: string[],
+  ranges: readonly FinanceRange[],
+  needed: readonly FinanceRange[],
+  signal: AbortSignal,
+) {
   const results = await Promise.allSettled(
-    names.map((name) => withSymbol(name, signal, (symbol) => fetchQuote(symbol, ranges, signal))),
+    names.map((name) => withSymbol(name, signal, (symbol) => fetchQuote(symbol, ranges, needed, signal))),
   );
   signal.throwIfAborted();
   const quotes = new Map<string, Quote>();
@@ -153,15 +189,16 @@ function namesIn(symbols: string): string[] {
  */
 async function quotesFor(names: string[], range: FinanceRange, signal: AbortSignal) {
   const others = CARD_RANGES.filter((r) => r !== range);
-  // The day first, whether or not it was asked for: the first range that comes back gives yesterday's close.
-  if (names.length === 1) return fetchQuotes(names, range === '1d' ? CARD_RANGES : [...others, range], signal);
-  const { quotes, problems } = await fetchQuotes(names, [range], signal);
+  // The day first, whether or not it was asked for: the first range gives the price and yesterday's close.
+  if (names.length === 1)
+    return fetchQuotes(names, range === '1d' ? CARD_RANGES : [...others, range], ['1d', range], signal);
+  const { quotes, problems } = await fetchQuotes(names, [range], [range], signal);
   if (quotes.length > 1 || problems.length) return { quotes, problems };
   const [only] = quotes;
-  const more = await fetchQuote(only.symbol, others, signal).catch(() => undefined);
-  signal.throwIfAborted();
-  if (!more) return { quotes, problems };
-  return { quotes: [{ ...(range === '1d' ? only : more), series: [...only.series, ...more.series] }], problems };
+  const more = await fetchCharts(only.symbol, others, [], signal);
+  const day = more.find((chart) => chart.range === '1d');
+  const figures = day ? figuresOf(day) : only;
+  return { quotes: [{ ...figures, series: [...only.series, ...seriesOf(more)] }], problems };
 }
 
 /** A list the model sent as an array, `["NVDA", "AMD"]`, as the one string the schema asks for. */

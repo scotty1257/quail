@@ -205,7 +205,7 @@ function quoteLines(d: QuoteDisplay, width: number, now: number): FinanceLine[] 
   const change = rangeChange(q, range);
   const changed = change
     ? changeLine(change.abs, change.pct, q.decimals, changeWhen(range, q, d.at, now))
-    : [seg(noChangeText(range), 'muted')];
+    : [seg(noChangeText(range, closesOf(q, range).length > 0), 'muted')];
   const tone = change ? MOVE_TONE[shownMove(change.abs, change.pct, q.decimals)] : 'muted';
   const chart = brailleChart(closesOf(q, range), width - CHART_INDENT, CHART_ROWS);
   return [
@@ -225,7 +225,9 @@ function quoteSentences(d: QuoteDisplay, now: number): string[] {
   const price = (n: number) => formatPrice(n, q.decimals);
   const sentences = [
     `${q.name} (${q.symbol}), ${q.exchange}${state ? `, ${state}` : ''}: ${priceOf(q)}.`,
-    change ? changeSentence(change.abs, change.pct, q.decimals, when) : `${noChangeText(range)}.`,
+    change
+      ? changeSentence(change.abs, change.pct, q.decimals, when)
+      : `${noChangeText(range, closesOf(q, range).length > 0)}.`,
   ];
   if (ends) sentences.push(`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`);
   sentences.push(...yearSentence(yearOf(q.price, q.decimals, q)));

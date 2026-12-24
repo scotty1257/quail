@@ -437,7 +437,8 @@ describe('a series that cannot be charted', () => {
     expect(view.change).toBeUndefined();
     expect(view.noChange).toBe('No previous close to compare with');
     const fromZero = one({ asset: 'future', series: [series('1y', [0, 5])] }, '1y');
-    expect(quote(fromZero).noChange).toBe('No price history for 1 year');
+    expect(quote(fromZero).noChange).toBe('No starting price to compare with');
+    expect(quote(fromZero).summary).toContain('No starting price to compare with.');
   });
 
   it('leaves out a 52-week range with nothing between its ends, and a volume of none', () => {

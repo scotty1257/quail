@@ -303,7 +303,7 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     currency: q.currency,
     ...(moved
       ? { change: priceMove(moved.abs, moved.pct, q.decimals, whenOf(shown)) }
-      : { noChange: noChangeText(shown) }),
+      : { noChange: noChangeText(shown, series !== undefined) }),
     tabs: rangesOf(q).map((r) => rangeTab(r, whenOf(r))),
     ...(series ? { chart: priceChart(q, series, clock) } : {}),
     ...(q.dayLow !== undefined && q.dayHigh !== undefined

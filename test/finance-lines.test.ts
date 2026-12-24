@@ -270,6 +270,14 @@ describe('a series that cannot be charted', () => {
     expect(lines(quote({}, '5y'), 80, true).join(' ')).toContain('No price history for 5 years.');
   });
 
+  it('says there is no starting price when a longer range begins at zero, and still draws it', () => {
+    const oil = quote({ asset: 'future', series: [series('1y', [0, 5, 342.43])] }, '1y');
+    const card = lines(oil, 80);
+    expect(card[1]).toMatch(/^No starting price to compare with/);
+    expect(card.slice(2, 8).join('')).toMatch(DRAWN);
+    expect(lines(oil, 200, true)).toContain('No starting price to compare with.');
+  });
+
   it('draws a flat line when every close is equal, and never divides by zero', () => {
     const card = lines(quote({ price: 5, previousClose: 5, series: [series('1d', [5, 5, 5])] }), 60);
     expect(card.slice(2, 8).filter((l) => l.trim())).toEqual([`  ${'⠉'.repeat(58)}`]);
