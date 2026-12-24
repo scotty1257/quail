@@ -65,14 +65,16 @@ function forRg(glob: string, root: string): string {
 /**
  * The --glob values for `glob` when ripgrep runs in `root` and searches `folder` in it. Ripgrep reads a glob with a
  * folder in it from where it runs, but a model that gives path "src" also writes "utils/*.ts" for src/utils, so such
- * a glob is given both ways.
+ * a glob is given both ways. What to leave out goes last, since the last glob that matches a file wins.
  */
 export function rgGlobs(glob: string, root: string, folder: string): string[] {
   const inFolder = literal(relative(root, folder));
-  return splitGlobs(glob).flatMap((part) => {
+  const globs = splitGlobs(glob).flatMap((part) => {
     const not = part.startsWith('!') ? '!' : '';
     const g = forRg(part.slice(not.length), root);
     const fromFolder = inFolder && g.includes('/') && !g.startsWith('**/');
     return fromFolder ? [not + g, `${not}${inFolder}/${g.replace(/^\//, '')}`] : [not + g];
   });
+  const leavesOut = (g: string) => g.startsWith('!');
+  return [...globs.filter((g) => !leavesOut(g)), ...globs.filter(leavesOut)];
 }

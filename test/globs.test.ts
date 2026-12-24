@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { grepTool, listDirTool } from '../src/tools/fs';
@@ -86,6 +86,7 @@ describe.skipIf(!hasRg)('grep with a glob as models write it (#366)', () => {
     ['*.ts|*.tsx', ['src/b.tsx', 'src/utils/a.ts']],
     ['*.{ts,tsx}', ['src/b.tsx', 'src/utils/a.ts']],
     ['*.{ts,tsx},!a.*', ['src/b.tsx']],
+    ['!a.*,*.{ts,tsx}', ['src/b.tsx']],
     ['.ts', ['src/utils/a.ts']],
     ['./src/**/*.ts', ['src/utils/a.ts']],
     ['DIR/src/**/*.ts', ['src/utils/a.ts']],
@@ -137,6 +138,32 @@ describe.skipIf(!hasRg)('grep with a glob as models write it (#366)', () => {
     expect((await grep(dir, { pattern: 'needle(?!Bar)' })).output).toBe('a.ts:1:const needle = 1;');
     expect((await grep(dir, { pattern: '(?<=const )needle' })).output).toBe('a.ts:1:const needle = 1;');
     expect((await grep(dir, { pattern: 'const needle = (' })).output).toMatch(/^Searched as plain text/);
+  });
+
+  it('keeps what a look-around search found, and names a file that it gave up on', async () => {
+    const dir = project();
+    writeFileSync(join(dir, 'a.py'), 'def run(x):\n    self.go(1)\n');
+    writeFileSync(join(dir, 'lock.js'), `const h = "${'3f9ab2c1'.repeat(8)}"; f(1);\n`);
+    const pattern = '(\\w+\\s*)+\\((?!self)';
+    const r = await grep(dir, { pattern });
+    expect(r.output).toBe(
+      "a.py:1:def run(x):\na.py:2:    self.go(1)\n(couldn't finish: lock.js. The pattern can match there in too many ways; write a simpler one to search it.)",
+    );
+    const none = await grep(dir, { pattern, glob: '*.js' });
+    expect(none.output).toMatch(/^No matches\.\n.*\n\(couldn't finish: lock\.js\./);
+    const covered = await grep(dir, { pattern }, { readBlocked: (_: string, abs: string) => abs.endsWith('.js') });
+    expect(covered.output).not.toContain('lock.js');
+  });
+
+  it.runIf(process.getuid?.() !== 0)('says that a folder or file it was given cannot be read', async () => {
+    const [dir, other] = [project('src/a.ts'), project('b.ts')];
+    for (const path of [other, join(dir, 'src'), join(dir, 'src/a.ts')]) {
+      chmodSync(path, 0o000);
+      const r = await grep(dir, { path });
+      chmodSync(path, 0o755);
+      expect(r).toMatchObject({ isError: true, summary: "can't be read" });
+      expect(r.output).toBe(`Couldn't read ${path}: permission denied. Nothing was searched.`);
+    }
   });
 
   it('says that a path does not exist', async () => {

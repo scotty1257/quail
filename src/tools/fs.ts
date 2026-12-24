@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { access, lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
@@ -335,6 +335,12 @@ export const grepTool = defineTool({
     // rg passes over a pipe or device it meets in a folder, but reads one it is given, and never comes back.
     const special = specialKind(info);
     if (special) return { output: specialFileNote(path, special), isError: true, summary: 'not a regular file' };
+    if (!(await canRead(target, info.isDirectory())))
+      return {
+        output: `Couldn't read ${path}: permission denied. Nothing was searched.`,
+        isError: true,
+        summary: "can't be read",
+      };
     const blocked = blockedFiles(ctx);
     // rg reads a glob from the folder it runs in, so a search outside the project runs in the folder it searches.
     const folder = info.isDirectory() ? target : dirname(target);
@@ -367,6 +373,13 @@ export const grepTool = defineTool({
 
 /** Whether a path the model gave is really a glob. "[" is left out: it is in ordinary folder names ("[id]"). */
 const hasWildcard = (path: string) => /[*?{]/.test(path);
+
+/** Whether quail may read the file, or list and open the folder, at `abs`. */
+const canRead = (abs: string, isFolder: boolean): Promise<boolean> =>
+  access(abs, isFolder ? constants.R_OK | constants.X_OK : constants.R_OK).then(
+    () => true,
+    () => false,
+  );
 
 type GrepResult = { output: string; summary?: string; isError?: boolean };
 
@@ -461,12 +474,12 @@ async function searchWithRg(
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
   // (--max-columns doesn't apply to --json, so runRg shrinks long lines while reading and rgMatches cuts to 300.)
-  const { stdout, unreadable, stopped, dropped } = await runRg(args, root, ctx.signal).then(
-    (r) => ({ stdout: r.stdout, unreadable: [] as string[], stopped: r.stopped, dropped: r.dropped }),
+  const { stdout, missed, stopped, dropped } = await runRg(args, root, ctx.signal).then(
+    (r) => ({ ...r, missed: NOTHING_MISSED }),
     (e: RgError & { stdout?: string }) => {
-      if (e.code === 1) return { stdout: '', unreadable: [] as string[], stopped: false, dropped: 0 };
-      const paths = unreadablePaths(e.stderr ?? '');
-      if (e.code === 2 && paths) return { stdout: e.stdout ?? '', unreadable: paths, stopped: false, dropped: 0 };
+      if (e.code === 1) return { stdout: '', missed: NOTHING_MISSED, stopped: false, dropped: 0 };
+      const files = missedFiles(e.stderr ?? '');
+      if (e.code === 2 && files) return { stdout: e.stdout ?? '', missed: files, stopped: false, dropped: 0 };
       throw e;
     },
   );
@@ -488,12 +501,14 @@ async function searchWithRg(
     lines.push(`${prefix}${m.line}:${m.text}`);
   }
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
-  const skipped = unreadableNote(
-    unreadable
+  const names = (paths: string[]) =>
+    paths
       .map((p) => resolve(root, p)) // rg prints paths as it reached them; the rules need absolute ones
       .filter((p) => !blocked.test(p))
-      .map((p) => shownPath(ctx.cwd, p)),
-  );
+      .map((p) => shownPath(ctx.cwd, p));
+  const skipped =
+    missedNote("couldn't read", names(missed.unreadable)) +
+    missedNote("couldn't finish", names(missed.unfinished), TOO_MANY_WAYS);
   if (!lines.length) return { output: `No matches.\n${nothingNote}${skipped}${blocked.note()}`, summary: 'no matches' };
   const cut = cutNote(lines.length, overCap, stopped, dropped);
   return {
@@ -642,31 +657,41 @@ const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give th
 const OUTSIDE_GIT_NOTE =
   "Hidden folders, .gitignore'd files, and folders like node_modules, dist and build were skipped; give their path to search them.";
 
+/** The files rg passed over: those it could not open, and those where a look-around pattern hit PCRE2's match limit. */
+type Missed = { unreadable: string[]; unfinished: string[] };
+const NOTHING_MISSED: Missed = { unreadable: [], unfinished: [] };
+
 /**
- * The files rg could not read, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
- * file it can't open (permission denied) and for a bad pattern or path. Only the first is a partial result, so any
- * other error line makes the failure stand.
+ * The files rg passed over, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
+ * file it can't search and for a bad pattern or path. Only the first is a partial result, so any other error line makes
+ * the failure stand.
  */
-function unreadablePaths(stderr: string): string[] | undefined {
-  const lines = stderr.split('\n').filter((l) => l.trim() !== '');
-  const paths: string[] = [];
+function missedFiles(stderr: string): Missed | undefined {
+  // Every line ends in \n, so what follows the last one is a line that was cut off (runRg keeps only so much).
+  const lines = stderr.split('\n').slice(0, -1).filter(Boolean);
+  const missed: Missed = { unreadable: [], unfinished: [] };
   for (const line of lines) {
-    const m = /^rg: (.+): Permission denied \(os error 13\)$/.exec(line);
-    if (!m) return undefined;
-    paths.push(m[1]);
+    const unreadable = /^rg: (.+): Permission denied \(os error 13\)$/.exec(line);
+    const unfinished = /^rg: (.+): PCRE2: error matching: .+$/.exec(line);
+    if (unreadable) missed.unreadable.push(unreadable[1]);
+    else if (unfinished) missed.unfinished.push(unfinished[1]);
+    else return undefined;
   }
-  return paths.length ? paths : undefined;
+  return lines.length ? missed : undefined;
 }
+
+/** Why a file is unfinished, and what to do: the limit is there so that such a search ends. */
+const TOO_MANY_WAYS = '. The pattern can match there in too many ways; write a simpler one to search it.';
 
 /** A path relative to the project when it is inside it, as the match lines show it. */
 const shownPath = (cwd: string, abs: string) => (abs.startsWith(`${cwd}/`) ? abs.slice(cwd.length + 1) : abs);
 
-/** Names up to five unreadable files, so a folder full of them doesn't flood the reply. Empty when there are none. */
-function unreadableNote(names: string[]): string {
+/** Names up to five files that were passed over, so a folder full of them doesn't flood the reply. Empty for none. */
+function missedNote(what: string, names: string[], advice = ''): string {
   if (!names.length) return '';
   const shown = names.slice(0, 5).join(', ');
   const more = names.length > 5 ? `, and ${names.length - 5} more` : '';
-  return `\n(couldn't read: ${shown}${more})`;
+  return `\n(${what}: ${shown}${more}${advice})`;
 }
 
 /** rg's text or bytes field (`{"text": …}` or `{"bytes": base64}` for names and lines that aren't UTF-8). */
