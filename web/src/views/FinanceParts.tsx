@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useRef, useState } from 'react';
-import { MOVE_GLYPH, type Move } from '../finance';
+import { withGlyph } from '../../../src/interaction/financewords';
+import type { PriceMove } from '../finance';
 import { useWidth } from '../usewidth';
 import type { CardClock } from '../weather';
 
@@ -37,10 +38,13 @@ export function FinanceFigure({
 }
 
 /** A move in price: its arrow and size in its colour, then what it is measured over. */
-export function MoveText({ move }: { move: Move }): ReactNode {
+export function MoveText({ move }: { move: PriceMove }): ReactNode {
   return (
     <>
-      <b className="finance-move" data-tone={move.tone}>{`${MOVE_GLYPH[move.tone]}${move.text}`}</b> {move.when}
+      <b className="finance-move" data-tone={move.tone}>
+        {withGlyph(move.tone, move.text)}
+      </b>{' '}
+      {move.when}
     </>
   );
 }

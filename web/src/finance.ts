@@ -1,40 +1,50 @@
 import {
   type CompanyDisplay,
-  type CompanyFacts,
   type CompanyPeriod,
-  currencyDecimals,
   FINANCE_RANGES,
   type FinanceRange,
   formatBig,
   formatPrice,
   isFinanceWebsite,
-  type MarketState,
   marketZone,
   type PriceSeries,
   type Quote,
   type QuoteDisplay,
   rangeChange,
 } from '../../src/interaction/finance';
+import {
+  COMPANY_FACTS,
+  capitalized,
+  changeSize,
+  changeWhen,
+  companyChange,
+  comparedWhen,
+  lowAndHigh,
+  type Move,
+  noChangeText,
+  periodsTitle,
+  periodText,
+  RANGE_WORDS,
+  SINCE_CLOSE,
+  STATE_WORD,
+  shownMove,
+  signedPercent,
+  spokenChangeWhen,
+  spokenMove,
+  yearRange,
+} from '../../src/interaction/financewords';
 import { type CardClock, dayAndTime } from './weather';
 
 /**
  * What the finance cards (views/QuoteView.tsx, views/CompanyView.tsx) write and draw, worked out from a result alone so
- * a test can read a card without rendering it. The words are the terminal card's (src/ui/financelines.ts), and the
- * number formats are shared with it, so the same price reads the same in both.
+ * a test can read a card without rendering it. The words and formats it shares with the terminal's card and the model's
+ * text are in src/interaction/financewords.ts, so the same price reads the same in all three.
  */
 
 /** Prices older than this say when they were fetched: a reopened conversation can be days old. */
 export const STALE_MS = 15 * 60 * 1000;
 
 // ── words ───────────────────────────────────────────────────────────────────
-
-/** What a market's state adds to a card; an open market's price needs nothing said. */
-const STATE_WORD: Record<MarketState, string | undefined> = {
-  open: undefined,
-  pre: 'pre-market',
-  post: 'after hours',
-  closed: 'closed',
-};
 
 const RANGE_LABEL: Record<FinanceRange, string> = {
   '1d': '1D',
@@ -47,64 +57,18 @@ const RANGE_LABEL: Record<FinanceRange, string> = {
   max: 'Max',
 };
 
-const RANGE_WORDS: Record<FinanceRange, string> = {
-  '1d': '1 day',
-  '5d': '5 days',
-  '1mo': '1 month',
-  '6mo': '6 months',
-  ytd: 'this year',
-  '1y': '1 year',
-  '5y': '5 years',
-  max: 'all time',
-};
-
-/** Whether the price is still from the session before: on a Sunday it is Friday's, and before the open yesterday's. */
-const isLastSession = (q: Quote) => q.state === 'closed' || q.state === 'pre';
-
-/** A range in words. A day is today only where the market has opened today. */
-function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
-  if (range !== '1d') return RANGE_WORDS[range];
-  const past = quotes.filter(isLastSession).length;
-  if (past === 0) return 'today';
-  return past === quotes.length ? 'last session' : 'today or last session';
-}
-
-/** The same in a sentence: "over 1 year", but "this year" and "today" as they are. */
-const spokenRange = (range: FinanceRange, quotes: readonly Quote[]) =>
-  `${range === '1d' || range === 'ytd' ? '' : 'over '}${rangeWords(range, quotes)}`;
-
-const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
-
-/** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
-const signedPercent = (pct: number) => `${Number(pct.toFixed(2)) > 0 ? '+' : ''}${formatPrice(pct, 2)}%`;
-
-/** A fraction as a percentage with two decimals: 0.003 is "0.30%". */
-const percent = (fraction: number) => `${formatPrice(fraction * 100, 2)}%`;
-
 /** A move in price: which way, how far, and over what. */
-export interface Move {
-  tone: 'up' | 'down' | 'flat';
+export interface PriceMove {
+  tone: Move;
   text: string;
   when: string;
 }
 
-/** What the glyph and the spoken word say of each way, so colour never says it alone. */
-export const MOVE_GLYPH: Record<Move['tone'], string> = { up: '▲ ', down: '▼ ', flat: '' };
-const MOVE_WORD: Record<Move['tone'], string> = { up: 'up ', down: 'down ', flat: '' };
-
-/** Which way a price moved, judged by the digits shown: a move that prints as zeros is no move. */
-function toneOf(abs: number, pct: number, decimals: number): Move['tone'] {
-  if (!Number(abs.toFixed(decimals)) && !Number(pct.toFixed(2))) return 'flat';
-  return abs > 0 ? 'up' : 'down';
-}
-
-const priceMove = (abs: number, pct: number, decimals: number, when: string): Move => ({
-  tone: toneOf(abs, pct, decimals),
-  text: `${formatPrice(Math.abs(abs), decimals)} (${signedPercent(pct)})`,
+const priceMove = (abs: number, pct: number, decimals: number, when: string): PriceMove => ({
+  tone: shownMove(abs, pct, decimals),
+  text: changeSize(abs, pct, decimals),
   when,
 });
-
-const spokenMove = (move: Move) => `${MOVE_WORD[move.tone]}${move.text}`;
 
 // ── dates ───────────────────────────────────────────────────────────────────
 
@@ -216,9 +180,15 @@ export interface YearRange {
   at: number;
 }
 
-/** The 52-week range, or undefined when an end is missing or there is nothing between them. */
-function yearRange(price: number, decimals: number, low?: number, high?: number): YearRange | undefined {
-  if (low === undefined || high === undefined || high <= low) return undefined;
+/** Where a price is in its 52 weeks, or undefined when there is no range to draw. */
+function yearRail(
+  price: number,
+  decimals: number,
+  ends: { yearLow?: number; yearHigh?: number },
+): YearRange | undefined {
+  const range = yearRange(ends);
+  if (!range) return undefined;
+  const { low, high } = range;
   const at = Math.min(100, Math.max(0, ((price - low) / (high - low)) * 100));
   return { low: formatPrice(low, decimals), high: formatPrice(high, decimals), at };
 }
@@ -244,6 +214,12 @@ export interface RangeTab {
   said: string;
 }
 
+const rangeTab = (range: FinanceRange): RangeTab => {
+  const label = RANGE_LABEL[range];
+  // A button names the range itself, whichever day the market's state makes of it.
+  return { range, label, said: `${label}, ${range === '1d' ? '1 day' : RANGE_WORDS[range]}` };
+};
+
 /** Everything a quote card writes. */
 export interface QuoteCardView {
   name: string;
@@ -252,7 +228,7 @@ export interface QuoteCardView {
   state?: string;
   price: string;
   currency: string;
-  change?: Move;
+  change?: PriceMove;
   /** What stands in the change's place when there is nothing to measure it from. */
   noChange?: string;
   tabs: RangeTab[];
@@ -293,21 +269,14 @@ function priceChart(q: Quote, series: PriceSeries, clock: CardClock): PriceChart
   };
 }
 
-/** The lowest and highest price of a range: the day's own on `1d`, as the card's Day row has them, else its closes'. */
-function lowAndHigh(q: Quote, range: FinanceRange): { low: number; high: number } | undefined {
-  if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
-  const closes = seriesOf(q, range)?.c;
-  return closes && { low: Math.min(...closes), high: Math.max(...closes) };
-}
-
 function quoteSummary(q: Quote, range: FinanceRange, view: Omit<QuoteCardView, 'summary'>): string {
   const { change, year } = view;
   const price = (n: number) => formatPrice(n, q.decimals);
-  const when = spokenRange(range, [q]);
+  const when = spokenChangeWhen(range, q.state);
   const ends = lowAndHigh(q, range);
   return [
     `${q.name} (${q.symbol}), ${q.exchange}${view.state ? `, ${view.state}` : ''}: ${view.price} ${q.currency}.`,
-    ...sentence(change ? capitalized(`${spokenMove(change)} ${when}`) : view.noChange),
+    ...sentence(change ? capitalized(`${spokenMove(change.tone, change.text)} ${when}`) : view.noChange),
     ...(ends ? [`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`] : []),
     ...(year ? [`52-week range: ${year.low} to ${year.high}.`] : []),
     ...sentence(view.asOf),
@@ -334,16 +303,16 @@ export function quoteCard(d: QuoteDisplay, clock: CardClock, range: FinanceRange
     price: formatPrice(q.price, q.decimals),
     currency: q.currency,
     ...(moved
-      ? { change: priceMove(moved.abs, moved.pct, q.decimals, rangeWords(shown, [q])) }
-      : { noChange: shown === '1d' ? 'No previous close to compare with' : 'No starting price to compare with' }),
-    tabs: rangesOf(q).map((r) => ({ range: r, label: RANGE_LABEL[r], said: `${RANGE_LABEL[r]}, ${RANGE_WORDS[r]}` })),
+      ? { change: priceMove(moved.abs, moved.pct, q.decimals, changeWhen(shown, q.state)) }
+      : { noChange: noChangeText(shown) }),
+    tabs: rangesOf(q).map(rangeTab),
     ...(series ? { chart: priceChart(q, series, clock) } : {}),
     ...(q.dayLow !== undefined && q.dayHigh !== undefined
       ? { day: span(formatPrice(q.dayLow, q.decimals), formatPrice(q.dayHigh, q.decimals)) }
       : {}),
     // Yahoo gives a currency pair or an index a volume of 0, which says nothing of it.
     ...(q.volume ? { volume: formatBig(q.volume) } : {}),
-    year: yearRange(q.price, q.decimals, q.yearLow, q.yearHigh),
+    year: yearRail(q.price, q.decimals, q),
     asOf: asOf([q], clock),
     ...(age ? { age } : {}),
   };
@@ -372,7 +341,7 @@ export interface CompareRow {
   name: string;
   price: string;
   currency: string;
-  change?: Move;
+  change?: PriceMove;
   /** Whether the chart has a line for it. */
   charted: boolean;
 }
@@ -388,8 +357,8 @@ export interface CompareCardView {
   summary: string;
 }
 
-/** A percent change as the crosshair and the scale write it. */
-export const percentLabel = (pct: number, digits = 2) => `${pct > 0 ? '+' : ''}${formatPrice(pct, digits)}%`;
+/** A percent change on the chart's scale, with the digits its steps need; anywhere else it is a signedPercent. */
+export const percentLabel = (pct: number, digits: number) => `${pct > 0 ? '+' : ''}${formatPrice(pct, digits)}%`;
 
 /**
  * The symbols' lines on one row of times, every time any of them has a price at: a stock and bitcoin trade on
@@ -424,7 +393,7 @@ const listed = (names: string[]) => `${names.slice(0, -1).join(', ')} and ${name
 /** The card for two to four symbols, each as percent change over the range asked for. */
 export function compareCard(d: QuoteDisplay, clock: CardClock): CompareCardView {
   const chart = compareChart(d, clock);
-  const when = rangeWords(d.range, d.quotes);
+  const when = comparedWhen(d.range, d.quotes);
   const rows = d.quotes.map((q, look): CompareRow => {
     const pct = rangeChange(q, d.range)?.pct;
     return {
@@ -432,14 +401,14 @@ export function compareCard(d: QuoteDisplay, clock: CardClock): CompareCardView 
       name: q.name,
       price: formatPrice(q.price, q.decimals),
       currency: q.currency,
-      ...(pct === undefined ? {} : { change: { tone: toneOf(pct, pct, 2), text: signedPercent(pct), when } }),
+      ...(pct === undefined ? {} : { change: { tone: shownMove(pct, pct, 2), text: signedPercent(pct), when } }),
       charted: chart?.lines.some((l) => l.look === look) ?? false,
     };
   });
   const said = rows.map((r) => {
     const parts = [
       `${r.price} ${r.currency}`,
-      ...(r.change ? [spokenMove(r.change)] : []),
+      ...(r.change ? [spokenMove(r.change.tone, r.change.text)] : []),
       ...(r.charted ? [] : ['no chart']),
     ];
     return `${r.name} (${r.symbol}): ${parts.join(', ')}.`;
@@ -458,18 +427,6 @@ export function compareCard(d: QuoteDisplay, clock: CardClock): CompareCardView 
 }
 
 // ── a company ───────────────────────────────────────────────────────────────
-
-/** The figures a company card lists, in the mockup's order, each with how it is written. */
-const FACTS: [Exclude<keyof CompanyFacts, 'yearLow' | 'yearHigh'>, string, (n: number) => string][] = [
-  ['marketCap', 'Market cap', formatBig],
-  ['pe', 'P/E', (n) => formatPrice(n, 2)],
-  ['forwardPe', 'Forward P/E', (n) => formatPrice(n, 2)],
-  ['eps', 'EPS', (n) => formatPrice(n, 2)],
-  ['dividendYield', 'Dividend yield', percent],
-  ['beta', 'Beta', (n) => formatPrice(n, 2)],
-  ['profitMargin', 'Profit margin', percent],
-  ['revenueGrowth', 'Revenue growth', (n) => signedPercent(n * 100)],
-];
 
 /** What a figure Yahoo did not give reads as: a company with a loss has no P/E. */
 const NO_FIGURE = '–';
@@ -502,7 +459,7 @@ export interface CompanyCardView {
   about: string;
   price: string;
   currency: string;
-  change: Move;
+  change: PriceMove;
   description?: string;
   facts: { label: string; value: string }[];
   /** The currency the bars are in, which can differ from the price's. */
@@ -523,7 +480,7 @@ const barFigure = (value: number): BarFigure => ({ value, text: formatBig(value)
 
 function periodView(key: PeriodView['key'], periods: readonly CompanyPeriod[], reportsIn: string): PeriodView[] {
   if (periods.length === 0) return [];
-  const said = periods.map((p) => `${p.label}: revenue ${formatBig(p.revenue)}, earnings ${formatBig(p.earnings)}.`);
+  const said = [periodsTitle(key, reportsIn), ...periods.map((p) => periodText(p))];
   return [
     {
       key,
@@ -533,18 +490,17 @@ function periodView(key: PeriodView['key'], periods: readonly CompanyPeriod[], r
         revenue: barFigure(p.revenue),
         earnings: barFigure(p.earnings),
       })),
-      summary: [`Revenue and earnings by ${key === 'years' ? 'year' : 'quarter'}, ${reportsIn}.`, ...said].join(' '),
+      summary: said.flatMap(sentence).join(' '),
     },
   ];
 }
 
 /** The figures, or none at all when Yahoo gave none: a grid of dashes says nothing. */
 function companyFacts(d: CompanyDisplay, decimals: number): CompanyCardView['facts'] {
-  const { yearLow, yearHigh } = d.facts;
-  const year = yearRange(d.price, decimals, yearLow, yearHigh);
-  const facts = FACTS.map(([key, label, write]) => {
+  const year = yearRail(d.price, decimals, d.facts);
+  const facts = COMPANY_FACTS.map(({ key, label, format }) => {
     const n = d.facts[key];
-    return { label, value: n === undefined ? NO_FIGURE : write(n) };
+    return { label, value: n === undefined ? NO_FIGURE : format(n) };
   });
   facts.push({ label: '52 weeks', value: year ? span(year.low, year.high) : NO_FIGURE });
   return facts.some((f) => f.value !== NO_FIGURE) ? facts : [];
@@ -562,9 +518,8 @@ function websiteLink(website: string | undefined): CompanyCardView['website'] {
 
 /** The card for a company. It has no market time or state, so it says what its change is measured from and when it was fetched. */
 export function companyCard(d: CompanyDisplay, clock: CardClock): CompanyCardView {
-  const decimals = currencyDecimals(d.currency);
-  const abs = d.price - d.previousClose;
-  const change = priceMove(abs, (abs / d.previousClose) * 100, decimals, 'since last close');
+  const { abs, pct, decimals } = companyChange(d);
+  const change = priceMove(abs, pct, decimals, SINCE_CLOSE);
   const price = formatPrice(d.price, decimals);
   const reportsIn = d.financialCurrency ?? d.currency;
   const nextEarnings = d.nextEarnings && calendarDate(d.nextEarnings, clock.locale);
@@ -584,7 +539,7 @@ export function companyCard(d: CompanyDisplay, clock: CardClock): CompanyCardVie
     asOf: fetched,
     summary: [
       `${d.name} (${d.symbol}), ${d.exchange}: ${price} ${d.currency}.`,
-      ...sentence(capitalized(`${spokenMove(change)} ${change.when}`)),
+      ...sentence(capitalized(`${spokenMove(change.tone, change.text)} ${change.when}`)),
       ...sentence(nextEarnings && `Next earnings: ${nextEarnings}`),
       ...sentence(fetched),
     ].join(' '),

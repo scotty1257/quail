@@ -262,11 +262,17 @@ describe('a quote card', () => {
     expect(early).toContain('Last session: from a low of 340.38 to a high of 343.11.');
   });
 
-  it('says "over" by the range and not by how its words begin', () => {
+  it('says "over" only where a sentence needs it', () => {
     const said = (range: FinanceRange) => quote(one({ series: [series(range, [300, 342.43])] }, range)).summary;
-    expect(said('max')).toContain('over all time. Over all time:');
+    expect(said('max')).toContain(') all time. All time:');
     expect(said('5d')).toContain('over 5 days. Over 5 days:');
     expect(said('ytd')).toContain(') this year. This year:');
+  });
+
+  it('says a price that did not move is unchanged', () => {
+    expect(quote(one({ price: 341.54 })).summary).toContain('341.54 USD. Unchanged last session.');
+    const intel = 'Intel Corporation (INTC): 20.00 USD, unchanged.';
+    expect(compareCard(FOUR, clock()).summary).toContain(intel);
   });
 
   it('switches ranges with real buttons and reads the chart as a slider the keyboard can move', () => {
@@ -377,6 +383,8 @@ describe('a series that cannot be charted', () => {
     const view = quote(one({ asset: 'future', previousClose: 0, series: [] }));
     expect(view.change).toBeUndefined();
     expect(view.noChange).toBe('No previous close to compare with');
+    const fromZero = one({ asset: 'future', series: [series('1y', [0, 5])] }, '1y');
+    expect(quote(fromZero).noChange).toBe('No price history for 1 year');
   });
 
   it('leaves out a 52-week range with nothing between its ends, and a volume of none', () => {
@@ -451,6 +459,12 @@ describe('a comparison', () => {
     expect(dashes.slice(4).map((m) => m[2])).toEqual(dashes.slice(0, 4).map((m) => m[2]));
     for (const symbol of ['NVDA', 'AMD', 'AAPL', 'INTC'])
       expect(out).toMatch(new RegExp(`class="finance-end"[^>]*>${symbol}<`));
+  });
+
+  it('reads a change that rounds to nothing under the crosshair as the row does, with no sign', () => {
+    const still = [series('1y', [100_000, 100_001], DAY)];
+    const out = drawQuote(many([other('A', { price: 100_001, series: still }), other('B', { series: still })]));
+    expect(out).toContain(': A 0.00%, B 0.00%"');
   });
 
   it('has no tabs', () => {

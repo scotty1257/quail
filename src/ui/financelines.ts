@@ -1,8 +1,6 @@
 import {
   type CompanyDisplay,
-  type CompanyFacts,
   type CompanyPeriod,
-  currencyDecimals,
   type FinanceDisplay,
   type FinanceRange,
   formatBig,
@@ -12,6 +10,29 @@ import {
   type QuoteDisplay,
   rangeChange,
 } from '../interaction/finance';
+import {
+  COMPANY_FACTS,
+  capitalized,
+  changeSize,
+  changeText,
+  changeWhen,
+  companyChange,
+  comparedWhen,
+  lowAndHigh,
+  type Move,
+  NO_HISTORY,
+  noChangeText,
+  periodsTitle,
+  periodText,
+  SINCE_CLOSE,
+  STATE_WORD,
+  shownMove,
+  signedPercent,
+  spokenChangeWhen,
+  spokenMove,
+  withGlyph,
+  yearRange,
+} from '../interaction/financewords';
 import { displayWidth, truncateEnd } from './graphemes';
 import { wrappedLines } from './questionbox';
 import { dayName, fetchedAt } from './weatherlines';
@@ -92,70 +113,8 @@ export function brailleChart(values: number[], width: number, rows: number): str
   return cells.map((row) => row.map((bits) => (bits ? String.fromCodePoint(0x2800 + bits) : ' ')).join(''));
 }
 
-// ── words and numbers ───────────────────────────────────────────────────────
-
-const STATE_WORD: Record<MarketState, string> = {
-  open: 'open',
-  pre: 'pre-market',
-  post: 'after hours',
-  closed: 'closed',
-};
-
-const RANGE_WORDS: Record<Exclude<FinanceRange, '1d'>, string> = {
-  '5d': '5 days',
-  '1mo': '1 month',
-  '6mo': '6 months',
-  ytd: 'this year',
-  '1y': '1 year',
-  '5y': '5 years',
-  max: 'all time',
-};
-
-/** Whether the price is still from the session before: on a Sunday it is Friday's, and before the open yesterday's. */
-const isLastSession = (q: Quote) => q.state === 'closed' || q.state === 'pre';
-
-/** A range in words. A day is today only where the market has opened today. */
-function rangeWords(range: FinanceRange, quotes: readonly Quote[]): string {
-  if (range !== '1d') return RANGE_WORDS[range];
-  const past = quotes.filter(isLastSession).length;
-  if (past === 0) return 'today';
-  return past === quotes.length ? 'last session' : 'today or last session';
-}
-
-/** The same in a sentence: "over 1 year", but "this year" and "today" as they are. */
-const spokenRange = (range: FinanceRange, quotes: readonly Quote[]) =>
-  `${range === '1d' || range === 'ytd' ? '' : 'over '}${rangeWords(range, quotes)}`;
-
-const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
-
-/** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
-function signedPercent(pct: number): string {
-  const digits = formatPrice(pct, 2);
-  return `${Number(pct.toFixed(2)) > 0 ? '+' : ''}${digits}%`;
-}
-
-/** A fraction as a percentage with two decimals, signed only when it is below zero: 0.003 is "0.30%". */
-const percent = (fraction: number) => `${formatPrice(fraction * 100, 2)}%`;
-
-interface Move {
-  tone: 'up' | 'down' | 'muted';
-  /** ▲ or ▼ and a space, or nothing for a price that did not move, so colour never says it alone. */
-  glyph: string;
-  word: string;
-}
-const UP: Move = { tone: 'up', glyph: '▲ ', word: 'up ' };
-const DOWN: Move = { tone: 'down', glyph: '▼ ', word: 'down ' };
-const STILL: Move = { tone: 'muted', glyph: '', word: '' };
-
-/** Which way a price moved, judged by the digits shown: a move that prints as zeros is no move. */
-function moveOf(abs: number, pct: number, decimals: number): Move {
-  if (!Number(abs.toFixed(decimals)) && !Number(pct.toFixed(2))) return STILL;
-  return abs > 0 ? UP : DOWN;
-}
-
-/** "0.89 (+0.26%)": the size of a move, whose direction the glyph or the word before it gives. */
-const changeText = (abs: number, pct: number, decimals: number) =>
-  `${formatPrice(Math.abs(abs), decimals)} (${signedPercent(pct)})`;
+/** The colour of each way a price can go. */
+const MOVE_TONE = { up: 'up', down: 'down', flat: 'muted' } as const satisfies Record<Move, FinanceTone>;
 
 // ── lines shared by the cards ───────────────────────────────────────────────
 
@@ -167,9 +126,10 @@ interface YearRange {
   decimals: number;
 }
 
-/** The 52-week range, or undefined when an end is missing or there is nothing between them. */
-function yearRange(price: number, decimals: number, low?: number, high?: number): YearRange | undefined {
-  return low !== undefined && high !== undefined && high > low ? { price, low, high, decimals } : undefined;
+/** The 52-week range with the price in it, or undefined when there is no range to draw. */
+function yearOf(price: number, decimals: number, ends: { yearLow?: number; yearHigh?: number }): YearRange | undefined {
+  const range = yearRange(ends);
+  return range && { price, decimals, ...range };
 }
 
 /** `52-wk 243.42 ━━━━━━━●━ 360.83` in at most `room` columns, or undefined when that leaves no bar worth drawing. */
@@ -206,13 +166,15 @@ function changeAndYear(change: FinanceLine, year: YearRange | undefined, width: 
 
 /**
  * `Apple Inc. (AAPL) · NasdaqGS · closed` with the price at the right. When it is too long the name is cut, then the
- * exchange goes, and last the price takes its own line: the symbol, the state and the price always stay.
+ * exchange goes, and last the price takes its own line: the symbol, the state and the price always stay. A market that
+ * is open has no state to say.
  */
 function header(
   o: { name: string; symbol: string; exchange: string; state?: MarketState; price: string },
   width: number,
 ): FinanceLine[] {
-  const state = o.state ? ` · ${STATE_WORD[o.state]}` : '';
+  const word = o.state && STATE_WORD[o.state];
+  const state = word ? ` · ${word}` : '';
   const price = [seg(o.price)];
   const named = (tail: string, room: number): FinanceLine => [
     seg(`${truncateEnd(o.name, room)} (${o.symbol})`),
@@ -228,8 +190,8 @@ function header(
 
 /** A change line's words from a move: `▲ 0.89 (+0.26%) today`. */
 function changeLine(abs: number, pct: number, decimals: number, when: string): FinanceLine {
-  const move = moveOf(abs, pct, decimals);
-  return [seg(`${move.glyph}${changeText(abs, pct, decimals)}`, move.tone), seg(` ${when}`, 'muted')];
+  const tone = MOVE_TONE[shownMove(abs, pct, decimals)];
+  return [seg(changeText(abs, pct, decimals), tone), seg(` ${when}`, 'muted')];
 }
 
 // ── one symbol ──────────────────────────────────────────────────────────────
@@ -237,54 +199,42 @@ function changeLine(abs: number, pct: number, decimals: number, when: string): F
 const priceOf = (q: Quote) => `${formatPrice(q.price, q.decimals)} ${q.currency}`;
 const closesOf = (q: Quote, range: FinanceRange) => q.series.find((s) => s.range === range)?.c ?? [];
 
-/** What stands in the change's place when there is nothing to measure it from. */
-const noChange = (range: FinanceRange) =>
-  range === '1d' ? 'No previous close to compare with' : `No price history for ${RANGE_WORDS[range]}`;
-
 function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[] {
   const change = rangeChange(q, range);
   const changed = change
-    ? changeLine(change.abs, change.pct, q.decimals, rangeWords(range, [q]))
-    : [seg(noChange(range), 'muted')];
-  const tone = change ? moveOf(change.abs, change.pct, q.decimals).tone : 'muted';
+    ? changeLine(change.abs, change.pct, q.decimals, changeWhen(range, q.state))
+    : [seg(noChangeText(range), 'muted')];
+  const tone = change ? MOVE_TONE[shownMove(change.abs, change.pct, q.decimals)] : 'muted';
   const chart = brailleChart(closesOf(q, range), width - CHART_INDENT, CHART_ROWS);
   return [
     ...header({ ...q, price: priceOf(q) }, width),
-    ...changeAndYear(changed, yearRange(q.price, q.decimals, q.yearLow, q.yearHigh), width),
+    ...changeAndYear(changed, yearOf(q.price, q.decimals, q), width),
     ...chart.map((row) => [seg(' '.repeat(CHART_INDENT)), seg(row, tone)]),
   ];
 }
 
-/** The lowest and highest price of a range: the day's own on `1d`, as the model's text gives them, else its closes'. */
-function lowAndHigh(q: Quote, range: FinanceRange): { low: number; high: number } | undefined {
-  if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
-  const closes = closesOf(q, range);
-  return closes.length ? { low: Math.min(...closes), high: Math.max(...closes) } : undefined;
-}
-
 function quoteSentences(q: Quote, range: FinanceRange): string[] {
   const change = rangeChange(q, range);
-  const when = spokenRange(range, [q]);
+  const when = spokenChangeWhen(range, q.state);
   const ends = lowAndHigh(q, range);
+  const state = STATE_WORD[q.state];
   const price = (n: number) => formatPrice(n, q.decimals);
   const sentences = [
-    `${q.name} (${q.symbol}), ${q.exchange}, ${STATE_WORD[q.state]}: ${priceOf(q)}.`,
-    change ? changeSentence(change.abs, change.pct, q.decimals, when) : `${noChange(range)}.`,
+    `${q.name} (${q.symbol}), ${q.exchange}${state ? `, ${state}` : ''}: ${priceOf(q)}.`,
+    change ? changeSentence(change.abs, change.pct, q.decimals, when) : `${noChangeText(range)}.`,
   ];
   if (ends) sentences.push(`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`);
-  sentences.push(...yearSentence(yearRange(q.price, q.decimals, q.yearLow, q.yearHigh)));
+  sentences.push(...yearSentence(yearOf(q.price, q.decimals, q)));
   return sentences;
 }
 
 const changeSentence = (abs: number, pct: number, decimals: number, when: string) =>
-  capitalized(`${moveOf(abs, pct, decimals).word}${changeText(abs, pct, decimals)} ${when}.`);
+  capitalized(`${spokenMove(shownMove(abs, pct, decimals), changeSize(abs, pct, decimals))} ${when}.`);
 
 const yearSentence = (r: YearRange | undefined) =>
   r ? [`52-week range: ${formatPrice(r.low, r.decimals)} to ${formatPrice(r.high, r.decimals)}.`] : [];
 
 // ── a comparison ────────────────────────────────────────────────────────────
-
-const NO_HISTORY = 'no history';
 
 /** A percentage as a bar of `n` cells from the zero that every row shares; `lo` and `hi` are the ends of the scale. */
 function changeBar(pct: number, lo: number, hi: number, n: number, tone: FinanceTone): FinanceLine {
@@ -305,7 +255,7 @@ function changeBar(pct: number, lo: number, hi: number, n: number, tone: Finance
 function comparedQuotes(d: QuoteDisplay) {
   return d.quotes.map((q) => {
     const pct = rangeChange(q, d.range)?.pct;
-    return { q, pct, move: pct === undefined ? STILL : moveOf(pct, pct, 2) };
+    return { q, pct, move: pct === undefined ? 'flat' : shownMove(pct, pct, 2) };
   });
 }
 
@@ -315,7 +265,7 @@ function comparedQuotes(d: QuoteDisplay) {
  */
 function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
   const rows = comparedQuotes(d);
-  const changes = rows.map(({ pct, move }) => (pct === undefined ? NO_HISTORY : `${move.glyph}${signedPercent(pct)}`));
+  const changes = rows.map(({ pct, move }) => (pct === undefined ? NO_HISTORY : withGlyph(move, signedPercent(pct))));
   const pcts = rows.map((r) => r.pct ?? 0);
   const lo = Math.min(0, ...pcts);
   const hi = Math.max(0, ...pcts);
@@ -333,36 +283,22 @@ function comparisonLines(d: QuoteDisplay, width: number): FinanceLine[] {
     const line = [seg(padEnd(q.symbol, symbolW))];
     if (nameW) line.push(gap, seg(padEnd(truncateEnd(q.name, nameW), nameW), 'muted'));
     if (withPrice) line.push(gap, seg(padStart(priceOf(q), priceW)));
-    line.push(gap, seg(padStart(changes[i], changeW), move.tone));
-    if (barRoom >= BAR_MIN && pct !== undefined) line.push(gap, ...changeBar(pct, lo, hi, barRoom, move.tone));
+    line.push(gap, seg(padStart(changes[i], changeW), MOVE_TONE[move]));
+    if (barRoom >= BAR_MIN && pct !== undefined) line.push(gap, ...changeBar(pct, lo, hi, barRoom, MOVE_TONE[move]));
     return line;
   });
-  return [[seg(`Percent change, ${rangeWords(d.range, d.quotes)}`, 'muted')], ...drawn];
+  return [[seg(`Percent change, ${comparedWhen(d.range, d.quotes)}`, 'muted')], ...drawn];
 }
 
 function comparisonSentences(d: QuoteDisplay): string[] {
   const rows = comparedQuotes(d).map(({ q, pct, move }) => {
-    const change = pct === undefined ? NO_HISTORY : `${move.word}${signedPercent(pct)}`;
+    const change = pct === undefined ? NO_HISTORY : spokenMove(move, signedPercent(pct));
     return `${q.name} (${q.symbol}): ${priceOf(q)}, ${change}.`;
   });
-  return [`Percent change, ${rangeWords(d.range, d.quotes)}.`, ...rows];
+  return [`Percent change, ${comparedWhen(d.range, d.quotes)}.`, ...rows];
 }
 
 // ── a company ───────────────────────────────────────────────────────────────
-
-/** The payload does not say whether the market is open, so the change names what it is measured from, not a day. */
-const SINCE_CLOSE = 'since last close';
-
-const FACTS: [Exclude<keyof CompanyFacts, 'yearLow' | 'yearHigh'>, string, (n: number) => string][] = [
-  ['marketCap', 'Market cap', formatBig],
-  ['eps', 'EPS', (n) => formatPrice(n, 2)],
-  ['pe', 'P/E', (n) => formatPrice(n, 2)],
-  ['forwardPe', 'Forward P/E', (n) => formatPrice(n, 2)],
-  ['dividendYield', 'Dividend yield', percent],
-  ['beta', 'Beta', (n) => formatPrice(n, 2)],
-  ['profitMargin', 'Profit margin', percent],
-  ['revenueGrowth', 'Revenue growth', (n) => signedPercent(n * 100)],
-];
 
 interface Fact {
   label: string;
@@ -371,9 +307,9 @@ interface Fact {
 
 /** The figures Yahoo gave, each with its label and as it is written. */
 function factsOf(d: CompanyDisplay): Fact[] {
-  return FACTS.flatMap(([key, label, write]) => {
+  return COMPANY_FACTS.flatMap(({ key, label, format }) => {
     const n = d.facts[key];
-    return n === undefined ? [] : [{ label, value: write(n) }];
+    return n === undefined ? [] : [{ label, value: format(n) }];
   });
 }
 
@@ -400,9 +336,6 @@ function factLines(d: CompanyDisplay, width: number): FinanceLine[] {
   return date.length ? [...lines, row(date)] : lines;
 }
 
-const yearsTitle = (d: CompanyDisplay) =>
-  `Revenue and earnings by year${d.financialCurrency ? `, ${d.financialCurrency}` : ''}`;
-
 /** A row a year: revenue as a bar on one scale with its figure, and earnings as a figure, a loss in the down tone. */
 function yearLines(years: CompanyPeriod[], width: number): FinanceLine[] {
   const labels = years.map((y) => truncateEnd(y.label, YEAR_LABEL_MAX));
@@ -427,14 +360,11 @@ function yearLines(years: CompanyPeriod[], width: number): FinanceLine[] {
 
 /** What both forms of the company card start from. */
 function companyBasics(d: CompanyDisplay) {
-  const decimals = currencyDecimals(d.currency);
-  const abs = d.price - d.previousClose;
+  const change = companyChange(d);
   return {
-    decimals,
-    abs,
-    pct: (abs / d.previousClose) * 100,
-    price: `${formatPrice(d.price, decimals)} ${d.currency}`,
-    year: yearRange(d.price, decimals, d.facts.yearLow, d.facts.yearHigh),
+    ...change,
+    price: `${formatPrice(d.price, change.decimals)} ${d.currency}`,
+    year: yearOf(d.price, change.decimals, d.facts),
     about: [d.sector, d.industry, d.country].filter(Boolean),
   };
 }
@@ -447,7 +377,8 @@ function companyLines(d: CompanyDisplay, width: number): FinanceLine[] {
   ];
   if (about.length) lines.push([seg(about.join(' · '), 'muted')]);
   lines.push(...factLines(d, width));
-  if (d.years.length) lines.push([seg(yearsTitle(d), 'muted')], ...yearLines(d.years, width));
+  if (d.years.length)
+    lines.push([seg(periodsTitle('years', d.financialCurrency), 'muted')], ...yearLines(d.years, width));
   return lines;
 }
 
@@ -460,10 +391,8 @@ function companySentences(d: CompanyDisplay): string[] {
   ];
   if (about.length) sentences.push(`${about.join(', ')}.`);
   sentences.push(...[...factsOf(d), ...earningsDate(d)].map((f) => `${f.label}: ${f.value}.`));
-  if (d.years.length) sentences.push(`${yearsTitle(d)}.`);
-  sentences.push(
-    ...d.years.map((y) => `${y.label}: revenue ${formatBig(y.revenue)}, earnings ${formatBig(y.earnings)}.`),
-  );
+  if (d.years.length) sentences.push(`${periodsTitle('years', d.financialCurrency)}.`);
+  sentences.push(...d.years.map((y) => `${periodText(y)}.`));
   return sentences;
 }
 

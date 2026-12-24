@@ -1,6 +1,7 @@
-/** The words and numbers the finance tools' model text shares. Always en-US: it is read by the model, not localised. */
-
-import { formatPrice } from '../../interaction/finance';
+/**
+ * The words the finance tools' model text has to itself; what it shares with the cards is in
+ * src/interaction/financewords.ts. Always en-US: it is read by the model, not localised.
+ */
 
 /**
  * The text's closing line when the result carries a card: the numbers are already on screen, so the answer should say
@@ -25,9 +26,6 @@ export function currencyWords(currency: string): string {
 
 /** The currency a company's market value is in: pounds for a share priced in pence. */
 export const majorCurrency = (currency: string): string => MINOR_UNITS.get(currency)?.major ?? currency;
-
-/** A percentage with two decimals and its sign: "+0.26%", "-1.40%"; "0.00%" when it rounds to nothing. */
-export const signedPercent = (pct: number): string => `${Number(pct.toFixed(2)) > 0 ? '+' : ''}${formatPrice(pct, 2)}%`;
 
 /**
  * When a price is from, in this machine's time zone: `Wed 23 Dec, 4:00 PM EST`. The year is there only when it is not

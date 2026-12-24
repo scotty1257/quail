@@ -5,14 +5,14 @@ import {
   type CompanyDisplay,
   currencyDecimals,
   FINANCE_MAX_NAME,
-  formatBig,
   formatPrice,
 } from '../../interaction/finance';
+import { COMPANY_FACTS, periodText, yearRange } from '../../interaction/financewords';
 import { plainLabel } from '../../interaction/plainline';
 import { headText } from '../../util/text';
 import { defineTool, traitsFor } from '../registry';
 import { withSymbol } from './symbols';
-import { currencyWords, FINANCE_CARD_LINE, majorCurrency, signedPercent } from './text';
+import { currencyWords, FINANCE_CARD_LINE, majorCurrency } from './text';
 import { fetchSummary, NotACompany } from './yahoo';
 
 type Company = Omit<CompanyDisplay, 'kind' | 'at'>;
@@ -53,9 +53,6 @@ function firstSentences(text: string): string {
   return `${lastSpace > 0 ? head.slice(0, lastSpace) : head}…`;
 }
 
-const percent = (fraction: number) => `${formatPrice(fraction * 100, 2)}%`;
-const ratio = (n: number) => formatPrice(n, 2);
-
 /** `2027-01-28` as `28 Jan 2027`. */
 function dateWords(date: string): string {
   const month = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short' });
@@ -64,25 +61,19 @@ function dateWords(date: string): string {
 
 /** One line for each figure Yahoo gave, and none for one it did not. */
 function factLines(d: Company): string[] {
-  const { marketCap, pe, forwardPe, eps, dividendYield, beta, profitMargin, revenueGrowth, yearLow, yearHigh } =
-    d.facts;
   const price = (n: number) => formatPrice(n, currencyDecimals(d.currency));
   const currency = currencyWords(d.currency);
-  const line = (label: string, n: number | undefined, write: (n: number) => string) =>
-    n === undefined ? [] : [`${label}: ${write(n)}`];
+  const year = yearRange(d.facts);
   return [
     `Share price: ${price(d.price)} ${currency}`,
-    ...line('Market cap', marketCap, (n) => `${formatBig(n)} ${majorCurrency(d.currency)}`),
-    ...line('P/E', pe, ratio),
-    ...line('Forward P/E', forwardPe, ratio),
-    ...line('EPS', eps, ratio),
-    ...line('Dividend yield', dividendYield, percent),
-    ...line('Beta', beta, ratio),
-    ...line('Profit margin', profitMargin, percent),
-    ...line('Revenue growth', revenueGrowth, (n) => signedPercent(n * 100)),
-    ...(yearLow !== undefined && yearHigh !== undefined
-      ? [`52-week range: ${price(yearLow)} to ${price(yearHigh)} ${currency}`]
-      : []),
+    ...COMPANY_FACTS.flatMap(({ key, label, format }) => {
+      const n = d.facts[key];
+      if (n === undefined) return [];
+      // The one figure here that is an amount of money rather than a ratio or a sum per share.
+      const unit = key === 'marketCap' ? ` ${majorCurrency(d.currency)}` : '';
+      return [`${label}: ${format(n)}${unit}`];
+    }),
+    ...(year ? [`52-week range: ${price(year.low)} to ${price(year.high)} ${currency}`] : []),
     ...(d.nextEarnings ? [`Next earnings: ${dateWords(d.nextEarnings)}`] : []),
   ];
 }
@@ -90,16 +81,13 @@ function factLines(d: Company): string[] {
 /** What the model reads. The description is Yahoo's own words, so it is named as that and kept inside its quotes. */
 function companyLines(d: Company): string[] {
   const field = [d.sector, d.industry].filter(Boolean).join(', ');
-  const unit = d.financialCurrency ? ` ${d.financialCurrency}` : '';
   const about = d.summary && firstSentences(d.summary).replaceAll('"', "'");
   return [
     `${d.name} (${d.symbol}), ${d.exchange}.${field ? ` ${field}.` : ''}`,
     ...(about ? [`Yahoo Finance describes it as: "${about}"`] : []),
     ...(d.employees === undefined ? [] : [`Employees: ${formatPrice(d.employees, 0)}`]),
     ...factLines(d),
-    ...d.years.map(
-      (y) => `${y.label}: revenue ${formatBig(y.revenue)}${unit}, earnings ${formatBig(y.earnings)}${unit}`,
-    ),
+    ...d.years.map((y) => periodText(y, d.financialCurrency)),
   ];
 }
 

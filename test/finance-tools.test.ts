@@ -391,6 +391,13 @@ describe('company', () => {
     expect(result.finance).toBeDefined();
   });
 
+  it('leaves out a 52-week range with nothing between its ends, as the card does', async () => {
+    figures((r) => {
+      r.summaryDetail.fiftyTwoWeekLow = r.summaryDetail.fiftyTwoWeekHigh;
+    });
+    expect((await company('AAPL')).output).not.toContain('52-week');
+  });
+
   it("writes a loss, and years in the company's own currency", async () => {
     figures((r) => {
       r.earnings.financialCurrency = 'JPY';

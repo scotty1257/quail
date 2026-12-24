@@ -1,12 +1,12 @@
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import type { FinanceRange, QuoteDisplay } from '../../../src/interaction/finance';
+import { signedPercent, withGlyph } from '../../../src/interaction/financewords';
 import { axisIndexes, labelSpot, linePath, readAt, scaleTicks, spreadLabels, xOf, yOn } from '../chart';
 import {
   type CompareCardView,
   type CompareChart,
   type CompareRow,
   compareCard,
-  MOVE_GLYPH,
   type PriceChart,
   percentLabel,
   quoteCard,
@@ -315,7 +315,7 @@ function CompareLines({ chart, title, narrow }: { chart: CompareChart; title: st
       insets={insets}
       said={(i) =>
         `${whens[i]}: ${readingsAt(i)
-          .map((r) => `${r.symbol} ${percentLabel(r.value)}`)
+          .map((r) => `${r.symbol} ${signedPercent(r.value)}`)
           .join(', ')}`
       }
       tipBeside
@@ -328,7 +328,7 @@ function CompareLines({ chart, title, narrow }: { chart: CompareChart; title: st
                 <Mark look={r.look} x={0} y={0} />
               </svg>
               <span>{r.symbol}</span>
-              <b>{percentLabel(r.value)}</b>
+              <b>{signedPercent(r.value)}</b>
             </div>
           ))}
         </>
@@ -358,7 +358,7 @@ function LegendRow({ row, look }: { row: CompareRow; look: number }): ReactNode 
       </span>
       {row.change ? (
         <b className="finance-move finance-figure" data-tone={row.change.tone}>
-          {`${MOVE_GLYPH[row.change.tone]}${row.change.text}`}
+          {withGlyph(row.change.tone, row.change.text)}
         </b>
       ) : (
         <span />

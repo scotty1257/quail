@@ -171,8 +171,8 @@ describe('the exact lines', () => {
       '▲ 0.89 (+0.26%) since last close',
       '52-wk 243.42 ━━━━━━━━━━━━━━━━●─── 360.83',
       'Technology · Consumer Electronics · United States',
-      'Market cap      4.98T         EPS             8.31',
-      'P/E             41.20         Forward P/E     36.50',
+      'Market cap      4.98T         P/E             41.20',
+      'Forward P/E     36.50         EPS             8.31',
       'Dividend yield  0.30%         Beta            1.10',
       'Profit margin   27.00%        Revenue growth  +8.00%',
       'Next earnings   Thu 28 Jan 2027',
@@ -185,8 +185,8 @@ describe('the exact lines', () => {
       'Apple Inc. (AAPL) · NasdaqGS                                          342.43 USD',
       '▲ 0.89 (+0.26%) since last close        52-wk 243.42 ━━━━━━━━━━━━━━━━●─── 360.83',
       'Technology · Consumer Electronics · United States',
-      'Market cap      4.98T                   EPS             8.31',
-      'P/E             41.20                   Forward P/E     36.50',
+      'Market cap      4.98T                   P/E             41.20',
+      'Forward P/E     36.50                   EPS             8.31',
       'Dividend yield  0.30%                   Beta            1.10',
       'Profit margin   27.00%                  Revenue growth  +8.00%',
       'Next earnings   Thu 28 Jan 2027',
@@ -223,6 +223,11 @@ describe('the quote card', () => {
   it('says pre-market and after hours in the header', () => {
     expect(lines(quote({ state: 'pre' }), 100)[0]).toContain('· pre-market');
     expect(lines(quote({ state: 'post' }), 100)[0]).toContain('· after hours');
+  });
+
+  it('says nothing of a market that is open', () => {
+    expect(lines(quote({ state: 'open' }), 60)[0]).toMatch(/^Apple Inc\. \(AAPL\) · NasdaqGS +342\.43 USD$/);
+    expect(lines(quote({ state: 'open' }), 200, true)[0]).toBe('Apple Inc. (AAPL), NasdaqGS: 342.43 USD.');
   });
 
   it('marks a rise and a fall by shape and tone, and no change by neither', () => {
@@ -395,6 +400,20 @@ describe('for a screen reader', () => {
     expect(range(day, '1y')).toBe('Over 1 year: from a low of 250.00 to a high of 342.43.');
   });
 
+  it('says a price that did not move is unchanged', () => {
+    expect(lines(quote({ price: 341.54 }), 200, true)[1]).toBe('Unchanged last session.');
+    const still = { ...nvidia, price: 100, series: [series('1y', [100, 100])] };
+    expect(lines({ ...comparison, quotes: [still, amd] }, 200, true)[1]).toBe(
+      'NVIDIA Corporation (NVDA): 100.00 USD, unchanged.',
+    );
+  });
+
+  it('says all time as it is, without "over"', () => {
+    const said = lines(quote({ series: [series('max', [300, 342.43])] }, 'max'), 200, true);
+    expect(said[1]).toBe('Up 42.43 (+14.14%) all time.');
+    expect(said[2]).toBe('All time: from a low of 300.00 to a high of 342.43.');
+  });
+
   it('says a longer range as a sentence would', () => {
     const said = lines(quote({}, '1y'), 200, true);
     expect(said[1]).toBe('Up 92.43 (+36.97%) over 1 year.');
@@ -414,9 +433,9 @@ describe('for a screen reader', () => {
       '52-week range: 243.42 to 360.83.',
       'Technology, Consumer Electronics, United States.',
       'Market cap: 4.98T.',
-      'EPS: 8.31.',
       'P/E: 41.20.',
       'Forward P/E: 36.50.',
+      'EPS: 8.31.',
       'Dividend yield: 0.30%.',
       'Beta: 1.10.',
       'Profit margin: 27.00%.',

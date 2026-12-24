@@ -10,37 +10,33 @@ import {
   type Quote,
   rangeChange,
 } from '../../interaction/finance';
+import {
+  changeSize,
+  lowAndHigh,
+  type Move,
+  NO_HISTORY,
+  noChangeText,
+  shownMove,
+  signedPercent,
+  spokenChangeWhen,
+  spokenMove,
+} from '../../interaction/financewords';
 import { plainLabel } from '../../interaction/plainline';
 import { defineTool, traitsFor } from '../registry';
 import { looksLikeSymbol, withSymbol } from './symbols';
-import { currencyWords, FINANCE_CARD_LINE, priceTime, signedPercent } from './text';
+import { currencyWords, FINANCE_CARD_LINE, priceTime } from './text';
 import { fetchChart, SymbolNotFound } from './yahoo';
 
 /** The ranges the page's card switches between without another request; the day comes first, for its previous close. */
 const CARD_RANGES: readonly FinanceRange[] = ['1d', '1mo', '1y', '5y'];
 
+/** The market's state as the end of a sentence. Not the cards' STATE_WORD: the model has to be told it is open too. */
 const STATE_WORDS: Record<MarketState, string> = {
   open: 'market open',
   pre: 'before the open',
   post: 'after hours',
   closed: 'market closed',
 };
-
-const RANGE_WORDS: Record<Exclude<FinanceRange, '1d'>, string> = {
-  '5d': '5 days',
-  '1mo': '1 month',
-  '6mo': '6 months',
-  ytd: 'this year',
-  '1y': '1 year',
-  '5y': '5 years',
-  max: 'all time',
-};
-
-/** What a change is over, in words. A day is today only where the market has opened today. */
-function overRange(q: Quote, range: FinanceRange): string {
-  if (range === '1d') return q.state === 'open' || q.state === 'post' ? 'today' : 'last session';
-  return range === 'ytd' || range === 'max' ? RANGE_WORDS[range] : `over ${RANGE_WORDS[range]}`;
-}
 
 /**
  * A symbol's price now and its closes over each of `ranges`. A range that fails is only missing from the card, as long
@@ -60,53 +56,46 @@ async function fetchQuote(symbol: string, ranges: readonly FinanceRange[], signa
   };
 }
 
-/** Which way a price moved and how far. "unchanged" is judged by the digits shown, as the card judges it. */
-function moveOf(q: Quote, range: FinanceRange): { word: string; size: string; percent: string } | undefined {
+/** Which way a price moved over a range and how far, or undefined when there is nothing to measure from. */
+function changeOf(q: Quote, range: FinanceRange): { move: Move; size: string; percent: string } | undefined {
   const change = rangeChange(q, range);
   if (!change) return undefined;
   const { abs, pct } = change;
-  const isStill = !Number(abs.toFixed(q.decimals)) && !Number(pct.toFixed(2));
-  const size = formatPrice(Math.abs(abs), q.decimals);
-  return { word: isStill ? 'unchanged' : abs > 0 ? 'up' : 'down', size, percent: signedPercent(pct) };
+  return {
+    move: shownMove(abs, pct, q.decimals),
+    size: changeSize(abs, pct, q.decimals),
+    percent: signedPercent(pct),
+  };
 }
 
 /** `, up 0.89 (+0.26%) today.`, or a sentence saying there is nothing to measure from. */
 function changeWords(q: Quote, range: FinanceRange): string {
-  const move = moveOf(q, range);
-  if (!move)
-    return range === '1d' ? '. No previous close to compare with.' : `. No price history for ${RANGE_WORDS[range]}.`;
-  const size = move.word === 'unchanged' ? '' : ` ${move.size} (${move.percent})`;
-  return `, ${move.word}${size} ${overRange(q, range)}.`;
+  const change = changeOf(q, range);
+  if (!change) return `. ${noChangeText(range)}.`;
+  return `, ${spokenMove(change.move, change.size)} ${spokenChangeWhen(range, q.state)}.`;
 }
 
-/** The lowest and highest price of the range: the day's own on `1d`, else from the closes. */
-function lowAndHigh(q: Quote, range: FinanceRange): string {
-  const closes = q.series.find((s) => s.range === range)?.c ?? [];
-  const isDay = range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined;
-  if (!isDay && !closes.length) return '';
-  const low = isDay ? Number(q.dayLow) : Math.min(...closes);
-  const high = isDay ? Number(q.dayHigh) : Math.max(...closes);
-  return ` Range low ${formatPrice(low, q.decimals)}, high ${formatPrice(high, q.decimals)}.`;
+/** ` Range low 340.38, high 343.11.`, or nothing when neither is known. */
+function rangeText(q: Quote, range: FinanceRange): string {
+  const ends = lowAndHigh(q, range);
+  return ends ? ` Range low ${formatPrice(ends.low, q.decimals)}, high ${formatPrice(ends.high, q.decimals)}.` : '';
 }
 
 /** One symbol as the model reads it. It names the symbol that was chosen, so a wrong match can be seen. */
 function quoteText(q: Quote, range: FinanceRange): string {
   const price = `${formatPrice(q.price, q.decimals)} ${currencyWords(q.currency)}`;
   const when = ` As of ${priceTime(q.marketTime)}, ${STATE_WORDS[q.state]}.`;
-  return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range)}${lowAndHigh(q, range)}${when}`;
+  return `${q.name} (${q.symbol}), ${q.exchange}: ${price}${changeWords(q, range)}${rangeText(q, range)}${when}`;
 }
 
 /** The tool row's line: `AAPL 342.43 USD, up 0.26%`, and for a comparison each symbol with its change alone. */
 function summaryOf(quotes: Quote[], range: FinanceRange): string {
   const parts = quotes.map((q) => {
-    const move = moveOf(q, range);
-    const change = !move
-      ? ''
-      : move.word === 'unchanged'
-        ? move.word
-        : `${move.word} ${move.percent.replace(/^[+-]/, '')}`;
-    if (quotes.length > 1) return `${q.symbol} ${change || 'no history'}`;
-    return `${q.symbol} ${formatPrice(q.price, q.decimals)} ${q.currency}${change ? `, ${change}` : ''}`;
+    const change = changeOf(q, range);
+    // The word gives the direction, so the sign goes.
+    const words = change && spokenMove(change.move, change.percent.replace(/^[+-]/, ''));
+    if (quotes.length > 1) return `${q.symbol} ${words ?? NO_HISTORY}`;
+    return `${q.symbol} ${formatPrice(q.price, q.decimals)} ${q.currency}${words ? `, ${words}` : ''}`;
   });
   return parts.join(', ');
 }
