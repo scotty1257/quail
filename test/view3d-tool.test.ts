@@ -220,6 +220,37 @@ describe('view3d', () => {
     expect(s.viewer3d?.scene?.nextFlagId).toBe(2);
   });
 
+  // Models that fill in every parameter send 0 for the numbers they don't use (#318).
+  it('reads 0 as left out where it cannot be meant', async () => {
+    const s = await session();
+    const [, view, fit, pan, flag] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'view', preset: 'top', azimuth: 0, elevation: 0 },
+      { action: 'zoom', target: 'f2', factor: 0 },
+      { action: 'pan', direction: 'left', amount: 0 },
+      { action: 'flag', target: 'f2', text: 'check this hole', id: 0 },
+    );
+    expect(view).toContain('the top view (');
+    expect(fit).toMatch(/^Zoomed to fit f2/);
+    expect(pan).toMatch(/^Panned left by 0\.25/);
+    expect(flag).toMatch(/^Added flag 1 on f2/);
+  });
+
+  it('still takes 0 as an angle, and never adds a flag for a remove', async () => {
+    const s = await session();
+    const [, , level, removed] = await turn(
+      s,
+      { action: 'open', path: 'cube.stl' },
+      { action: 'view', preset: 'top' },
+      { action: 'view', azimuth: 0, elevation: 0 },
+      { action: 'flag', target: 'f2', text: 'x', id: 0, remove: true },
+    );
+    expect(level).toContain('the front view (');
+    expect(removed).toMatch(/^There is no flag 0/);
+    expect(s.viewer3d?.scene?.flags).toEqual([]);
+  });
+
   it('an unknown piece names the valid range and leaves the scene unchanged', async () => {
     const s = await session();
     await turn(s, { action: 'open', path: 'cube.stl' }, { action: 'color', target: 'f2', color: 'blue' });

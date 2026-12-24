@@ -228,6 +228,28 @@ describe('screen actions', () => {
     expect(outside.output).toMatch(/outside the screenshot \(640x400 pixels\)/);
   });
 
+  // Elements are numbered from 1; a model that fills in every parameter sends 0 beside the point it wants (#318).
+  it.each([0, -1])('takes the point when the element beside it is %d', async (element) => {
+    const h = fakeHelper();
+    const t = screenTool();
+    await run(t, { action: 'look', app: 'Finder' });
+    await run(t, { action: 'screenshot', app: 'TextEdit' }, true);
+    const args = t.fixArgs!({ action: 'click', element, x: 20, y: 10 });
+    expect(t.label!(args)).toBe('click at 20,10 in the screenshot in TextEdit');
+    await run(t, args);
+    expect(h.last()).toEqual(['click', '--x', '110', '--y', '55', '--pid', '501', '--bundle', 'com.apple.TextEdit']);
+  });
+
+  it('never turns an element 0 without a real point into a click in the corner', () => {
+    const t = screenTool();
+    for (const args of [
+      { action: 'click', element: 0 },
+      { action: 'click', element: 0, x: 0, y: 0 },
+      { action: 'click', element: 2, x: 20, y: 10 },
+    ])
+      expect(t.fixArgs!(args)).toEqual(args);
+  });
+
   it('types, presses keys and scrolls in the app of the last look', async () => {
     const h = fakeHelper();
     const t = screenTool();

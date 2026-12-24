@@ -235,7 +235,8 @@ export const jobsTool = defineTool({
   risk: 'safe',
   traits: traitsFor({}),
   label: (a) => `${a.action}${a.id ? ` #${a.id}` : ''}`,
-  async run({ action, id }, ctx) {
+  async run({ action, id: sentId }, ctx) {
+    const id = givenNumber(sentId);
     // Only this folder's jobs: another conversation's job is not this model's to read or stop (see listJobs).
     const mine = listJobs(ctx.cwd);
     if (action === 'list') {

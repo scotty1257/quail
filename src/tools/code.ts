@@ -11,7 +11,7 @@ import { projectFiles } from '../repo/project';
 import { prepareRepoIndex, tagFile } from '../repo/repomap';
 import { countOf } from '../util/count';
 import { blockedFiles, rel, secretPathReason } from './fs';
-import { defineTool, type ToolContext, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, type ToolContext, traitsFor, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {
   try {
@@ -22,11 +22,12 @@ async function readLines(abs: string): Promise<string[] | undefined> {
 }
 
 /** Find where `symbol` appears in a file (near `line` when given). Small models are bad at columns, so we work them out. */
-export function locate(lines: string[], symbol: string, line?: number): Position | undefined {
+export function locate(lines: string[], symbol: string, sentLine?: number): Position | undefined {
+  const line = givenNumber(sentLine);
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
   const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
   const order: number[] = [];
-  if (line && line > 0) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
+  if (line) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
   for (let i = 0; i < lines.length; i++) order.push(i);
   // Prefer a line that also contains the qualifier (Type.member) when one was given.
   const qualifier = symbol.includes('.') ? symbol.split('.').slice(-2)[0] : undefined;
@@ -353,7 +354,7 @@ export const apiDocsTool = defineTool({
         summary: countOf(members.length, 'member'),
       };
     }
-    const hits = idx.search(q, Math.min(a.limit ?? 5, 15));
+    const hits = idx.search(q, Math.min(givenNumber(a.limit) ?? 5, 15));
     if (!hits.length)
       return {
         output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,

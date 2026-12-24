@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { countOf } from '../util/count';
 import { notFoundHint } from './nearfiles';
-import { defineTool, traitsFor, truncate } from './registry';
+import { defineTool, givenNumber, traitsFor, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
 export { displayPath, secretPathReason };
@@ -87,11 +87,12 @@ const LINES_ABOVE = 10;
 
 /**
  * Turns a `path:line` or `path:line:column` location, as grep, compiler errors and tracebacks print it, into the file
- * and an offset LINES_ABOVE lines before the line. An explicit offset wins, and a Windows drive path (`C:\x`) has no
- * line suffix, so it is left alone. Pure, so the admission step can run it before the permission checks.
+ * and an offset LINES_ABOVE lines before the line. An explicit offset wins, unless it is 0 or less (see givenNumber).
+ * A Windows drive path (`C:\x`) has no line suffix, so it is left alone. Pure, so the admission step can run it before
+ * the permission checks.
  */
 export function splitLineSuffix<A extends { path: string; offset?: number }>(args: A): A {
-  if (args.offset !== undefined) return args;
+  if (givenNumber(args.offset) !== undefined) return args;
   const m = /^(.+?):(\d+)(?::\d+)?$/.exec(args.path);
   if (!m) return args;
   const split = { ...args, path: m[1], offset: Math.max(1, Number(m[2]) - LINES_ABOVE) };
