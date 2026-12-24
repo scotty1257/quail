@@ -37,6 +37,10 @@ describe('KeyPresses', () => {
     expect(presses([0, 1000], { first: 1020, every: 30 })).toEqual([true, false]);
   });
 
+  it('takes a held key for one press also when one of its times is too early, as after a change of the clock', () => {
+    expect(presses([10_000, 5500, 10_584, 10_667])).toEqual([true, false, false, false]);
+  });
+
   it('waits as long as it always did while the pace is not known', () => {
     const keys = new KeyPresses();
     expect([0, LET_GO_MS - 1, 2 * LET_GO_MS - 2, 3 * LET_GO_MS].map((at) => keys.note('y', at))).toEqual([

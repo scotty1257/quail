@@ -45,7 +45,10 @@ export class KeyPresses {
     const held =
       name === last.name && told !== 'new' && (told === 'repeat' || quiet < Math.max(pace.first, pace.every) + LATE_MS);
     const repeating = held && (told === 'repeat' || quiet < pace.every + LATE_MS);
-    this.last = { name, down: this.wentDown(now, { held, repeating, told }), heard: now, repeating };
+    // Never back: the menu's times come from the Mac's clock, and after one that was too early the next repeat of a
+    // held key would seem to come after a long quiet.
+    const heard = Math.max(last.heard, now);
+    this.last = { name, down: this.wentDown(now, { held, repeating, told }), heard, repeating };
     return !held;
   }
 

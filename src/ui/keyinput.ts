@@ -1,6 +1,7 @@
 import { type Key, useApp, useInput } from 'ink';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { type KeyPace, KeyPresses, type Told, UNKNOWN_PACE } from '../interaction/heldkey';
+import { stoodStill, watchStill } from './awake';
 
 /** The keys over every box, as one held down outlives the box it closed. */
 const presses = new KeyPresses();
@@ -23,6 +24,19 @@ function lastKey(input: string, key: Key): { name: string; told?: Told } {
   return { name, told: keys.every((k) => k === name) ? 'repeat' : 'new' };
 }
 
+/**
+ * The time by which keys and boxes are told apart: performance.now() less what quail stood still. A single repeat read
+ * after a stop of 0.3 s came too late for a repeat, counted as a new press and allowed the next command.
+ *
+ * It never goes back. While quail stands still it is the difference of two clocks, which varies by microseconds, and a
+ * key read right after its box opened looked older than the box: what was typed there was lost.
+ */
+function clock(): number {
+  latest = Math.max(latest, performance.now() - stoodStill());
+  return latest;
+}
+let latest = 0;
+
 /** The key noted in this turn of the event loop. */
 let noted: string | undefined;
 
@@ -33,7 +47,8 @@ function noteKey(name: string, told?: Told): void {
   queueMicrotask(() => {
     noted = undefined;
   });
-  presses.note(name, performance.now(), told);
+  presses.note(name, clock(), told);
+  watchStill();
 }
 
 /** Notes a paste, for a box that takes one: whatever key comes after it was pressed after it. */
@@ -88,7 +103,7 @@ export function useShownFor(what: unknown): () => number {
     shown.current = frame;
     waitUntilRenderFlush().then(
       () => {
-        frame.at = performance.now();
+        frame.at = clock();
       },
       () => {}, // the app is closing on an error: nothing is asked any more
     );
@@ -105,7 +120,7 @@ export function useShownFor(what: unknown): () => number {
 export function useHeldSinceBefore(active: boolean): () => boolean {
   const since = useRef(Number.POSITIVE_INFINITY);
   useLayoutEffect(() => {
-    since.current = active ? performance.now() : Number.POSITIVE_INFINITY;
+    since.current = active ? clock() : Number.POSITIVE_INFINITY;
   }, [active]);
   return () => presses.down < since.current;
 }

@@ -329,6 +329,33 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     await wait(20);
   }
 
+  /** Stands quail still for real: a stop is told by its own clock, which `extra` doesn't move. */
+  const standStill = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+  it.each([
+    ['its first repeat', 440, false],
+    ['its second repeat', 500, true],
+  ])('held down and let go while quail stands still, with only %s read after it, answers one', async (_w, ms, read) => {
+    setKeyPace({ first: 500, every: 84 });
+    const t = terminal();
+    const answers: unknown[] = [];
+    await answeredOne(t, answers);
+    extra += ms;
+    if (read) {
+      t.stdin.push('y');
+      await until(t.read, 'the first repeat to be read');
+      await wait(20);
+    }
+    standStill(400);
+    t.stdin.push('y');
+    await until(t.read, 'the late repeat to be read');
+    await wait(60);
+    expect(answers).toHaveLength(1);
+    extra += 650;
+    t.stdin.push('y');
+    await until(() => answers.length === 2, 'the answer of a new press');
+  });
+
   it('takes y half a second after another y where the Mac repeats a held key sooner than that', async () => {
     setKeyPace({ first: 225, every: 30 });
     const t = terminal();
@@ -428,6 +455,17 @@ describe.each(DRAWN)('a key typed ahead of a box that is drawn %s', (_how, optio
     await wait(20);
     return { t, sent };
   }
+
+  it('keeps what is typed as the box opens when the clock is a few microseconds behind, as while quail is busy', async () => {
+    const t = terminal();
+    const opened = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(opened);
+    mount(t, createElement(TextInput, { active: true, onSubmit: () => {} }));
+    await wait(20);
+    clock.mockReturnValue(opened - 0.01);
+    t.stdin.push('hello');
+    await until(() => t.shows('hello'), 'the typed text');
+  });
 
   it('held down to answer one types nothing in the message box, where the same letter can be typed again', async () => {
     const { t, sent } = await overMessage('y');
