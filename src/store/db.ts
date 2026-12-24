@@ -985,19 +985,20 @@ export function describeSessions<Row extends SessionRow>(rows: Row[]): (Row & { 
   };
   const episode = handle.prepare('SELECT summary FROM episodes WHERE session_id = ?');
   // Only the start of the message comes back: a 20 MB paste is not cut to a line in JavaScript.
+  const start = (field: string) =>
+    `CASE WHEN json_type(m.value, '$.${field}') = 'text'
+       THEN substr(json_extract(m.value, '$.${field}'), 1, ${DESCRIPTION_READ_CHARS}) END AS ${field}`;
   const userMessage = handle.prepare(
-    `SELECT CASE WHEN json_type(m.value, '$.content') = 'text'
-              THEN substr(json_extract(m.value, '$.content'), 1, ${DESCRIPTION_READ_CHARS}) END AS content,
-            json_extract(m.value, '$.kind') AS kind
+    `SELECT ${start('content')}, ${start('ownWords')}, json_extract(m.value, '$.kind') AS kind
      FROM sessions s, json_each(s.messages) m
      WHERE s.id = ? AND json_extract(m.value, '$.role') = 'user' LIMIT 1 OFFSET ?`,
   );
   /** The conversation's user messages, each read only when the one before it was not what the owner typed. */
-  function* userMessages(id: string): Generator<{ content: string; kind: unknown }> {
+  function* userMessages(id: string): Generator<{ content: string; kind: unknown; ownWords: unknown }> {
     for (let n = 0; n < DESCRIPTION_READS; n++) {
-      const row = userMessage.get(id, n) as { content: unknown; kind: unknown } | undefined;
+      const row = userMessage.get(id, n) as { content: unknown; kind: unknown; ownWords: unknown } | undefined;
       if (!row) return;
-      if (typeof row.content === 'string') yield { content: row.content, kind: row.kind };
+      if (typeof row.content === 'string') yield { ...row, content: row.content };
     }
   }
   return rows.map((row) => {

@@ -1,3 +1,5 @@
+import { withoutInputTags } from './pipedtext';
+
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
   return withoutAdded(content, false);
@@ -8,7 +10,7 @@ export function stripContext(content: string): string {
  * <api_reference> appended to an automatic check, and with the two things quail adds that are a record of the
  * conversation rather than context for the next turn. A compaction summary is the only record left of the turns it
  * replaced, and a `!` run's output is what the owner ran, as a tool's result is. Their tags are left out, so `exit`
- * does not find every `!` run.
+ * does not find every `!` run, nor `input` every message with piped text.
  */
 export function searchableText(content: string): string {
   return withoutAdded(content, true);
@@ -102,7 +104,7 @@ function withoutAdded(content: string, record: boolean): string {
       .replace(/^<api_reference>[\s\S]*?<\/api_reference>\n\n/, '')
       .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '');
   }
-  return [...summaries, out].join('\n\n');
+  return [...summaries, record ? withoutInputTags(out) : out].join('\n\n');
 }
 
 /** The text of a summary block (LEADING_SUMMARY), without its tags. */

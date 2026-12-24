@@ -1,4 +1,5 @@
 import { isHarnessMessage } from '../agent/kind';
+import { splitInput } from './pipedtext';
 import { replyShown, stripContext } from './strip';
 
 /** About how long a conversation's description is, in characters: one line of a list on a wide screen. */
@@ -19,12 +20,28 @@ export interface DescriptionSource {
   /** The saved episode's summary (src/memory/episodes.ts), when memory capture wrote one. */
   summary?: string | null;
   /**
-   * The conversation's user-role messages, in order: their contents and stored kinds (none in an older save). It is
+   * The conversation's user-role messages, in order: their contents, stored kinds (none in an older save) and stored
+   * words (StoredMessage.ownWords, which alone tell a message that was only piped in from a typed one). It is
    * iterated only when there is no summary, and no further than the first message with words the owner typed, so a
-   * caller can read them one at a time. Only the first DESCRIPTION_READ_CHARS of each content are looked at, so a
+   * caller can read them one at a time. Only the first DESCRIPTION_READ_CHARS of each text are looked at, so a
    * caller may pass just that much.
    */
-  userMessages?: Iterable<{ content: string; kind?: unknown }>;
+  userMessages?: Iterable<SavedMessage>;
+}
+
+/** What is read of a saved message in the user's role. */
+interface SavedMessage {
+  content: string;
+  kind?: unknown;
+  ownWords?: unknown;
+}
+
+/** Said in place of text that was piped in, when nothing was typed with it or no more than the title has. */
+const PIPED_TEXT = 'Piped text';
+
+/** What was typed of a message that shows as `shown`, and the text piped in with it ('' for none). */
+function typedAndPiped({ ownWords }: SavedMessage, shown: string): { owned: string; input: string } {
+  return splitInput(typeof ownWords === 'string' ? ownWords.slice(0, DESCRIPTION_READ_CHARS) : shown);
 }
 
 /**
@@ -32,20 +49,25 @@ export interface DescriptionSource {
  * characters cut on a word boundary. It is the first sentence of the episode summary, or else what the owner first
  * typed (not a message quail sent in their role). A title is the first 70 characters of that same message, so under
  * such a title the description carries on where the title stops, behind an ellipsis, instead of saying it twice.
+ * Text that was piped in is never shown, only that there was some, when nothing else is left to say.
  * Undefined when there is nothing to say that the title does not.
  */
 export function describeConversation(source: DescriptionSource): string | undefined {
   const summary = oneLine((source.summary ?? '').slice(0, DESCRIPTION_READ_CHARS));
   if (summary) return unlessTitle(clipToWords(firstSentence(summary), DESCRIPTION_CHARS), source.title);
-  for (const { content, kind } of source.userMessages ?? []) {
+  let piped = false;
+  for (const message of source.userMessages ?? []) {
+    const { content, kind } = message;
     const head = content.slice(0, DESCRIPTION_READ_CHARS);
     if (isHarnessMessage({ role: 'user', content: head, kind })) continue;
-    const typed = oneLine(typedStart(head, content.length > head.length));
+    const { owned, input } = typedAndPiped(message, typedStart(head, content.length > head.length));
+    piped ||= input !== '';
+    const typed = oneLine(owned);
     // A message that is only an attachment has no words to go by: the next one may.
     if (!hasWords(typed.replace(PLACEHOLDERS, ' '))) continue;
-    return afterTitle(typed, source.title);
+    return afterTitle(typed, source.title) ?? (piped ? PIPED_TEXT : undefined);
   }
-  return undefined;
+  return piped ? PIPED_TEXT : undefined;
 }
 
 /**
@@ -175,7 +197,7 @@ export const INSPECT_CHARS = 600;
 export interface ConversationGlance {
   /** The messages a reader sees: what the owner typed and what the model answered, not tool results or quail's own notes. */
   messages: number;
-  /** The first message the owner typed, cut to INSPECT_CHARS. */
+  /** The first message the owner typed, cut to INSPECT_CHARS and without what was piped in with it. */
   first?: string;
   /** The last of those messages, cut the same way: usually the model's final answer. */
   last?: { role: 'user' | 'assistant'; text: string };
@@ -185,14 +207,15 @@ export interface ConversationGlance {
  * What Quick inspect shows of a conversation's messages, without sending the conversation itself. `messages` must be
  * a list: a caller that read it from storage checks that first.
  */
-export function inspectConversation(messages: { role: string; content: string; kind?: unknown }[]): ConversationGlance {
+export function inspectConversation(messages: (SavedMessage & { role: string })[]): ConversationGlance {
   const read: { role: 'user' | 'assistant'; text: string }[] = [];
   for (const m of messages) {
     // A damaged row can hold a message with no text; it is passed over, as describeSessions passes it over.
     if (typeof m?.content !== 'string') continue;
     if (m.role === 'user' && !isHarnessMessage(m)) {
-      const typed = stripContext(m.content).trim();
-      if (typed) read.push({ role: 'user', text: typed });
+      const { owned, input } = typedAndPiped(m, stripContext(m.content));
+      const text = owned.trim() || (input && PIPED_TEXT);
+      if (text) read.push({ role: 'user', text });
     } else if (m.role === 'assistant') {
       const said = replyShown(m.content).text.trim();
       if (said) read.push({ role: 'assistant', text: said });

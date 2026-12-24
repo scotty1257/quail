@@ -101,3 +101,9 @@ export function pipedAlone(ownWords: string): string | undefined {
   if (!ownWords.startsWith(INPUT_MARK)) return undefined;
   return ownWords.slice(INPUT_MARK.length, ownWords.endsWith(INPUT_END) ? -INPUT_END.length : undefined);
 }
+
+/** A message's text without the tags quail put around what was piped in, for a search of what was said. */
+export function withoutInputTags(text: string): string {
+  const { owned, input } = splitInput(text);
+  return input ? `${owned}\n\n${pipedAlone(input)}` : text;
+}

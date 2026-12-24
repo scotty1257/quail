@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { renderToString } from 'ink';
+import type { Message } from 'ollama';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionsCommand } from '../src/cli/sessions';
@@ -15,6 +16,7 @@ import {
   INSPECT_CHARS,
   inspectConversation,
 } from '../src/interaction/describe';
+import { inputBlock, untypedBlock } from '../src/interaction/pipedtext';
 import type { CommandHost, PickItem } from '../src/interaction/slash';
 import { cmdResume } from '../src/interaction/slash/session';
 import { storeEpisode } from '../src/memory/episodes';
@@ -108,6 +110,32 @@ describe('describeConversation', () => {
     // An attachment is named for what it is: taking its placeholder out would leave "What is in and in that".
     expect(out).toMatch(/^What is in an image and in pasted text that explains why the build/);
     expect(out).not.toMatch(/context|attached_files|image:|pasted #|\[/);
+  });
+
+  describe('when text was piped in', () => {
+    const LETTER = 'Dear Ann,\nI am allergic to peanuts.';
+    const alone = { content: LETTER, ownWords: untypedBlock(LETTER) };
+    const typed = (words: string) => {
+      const ownWords = `${words}${inputBlock(LETTER)}`;
+      return { content: `<context>\nnow\n</context>\n\n${ownWords}`, ownWords };
+    };
+
+    it('is the words that were typed', () => {
+      expect(describeConversation({ title: 'Renamed', userMessages: [typed('summarise this')] })).toBe(
+        'summarise this',
+      );
+      const older = { content: typed('summarise this').content };
+      expect(describeConversation({ title: 'Renamed', userMessages: [older] })).toBe('summarise this');
+      const later = [alone, { content: 'what does Bob want?', ownWords: 'what does Bob want?' }];
+      expect(describeConversation({ title: 'Renamed', userMessages: later })).toBe('what does Bob want?');
+    });
+
+    it('says so when nothing was typed, or no more than the title has', () => {
+      expect(describeConversation({ title: null, userMessages: [alone] })).toBe('Piped text');
+      expect(describeConversation({ title: 'summarise this', userMessages: [typed('summarise this')] })).toBe(
+        'Piped text',
+      );
+    });
   });
 
   it('says nothing when the first message only repeats the title', () => {
@@ -276,6 +304,19 @@ describe('inspectConversation', () => {
     });
   });
 
+  it('gives the words typed for piped text, or says that it was piped in', () => {
+    const letter = 'Dear Ann, I am allergic to peanuts.';
+    const ownWords = `summarise this${inputBlock(letter)}`;
+    const typed = { role: 'user', content: ownWords, ownWords };
+    const alone = { role: 'user', content: letter, ownWords: untypedBlock(letter) };
+    expect(inspectConversation([typed])).toMatchObject({ messages: 1, first: 'summarise this' });
+    expect(inspectConversation([alone])).toEqual({
+      messages: 1,
+      first: 'Piped text',
+      last: { role: 'user', text: 'Piped text' },
+    });
+  });
+
   it('has neither message for a conversation with nothing to read', () => {
     expect(inspectConversation([{ role: 'user', content: '[continue]' }])).toEqual({ messages: 0 });
     expect(inspectConversation([])).toEqual({ messages: 0 });
@@ -316,6 +357,23 @@ describe('describeSessions', () => {
     expect(described['s-same']).toBeUndefined();
     expect('description' in (rows.find((r) => r.id === 's-same') as object)).toBe(false);
     expect(rows.find((r) => r.id === 's-first')).toMatchObject({ mode: 'chat', title: 'Parser', cwd: '/p/site' });
+  });
+
+  it('never shows the text that was piped in, nor the tags around it', async () => {
+    const letter = 'Dear Ann, I am allergic to peanuts.';
+    const messages = (content: string, ownWords: string) => [
+      { role: 'user', kind: 'owner', content, ownWords } as Message,
+    ];
+    const block = `summarise this${inputBlock(letter)}`;
+    const session = { mode: 'chat', model: 'm', cwd: '/p/site' };
+    store.saveSession({ ...session, id: 's-typed', title: 'summarise this' }, messages(block, block));
+    store.saveSession({ ...session, id: 's-alone', title: null }, messages(letter, untypedBlock(letter)));
+    const rows = store.describeSessions(store.listSessions(undefined, 10));
+    expect(rows.map((r) => r.description)).toEqual(['Piped text', 'Piped text']);
+    // A search still finds what is in the text, by its own words and not by the tags quail put round it.
+    const found = (await store.searchSessions('dear ann')).map((r) => [r.id, r.snippet]);
+    expect(Object.fromEntries(found)).toEqual({ 's-typed': `summarise this ${letter}`, 's-alone': letter });
+    expect(await store.searchSessions('input')).toEqual([]);
   });
 
   it('lists a conversation whose saved messages are damaged, and says so in place of a description', () => {
