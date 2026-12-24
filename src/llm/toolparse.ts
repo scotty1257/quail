@@ -1,8 +1,8 @@
 import type { ToolCall } from 'ollama';
-import { endsInInlineCode, openBlock } from './markdown';
+import { CodeReader } from './markdown';
 import { type JsonScan, missing, nextNonSpace, parseNearJson, scanFrom, scanJson } from './nearjson';
 import { ARGUMENT_KEYS, type KnownTools, renameAliases, resolveToolName, type ToolParameters } from './toolnames';
-import { closedXmlCall, FUNCTION_TAG, functionTag, xmlCall } from './xmlcall';
+import { closedXmlCall, FUNCTION_TAG, functionTag, valueEnds, xmlCall } from './xmlcall';
 
 /**
  * Recover tool calls that a small model wrote as plain text, e.g.
@@ -21,28 +21,26 @@ export function extractToolCalls(
   o: { before?: string; ended?: boolean } = {},
 ): { calls: ToolCall[]; rest: string } {
   const before = o.before ?? '';
-  const reply = before + text;
+  const reply = new ReplyText(before + text);
   const calls: ToolCall[] = [];
   let rest = '';
   let kept = before.length;
   let from = before.length;
   // One pass over both shapes, so what one holds in a string or a parameter is never taken for a call in the other.
-  // A scan that reaches the end of the reply says which brackets stay open. Scanning again from each of them would take
-  // seconds in a long run of them, and only one right after a marker can still be a call.
-  const unclosed = new Set<number>();
-  for (const { index } of reply.matchAll(CALL_START)) {
+  for (const { index } of reply.text.matchAll(CALL_START)) {
     if (index < from) continue;
-    if (unclosed.has(index) && !MARKER_BEFORE.test(reply.slice(Math.max(0, index - 80), index))) continue;
+    if (reply.isHopeless) break;
     const read =
-      reply[index] === '<' ? readXml(reply, index, known, o.ended) : readJson(reply, index, known, { ended: o.ended });
+      reply.text[index] === '<'
+        ? readXml(reply, index, known, o.ended)
+        : readJson(reply, index, known, { ended: o.ended });
     from = read.end;
-    for (const at of read.unclosed ?? []) unclosed.add(at);
     if (!read.calls.length) continue;
     calls.push(...read.calls);
-    rest += reply.slice(kept, index);
+    rest += reply.text.slice(kept, index);
     kept = read.end;
   }
-  rest += reply.slice(kept);
+  rest += reply.text.slice(kept);
 
   if (calls.length) rest = stripWrappers(rest);
   return { calls, rest };
@@ -55,28 +53,29 @@ const CALL_START = /[{[]|<function=/g;
 interface Read {
   calls: ToolCall[];
   end: number;
-  /** The brackets in it that nothing in the reply closes. */
-  unclosed?: number[];
 }
 
 /**
- * The calls the JSON at `s[start]` makes. `wordsFollow` asks what it would be if words came after it, whatever does.
+ * The calls the JSON at `start` makes. `wordsFollow` asks what it would be if words came after it, whatever does.
  */
 function readJson(
-  s: string,
+  reply: ReplyText,
   start: number,
   known: KnownTools,
   o: { ended?: boolean; wordsFollow?: boolean } = {},
 ): Read {
+  const notOne = { calls: [], end: start + 1 };
+  // One that lacks a bracket can only be a call behind a marker.
+  if (reply.leftOpen(start) !== undefined && !reply.isMarked(start)) return notOne;
+  const s = reply.text;
   const scan = scanFrom(start);
-  const found = scanJson(s, scan);
-  const unclosed = found < 0 ? scan.open.map((bracket) => bracket.at) : [];
-  if (found < 0 && (!o.ended || scan.inString)) return { calls: [], end: start + 1, unclosed };
+  const found = reply.scan(scan);
+  if (found < 0 && (!o.ended || scan.inString)) return notOne;
   const end = found < 0 ? s.length : found;
   const lacks = missing(scan);
   let place: Place | undefined;
   const placed = () => {
-    place ??= placeOf(s, start, end);
+    place ??= reply.placeOf(start, end);
     return o.wordsFollow ? { ...place, wordsFollow: true } : place;
   };
   // Brackets the model forgot are added only behind a marker, which says this is a call it had finished.
@@ -84,7 +83,9 @@ function readJson(
   const calls = value === undefined ? [] : callsIn(value, known, placed);
   // Text in brackets that is not JSON may hold a call, as in "the { bug: <function=…".
   const isText = !!lacks || (value === undefined && s.slice(start, end).includes(FUNCTION_TAG));
-  return { calls, end: !calls.length && isText ? start + 1 : end, unclosed };
+  if (calls.length || !isText) return { calls, end };
+  reply.countInVain(end - start);
+  return notOne;
 }
 
 /** What near-JSON text says; undefined when it can't be read. */
@@ -119,16 +120,17 @@ function isDefinition(entry: unknown): boolean {
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The call the XML at `s[start]` makes (see xmlcall.ts). */
-function readXml(s: string, start: number, known: KnownTools, ended: boolean | undefined): Read {
+/** The call the XML at `start` makes (see xmlcall.ts). */
+function readXml(reply: ReplyText, start: number, known: KnownTools, ended: boolean | undefined): Read {
+  const s = reply.text;
   const written = functionTag(s, start);
   if (!written) return { calls: [], end: start + 1 };
   const { name, calledAs } = resolveToolName(written.name, known);
-  const call = xmlCall(s, start, { takes: known.get?.(name), ended });
+  const call = xmlCall(s, start, { ends: reply.valueEnds, takes: known.get?.(name), ended });
   // Only the tag, in an answer about it. With parameters it is a call cut short, and the rest of the reply is its text.
   if (!call)
     return { calls: [], end: s.startsWith('<parameter=', nextNonSpace(s, written.end)) ? s.length : written.end };
-  const made = known.has(name) && !isQuoted(placeOf(s, start, call.end), !!calledAs);
+  const made = known.has(name) && !isQuoted(reply.placeOf(start, call.end), !!calledAs);
   return { calls: made ? [{ function: { name, arguments: call.args } }] : [], end: call.end };
 }
 
@@ -142,64 +144,169 @@ interface Place {
   wordsFollow: boolean;
 }
 
+/** How far before a call its marker can start. */
+const MARKER_LENGTH = 80;
 /** A marker right before the call, with the code block it may put the call in. The XML shape is a marker itself. */
 const MARKER_BEFORE =
   /(?:<\|?tool_calls?(?:_start|_begin)?\|?>|\[TOOL_CALLS\]|<function_calls?>)\s*(?:(?:`{3,}|~{3,})[\w-]*\s*)?$/i;
 /** The end markers of a call. */
-const MARKER_AFTER = /^(?:\s*(?:<[/|][^>\n]*>|\[\/TOOL_CALLS\]))+/;
+const MARKER_AFTER = /(?:\s*(?:<[/|][^>\n]{0,80}>|\[\/TOOL_CALLS\]))+/y;
 /** The start of an end marker, of which too little has arrived to tell. */
-const PARTIAL_MARKER = /^(?:<[^>\s]*|\[\/\w*)$/;
+const PARTIAL_MARKER = /(?:<[^>\s]{0,80}|\[\/\w{0,80})$/y;
+const FENCE = /`{3,}|~{3,}/y;
+/** A fence that can close a code block. */
+const CLOSING_FENCE = /(`{3,}|~{3,})[ \t]*(?=\n|$)/y;
 /** The labels of a code block that holds calls. */
 const CALL_LABEL = /^(?:tool_calls?|tool_code)$/i;
 
-/** How the possible call at `text[start, end)` stands in `text`. */
-function placeOf(text: string, start: number, end: number): Place {
-  const before = text.slice(0, start);
-  const lead = before.replace(MARKER_BEFORE, '');
-  const line = lead.slice(lead.lastIndexOf('\n') + 1);
-  const block = openBlock(lead);
-  const labelled = CALL_LABEL.test(block.label);
-  const marked = labelled || lead !== before || text.startsWith(FUNCTION_TAG, start);
-  const wordsFollow = wordsAfter(text.slice(end), block.fence);
-  if (endsInInlineCode(line)) return { marked, within: 'inline code', wordsFollow };
-  if (block.fence && !labelled) return { marked, within: 'code block', wordsFollow };
-  return { marked, within: marked || !line.trim() ? 'own line' : 'sentence', wordsFollow };
+/** The text a sticky `pattern` matches at `s[at]`. */
+function matchAt(pattern: RegExp, s: string, at: number): RegExpExecArray | null {
+  pattern.lastIndex = at;
+  return pattern.exec(s);
 }
+
+/** What was found out about a text of some length. More text can change it. */
+const nothingFound = (length: number) => ({
+  length,
+  /** The brackets a scan passed that nothing closed, and where it stopped: at a marker, or -1 for the reply's end. */
+  leftOpen: new Map<number, number>(),
+  /** Whether words follow the run of calls that goes on at a place, in a code block with some fence. */
+  wordsAfter: new Map<string, boolean>(),
+  valueEnds: undefined as Map<number, number> | undefined,
+});
 
 /**
- * Whether words come after a call, given the `text` after it and the fence of the code block it is in. Calls that
- * follow it belong to the same run, so what comes after the last one decides. A code block that holds no call is part
- * of what the answer says. False while too little has arrived to tell.
+ * A reply as far as it has arrived, with what reading it for calls found out. In a long run of calls, or of text that
+ * looks like them, each would otherwise go over all that stands before and after it: 1 MB of them took minutes.
  */
-function wordsAfter(text: string, fence: string): boolean {
-  let next = text;
-  for (;;) {
-    next = next.replace(MARKER_AFTER, '').trimStart();
-    const closing = /^(`{3,}|~{3,})[ \t]*(?=\n|$)/.exec(next);
+class ReplyText {
+  /** Reads what stands before a call, up to `codeRead`. */
+  private readonly code = new CodeReader();
+  private codeRead = 0;
+  private found = nothingFound(0);
+  private readInVain = 0;
+
+  constructor(public text = '') {}
+
+  private get facts() {
+    if (this.found.length !== this.text.length) this.found = nothingFound(this.text.length);
+    return this.found;
+  }
+
+  get valueEnds(): Map<number, number> {
+    const { facts } = this;
+    facts.valueEnds ??= valueEnds(this.text);
+    return facts.valueEnds;
+  }
+
+  /**
+   * Whether so much of it was read as JSON for nothing that the rest is taken for text. A bracket in one that can't be
+   * read is tried by itself, over and over in a reply that is broken all through.
+   */
+  get isHopeless(): boolean {
+    return this.readInVain > 1_000_000 + 5 * this.text.length;
+  }
+
+  countInVain(length: number): void {
+    this.readInVain += length;
+  }
+
+  /** Scans a JSON value, as scanJson does, and notes the brackets left open. */
+  scan(scan: JsonScan): number {
+    const from = scan.at;
+    const end = scanJson(this.text, scan);
+    for (const { at } of scan.open) this.facts.leftOpen.set(at, end);
+    if (end < 0) this.countInVain(this.text.length - from);
+    return end;
+  }
+
+  /** Where a scan that passed the bracket at `start` stopped without closing it; undefined when none did. */
+  leftOpen(start: number): number | undefined {
+    return this.facts.leftOpen.get(start);
+  }
+
+  /** Whether a marker says that what starts at `start` is a call (see Place). To be asked in the order they come in. */
+  isMarked(start: number): boolean {
+    const marker = MARKER_BEFORE.exec(this.text.slice(Math.max(0, start - MARKER_LENGTH), start))?.[0] ?? '';
+    this.readCode(start - marker.length);
+    return !!marker || CALL_LABEL.test(this.code.open.label) || this.text.startsWith(FUNCTION_TAG, start);
+  }
+
+  /** How the possible call at `[start, end)` stands in the reply. To be asked in the order they come in. */
+  placeOf(start: number, end: number): Place {
+    const marked = this.isMarked(start);
+    const { open: block, inInlineCode, lineHasText } = this.code;
+    const wordsFollow = this.wordsAfter(end, block.fence);
+    if (inInlineCode) return { marked, within: 'inline code', wordsFollow };
+    if (block.fence && !CALL_LABEL.test(block.label)) return { marked, within: 'code block', wordsFollow };
+    return { marked, within: marked || !lineHasText ? 'own line' : 'sentence', wordsFollow };
+  }
+
+  private readCode(until: number): void {
+    this.code.read(this.text.slice(this.codeRead, until));
+    this.codeRead = Math.max(this.codeRead, until);
+  }
+
+  /** Lets go of the text no call from `at` on needs, and returns it. The rest then starts at 0. */
+  dropBefore(at: number): string {
+    const until = Math.max(0, at - MARKER_LENGTH);
+    this.readCode(until);
+    this.codeRead -= until;
+    const dropped = this.text.slice(0, until);
+    this.text = this.text.slice(until);
+    this.found = nothingFound(this.text.length);
+    return dropped;
+  }
+
+  /**
+   * Whether words come after a call that ends at `end`, in a code block with this `fence`. Calls that follow it belong
+   * to the same run, so what comes after the last one decides. A code block that holds no call is part of what the
+   * answer says. False while too little has arrived to tell.
+   */
+  private wordsAfter(end: number, fence: string): boolean {
+    const { wordsAfter } = this.facts;
+    const passed: string[] = [];
+    let next: { at: number; fence: string } | boolean = { at: end, fence };
+    while (typeof next === 'object') {
+      const place: string = `${next.at} ${next.fence}`;
+      passed.push(place);
+      next = wordsAfter.get(place) ?? this.nextInRun(next.at, next.fence);
+    }
+    for (const place of passed) wordsAfter.set(place, next);
+    return next;
+  }
+
+  /** Where the call that comes next in a run ends, and the fence it is in; or, when none does, whether words do. */
+  private nextInRun(at: number, fence: string): { at: number; fence: string } | boolean {
+    const s = this.text;
+    let i = nextNonSpace(s, at + (matchAt(MARKER_AFTER, s, at)?.[0].length ?? 0));
+    const closing = matchAt(CLOSING_FENCE, s, i);
     if (fence && closing?.[1].startsWith(fence)) {
-      next = next.slice(closing[0].length).trimStart();
+      i = nextNonSpace(s, i + closing[0].length);
       fence = '';
     }
-    if (!next || PARTIAL_MARKER.test(next)) return false;
-    const length = callLength(next);
-    if (length === 'wait') return false;
-    if (!length) return true;
-    fence = /^(?:`{3,}|~{3,})/.exec(next)?.[0] ?? fence;
-    next = next.slice(length);
+    if (i === s.length || matchAt(PARTIAL_MARKER, s, i)) return false;
+    const end = this.callEnd(i);
+    if (end === 'wait') return false;
+    if (end === undefined) return true;
+    return { at: end, fence: matchAt(FENCE, s, i)?.[0] ?? fence };
+  }
+
+  /** Where the call that opens at `at`, with its marker or fence, ends; undefined when none does. */
+  private callEnd(at: number): number | 'wait' | undefined {
+    const s = this.text;
+    const verdict = verdictAt(s, at, true);
+    if (verdict !== 'maybe') return verdict === 'wait' ? 'wait' : undefined;
+    const start = callStart(s, at);
+    if (start === 'wait') return 'wait';
+    if (typeof start === 'object') return;
+    const end =
+      s[start] === '<'
+        ? closedXmlCall(s, start, this.valueEnds)?.end
+        : (this.leftOpen(start) ?? this.scan(scanFrom(start)));
+    return end === undefined || end < 0 ? 'wait' : end;
   }
 }
-
-/** How much of `s` the call it opens with takes, its marker or fence included: 0 when it opens with none. */
-function callLength(s: string): number | 'wait' {
-  const verdict = verdictAt(s, 0);
-  if (verdict !== 'maybe') return verdict === 'wait' ? 'wait' : 0;
-  const start = callStart(s, 0);
-  if (start === 'wait') return 'wait';
-  if (typeof start === 'object') return 0;
-  const end = s[start] === '<' ? closedXmlCall(s, start)?.end : scanJson(s, scanFrom(start));
-  return end === undefined || end < 0 ? 'wait' : end;
-}
-
 /**
  * Whether the answer only shows the call: in inline code, or in a sentence or a code block that words follow. After a
  * call on a line of its own, words are the model talking on, unless the call uses another harness's name (bash, Read):
@@ -290,8 +397,30 @@ function callCandidates(obj: unknown): unknown[] {
  * top, so the closing fence of one block and the opening fence of the next are never taken for an empty block.
  */
 function dropEmptyFences(text: string): string {
-  const blocks = /^[ \t]*(`{3,}|~{3,})[\w-]*[ \t]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
-  return text.replace(blocks, (block, _fence, body: string) => (body.trim() ? block : ''));
+  const lines = text.split('\n');
+  const fences = lines.map((line) => /^[ \t]*(`{3,}|~{3,})([\w-]*)[ \t]*\r?$/.exec(line));
+  // The line that closes the block each fence opens: the next one with the same fence and no label.
+  const closing: (number | undefined)[] = [];
+  const next = new Map<string, number>();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const [, fence, label] = fences[i] ?? [];
+    if (fence === undefined) continue;
+    closing[i] = next.get(fence);
+    if (!label) next.set(fence, i);
+  }
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const end = closing[i];
+    if (end === undefined) {
+      kept.push(lines[i]);
+      continue;
+    }
+    const isEmpty = lines.slice(i + 1, end).every((line) => !line.trim());
+    if (isEmpty) kept.push('');
+    else for (const line of lines.slice(i, end + 1)) kept.push(line);
+    i = end;
+  }
+  return kept.join('\n');
 }
 
 /**
@@ -342,8 +471,8 @@ function objectVerdict(s: string, i: number, doubled = false): Verdict {
   return head.length < 40 ? 'wait' : 'text';
 }
 
-/** Could a tool call start at `s[i]`? Never copies the tail. */
-function verdictAt(s: string, i: number): Verdict {
+/** Could a tool call start at `s[i]`? A code block that may hold one starts at the start of a line. */
+function verdictAt(s: string, i: number, startsLine = i === 0 || s[i - 1] === '\n'): Verdict {
   const c = s[i];
   if (!'<[{`~'.includes(c)) return 'text';
   for (const m of CALL_MARKERS) {
@@ -356,7 +485,7 @@ function verdictAt(s: string, i: number): Verdict {
     if (j === s.length) return 'wait';
     return s[j] === '{' ? objectVerdict(s, j) : 'text';
   }
-  if ((c === '`' || c === '~') && (i === 0 || s[i - 1] === '\n')) {
+  if ((c === '`' || c === '~') && startsLine) {
     const head = s.slice(i, i + 40);
     const opener = /^(?:`{3,}|~{3,})([^\n]*)\n/.exec(head);
     if (!opener) return head.length < 40 && /^(?:`{1,2}|~{1,2}|(?:`{3}|~{3})[^\n]*)$/.test(head) ? 'wait' : 'text';
@@ -374,15 +503,20 @@ function verdictAt(s: string, i: number): Verdict {
  * and its markers. 'wait' until that has arrived; a number past them when no call follows (it was only a mention).
  */
 function callStart(s: string, h: number): number | 'wait' | { release: number } {
-  if (s[h] === '{' || (s[h] === '[' && !s.startsWith('[TOOL_CALLS]', h)) || s.startsWith(FUNCTION_TAG, h)) return h;
-  const close = s[h] === '<' ? '>' : s[h] === '[' ? ']' : '\n';
-  const end = s.indexOf(close, h) + 1;
-  if (!end) return s.length - h < 40 ? 'wait' : { release: h + 1 };
-  const j = nextNonSpace(s, end);
-  if (j === s.length) return 'wait';
-  if (s[j] === '{') return j;
-  const next = verdictAt(s, j);
-  return next === 'maybe' ? callStart(s, j) : next === 'wait' ? 'wait' : { release: end };
+  let at = h;
+  for (;;) {
+    if (s[at] === '{' || (s[at] === '[' && !s.startsWith('[TOOL_CALLS]', at)) || s.startsWith(FUNCTION_TAG, at))
+      return at;
+    const close = s[at] === '<' ? '>' : s[at] === '[' ? ']' : '\n';
+    const end = s.indexOf(close, at) + 1;
+    if (!end) return s.length - at < 40 ? 'wait' : { release: at + 1 };
+    const next = nextNonSpace(s, end);
+    if (next === s.length) return 'wait';
+    if (s[next] === '{') return next;
+    const verdict = verdictAt(s, next);
+    if (verdict !== 'maybe') return verdict === 'wait' ? 'wait' : { release: end };
+    at = next;
+  }
 }
 
 /** A held call at `start` that has not been read yet; -1 for none. */
@@ -391,6 +525,15 @@ const unread = (start: number) => ({ start, end: -1, scan: scanFrom(Math.max(sta
 /** What can follow the tag that opens a call in the XML shape. */
 const BODY_STARTS = ['<parameter=', '</function>', '{'];
 
+/** How much shown text the filter keeps before it lets go of it: a chunk costs as much as the text it is added to. */
+const MUCH_SHOWN = 65_536;
+
+/**
+ * `text` as a string of its own: a slice keeps the whole string it was cut from in memory, which halfway through 480 KB
+ * of answer was 600 MB. As utf16le, a piece that ends in the middle of an emoji stays as it is.
+ */
+const copied = (text: string) => Buffer.from(text, 'utf16le').toString('utf16le');
+
 /**
  * Holds back streamed reply text where a tool call written as text may begin, so its wrapper and JSON never reach
  * the screen when the call is recovered from the reply. Once the held JSON is complete it is either a call to a
@@ -398,42 +541,36 @@ const BODY_STARTS = ['<parameter=', '</function>', '{'];
  * is shown at once and streaming carries on. JSON that only might be a call shows when its last brace arrives.
  */
 export class ToolCallFilter {
-  private content = '';
+  private readonly reply = new ReplyText();
+  /** The start of what was shown, which `reply` has let go of. */
+  private dropped = '';
+  /** How much of `reply` was shown. */
   private shown = 0;
-  /** Where the held candidate starts, while one is held. */
-  private hold = -1;
+  /** Whether a candidate starts there, which is held. */
+  private holds = false;
   /**
    * The held candidate's call: where it starts and ends, -1 until known, how far the scan of its JSON got, and whether
    * it is a call as far as the reply goes.
    */
-  private held: { start: number; end: number; scan: JsonScan; isCall: boolean } = unread(-1);
-  /** A call to a known tool was found: everything from `hold` on waits for the end of the reply. */
+  private held = unread(-1);
+  /** A call to a known tool was found: everything from `shown` on waits for the end of the reply. */
   private call = false;
+  /** How long `reply` has to be before what waits is looked at again. */
+  private lookAgainAt = 0;
 
   constructor(private readonly known: KnownTools) {}
 
   /** Add a streamed chunk; returns the text that can be shown now. */
   push(chunk: string): string {
-    this.content += chunk;
-    let out = '';
-    while (!this.call) {
-      if (this.hold >= 0) {
-        const r = this.resolve();
-        if (r === 'wait') break;
-        out += this.release(r);
-        continue;
-      }
-      const s = this.content;
-      let i = this.shown;
-      let v: Verdict = 'text';
-      for (; i < s.length; i++) {
-        v = verdictAt(s, i);
-        if (v !== 'text') break;
-      }
-      out += this.release(i);
-      if (v !== 'maybe') break;
-      this.hold = i;
-    }
+    this.reply.text += chunk;
+    const { length } = this.reply.text;
+    if (this.call || length < this.lookAgainAt) return '';
+    const from = this.shown;
+    while (!this.call && this.showMore());
+    const out = copied(this.reply.text.slice(from, this.shown));
+    // Long text that waits is gone over again when it has grown by a part, not for every chunk of a few characters.
+    this.lookAgainAt = length + Math.floor((length - this.shown) / 16);
+    if (!this.holds && this.shown > MUCH_SHOWN) this.letGo();
     return out;
   }
 
@@ -443,29 +580,55 @@ export class ToolCallFilter {
    * held part's text without the call and its wrapper.
    */
   finish(recovered: boolean, ended = false): string {
-    const shown = this.content.slice(0, this.shown);
-    const unshown = this.content.slice(this.shown);
-    this.shown = this.content.length;
-    if (!recovered) return unshown;
-    const r = extractToolCalls(unshown, this.known, { before: shown, ended });
-    return r.calls.length ? r.rest : unshown;
+    this.lookAgainAt = 0;
+    const last = this.push('');
+    const { text } = this.reply;
+    const before = this.dropped + text.slice(0, this.shown);
+    const unshown = text.slice(this.shown);
+    this.shown = text.length;
+    if (!recovered) return last + unshown;
+    const r = extractToolCalls(unshown, this.known, { before, ended });
+    return last + (r.calls.length ? r.rest : unshown);
   }
 
-  private release(until: number): string {
-    // Copied: a slice keeps the whole string it was cut from in memory, which halfway through 480 KB of answer was
-    // 600 MB. As utf16le, a piece that ends in the middle of an emoji stays as it is.
-    const out = Buffer.from(this.content.slice(this.shown, until), 'utf16le').toString('utf16le');
-    this.shown = until;
-    this.hold = -1;
+  private letGo(): void {
+    const dropped = this.reply.dropBefore(this.shown);
+    this.dropped += dropped;
+    this.shown -= dropped.length;
+    this.lookAgainAt -= dropped.length;
+  }
+
+  /** Shows what comes before the next candidate, or a held one that is no call. False when more has to arrive first. */
+  private showMore(): boolean {
+    const s = this.reply.text;
+    if (this.reply.isHopeless) {
+      this.shown = s.length;
+      this.holds = false;
+      return false;
+    }
+    if (this.holds) {
+      const until = this.resolve();
+      if (until === 'wait') return false;
+      this.shown = until;
+      this.holds = false;
+      return true;
+    }
+    let verdict: Verdict = 'text';
+    for (; this.shown < s.length; this.shown++) {
+      verdict = verdictAt(s, this.shown);
+      if (verdict !== 'text') break;
+    }
+    if (verdict !== 'maybe') return false;
+    this.holds = true;
     this.held = unread(-1);
-    return out;
+    return true;
   }
 
   /** The held candidate: still open ('wait'), a call (held from now on), or not a call (show up to the index). */
   private resolve(): number | 'wait' {
-    const s = this.content;
+    const s = this.reply.text;
     if (this.held.start < 0) {
-      const start = callStart(s, this.hold);
+      const start = callStart(s, this.shown);
       if (start === 'wait') return 'wait';
       if (typeof start === 'object') return start.release;
       this.held = unread(start);
@@ -474,31 +637,33 @@ export class ToolCallFilter {
   }
 
   private resolveJson(): number | 'wait' {
-    const { start, scan } = this.held;
-    if (this.held.end < 0) this.held.end = scanJson(this.content, scan);
-    if (this.held.end < 0) return 'wait';
+    const { reply, held } = this;
+    const { start } = held;
+    if (held.end < 0) held.end = reply.leftOpen(start) ?? scanJson(reply.text, held.scan);
+    if (held.end < 0) return 'wait';
     // Once it is a call, only words after it can still make it one the answer shows: no need to read it again.
-    if (this.held.isCall && !placeOf(this.content, start, this.held.end).wordsFollow) return 'wait';
-    const read = readJson(this.content, start, this.known);
+    if (held.isCall && !reply.placeOf(start, held.end).wordsFollow) return 'wait';
+    const read = readJson(reply, start, this.known);
     if (!read.calls.length) return read.end;
-    this.held.isCall = true;
+    held.isCall = true;
     // Held for good when words after it would change nothing.
-    this.call = readJson(this.content, start, this.known, { wordsFollow: true }).calls.length > 0;
+    this.call = readJson(reply, start, this.known, { wordsFollow: true }).calls.length > 0;
     return 'wait';
   }
 
   /** A block in the XML shape is known for a call by its tag and what follows it, before its parameters arrive. */
   private resolveXml(): number | 'wait' {
-    const s = this.content;
+    const s = this.reply.text;
     const { start } = this.held;
     const tag = functionTag(s, start);
     if (!tag) return /^\S{0,80}$/.test(s.slice(start)) ? 'wait' : start + 1;
     const { name, calledAs } = resolveToolName(tag.name, this.known);
-    const body = s.slice(nextNonSpace(s, tag.end));
-    if (!this.known.has(name) || !BODY_STARTS.some((b) => body.startsWith(b) || b.startsWith(body))) return tag.end;
-    if (!BODY_STARTS.some((b) => body.startsWith(b))) return 'wait';
-    const end = closedXmlCall(s, start)?.end;
-    const place = placeOf(s, start, end ?? s.length);
+    const body = nextNonSpace(s, tag.end);
+    if (!this.known.has(name)) return tag.end;
+    if (!BODY_STARTS.some((b) => s.startsWith(b, body)))
+      return BODY_STARTS.some((b) => b.startsWith(s.slice(body, body + b.length))) ? 'wait' : tag.end;
+    const end = closedXmlCall(s, start, this.reply.valueEnds)?.end;
+    const place = this.reply.placeOf(start, end ?? s.length);
     if (end !== undefined && isQuoted(place, !!calledAs)) return end;
     this.call = !isQuoted({ ...place, wordsFollow: true }, !!calledAs);
     return 'wait';
@@ -564,17 +729,41 @@ function normalize(o: unknown, known: KnownTools, place: () => Place): ToolCall 
  *   >>>>>>> REPLACE
  */
 export function extractEditBlocks(text: string): { calls: ToolCall[]; rest: string } {
-  const re = /^[ \t]*<{5,9} ?SEARCH[^\n]*\n([\s\S]*?)^[ \t]*={5,9}[ \t]*\n([\s\S]*?)^[ \t]*>{5,9} ?REPLACE[^\n]*$/gm;
+  const lines = text.split('\n');
+  const written = (from: number, until: number) => lines.slice(from, until).map((line) => `${line}\n`);
   const calls: ToolCall[] = [];
-  let rest = text;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const before = text.slice(0, m.index).split('\n').reverse();
-    const pathLine = before.find((l) => l.trim() && !/^\s*```/.test(l))?.trim();
-    const path = pathLine?.replace(/^[#*`>\s-]+|[*`:\s]+$/g, '').replace(/^(?:file|path):\s*/i, '');
-    if (!path || /\s/.test(path) || !/[./]/.test(path)) continue;
-    calls.push({ function: { name: 'edit_file', arguments: { path, old_string: m[1], new_string: m[2] } } });
-    rest = rest.replace(m[0], '');
+  const kept: string[] = [];
+  let next = 0;
+  for (;;) {
+    const search = findLine(lines, next, /^[ \t]*<{5,9} ?SEARCH/);
+    const middle = findLine(lines, search + 1, /^[ \t]*={5,9}[ \t]*$/);
+    const end = findLine(lines, middle + 1, /^[ \t]*>{5,9} ?REPLACE/);
+    // Without one of them here, no block can follow either.
+    if (search < 0 || middle < 0 || end < 0) break;
+    const path = pathAbove(lines, search);
+    const isEdit = path && !/\s/.test(path) && /[./]/.test(path);
+    for (const line of lines.slice(next, isEdit ? search : end + 1)) kept.push(line);
+    next = end + 1;
+    if (!isEdit) continue;
+    kept.push('');
+    const [old_string, new_string] = [written(search + 1, middle).join(''), written(middle + 1, end).join('')];
+    calls.push({ function: { name: 'edit_file', arguments: { path, old_string, new_string } } });
   }
-  if (calls.length) rest = dropEmptyFences(rest).trim();
-  return { calls, rest };
+  if (!calls.length) return { calls, rest: text };
+  return { calls, rest: dropEmptyFences([...kept, ...lines.slice(next)].join('\n')).trim() };
+}
+
+/** The index of the first line from `from` on that `pattern` matches, or -1. */
+function findLine(lines: string[], from: number, pattern: RegExp): number {
+  for (let i = from; i < lines.length; i++) if (pattern.test(lines[i])) return i;
+  return -1;
+}
+
+/** The path a model writes above an edit block, before the code fence if it opened one. */
+function pathAbove(lines: string[], at: number): string | undefined {
+  let i = at - 1;
+  while (i >= 0 && (!lines[i].trim() || /^\s*```/.test(lines[i]))) i--;
+  const line = lines[i]?.trim();
+  if (!line || line.length > 1000) return;
+  return line.replace(/^[#*`>\s-]+|[*`:\s]+$/g, '').replace(/^(?:file|path):\s*/i, '');
 }

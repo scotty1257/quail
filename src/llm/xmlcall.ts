@@ -9,12 +9,14 @@ import { hasRequired, type ToolParameters, takesArgument } from './toolnames';
  * read two ways is not read at all: the wrong one would run a piece of a command.
  */
 
-/** How a block opens. The name runs to the bracket: one with a space in it is prose. */
+/** How a block opens. The name runs to the bracket: one with a space or another tag in it is prose. */
 export const FUNCTION_TAG = '<function=';
-const OPENING = /<function=([^>\s]+)>/y;
-const PARAMETER = /<parameter=([^>\s]+)>/y;
+const OPENING = /<function=([^<>\s]+)>/y;
+const PARAMETER = /<parameter=([^<>\s]+)>/y;
 const PARAMETER_END = '</parameter>';
 const FUNCTION_END = '</function>';
+/** More parameters than any tool takes: a block with so many is no call. */
+const MANY_PARAMETERS = 100;
 
 /** The name a block at `s[start]` calls, and where the tag that says it ends. */
 export function functionTag(s: string, start: number): { name: string; end: number } | undefined {
@@ -34,9 +36,28 @@ export interface XmlCall {
 /** Reads a parameter's value from `from`: where its text ends, and where to read on. Undefined when it has no end. */
 type ReadValue = (from: number, given: Record<string, unknown>) => { end: number; next: number } | undefined;
 
-/** The block at `s[start]` with every end tag in place; undefined for any other. */
-export function closedXmlCall(s: string, start: number): XmlCall | undefined {
-  return readBlock(s, start, (from) => closedValue(s, from), false);
+/**
+ * Where the value of each parameter in `s` ends, by where it starts: at its own `</parameter>`, counting the
+ * parameters it shows in its text. One without an end is left out. They are found for all blocks at once: in a long
+ * run of blocks without end tags, each would look for its own through the rest of the reply.
+ */
+export function valueEnds(s: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const open: number[] = [];
+  for (const { 0: tag, index } of s.matchAll(/<parameter=[^<>\s]+>|<\/parameter>/g)) {
+    if (tag !== PARAMETER_END) open.push(index + tag.length);
+    else if (open.length) ends.set(open.pop()!, index);
+  }
+  return ends;
+}
+
+/** The block at `s[start]` with every end tag in place; undefined for any other. `ends` are the valueEnds of `s`. */
+export function closedXmlCall(s: string, start: number, ends: Map<number, number>): XmlCall | undefined {
+  const closedValue: ReadValue = (from) => {
+    const end = ends.get(from);
+    return end === undefined ? undefined : { end, next: end + PARAMETER_END.length };
+  };
+  return readBlock(s, start, closedValue, false);
 }
 
 /**
@@ -48,9 +69,9 @@ export function closedXmlCall(s: string, start: number): XmlCall | undefined {
 export function xmlCall(
   s: string,
   start: number,
-  o: { takes?: ToolParameters; ended?: boolean } = {},
+  o: { ends: Map<number, number>; takes?: ToolParameters; ended?: boolean },
 ): XmlCall | undefined {
-  const closed = closedXmlCall(s, start);
+  const closed = closedXmlCall(s, start, o.ends);
   if (closed) return ENDS_AGAIN.test(s.slice(closed.end, nextCall(s, closed.end))) ? undefined : closed;
   const call = readBlock(s, start, (from, given) => openValue(s, from, given, o.takes), true, o.ended);
   // A tag a value was cut at may be the value's own text, unless the tool can't do without the parameter it starts.
@@ -85,7 +106,7 @@ function readBlock(s: string, start: number, read: ReadValue, repair: boolean, e
   if (s[at] === '{') return repair ? undefined : jsonBlock(s, tag.name, at);
   const args: Record<string, unknown> = {};
   for (let key = parameterAt(s, at); key !== undefined; key = parameterAt(s, at)) {
-    if (Object.hasOwn(args, key)) return;
+    if (Object.hasOwn(args, key) || Object.keys(args).length === MANY_PARAMETERS) return;
     const from = at + `<parameter=${key}>`.length;
     const value = read(from, { ...args, [key]: '' });
     if (!value) return;
@@ -111,17 +132,6 @@ function parameterAt(s: string, at: number): string | undefined {
   return PARAMETER.exec(s)?.[1];
 }
 
-/** A value that ends at its own `</parameter>`, counting the parameters it shows in its text. */
-function closedValue(s: string, from: number): ReturnType<ReadValue> {
-  let open = 1;
-  for (const tag of s.slice(from).matchAll(/<parameter=[^>\s]+>|<\/parameter>/g)) {
-    open += tag[0] === PARAMETER_END ? -1 : 1;
-    if (open) continue;
-    const end = from + tag.index;
-    return { end, next: end + PARAMETER_END.length };
-  }
-}
-
 /**
  * A value whose end tag may be missing. It ends at the first `</parameter>`, at a line that starts another parameter
  * the tool takes, or at the end of the block when no `</parameter>` follows in it. A parameter the tool doesn't take,
@@ -134,7 +144,9 @@ function openValue(
   given: Record<string, unknown>,
   takes: ToolParameters | undefined,
 ): ReturnType<ReadValue> {
-  const tags = /(\n[ \t]*)?<parameter=([^>\s]+)>|<\/parameter>|<\/function>|<\/tool_call>|<function=/g;
+  const tags = /(\n[ \t]*)?<parameter=([^<>\s]+)>|<\/parameter>|<\/function>|<\/tool_call>|<function=/g;
+  // An end tag with a `</parameter>` after it, before the next call, is text in the value.
+  const isClosed = s.slice(from, nextCall(s, from)).includes(PARAMETER_END);
   let showsParameter = false;
   for (const tag of s.slice(from).matchAll(tags)) {
     const end = from + tag.index;
@@ -142,7 +154,7 @@ function openValue(
     if (tag[0] === FUNCTION_TAG) return;
     const [, newLine, key] = tag;
     if (key === undefined) {
-      if (closesLater(s, end)) continue;
+      if (isClosed) continue;
       return showsParameter || !endsLine(s, end) ? undefined : { end, next: end };
     }
     const starts = !Object.hasOwn(given, key) && takesArgument(takes, key);
@@ -161,17 +173,12 @@ function wholeValue(s: string, from: number): ReturnType<ReadValue> {
 }
 
 /** A tag that opens a call, not one a text only mentions. */
-const CALL = /<function=[^>\s]+>\s*(?:<parameter=|\{|<\/function>)/g;
+const CALL = /<function=[^<>\s]+>\s*(?:<parameter=|\{|<\/function>)/g;
 
 /** Where the next call starts at or after `at`, or the end of the text. */
 function nextCall(s: string, at: number): number {
   CALL.lastIndex = at;
   return CALL.exec(s)?.index ?? s.length;
-}
-
-/** Whether a `</parameter>` follows before the next call, so that an end tag at `at` is text in a value. */
-function closesLater(s: string, at: number): boolean {
-  return s.slice(at, nextCall(s, at)).includes(PARAMETER_END);
 }
 
 /** Whether nothing but another call follows the end tag at `at` on its line. In the middle of one it is a value's text. */

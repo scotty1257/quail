@@ -19,7 +19,7 @@ import {
   truncatedError,
 } from './backend';
 import { explainRouterError } from './llamalog';
-import { endsInInlineCode, openBlock } from './markdown';
+import { CodeReader } from './markdown';
 import { type JsonScan, readArguments, scanFrom, scanJson } from './nearjson';
 import { missingKey, type RemoteModel } from './providers';
 
@@ -146,16 +146,35 @@ function partialTagTail(s: string, tags: string[]): number {
   return 0;
 }
 
+/** The text before a `</think>`, read a piece at a time: every one in a long reply asks about it. */
+class TextBefore {
+  readonly code = new CodeReader();
+  private lineHasOpen = false;
+  private lineStartedWithOpen = false;
+
+  /** Whether the text shows a `<think>` that a `</think>` here belongs to: on the line, or at the start of an earlier one. */
+  get showsOpen(): boolean {
+    return this.lineHasOpen || this.lineStartedWithOpen;
+  }
+
+  read(piece: string): void {
+    for (const part of piece.split(/(?=<think>)/)) {
+      const opens = part.startsWith(THINK_OPEN);
+      if (opens && !this.code.lineHasText) this.lineStartedWithOpen = true;
+      this.lineHasOpen = (opens || this.lineHasOpen) && !part.includes('\n');
+      this.code.read(part);
+    }
+  }
+}
+
 /**
- * Whether an orphan `</think>` with `before` and `after` around it ends reasoning the template opened in the prompt,
- * rather than being words of the answer. Reasoning ends on a line of its own or right after its last word. An answer
- * about the tag shows it in code, after the `<think>` it belongs to, in quotes, or as a word of a sentence.
+ * Whether an orphan `</think>` between `before` and `after` ends reasoning the template opened in the prompt, rather
+ * than being words of the answer. Reasoning ends on a line of its own or right after its last word. An answer about the
+ * tag shows it in code, after the `<think>` it belongs to, in quotes, or as a word of a sentence.
  */
-function endsReasoning(before: string, after: string): boolean {
-  const line = before.slice(before.lastIndexOf('\n') + 1);
-  const isPaired = line.includes(THINK_OPEN) || /^[ \t]*<think>/m.test(before);
-  if (isPaired || endsInInlineCode(line) || openBlock(before).fence) return false;
-  return !/["'([]$|\S[ \t]+$/.test(line) || /^[ \t]*\r?\n/.test(after);
+function endsReasoning(before: TextBefore, after: string): boolean {
+  if (before.showsOpen || before.code.inInlineCode || before.code.open.fence) return false;
+  return !/["'([]$|\S[ \t]+$/.test(before.code.lineEnd) || /^[ \t]*\r?\n/.test(after);
 }
 
 /**
@@ -175,6 +194,9 @@ export class ThinkSplitter {
   private seenTag = false;
   /** Text streamed out before any tag, which is reasoning if its orphan `</think>` turns up later. */
   private emittedBeforeTag = '';
+  /** That text, and as much of the buffer as was looked through for an orphan `</think>`. */
+  private readonly before = new TextBefore();
+  private lookedThrough = 0;
   /** Whether a word of the answer has been streamed out. */
   private answering = false;
 
@@ -235,7 +257,11 @@ export class ThinkSplitter {
       } else {
         text += emit;
         this.answering ||= /\S/.test(emit);
-        if (!this.seenTag) this.emittedBeforeTag += emit;
+        if (!this.seenTag) {
+          this.emittedBeforeTag += emit;
+          this.before.read(emit.slice(this.lookedThrough));
+          this.lookedThrough = 0;
+        }
       }
       return { text, thinking, retract };
     }
@@ -243,17 +269,21 @@ export class ThinkSplitter {
 
   /** The first tag in the buffer that opens reasoning. */
   private nextOpen(): { open: string; close: string; at: number } | undefined {
-    return THINK_TAGS.map(([open, close]) => ({ open, close, at: this.buf.indexOf(open) }))
-      .filter((t) => t.at >= 0 && (t.open !== THINK_OPEN || !(this.answering || this.buf.slice(0, t.at).trim())))
-      .sort((a, b) => a.at - b.at)[0];
+    for (const { 0: open, index: at } of this.buf.matchAll(/<think>|<\|channel>thought/g)) {
+      if (open === THINK_OPEN && (this.answering || this.buf.slice(0, at).trim())) continue;
+      return { open, close: new Map(THINK_TAGS).get(open)!, at };
+    }
   }
 
   /** The `</think>` in the buffer that ends reasoning the template opened; not decided until something follows it. */
   private orphanClose(flush: boolean): { at: number; decided: boolean } | undefined {
-    for (let at = this.buf.indexOf(THINK_CLOSE); at >= 0; at = this.buf.indexOf(THINK_CLOSE, at + 1)) {
+    let at = this.buf.indexOf(THINK_CLOSE, this.lookedThrough);
+    for (; at >= 0; at = this.buf.indexOf(THINK_CLOSE, at + 1)) {
+      this.before.read(this.buf.slice(this.lookedThrough, at));
+      this.lookedThrough = at;
       const after = this.buf.slice(at + THINK_CLOSE.length);
       if (!after && !flush) return { at, decided: false };
-      if (endsReasoning(this.emittedBeforeTag + this.buf.slice(0, at), after)) return { at, decided: true };
+      if (endsReasoning(this.before, after)) return { at, decided: true };
     }
   }
 }
