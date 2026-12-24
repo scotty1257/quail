@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import { type RefObject, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
 import type { NoticeTone } from '../agent/events';
 import type { ApprovalAnswer, ApprovalRequest, PromptHook, Session } from '../agent/session';
 import { shellRunMessages } from '../attachments';
@@ -509,6 +509,28 @@ export function TurnView({
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * What inline mode redraws, under the transcript it has printed: the live end of the turn, over the spinner, the
+ * prompt box and the status bar. A terminal can't redraw a row that has scrolled off its top, so a frame taller than
+ * the window left a copy of those rows in the scrollback every time it changed. Here the live end gives way: it shows
+ * the last rows there is room for, and the answer is printed in full when it is finished. The row left free is the
+ * one the cursor is on: Ink ends a frame with a line break.
+ */
+export function InlineFrame({ rows, live, children }: { rows: number; live: ReactNode; children: ReactNode }) {
+  return (
+    <Box flexDirection="column" maxHeight={Math.max(1, rows - 1)}>
+      <Box flexDirection="column" flexShrink={1} overflow="hidden" justifyContent="flex-end">
+        <Box flexDirection="column" flexShrink={0}>
+          {live}
+        </Box>
+      </Box>
+      <Box flexDirection="column" flexShrink={0}>
+        {children}
+      </Box>
+    </Box>
   );
 }
 

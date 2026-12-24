@@ -103,4 +103,20 @@ describe('a streamed answer with --inline', { timeout: 30_000 }, () => {
     const at = printed.findIndex((l) => l.includes('quail doctor'));
     expect(printed[at - 1].trim()).toBe('code');
   });
+
+  it.each([
+    [100, 24],
+    [80, 12],
+  ])('prints each line of an answer taller than the window once, at %ix%i', async (columns, rows) => {
+    const items = Array.from({ length: 30 }, (_, i) => `item ${i + 1} with some words`);
+    const answer = ['Here:', '', ...items.map((item) => `- ${item}`), '', 'The end.'].join('\n');
+    const printed = (await answered(answer, columns, rows)).map((line) => line.trim());
+    for (const line of ['◆ Here:', ...items.map((item) => `• ${item}`), 'The end.'])
+      expect(
+        printed.filter((l) => l === line),
+        line,
+      ).toHaveLength(1);
+    // Nothing of the frames that were live while it streamed is left in the scrollback either.
+    expect(printed.filter((line) => line.includes('esc to interrupt'))).toEqual([]);
+  });
 });

@@ -44,7 +44,7 @@ import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
-import { TurnStatus, TurnView, useTurn } from './turn';
+import { InlineFrame, TurnStatus, TurnView, useTurn } from './turn';
 import { chromeLayout, transcriptKey } from './viewport';
 
 /** The terminal as a sender: a dragged-in, pasted or typed image path attaches without an `@`. */
@@ -718,8 +718,9 @@ export function App({
       <Static key={transcriptKey(staticKey, items)} items={items}>
         {renderItem}
       </Static>
-      {turnView}
-      {bottom}
+      <InlineFrame rows={rows || 24} live={turnView}>
+        {bottom}
+      </InlineFrame>
     </Box>
   );
 }
