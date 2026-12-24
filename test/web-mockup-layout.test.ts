@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MockupSummary } from '../src/mockup/limits';
 import {
+  boxSize,
   closesCompare,
   compareLayout,
   focusBack,
@@ -25,6 +26,13 @@ describe('the Mockups pane layout', () => {
   it('scaleLabel(0.375) is "38%"', () => {
     expect(scaleLabel(0.375)).toBe('38%');
     expect(scaleLabel(1)).toBe('100%');
+  });
+
+  it('boxSize: a 1280 × 800 page at 0.375 takes 480 × 300, and a page scaled away to nothing still takes a pixel', () => {
+    expect(boxSize(1280, 800, 0.375)).toEqual({ width: 480, height: 300 });
+    // The frame's first height, below half size: at 0 px the browser never runs the frame, so it never says its height.
+    expect(boxSize(1280, 1, 0.29)).toEqual({ width: 371, height: 1 });
+    expect(boxSize(1280, 1, 0)).toEqual({ width: 1, height: 1 });
   });
 
   it('compareLayout: three desktops in 1600 → 3 per row at 0.408', () => {

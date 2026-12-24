@@ -22,6 +22,16 @@ export function paneScale(versionWidth: number, available: number): number {
   return Math.min(1, available / versionWidth);
 }
 
+/**
+ * The size on screen, in whole pixels, of a page `width` × `height` drawn at `scale`. Never 0 either way: a browser
+ * doesn't run animation frames in a frame that shows nothing, and a mockup's shell waits for one before it says how
+ * tall its page is. The frame starts 1 px tall, which rounds to 0 below half size.
+ */
+export function boxSize(width: number, height: number, scale: number): { width: number; height: number } {
+  const pixels = (length: number) => Math.max(1, Math.round(length * scale));
+  return { width: pixels(width), height: pixels(height) };
+}
+
 /** A scale as the pane shows it: 0.375 → '38%'. */
 export function scaleLabel(scale: number): string {
   return `${Math.round(scale * 100)}%`;

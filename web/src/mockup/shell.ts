@@ -21,6 +21,13 @@ export const RTC_NAMES = [
 ] as const;
 
 /**
+ * How long the shell waits for the browser to draw the frame before it goes on without. A browser runs no animation
+ * frames in a frame nobody can see (scrolled out of view, a covered window, a tab in the background), but the page is
+ * laid out all the same, so it can be measured and its picture drawn.
+ */
+const UNDRAWN_WAIT_MS = 500;
+
+/**
  * The frame shell: the script inlined into mockup-frame.html (scripts/web-build.mjs bundles it and calls it with the
  * frame's window), which runs before any mockup does. It takes one version's HTML from the pane, draws it into its own
  * document, and reports what the owner points at. It talks only to the window that framed it, and takes only
@@ -64,22 +71,30 @@ export function startShell(
     marked = undefined;
   };
 
+  /** Runs `fn` once, when the page has been laid out and drawn at the size the pane last gave the frame. */
+  const afterLayout = (fn: () => void) => {
+    let done = false;
+    const once = () => {
+      if (done) return;
+      done = true;
+      win.clearTimeout(undrawn);
+      fn();
+    };
+    const undrawn = win.setTimeout(once, UNDRAWN_WAIT_MS);
+    win.requestAnimationFrame(() => win.requestAnimationFrame(once));
+  };
+
   const show = (html: string, width: number) => {
     const setWidth = () => doc.documentElement.style.setProperty('width', `${width}px`);
     setWidth();
     adoptHtml(doc, new win.DOMParser().parseFromString(html, 'text/html'));
     // The mockup's <html style> may have replaced it.
     setWidth();
-    win.requestAnimationFrame(() =>
-      win.requestAnimationFrame(() => {
-        shownHeight = Math.ceil(doc.documentElement.scrollHeight || 0);
-        post({ type: 'shown', height: shownHeight });
-      }),
-    );
+    afterLayout(() => {
+      shownHeight = Math.ceil(doc.documentElement.scrollHeight || 0);
+      post({ type: 'shown', height: shownHeight });
+    });
   };
-
-  /** Runs `fn` once the page has been laid out and drawn at the size the pane last gave the frame. */
-  const afterLayout = (fn: () => void) => win.requestAnimationFrame(() => win.requestAnimationFrame(fn));
 
   const answerOutline = (id: string, width: number) =>
     afterLayout(() => {

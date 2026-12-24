@@ -115,7 +115,7 @@ const widthWords = (width: WidthName) => `${width} width (${WIDTHS[width]} px)`;
 interface Drawn {
   lines: string[];
   images?: string[];
-  /** Nothing came back: no pane, no answer, or an answer quail couldn't read. */
+  /** Nothing came back: no pane, no answer, an answer quail couldn't read, or a page that never drew. */
   failed: boolean;
 }
 
@@ -134,9 +134,17 @@ async function draw(mockups: Mockups, set: string, letter: Letter, ctx: ToolCont
     if (!(e instanceof MockupError)) throw e;
     return { lines: [e.message], failed: true };
   }
+  // A page that drew always has an outline, so with none the page itself failed: there is nothing on screen either.
+  // The pane's words come from the browser, which a mockup's script can speak for: quoted, they can't pass for quail's.
+  if (answer.error !== undefined && !answer.outline.trim()) {
+    const said = JSON.stringify(answer.error);
+    return {
+      lines: [`It is saved but not drawn; the pane said: ${said}. Fix that, then show it again.`],
+      failed: true,
+    };
+  }
   const lines = ['Outline (as the mockup page reports it):', answer.outline.trim() || '(empty)'];
   if (answer.error !== undefined || !answer.png || !answer.size) {
-    // The pane's words come from the browser, which a mockup's script can speak for: quoted, they can't pass for quail's.
     const why =
       answer.error === undefined ? ': the pane sent none' : `; the pane said: ${JSON.stringify(answer.error)}`;
     lines.push(`No picture was possible${why}. Use the outline.`);

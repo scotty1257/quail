@@ -394,6 +394,12 @@ export class FakeWindow {
   cancelAnimationFrame(id: number) {
     clearTimeout(id);
   }
+  setTimeout(fn: () => void, ms?: number) {
+    return setTimeout(fn, ms) as unknown as number;
+  }
+  clearTimeout(id: number) {
+    clearTimeout(id);
+  }
 }
 
 export class FakeDocument extends FakeNode {

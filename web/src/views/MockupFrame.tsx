@@ -1,7 +1,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Letter, MAX_PICTURE_HEIGHT, WIDTHS, type WidthName } from '../../../src/mockup/limits';
+import { boxSize } from '../mockup/layout';
 import type { MockupSource } from '../mockup/link';
 import { frameReader, MOCKUP_FRAME_PATH, type ToShell } from '../mockup/messages';
+import { PICTURE_TAKER_TIMEOUT_MS } from '../mockup/pictures';
 
 /**
  * How tall a frame is drawn before its shell says how tall the page is, in CSS pixels. As short as can be: the shell
@@ -9,6 +11,12 @@ import { frameReader, MOCKUP_FRAME_PATH, type ToShell } from '../mockup/messages
  * would make every short mockup report that height and sit in empty space.
  */
 const FIRST_HEIGHT = 1;
+
+/**
+ * What a page with no background of its own is drawn on: white, as in a browser's window and in the picture the model
+ * gets (draw.ts), whatever the pane's theme. Without it the pane's own fill shows through the frame.
+ */
+const PAPER = '#fff';
 
 /** What a frame says while its page is on its way, or why it can't be shown. */
 type Loading = { page?: { html: string; width: WidthName }; error?: string };
@@ -49,7 +57,11 @@ export function MockupFrame({
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState<Loading>({});
   const [ready, setReady] = useState(false);
-  const [height, setHeight] = useState(FIRST_HEIGHT);
+  /** The page's height as its shell measured it; undefined until it has. */
+  const [measured, setMeasured] = useState<number>();
+  /** The page has had as long as a picture of it gets, and its shell has still not said how tall it is. */
+  const [stuck, setStuck] = useState(false);
+  const height = measured ?? FIRST_HEIGHT;
   // The listener's reader, one per frame. It holds the Point gate itself and closes it the moment a point arrives, so
   // a script that posts points in a loop gets one through per press of Point, whatever React has rendered.
   const reader = useRef<ReturnType<typeof frameReader>>(undefined);
@@ -81,7 +93,7 @@ export function MockupFrame({
       const message = reader.current?.read(e);
       if (message?.type === 'ready') setReady(true);
       else if (message?.type === 'shown')
-        setHeight(Math.max(1, Math.min(Math.ceil(message.height), MAX_PICTURE_HEIGHT)));
+        setMeasured(Math.max(1, Math.min(Math.ceil(message.height), MAX_PICTURE_HEIGHT)));
       else if (message?.type === 'pointed')
         pointed.current?.({ tag: message.tag, text: message.text, path: message.path });
     };
@@ -104,7 +116,15 @@ export function MockupFrame({
     if (ready) post({ type: 'point', on: pointing });
   }, [ready, pointing]);
 
-  // Sizes that come from the page: set through CSSOM, since the page's policy refuses style attributes.
+  // A page whose script never ends never reports: say so when the model is told the same (PictureTaker).
+  const waiting = page !== undefined && measured === undefined;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setStuck(true), PICTURE_TAKER_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+
+  // Sizes and a colour that come from the page: set through CSSOM, since the page's policy refuses style attributes.
   useEffect(() => {
     const f = frame.current;
     const b = box.current;
@@ -112,8 +132,10 @@ export function MockupFrame({
     f.style.setProperty('width', `${width}px`);
     f.style.setProperty('height', `${height}px`);
     f.style.setProperty('transform', `scale(${scale})`);
-    b.style.setProperty('width', `${Math.round(width * scale)}px`);
-    b.style.setProperty('height', `${Math.round(height * scale)}px`);
+    f.style.setProperty('background-color', PAPER);
+    const size = boxSize(width, height, scale);
+    b.style.setProperty('width', `${size.width}px`);
+    b.style.setProperty('height', `${size.height}px`);
   }, [width, height, scale]);
 
   if (loading.error)
@@ -123,8 +145,15 @@ export function MockupFrame({
       </p>
     );
   return (
-    <div className={pointing ? 'mockup-box mockup-pointing' : 'mockup-box'} ref={box} aria-busy={!page}>
-      <iframe ref={frame} className="mockup-frame" title={title} src={MOCKUP_FRAME_PATH} sandbox="allow-scripts" />
-    </div>
+    <>
+      <div className={pointing ? 'mockup-box mockup-pointing' : 'mockup-box'} ref={box} aria-busy={!page}>
+        <iframe ref={frame} className="mockup-frame" title={title} src={MOCKUP_FRAME_PATH} sandbox="allow-scripts" />
+      </div>
+      {stuck && waiting && (
+        <p className="mockup-note mockup-error" role="alert">
+          {title} did not finish drawing. A script in one of these mockups may never end: ask for it again.
+        </p>
+      )}
+    </>
   );
 }

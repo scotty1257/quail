@@ -236,7 +236,7 @@ describe('the shell answers outline and picture', () => {
         if (sent.some(match)) resolve();
         else waiting.push({ match, resolve });
       });
-    return { sent, from, posted, doc: win.document };
+    return { sent, from, posted, win, doc: win.document };
   }
 
   const button = (d: FakeDocument, text: string): FakeNode => {
@@ -288,6 +288,19 @@ describe('the shell answers outline and picture', () => {
     await posted({ type: 'picture', id: 'p1' });
     expect(sent).toContainEqual({ type: 'outline', id: 'p1', text: 'Page 390 × 300 px' });
     expect(draws).toEqual([300]);
+  });
+
+  it('still measures and answers in a frame the browser is not drawing (a covered window), which gets no frames', async () => {
+    const draw = async () => ({ png: 'iVBORw0KGgo=', width: 200, height: 100 });
+    const { sent, from, posted, win } = shell(draw, (d) => d.body.appendChild(button(d, 'Sign in')));
+    win.requestAnimationFrame = () => 0;
+    from({ type: 'show', html: '', width: 390 });
+    await posted({ type: 'shown' });
+    from({ type: 'outline', id: 'p1' });
+    from({ type: 'picture', id: 'p1', maxSide: 1024, maxHeight: 2000, maxChars: 700_000 });
+    await posted({ type: 'outline', id: 'p1' });
+    await posted({ type: 'picture', id: 'p1' });
+    expect(sent.filter((m) => (m as { type: string }).type === 'shown')).toHaveLength(1);
   });
 
   it("a draw that fails is answered with the shell's error", async () => {

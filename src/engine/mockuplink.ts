@@ -106,7 +106,7 @@ interface Waiting {
   /** How many clients followed the conversation when it was asked for: an error is final once all have answered. */
   asked: number;
   answers: number;
-  /** The first pane's error, kept while another pane may still send a picture. */
+  /** A pane's error, kept while another may still send a picture: the first, or the first that drew an outline. */
   error?: PictureAnswer;
   resolve(answer: PictureAnswer): void;
   reject(error: MockupError): void;
@@ -287,7 +287,7 @@ export class MockupBridge implements MockupLink {
     if (!waiting) return failure('stale', 'That picture was already answered or is no longer wanted.');
     waiting.answers += 1;
     if (p.error !== undefined) {
-      waiting.error ??= { outline: checkedOutline(p.outline), error: oneLine(p.error) };
+      if (!waiting.error?.outline) waiting.error = { outline: checkedOutline(p.outline), error: oneLine(p.error) };
       if (waiting.answers >= waiting.asked) waiting.resolve(waiting.error);
       return ok<'mockup.picture'>({ accepted: true });
     }
