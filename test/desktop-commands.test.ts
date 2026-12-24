@@ -1,11 +1,12 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { type HostOptions, SessionHost } from '../src/engine/host';
 import type { Frame } from '../src/engine/protocol/frames';
 import { stripContext } from '../src/interaction/strip';
+import { autoModeWarning } from '../src/startup';
 import { FakeOllama } from './fake-ollama';
 
 /**
@@ -91,14 +92,19 @@ async function waitFor<T>(pick: () => T | undefined | false, what: string): Prom
 
 const turnsEnded = (count: number) => waitFor(() => controllers('turn.ended').length >= count, `turn ${count} to end`);
 
+/** Opens a code conversation in `cwd` and resolves with its id. */
+async function open(cwd: string): Promise<string> {
+  const opened = await call('session.open', { cwd, mode: 'code' });
+  if (!opened.ok) throw new Error(opened.error.message);
+  return (opened.result as { sessionId: string }).sessionId;
+}
+
 /** A code conversation in a project where a.txt says v1 and b.txt says bee, with auto mode on. */
 async function openProject() {
   const cwd = mkdtempSync(join(tmpdir(), 'quail-commands-proj-'));
   writeFileSync(join(cwd, 'a.txt'), 'v1\n');
   writeFileSync(join(cwd, 'b.txt'), 'bee\n');
-  const opened = await call('session.open', { cwd, mode: 'code' });
-  if (!opened.ok) throw new Error(opened.error.message);
-  const { sessionId } = opened.result as { sessionId: string };
+  const sessionId = await open(cwd);
   await call('session.setAuto', { sessionId, auto: true });
   const read = (file: string) => readFileSync(join(cwd, file), 'utf8').trim();
   return { cwd, sessionId, read };
@@ -127,7 +133,7 @@ async function ask(sessionId: string, line: string) {
 /** A message sent while a question is open: its turn stays at its first request until `finish`. */
 async function turnUnderWay(sessionId: string, text: string) {
   const sent = fake.requests.length;
-  fake.responder = () => ({ content: 'Working on it. '.repeat(40), delayMs: 20 });
+  fake.responder = () => ({ content: 'Working on it. '.repeat(20), delayMs: 20 });
   await call('turn.submit', { sessionId, text });
   await waitFor(() => fake.requests.length > sent, 'the turn to ask the model');
 }
@@ -139,7 +145,7 @@ const userTexts = () =>
     .messages.filter((m) => m.role === 'user')
     .map((m) => stripContext(m.content));
 
-describe('a choice made while a turn runs (#409)', () => {
+describe('a choice made while a turn runs (#409)', { timeout: TIMEOUT_MS }, () => {
   it('/rewind leaves the files and the conversation alone, and says so', async () => {
     const { sessionId, read } = await openProject();
     fake.script = editing('a.txt', 'v1', 'v2');
@@ -279,3 +285,52 @@ describe('a choice made while a turn runs (#409)', () => {
     expect(await snapshot()).toMatchObject({ result: { model: 'small' } });
   });
 });
+
+describe('/auto and /plan typed while a decision waits (#414)', () => {
+  const modes = () => frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'mode' ? [f.event] : []));
+
+  /** A turn that waits for the owner's word on an edit of a.txt, with auto mode off. */
+  async function editWaiting() {
+    const project = await openProject();
+    await call('session.setAuto', { sessionId: project.sessionId, auto: false });
+    fake.script = editing('a.txt', 'v1', 'v2');
+    await call('turn.submit', { sessionId: project.sessionId, text: 'change it' });
+    const asked = await waitFor(() => controllers('approval.requested')[0], 'the approval');
+    return { ...project, decisionId: asked.decisionId };
+  }
+
+  it('changes nothing, and says what waits as the switch does', async () => {
+    const { sessionId, read, decisionId } = await editWaiting();
+    const before = modes().length;
+    await call('command.invoke', { sessionId, line: '/auto on' });
+    await call('command.invoke', { sessionId, line: '/plan on' });
+    const switched = await call('session.setAuto', { sessionId, auto: true });
+    expect(modes()).toHaveLength(before);
+    expect(notices()).toEqual([
+      'An approval is waiting. Answer it, then change auto mode.',
+      'An approval is waiting. Answer it, then change plan mode.',
+    ]);
+    expect(switched).toMatchObject({ ok: false, error: { message: notices()[0] } });
+    expect(await call('session.snapshot', { sessionId })).toMatchObject({ result: { auto: false, planMode: false } });
+
+    await call('decision.answer', { sessionId, decisionId, answer: 'no' });
+    await turnsEnded(1);
+    expect(read('a.txt')).toBe('v1');
+    await call('command.invoke', { sessionId, line: '/auto on' });
+    expect(modes().at(-1)).toMatchObject({ auto: true, planMode: false });
+  });
+
+  it("gives the terminal's warning where auto mode can't run commands unasked, from the command and the switch", async () => {
+    const sessionId = await open(homedir());
+    const warned = () => notices().filter((n) => n === autoModeWarning({ ...SANDBOXED, auto: true })).length;
+    await call('command.invoke', { sessionId, line: '/auto on' });
+    expect(warned()).toBe(1);
+    await call('command.invoke', { sessionId, line: '/auto off' });
+    expect(warned()).toBe(1);
+    await call('session.setAuto', { sessionId, auto: true });
+    expect(warned()).toBe(2);
+  });
+});
+
+/** The test home, where a sandbox could let a command write to anything the owner has. */
+const SANDBOXED = { cwd: homedir(), config: { sandbox: true } };

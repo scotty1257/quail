@@ -785,6 +785,7 @@ export class SessionHost {
       this.sendEvent(live, { controller: { kind: 'client.effect', ...e } }, live.turn?.turnId, undefined, requestId);
     const say = (markdown: string) =>
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
+    const notice = (text: string) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text });
     return {
       session: () => live.session,
       busy: () => held(live),
@@ -797,7 +798,7 @@ export class SessionHost {
       ],
       shortcuts: PAGE_SHORTCUTS,
       say,
-      notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
+      notice,
       pick: (p) => this.ask(live, { type: 'pick', ...p }),
       confirm: (p) =>
         this.ask(live, { type: 'confirm', title: p.title, body: p.body, patch: p.patch, items: p.choices }),
@@ -835,20 +836,19 @@ export class SessionHost {
         const input = { text, attached: ready.text, images, hooked, ownWords, unread: o?.unread, notAttached };
         return { send: () => void this.startTurn(live, input) };
       },
+      // The switch's own request, so a typed /auto is refused and warns as the switch does.
       setAuto: (on) => {
-        live.session.auto = on;
-        if (on) live.session.planMode = false;
-        this.emitEvent(live, live.turn?.turnId, {
-          type: 'mode',
-          planMode: live.session.planMode,
-          auto: live.session.auto,
-        });
+        const served = this.setAuto(live, on);
+        if (served.ok) served.after?.();
+        else notice(served.error.message);
       },
       setPlanMode: (on) => {
+        const refusal = this.modeRefusal(live, 'plan mode');
+        if (refusal) return notice(refusal);
         live.session.planMode = on;
         // Plan mode asks before it acts, so auto going on with it would contradict the switch the page shows.
         if (on) live.session.auto = false;
-        this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: on, auto: live.session.auto });
+        this.modeChanged(live);
       },
       // Only the client knows whether its clipboard took the text: `done` waits for its copy.done.
       copy: (text, done) => {
@@ -858,7 +858,7 @@ export class SessionHost {
       },
       save: (name, text, mime) => {
         const refusal = tooLargeToSend({ name, text, ...optional({ mime }) });
-        if (refusal) return this.emitEvent(live, live.turn?.turnId, { type: 'notice', text: refusal });
+        if (refusal) return notice(refusal);
         effect({ effect: 'save', name, text, ...optional({ mime }) });
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
@@ -1073,23 +1073,42 @@ export class SessionHost {
   }
 
   /**
+   * Why auto or plan mode can't change now, for a switch and a typed command alike; undefined when it can. While an
+   * approval or a question waits, the terminal's card has the keys, so no command can be typed there, and its
+   * shift+tab allows the waiting request as auto goes on. A client has the box and the switches beside the card, and
+   * neither may answer a decision by itself, or change the mode the card was asked under. The refusal names what waits
+   * as the page shows it (see waitingDecision).
+   */
+  private modeRefusal(live: Live, what: 'auto mode' | 'plan mode'): string | undefined {
+    const waiting = this.broker.pending(live.session.id);
+    if (!waiting.length) return undefined;
+    return `${waitingDecision(live, waiting)} is waiting. Answer it, then change ${what}.`;
+  }
+
+  /** Tells every client which mode the conversation is in now, for their switches. */
+  private modeChanged(live: Live): void {
+    const { auto, planMode } = live.session;
+    this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode, auto });
+  }
+
+  /**
    * Turns auto mode on or off, as shift+tab does in the terminal, and tells the app with a mode event. Refused while
-   * an approval or a question waits: the terminal allows the waiting request when auto goes on, and a switch in the
-   * app must never answer a decision by itself. The refusal names what waits as the page shows it (see
-   * waitingDecision). The reply carries the terminal's sandbox warning when auto goes on.
+   * a decision waits (modeRefusal). Where auto mode can't run commands unasked it gives the terminal's sandbox
+   * warning, in the reply and as a notice in the conversation, where every client sees it.
    */
   private setAuto(live: Live, auto: boolean): Served {
     const { session } = live;
-    const waiting = this.broker.pending(session.id);
-    if (waiting.length > 0) {
-      return busy(`${waitingDecision(live, waiting)} is waiting. Answer it, then change auto mode.`);
-    }
+    const refusal = this.modeRefusal(live, 'auto mode');
+    if (refusal) return busy(refusal);
     session.auto = auto;
     if (auto) session.planMode = false;
     const warning = autoModeWarning(session);
     return ok<'session.setAuto'>(
       { auto: session.auto, planMode: session.planMode, ...(warning ? { warning } : {}) },
-      () => this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: session.planMode, auto: session.auto }),
+      () => {
+        this.modeChanged(live);
+        if (warning) this.emitEvent(live, live.turn?.turnId, { type: 'notice', text: warning });
+      },
     );
   }
 
