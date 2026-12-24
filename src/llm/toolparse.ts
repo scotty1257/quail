@@ -40,10 +40,26 @@ function callsAt(text: string, start: number, end: number, known: KnownTools, pl
   } catch {
     return [];
   }
-  return callCandidates(obj)
+  const candidates = callCandidates(obj);
+  // A list with a tool's definition in it is data the answer shows, even when another entry reads as a call.
+  if (candidates.length > 1 && candidates.some(isDefinition) && !place().marked) return [];
+  return candidates
     .map((candidate) => normalize(candidate, known, place))
     .filter((call): call is ToolCall => call !== undefined);
 }
+
+/** Whether an entry of a list defines a tool: it describes itself, or has a schema where a call has values. */
+function isDefinition(entry: unknown): boolean {
+  if (!isObject(entry)) return false;
+  const tool = isObject(entry.function) ? entry.function : entry;
+  const takes = tool.parameters ?? tool.input_schema;
+  if (!isObject(takes)) return false;
+  if ('description' in tool || (takes.type === 'object' && 'properties' in takes)) return true;
+  const values = Object.values(takes);
+  return values.every(isObject) && values.some(isSchema);
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** How a possible call stands in the text around it. */
 interface Place {
@@ -190,16 +206,22 @@ function fits(args: Record<string, unknown>, shape: Shape, takes: ToolParameters
   const sent = renameAliases(args, properties, new Set(required));
   const keys = Object.keys(sent);
   const taken = keys.filter((k) => Object.hasOwn(properties, k));
-  if (taken.some((k) => isSchemaFor(properties[k], sent[k]))) return false;
+  // A definition gives no argument a value. A call may pass one object where text belongs: it runs, and is told so.
+  if (taken.some((k) => isSchemaFor(properties[k], sent[k])) && taken.every((k) => isObject(sent[k]))) return false;
   if (shape === 'stated') return taken.length > 0 || !keys.length || !Object.keys(properties).length;
   return taken.length > 0 && taken.length === keys.length && required.every((k) => k in sent);
 }
 
-/** Whether `value` describes an argument rather than being one: an object where the tool takes a string or a number. */
-function isSchemaFor(argument: { type?: string | string[] }, value: unknown): boolean {
-  const isObject = !!value && typeof value === 'object' && !Array.isArray(value);
-  return isObject && ['string', 'number', 'integer', 'boolean'].includes(String(argument.type));
-}
+/** The types a JSON Schema can name. */
+const SCHEMA_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
+
+/** Whether `value` reads as a schema: an object that names a type. */
+const isSchema = (value: unknown): boolean =>
+  isObject(value) && 'type' in value && [value.type].flat().every((type) => SCHEMA_TYPES.has(String(type)));
+
+/** Whether `value` describes an argument rather than being one: a schema where the tool takes a string or a number. */
+const isSchemaFor = (argument: { type?: string | string[] }, value: unknown): boolean =>
+  isSchema(value) && ['string', 'number', 'integer', 'boolean'].includes(String(argument.type));
 
 const FUNCTION_BLOCK = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g;
 

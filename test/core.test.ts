@@ -280,6 +280,47 @@ describe('extractToolCalls tells a call from JSON an answer shows (#354)', () =>
       expect(extractToolCalls(definition, tools), definition).toEqual({ calls: [], rest: definition });
   });
 
+  it('recovers a call that passes an object where the tool wants text, so the model hears what is wrong', () => {
+    const write = new Map([['write_file', object({ path: text, content: text }, ['path', 'content'])]]);
+    for (const content of [
+      { port: 3000 },
+      { type: 'module', scripts: {} },
+      { type: 'object', properties: { port: { type: 'number' } } },
+    ]) {
+      const args = { path: 'a.json', content };
+      for (const json of [
+        { name: 'write_file', arguments: args },
+        { name: 'write_file', ...args },
+      ])
+        expect(extractToolCalls(JSON.stringify(json), write), JSON.stringify(json)).toEqual({
+          calls: [{ function: { name: 'write_file', arguments: args } }],
+          rest: '',
+        });
+    }
+  });
+
+  it('leaves a definition whose argument has a schema without a type', () => {
+    const search = new Map([['search', object({ query: text, unit: text }, ['query'])]]);
+    const definition = '{"name": "search", "parameters": {"query": {"type": "string"}, "unit": {"enum": ["C", "F"]}}}';
+    expect(extractToolCalls(definition, search)).toEqual({ calls: [], rest: definition });
+  });
+
+  it('leaves a list that holds a definition, whatever stands beside it', () => {
+    const definitions = [
+      '{"name": "get_weather", "description": "Weather", "parameters": {"city": {"type": "string"}}}',
+      '{"name": "get_weather", "description": "Weather", "input_schema": {"type": "object", "properties": {}}}',
+      '{"name": "get_weather", "parameters": {"type": "object", "properties": {}}}',
+      '{"type": "function", "function": {"name": "get_weather", "description": "Weather", "parameters": {}}}',
+      '{"name": "get_weather", "parameters": {"city": {"type": ["string", "null"]}, "unit": {"enum": ["C", "F"]}}}',
+    ];
+    for (const definition of definitions) {
+      const answer = `Declared and called:\n\n\`\`\`json\n[${definition}, ${sum}]\n\`\`\``;
+      expect(extractToolCalls(answer, tools), answer).toEqual({ calls: [], rest: answer });
+    }
+    expect(extractToolCalls(`<tool_calls>[${definitions[0]}, ${sum}]</tool_calls>`, tools).calls).toEqual([add]);
+    expect(extractToolCalls(`[${sum}, ${sum}]`, tools).calls).toEqual([add, add]);
+  });
+
   it("leaves a call the answer quotes, under quail's own name too", () => {
     for (const answer of [
       `A call looks like this:\n\n\`\`\`json\n${sum}\n\`\`\`\n\nThat asks for a sum.`,
