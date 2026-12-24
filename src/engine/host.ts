@@ -51,7 +51,16 @@ import { within } from '../util/within';
 import type { ClientId } from './asked';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
-import { type Input, queueLabel, queueToSave, type Sender, savedQueue, sentBy, sharedQueue } from './input';
+import {
+  type Input,
+  queueLabel,
+  queueToSave,
+  type Sender,
+  savedQueue,
+  sentBy,
+  sharedQueue,
+  stillWaiting,
+} from './input';
 import { MockupBridge, type MockupRequest } from './mockuplink';
 import type { ErrorCode } from './protocol/errors';
 import { type Frame, isVoiceRequest } from './protocol/frames';
@@ -166,8 +175,9 @@ interface Live {
    */
   queue: Input[];
   /**
-   * The saved conversation that keeps the queue (Session.savedUid), and the messages in it (Input.id) when this engine
-   * last read or wrote it: what tells one that another engine sent or queued since from one that was here all along.
+   * The saved conversation that keeps the queue (Session.savedUid; after /clear the cleared one, until the new one is
+   * saved), and the messages in it (Input.id) when this engine last read or wrote it: what tells one that another
+   * engine sent or queued since from one that was here all along.
    */
   queueSaved: { uid: string | undefined; ids: ReadonlySet<string> };
   /** The conversation is closing (retire): what waits is saved with it, and nothing more in the queue starts. */
@@ -275,6 +285,8 @@ export class SessionHost {
   /** An open is being served: it holds the one conversation slot before `live` is set, so a second is busy. */
   private opening = false;
   private live?: Live;
+  /** This host among all that may have a conversation open, in this process and others (store.noteOpen). */
+  private readonly engine = randomUUID();
 
   constructor(o: HostOptions) {
     this.config = o.config;
@@ -494,6 +506,8 @@ export class SessionHost {
       told: toldStatus(session),
     };
     this.live = live;
+    // Other engines on the conversation know of this one from now on (store.noteOpen).
+    this.syncQueue(live);
     // The briefing answers from the data it gathers, so it does not search the web to ground its answer.
     if (params.today) session.grounding = 'off';
     // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
@@ -670,9 +684,10 @@ export class SessionHost {
     input.writing?.abort();
     // Only what the owner typed comes back: what quail wrote would be sent as their words, and read for mentions.
     const text = input.line ?? (input.mentions ? input.text : '');
-    return ok<'queue.recall'>({ text, ...(input.images ? { images: input.images } : {}) }, () =>
-      this.queueChanged(live),
-    );
+    return ok<'queue.recall'>({ text, ...(input.images ? { images: input.images } : {}) }, () => {
+      this.queueChanged(live);
+      this.dropUnsaid(live);
+    });
   }
 
   /**
@@ -687,16 +702,15 @@ export class SessionHost {
     const index = queuedIndex(live.queue, at);
     if (index === undefined) return ok<'queue.send'>({ turnId: null });
     if (live.queue[index].writing) return busy(`${at.text} is still being prepared. Send it again in a moment.`);
-    const { heldWith } = live.queue[index];
+    const input = this.take(live, index);
+    if (!input) return ok<'queue.send'>({ turnId: null }, () => this.queueChanged(live));
     // Sending one says nothing about the ones held back at another time, so those still wait.
-    live.queue = live.queue.map((queued) =>
-      queued.heldWith === heldWith ? { ...sentBy(queued, sender), heldWith: undefined } : queued,
-    );
-    const [input] = live.queue.splice(index, 1);
+    const goes = (queued: Input) => ({ ...sentBy(queued, sender), heldWith: undefined });
+    live.queue = live.queue.map((queued) => (queued.heldWith === input.heldWith ? goes(queued) : queued));
     const turn = this.newTurn(live);
     return ok<'queue.send'>({ turnId: turn.turnId }, () => {
       this.queueChanged(live);
-      turn.done = this.runTurn(live, turn, input);
+      turn.done = this.runTurn(live, turn, goes(input));
     });
   }
 
@@ -711,40 +725,135 @@ export class SessionHost {
   }
 
   /**
-   * Brings the messages waiting here and those in the saved conversation together (sharedQueue), and returns whether
-   * the ones here changed. A conversation that is saved as another one now (a second copy, or a new one after /clear)
-   * takes along what waits here, and leaves the first what another engine queued in it. Never throws, as Session.save
-   * doesn't: a throw while a conversation closes would end the engine, others and all.
+   * Brings the messages waiting here and those in the saved conversation together, and returns whether the ones here
+   * changed. Never throws, as Session.save doesn't: a throw while a conversation closes would end the engine, others
+   * and all.
    */
   private syncQueue(live: Live): boolean {
-    const { queue: here, queueSaved: before, session } = live;
-    // A conversation that nothing was said in has no row to keep them in yet, and quail may be killed at any moment.
-    if (queueToSave(here) !== null) session.saveUnsaid();
-    const uid = session.savedUid;
-    let queue = here;
+    const { queue: here, session } = live;
     try {
-      if (before.uid !== uid) {
-        if (before.uid)
-          store.changeQueue(before.uid, (saved) => queueToSave(sharedQueue([], keptQueue(saved), before.ids)));
-        live.queueSaved = { uid, ids: new Set() };
+      if (session.savedUid === undefined) {
+        this.awaitSave(live);
+        this.keepUnsaid(live);
       }
-      const known = live.queueSaved.ids;
-      const saved =
-        uid !== undefined &&
-        store.changeQueue(uid, (there) => {
-          queue = sharedQueue(here, keptQueue(there), known);
-          return queueToSave(queue);
-        });
-      // One whose first turn has not been saved has no row to keep it yet: the next change, or the close, tries again.
-      if (!saved) return false;
+      const uid = session.savedUid;
+      store.noteOpen(this.engine, live.closing ? undefined : uid);
+      if (uid !== undefined && uid === live.queueSaved.uid) this.shareQueue(live, uid);
+      else if (uid !== undefined) this.moveQueue(live, uid);
     } catch {
       // The database is busy, full or read-only. The queue goes on without it, until the next change or the close.
       return false;
     }
-    live.queueSaved = { uid, ids: savedIds(queue) };
+    return live.queue.length !== here.length || live.queue.some((input, i) => input !== here[i]);
+  }
+
+  /**
+   * A conversation that nothing was said in gets a row as soon as a message waits in it, as quail may be killed at any
+   * moment. Not while another conversation keeps what waits here (awaitSave).
+   */
+  private keepUnsaid(live: Live): void {
+    if (live.queueSaved.uid !== undefined) return;
+    const waiting = live.queue.find((input) => !input.writing);
+    if (waiting) live.session.keepUnsaid(queueLabel(waiting));
+  }
+
+  /**
+   * The row of a conversation that nothing was said in goes with the last message that waited in it: not while that one
+   * is being sent, and not while another window may go on in it.
+   */
+  private dropUnsaid(live: Live): void {
+    const { session, queue } = live;
+    const uid = session.savedUid;
+    if (uid === undefined || queue.length || held(live) || !session.unsaid) return;
+    try {
+      if (store.openElsewhere(uid, this.engine)) return;
+      session.keepUnsaid(undefined);
+      this.syncQueue(live);
+    } catch {
+      // As in syncQueue. The close tries again.
+    }
+  }
+
+  /** The conversation is still the one that keeps the queue, for this engine and any other that has it open. */
+  private shareQueue(live: Live, uid: string): void {
+    const { queue: here, queueSaved: saved } = live;
+    let queue = here;
+    const found = store.changeQueue(uid, (kept) => {
+      queue = sharedQueue(here, keptQueue(kept), saved.ids);
+      return queueToSave(queue);
+    });
+    if (!found) return;
     live.queue = queue;
-    if (!queue.length) session.dropUnsaid(); // the row was made for a message that has gone from the queue
-    return queue.length !== here.length || queue.some((input, i) => input !== here[i]);
+    live.queueSaved = { uid, ids: savedIds(queue) };
+  }
+
+  /**
+   * The conversation has no saved row, since /clear or because nothing was said yet. What it took along from another
+   * one waits here, and stays saved there until this one is saved too: the engine may be killed at any moment. Another
+   * engine that has that one open keeps it, and sends what it queued there itself.
+   */
+  private awaitSave(live: Live): void {
+    const { queue: here, queueSaved: saved } = live;
+    if (saved.uid === undefined) return;
+    const others = store.openElsewhere(saved.uid, this.engine);
+    let queue = here;
+    const found = store.changeQueue(saved.uid, (kept) => {
+      const there = keptQueue(kept);
+      queue = stillWaiting(here, others ? [] : there, saved.ids);
+      return queueToSave(stillWaiting(there, here, saved.ids));
+    });
+    live.queue = queue;
+    if (others || !found) live.queueSaved = { uid: undefined, ids: new Set() };
+  }
+
+  /**
+   * The conversation is saved as another one now, `uid`: a second copy, or the new one after /clear. What still waits
+   * here goes along, except what came from another engine that still has the first one open: that may be about to send
+   * it.
+   */
+  private moveQueue(live: Live, uid: string): void {
+    const { queue: here, queueSaved: from } = live;
+    let along = here;
+    let queue = here;
+    store.inTransaction(() => {
+      if (from.uid !== undefined) {
+        const others = store.openElsewhere(from.uid, this.engine);
+        store.changeQueue(from.uid, (kept) => {
+          const there = keptQueue(kept);
+          along = stillWaiting(here, there, from.ids).filter((input) => !(others && input.kept));
+          const taken = savedIds(along);
+          return queueToSave(stillWaiting(there, here, from.ids).filter(({ id }) => !(id && taken.has(id))));
+        });
+      }
+      store.changeQueue(uid, (kept) => {
+        queue = sharedQueue(along, keptQueue(kept), new Set());
+        return queueToSave(queue);
+      });
+    });
+    live.queue = queue;
+    live.queueSaved = { uid, ids: savedIds(queue) };
+  }
+
+  /**
+   * Takes a message out of the queue to send it, or returns undefined when another engine on the same conversation took
+   * it first, a moment after both listed it.
+   */
+  private take(live: Live, index: number): Input | undefined {
+    const [input] = live.queue.splice(index, 1);
+    const { uid, ids } = live.queueSaved;
+    if (!uid || !input.id || !ids.has(input.id)) return input;
+    let there = true;
+    try {
+      store.changeQueue(uid, (kept) => {
+        const waiting = keptQueue(kept);
+        const rest = waiting.filter(({ id }) => id !== input.id);
+        there = rest.length < waiting.length;
+        return queueToSave(rest);
+      });
+    } catch {
+      // As in syncQueue: the queue goes on without the database.
+    }
+    return there ? input : undefined;
   }
 
   /**
@@ -1086,8 +1195,7 @@ export class SessionHost {
     store.archiveSession(session.id, archivedId);
     reassignCapture(session.id, archivedId);
     session.clear({ archiveAs: archivedId });
-    // What waits here goes along with this conversation, which has no saved row to keep it until its first turn.
-    this.syncQueue(live);
+    this.refreshQueue(live);
     this.statusChanged(live, { title: '' });
   }
 
@@ -1437,6 +1545,7 @@ export class SessionHost {
     // client can show what waits and offer to send it, so here that is left to the owner.
     if (outcome === 'interrupted') this.holdQueue(live);
     else this.runQueued(live);
+    this.dropUnsaid(live);
   }
 
   /** The owner stopped what ran: the messages left waiting go only when they send one (sendQueued). */
@@ -1482,9 +1591,10 @@ export class SessionHost {
     this.refreshQueue(live);
     const index = live.queue.findIndex((input) => !input.heldWith);
     if (index < 0) return;
-    const [next] = live.queue.splice(index, 1);
+    const next = this.take(live, index);
     this.queueChanged(live);
-    if (next.writing) this.prepare(live, next.writing, 'preparing');
+    if (!next) this.runQueued(live);
+    else if (next.writing) this.prepare(live, next.writing, 'preparing');
     else this.startTurn(live, next);
   }
 
@@ -1555,6 +1665,8 @@ export class SessionHost {
     await live.turn?.done;
     live.session.save();
     this.syncQueue(live);
+    const waiting = live.queue.find((input) => !input.writing);
+    if (live.session.keepUnsaid(waiting && queueLabel(waiting))) this.syncQueue(live);
   }
 
   private forget(live: Live): void {
@@ -1638,8 +1750,8 @@ async function readied(session: Session, input: Input, stop: AbortSignal): Promi
   );
 }
 
-/** A message as it joins the queue. One from a saved conversation keeps its name (Input.id). */
-const joining = (input: Input): Input => ({ ...input, id: input.id ?? randomUUID() });
+/** A message as it joins the queue. */
+const joining = (input: Input): Input => ({ ...input, id: randomUUID() });
 
 /** Holds back the messages that aren't yet, all of them together (Input.heldWith). */
 function heldBack(queue: Input[]): Input[] {
@@ -1648,7 +1760,8 @@ function heldBack(queue: Input[]): Input[] {
 }
 
 /** The messages waiting in a saved conversation (store.changeQueue), as they join a queue here: only the owner sends them. */
-const keptQueue = (saved: string | null): Input[] => heldBack(savedQueue(saved).map(joining));
+const keptQueue = (saved: string | null): Input[] =>
+  heldBack(savedQueue(saved)).map((input) => ({ ...input, kept: true }));
 
 /** The names of the messages that the saved conversation holds when `queue` was saved in it (queueToSave). */
 const savedIds = (queue: Input[]): Set<string> =>

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Sender as MessageSender } from '../agent/ready';
 import type { PromptHook } from '../agent/session';
 import { isInside } from '../tools/fs';
+import { sha256 } from '../util/hash';
 
 /**
  * What the sender of a request may attach with @mentions. Without `mentionRoots` the sender is at this machine (the
@@ -46,6 +47,11 @@ export interface Input {
    * value, and sending one of them lets just those follow it. Not saved: every message that comes back is held.
    */
   heldWith?: symbol;
+  /**
+   * In the queue: read from the saved conversation and not sent here, so another engine that has it open may be about
+   * to send it. Not saved.
+   */
+  kept?: boolean;
   /**
    * In the queue: a command whose message is still being written (SessionHost.write). It keeps the command's place, and
    * `text` is empty until then. Aborting it ends the writing.
@@ -108,10 +114,15 @@ const savedInputSchema = z
  */
 export function queueToSave(queue: readonly Input[]): string | null {
   const written = queue.filter((input) => !input.writing);
-  return written.length ? JSON.stringify(written.map(({ hooked: _asked, heldWith: _held, ...input }) => input)) : null;
+  return written.length
+    ? JSON.stringify(written.map(({ hooked: _asked, heldWith: _held, kept: _kept, ...input }) => input))
+    : null;
 }
 
-/** The messages queueToSave wrote, in their order; what is not a message is left out. */
+/**
+ * The messages queueToSave wrote, in their order; what is not a message is left out. One saved before they had names is
+ * named after its place and its words: it has the same name each time it is read, until the queue is saved again.
+ */
 export function savedQueue(saved: string | null): Input[] {
   if (!saved) return [];
   let stored: unknown;
@@ -121,7 +132,17 @@ export function savedQueue(saved: string | null): Input[] {
     return [];
   }
   if (!Array.isArray(stored)) return [];
-  return stored.flatMap((entry) => savedInputSchema.safeParse(entry).data ?? []);
+  const read = stored.flatMap((entry) => savedInputSchema.safeParse(entry).data ?? []);
+  return read.map((input, place) => ({ ...input, id: input.id ?? sha256(`${place} ${input.text}`) }));
+}
+
+/**
+ * The messages of `queue` that wait still, where `other` is the same queue as another engine has it, and `known` as in
+ * sharedQueue: one that both knew and only `queue` still has was sent or dropped there.
+ */
+export function stillWaiting(queue: readonly Input[], other: readonly Input[], known: ReadonlySet<string>): Input[] {
+  const there = new Set(other.map(({ id }) => id));
+  return queue.filter(({ id }) => id === undefined || !known.has(id) || there.has(id));
 }
 
 /**
@@ -131,12 +152,10 @@ export function savedQueue(saved: string | null): Input[] {
  * still being written, which is in no saved queue, keeps its place; a new one goes after the one it follows there.
  */
 export function sharedQueue(here: readonly Input[], saved: readonly Input[], known: ReadonlySet<string>): Input[] {
-  const idsOf = (queue: readonly Input[]) => new Set(queue.map((input) => input.id));
-  const [mine, theirs] = [idsOf(here), idsOf(saved)];
-  const heardOf = ({ id }: Input) => id !== undefined && known.has(id);
-  const queue = here.filter((input) => theirs.has(input.id) || !heardOf(input));
+  const mine = new Set(here.map(({ id }) => id));
+  const queue = stillWaiting(here, saved, known);
   saved.forEach((input, i) => {
-    if (mine.has(input.id) || heardOf(input)) return;
+    if (mine.has(input.id) || (input.id !== undefined && known.has(input.id))) return;
     const before = queue.findIndex(({ id }) => id === saved[i - 1]?.id);
     queue.splice(before + 1, 0, input);
   });

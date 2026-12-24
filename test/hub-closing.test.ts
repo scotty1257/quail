@@ -636,30 +636,39 @@ describe('sharedQueue: the messages waiting here and in the saved conversation, 
 
 describe('queueToSave and savedQueue', () => {
   it('keep everything a message was queued with, but hook answers, which are asked for again', () => {
-    const typed: Input = { text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
-    const command: Input = { text: 'Quail wrote this.', line: '/standup', label: 'Standup' };
-    const retry: Input = { text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'], hooked: {} as never };
-    const { hooked: _asked, ...retried } = retry;
+    const typed: Input = { id: 'a', text: 'look', images: ['aGk='], spoken: true, mentions: { mentionRoots: ['/w'] } };
+    const command: Input = { id: 'b', text: 'Quail wrote this.', line: '/standup', label: 'Standup' };
+    const retried: Input = { id: 'c', text: 'hi', attached: 'hi + file', ownWords: 'hi', unread: ['a.png'] };
+    const retry: Input = { ...retried, hooked: {} as never, heldWith: Symbol('held'), kept: true };
     expect(savedQueue(queueToSave([typed, command, retry]))).toEqual([typed, command, retried]);
     expect(queueToSave([])).toBeNull();
     expect(savedQueue(null)).toEqual([]);
   });
 
+  it('one saved without a name has the same one each time it is read, and no other message has it', () => {
+    const older = JSON.stringify([{ text: 'go on' }, { text: 'go on' }, { text: 'and then stop' }]);
+    const names = savedQueue(older).map(({ id }) => id);
+    expect(savedQueue(older).map(({ id }) => id)).toEqual(names);
+    expect(new Set(names).size).toBe(3);
+  });
+
   it('a mention limit that cannot be read allows no folder, and the words are kept', () => {
     for (const mentions of [7, { mentionRoots: 'all' }, { roots: ['/w'] }])
-      expect(savedQueue(JSON.stringify([{ text: 'read @a', mentions }]))).toEqual([
-        { text: 'read @a', mentions: { mentionRoots: [] } },
+      expect(savedQueue(JSON.stringify([{ id: 'a', text: 'read @a', mentions }]))).toEqual([
+        { id: 'a', text: 'read @a', mentions: { mentionRoots: [] } },
       ]);
   });
 
   it('paths that cannot be read as not the owner’s leave no words that are, so a retry attaches nothing', () => {
-    const [read] = savedQueue(JSON.stringify([{ text: 'hi', attached: 'hi @a', ownWords: 'hi @a', unread: 7 }]));
-    expect(read).toEqual({ text: 'hi', attached: 'hi @a' });
+    const [read] = savedQueue(
+      JSON.stringify([{ id: 'a', text: 'hi', attached: 'hi @a', ownWords: 'hi @a', unread: 7 }]),
+    );
+    expect(read).toEqual({ id: 'a', text: 'hi', attached: 'hi @a' });
   });
 
   it('what is not a queued message is left out', () => {
     expect(savedQueue('{')).toEqual([]);
     expect(savedQueue('{"text":"a"}')).toEqual([]);
-    expect(savedQueue('[1, {"text": 2}, {"text": "kept"}]')).toEqual([{ text: 'kept' }]);
+    expect(savedQueue('[1, {"id": "a", "text": 2}, {"id": "b", "text": "kept"}]')).toEqual([{ id: 'b', text: 'kept' }]);
   });
 });

@@ -158,7 +158,7 @@ import {
   sending,
 } from './request';
 import { restartableServer, restartNotice } from './restart';
-import { titleFrom, touchedPlan } from './revise';
+import { titleFrom, titleFromText, touchedPlan } from './revise';
 import { type LengthStop, lengthStop, type Salvaged, salvageCutOff } from './salvage';
 import { type ReadRow, SavedCopy, type Snapshot } from './savedcopy';
 import { firstUnseenLine, type KnownLines, knownLines, showsMore } from './seen';
@@ -731,19 +731,25 @@ export class Session {
     this.store();
   }
 
-  private get unsaid(): boolean {
+  /** Nothing was said in the conversation: its row, if it has one, is there for the messages that wait in it. */
+  get unsaid(): boolean {
     const { messages, summary } = this.conversation.view;
     return !messages.length && !summary;
   }
 
-  /** Saves a conversation that nothing was said in, as messages wait in it that have nowhere else to be kept. */
-  saveUnsaid() {
-    if (this.unsaid && !this.ephemeral) this.store();
-  }
-
-  /** Nothing waits any more in a conversation that nothing was said in: its row goes. */
-  dropUnsaid() {
-    if (this.unsaid) this.removeSaved();
+  /**
+   * Keeps a conversation that nothing was said in for the messages that wait in it, which have nowhere else to be
+   * saved: its row is named after the first of them (`waiting`), and the conversation itself once something is said.
+   * Removes the row when none waits any more. Whether it is saved now.
+   */
+  keepUnsaid(waiting: string | undefined): boolean {
+    if (!this.unsaid || this.ephemeral) return false;
+    if (waiting === undefined) this.removeSaved();
+    else if (this.savedUid === undefined) {
+      const { about, ...now } = this.snapshot();
+      this.savedCopy.save({ ...now, about: { ...about, title: this.title ?? titleFromText(waiting) } });
+    }
+    return this.savedUid !== undefined;
   }
 
   private removeSaved() {

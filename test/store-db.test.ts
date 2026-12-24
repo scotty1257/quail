@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,6 +101,19 @@ describe('getDb with a second quail process', () => {
     const names = rows.flatMap(({ uid, rev }) => [uid, rev]);
     expect(names).not.toContain(null);
     expect(new Set(names).size).toBe(6);
+  });
+
+  it('forgets which conversations were open in engines that were killed, and keeps those of running ones', () => {
+    const path = tempDb();
+    const db = store.getDb(path);
+    const note = db.prepare('INSERT INTO open_conversations (engine, uid, pid) VALUES (?, ?, ?)');
+    note.run('killed', 'one', spawnSync('true').pid);
+    note.run('running', 'two', process.ppid);
+    // An earlier process that had the id this one has now.
+    note.run('earlier', 'three', process.pid);
+    store.closeDb();
+    const left = store.getDb(path).prepare('SELECT engine FROM open_conversations').all();
+    expect(left).toEqual([{ engine: 'running' }]);
   });
 
   it('tolerates a column another process added first', () => {

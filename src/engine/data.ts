@@ -429,6 +429,9 @@ function sessionsRename(ctx: DataContext, id: string, wanted: string): DataResul
  */
 async function sessionsDelete(ctx: DataContext, sessionIds: string[]): Promise<DataResult> {
   const ids = [...new Set(sessionIds)];
+  // An open one may be unsaved, or saved and empty: closing it settles whether there is anything left to delete.
+  const missing = ids.find((id) => !ctx.isLive(id) && !store.hasSession(id));
+  if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
   for (const id of ids.filter((i) => ctx.isLive(i))) {
     // A conversation nobody is working in is closed (saved, its pages told) as part of the delete. One with a turn,
     // a command or an approval running stays, and without a way to close one, every open one stays.
@@ -440,8 +443,6 @@ async function sessionsDelete(ctx: DataContext, sessionIds: string[]): Promise<D
       );
     }
   }
-  const missing = ids.find((id) => !store.hasSession(id));
-  if (missing !== undefined) return failure('notFound', `No saved conversation has the id ${missing}.`);
   const waited = waitedIn(ids);
   if (Buffer.byteLength(JSON.stringify(waited)) > MAX_FRAME_BYTES - REPLY_OVERHEAD_BYTES) {
     return failure(

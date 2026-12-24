@@ -50,7 +50,10 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   turn or a command is held back: none of it is sent, whatever else runs, until the client sends one (`queue.send`,
   protocol 1.20), and the ones held back with it then follow it. A message queued after that is not held back by them:
   it runs when its turn ends, and sending it leaves them waiting. What waits is saved with the conversation: when it is
-  opened again, a `queue.updated` event follows its replay, and all of it is held back in the same way.
+  opened again, a `queue.updated` event follows its replay, and all of it is held back in the same way. Another engine
+  (`quail web` beside the app) that has the same conversation open lists the same messages, and each goes once: after a
+  turn of the engine it was sent to, or when a client of either sends it. While both have it open, `/clear` in one
+  leaves them with the conversation; otherwise they go along to the new one.
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client

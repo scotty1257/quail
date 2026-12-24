@@ -256,7 +256,7 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     expect(loadSession(sessionId)).toBeUndefined();
   });
 
-  it('is still saved after /clear of a conversation that had answers, which is kept apart', async () => {
+  it('is still saved after /clear of a conversation that had answers, with that one until something is said here', async () => {
     letThrough();
     const a = engine();
     const { sessionId } = await a.ask('session.open', { cwd: root, mode: 'chat' });
@@ -269,9 +269,9 @@ describe('Stop while a UserPromptSubmit hook runs, in quail web and the app', ()
     await vi.waitFor(() => expect(a.ended()).toHaveLength(2), 5000);
     const before = listSessions(undefined, 100).length;
     await a.ask('command.invoke', { sessionId, line: '/clear' });
-    expect(listSessions(undefined, 100)).toHaveLength(before + 1);
+    expect(listSessions(undefined, 100)).toHaveLength(before);
     const b = engine(); // the first one was killed
-    await b.ask('session.attach', { sessionId });
+    await b.ask('session.attach', { sessionId: listSessions(undefined, 100)[0].id });
     expect(b.queue()).toMatchObject(WAITS);
   });
 

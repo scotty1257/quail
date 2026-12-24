@@ -10,6 +10,7 @@ import type { MockupStore } from '../mockup/store';
 import type { Scene } from '../model3d/scene';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
+import { alive } from '../util/alive';
 import { displayText, splitsPair } from '../util/text';
 import { literally, matchedPart, patternsFor, type SoughtForm, searchedWords, writtenForms } from './match';
 import * as journal from './memory';
@@ -153,6 +154,11 @@ function initSchema(handle: DB): void {
     handle.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_uid ON sessions(uid)');
     // The conversations whose every message was cut, by their uid: their row went, but nobody deleted them.
     handle.exec('CREATE TABLE IF NOT EXISTS emptied_sessions (uid TEXT PRIMARY KEY)');
+    // Which conversation (uid) each running engine has open (noteOpen), and the process it is in.
+    handle.exec(
+      'CREATE TABLE IF NOT EXISTS open_conversations (engine TEXT PRIMARY KEY, uid TEXT NOT NULL, pid INTEGER NOT NULL)',
+    );
+    forgetStoppedEngines(handle);
     // When the owner pinned the conversation to the top of the pages' lists (ms since the epoch), NULL when it is not
     // pinned. Not `pinned`, which holds compaction's pinned facts. The partial index holds only the pinned rows, so
     // finding them never reads a conversation's messages, which this column is stored after.
@@ -482,9 +488,13 @@ export function emptyConversation(at: SavedAt): void {
   });
 }
 
-/** Runs `work` in one write transaction: no other process writes between what it reads and what it writes. */
-function inTransaction<T>(work: () => T): T {
+/**
+ * Runs `work` in one write transaction: no other process writes between what it reads and what it writes. Within
+ * another one it is part of that.
+ */
+export function inTransaction<T>(work: () => T): T {
   const handle = getDb();
+  if (handle.isTransaction) return work();
   handle.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
@@ -530,6 +540,35 @@ export const QUEUED_COUNTS = `SELECT id, ${QUEUED_COUNT} AS count FROM sessions 
 export function queuedCounts(): Map<string, number> {
   const rows = getDb().prepare(QUEUED_COUNTS).all() as { id: string; count: number }[];
   return new Map(rows.map((row) => [row.id, row.count]));
+}
+
+/**
+ * Notes which saved conversation (SavedAt.uid) an engine has open, so that another one knows whether a message waiting
+ * in it has someone else to send it (openElsewhere). Nothing is written when that is noted already.
+ */
+export function noteOpen(engine: string, uid: string | undefined): void {
+  const noted = getDb().prepare('SELECT uid FROM open_conversations WHERE engine = ?').get(engine);
+  if (noted?.uid === uid) return;
+  if (uid === undefined) getDb().prepare('DELETE FROM open_conversations WHERE engine = ?').run(engine);
+  else
+    getDb()
+      .prepare('INSERT OR REPLACE INTO open_conversations (engine, uid, pid) VALUES (?, ?, ?)')
+      .run(engine, uid, process.pid);
+}
+
+/** Whether a running engine other than `engine` has the conversation `uid` open. */
+export function openElsewhere(uid: string, engine: string): boolean {
+  const others = getDb().prepare('SELECT pid FROM open_conversations WHERE uid = ? AND engine <> ?').all(uid, engine);
+  // One that was killed never took its note back.
+  return others.some(({ pid }) => alive(Number(pid)));
+}
+
+/** Clears the notes (noteOpen) of engines that were killed: also those with this process's id, which an earlier one had. */
+function forgetStoppedEngines(handle: DB): void {
+  for (const { pid } of handle.prepare('SELECT DISTINCT pid FROM open_conversations').all()) {
+    if (Number(pid) !== process.pid && alive(Number(pid))) continue;
+    handle.prepare('DELETE FROM open_conversations WHERE pid = ?').run(pid);
+  }
 }
 
 /** A /rewind checkpoint as saved with its session (src/git/checkpoints.ts has the meaning of each field). */
@@ -867,7 +906,8 @@ export function pinnedSessions(mode?: string): PinnedSession[] {
  * Move the conversation saved under `id` to `archivedId`, so `id` is free for a new conversation: the cleared one stays
  * listed and can be resumed, and the live conversation has no row until its first turn is saved. Every column goes along,
  * in one transaction: the pin is the saved conversation's, not the id's, and by `uid` another window that has the
- * conversation open finds where it went. The engine takes the queued messages it holds itself out (SessionHost).
+ * conversation open finds where it went. The engine that cleared it takes out what waited in it later, when the new
+ * conversation is saved (SessionHost.awaitSave).
  * What memory keeps by session id (the capture cursor and the episode) goes with it, as moveSessionRecords says.
  * Nothing saved under `id` (nothing was said, or the conversation is not saved) moves no row; the memory records move
  * anyway, since they may exist without one. Nor does a row that only holds messages that wait: they stay with the

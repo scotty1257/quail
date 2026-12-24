@@ -562,16 +562,16 @@ describe('the session hub', () => {
       expect(frames.every((f) => decodeFrame(JSON.stringify(f)).ok)).toBe(true);
     });
 
-    it('says nothing after a refusal, unless a conversation was closed for it', async () => {
+    it('says nothing after a refusal, and that a conversation with nothing said is gone', async () => {
       const a = client();
       const elsewhere = client();
       expect((await a.call('sessions.pin', { sessionId: 'nobody', pinned: true })).ok).toBe(false);
       expect((await a.call('sessions.delete', { sessionIds: ['nobody'] })).ok).toBe(false);
       expect(told(elsewhere.frames)).toEqual([]);
-      // Nothing was said in it, so there is no saved row to delete; it is closed all the same.
+      // It has no saved row to delete, but it was open and is closed for this: not one that was already gone.
       const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
-      expect((await a.call('sessions.delete', { sessionIds: [sessionId] })).ok).toBe(false);
-      expect(told(elsewhere.frames)).toEqual([[]]);
+      expect(await a.result('sessions.delete', { sessionIds: [sessionId] })).toEqual({ deleted: 0 });
+      expect(told(elsewhere.frames)).toEqual([[sessionId]]);
     });
   });
 

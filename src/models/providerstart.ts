@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import type { Config } from '../config';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
+import { alive } from '../util/alive';
 import { shownAddress } from '../util/http';
 import { untilStopped } from '../util/within';
 import { expandHome, llamaHealth, llamaHealthIn, managedLocal, readModelList } from './llamastart';
@@ -287,16 +288,6 @@ export async function* prepareModelServer(
   if (!p || (await untilStopped(o.signal, llamaHealth(p.port))) === 'ok' || o.signal?.aborted) return;
   yield `Starting the server for ${p.name} (log: ${providerLogPath(p.name)})…`;
   await ensureProviderServer(config, p, o);
-}
-
-/** Whether `pid` is a running process (signal 0 checks without sending anything). */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 /**

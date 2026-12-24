@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -355,7 +356,10 @@ describe('a queued message, with two engines on the conversation', () => {
     return { id, hub, first, second };
   }
   const queued = (id: string) => store.loadSessionById(id)?.queued ?? null;
-  const waiting = (c: ReturnType<typeof client>) => c.events('queue.updated').at(-1);
+  const waiting = (c: ReturnType<typeof client>) => {
+    const frame = c.events('queue.updated').at(-1);
+    return frame?.kind === 'queue.updated' ? frame : undefined;
+  };
 
   it('sent by one is not put back by the other when that closes', async () => {
     const { id, hub, second } = await both('and the hotel');
@@ -467,14 +471,238 @@ describe('a queued message, with two engines on the conversation', () => {
     expect(waitingIn(id)).toEqual([]);
   });
 
-  it('goes along with /clear where it was shown, and is then in that conversation only', async () => {
+  /** The conversation that /clear moved away from `id`. */
+  const movedFrom = (id: string) => rows().find((r) => r.id !== id)?.id ?? '';
+
+  it('stays with the conversation, and out of the new one, when /clear was where it was shown and another window has it', async () => {
+    const { id, hub, first, second } = await both('and the hotel');
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    expect(waiting(second)).toEqual({ kind: 'queue.updated', items: [] });
+    await second.turn(id, 'a new subject');
+    expect(waitingIn(movedFrom(id))).toEqual(['and the hotel']);
+    const { turnId } = await first.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
+    await first.ended(turnId);
+    await hub.closeAll();
+    expect(saved(movedFrom(id))).toEqual(['first', 'long one', 'and the hotel']);
+    expect(saved(id)).toEqual(['a new subject']);
+    expect([...waitingIn(id), ...waitingIn(movedFrom(id))]).toEqual([]);
+  });
+
+  it('stays with the conversation also when the other window has done nothing in it since it opened', async () => {
     const { id, hub, second } = await both('and the hotel');
+    await hub.closeAll();
+    await client(newHub()).result('session.open', { cwd: root, resume: id });
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    expect(waiting(second)).toEqual({ kind: 'queue.updated', items: [] });
+    expect(waitingIn(movedFrom(id))).toEqual(['and the hotel']);
+  });
+
+  /** Submits a turn that the model answers with `reply`, and returns its id once the model was asked. */
+  async function submitted(page: ReturnType<typeof client>, sessionId: string, text: string, reply: object) {
+    fake.script = [reply as (typeof fake.script)[number]];
+    const asked = fake.requests.length;
+    const { turnId } = await page.result('turn.submit', { sessionId, text });
+    await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+    return turnId as string;
+  }
+
+  /** A page whose turn runs with `text` waiting behind it, and another engine that opened the conversation since. */
+  async function behindRunning(text: string) {
+    const id = await chat();
+    const [running, other] = [client(newHub()), client(newHub())];
+    await running.result('session.open', { cwd: root, resume: id });
+    // Long enough for the other window to do something meanwhile.
+    await submitted(running, id, 'long one', { content: 'Done.', delayMs: 300 });
+    await running.result('turn.submit', { sessionId: id, text, queue: true });
+    await other.result('session.open', { cwd: root, resume: id });
+    expect(waiting(other)).toMatchObject({ items: [text] });
+    return { id, running, other };
+  }
+
+  /** Resolves when nothing waits on the page any more, and nothing works. */
+  const sentAll = (page: ReturnType<typeof client>) =>
+    waitFor(
+      () => (waiting(page)?.items.length === 0 && hubs.every((hub) => hub.live().every((l) => !l.busy))) || undefined,
+      'the queued turn',
+    );
+
+  it('is sent by the window whose turn it waits behind, also when the other one cleared the conversation meanwhile', async () => {
+    const { id, running, other } = await behindRunning('and the hotel');
+    await other.result('command.invoke', { sessionId: id, line: '/clear' });
+    await sentAll(running);
+    expect(saved(movedFrom(id))).toEqual(['first', 'long one', 'and the hotel']);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('is sent by the window whose turn it waits behind, also when the other one became a second copy meanwhile', async () => {
+    const id = await chat();
+    const [running, other] = [client(newHub()), client(newHub())];
+    await other.result('session.open', { cwd: root, resume: id });
+    const otherTurn = await submitted(other, id, 'on the other', { hang: true });
+    await running.result('session.open', { cwd: root, resume: id });
+    await submitted(running, id, 'long one', { content: 'Done.', delayMs: 300 });
+    await running.result('turn.submit', { sessionId: id, text: 'and the hotel', queue: true });
+    // Queueing one of its own shows the other what waits in the conversation by now.
+    await other.result('turn.submit', { sessionId: id, text: 'and the train', queue: true });
+    expect(waiting(other)).toMatchObject({ items: ['and the hotel', 'and the train'] });
+    await other.result('turn.interrupt', { sessionId: id });
+    await other.ended(otherTurn);
+    await sentAll(running);
+    expect(waiting(other)).toMatchObject({ items: ['and the train'] });
+    expect(rows()).toHaveLength(2);
+    expect(saved(id).slice(-2)).toEqual(['long one', 'and the hotel']);
+    expect(waitingIn(id)).toEqual([]);
+    expect(waitingIn(movedFrom(id))).toEqual(['and the train']);
+  });
+
+  it('goes along with /clear when no other window has the conversation, once the new one is saved', async () => {
+    const { id, hub, second } = await both('and the hotel');
+    await hub.closeAll();
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    expect(waiting(second)).toMatchObject({ items: ['and the hotel'] });
+    // Until then it is kept where it was: the engine may be killed at any moment.
+    expect(waitingIn(movedFrom(id))).toEqual(['and the hotel']);
+    await second.turn(id, 'a new subject');
+    expect(waitingIn(movedFrom(id))).toEqual([]);
+    expect(waitingIn(id)).toEqual(['and the hotel']);
+  });
+
+  it('dropped after /clear, before the new conversation is saved, does not come back with the old one', async () => {
+    const { id, hub, second } = await both('and the hotel');
+    await hub.closeAll();
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    await second.result('queue.recall', { sessionId: id, index: 0, text: 'and the hotel' });
+    expect(waitingIn(movedFrom(id))).toEqual([]);
+  });
+
+  it('goes along with /clear when the engine of the other window was killed', async () => {
+    const { id, hub, second } = await both('and the hotel');
+    await hub.closeAll();
+    const { pid } = spawnSync('true');
+    store
+      .getDb()
+      .prepare('INSERT INTO open_conversations (engine, uid, pid) SELECT ?, uid, ? FROM sessions WHERE id = ?')
+      .run('killed', pid, id);
     await second.result('command.invoke', { sessionId: id, line: '/clear' });
     await second.turn(id, 'a new subject');
-    await hub.closeAll();
-    const moved = rows().find((r) => r.id !== id)?.id ?? '';
-    expect(waitingIn(moved)).toEqual([]);
     expect(waitingIn(id)).toEqual(['and the hotel']);
+  });
+
+  it.each(['sent', 'dropped'])('%s in one does not come back with the second copy the other becomes', async (how) => {
+    const { id, first, second } = await both('and the hotel', 'and the train');
+    fake.script = [{ hang: true }];
+    const asked = fake.requests.length;
+    const { turnId } = await second.result('turn.submit', { sessionId: id, text: 'on the second' });
+    await waitFor(() => (fake.requests.length > asked ? true : undefined), 'the request');
+    fake.script = [];
+    const named = { sessionId: id, index: 0, text: 'and the hotel' };
+    if (how === 'sent') await first.ended((await first.result('queue.send', named)).turnId);
+    else {
+      await first.result('queue.recall', named);
+      await say(terminal(id), 'in the terminal');
+    }
+    await second.result('turn.interrupt', { sessionId: id });
+    await second.ended(turnId);
+    expect(rows()).toHaveLength(2);
+    expect(rows().flatMap((r) => waitingIn(r.id))).not.toContain('and the hotel');
+    expect(waiting(second)?.items ?? []).not.toContain('and the hotel');
+  });
+
+  it('dropped in one does not come back with /clear in the other', async () => {
+    const { id, hub, first, second } = await both('and the hotel');
+    await first.result('queue.recall', { sessionId: id });
+    await hub.closeAll();
+    await second.result('command.invoke', { sessionId: id, line: '/clear' });
+    await second.turn(id, 'a new subject');
+    expect(waiting(second)).toEqual({ kind: 'queue.updated', items: [] });
+    expect(rows().flatMap((r) => waitingIn(r.id))).toEqual([]);
+  });
+
+  it('sent by both in the same moment goes once', async () => {
+    const { id, first, second } = await both('and the hotel');
+    const send = (c: ReturnType<typeof client>) =>
+      c.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
+    const sent = await Promise.all([send(first), send(second)]);
+    const [turnId, none] = sent.map((reply) => reply.turnId).sort((a) => (a ? -1 : 1));
+    expect(none).toBeNull();
+    await Promise.race([first, second].map((c) => c.ended(turnId)));
+    expect(rows()).toHaveLength(1);
+    expect(saved(id)).toEqual(['first', 'long one', 'and the hotel']);
+  });
+
+  it.each([
+    [
+      'every message was deleted',
+      (c: ReturnType<typeof client>, sessionId: string) =>
+        c.result('session.revise', { sessionId, action: 'delete', turn: 1 }),
+    ],
+    [
+      '/clear',
+      (c: ReturnType<typeof client>, sessionId: string) => c.result('command.invoke', { sessionId, line: '/clear' }),
+    ],
+  ])('is still there after %s and the engine stopped, with nothing said since', async (_how, empty) => {
+    const { id, hub, first } = await both('and the hotel', 'and the train');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await empty(first, id);
+    await hub.closeAll();
+    expect(store.loadSessionById(id)).toMatchObject({ title: 'and the hotel', messages: [] });
+    expect(rows().flatMap((r) => waitingIn(r.id))).toEqual(['and the hotel', 'and the train']);
+    const again = client(newHub());
+    await again.result('session.open', { cwd: root, resume: id });
+    expect(waiting(again)).toMatchObject({ items: ['and the hotel', 'and the train'], forOwner: [0, 1] });
+    const { turnId } = await again.result('queue.send', { sessionId: id, index: 0, text: 'and the hotel' });
+    await again.ended(turnId);
+    await sentAll(again);
+    expect(saved(id)).toEqual(['and the hotel', 'and the train']);
+  });
+
+  it('leaves no empty conversation behind once it is dropped from one', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await first.result('session.revise', { sessionId: id, action: 'delete', turn: 1 });
+    await hub.closeAll();
+    const last = newHub();
+    const again = client(last);
+    await again.result('session.open', { cwd: root, resume: id });
+    await again.result('queue.recall', { sessionId: id });
+    await last.closeAll();
+    expect(rows()).toEqual([]);
+  });
+
+  it('dropped from an empty conversation leaves one that can be deleted while it is open', async () => {
+    const { id, hub, first } = await both('and the hotel');
+    await hubs.find((h) => h !== hub)?.closeAll();
+    await first.result('session.revise', { sessionId: id, action: 'delete', turn: 1 });
+    await hub.closeAll();
+    const again = client(newHub());
+    await again.result('session.open', { cwd: root, resume: id });
+    await again.result('queue.recall', { sessionId: id });
+    expect(await again.call('sessions.delete', { sessionIds: [id] })).toMatchObject({ ok: true });
+    expect(rows()).toEqual([]);
+  });
+
+  /** The queue as a quail from before messages had ids saved it. */
+  const savedByOlder = (id: string, ...texts: string[]) =>
+    store
+      .getDb()
+      .prepare('UPDATE sessions SET queued = ? WHERE id = ?')
+      .run(JSON.stringify(texts.map((text) => ({ text, mentions: {} }))), id);
+
+  it('saved by an older quail is sent by the first Send, and dropped by the first Drop', async () => {
+    const id = await chat();
+    savedByOlder(id, 'and the hotel', 'and the train', 'and the hotel');
+    const page = client(newHub());
+    await page.result('session.open', { cwd: root, resume: id });
+    /** As the page names it: by the id it was shown with. */
+    const shownAt = (index: number, text: string) => ({ sessionId: id, index, text, id: waiting(page)?.ids?.[index] });
+    const dropped = await page.result('queue.recall', shownAt(1, 'and the train'));
+    expect(dropped).toEqual({ text: 'and the train' });
+    expect(waitingIn(id)).toEqual(['and the hotel', 'and the hotel']);
+    const { turnId } = await page.result('queue.send', shownAt(0, 'and the hotel'));
+    await page.ended(turnId);
+    await sentAll(page);
+    expect(saved(id)).toEqual(['first', 'and the hotel', 'and the hotel']);
+    expect(waitingIn(id)).toEqual([]);
   });
 
   it('is still there after every earlier message was deleted and something new was said', async () => {
