@@ -32,6 +32,9 @@ describe.runIf(process.platform === 'darwin')('a box that holds a command', { ti
     const command = 'דוח --all /tmp';
     const got = await inView(`
       ${card(approval({ label: command, command }))};
+      // A click counts once the card has been in sight for a moment (APPROVAL_GRACE_MS).
+      await wait();
+      await wait();
       button('Edit first').click();
       await wait();
       return drawnIn(document.querySelector('textarea'), ['דוח', '--all', '/tmp']);
@@ -42,6 +45,9 @@ describe.runIf(process.platform === 'darwin')('a box that holds a command', { ti
   it('still takes the direction of the words when it holds a note', async () => {
     const got = await inView(`
       ${card(approval({ choices: ['yes', 'feedback', 'no'] }))};
+      // A click counts once the card has been in sight for a moment (APPROVAL_GRACE_MS).
+      await wait();
+      await wait();
       button('No, with a note').click();
       await wait();
       const note = document.querySelector('textarea');
