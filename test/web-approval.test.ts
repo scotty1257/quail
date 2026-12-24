@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { acceptedAnswers } from '../src/interaction/approvals';
 import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
+import { diffLineKind } from '../src/interaction/changepreview';
 import {
   type ApprovalActions,
   allowKeyName,
@@ -16,7 +17,6 @@ import {
   approvalKey,
   approvalPreview,
   approvalQuestion,
-  diffLineKind,
   dockedApprovals,
   hasMoreBelow,
   keepHeldAllowFromMenu,
@@ -580,7 +580,7 @@ describe('a request from a subagent', () => {
 });
 
 describe('a change on the approval card', () => {
-  // The engine's numbered diff (renderDiff in src/tools/edit.ts).
+  // The engine's numbered diff (previewDiff in src/tools/edit.ts).
   const DIFF = ['  13   function add() {', '  14 -   const a = 1;', '  14 +   const a = 2;', '   ⋮', '1015 + x'].join(
     '\n',
   );

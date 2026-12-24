@@ -20,6 +20,7 @@ import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '.
 import { loadSkills, scanSkills } from '../custom/skills';
 import { approvalArgs } from '../interaction/approvalargs';
 import { acceptedAnswers, keepsRunning } from '../interaction/approvals';
+import { shownPreview } from '../interaction/changepreview';
 import { type Changes, fitPatch, readChanges } from '../interaction/changes';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { savedConversation } from '../interaction/lifecycle';
@@ -2295,7 +2296,8 @@ export function inPlainSight<T extends ApprovalWords>(card: T): T {
     ...card,
     label: writtenOut(card.label),
     ...optional({
-      preview: card.tool === 'exit_plan' ? card.preview : shown(card.preview),
+      preview:
+        card.tool === 'exit_plan' || card.preview === undefined ? card.preview : shownPreview(card.tool, card.preview),
       reason: shown(card.reason),
       rule: shown(card.rule),
       rerunPrefix: shown(card.rerunPrefix),

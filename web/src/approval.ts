@@ -1,6 +1,7 @@
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { APPROVAL_GRACE_MS, approvalChoices } from '../../src/interaction/approvals';
 import type { Block } from '../../src/interaction/blocks';
+import { DIFF_TOOLS } from '../../src/interaction/changepreview';
 import { KeyPresses, LET_GO_MS } from '../../src/interaction/heldkey';
 import { pickedOption } from '../../src/interaction/question';
 import { toolRowVerb } from './activity';
@@ -338,23 +339,6 @@ export const hasMoreBelow = (
 /** Which subagent asks, as a sentence under the question; undefined for the conversation's own call. */
 export const askedBy = (block: Pick<Approval, 'agent'>): string | undefined =>
   block.agent && `Asked by the ${block.agent} agent`;
-
-/** A line of a change, by its sign: added or removed. Undefined for any other line. */
-export type DiffLineKind = 'add' | 'del';
-
-/**
- * Whether a line of the engine's numbered diff (renderDiff in src/tools/edit.ts) is added or removed. The sign is
- * the one a single space after the line's number, `  14 + code`; an unchanged line has three spaces there, so code that
- * itself starts with + or - is not taken for a change.
- */
-export function diffLineKind(line: string): DiffLineKind | undefined {
-  const sign = /^ *\d+ ([+-])(?: |$)/.exec(line)?.[1];
-  if (sign === undefined) return undefined;
-  return sign === '+' ? 'add' : 'del';
-}
-
-/** The tools whose preview is the engine's numbered diff. Only theirs is read for signs, never a command. */
-const DIFF_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'write_file']);
 
 /**
  * What a card shows under its question: a plan as Markdown, a change as a diff, a call's arguments each as a block,

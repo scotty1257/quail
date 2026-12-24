@@ -18,7 +18,6 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { callLabel } from '../../../src/interaction/calllabel';
 import { withoutReversal } from '../../../src/util/text';
 import { answerError, questionWaits } from '../approval';
 import { type ModeStep, nextApprovalStep } from '../approvalmode';
@@ -33,6 +32,7 @@ import { pageTakesEscape } from '../escape';
 import { messageBox, type Next } from '../focus';
 import { type FollowHandle, followEnd } from '../follow';
 import { AppWindow, Cube, GitCompare, Terminal as TerminalIcon } from '../icons';
+import { CallLabel } from '../inorder';
 import { BUSY_HOLD_MS, hatchOnScreen, type Shown, stopWorks } from '../phase';
 import { shownMode, showsProject } from '../pickers';
 import { bringBack, isPutAway, newestMockup, partOpened, putAway, subscribePutAway } from '../putaway';
@@ -686,7 +686,8 @@ function ConversationView({
                   {state.lastOutput ? (
                     <>
                       <Text as="p" type="supporting">
-                        {state.lastOutput.name} {callLabel(state.lastOutput.name, state.lastOutput.label)}
+                        {state.lastOutput.name}{' '}
+                        <CallLabel tool={state.lastOutput.name} label={state.lastOutput.label} />
                       </Text>
                       <pre className="code">{withoutReversal(state.lastOutput.text) || '(no output)'}</pre>
                     </>

@@ -1,7 +1,9 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
+import chalk from 'chalk';
 import { render, renderToString } from 'ink';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -15,9 +17,11 @@ import { SessionHub } from '../src/engine/hub';
 import type { Frame } from '../src/engine/protocol/frames';
 import type { Block } from '../src/interaction/blocks';
 import { callLabel } from '../src/interaction/calllabel';
+import { diffLineKind } from '../src/interaction/changepreview';
 import { markdownToHtml } from '../src/interaction/share';
 import { quietWebLink, setLinks, webLink } from '../src/links';
 import * as store from '../src/store/db';
+import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { runCommandTool } from '../src/tools/shell';
 import { Approval } from '../src/ui/approval';
 import { terminalTitle } from '../src/ui/chrome';
@@ -25,6 +29,7 @@ import { Notice, Select, ToolLine, UserMessage } from '../src/ui/components';
 import { Header } from '../src/ui/header';
 import { renderMarkdown } from '../src/ui/markdown';
 import { lastToolOutput } from '../src/ui/transcript';
+import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
 import { displaySafe, writtenOut } from '../src/util/text';
 import { draftWords } from '../web/src/activity';
 import { Markdown } from '../web/src/markdown';
@@ -385,30 +390,62 @@ describe('writtenOut', () => {
     expect(writtenOut(`a${REVERSED}b\u200Bc\u2028d\x9b`)).toBe('a\\u202eb\\u200bc\\u2028d\\u009b');
   });
 
-  it('leaves ordinary text alone: line breaks, tabs, emoji, Persian and Arabic', () => {
-    for (const text of ['a\n\tb', '👩‍💻 ❤️', 'می‌خواهم', 'مرحبا (١)']) expect(writtenOut(text)).toBe(text);
+  it('leaves ordinary text alone: line breaks, tabs, emoji and Arabic', () => {
+    for (const text of ['a\n\tb', '👩 ❤', 'é e\u0301', 'مرحبا (١)']) expect(writtenOut(text)).toBe(text);
     expect(writtenOut('a\r\nb')).toBe('a\nb');
+  });
+
+  it('knows every character that draws nothing: blank letters, joiners, selectors and tags', () => {
+    const blank = [0x3164, 0xffa0, 0x115f, 0x1160, 0x180e, 0x2061, 0x2062, 0x206a, 0x034f, 0x2800, 0xad, 0xfeff];
+    const joins = [0x200c, 0x200d, 0xfe00, 0xfe0f];
+    for (const code of [...blank, ...joins]) {
+      const written = `\\u${code.toString(16).padStart(4, '0')}`;
+      expect(writtenOut(`a${String.fromCodePoint(code)}b`), written).toBe(`a${written}b`);
+    }
+    // Outside the basic plane a character is written with braces, as JavaScript writes it, so its end is plain.
+    expect(writtenOut('a\u{E0041}\u{E0100}b')).toBe('a\\u{e0041}\\u{e0100}b');
+    expect(writtenOut('a\uD800b')).toBe('a\\ud800b');
+  });
+
+  it('writes a joiner out of an emoji or a Persian word too, unless the text is prose', () => {
+    expect(writtenOut('👩\u200D💻')).toBe('👩\\u200d💻');
+    expect(writtenOut('می\u200Cخواهم')).toBe('می\\u200cخواهم');
+    for (const text of ['👩\u200D💻', '👩🏽\u200D💻', '❤\uFE0F', '❤\uFE0F\u200D🔥', 'می\u200Cخواهم'])
+      expect(writtenOut(text, { prose: true }), text).toBe(text);
+    // One that joins nothing, or stands twice, is no part of a word.
+    expect(writtenOut('rm\u200Ca', { prose: true })).toBe('rm\\u200ca');
+    expect(writtenOut('❤\uFE0F\uFE0F', { prose: true })).toBe('❤\uFE0F\\ufe0f');
+    expect(writtenOut(`a${REVERSED}b\u{E0041}`, { prose: true })).toBe('a\\u202eb\\u{e0041}');
   });
 });
 
-describe('the terminal’s approval card', () => {
-  /** The card as it is first drawn. */
-  async function card(over: Partial<ApprovalRequest>): Promise<string> {
-    const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
-    Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
-    const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
-    Object.assign(stdout, { columns: 160, rows: 40 });
-    let all = '';
-    stdout.on('data', (chunk) => {
-      all += String(chunk);
-    });
-    const req: ApprovalRequest = { tool: runCommandTool, label: '', args: {}, risk: 'exec', ...over };
-    const el = createElement(Approval, { req, onAnswer: () => {}, autoAvailable: true, auto: false });
-    const app = render(el, { stdin, stdout, debug: true, patchConsole: false });
-    await new Promise((r) => setTimeout(r, 50));
-    app.unmount();
-    return all;
+/** The terminal's card as it is first drawn, or once `keys` were pressed on it. */
+async function terminalCard(over: Partial<ApprovalRequest>, keys = ''): Promise<string> {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream & PassThrough;
+  Object.assign(stdin, { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+  Object.assign(stdout, { columns: 160, rows: 40 });
+  let all = '';
+  stdout.on('data', (chunk) => {
+    all += String(chunk);
+  });
+  const req: ApprovalRequest = { tool: runCommandTool, label: '', args: {}, risk: 'exec', ...over };
+  const el = createElement(Approval, { req, onAnswer: () => {}, autoAvailable: true, auto: false });
+  const app = render(el, { stdin, stdout, debug: true, patchConsole: false });
+  const drawn = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  await drawn(50);
+  if (keys) {
+    await drawn(APPROVAL_GRACE_MS);
+    all = '';
+    stdin.write(keys);
+    await drawn(100);
   }
+  app.unmount();
+  return all;
+}
+
+describe('the terminal’s approval card', () => {
+  const card = terminalCard;
 
   it('shows the whole command, with what can’t be seen written out', async () => {
     const shown = await card({ args: { command: `echo a\x1b]0; echo b\x07 ${REVERSED}txt.sh` } });
@@ -428,6 +465,96 @@ describe('the terminal’s approval card', () => {
     for (const word of ['label', 'change', 'reason'])
       expect(shown.includes(`${word}\\u001b]0;y\\u0007\\u202ez`), word).toBe(true);
     expect(turns(shown)).toBe(false);
+  });
+
+  it('and in what it says of a command the sandbox stopped: the path, the program and the network', async () => {
+    const hidden = (word: string) => `/${word}\x1b]0;y\x07${REVERSED}z`;
+    const wrote = await card({ sandboxBlocked: { path: hidden('path'), network: hidden('host') } });
+    const started = await card({ sandboxBlocked: { launch: hidden('program') } });
+    for (const [word, shown] of [
+      ['path', wrote],
+      ['host', wrote],
+      ['program', started],
+    ])
+      expect(shown.includes(`/${word}\\u001b]0;y\\u0007\\u202ez`), word).toBe(true);
+    expect(turns(wrote + started)).toBe(false);
+  });
+
+  it('says in the box a command is edited in which of its characters don’t show', async () => {
+    const shown = await card({ args: { command: `echo a\x1b]0;b\x07 ${REVERSED}txt.sh\u200D` } }, 'e');
+    expect(acts(shown)).toEqual([]);
+    expect(stripVTControlCharacters(shown)).toContain(
+      'This command holds characters that don’t show: \\u001b, \\u0007, \\u202e, \\u200d',
+    );
+    expect(await card({ args: { command: 'echo a' } }, 'e')).not.toContain('don’t show');
+  });
+});
+
+describe('the card of a change, from the tool’s own preview', () => {
+  const level = chalk.level;
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-change-')));
+  beforeAll(() => {
+    chalk.level = 3;
+    writeFileSync(join(cwd, 'a.txt'), 'one\ntwo\n');
+  });
+  afterAll(() => {
+    chalk.level = level;
+  });
+  const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal } as never;
+  const change = { path: 'a.txt', old_string: 'two', new_string: `${REVERSED}2 👩\u200D💻` };
+
+  it('holds no colour, so the clients read its signs and nothing is written out but what the change holds', async () => {
+    const edited = await editFileTool.preview?.(change as never, ctx);
+    const written = await writeFileTool.preview?.({ path: 'b.txt', content: 'new\n' }, ctx);
+    for (const preview of [edited, written]) expect(preview?.includes('\x1b')).toBe(false);
+    const frame = inPlainSight({ tool: 'edit_file', label: 'a.txt', preview: edited });
+    const lines = frame.preview?.split('\n') ?? [];
+    expect(lines.map(diffLineKind)).toEqual([undefined, 'del', 'add']);
+    // The mark is written out; the joiner of an emoji in the text of a file is left as it is.
+    expect(lines[2]).toBe('   2 + \\u202e2 👩\u200D💻');
+  });
+
+  it('is coloured by its signs in the terminal, with no colour code written out as text', async () => {
+    const preview = await editFileTool.preview?.(change as never, ctx);
+    const shown = await terminalCard({ tool: editFileTool as never, label: 'a.txt', preview });
+    const words = stripVTControlCharacters(shown);
+    expect(words).not.toContain('\\u001b');
+    expect(words).toContain('   2 - two');
+    expect(words).toContain('   2 + \\u202e2');
+    const colourOf = (line: string) => /\x1b\[38;2;[\d;]+m(?=[^\x1b]*$)/.exec(shown.slice(0, shown.indexOf(line)))?.[0];
+    expect(colourOf('   2 - two')).toBeDefined();
+    expect(colourOf('   2 + ')).toBeDefined();
+    expect(colourOf('   2 + ')).not.toBe(colourOf('   2 - two'));
+  });
+});
+
+describe('the characters an answer names by number', () => {
+  const surfaces: [string, (text: string) => string][] = [
+    ['in the terminal', (text) => renderMarkdown(text, 200).replace(OWN, '')],
+    ['on the page', (text) => renderToStaticMarkup(createElement(Markdown, { text }))],
+    ['in a shared file', markdownToHtml],
+  ];
+  /** A control character, or one of the two marks that force an order on what follows. */
+  const unfit = (text: string) => /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202D\u202E]/.test(text);
+
+  it.each(surfaces)('are left out when they are controls or force an order, %s', (_, draw) => {
+    const hostile = 'one&#27;&#x1b;&#7; &#8238;two&#x202E;&#8237; end&#155;';
+    for (const text of [
+      hostile,
+      `**${hostile}**`,
+      `# ${hostile}`,
+      `- ${hostile}`,
+      `> ${hostile}`,
+      `| ${hostile} |\n|---|`,
+    ]) {
+      expect(unfit(draw(text)), text).toBe(false);
+      expect(draw(text), text).toMatch(/one.*two.*end/);
+    }
+    expect(unfit(draw(`typed \x9b\x07${REVERSED}raw`))).toBe(false);
+  });
+
+  it.each(surfaces)('are kept when Arabic and Hebrew use them, %s', (_, draw) => {
+    expect(draw('مرحبا&#8207; (1) \u2067אב\u2069')).toContain('مرحبا\u200F (1) \u2067אב\u2069');
   });
 });
 

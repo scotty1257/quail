@@ -5273,6 +5273,14 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+/* Under the box a command is edited in: which of its characters don't show there. */
+.approval-unseen {
+  margin: var(--spacing-1) 0 0;
+  color: var(--color-text-warning);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
 /* The row of answers, and a form's Back and send: on a narrow screen they wrap onto a second line, the gap kept. */
 .approval-actions,
 .approval-choices {

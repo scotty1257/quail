@@ -1,5 +1,5 @@
 import { ALLOWS, type Block } from '../../src/interaction/blocks';
-import { callLabel } from '../../src/interaction/calllabel';
+import { callLabel, showsWhole } from '../../src/interaction/calllabel';
 import { cardPlacement, type MergedCard, mergeCards } from '../../src/interaction/card';
 import type { FinanceDisplay } from '../../src/interaction/finance';
 import type { MapDisplay, MapPoint } from '../../src/interaction/map';
@@ -243,10 +243,20 @@ export interface Draft {
  * steps, when the model is deciding what to do next. All of it, however long: the stylesheet cuts it to one line.
  */
 export function currentStep(steps: Step[], draft?: Draft): string {
-  const running = steps.find((s): s is ToolStep => isTool(s) && s.state === 'running');
+  const running = stepAtWork(steps);
   if (running) return stepWords(running.name, running.label);
   return draft ? draftWords(draft) : 'Thinking…';
 }
+
+/** Whether that line names a command or a changed file, whose words are drawn in the order they are written. */
+export function namesWhole(steps: Step[], draft?: Draft): boolean {
+  const named = stepAtWork(steps) ?? draft;
+  return named !== undefined && showsWhole(named.name);
+}
+
+/** The first tool still running. */
+const stepAtWork = (steps: Step[]): ToolStep | undefined =>
+  steps.find((s): s is ToolStep => isTool(s) && s.state === 'running');
 
 /** A running tool's verb and what it acts on, on one line. */
 function stepWords(name: string, label = ''): string {

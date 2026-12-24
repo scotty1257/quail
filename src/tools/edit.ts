@@ -8,6 +8,7 @@ import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../git/fileside';
+import { diffLineKind } from '../interaction/changepreview';
 import { realTarget, resolvePath } from '../pathutil';
 import { countOf } from '../util/count';
 import { textEncoding } from '../util/filetext';
@@ -600,12 +601,13 @@ const changedOnly = (before: string, after: string): string[] =>
     .hunks.flatMap((hunk) => hunk.lines)
     .filter((line) => /^[+-]/.test(line));
 
-export function renderDiff(
+/** A change as its numbered lines, each with its sign, at most `maxLines` of them; how many it adds and removes. */
+function numberedDiff(
   path: string,
   before: string,
   after: string,
-  maxLines = 60,
-): { text: string; added: number; removed: number } {
+  maxLines: number,
+): { lines: string[]; added: number; removed: number } {
   // Shown with LF: a CRLF file's \r would otherwise end every line of the diff.
   const patch = structuredPatch(path, path, before.replace(/\r\n/g, '\n'), after.replace(/\r\n/g, '\n'), '', '', {
     context: 2,
@@ -616,17 +618,17 @@ export function renderDiff(
   for (const h of patch.hunks) {
     let oldN = h.oldStart;
     let newN = h.newStart;
-    if (out.length) out.push(chalk.dim('   ⋮'));
+    if (out.length) out.push('   ⋮');
     for (const line of h.lines) {
       const body = line.slice(1);
       if (line[0] === '+') {
         added++;
-        out.push(chalk.bgHex('#16301f').hex('#9be9a8')(`${String(newN++).padStart(4)} + ${body}`));
+        out.push(`${String(newN++).padStart(4)} + ${body}`);
       } else if (line[0] === '-') {
         removed++;
-        out.push(chalk.bgHex('#3a1a1d').hex('#ffa198')(`${String(oldN++).padStart(4)} - ${body}`));
+        out.push(`${String(oldN++).padStart(4)} - ${body}`);
       } else if (line[0] === ' ') {
-        out.push(chalk.dim(`${String(newN).padStart(4)}   ${body}`));
+        out.push(`${String(newN).padStart(4)}   ${body}`);
         oldN++;
         newN++;
       }
@@ -635,10 +637,36 @@ export function renderDiff(
   if (out.length > maxLines) {
     const hidden = out.length - maxLines;
     out.length = maxLines;
-    out.push(chalk.dim(`   … ${hidden} more diff lines`));
+    out.push(`   … ${hidden} more diff lines`);
   }
-  return { text: out.join('\n'), added, removed };
+  return { lines: out, added, removed };
 }
+
+/** A line of a numbered diff in the terminal's colours, by its sign. */
+export function colourDiffLine(line: string): string {
+  const kind = diffLineKind(line);
+  if (kind === 'add') return chalk.bgHex('#16301f').hex('#9be9a8')(line);
+  if (kind === 'del') return chalk.bgHex('#3a1a1d').hex('#ffa198')(line);
+  return chalk.dim(line);
+}
+
+/** A finished change as the terminal's transcript shows it: the numbered diff in colour. */
+export function renderDiff(
+  path: string,
+  before: string,
+  after: string,
+  maxLines = 60,
+): { text: string; added: number; removed: number } {
+  const { lines, added, removed } = numberedDiff(path, before, after, maxLines);
+  return { text: lines.map(colourDiffLine).join('\n'), added, removed };
+}
+
+/**
+ * A change as an approval shows it before it is made: the numbered diff with no colour. The client writes out what
+ * can't be seen in it (shownPreview), colour codes too, and then colours the lines by their signs.
+ */
+const previewDiff = (path: string, before: string, after: string, maxLines = 60): string =>
+  numberedDiff(path, before, after, maxLines).lines.join('\n');
 
 // ── matching ────────────────────────────────────────────────────────────────
 
@@ -1531,7 +1559,7 @@ export const editFileTool = defineTool({
     const file = await loadShown(ctx, abs, a.path);
     if (file.state !== 'text') return;
     const m = applyAll(file.text, a, madeIn(ctx.conversation, abs));
-    return m.ok === true ? renderDiff(a.path, file.text, m.result).text : undefined;
+    return m.ok === true ? previewDiff(a.path, file.text, m.result) : undefined;
   },
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
@@ -1745,7 +1773,7 @@ export const writeFileTool = defineTool({
     const file = await loadShown(ctx, targetPath(ctx.cwd, a.path), a.path);
     if (file.state === 'unusable') return;
     const before = file.state === 'text' ? file.text : '';
-    return renderDiff(a.path, before, a.append ? appended(before, a.content) : a.content, 40).text;
+    return previewDiff(a.path, before, a.append ? appended(before, a.content) : a.content, 40);
   },
   async refusal(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);

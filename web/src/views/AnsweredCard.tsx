@@ -10,6 +10,7 @@ import {
   askedBy,
   reasonSentence,
 } from '../approval';
+import { InOrder, tooltipInOrder } from '../inorder';
 import { Preview } from './ApprovalCard';
 import { folderName } from './page';
 
@@ -40,8 +41,8 @@ export function AnsweredCard({
             <span className="sr-only">{block.question ? 'Question: ' : 'Approval: '}</span>
             {mark && <span aria-hidden="true">{mark}</span>}
             {asked && (
-              <span className="answered-ask" title={asked}>
-                {asked}
+              <span className="answered-ask" title={block.question ? asked : tooltipInOrder(asked)}>
+                {block.question ? asked : <InOrder text={asked} />}
               </span>
             )}
             <span className="answered-answer">{asked ? ` · ${answeredText(block)}` : answeredText(block)}</span>
@@ -49,10 +50,20 @@ export function AnsweredCard({
         }
       >
         <div className="answered-card">
-          <p>{block.question ? block.question.text : approvalQuestion(block, folder && folderName(folder))}</p>
+          <p>
+            {block.question ? (
+              block.question.text
+            ) : (
+              <InOrder text={approvalQuestion(block, folder && folderName(folder))} />
+            )}
+          </p>
           {block.agent && <p>{askedBy(block)}</p>}
           {preview && <Preview {...preview} />}
-          {block.reason && <p>{reasonSentence(block.reason, false)}</p>}
+          {block.reason && (
+            <p>
+              <InOrder text={reasonSentence(block.reason, false)} />
+            </p>
+          )}
         </div>
       </Collapsible>
       {block.note && <p className="answered-note">{block.note}</p>}

@@ -3,7 +3,7 @@ import { type CSSProperties, Fragment, type ReactNode, useState } from 'react';
 import { citationPieces, citationTitle, findCitations, type Source } from '../../src/interaction/citations';
 import { isMathToken, MATH_SYNTAX, type MathToken } from '../../src/util/mathsyntax';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../../src/util/mdtext';
-import { withoutReversal } from '../../src/util/text';
+import { answerText, withoutReversal } from '../../src/util/text';
 import { type Cut, recentCuts, splitAtCuts } from './arrive';
 import { MathView, mathLength } from './math';
 import { CodeBlock, codeBlockText } from './views/CodeBlock';
@@ -66,7 +66,7 @@ export function Markdown({
   sources?: readonly Source[];
 }): ReactNode {
   const draw: Draw = { offset: 0, cuts, now: Date.now(), sources };
-  return <div className="md">{blocks(keepUnusedDefinitions(LEXER.lexer(text), LEXER), draw)}</div>;
+  return <div className="md">{blocks(keepUnusedDefinitions(LEXER.lexer(answerText(text)), LEXER), draw)}</div>;
 }
 
 export function renderMarkdown(text: string): ReactNode {
@@ -79,7 +79,8 @@ export function renderMarkdown(text: string): ReactNode {
  * marks that turn the reading direction round, which could make one address read as another.
  */
 function leaf(written: string, d: Draw, key?: number): ReactNode {
-  const text = d.inLink ? withoutReversal(written) : written;
+  const words = answerText(written);
+  const text = d.inLink ? withoutReversal(words) : words;
   const start = d.offset;
   d.offset += text.length;
   if (!d.cuts?.length) return text;

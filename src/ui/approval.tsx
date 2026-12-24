@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { type ApprovalChoice, approvalChoices, keepsRunning } from '../interaction/approvals';
+import { unseenNote } from '../interaction/calllabel';
 import { writtenOut } from '../util/text';
 import {
   type ApprovalWords,
@@ -40,6 +41,8 @@ interface BoxState {
   offset: number;
   /** The text box open in place of the list: what to do instead, or the command to change before it runs. */
   typing?: 'feedback' | 'edit';
+  /** The command as it stands in that box, once it has been changed. */
+  edited?: string;
 }
 
 const opened = (req: ApprovalRequest): BoxState => ({ req, list: {}, sel: 0, offset: 0 });
@@ -80,7 +83,7 @@ export function Approval({
     box.current = { ...box.current, ...next };
     redraw((n) => n + 1);
   };
-  const { list, sel, offset, typing } = box.current;
+  const { list, sel, offset, typing, edited } = box.current;
   // Keys typed ahead of the list must not answer it.
   const shownFor = useShownFor(list);
   useAnswerKeys(!!typing);
@@ -114,6 +117,7 @@ export function Approval({
   // Wrapped once per request: the box is drawn again with every frame of the busy animation.
   const preview = useMemo(() => previewRows(req, width), [req, width]);
   const kind = previewKind(req);
+  const unseen = typing === 'edit' ? unseenNote(edited ?? command) : undefined;
   const words: ApprovalWords = {
     title: [req.agent ? `[${req.agent} agent]` : '', titles[req.tool.name] ?? verb, subject(req)]
       .filter(Boolean)
@@ -128,6 +132,7 @@ export function Approval({
       // Two boxes' edges, the prompt sign and its space, and a last column for the cursor.
       lines: typing === 'edit' ? textRows([`${command} `], width - PANEL_EDGE * 2 - 2) : 1,
       edits: typing === 'edit',
+      note: unseen && `▲ ${unseen}`,
     },
   };
   const fit = approvalFit(words, { width, maxRows, sel });
@@ -173,7 +178,7 @@ export function Approval({
   useKeyInput(
     (_input, key) => {
       if (key.pageUp || key.pageDown) scrolled(key);
-      if (key.escape) show({ typing: undefined, list: {} });
+      if (key.escape) show({ typing: undefined, edited: undefined, list: {} });
     },
     { isActive: !!typing },
   );
@@ -236,6 +241,7 @@ export function Approval({
               prompt="$"
               width={width - PANEL_EDGE}
               maxLines={fit.lines}
+              onChange={(text) => show({ edited: text })}
               onSubmit={(t) =>
                 t.trim() === command.trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } })
               }
@@ -249,6 +255,7 @@ export function Approval({
               placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'}
             />
           )}
+          {words.typing?.note ? <Text color={theme.warn}>{words.typing.note}</Text> : null}
         </Box>
       ) : (
         <Box flexDirection="column">
@@ -299,7 +306,7 @@ function typingHint(typing: 'feedback' | 'edit', req: ApprovalRequest): string {
 /** An answer's words, with the command it names in italic, as the web card sets it. */
 function ChoiceLabel({ choice }: { choice: ApprovalChoice }) {
   if (!choice.parts) return <>{writtenOut(choice.label)}</>;
-  const [before, command, after] = choice.parts.map(writtenOut);
+  const [before, command, after] = choice.parts.map((part) => writtenOut(part));
   return (
     <>
       {before}

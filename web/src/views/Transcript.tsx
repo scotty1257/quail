@@ -14,7 +14,7 @@ import {
   useState,
 } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
-import { callLabel } from '../../../src/interaction/calllabel';
+import { callLabel, showsWhole } from '../../../src/interaction/calllabel';
 import type { MergedCard } from '../../../src/interaction/card';
 import type { Source } from '../../../src/interaction/citations';
 import { codeSpans } from '../../../src/interaction/codespans';
@@ -26,6 +26,7 @@ import { changedFile } from '../cards';
 import { inFolder, showDiffFile } from '../diffpane';
 import { layerOpen } from '../escape';
 import { type AppIcon, Brain, ClockRotateRight, EditPencil, Page, Search, Terminal } from '../icons';
+import { CallLabel, InOrder, tooltipInOrder } from '../inorder';
 import { keepSame, sameFields } from '../keep';
 import { Markdown } from '../markdown';
 import { rememberedModels } from '../modelpicker';
@@ -606,11 +607,13 @@ function ChangeChips(props: { changes: TurnChanges; session: string; folder?: st
           <button
             type="button"
             className="tool-change"
-            title={callLabel('edit_file', file.path)}
+            title={tooltipInOrder(callLabel('edit_file', file.path))}
             aria-label={file.label}
             onClick={() => showDiffFile(session, inFolder(file.path, folder), changes.scope)}
           >
-            <span className="tool-change-name">{file.name}</span>
+            <span className="tool-change-name">
+              <InOrder text={file.name} />
+            </span>
             {file.counts && (
               <>
                 {file.counts.added > 0 && <span className="tool-change-added">+{file.counts.added}</span>}
@@ -808,8 +811,11 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
             {row.phase === 'running' ? (
               <>
                 <LiveDots />
-                <span className="activity-text" title={row.title.text}>
-                  {row.title.text}
+                <span
+                  className="activity-text"
+                  title={row.title.whole ? tooltipInOrder(row.title.text) : row.title.text}
+                >
+                  {row.title.whole ? <InOrder text={row.title.text} /> : row.title.text}
                 </span>
               </>
             ) : (
@@ -826,7 +832,9 @@ function ActivityLine({ row, drawing }: { row: ActivityRow; drawing: Drawing }):
             {row.phase === 'running' && !endsThinking(row.steps) && (
               <li className="activity-live" aria-hidden="true">
                 <LiveDots />
-                <span className="activity-text">{row.title.text}</span>
+                <span className="activity-text">
+                  {row.title.whole ? <InOrder text={row.title.text} /> : row.title.text}
+                </span>
               </li>
             )}
           </ol>
@@ -1222,6 +1230,18 @@ function KindIcon({ kind }: { kind: StepKind }): ReactNode {
   return <Glyph className="tool-icon" />;
 }
 
+/** What a row opens to: the call, as its row says it, then what it reported, which reads as its own language does. */
+function MoreText({ call, text = '' }: { call: ToolCallRow; text?: string }): ReactNode {
+  const said = `${call.name} ${call.label}`;
+  if (!showsWhole(call.name) || !text.startsWith(said)) return text;
+  return (
+    <>
+      <InOrder text={said} />
+      {text.slice(said.length)}
+    </>
+  );
+}
+
 /** What a step's state is called for a screen reader, after its ring. */
 const STATE_WORD: Partial<Record<ToolCallRow['state'], string>> = { done: 'Done', stopped: 'Stopped' };
 
@@ -1277,7 +1297,11 @@ function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boo
           {call.verb}
           {call.sayName && <span className="sr-only"> ({call.name})</span>}
         </span>
-        {call.label && <span className="tool-cell tool-label">{call.label}</span>}
+        {call.label && (
+          <span className="tool-cell tool-label">
+            <CallLabel tool={call.name} label={call.label} />
+          </span>
+        )}
       </span>
       <span className="tool-result">
         <span className="tool-cell tool-detail">{call.detail}</span>
@@ -1310,7 +1334,9 @@ function ToolLine({ call, arrived, drawing }: { call: ToolCallRow; arrived?: boo
         {call.detailCard ? (
           opened && <RowCard detail={call.detailCard} drawing={drawing} />
         ) : (
-          <pre className="tool-more">{call.more}</pre>
+          <pre className="tool-more">
+            <MoreText call={call} text={call.more} />
+          </pre>
         )}
       </Collapsible>
     </div>

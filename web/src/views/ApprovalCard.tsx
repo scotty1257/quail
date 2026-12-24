@@ -9,12 +9,15 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { splitArgs } from '../../../src/interaction/approvalargs';
 import type { Block } from '../../../src/interaction/blocks';
+import { unseenNote } from '../../../src/interaction/calllabel';
+import { diffLineKind } from '../../../src/interaction/changepreview';
 import {
   type ApprovalAction,
   type ApprovalActions,
@@ -30,7 +33,6 @@ import {
   askedBy,
   type ButtonAnswer,
   cardDrawnAt,
-  diffLineKind,
   dockedApprovals,
   hasMoreBelow,
   holdAllow,
@@ -46,6 +48,7 @@ import {
 import { type Arrivals, nextArrivals } from '../arrive';
 import { messageBox, useFocusAfter } from '../focus';
 import { NavArrowDown } from '../icons';
+import { InOrder, tooltipInOrder } from '../inorder';
 import { Markdown } from '../markdown';
 import { noteAnswer } from '../questionfocus';
 import { folderName } from './page';
@@ -266,6 +269,8 @@ export function ApprovalCard({
   // A plan has no scroll of its own in the dock, and reads as going on where the buttons cut it.
   const below = useMoreBelow(foldBox, !settled && preview !== undefined && preview.kind !== 'plan');
   const form = formWords(open, question !== undefined);
+  const unseenId = useId();
+  const unseen = open === 'edit' ? unseenNote(text) : undefined;
 
   // In the dock, a card answered here stays until its answered line is due, then goes to the transcript. Told before
   // the paint, so the line is never drawn in the dock for a frame first.
@@ -285,12 +290,16 @@ export function ApprovalCard({
       aria-label={question ? 'Question from Quail' : `Approve ${block.tool}`}
     >
       <p className="approval-question">
-        {question ? question.text : approvalQuestion(block, folder && folderName(folder))}
+        {question ? question.text : <InOrder text={approvalQuestion(block, folder && folderName(folder))} />}
       </p>
       {block.agent && <p className="approval-agent">{askedBy(block)}</p>}
       {preview && <Preview {...preview} box={below.box} />}
       {/* Answered, it says nothing of auto mode: the block doesn't keep whether it was on when quail asked. */}
-      {block.reason && <p className="approval-reason">{reasonSentence(block.reason, auto && !settled)}</p>}
+      {block.reason && (
+        <p className="approval-reason">
+          <InOrder text={reasonSentence(block.reason, auto && !settled)} />
+        </p>
+      )}
       {settled ? (
         <AnsweredLine block={block} />
       ) : (
@@ -320,7 +329,13 @@ export function ApprovalCard({
                   rows={open === 'edit' ? 2 : 1}
                   onChange={setText}
                   placeholder={form.placeholder}
+                  aria-describedby={unseen && unseenId}
                 />
+                {unseen && (
+                  <p id={unseenId} className="approval-unseen" role="status">
+                    {unseen}
+                  </p>
+                )}
                 <div className="approval-choices">
                   <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
                   <Button type="submit" variant={form.variant} label={form.send} isDisabled={!text.trim()} />
@@ -359,13 +374,15 @@ export function Preview({
       <div className="approval-preview approval-args" ref={box}>
         {splitArgs(text).map((arg, i) => (
           // By place: a request's arguments never change or move.
-          <p key={i}>{arg}</p>
+          <p key={i}>
+            <InOrder text={arg} />
+          </p>
         ))}
       </div>
     );
   return (
     <pre className="approval-preview" ref={box}>
-      {kind === 'diff' ? diffLines(text) : text}
+      {kind === 'diff' ? diffLines(text) : <InOrder text={text} />}
     </pre>
   );
 }
@@ -575,7 +592,7 @@ function Actions({
             alignment="end"
             items={actions.more.map((item) => ({
               id: item.answer,
-              label: item.label,
+              label: tooltipInOrder(item.label),
               onClick: () => onChoose(item.answer),
             }))}
             renderTrigger={(trigger) => (
@@ -600,7 +617,7 @@ function Actions({
       </div>
       {grant?.wording && (
         <p className="approval-grant" aria-hidden="true">
-          {`${grant.label}: ${grant.wording}`}
+          <InOrder text={`${grant.label}: ${grant.wording}`} />
         </p>
       )}
     </>
@@ -622,7 +639,7 @@ function ActionButton({
     <Button
       variant={action.answer === 'yes' ? 'primary' : 'secondary'}
       label={action.label}
-      tooltip={action.wording}
+      tooltip={action.wording && tooltipInOrder(action.wording)}
       aria-keyshortcuts={hint ? SHORTCUTS[action.answer] : undefined}
       {...opens(action.answer)}
       endContent={

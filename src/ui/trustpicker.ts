@@ -39,7 +39,7 @@ export function trustPickerText(n: TrustNeeds): { title: string; needs: string[]
   return {
     title: n.again ? 'This project needs your trust again' : 'This project wants to run its own setup',
     // Names from a project that isn't trusted yet: what can't be seen in one is written out, as on an approval card.
-    needs: n.needs.map(writtenOut),
+    needs: n.needs.map((need) => writtenOut(need)),
     notes: [n.caveat, n.note].filter((x): x is string => !!x),
   };
 }

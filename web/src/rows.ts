@@ -23,6 +23,7 @@ import {
   foldActivity,
   foldRun,
   foldsActivity,
+  namesWhole,
   type RunStep,
   type ShownImage,
   type Step,
@@ -258,7 +259,8 @@ export interface ActivityRow {
   /** The first step's id: the line arrives live with it. */
   firstStep: string;
   phase: 'running' | 'waiting' | 'done';
-  title: { text: string; failed?: string; unrun?: string };
+  /** `whole`: the text names what runs (namesWhole), so it is drawn in the order that is written. */
+  title: { text: string; failed?: string; unrun?: string; whole?: boolean };
   thought?: string;
   steps: TranscriptRow[];
   /** The files the turn changed, in a mode with a Changes pane: chips under the line, as under a run's steps. */
@@ -889,7 +891,10 @@ function activityRow(activity: Activity, ctx: Context): ActivityRow {
   const phase = activityPhase(activity, ctx.live);
   const title =
     phase === 'running'
-      ? { text: currentStep(activity.steps, ctx.input.draft) }
+      ? {
+          text: currentStep(activity.steps, ctx.input.draft),
+          ...(namesWhole(activity.steps, ctx.input.draft) ? { whole: true } : {}),
+        }
       : phase === 'waiting'
         ? { text: 'Waiting for your answer' }
         : activitySummary(activity.steps);

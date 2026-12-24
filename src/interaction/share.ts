@@ -12,7 +12,7 @@ import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
 import { isHarnessMessage } from '../agent/kind';
 import { decodeEntities, isLineBreak, keepUnusedDefinitions } from '../util/mdtext';
-import { withoutReversal } from '../util/text';
+import { answerText, withoutReversal } from '../util/text';
 import { harnessNoteLine, replyShown, stripContext } from './strip';
 
 /** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
@@ -236,7 +236,7 @@ const STYLE = [
  * know, raw HTML included, comes out as its escaped source.
  */
 export function markdownToHtml(markdown: string): string {
-  return blocksHtml(keepUnusedDefinitions(LEXER.lexer(markdown), LEXER));
+  return answerText(blocksHtml(keepUnusedDefinitions(LEXER.lexer(markdown), LEXER)));
 }
 
 /** Its own marked instance, so an extension the terminal renderer registers on the shared one can't change this. */

@@ -81,18 +81,43 @@ export function withoutReversal(s: string): string {
 }
 
 /**
- * What can't be seen but changes what a text says or how it reads: every control character but a tab and a line
- * break, the other line separators, the bidirectional controls, and the zero-width characters that join nothing. The
- * joiners in an emoji or a Persian word are left out: there they are part of the word.
+ * The characters that draw nothing or move the text around them: controls (but not a tab or a line break), format
+ * characters such as the bidirectional overrides, the zero-width ones and the tags, the other line separators, half a
+ * surrogate pair, and the letters, selectors and symbols that are blank.
  */
-const HIDDEN = /(?![\t\n])[\p{Cc}\u2028\u2029\u00AD\u200B\u2060\uFEFF\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const HIDDEN = String.raw`(?![\t\n])[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]`;
+/**
+ * Where such a character is part of a word: the joiner between two emoji and the selector that gives one its colours,
+ * a keycap's selector, and the joiners between two Arabic-script letters (Persian has them in ordinary words).
+ */
+const PART_OF_A_WORD = [
+  String.raw`(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})`,
+  String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
+  String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
+  String.raw`(?<=(?=\p{L})\p{Script=Arabic}\p{M}*)[\u200C\u200D](?=(?=\p{L})\p{Script=Arabic})`,
+].join('|');
+const EVERY_HIDDEN = new RegExp(HIDDEN, 'gu');
+const HIDDEN_IN_PROSE = new RegExp(`(?!${PART_OF_A_WORD})${HIDDEN}`, 'gu');
+
+/** A character as JavaScript writes it: `\u202e`, or `\u{e0041}` outside the basic plane, where four digits end early. */
+function escaped(char: string): string {
+  const code = (char.codePointAt(0) ?? 0).toString(16);
+  return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, '0')}`;
+}
 
 /**
  * `s` with each character that can't be seen written as an escape (`\u202e`), for what the owner is asked to allow: a
- * command, a change. Taking such characters out, as displaySafe does, would show less than what is about to run.
+ * command, a path, an argument. Taking such characters out, as displaySafe does, would show less than what is about to
+ * run, and leaving them in an emoji would leave them where nobody looks. `prose` is for text that is only read or
+ * written, the content of a changed file: there a joiner that is part of an emoji or a Persian word stays.
  */
-export function writtenOut(s: string): string {
-  return s.replaceAll('\r\n', '\n').replace(HIDDEN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+export function writtenOut(s: string, { prose = false }: { prose?: boolean } = {}): string {
+  return s.replaceAll('\r\n', '\n').replace(prose ? HIDDEN_IN_PROSE : EVERY_HIDDEN, escaped);
+}
+
+/** The characters of `s` that can't be seen, each once, as writtenOut writes them. */
+export function unseenIn(s: string): string[] {
+  return [...new Set(s.replaceAll('\r\n', '\n').match(EVERY_HIDDEN)?.map(escaped))];
 }
 
 /**
@@ -133,6 +158,8 @@ export const plainLine = (text: string): string => withoutUnseen(text).replace(/
 const OSC = /(?:\x1b\]|\x9d)[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\)?/g;
 // eslint-disable-next-line no-control-regex
 const DEVICE_STRING = /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x9c\x1b]*(?:\x9c|\x1b\\)?/g;
+/** The two marks that force an order on what follows, whatever its letters. No language needs them in prose. */
+const FORCED_ORDER = /[\u202D\u202E]/g;
 /** The other sequences whole (CSI, 7-bit and 8-bit, and a character set's), then any control character left over. */
 // eslint-disable-next-line no-control-regex
 const SEQUENCE_OR_CONTROL = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]+[0-~]|[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
@@ -140,9 +167,23 @@ const SEQUENCE_OR_CONTROL = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]+[0-~]|[\
 // eslint-disable-next-line no-control-regex
 const COLOUR = /^\x1b\[[0-9;:]*m$/;
 
+/** What no shown text has a use for: a control character, but for a tab and a line break, and a forced order. */
+// eslint-disable-next-line no-control-regex
+const UNFIT = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202D\u202E]/;
+const EVERY_UNFIT = new RegExp(UNFIT, 'g');
+
+/**
+ * The words of an answer fit for a web page: what displaySafe takes out for a terminal, without its colours. Markdown
+ * turns `&#8238;` into the character it names, so this comes after the parser as well as before it.
+ */
+export function answerText(s: string): string {
+  return s.replace(EVERY_UNFIT, '');
+}
+
 /**
  * Untrusted text (tool output, model text, file names) made safe to print, keeping its layout and colours: a terminal
- * finds nothing in it to act on but line breaks, tabs and SGR colour. Ink drops much of this itself, but it lets a
+ * finds nothing in it to act on but line breaks, tabs and SGR colour, and shows its words in the order they are written
+ * (the marks Arabic and Hebrew use are left). Ink drops much of this itself, but it lets a
  * hyperlink (OSC 8) through, and not all text goes through Ink (`quail -p`, `quail memory`). quail adds its own
  * links after this, so they survive.
  *
@@ -151,8 +192,9 @@ const COLOUR = /^\x1b\[[0-9;:]*m$/;
  * texts printed side by side can make a sequence together.
  */
 export function displaySafe(s: string): string {
-  if (!/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(s)) return s;
+  if (!UNFIT.test(s)) return s;
   return s
+    .replace(FORCED_ORDER, '')
     .replace(OSC, '')
     .replace(DEVICE_STRING, '')
     .replace(SEQUENCE_OR_CONTROL, (found) => (COLOUR.test(found) ? found : ''));

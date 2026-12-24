@@ -1,6 +1,8 @@
 import wrapAnsi from 'wrap-ansi';
 import type { ApprovalRequest } from '../agent/session';
 import { argsJson } from '../interaction/approvalargs';
+import { DIFF_TOOLS, shownPreview } from '../interaction/changepreview';
+import { colourDiffLine } from '../tools/edit';
 import { writtenOut } from '../util/text';
 import { displayWidth, expandTabs, truncateEnd } from './graphemes';
 import { renderMarkdown } from './markdown';
@@ -33,8 +35,14 @@ export function previewRows(req: ApprovalRequest, width: number): string[] {
         ? argsJson(req.args, ARGS_SHOWN)
         : req.tool.name === 'exit_plan'
           ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), inner)
-          : expandTabs(writtenOut(String(req.preview)));
+          : changeRows(req.tool.name, String(req.preview));
   return wrapAnsi(text, inner, { hard: true, trim: false }).split('\n');
+}
+
+/** A preview's lines, what can't be seen in them written out; a change's in colour by their signs (diffLineKind). */
+function changeRows(tool: string, preview: string): string {
+  const rows = expandTabs(shownPreview(tool, preview));
+  return DIFF_TOOLS.has(tool) ? rows.split('\n').map(colourDiffLine).join('\n') : rows;
 }
 
 /** The characters of a call's arguments that the box shows. */
@@ -58,8 +66,8 @@ export interface ApprovalWords {
   options: string[];
   /** A last faint line, which goes first when rows are short. */
   hint?: string;
-  /** Set while a text box stands in for the answers: the line over it, and the rows its text has as it opens. */
-  typing?: { hint: string; lines: number; edits: boolean };
+  /** Set while a text box stands in for the answers: the lines over and under it, and the rows its text has. */
+  typing?: { hint: string; lines: number; edits: boolean; note?: string };
 }
 
 /** How the words are drawn. */
@@ -131,7 +139,8 @@ function typingFit(
   typing: NonNullable<ApprovalWords['typing']>,
   o: { width: number; maxRows: number; blanks: number },
 ): ApprovalFit {
-  const whole = textRows([title, ...reasons, typing.hint], o.width) + TEXT_BOX_EDGE;
+  const round = textRows([typing.hint, ...(typing.note ? [typing.note] : [])], o.width) + TEXT_BOX_EDGE;
+  const whole = textRows([title, ...reasons], o.width) + round;
   const spare = o.maxRows - whole - o.blanks - preview.length - typing.lines;
   if (spare >= 0)
     return {
@@ -142,7 +151,7 @@ function typingFit(
       scrolls: false,
       lines: typing.lines + spare,
     };
-  const others = 1 + textRows([typing.hint], o.width) + TEXT_BOX_EDGE;
+  const others = 1 + round;
   const least = typing.edits ? 1 : 1 + PREVIEW_MIN;
   const cut = cutReasons(reasons, o.width, o.maxRows - others - least);
   const room = o.maxRows - others - textRows(cut, o.width);
