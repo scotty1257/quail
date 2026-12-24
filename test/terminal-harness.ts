@@ -56,7 +56,8 @@ app.whenReady().then(async () => {
   );
   const electron = createRequire(resolve('package.json'))('electron') as unknown as string;
   const { stdout } = await promisify(execFile)(electron, [join(dir, 'main.cjs')], {
-    env: { HOME: dir, PATH: '/usr/bin:/bin' },
+    // macOS finds the home folder by CFFIXED_USER_HOME; with HOME alone Electron would use the owner's own.
+    env: { HOME: dir, CFFIXED_USER_HOME: dir, PATH: '/usr/bin:/bin' },
     timeout: 40_000,
   });
   const out = JSON.parse(stdout.split('@@')[1]);

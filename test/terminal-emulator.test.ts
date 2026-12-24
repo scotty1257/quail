@@ -563,6 +563,23 @@ describe.runIf(process.platform === 'darwin')('the built-in terminal emulator', 
     });
   }, 60_000);
 
+  it('inserted lines wait for Return, as pasted ones do', async () => {
+    const got = await inTerminal(`
+      const insert = (data) => {
+        sent.length = 0;
+        box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data, bubbles: true, cancelable: true }));
+        return sent.join('|');
+      };
+      emu.write('\\x1b[?2004h');
+      return { lines: insert('touch a\\ntouch b\\n'), carriageReturn: insert('touch a\\rtouch b'), word: insert('é') };
+    `);
+    expect(got).toEqual({
+      lines: '\x1b[200~touch a\ntouch b\n\x1b[201~',
+      carriageReturn: '\x1b[200~touch a\ntouch b\x1b[201~',
+      word: 'é',
+    });
+  }, 60_000);
+
   it('keeps its size, its text and its scrollback while no page shows it', async () => {
     const got = await inTerminal(`
       emu.write(Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\\r\\n'));

@@ -194,14 +194,16 @@ function takeKeys(term: Terminal, parent: HTMLElement): { ownerOf: (e: KeyboardE
 }
 
 /**
- * Sends text that comes without a key: dictation, the emoji picker, a replacement. ghostty-web cancels it all. Text an
- * input method composes comes to ghostty-web when it is done (compositionend).
+ * Sends text that comes without a key: dictation, the emoji picker, a replacement. ghostty-web cancels it all. Text
+ * with line breaks goes as a paste, so its lines wait for Return too. Text an input method composes comes to
+ * ghostty-web when it is done (compositionend).
  */
 function takeInsertedText(term: Terminal, parent: HTMLElement): void {
   const insert = (e: InputEvent) => {
     if (e.isComposing || (e.inputType !== 'insertText' && e.inputType !== 'insertReplacementText')) return;
     const text = pastedText(e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
-    if (text) term.input(text, true);
+    if (text.includes('\n')) term.paste(text);
+    else if (text) term.input(text, true);
   };
   parent.addEventListener('beforeinput', insert, { capture: true });
 }
