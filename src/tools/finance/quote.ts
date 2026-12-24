@@ -12,7 +12,7 @@ import {
 } from '../../interaction/finance';
 import { plainLabel } from '../../interaction/plainline';
 import { defineTool, traitsFor } from '../registry';
-import { withSymbol } from './symbols';
+import { looksLikeSymbol, withSymbol } from './symbols';
 import { currencyWords, FINANCE_CARD_LINE, priceTime, signedPercent } from './text';
 import { fetchChart, SymbolNotFound } from './yahoo';
 
@@ -124,12 +124,56 @@ async function fetchQuotes(names: string[], ranges: readonly FinanceRange[], sig
     else if (!quotes.has(r.value.symbol)) quotes.set(r.value.symbol, r.value);
   });
   if (!quotes.size) throw new Error([...new Set(failures.map((f) => f.error.message))].join('\n'));
-  // A symbol that was not found is named in its own error; any other failure is Yahoo's and needs the name.
+  // A not-found error already names what was asked for; any other failure is Yahoo's and needs the name.
   const problems = failures.map(({ name, error }) =>
     error instanceof SymbolNotFound ? error.message : `${plainLabel(name, FINANCE_MAX_NAME)}: ${error.message}`,
   );
   return { quotes: [...quotes.values()], problems };
 }
+
+/** A piece that is only the kind of company, without its dots: the "Inc." of "Tesla, Inc.". */
+const COMPANY_SUFFIX =
+  /^(?:inc|incorporated|corp|corporation|co|company|ltd|limited|llc|lp|llp|plc|nv|bv|sa|spa|ag|se|ab|asa|oyj|kgaa|gmbh)$/i;
+/** Suffixes that are tickers too (Seabridge, First Majestic, Sea, AllianceBernstein) when written as one. */
+const TICKER_SUFFIX = /^(?:SA|AG|SE|AB)$/;
+
+/**
+ * The names in a comma-separated list. A company's full name has a comma of its own, and the model copies it from this
+ * tool's text, so "Tesla, Inc." is put back together as one name. "NVDA, SE" stays two: both are written as tickers.
+ */
+function namesIn(symbols: string): string[] {
+  const names: string[] = [];
+  for (const piece of symbols.split(',').map((p) => p.trim())) {
+    const before = names.at(-1);
+    const isTicker = before !== undefined && looksLikeSymbol(before) && TICKER_SUFFIX.test(piece);
+    if (before !== undefined && !isTicker && COMPANY_SUFFIX.test(piece.replaceAll('.', '')))
+      names[names.length - 1] = `${before}, ${piece}`;
+    else if (piece) names.push(piece);
+  }
+  return names;
+}
+
+/**
+ * The quotes for `names`. One symbol gets every range the card switches between. A comparison has one chart, so its
+ * other ranges would be up to sixteen requests for nothing. Whether two names are one symbol ("AAPL, apple", "NVDA,
+ * NVIDIA") is known only once they are fetched, so that one gets its other ranges after, or goes without if they fail.
+ */
+async function quotesFor(names: string[], range: FinanceRange, signal: AbortSignal) {
+  const others = CARD_RANGES.filter((r) => r !== range);
+  // The day first, whether or not it was asked for: the first range that comes back gives yesterday's close.
+  if (names.length === 1) return fetchQuotes(names, range === '1d' ? CARD_RANGES : [...others, range], signal);
+  const { quotes, problems } = await fetchQuotes(names, [range], signal);
+  if (quotes.length > 1 || problems.length) return { quotes, problems };
+  const [only] = quotes;
+  const more = await fetchQuote(only.symbol, others, signal).catch(() => undefined);
+  signal.throwIfAborted();
+  if (!more) return { quotes, problems };
+  return { quotes: [{ ...(range === '1d' ? only : more), series: [...only.series, ...more.series] }], problems };
+}
+
+/** A list the model sent as an array, `["NVDA", "AMD"]`, as the one string the schema asks for. */
+const joinNames = (v: unknown): unknown =>
+  Array.isArray(v) && v.every((name) => typeof name === 'string') ? v.join(', ') : v;
 
 /** `quote`: the price now and its history for one symbol, or up to four compared. */
 export const quoteTool = defineTool({
@@ -137,7 +181,11 @@ export const quoteTool = defineTool({
   description:
     'Live price and price history for a stock, commodity, currency, crypto or market index, or a comparison of up to four. Pass each name as the user said it ("apple", "gold", "EUR/USD"): do not make up a ticker.',
   schema: z.object({
-    symbols: z.string().describe('One to four names or tickers, separated by commas: "apple" or "NVDA, AMD"'),
+    // Not fixArgs, which runs only on arguments the schema has already accepted.
+    symbols: z.preprocess(
+      joinNames,
+      z.string().describe('One to four names or tickers, separated by commas: "apple" or "NVDA, AMD"'),
+    ),
     range: z
       .enum(FINANCE_RANGES)
       .optional()
@@ -149,15 +197,10 @@ export const quoteTool = defineTool({
   traits: traitsFor({}),
   label: (a) => `${a.symbols}${a.range && a.range !== '1d' ? ` · ${a.range}` : ''}`,
   async run({ symbols, range = '1d' }, ctx) {
-    const asked = symbols
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean);
+    const asked = namesIn(symbols);
     if (!asked.length) throw new Error('No symbol given. Pass a name or ticker in symbols, like "apple".');
     const names = asked.slice(0, FINANCE_MAX_QUOTES);
-    // A comparison has one chart, so the other ranges would be up to sixteen requests for nothing.
-    const ranges = names.length === 1 ? [...new Set([...CARD_RANGES, range])] : [range];
-    const { quotes, problems } = await fetchQuotes(names, ranges, ctx.signal);
+    const { quotes, problems } = await quotesFor(names, range, ctx.signal);
     const lines = [...quotes.map((q) => quoteText(q, range)), ...problems];
     if (asked.length > names.length) lines.push(`Only the first ${FINANCE_MAX_QUOTES} were looked up.`);
     const finance = buildQuoteDisplay({ at: Date.now(), range, quotes });

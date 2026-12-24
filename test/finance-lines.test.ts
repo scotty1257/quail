@@ -386,6 +386,15 @@ describe('for a screen reader', () => {
     ]);
   });
 
+  it("says a day's own low and high, as the answer does, not those of its closes", () => {
+    const range = (change: Partial<Quote>, r: FinanceRange = '1d') => lines(quote(change, r), 200, true)[2];
+    const day = { dayLow: 339.5, dayHigh: 344.75 };
+    expect(range(day)).toBe('Last session: from a low of 339.50 to a high of 344.75.');
+    expect(range({ ...day, series: [] })).toBe('Last session: from a low of 339.50 to a high of 344.75.');
+    expect(range({ dayLow: 339.5 })).toBe('Last session: from a low of 340.00 to a high of 344.00.');
+    expect(range(day, '1y')).toBe('Over 1 year: from a low of 250.00 to a high of 342.43.');
+  });
+
   it('says a longer range as a sentence would', () => {
     const said = lines(quote({}, '1y'), 200, true);
     expect(said[1]).toBe('Up 92.43 (+36.97%) over 1 year.');

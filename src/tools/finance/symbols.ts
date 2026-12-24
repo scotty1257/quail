@@ -97,18 +97,24 @@ export async function resolveSymbol(text: string, signal: AbortSignal): Promise<
 /**
  * What `fetchFor` gives for the symbol a name means. A company name in capitals ("NVIDIA") is taken for a symbol, so
  * when Yahoo has none by that name it is searched for, once. Only text taken as typed is: "GOLD" stays the metal, and
- * never becomes the company called Gold.com.
+ * never becomes the company called Gold.com. When there is no price either way, the error names the text that was
+ * asked for, and the symbol tried when that is another: the user never said "GC=F".
  */
 export async function withSymbol<T>(
   text: string,
   signal: AbortSignal,
   fetchFor: (symbol: string) => Promise<T>,
 ): Promise<T> {
+  const asked = text.trim();
   const symbol = await resolveSymbol(text, signal);
+  const fetchNamed = (tried: string) =>
+    fetchFor(tried).catch((error: unknown) => {
+      throw error instanceof SymbolNotFound && tried !== asked ? new SymbolNotFound(asked, tried) : error;
+    });
   try {
-    return await fetchFor(symbol);
+    return await fetchNamed(symbol);
   } catch (error) {
-    if (!(error instanceof SymbolNotFound) || symbol !== text.trim()) throw error;
-    return fetchFor(await searchSymbol(symbol, signal));
+    if (!(error instanceof SymbolNotFound) || symbol !== asked) throw error;
+    return fetchNamed(await searchSymbol(symbol, signal));
   }
 }

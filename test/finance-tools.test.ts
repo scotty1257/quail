@@ -5,7 +5,7 @@ import type { QuoteDisplay } from '../src/interaction/finance';
 import { toolsFor } from '../src/modes';
 import { financeTools } from '../src/tools/finance';
 import { resetYahooSession } from '../src/tools/finance/yahoo';
-import { parseArgs, type ToolResult } from '../src/tools/registry';
+import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import { chartReply, FakeYahoo, financeFixture, type Json } from './fake-yahoo';
 import { toolCtx } from './helpers';
 
@@ -176,7 +176,7 @@ describe('quote, finding the symbol', () => {
   });
 
   it('never searches for a name quail knows, even when Yahoo has no such symbol', async () => {
-    await expect(quote('GOLD')).rejects.toThrow('No market symbol found for "GC=F". Try the ticker.');
+    await expect(quote('GOLD')).rejects.toThrow('No market symbol found for "GOLD" (tried GC=F). Try the ticker.');
     expect(yahoo.searched).toEqual([]);
   });
 
@@ -191,6 +191,17 @@ describe('quote, finding the symbol', () => {
   it('is an error with no card when nothing is found', async () => {
     await expect(quote('notathing')).rejects.toThrow('No market symbol found for "notathing". Try the ticker.');
     await expect(quote('NOTATHING')).rejects.toThrow('No market symbol found for "NOTATHING". Try the ticker.');
+  });
+
+  it('names what was asked for, and the symbol tried when that is another', async () => {
+    const message = (name: string, tried: string) =>
+      `No market symbol found for "${name}" (tried ${tried}). Try the ticker.`;
+    await expect(quote('gold')).rejects.toThrow(message('gold', 'GC=F'));
+    yahoo.charts.AAPL = 404;
+    await expect(quote('apple')).rejects.toThrow(message('apple', 'AAPL'));
+    await expect(quote('AAPL')).rejects.toThrow('No market symbol found for "AAPL". Try the ticker.');
+    yahoo.charts.NVDA = chartReply(NVDA);
+    expect((await quote('NVDA, gold')).output).toContain(`\n${message('gold', 'GC=F')}\n`);
   });
 
   it('asks for a name when there is none', async () => {
@@ -274,6 +285,61 @@ describe('quote, a comparison', () => {
   it('shows a symbol named twice once', async () => {
     expect(quotesOf(await quote('AAPL, apple')).map((q) => q.symbol)).toEqual(['AAPL']);
   });
+
+  it('gives one symbol named twice every range, as if it were named once', async () => {
+    yahoo.charts.NVDA = chartReply(NVDA);
+    yahoo.searches.NVIDIA = financeFixture('search-nvidia');
+    for (const [names, range] of [
+      ['AAPL, apple', '1d'],
+      ['NVDA, NVIDIA', '6mo'],
+    ]) {
+      const [only, ...others] = quotesOf(await quote(names, range));
+      expect(others).toEqual([]);
+      expect(only.series.map((s) => s.range).sort()).toEqual([...new Set(['1d', '1mo', '1y', '5y', range])].sort());
+    }
+  });
+
+  it('keeps the one quote it has when the other ranges cannot be had', async () => {
+    let asked = 0;
+    yahoo.charts.AAPL = () => (++asked > 2 ? 429 : chartReply());
+    const result = await quote('AAPL, apple');
+    expect(quotesOf(result)[0].series.map((s) => s.range)).toEqual(['1d']);
+  });
+});
+
+describe("quote, a company's full name", () => {
+  beforeEach(() => {
+    const found = (symbol: string) => ({ quotes: [{ symbol, quoteType: 'EQUITY' }] });
+    yahoo.searches['Tesla, Inc.'] = found('TSLA');
+    yahoo.searches['Toyota Motor Co., Ltd.'] = found('TM');
+    for (const symbol of ['TSLA', 'TM', 'AMD', 'NVDA', 'SE']) yahoo.charts[symbol] = chartReply({ symbol });
+  });
+
+  it('is one symbol, with every range', async () => {
+    const result = await quote('Tesla, Inc.');
+    expect(yahoo.searched).toEqual(['Tesla, Inc.']);
+    expect(yahoo.chartsAsked.sort()).toEqual(['TSLA 1d', 'TSLA 1mo', 'TSLA 1y', 'TSLA 5y']);
+    expect(quotesOf(result)).toHaveLength(1);
+    expect(result.output).not.toContain('No market symbol');
+  });
+
+  it('is one of two beside another, and does not count towards the four', async () => {
+    const symbols = async (names: string) => quotesOf(await quote(names)).map((q) => q.symbol);
+    expect(await symbols('Tesla, Inc., AMD')).toEqual(['TSLA', 'AMD']);
+    expect(await symbols('Toyota Motor Co., Ltd., Tesla, Inc., AMD, NVDA')).toEqual(['TM', 'TSLA', 'AMD', 'NVDA']);
+  });
+
+  it.each(['inc', 'INC.', 'Corp', 'Co.', 'Ltd', 'LLC', 'plc', 'N.V.', 'S.A.', 'AG', 'SE'])(
+    'keeps "%s" with the name before it',
+    async (suffix) => {
+      yahoo.searches[`Tesla, ${suffix}`] = yahoo.searches['Tesla, Inc.'];
+      expect(quotesOf(await quote(`Tesla, ${suffix}`)).map((q) => q.symbol)).toEqual(['TSLA']);
+    },
+  );
+
+  it('takes a suffix that is also a ticker for one after another ticker', async () => {
+    expect(quotesOf(await quote('NVDA, SE')).map((q) => q.symbol)).toEqual(['NVDA', 'SE']);
+  });
 });
 
 describe('company', () => {
@@ -283,6 +349,7 @@ describe('company', () => {
       [
         'Apple Inc. (AAPL), NasdaqGS. Technology, Consumer Electronics.',
         'Yahoo Finance describes it as: "Apple Inc. designs, manufactures, and markets smartphones, personal computers, tablets, wearables, and accessories."',
+        'Employees: 167,000',
         'Share price: 342.43 USD',
         'Market cap: 4.98T USD',
         'P/E: 38.18',
@@ -406,6 +473,16 @@ describe('the finance tools as the model and the owner meet them', () => {
     expect(parseArgs(toolNamed('quote'), { symbols: 'apple' })).toEqual({ ok: true, args: { symbols: 'apple' } });
     expect(parseArgs(toolNamed('quote'), { symbols: 'apple', range: null })).toMatchObject({ ok: true });
     expect(parseArgs(toolNamed('quote'), { symbols: 'apple', range: '3 weeks' })).toMatchObject({ ok: false });
+  });
+
+  it('take a list of names as a list of names in one string, and the schema still says string', () => {
+    const parsed = (symbols: unknown) => parseArgs(toolNamed('quote'), { symbols });
+    expect(parsed(['NVDA', 'AMD'])).toEqual({ ok: true, args: { symbols: 'NVDA, AMD' } });
+    expect(parsed(['NVDA', 7])).toMatchObject({ ok: false });
+    expect(parsed(undefined)).toMatchObject({ ok: false });
+    const { parameters } = toOllamaTool(toolNamed('quote')).function;
+    expect(parameters?.properties?.symbols.type).toBe('string');
+    expect(parameters?.required).toEqual(['symbols']);
   });
 
   it('have a name on the row and words for what a session answer allows', () => {

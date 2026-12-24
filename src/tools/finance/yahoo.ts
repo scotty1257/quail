@@ -71,8 +71,13 @@ const unreadable = () => new Error('Yahoo Finance sent an answer quail could not
 
 /** Yahoo has nothing by this name or symbol. Its own class, so a tool can search for text it had taken as a symbol. */
 export class SymbolNotFound extends Error {
-  constructor(readonly text: string) {
-    super(`No market symbol found for "${plainLabel(text, FINANCE_MAX_NAME)}". Try the ticker.`);
+  constructor(
+    readonly text: string,
+    /** The symbol the text was taken to mean, when that is another. */
+    tried?: string,
+  ) {
+    const label = plainLabel(text, FINANCE_MAX_NAME);
+    super(`No market symbol found for "${label}"${tried ? ` (tried ${tried})` : ''}. Try the ticker.`);
     this.name = 'SymbolNotFound';
   }
 }

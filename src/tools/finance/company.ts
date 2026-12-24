@@ -95,6 +95,7 @@ function companyLines(d: Company): string[] {
   return [
     `${d.name} (${d.symbol}), ${d.exchange}.${field ? ` ${field}.` : ''}`,
     ...(about ? [`Yahoo Finance describes it as: "${about}"`] : []),
+    ...(d.employees === undefined ? [] : [`Employees: ${formatPrice(d.employees, 0)}`]),
     ...factLines(d),
     ...d.years.map(
       (y) => `${y.label}: revenue ${formatBig(y.revenue)}${unit}, earnings ${formatBig(y.earnings)}${unit}`,

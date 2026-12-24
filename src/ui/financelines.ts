@@ -255,19 +255,23 @@ function quoteLines(q: Quote, range: FinanceRange, width: number): FinanceLine[]
   ];
 }
 
+/** The lowest and highest price of a range: the day's own on `1d`, as the model's text gives them, else its closes'. */
+function lowAndHigh(q: Quote, range: FinanceRange): { low: number; high: number } | undefined {
+  if (range === '1d' && q.dayLow !== undefined && q.dayHigh !== undefined) return { low: q.dayLow, high: q.dayHigh };
+  const closes = closesOf(q, range);
+  return closes.length ? { low: Math.min(...closes), high: Math.max(...closes) } : undefined;
+}
+
 function quoteSentences(q: Quote, range: FinanceRange): string[] {
   const change = rangeChange(q, range);
   const when = spokenRange(range, [q]);
-  const closes = closesOf(q, range);
+  const ends = lowAndHigh(q, range);
   const price = (n: number) => formatPrice(n, q.decimals);
   const sentences = [
     `${q.name} (${q.symbol}), ${q.exchange}, ${STATE_WORD[q.state]}: ${priceOf(q)}.`,
     change ? changeSentence(change.abs, change.pct, q.decimals, when) : `${noChange(range)}.`,
   ];
-  if (closes.length)
-    sentences.push(
-      `${capitalized(when)}: from a low of ${price(Math.min(...closes))} to a high of ${price(Math.max(...closes))}.`,
-    );
+  if (ends) sentences.push(`${capitalized(when)}: from a low of ${price(ends.low)} to a high of ${price(ends.high)}.`);
   sentences.push(...yearSentence(yearRange(q.price, q.decimals, q.yearLow, q.yearHigh)));
   return sentences;
 }
