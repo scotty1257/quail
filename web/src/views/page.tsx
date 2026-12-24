@@ -385,23 +385,24 @@ export const TYPED_SINCE_TEXT = 'Saved, but not what you typed since. Press Save
 /**
  * Keeps what is typed in a form while its save is out, which closing the form on the answer would throw away. `held`
  * is what the form holds. `sent` is called as a save starts; what it returns is called once that save worked, and
- * closes the form only if it still holds what was sent. If not, `typedSince` is true until the next save or `reset`,
- * which a form that opens again calls.
+ * closes the form only if it still holds what was sent. If not, `typedSince` is true while the form holds something
+ * else, until the next save or `reset`, which a form that opens again calls.
  */
 export function useTypedSince(held: string): {
   typedSince: boolean;
   sent: () => (close: () => void) => void;
   reset: () => void;
 } {
-  const [typedSince, setTypedSince] = useState(false);
+  /** What was sent, once that was saved and the form held something else. */
+  const [saved, setSaved] = useState<string>();
   const latest = useRef(held);
   latest.current = held;
-  const reset = () => setTypedSince(false);
+  const reset = () => setSaved(undefined);
   const sent = () => {
     reset();
-    return (close: () => void) => (latest.current === held ? close() : setTypedSince(true));
+    return (close: () => void) => (latest.current === held ? close() : setSaved(held));
   };
-  return { typedSince, sent, reset };
+  return { typedSince: saved !== undefined && saved !== held, sent, reset };
 }
 
 /**

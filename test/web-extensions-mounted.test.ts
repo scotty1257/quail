@@ -583,6 +583,42 @@ describe('words typed while a save is out', () => {
     expect(page.node.querySelector('form')).toBeNull();
   });
 
+  it('are not called unsaved once they are typed back', async () => {
+    const page = await slow('extensions.skill.save');
+    await press(buttonNamed(page.node, 'Add a skill'));
+    await type(page.node, 'Name', 'pdf-tools');
+    await type(page.node, 'Description', 'Read PDFs');
+    await pressSave(page.node);
+    await type(page.node, 'Description', 'Read PDFs well');
+    await page.answer();
+    expect(page.node.textContent).toContain(TYPED_SINCE_TEXT);
+    await type(page.node, 'Description', 'Read PDFs');
+    expect(page.node.textContent).not.toContain(TYPED_SINCE_TEXT);
+  });
+
+  it('go into the item the form made under an earlier name too', async () => {
+    const page = await slow('extensions.skill.save');
+    await press(buttonNamed(page.node, 'Add a skill'));
+    await type(page.node, 'Name', 'one');
+    await type(page.node, 'Description', 'Read PDFs');
+    await pressSave(page.node);
+    await type(page.node, 'Name', 'two');
+    await page.answer();
+    await act(async () => {
+      buttonNamed(page.node, 'Save').closest('form')?.dispatchEvent(new FakeEvent('submit'));
+      const name = fieldNamed(page.node, 'Name');
+      name.value = 'one';
+      name.dispatchEvent(new FakeEvent('input'));
+    });
+    await settle();
+    await pressSave(page.node);
+    expect(page.saves().map(({ name, create }) => [name, create])).toEqual([
+      ['one', true],
+      ['two', true],
+      ['one', false],
+    ]);
+  });
+
   it('do not keep the form when they were taken back', async () => {
     const page = await slow('extensions.skill.save');
     await press(buttonNamed(page.node, 'Add a skill'));

@@ -76,10 +76,10 @@ function useSave<Draft extends { name: string }, Item>(
   const name = draft.name.trim();
   const latestName = useRef(name);
   latestName.current = name;
-  /** The name the new item was saved under, once it was: the ref for the answers still to come. */
-  const [savedAs, setSavedAs] = useState<string>();
-  const made = useRef<string>(undefined);
-  const creating = create && savedAs !== name;
+  /** The names the form's new item was saved under, the last one last: the ref for the answers still to come. */
+  const [names, setNames] = useState<readonly string[]>([]);
+  const made = useRef(names);
+  const creating = create && !names.includes(name);
   // Cancelled while it waits, the form must not close the one opened after it.
   const isOpen = useRef(false);
   useEffect(() => {
@@ -108,14 +108,14 @@ function useSave<Draft extends { name: string }, Item>(
       if (!isOpen.current) return;
       setError(undefined);
       if (create) {
-        made.current = name;
-        setSavedAs(name);
+        made.current = [...made.current.filter((n) => n !== name), name];
+        setNames(made.current);
       }
       closeUnlessTyped(onClose);
     };
     const stayOpen = (e: Error) => {
       // Refused because an earlier save made the item after all, which the form has said.
-      const isMade = creating && made.current === name;
+      const isMade = creating && made.current.includes(name);
       if (nth === saves.current && !isMade) setError(e.message);
     };
     setError(undefined);
@@ -129,8 +129,10 @@ function useSave<Draft extends { name: string }, Item>(
     saves.current += 1;
     setError(problem);
   };
-  const renamed = creating && savedAs !== undefined;
-  const again = renamed ? `Saved as ${savedAs}. Press Save again to add it under the new name too.` : TYPED_SINCE_TEXT;
+  const renamed = creating && names.length > 0;
+  const again = renamed
+    ? `Saved as ${names.at(-1)}. Press Save again to add it under the new name too.`
+    : TYPED_SINCE_TEXT;
   return { error, setError, saving, creating, unsaved: typedSince ? again : undefined, save, refuse };
 }
 
