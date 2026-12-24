@@ -583,6 +583,13 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - An old conversation that used an MCP file server asks before network calls when you reopen it, even if that server is off. Long conversations also reopen faster.
 - A call quail refused, stopped or you declined reads the same live and when you reopen the conversation. On the page it shows as failed, with the reason, while the turn runs.
 - A reopened edit no longer looks failed because its output was shortened, a file read again under another tool name isn't sent twice, and a shared or exported conversation names the tool that ran.
+- Saving a fact in Memory no longer overwrites a change made on another device: the form shows what the fact says now, and a second Save replaces it. If the fact was forgotten meanwhile, your text stays and can be saved as a new fact.
+- Search finds accented words and names whichever way their letters were stored, and quail no longer remembers the same fact twice because of it.
+- Searching thousands of long conversations no longer holds up an answer that is streaming.
+- Dismissing the error for a refused folder name goes to the folder name, and the keyboard keeps its place among the messages when another device deletes one.
+- In a document's window, Retry, Cancel, Save anyway and Reload from disk return the keyboard to the editor.
+- `/say` in the app and on quail web turns reading aloud on or off on the device you type it on, and says so when Quail can't speak yet.
+- Health on quail web names steps that work there: a secret or a config.toml line on the server, or a setting on the page. The page is headed "Health" in the app and on quail web.
 
 ## [0.4.0] - 2026-12-11
 
