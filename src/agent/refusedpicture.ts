@@ -1,6 +1,6 @@
 import type { Message } from 'ollama';
 import { replyShown } from '../interaction/strip';
-import { BackendError, isContextOverflow } from '../llm/backend';
+import { BackendError, contextOverflow } from '../llm/backend';
 import type { StoredMessage } from './request';
 
 /*
@@ -76,7 +76,7 @@ function namesPicture(message: string): boolean {
  * names no picture (a parameter, a full context) is taken at its word.
  */
 export function pictureFault(e: unknown): PictureFault | undefined {
-  if (!(e instanceof BackendError) || isContextOverflow(e.message)) return undefined;
+  if (!(e instanceof BackendError) || contextOverflow(e.message)) return undefined;
   if (e.kind !== 'bad_request' && e.kind !== 'server' && e.kind !== 'model_not_found') return undefined;
   if (namesPicture(e.message)) return 'refused';
   return e.status !== undefined && AT_FAULT.has(e.status) && givesNoReason(e.message) ? 'unexplained' : undefined;

@@ -92,6 +92,11 @@ export class TurnState {
   badToolCallRetried = false;
   /** Times this step was asked again after a hosted provider's 429, 5xx or dropped connection; reset when a step finishes. */
   hostedRetries = 0;
+  /**
+   * The conversation's generation when the server last refused this step's request as longer than the context window;
+   * unset when a step finishes. The same one refused again means there was no more room to make.
+   */
+  refusedAt?: number;
   /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
   pendingEscalation?: string;
   /**

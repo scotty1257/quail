@@ -142,7 +142,7 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
 
   it('does not end the turn when a compaction reply is cut off: the conversation stays as it was', async () => {
     const s = await session({
-      context: { default: 6000 },
+      context: { default: 8000 },
       watchdog: { requestSec: 0, maxTokens: 1000 },
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
     });

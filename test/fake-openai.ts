@@ -60,6 +60,17 @@ export class FakeOpenAI {
    * restores need one, as llama-server's do.
    */
   slotSavePath?: string;
+  /** Answer some chat requests without consuming the script (a summary, say). */
+  responder?: (body: Record<string, unknown>) => Reply | undefined;
+  /**
+   * The context window in tokens: a prompt that fills it is refused with llama-server's 400, and counted in
+   * `refused`. `namesSizes` false leaves the counts out of the message, as older builds do.
+   */
+  window?: number;
+  namesSizes = true;
+  refused = 0;
+  /** Characters the server counts to a token; fewer than 4 stand for dense text that quail underestimates. */
+  charsPerToken = 4;
   /** Every POST /slots/<id>?action=… in order: the slot, the action, the body and how many chats came before it. */
   slotActions: { slot: string; action: string; body: Record<string, unknown>; chatsBefore: number }[] = [];
   /** Answer every slot action with this status and message (the server's 400 or 501), instead of doing it. */
@@ -122,7 +133,15 @@ export class FakeOpenAI {
         if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
         this.requests.push(body);
         this.headers.push(req.headers);
-        const r = this.script.shift() ?? { content: 'done' };
+        const size = Math.ceil(FakeOpenAI.render(body).length / this.charsPerToken);
+        if (this.window && size >= this.window) {
+          this.refused++;
+          const message = this.namesSizes
+            ? `request (${size} tokens) exceeds the available context size (${this.window} tokens), try increasing it`
+            : 'the request exceeds the available context size. try increasing the context size or enable context shift';
+          return json(400, { error: { code: 400, message, type: 'exceed_context_size_error' } });
+        }
+        const r = this.responder?.(body) ?? this.script.shift() ?? { content: 'done' };
         if (r.error) return json(r.error.status, { error: { message: r.error.message } });
         if (r.dropConnection) return req.socket.destroy();
         res.on('close', () => {
@@ -195,8 +214,8 @@ export class FakeOpenAI {
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
           common++;
         this.lastPrompt = prompt;
-        const promptTokens = r.promptTokens ?? Math.ceil(prompt.length / 4);
-        const cached = Math.min(Math.floor(common / 4), promptTokens);
+        const promptTokens = r.promptTokens ?? Math.ceil(prompt.length / this.charsPerToken);
+        const cached = Math.min(Math.floor(common / this.charsPerToken), promptTokens);
         const decodeTokens = r.decodeTokens ?? 10;
         if (this.flavor === 'llama')
           send({
@@ -332,6 +351,11 @@ export class FakeOpenAI {
 
   reset() {
     this.script = [];
+    this.responder = undefined;
+    this.window = undefined;
+    this.namesSizes = true;
+    this.refused = 0;
+    this.charsPerToken = 4;
     this.slotActions = [];
     this.slotError = undefined;
     this.requests = [];

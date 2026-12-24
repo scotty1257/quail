@@ -10,6 +10,7 @@ import {
   type Capabilities,
   type ChatRequest,
   connectCode,
+  contextOverflow,
   isAbort,
   isBadToolCall,
   NO_CAPS,
@@ -103,7 +104,10 @@ export function mapOllamaError(e: unknown, host: string): Error {
   if (/not found/i.test(msg) && /model/i.test(msg))
     return new BackendError(`${msg} — ${advice('ollamaModel')}`, 'model_not_found', status);
   if (isBadToolCall(msg, status)) return new BackendError(msg, 'bad_tool_call', status);
-  return new BackendError(msg, status && status < 500 ? 'bad_request' : 'server', status);
+  const overflow = contextOverflow(msg);
+  return new BackendError(msg, overflow || (status && status < 500) ? 'bad_request' : 'server', status, undefined, {
+    overflow,
+  });
 }
 
 /**

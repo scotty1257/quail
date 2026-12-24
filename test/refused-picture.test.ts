@@ -12,7 +12,7 @@ import {
 import type { StoredMessage } from '../src/agent/request';
 import { userTurns } from '../src/agent/revise';
 import { type Config, DEFAULTS } from '../src/config';
-import { BackendError, isContextOverflow } from '../src/llm/backend';
+import { BackendError, contextOverflow } from '../src/llm/backend';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import { createSession } from '../src/modes';
 import { FakeOpenAI } from './fake-openai';
@@ -300,13 +300,12 @@ describe('what a refusal says about the pictures', () => {
     'input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000',
     'Please reduce the length of the messages or completion.',
   ])('knows a full context: %s', (message) => {
-    expect(isContextOverflow(message)).toBe(true);
+    expect(contextOverflow(message)).toBeDefined();
   });
 
   it('does not take a reply limit for one', () => {
-    expect(isContextOverflow('max_tokens is too large: 5000. This model supports at most 4096 completion tokens')).toBe(
-      false,
-    );
+    const message = 'max_tokens is too large: 5000. This model supports at most 4096 completion tokens';
+    expect(contextOverflow(message)).toBeUndefined();
   });
 });
 

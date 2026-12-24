@@ -143,24 +143,71 @@ export type BackendErrorKind =
   | 'no_think' // the model doesn't support thinking
   | 'no_tools' // the model doesn't support tools
   | 'auth'
-  | 'bad_request' // includes a prompt longer than the model's context window
+  | 'bad_request' // includes a prompt longer than the model's context window (BackendError.overflow)
   | 'rate_limit' // the provider answered 429: wait, or check the plan's limits
   | 'truncated' // the stream ended before the reply finished: worth one retry
   | 'timeout' // the server was reachable, or might be, but didn't answer in time
   | 'bad_tool_call' // the server's own parser rejected the model's tool call: worth one retry
   | 'server';
 
+/** What a server said about a request it refused as longer than the model's context window, as far as it said it. */
+export interface ContextOverflow {
+  /** The request's size in tokens, as the server counted it. */
+  tokens?: number;
+  /** The window it has. */
+  window?: number;
+}
+
 export class BackendError extends Error {
+  /** Set when the server refused the request for being longer than the model's context window. */
+  readonly overflow?: ContextOverflow;
+
   constructor(
     message: string,
     readonly kind: BackendErrorKind,
     readonly status?: number,
     /** Why the connection failed, as Node names it (ECONNREFUSED, ECONNRESET…), when that is what went wrong. */
     readonly code?: string,
+    detail: { overflow?: ContextOverflow } = {},
   ) {
     super(message);
     this.name = 'BackendError';
+    this.overflow = detail.overflow;
   }
+}
+
+/** The refusal of a request longer than the context window that `e` is, or undefined when it is anything else. */
+export function overflowOf(e: unknown): ContextOverflow | undefined {
+  return e instanceof BackendError ? e.overflow : undefined;
+}
+
+const NAMES_CONTEXT =
+  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|prompt is too long|input token count|reduce the length of the messages/i;
+const SAYS_EXCEEDED = /exceed|too (?:long|large|many)|maximum|longer than|reduce/i;
+
+/**
+ * Reads an error message as a refusal of a request longer than the context window, with the sizes it names; undefined
+ * when it is about something else. The wordings: llama-server "request (135190 tokens) exceeds the available context
+ * size (131072 tokens)"; OpenAI, vLLM and OpenRouter "maximum context length is 32768 tokens. However, you requested
+ * about 40000 tokens" or "your messages resulted in 40000 tokens"; Anthropic "prompt is too long: 210000 tokens >
+ * 200000 maximum"; Gemini "input token count (1200000) exceeds the maximum number of tokens allowed (1048576)"; xAI
+ * "maximum prompt length is 131072 but the request contains 537812 tokens"; Groq "reduce the length of the messages".
+ * A limit on the reply ("max_tokens is too large") is none.
+ */
+export function contextOverflow(message: string): ContextOverflow | undefined {
+  if (!NAMES_CONTEXT.test(message) || !SAYS_EXCEEDED.test(message)) return undefined;
+  const count = (pattern: RegExp) => {
+    const n = Number(pattern.exec(message)?.[1].replaceAll(',', ''));
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  };
+  return {
+    tokens: count(
+      /(?:request \(|resulted in |requested (?:about )?|too long: |token count \(|request contains )(\d[\d,]*)/i,
+    ),
+    window: count(
+      /(?:(?:context|prompt) (?:length|window|size) (?:is |of |\()|tokens > |tokens allowed \()(\d[\d,]*)/i,
+    ),
+  };
 }
 
 /** The code of a failed fetch, which keeps it in its cause: 'ECONNREFUSED' when nothing listens at the address. */
@@ -204,17 +251,6 @@ export function isBadToolCall(message: string, status?: number): boolean {
   if (status !== undefined && status < 500) return false;
   return BAD_TOOL_CALL.test(message);
 }
-
-/**
- * OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size",
- * Gemini "input token count (N) exceeds the maximum number of tokens allowed", xAI "maximum prompt length is N", Groq
- * "reduce the length of the messages". Not a limit on the reply ("max_tokens is too large").
- */
-const CONTEXT_OVERFLOW =
-  /context (?:length|window|size|limit)|maximum (?:context|prompt length)|prompt is too long|input token count|reduce the length of the messages/i;
-
-/** Whether a server's 4xx says the conversation is longer than the model's context window. */
-export const isContextOverflow = (message: string): boolean => CONTEXT_OVERFLOW.test(message);
 
 /** undici's error codes for the timeouts Node's fetch applies on its own; none of them can be set per request. */
 const CONNECT_TIMEOUTS = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT']);

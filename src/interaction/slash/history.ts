@@ -17,7 +17,7 @@ export async function cmdCompact(ctx: CommandContext) {
   const stopped = () => host.notice('Stopped the summary, so the conversation is unchanged.', 'info');
   await host.working('compacting', async (signal) => {
     try {
-      const outcome = await host.session().compact(signal);
+      const outcome = await host.session().compact(signal, { tell: (text) => host.notice(text, 'warn') });
       if (signal.aborted && outcome !== 'compacted') return stopped();
       const { text, tone } = compactNotice(outcome);
       host.notice(text, tone);

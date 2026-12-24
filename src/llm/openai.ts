@@ -8,11 +8,12 @@ import {
   type BackendEvent,
   type Capabilities,
   type ChatRequest,
+  type ContextOverflow,
   connectCode,
+  contextOverflow,
   type DraftedCall,
   isAbort,
   isBadToolCall,
-  isContextOverflow,
   NO_CAPS,
   reasoningShare,
   timeoutError,
@@ -28,7 +29,7 @@ import { blockGoesOn, endsReasoning, TextBefore, THINK_CLOSE, THINK_OPEN } from 
 
 /** @deprecated kept for callers that match on it; new code checks BackendError.kind. */
 class RemoteError extends BackendError {
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, detail: { overflow?: ContextOverflow } = {}) {
     super(
       message,
       status === 401 || status === 403
@@ -41,6 +42,8 @@ class RemoteError extends BackendError {
               ? 'bad_request'
               : 'server',
       status,
+      undefined,
+      detail,
     );
   }
 }
@@ -319,6 +322,12 @@ const NO_TOOLS =
  */
 const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|quota/i;
 
+/** The sizes llama-server puts beside the message of a refused request; builds that word it without them have these. */
+function overflowFields(error: unknown): ContextOverflow {
+  const { n_prompt_tokens: tokens, n_ctx: window } = (error ?? {}) as Record<string, unknown>;
+  return { ...(typeof tokens === 'number' ? { tokens } : {}), ...(typeof window === 'number' ? { window } : {}) };
+}
+
 /**
  * A reply that is a web page, as a proxy in front of the server sends for a 502 or 503. Its markup would otherwise be
  * pasted into the error, so fail() says what happened instead. Only the start is checked: a JSON or plain-text error
@@ -335,12 +344,14 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
       s,
     );
   let msg = body;
+  let sizes: ContextOverflow = {};
   try {
     // OpenAI: { error: { message } }; some servers { error: "…" } or { message }; NVIDIA NIM: { title, detail }.
     // Each field is checked to be a string: validation errors may carry a list or an object there instead.
     const j = JSON.parse(body) as { error?: { message?: unknown } | unknown; message?: unknown; detail?: unknown };
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
+    sizes = overflowFields(j.error);
   } catch {}
   if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — ${refusedKeyAdvice(r)}`;
   if (s === 429)
@@ -353,10 +364,11 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
   if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
-  if (s >= 400 && s < 500 && isContextOverflow(msg))
+  const overflow = s >= 400 && s < 500 ? contextOverflow(msg) : undefined;
+  if (overflow)
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
   if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
-  throw new RemoteError(text, s);
+  throw new RemoteError(text, s, overflow && { overflow: { ...overflow, ...sizes } });
 }
 
 /** llama-server's per-request counters (final chunk). */
@@ -529,6 +541,8 @@ export class OpenAIBackend implements Backend {
       };
       if (j.error) {
         const msg = j.error.message ?? 'stream error';
+        const overflow = contextOverflow(msg);
+        if (overflow) throw new RemoteError(`${r.provider}: ${msg}`, 400, { overflow });
         throw new BackendError(`${r.provider}: ${msg}`, isBadToolCall(msg) ? 'bad_tool_call' : 'server', 500);
       }
       if (j.usage) usage = { ...usage, ...j.usage };

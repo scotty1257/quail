@@ -1,5 +1,5 @@
 import type { Config } from '../config';
-import { BackendError } from '../llm/backend';
+import { BackendError, overflowOf } from '../llm/backend';
 import { remoteModel } from '../llm/providers';
 import { restartableServer } from './restart';
 import type { TurnState } from './turnstate';
@@ -11,10 +11,11 @@ import type { TurnState } from './turnstate';
  */
 
 /**
- * What a failed step does next: redo it ('cut_off', 'bad_tool_call', 'hosted_busy'), give the turn back to the model
- * it was handed over from ('hand_back') or restart the server (an Error).
+/**
+ * What a failed step does next: redo it ('cut_off', 'bad_tool_call', 'hosted_busy', or 'too_long' once there is room),
+ * give the turn back to the model it was handed over from ('hand_back') or restart the server (an Error).
  */
-export type StepFailure = 'cut_off' | 'bad_tool_call' | 'hosted_busy' | 'hand_back' | Error;
+export type StepFailure = 'cut_off' | 'bad_tool_call' | 'hosted_busy' | 'too_long' | 'hand_back' | Error;
 
 /**
  * How many times one step is asked again after a hosted provider fails it in a way that clears by itself. With the
@@ -60,9 +61,9 @@ export function hostedBusy(e: unknown, config: Config, model: string): boolean {
  * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
  * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
  * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429, 5xx or
- * dropped connection, asked again up to HOSTED_RETRIES times with a doubling wait. When none of that helps and the
- * request went to a heavy model the turn was handed to, the model it came from takes it back ('hand_back'). Anything
- * else is rethrown.
+ * dropped connection, asked again up to HOSTED_RETRIES times with a doubling wait. 'too_long' is a request refused as
+ * longer than the context window, redone after making room. When none of that helps and the request went to a heavy
+ * model the turn was handed to, the model it came from takes it back ('hand_back'). Anything else is rethrown.
  */
 export function stepFailure(
   e: unknown,
@@ -82,6 +83,7 @@ export function stepFailure(
       e.status,
     );
   }
+  if (overflowOf(e) && !signal.aborted) return 'too_long';
   if (hostedBusy(e, config, model) && !signal.aborted && state.hostedRetries < HOSTED_RETRIES) return 'hosted_busy';
   const restartable =
     !signal.aborted &&

@@ -3,7 +3,8 @@ import { LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { LEADING_PROJECT_FILES } from '../interaction/strip';
 import { estimateTokens } from '../llm/tokens';
-import { isHarnessMessage } from './kind';
+import { headText, tailText } from '../util/text';
+import { isHarnessMessage, kindOf } from './kind';
 import { type ReasoningReplay, unwrapCall } from './request';
 import { DIGEST_MARK, isCompacted, REMOVED_MARK, ranAs, ranTool } from './storedcall';
 
@@ -232,14 +233,17 @@ export function compactionPoint(budget: number, c: Config['compaction']): number
   return Number.isSafeInteger(point) && point > 0 ? point : undefined;
 }
 
-/** A message's size as the model will see it: thinking counts only when reasoning is replayed. */
-export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Message) => number {
+/**
+ * A message's size as the model will see it: thinking counts only when reasoning is replayed. `headroom` as in
+ * estimateTokens: left out, the size errs on the large side.
+ */
+export function messageTokens(model: string, reasoning: ReasoningReplay, headroom?: number): (m: Message) => number {
   return (m) =>
     estimateTokens(
       m.content +
         (reasoning === 'preserve' && m.thinking ? m.thinking : '') +
         (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
-      { model },
+      { model, headroom },
     );
 }
 
@@ -333,7 +337,119 @@ export function fitText(text: string, maxTokens: number, tokens: (t: string) => 
   const keep = Math.max(0, Math.floor(((text.length * maxTokens) / t) * 0.9));
   const head = Math.ceil((keep * 2) / 3);
   const tail = keep - head;
-  return `${text.slice(0, head)}\n[… ${text.length - keep} characters left out …]\n${tail ? text.slice(-tail) : ''}`;
+  return `${headText(text, head)}\n[… ${text.length - keep} characters left out …]\n${tailText(text, tail)}`;
+}
+
+/** A text shortenMessages took the middle out of: what the user knows it as, and how many characters went. */
+export interface LeftOut {
+  name: string;
+  chars: number;
+  of: number;
+}
+
+/** What code mode or a compaction put in front of the owner's words, which is never cut: other code looks for it. */
+const leadingBlocks = (content: string): string => {
+  const summary = LEADING_SUMMARY.exec(content)?.[0] ?? '';
+  return summary + (LEADING_PROJECT_FILES.exec(content.slice(summary.length))?.[0] ?? '');
+};
+
+/** `value` with `change` applied to every string in it. */
+function mapStrings(value: unknown, change: (text: string) => string): unknown {
+  if (typeof value === 'string') return change(value);
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, change));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, change)]));
+}
+
+/** `m` with every text in it passed through `change`: what it says, and each string in its tool calls' arguments. */
+function mapTexts<M extends Message>(m: M, change: (text: string, tool?: string) => string): M {
+  const lead = m.role === 'user' ? leadingBlocks(m.content) : '';
+  const said = m.content.slice(lead.length);
+  const content = lead + change(said);
+  const calls = m.tool_calls?.map((c) => ({
+    ...c,
+    function: {
+      ...c.function,
+      arguments: mapStrings(c.function.arguments, (text) => change(text, c.function.name)) as Record<string, unknown>,
+    },
+  }));
+  return { ...m, content, ...(calls ? { tool_calls: calls } : {}) };
+}
+
+/** The size that caps `sizes` so they add up to `room`: only those over it shrink, so the short ones stay whole. */
+function capFor(sizes: readonly number[], room: number): number {
+  let left = room;
+  const ascending = [...sizes].sort((a, b) => a - b);
+  for (const [i, size] of ascending.entries()) {
+    const share = left / (ascending.length - i);
+    if (size > share) return share;
+    left -= size;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+/** The shortest a text is cut to, in tokens: enough to say what it was. */
+const SHORTEST_CUT = 60;
+
+/**
+ * `messages` cut to about `room` tokens by taking the middle out of the longest texts in them, and what was left out.
+ * The last resort for a turn that is longer than the context window by itself: the turn is never dropped, and a text
+ * says where it was cut (fitText). `sizeOf` is the size of a message and `tokens` of a text, on the same scale.
+ */
+export function shortenMessages<M extends Message>(
+  messages: readonly M[],
+  room: number,
+  sizeOf: (m: Message) => number,
+  tokens: (text: string) => number,
+): { messages: M[]; left: LeftOut[] } {
+  const sizes: number[] = [];
+  const measure = (text: string) => {
+    sizes.push(tokens(text));
+    return text;
+  };
+  for (const m of messages) mapTexts(m, measure);
+  // What can't be cut: a summary in front of a message, the JSON around a call's arguments.
+  const fixed = messages.reduce((a, m) => a + sizeOf(m), 0) - sizes.reduce((a, n) => a + n, 0);
+  const cap = Math.max(SHORTEST_CUT, capFor(sizes, room - fixed));
+  const left: LeftOut[] = [];
+  const shortened = messages.map((m) => {
+    let cut = false;
+    const shorter = mapTexts(m, (text, tool) => {
+      const fitted = fitText(text, cap, tokens);
+      if (fitted.length >= text.length) return text;
+      cut = true;
+      const name = tool === undefined ? messageName(m) : `a ${tool} call`;
+      left.push({ name, chars: text.length - fitted.length, of: text.length });
+      return fitted;
+    });
+    return cut ? shorter : m;
+  });
+  return { messages: shortened, left };
+}
+
+const OWNER_MESSAGE = 'your message';
+
+/** What the user knows a message as. */
+function messageName(m: Message): string {
+  if (m.role === 'tool') return `the output of ${m.tool_name ?? 'a tool'}`;
+  if (m.role === 'assistant') return 'a reply';
+  const kind = kindOf(m);
+  if (kind === 'shell') return 'the output of a ! command';
+  return kind === 'harness' ? "one of quail's own messages" : OWNER_MESSAGE;
+}
+
+/** What to tell the user after shortenMessages: which texts lost their middle, the largest loss first. */
+export function leftOutNotice(left: readonly LeftOut[], model: string, window: number): string {
+  const n = (x: number) => x.toLocaleString('en-US');
+  const largest = [...left].sort((a, b) => b.chars - a.chars);
+  const shown = largest.slice(0, 3).map((l) => `${l.name} (${n(l.chars)} of ${n(l.of)} characters)`);
+  const more = largest.length - shown.length;
+  if (more > 0) shown.push(`${more} more`);
+  const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
+  const advice = left.some((l) => l.name === OWNER_MESSAGE)
+    ? ' To have all of it read, send it in parts or save it to a file and ask about that.'
+    : '';
+  return `Too long for ${model}'s context window (${n(window)} tokens), so quail left out the middle of ${list}.${advice}`;
 }
 
 /**
@@ -470,6 +586,11 @@ function turnStarts(messages: readonly Message[]): number[] {
   const all = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
   const real = all.filter((i) => !isHarnessMessage(messages[i]));
   return real.length ? real : all;
+}
+
+/** Where the latest turn starts: every compaction keeps it. 0 when there is no user message. */
+export function latestTurn(messages: readonly Message[]): number {
+  return turnStarts(messages).at(-1) ?? 0;
 }
 
 /**

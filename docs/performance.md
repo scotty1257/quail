@@ -100,7 +100,10 @@ RESULTS_PHASE3
 - **4.3 Tool output policy:** 4,000-token cap per result, head + tail with a precise marker, full output in a
   scratch file.
 - **4.4 Compaction:** trigger 78% of the measured budget, target 35%, cooldown 4 requests (near-full inside it only
-  trims old tool output), summary as a same-model continuation returning pinned JSON facts.
+  trims old tool output), summary as a same-model continuation returning pinned JSON facts. The size compared with the
+  trigger is the server's last count plus an estimate of what was added since, so a large paste is counted before it
+  is sent. When that message is what no longer fits, the summary continues the history before it (still a cache hit);
+  when that doesn't fit either, it is a standalone request with the turns as text.
 - **4.5 Subagents:** share the parent's frozen prefix; structured report. Measured on Ollama (1 slot): the child
   reused 2,741 of 2,776 prompt tokens (~135 ms instead of ~2.5 s); the parent's resume re-processed its history
   after the shared prefix (1.3–2.1k tokens, 1.2–1.8 s on these short fixtures — it grows with history).

@@ -541,7 +541,7 @@ const agentEventSchemas = {
   tool_draft: z.strictObject({ type: z.literal('tool_draft'), name: z.string(), label: z.string().optional() }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
   /**
-   * `before` is how full the usable context was when the summary started, as a share: `Session.contextUsage`, so
+   * `before` is how full the usable context was when the summary started, as a share of `Session.contextBudget`, so
    * 0.867 is 87% and a context that overflowed is above 1. It was declared a whole count, which refused every real
    * one: the stdio transport dropped the frame and a client never heard the compaction finish.
    */

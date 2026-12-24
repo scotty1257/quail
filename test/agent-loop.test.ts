@@ -412,10 +412,9 @@ describe('compaction past the window', () => {
 
   it('says once that the context is full when there is no tool output left to drop', async () => {
     const s = await session('code', { context: { default: 8192 }, escalateAfter: 0 });
-    s.lastPromptTokens = 8000;
     fake.script = [call('read_file', { path: 'missing.txt' }), { content: 'done' }];
-    // One turn, itself over the window: no older turn to drop either.
-    const evs = await collect(s.run(`go on ${words(4000)}`, { signal: sig(), approve: yes }));
+    // One turn that fits the window but not with room for the reply: no older turn to drop either.
+    const evs = await collect(s.run(`go on ${words(480)}`, { signal: sig(), approve: yes }));
     expect(fake.requests).toHaveLength(2);
     expect(fake.requests.some(isSummary)).toBe(false);
     expect(notices(evs).filter((t) => /no old tool output left/.test(t))).toEqual([

@@ -96,6 +96,8 @@ describe('compaction in the loop', () => {
       evs.push(e);
     return evs;
   };
+  /** Room for a turn that reads four 3,000-character files, so nothing is compacted before the test asks for it. */
+  const fourReads: Partial<Config> = { context: { default: 7600 } };
   const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'big.txt' } } }] };
   const grep = (p: string) => ({ tool_calls: [{ function: { name: 'grep', arguments: { pattern: p } } }] });
 
@@ -162,7 +164,7 @@ describe('compaction in the loop', () => {
   });
 
   it('replaces older tool output in the kept turns with digests, keeping the newest results whole', async () => {
-    const s = await session();
+    const s = await session(fourReads);
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
     const readF = (f: string) => ({
       tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }],
@@ -219,7 +221,7 @@ describe('compaction in the loop', () => {
   });
 
   it('removes the kept turns’ older tool output when its digest does not come back', async () => {
-    const s = await session();
+    const s = await session(fourReads);
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
     const readF = (f: string) => ({
       tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }],
@@ -240,7 +242,7 @@ describe('compaction in the loop', () => {
   });
 
   it('leaves the conversation alone when it changes while the kept turns’ digests are written', async () => {
-    const s = await session();
+    const s = await session(fourReads);
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
     const readF = (f: string) => ({
       tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }],
@@ -581,7 +583,7 @@ describe('compaction in the loop', () => {
       // Its own window and file size, with room on both sides: the three older outputs must be too much for one
       // digest batch (0.4 of the budget), and the four reads must still fit the turn without an automatic trim. At
       // the shared window that left about 25 tokens a file either way, so any growth of the prompt broke it.
-      const s = await session({ context: { default: 8000 } });
+      const s = await session({ context: { default: 8800 } });
       for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(2100));
       s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 };
       fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];

@@ -185,9 +185,10 @@ interface Live {
 type ToldStatus = ContextFigures & { model: string; think: Session['think']; thinkLevels: ThinkLevel[] };
 
 /**
- * A session's context figures. The window is `[context]` for the session's model, the number every budget and
- * compaction decision is made from; the engine asks no server for another. One that is not a whole number above
- * zero is not a window a meter can draw, so it is left out with the compaction point, never replaced by a default.
+ * A session's context figures. The window is `[context]` for the session's model (or the smaller one its server named
+ * when it refused a request), the number every budget and compaction decision is made from; the engine asks no server
+ * for another. One that is not a whole number above zero is not a window a meter can draw, so it is left out with the
+ * compaction point, never replaced by a default.
  */
 export function contextFigures(
   session: Pick<Session, 'lastPromptTokens' | 'numCtx' | 'contextBudget' | 'config'>,

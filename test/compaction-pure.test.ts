@@ -12,10 +12,12 @@ import {
   fitText,
   keepFrom,
   keptTurns,
+  leftOutNotice,
   mergePinned,
   oldToolOutput,
   parseDigests,
   renderTurns,
+  shortenMessages,
   withDigests,
   withSummary,
 } from '../src/agent/compaction';
@@ -330,6 +332,61 @@ describe('a summary of turns about to be dropped', () => {
     expect(m.role).toBe('user');
     expect(m.content).toMatch(/^<earlier_turns>\nUser: hi\n<\/earlier_turns>\n\n\[compaction\]/);
     expect(m.content).toMatch(/Already pinned[\s\S]*ship it/);
+  });
+});
+
+describe('shortenMessages', () => {
+  const size = (m: Message) => m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
+  const total = (ms: Message[]) => ms.reduce((a, m) => a + size(m), 0);
+  const len = (t: string) => t.length;
+
+  it('cuts only the longest texts, keeping their start and end, and leaves the short messages as they are', () => {
+    const msgs = [user(`Q: why? ${'u'.repeat(5000)} the end`), reply('short'), tool(`HEAD${'t'.repeat(3000)}TAIL`)];
+    const { messages, left } = shortenMessages(msgs, 2000, size, len);
+    expect(total(messages)).toBeLessThanOrEqual(2000);
+    expect(messages[0].content).toMatch(/^Q: why\? u+\n\[… \d+ characters left out …\]\nu+ the end$/);
+    expect(messages[1]).toBe(msgs[1]);
+    expect(messages[2].content).toMatch(/^HEADt+[\s\S]*t+TAIL$/);
+    expect(left.map((l) => l.name)).toEqual(['your message', 'the output of read_file']);
+    expect(left[0]).toMatchObject({ of: 5016, chars: 5016 - messages[0].content.length });
+    // The one that fits by itself is not cut for the sake of the other.
+    const one = shortenMessages([msgs[0], tool('t'.repeat(300))], 2000, size, len);
+    expect(one.left.map((l) => l.name)).toEqual(['your message']);
+  });
+
+  it('never cuts the summary or the project files in front of a message', () => {
+    const files = `<project_files>\n${'f'.repeat(400)}\n</project_files>\n\n`;
+    const lead = withSummary('Task: ship it', files);
+    const { messages } = shortenMessages([user(`${lead}${'u'.repeat(5000)}`)], 1500, size, len);
+    expect(messages[0].content.startsWith(`${lead}uuu`)).toBe(true);
+    expect(total(messages)).toBeLessThanOrEqual(1500);
+  });
+
+  it('cuts the arguments of a long call, leaving its path and shape', () => {
+    const write: Message = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.ts', content: 'c'.repeat(5000) } } }],
+    };
+    const { messages, left } = shortenMessages([user('go'), write], 1000, size, len);
+    const args = messages[1].tool_calls![0].function.arguments;
+    expect(args.path).toBe('a.ts');
+    expect(args.content).toMatch(/characters left out/);
+    expect(left.map((l) => l.name)).toEqual(['a write_file call']);
+    expect(write.tool_calls![0].function.arguments.content).toHaveLength(5000);
+  });
+
+  it('does not cut an emoji in half', () => {
+    const { messages } = shortenMessages([user('🐦'.repeat(3000))], 1001, size, len);
+    expect(messages[0].content).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
+
+  it('names the largest losses first, and counts the rest', () => {
+    const cut = (name: string, chars: number) => ({ name, chars, of: 10_000 });
+    const left = [cut('a reply', 10), cut('the output of grep', 9000), cut('a write_file call', 500), cut('x', 5)];
+    expect(leftOutNotice(left, 'm', 8192)).toBe(
+      "Too long for m's context window (8,192 tokens), so quail left out the middle of the output of grep (9,000 of 10,000 characters), a write_file call (500 of 10,000 characters), a reply (10 of 10,000 characters) and 1 more.",
+    );
   });
 });
 

@@ -60,7 +60,10 @@ export type AgentEvent =
    */
   | { type: 'tool_draft'; name: string; label?: string }
   | { type: 'compacting' }
-  /** `before` is `contextUsage` when the summary started: a share of the usable context (0.867 is 87%), not a count. */
+  /**
+   * `before` is how full the next request would have been when the summary started: a share of the usable context
+   * (0.867 is 87%, and over 1 when a big message was just added), not a count.
+   */
   | { type: 'compacted'; before: number }
   | { type: 'escalated'; from: string; to: string; reason: string }
   | { type: 'checkpoint' }

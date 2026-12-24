@@ -15,7 +15,7 @@ import {
   routeModel,
 } from '../config';
 import { INTERRUPTED_NOTE } from '../interaction/strip';
-import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
+import { BackendError, type ContextOverflow, overflowOf, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import {
   alwaysThinks,
@@ -93,6 +93,8 @@ import {
   digestRequest,
   droppedTurnsRequest,
   keepFrom,
+  latestTurn,
+  leftOutNotice,
   mergePinned,
   messageTokens,
   oldToolOutput,
@@ -101,12 +103,13 @@ import {
   parseDigests,
   parsePinned,
   renderTurns,
+  shortenMessages,
   withDigests,
 } from './compaction';
 import { adviceMessage, CONSULT_TOKENS, consultMessages } from './consult';
 import { withPipedNote } from './contextnote';
 import { continuation, standalone, standaloneText } from './continuation';
-import { Conversation, danglingResults, type Memo } from './conversation';
+import { Conversation, danglingResults, type Memo, type View } from './conversation';
 import { DraftedCalls } from './draftcall';
 import { EgressGuard, UNKNOWN_COMPACTED } from './egress';
 import { EgressPolicy } from './egresspolicy';
@@ -306,7 +309,21 @@ export class Session {
    */
   turnTells: Partial<Record<Memo, string>> = {};
   title: string | null;
-  lastPromptTokens = 0;
+  /**
+   * The size of the conversation as last counted (by the server, or by quail after it rewrote the history), and how
+   * many messages that count covers: what was added since is estimated on top (promptTokens).
+   */
+  private counted = { tokens: 0, messages: 0 };
+  /**
+   * The context window a model's server named when it refused a request as too long, for one smaller than `[context]`
+   * says: without it, compaction would aim at a size the server still refuses.
+   */
+  private serverWindow = new Map<string, number>();
+  /**
+   * How many times quail's estimate a server counted for a request it refused (dense text: hashes, base64, some
+   * scripts). Estimates are scaled by it until a request is answered, or the room made would still be too little.
+   */
+  private underestimate = 1;
   /**
    * What the user said "don't ask again" to this session: a tool's name for the whole tool, and for run_command the
    * rule its answer named (`run_command(npm test*)`), never the whole tool (see allowForSession).
@@ -533,7 +550,21 @@ export class Session {
   }
 
   get numCtx() {
-    return numCtx(this.config, this.model);
+    return this.windowOf(this.model);
+  }
+
+  /** The context window `model` has: the configured one, or the smaller one its server named (serverWindow). */
+  private windowOf(model: string): number {
+    return Math.min(numCtx(this.config, model), this.serverWindow.get(model) ?? Number.POSITIVE_INFINITY);
+  }
+
+  /** The last count of the conversation's tokens; 0 before the first reply. Setting it counts every message so far. */
+  get lastPromptTokens(): number {
+    return this.counted.tokens;
+  }
+
+  set lastPromptTokens(tokens: number) {
+    this.counted = { tokens, messages: this.conversation.view.messages.length };
   }
 
   /** Share of the usable context the last request filled (0–1). */
@@ -673,6 +704,7 @@ export class Session {
     this.plan = [];
     this.sinceCompaction = Number.POSITIVE_INFINITY;
     this.lastPromptTokens = 0;
+    this.underestimate = 1;
     this.prefix = undefined;
     this.surface = undefined;
     this.slotCache = undefined;
@@ -698,7 +730,7 @@ export class Session {
 
   /** The context budget `model` would have in this session (see contextBudget). */
   budgetFor(model: string): number {
-    const ctx = numCtx(this.config, model);
+    const ctx = this.windowOf(model);
     const measured = calibration(model).contextBudget?.tokens;
     return Math.max(1024, Math.min(measured ?? ctx, ctx) - this.replyRoom(ctx));
   }
@@ -725,18 +757,149 @@ export class Session {
     return Math.min(this.config.watchdog.maxTokens || REPLY_ROOM, REPLY_ROOM, Math.floor(ctx * 0.25));
   }
 
+  /** Estimated tokens of `text` on this session's model; `headroom` as in estimateTokens (see also underestimate). */
+  private textTokens(text: string, headroom?: number): number {
+    return Math.ceil(estimateTokens(text, { model: this.model, headroom }) * this.underestimate);
+  }
+
+  /** The estimated size of a message on this session's model; `headroom` as in estimateTokens. */
+  private messageSizer(headroom?: number): (m: Message) => number {
+    const size = messageTokens(this.model, reasoningReplay(this.config, this.model), headroom);
+    return (m) => Math.ceil(size(m) * this.underestimate);
+  }
+
+  /** Estimated tokens of the system prompt and tool schemas. Looking doesn't freeze them. */
+  private prefixTokens(headroom?: number): number {
+    const { system, tools } = this.prefix ?? this.buildPrefix().prefix;
+    return estimateTokens(system + JSON.stringify(tools), { model: this.model, headroom });
+  }
+
   /**
-   * Whether to summarize the history before the next request, only drop older tool output, or neither. A summary is
-   * a continuation of the whole conversation, so when the last prompt already filled num_ctx minus the reply's room
-   * it cannot fit: Ollama truncates it and the summary is cut off at num_ctx. Measured on gpt-oss:20b (num_ctx
-   * 32768) after an escalation: prompts of 32384 and 32087 tokens got summary requests that both stopped at exactly
-   * 32768 tokens, so compaction came back unfinished and the history stayed too big. Trim instead.
+   * Tokens of a request that carries the first `count` messages (default: all): what the server counted, with the
+   * messages added since, or left out, estimated. The count alone lags by whatever was just added, and a paste or a
+   * step's tool results can be larger than everything before them.
+   */
+  private promptTokens(count = this.conversation.view.messages.length): number {
+    const { messages } = this.conversation.view;
+    const sizeOf = this.messageSizer(0);
+    const size = (from: number, to: number) => messages.slice(from, to).reduce((a, m) => a + sizeOf(m), 0);
+    const { counted } = this;
+    if (!counted.tokens) return this.prefixTokens(0) + size(0, count);
+    return count < counted.messages
+      ? counted.tokens - size(count, counted.messages)
+      : counted.tokens + size(counted.messages, count);
+  }
+
+  /** The next request is longer than the whole context window: the server would refuse it, or cut it silently. */
+  private get overWindow(): boolean {
+    return this.promptTokens() > this.numCtx;
+  }
+
+  /**
+   * The history a summary can be asked for as a continuation: all of it, or everything before the latest turn when
+   * that turn is what no longer fits (the server has read the rest, so it is still a cache hit). Undefined when
+   * neither leaves room for a reply: Ollama would truncate the request and cut the summary off at num_ctx. Measured
+   * on gpt-oss:20b (num_ctx 32768) after an escalation: prompts of 32384 and 32087 tokens got summary requests that
+   * both stopped at exactly 32768 tokens, so compaction came back unfinished and the history stayed too big.
+   */
+  private summarisable(): readonly StoredMessage[] | undefined {
+    const { messages } = this.conversation.view;
+    const room = this.numCtx - this.replyRoom(this.numCtx);
+    if (this.promptTokens() <= room) return messages;
+    const latest = latestTurn(messages);
+    return latest > 0 && this.promptTokens(latest) <= room ? messages.slice(0, latest) : undefined;
+  }
+
+  /**
+   * Whether to summarize the history before the next request, make room without a continuation of it ('trim'), or
+   * neither. A conversation not counted yet (just resumed, or cut) that fits is left alone: the server has to read it
+   * once anyway, and the summary after that is a cache hit.
    */
   shouldCompact(): 'summarize' | 'trim' | false {
-    const need = compactionNeed(this.contextUsage, this.sinceCompaction, this.config.compaction);
-    const ctx = this.numCtx;
-    if (need === 'summarize' && this.lastPromptTokens > ctx - this.replyRoom(ctx)) return 'trim';
-    return need;
+    const { compaction } = this.config;
+    const next = this.promptTokens();
+    if (next > this.numCtx - this.replyRoom(this.numCtx))
+      return this.sinceCompaction >= compaction.cooldownSteps && this.summarisable() ? 'summarize' : 'trim';
+    if (!this.lastPromptTokens) return false;
+    return compactionNeed(next / this.contextBudget, this.sinceCompaction, compaction);
+  }
+
+  /**
+   * Make room for the next request, as much as it needs: a summary, then digests of old tool output, then whole old
+   * turns. When the turn itself is longer than the window (one huge message, say), the last resort takes the middle
+   * out of its longest texts, and says so. The latest turn is never dropped.
+   */
+  private async *makeRoom(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    const need = this.shouldCompact();
+    if (need === 'summarize') {
+      yield { type: 'compacting' };
+      yield* this.compactAutomatically(signal);
+    }
+    if (need === 'trim' || this.overWindow) yield* this.dropOldest(state, signal);
+    const leftOut = this.shortenToFit();
+    if (leftOut) yield { type: 'notice', text: leftOut };
+  }
+
+  /** Digest old tool output, or drop whole old turns when there is none or that was not enough. */
+  private async *dropOldest(state: TurnState, signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (await this.trimToolOutput(1, signal)) {
+      yield { type: 'notice', text: TRIMMED_NOTICE };
+      if (!this.overWindow) return;
+    }
+    const dropped = await this.dropOldTurns(signal);
+    if (dropped.turns) {
+      yield { type: 'notice', text: this.droppedTurnsNotice(dropped) };
+    } else if (!this.overWindow && !state.fullContextNoticed) {
+      // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
+      state.fullContextNoticed = true;
+      yield { type: 'notice', text: this.fullContextNotice() };
+    }
+  }
+
+  /**
+   * Cut the longest texts of a conversation that is over the window until it fits (shortenMessages), and return what
+   * to tell the user; undefined when there was nothing to do. Cut down to where compaction starts, not to the last
+   * token, so the next steps don't have to cut again.
+   */
+  private shortenToFit(): string | undefined {
+    if (!this.overWindow) return undefined;
+    const { messages, generation } = this.conversation.view;
+    const window = this.numCtx;
+    const prefix = this.prefixTokens();
+    const target = Math.floor(this.contextBudget * this.config.compaction.trigger) - prefix;
+    // In a small window the prefix can fill most of that: the messages then get half of what it leaves.
+    const room = Math.max(target, Math.floor((window - prefix) / 2));
+    if (room <= 0) return undefined;
+    const sizeOf = this.messageSizer();
+    const cut = shortenMessages(messages, room, sizeOf, (t) => this.textTokens(t));
+    if (!cut.left.length) return undefined;
+    const applied = this.conversation.apply({ kind: 'rewrite', basis: generation, map: () => cut.messages });
+    if (!applied.ok) return undefined;
+    this.lastPromptTokens = prefix + cut.messages.reduce((a, m) => a + sizeOf(m), 0);
+    return leftOutNotice(cut.left, this.model, window);
+  }
+
+  /**
+   * The server refused a request that carried the first `sent` messages: take its count and its window over quail's
+   * estimate and `[context]`, so the room made next is measured by them. A server that names no window has at most
+   * what quail thought it sent. Returns what to tell the user the first time the window turns out smaller than
+   * `[context]` says.
+   */
+  private noteOverflow(refused: ContextOverflow, sent: number): string | undefined {
+    const known = this.numCtx;
+    this.underestimate = 1;
+    const sizeOf = this.messageSizer();
+    const estimate =
+      this.prefixTokens() + this.conversation.view.messages.slice(0, sent).reduce((a, m) => a + sizeOf(m), 0);
+    const window = Math.min(known, refused.window ?? estimate);
+    const tokens = Math.max(refused.tokens ?? estimate, window + 1);
+    this.underestimate = Math.max(1, tokens / estimate);
+    this.counted = { tokens, messages: sent };
+    if (window >= known) return undefined;
+    this.serverWindow.set(this.model, window);
+    if (refused.window === undefined) return undefined; // a guess, not a number to put in the config
+    const n = (x: number) => x.toLocaleString('en-US');
+    return `${this.model}'s server has a context window of ${n(window)} tokens, but [context] in config.toml says ${n(known)}. Set it to ${window} for this model, so quail makes room in time.`;
   }
 
   /** What to tell the user when old turns were dropped to make room: folded into the summary, or lost. */
@@ -776,7 +939,7 @@ export class Session {
     const none = { turns: 0, summarised: false };
     const { messages, generation, numbering, pinned: previous } = this.conversation.view;
     if (!messages.some((m) => m.role === 'user')) return none;
-    const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
+    const tokensOf = this.messageSizer();
     const allowance = Math.max(
       512,
       Math.floor(this.contextBudget * this.config.compaction.target) -
@@ -792,10 +955,7 @@ export class Session {
     if (!applied.ok) return none;
     // The owner's messages that went, counted as message numbers count them: a `!` run or a check is not a turn.
     const turns = applied.view.numbering.turns - numbering.turns;
-    const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
-      model: this.model,
-    });
-    this.lastPromptTokens = prefix + applied.view.messages.reduce((a, m) => a + tokensOf(m), 0);
+    this.lastPromptTokens = this.prefixTokens() + applied.view.messages.reduce((a, m) => a + tokensOf(m), 0);
     return { turns: Math.max(1, turns), summarised: !!pinned };
   }
 
@@ -810,14 +970,22 @@ export class Session {
     signal?: AbortSignal,
   ): Promise<PinnedFacts | undefined> {
     if (this.sideRequestHold > 0) return undefined;
-    const tokens = (t: string) => estimateTokens(t, { model: this.model });
-    const turns = renderTurns(gone, Math.floor(this.contextBudget * 0.5), tokens);
-    const raw = await this.standaloneJson(droppedTurnsRequest(turns, previous), {
+    const raw = await this.standaloneSummary(gone, previous, signal);
+    return raw === undefined ? undefined : parsePinned(raw);
+  }
+
+  /** The reply to a request for pinned facts that carries only `turns`, as text cut to fit half the budget. */
+  private standaloneSummary(
+    turns: readonly Message[],
+    previous: PinnedFacts,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const text = renderTurns(turns, Math.floor(this.contextBudget * 0.5), (t) => this.textTokens(t));
+    return this.standaloneJson(droppedTurnsRequest(text, previous), {
       format: PINNED_SCHEMA,
       maxTokens: 2048,
       signal,
     });
-    return raw === undefined ? undefined : parsePinned(raw);
   }
 
   /**
@@ -828,14 +996,17 @@ export class Session {
    */
   async trimToolOutput(keep = 1, signal?: AbortSignal): Promise<number> {
     const asked = this.conversation.view;
-    const tokens = (t: string) => estimateTokens(t, { model: this.model });
+    const before = this.promptTokens();
+    const tokens = (t: string) => this.textTokens(t);
     const at = oldToolOutput(asked.messages, { keep, big: (m) => tokens(m.content) >= 200 });
     if (!at.length) return 0;
     const digests = await this.digestOutputs(asked.messages, at, signal);
-    const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', tokens);
+    // Counted without headroom, as promptTokens counts what it is taken from.
+    const size = (t: string) => this.textTokens(t, 0);
+    const { messages, freed } = withDigests(asked.messages, at, digests, 'to free context', size);
     const applied = this.conversation.apply({ kind: 'rewrite', basis: asked.generation, map: () => messages });
     if (!applied.ok) return 0;
-    this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
+    this.lastPromptTokens = Math.max(0, before - freed);
     return freed;
   }
 
@@ -852,7 +1023,7 @@ export class Session {
     signal?: AbortSignal,
   ): Promise<Map<number, string>> {
     if (this.sideRequestHold > 0) return new Map();
-    const tokens = (t: string) => estimateTokens(t, { model: this.model });
+    const tokens = (t: string) => this.textTokens(t);
     const batches = digestBatches(digestItems(messages, indexes), Math.floor(this.contextBudget * 0.4), tokens);
     const digests = new Map<number, string>();
     for (const batch of batches) {
@@ -907,19 +1078,26 @@ export class Session {
    * continuation of the current conversation on the same model — its whole prefix is a cache hit, only the
    * summary itself is decoded — as structured facts that are pinned and carried forward verbatim. The latest
    * turns stay as they are; older tool output in them is replaced by digests, asked for after the summary so the
-   * summary is still a cache hit. A summary that stalls or is cut off leaves the
-   * history untouched and reports 'unfinished', so a manual /compact can say so rather than "nothing to compact".
-   * `budget` sizes the result for another model's window (before handing the turn to the heavy model).
+   * summary is still a cache hit. A summary that stalls or is cut off leaves the history untouched and reports
+   * 'unfinished', so a manual /compact can say so rather than "nothing to compact".
+   *
+   * It works on a conversation that is over the window too (summaryReply), and leaves one that fits. `tell` gets
+   * notices for the user on the way, such as what had to be left out of the latest turn for that. `budget` sizes the
+   * result for another model's window (before handing the turn to the heavy model).
    */
-  async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
+  async compact(
+    signal?: AbortSignal,
+    o: { budget?: number; tell?: (notice: string) => void } = {},
+  ): Promise<CompactOutcome> {
     const c = this.config.compaction;
     // A summary's request carries the pictures too, and /compact can be the first one after a switch of model.
     await this.leaveOutUnseenPictures(signal);
     const asked = this.conversation.view;
-    if (!asked.messages.some((m) => m.role === 'user') || asked.messages.length < 3) return 'nothing';
+    if (!asked.messages.some((m) => m.role === 'user')) return 'nothing';
+    if (asked.messages.length < 3 && !this.overWindow) return 'nothing';
     // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
     // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
-    const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
+    const tokensOf = this.messageSizer();
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
@@ -928,12 +1106,7 @@ export class Session {
         1500,
     );
     const cut = keepFrom(asked.messages, allowance, tokensOf);
-    const raw = await this.continuation(compactionPrompt(asked.pinned), {
-      step: 'compaction',
-      format: PINNED_SCHEMA,
-      maxTokens: 2048,
-      signal,
-    });
+    const raw = await this.summaryReply(asked, cut, signal, o.tell);
     // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
     // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
     // so nothing is kept from it: no summary, no pinned facts.
@@ -952,7 +1125,7 @@ export class Session {
     const older = oldToolOutput(asked.messages, { from: cut, keep: 3, big: (m) => tokensOf(m) > 300 });
     if (older.length) {
       const digests = await this.digestOutputs(asked.messages, older, signal);
-      const tokens = (t: string) => estimateTokens(t, { model: this.model });
+      const tokens = (t: string) => this.textTokens(t);
       const { messages } = withDigests(asked.messages, older, digests, 'during compaction', tokens);
       const rewritten = this.conversation.apply({ kind: 'rewrite', basis, map: () => messages });
       if (!rewritten.ok) return 'changed';
@@ -961,9 +1134,7 @@ export class Session {
     const applied = this.conversation.apply({ kind: 'compact', basis, cut, pinned, tokensOf });
     if (!applied.ok) return 'changed';
     const kept = (v: { messages: readonly Message[] }) => v.messages.reduce((a, m) => a + tokensOf(m), 0);
-    const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
-      model: this.model,
-    });
+    const systemTokens = this.prefixTokens();
     // Compacted from here on, whatever happens to the trim below (it asks the model for digests, and can be stopped):
     // the cooldown and the new size must hold, or the next step would summarise again at once.
     this.sinceCompaction = 0;
@@ -973,7 +1144,42 @@ export class Session {
       await this.trimToolOutput(1, signal);
       this.lastPromptTokens = systemTokens + kept(this.conversation.view);
     }
+    const leftOut = this.shortenToFit();
+    if (leftOut) o.tell?.(leftOut);
     return 'compacted';
+  }
+
+  /**
+   * The model's summary of the conversation in `asked`, whose first `cut` messages are about to go: as a continuation
+   * of as much of it as fits (summarisable), which is a cache hit, else from a standalone request with those messages
+   * as text (all of them when none goes: one turn fills the window by itself). A server that refuses the continuation
+   * as too long has a smaller window or a higher count than quail thought, so the next shorter one is asked for.
+   */
+  private async summaryReply(
+    asked: View,
+    cut: number,
+    signal?: AbortSignal,
+    tell?: (notice: string) => void,
+  ): Promise<string | undefined> {
+    for (let history = this.summarisable(); history; history = this.summarisable()) {
+      try {
+        return await this.continuation(compactionPrompt(asked.pinned), {
+          step: 'compaction',
+          format: PINNED_SCHEMA,
+          maxTokens: 2048,
+          history,
+          signal,
+        });
+      } catch (e) {
+        const refused = overflowOf(e);
+        if (!refused || signal?.aborted) throw e;
+        // Changed meanwhile: compact() sees that too, and says so.
+        if (this.conversation.view.generation !== asked.generation) return undefined;
+        const smaller = this.noteOverflow(refused, history.length);
+        if (smaller) tell?.(smaller);
+      }
+    }
+    return this.standaloneSummary(asked.messages.slice(0, cut || undefined), asked.pinned, signal);
   }
 
   /**
@@ -983,15 +1189,19 @@ export class Session {
    * still stops the turn. A /compact the owner types calls compact() directly and shows the error.
    */
   private async *compactAutomatically(signal?: AbortSignal, budget?: number): AsyncGenerator<AgentEvent> {
-    const before = this.contextUsage;
+    const before = this.promptTokens() / this.contextBudget;
+    const notices: string[] = [];
+    let outcome: CompactOutcome | undefined;
     try {
-      if ((await this.compact(signal, { budget })) === 'compacted') return yield { type: 'compacted', before };
+      outcome = await this.compact(signal, { budget, tell: (text) => notices.push(text) });
+      if (outcome === 'compacted') yield { type: 'compacted', before };
     } catch (e) {
       if (signal?.aborted) throw e;
       const why = e instanceof Error ? e.message : String(e);
       yield { type: 'notice', text: `The summary failed (${why}), so the conversation is unchanged.`, tone: 'info' };
     }
-    this.sinceCompaction = 0;
+    for (const text of notices) yield { type: 'notice', text };
+    if (outcome !== 'compacted') this.sinceCompaction = 0; // compact() has started it otherwise
   }
 
   /**
@@ -1140,16 +1350,25 @@ export class Session {
     return raw === undefined ? undefined : parseReport(raw);
   }
 
-  /** One more turn of this conversation, answered as JSON (see continuation()); `step` labels its telemetry. */
+  /**
+   * One more turn of this conversation, answered as JSON (see continuation()); `step` labels its telemetry. `history`
+   * is the start of the conversation it continues, when that is not all of it.
+   */
   private async continuation(
     instruction: string,
-    o: { step: StepType; format: object; maxTokens: number; signal?: AbortSignal },
+    o: {
+      step: StepType;
+      format: object;
+      maxTokens: number;
+      history?: readonly StoredMessage[];
+      signal?: AbortSignal;
+    },
   ): Promise<string | undefined> {
     const source = {
       config: this.config,
       model: this.model,
       prefix: this.frozenPrefix,
-      history: this.conversation.view.messages,
+      history: o.history ?? this.conversation.view.messages,
       recorder: this.recorder,
       stallSec: this.config.watchdog.requestSec,
     };
@@ -1304,21 +1523,7 @@ export class Session {
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
-        const compaction = this.shouldCompact();
-        if (compaction === 'summarize') {
-          yield { type: 'compacting' };
-          yield* this.compactAutomatically(opts.signal);
-        } else if (compaction === 'trim') {
-          let dropped = { turns: 0, summarised: false };
-          if (await this.trimToolOutput(1, opts.signal)) yield { type: 'notice', text: TRIMMED_NOTICE };
-          else if ((dropped = await this.dropOldTurns(opts.signal)).turns) {
-            yield { type: 'notice', text: this.droppedTurnsNotice(dropped) };
-          } else if (!state.fullContextNoticed) {
-            // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
-            state.fullContextNoticed = true;
-            yield { type: 'notice', text: this.fullContextNotice() };
-          }
-        }
+        yield* this.makeRoom(state, opts.signal);
         this.sinceCompaction++;
         if (this.sideRequestHold > 0) this.sideRequestHold--;
 
@@ -1562,7 +1767,7 @@ export class Session {
           reply = m;
           hitLimit = ev.stats.metrics.doneReason === 'length';
           // What the reply ran into: the decode cap, or the context window when the conversation filled it first.
-          stop = hitLimit ? lengthStop(ev.stats.metrics, cap, numCtx(this.config, this.model)) : undefined;
+          stop = hitLimit ? lengthStop(ev.stats.metrics, cap, this.numCtx) : undefined;
           // A reply stopped while writing tool calls: only its last call can be cut off (see ToolRunner.cutOff).
           // Calls recovered from text were recovered only because their JSON was complete, so none is cut off.
           cutOffAt = stop && m.tool_calls?.length && !ev.stats.recoveredCalls ? stop : undefined;
@@ -1613,6 +1818,10 @@ export class Session {
       yield { type: 'notice', text: "The server couldn't read the model's tool call — trying again", discard: true };
       return 'retry';
     }
+    if (failed === 'too_long') {
+      yield* this.refusedAsTooLong(failure, state);
+      return 'retry';
+    }
     if (failed === 'hosted_busy') {
       const wait = hostedRetryDelay(this.hostedRetryMs, state.hostedRetries);
       state.hostedRetries++;
@@ -1642,9 +1851,34 @@ export class Session {
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
     state.hostedRetries = 0;
+    state.refusedAt = undefined;
     // The slot now holds the prefix and the first exchange: saved once, for the next conversation's first request.
     if (reply && this.slotCache?.model === this.model) await this.slotCache.save(opts.signal);
     return { reply, cutOffAt, salvaged, hitLimit, stop };
+  }
+
+  /**
+   * The server refused the step's request as longer than the context window: note what it said, so the next step makes
+   * room by its figures and not quail's, and say so. Throws when the conversation is the one it refused last time, so
+   * there was no room left to make: asking again would only be refused again.
+   */
+  private *refusedAsTooLong(e: unknown, state: TurnState): Generator<AgentEvent> {
+    const { generation, messages } = this.conversation.view;
+    const smaller = this.noteOverflow(overflowOf(e) ?? {}, messages.length);
+    const n = (x: number) => x.toLocaleString('en-US');
+    const window = this.numCtx;
+    if (state.refusedAt === generation)
+      throw new BackendError(
+        `The conversation doesn't fit ${this.model}'s context window (${n(window)} tokens) even after quail made room: the instructions and tools alone take about ${n(this.prefixTokens(0))}. Switch to a model with a larger window with /model, or start its server with a larger one and set that under [context] in config.toml.`,
+        'bad_request',
+        (e as BackendError).status,
+      );
+    state.refusedAt = generation;
+    state.partial = '';
+    this.nextStep = 'retry';
+    if (smaller) yield { type: 'notice', text: smaller };
+    const text = `The conversation is longer than ${this.model}'s context window (${n(window)} tokens) — making room and trying again`;
+    yield { type: 'notice', text, discard: true };
   }
 
   /**
@@ -1778,12 +2012,14 @@ export class Session {
     const { thinking } = m;
     const thinkTokens =
       thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
-    this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
     // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
     // complete, for the transcript a client draws; it is never sent back.
     const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
     this.add(stored);
     this.answeredBy = this.model;
+    // After the reply is stored: the count covers it.
+    this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
+    this.underestimate = 1;
     yield { type: 'assistant', message: m, stats };
   }
 
@@ -1803,6 +2039,7 @@ export class Session {
     if (empty) {
       // The reply was never sent: taking it back changes nothing the server has cached.
       this.conversation.apply({ kind: 'dropLast' });
+      this.counted.messages = this.conversation.view.messages.length;
       if (!state.escalated) {
         state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
         const before = this.model;
