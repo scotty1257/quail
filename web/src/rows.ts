@@ -1081,7 +1081,7 @@ export function toolHasMore(
 
 /** What a tool row shows when opened: the full call, what it reported, and the newest result when it is this one. */
 function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutput | undefined): string {
-  const lines = [`${block.name} ${callLabel(block.name, block.label)}`];
+  const lines = [`${withoutReversal(block.name)} ${callLabel(block.name, block.label)}`];
   if (detail) lines.push(detail);
   return isMine(block, output) ? `${lines.join('\n')}\n\n${withoutReversal(output.text)}` : lines.join('\n');
 }

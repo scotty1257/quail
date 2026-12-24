@@ -7,6 +7,7 @@ import { UNRUN_SUMMARIES } from '../../src/interaction/refusals';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 import type { WeatherDisplay } from '../../src/interaction/weather';
 import { countOf } from '../../src/util/count';
+import { withoutReversal } from '../../src/util/text';
 
 /**
  * What a turn does on the way to its answer: a thought, a tool call, or an aside said before a tool call ("Let me
@@ -326,11 +327,12 @@ const USE: Readonly<Record<CallPhase, string>> = { running: 'Using', done: 'Used
 /**
  * The verb a tool row leads with, in the call's phase: a tool of quail's own by what it does, any other (an MCP
  * server's, a memory or notes action whose label is its own verb) as using it by name. With no `label` to act on, the
- * verb drops the word that leads into one: "Checked the time in" Tokyo, but "Checked the time".
+ * verb drops the word that leads into one: "Checked the time in" Tokyo, but "Checked the time". The model can call a
+ * tool that doesn't exist, by any name, so a name reads in the order it is written.
  */
 export function toolRowVerb(name: string, phase: CallPhase, label: string): string {
   const verb = TOOL_VERBS[name]?.[phase];
-  if (verb === undefined) return `${USE[phase]} ${name}`;
+  if (verb === undefined) return `${USE[phase]} ${withoutReversal(name)}`;
   return label.trim() ? verb : verb.replace(/ (?:for|of|in)$/, '');
 }
 
@@ -373,7 +375,7 @@ function deeds(tools: ToolStep[]): string[] {
   for (const t of tools) if (!WORDED.has(t.name)) others.set(t.name, (others.get(t.name) ?? 0) + 1);
   // More than two other kinds would not fit the line, so they are counted.
   if (others.size > 2) out.push(`used ${others.size} ${out.length > 0 ? 'other ' : ''}tools`);
-  else for (const [name, n] of others) out.push(`used ${name}${times(n)}`);
+  else for (const [name, n] of others) out.push(`used ${withoutReversal(name)}${times(n)}`);
   return out;
 }
 

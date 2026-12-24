@@ -348,6 +348,8 @@ describe("the line's summary, once the answer has arrived", () => {
   it('names another tool, with how many times it ran', () => {
     expect(activitySummary([tool('calculate', '2 + 2')])).toEqual({ text: 'Used calculate' });
     expect(activitySummary([tool('now', 'Tokyo')])).toEqual({ text: 'Used now' });
+    // The model can call a tool that doesn't exist, by any name.
+    expect(activitySummary([tool('open_\u202egpj.exe', '')])).toEqual({ text: 'Used open_gpj.exe' });
     expect(activitySummary([search('a'), tool('memory', 'save'), tool('memory', 'save')])).toEqual({
       text: 'Searched the web, used memory 2 times',
     });

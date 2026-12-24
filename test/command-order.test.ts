@@ -105,6 +105,15 @@ describe.runIf(process.platform === 'darwin')('the words of a command', { timeou
     expect(got).toEqual(PARTS);
   });
 
+  it('stand so in the name of a tool that doesn’t exist, in its row and opened', async () => {
+    const named = { name: 'open_\u202egpj.exe', label: '', summary: 'unknown tool\nand more', state: 'error' } as const;
+    const got = await inView(`
+      ${transcript([call(named)])}
+      return { named: page.textContent.split('open_gpj.exe').length - 1, turned: page.textContent.includes('\u202e') };
+    `);
+    expect(got).toEqual({ named: 2, turned: false });
+  });
+
   it('do so in the path of a change', async () => {
     const got = await inView(`
       const block = ${JSON.stringify(approval({ tool: 'edit_file', label: 'אבג/דהו.ts', command: undefined }))};
