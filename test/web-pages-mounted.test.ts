@@ -518,19 +518,28 @@ describe('a conversation the page does not hear from', () => {
       attach: async (id: string) => void attached.push(id),
     } as never;
     const connection = { onEvent: () => () => {}, onState: () => () => {}, offers: () => false, request: engine };
+    const went: string[] = [];
     const page = (message?: string) =>
       createElement(Conversation, {
         connection: connection as never,
         conversations,
         sessionId: 's1',
         ...(message ? { stopped: { message } } : {}),
+        onGo: (route) => void went.push(route.page),
       });
     expect((await mount(page())).textContent).toContain('Opening the conversation…');
     const node = await mount(page('It stopped trying.'));
     expect(node.textContent).toContain('It stopped trying.');
     expect(node.textContent).not.toContain('Opening the conversation…');
-    const retry = node.querySelectorAll('button').find((b) => b.textContent === 'Try again');
-    await act(async () => void retry?.dispatchEvent(new FakeEvent('click')));
+    const press = (label: string) =>
+      act(async () => {
+        const button = node.querySelectorAll('button').find((b) => b.textContent === label);
+        button?.dispatchEvent(new FakeEvent('click'));
+      });
+    await press('Try again');
     expect(attached).toEqual(['s1']);
+    // Asking again may never help (a damaged one stays damaged), so there is another way on.
+    await press('Conversations');
+    expect(went).toEqual(['sessions']);
   });
 });

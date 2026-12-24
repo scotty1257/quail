@@ -495,3 +495,6 @@ The hub closes an idle conversation, with a `session.closed`, before it deletes 
 is then refused, or was a removed project, `saved` still follows with an empty `deleted`, and a client that shows the
 closed conversation attaches again: it opens from its save, or the refusal says why it cannot. The hub sends nothing when
 a conversation is saved or titled by its own turns, and the stdio helper never sends this frame.
+
+Each row of `episodes.list` also says `saved`: whether the conversation it sums up is saved here. Memory keeps the
+summary of one that was deleted, and of one from another machine, so a client links only the saved ones.

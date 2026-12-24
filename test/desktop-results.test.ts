@@ -88,7 +88,7 @@ const MEMORY_KEYS = keysOf<MemoryRecord>()([
   'created',
 ]);
 const EVENT_KEYS = keysOf<MemoryEvent>()(['uid', 'op', 'at', 'origin', 'record']);
-const EPISODE_KEYS = keysOf<Episode>()(['sessionId', 'title', 'summary', 'at']);
+const EPISODE_KEYS = keysOf<Episode>()(['sessionId', 'title', 'summary', 'at', 'saved']);
 /** The keys each row type marks optional, which a row may leave out. */
 const SESSION_OPTIONAL: readonly (keyof SessionRow)[] = ['description', 'pinnedAt', 'snippet'];
 

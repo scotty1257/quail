@@ -67,3 +67,29 @@ describe('a memory search that matches nothing', () => {
     await act(async () => root.unmount());
   });
 });
+
+describe('a past conversation that was deleted', () => {
+  it('keeps its summary, and only one still saved is a link', async () => {
+    const past = (sessionId: string, saved: boolean) => ({
+      sessionId,
+      title: sessionId,
+      summary: 'A trip.',
+      at: 0,
+      saved,
+    });
+    const request = (async (method: string) => {
+      if (method === 'memory.list') return { memories: [] };
+      if (method === 'memory.profile') return { profile: null };
+      if (method === 'memory.people') return { people: [] };
+      return { episodes: [past('kept', true), past('deleted', false)] };
+    }) as never;
+    Object.assign(win.document, { getElementById: () => null });
+    const container = win.document.createElement('div');
+    win.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    await act(async () => root.render(createElement(MemoryPage, { request, query: '', onQuery: () => {} })));
+    expect(container.textContent).toContain('deleted');
+    expect(container.querySelectorAll('a').map((a) => a.getAttribute('href'))).toEqual(['/c/kept']);
+    await act(async () => root.unmount());
+  });
+});

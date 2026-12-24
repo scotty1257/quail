@@ -160,8 +160,11 @@ export type Profile = { sections: Record<string, string>; builtAt: number };
 /** Someone or something the memories mention, with how many do. */
 export type MemoryEntity = { id: number; name: string; kind: string; memories: number };
 
-/** A past conversation's summary, as episodes.list sends it. */
-export type Episode = { sessionId: string; title: string; summary: string; at: number };
+/**
+ * A past conversation's summary, as episodes.list sends it. Memory keeps it after the conversation is deleted, and
+ * syncs it to other machines: `saved` (1.25) says whether the conversation is here to open.
+ */
+export type Episode = { sessionId: string; title: string; summary: string; at: number; saved: boolean };
 
 /** One setting, as config.fields sends it (src/config/fields.ts ConfigField, with its value). */
 export type FieldWithValue = {

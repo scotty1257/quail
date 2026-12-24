@@ -212,19 +212,11 @@ export function ErrorLine({
 }
 
 /** The Retry of a load or a save that failed. It goes once that works, so it hands the focus on to `next`. */
-export function Retry({
-  label = 'Retry',
-  onRetry,
-  next,
-}: {
-  label?: string;
-  onRetry: () => void;
-  next?: Next;
-}): ReactNode {
+export function Retry({ onRetry, next }: { onRetry: () => void; next?: Next }): ReactNode {
   const button = useRef<HTMLButtonElement>(null);
   const firstLoaded = useFirstLoaded(button);
   useFocusAfter(button, next ?? firstLoaded);
-  return <Button ref={button} variant="ghost" size="sm" label={label} onClick={onRetry} />;
+  return <Button ref={button} variant="ghost" size="sm" label="Retry" onClick={onRetry} />;
 }
 
 /**
@@ -244,28 +236,13 @@ export function LoadError({
   next?: Next;
 }) {
   if (!error) return null;
-  return <RetryLine text={`Couldn't load ${what}: ${error}`} onRetry={onRetry} next={next} />;
-}
-
-/** An error line whose way on is to ask again. `label` names the button where the page has another Retry. */
-export function RetryLine({
-  text,
-  label,
-  onRetry,
-  next,
-}: {
-  text: string;
-  label?: string;
-  onRetry: () => void;
-  next?: Next;
-}) {
   return (
     <RisingBanner
       status="error"
-      title={text}
+      title={`Couldn't load ${what}: ${error}`}
       role="alert"
       collapsible={false}
-      endContent={<Retry label={label} onRetry={onRetry} next={next} />}
+      endContent={<Retry onRetry={onRetry} next={next} />}
     />
   );
 }
@@ -285,19 +262,23 @@ export function StoppedLine({
   onNew: () => void;
   onList: () => void;
 }) {
-  // Not Retry: that is what sends a message again (MessageActions).
-  if (!stopped.gone) return <RetryLine text={stopped.message} label="Try again" onRetry={onRetry} />;
+  const { message, gone } = stopped;
   return (
     <RisingBanner
-      status="info"
-      title={stopped.message}
+      status={gone ? 'info' : 'error'}
+      title={message}
       description={unsent ? 'The message you had not sent goes with you to a new conversation.' : undefined}
       role="alert"
       collapsible={false}
       endContent={
         <>
           <Button variant="ghost" size="sm" label="Conversations" onClick={onList} />
-          <Button variant="ghost" size="sm" label="New conversation" onClick={onNew} />
+          {gone ? (
+            <Button variant="ghost" size="sm" label="New conversation" onClick={onNew} />
+          ) : (
+            // Not Retry: that is what sends a message again (MessageActions).
+            <Button variant="ghost" size="sm" label="Try again" onClick={onRetry} />
+          )}
         </>
       }
     />

@@ -693,9 +693,13 @@ export function MemoryPage({
               <ListItem
                 key={e.sessionId}
                 label={
-                  <a className="row-title" href={`/c/${e.sessionId}`}>
-                    {e.title}
-                  </a>
+                  e.saved ? (
+                    <a className="row-title" href={`/c/${e.sessionId}`}>
+                      {e.title}
+                    </a>
+                  ) : (
+                    e.title
+                  )
                 }
                 description={
                   <Text type="supporting">

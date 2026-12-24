@@ -585,6 +585,22 @@ describe('memory', () => {
     }
   });
 
+  it('says which past conversations are still saved here: memory keeps the summary of one that was deleted', async () => {
+    saveSession('s-kept', 'Lisbon');
+    for (const [sessionId, at] of [
+      ['s-kept', 2],
+      ['s-deleted', 1],
+    ] as const)
+      storeEpisode({ sessionId, title: sessionId, summary: 'A trip.', topics: [], mode: 'chat', cwd: project, at });
+    for (const params of [{}, { query: 'trip' }]) {
+      const episodes = (await result('episodes.list', params)).episodes as { sessionId: string; saved: boolean }[];
+      expect(Object.fromEntries(episodes.map((e) => [e.sessionId, e.saved]))).toEqual({
+        's-kept': true,
+        's-deleted': false,
+      });
+    }
+  });
+
   it('refuses an unknown memory', async () => {
     const r = await call('memory.forget', { uid: 'nope' });
     expect(r.ok === false && r.error.code).toBe('notFound');

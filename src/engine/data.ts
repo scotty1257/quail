@@ -192,10 +192,10 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok<'memory.profile'>({
         profile: (frame.params.rebuild ? await rebuildProfile(ctx.config) : storedProfile()) ?? null,
       });
-    case 'episodes.list':
-      return ok<'episodes.list'>({
-        episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20),
-      });
+    case 'episodes.list': {
+      const episodes = frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20);
+      return ok<'episodes.list'>({ episodes: episodes.map((e) => ({ ...e, saved: store.hasSession(e.sessionId) })) });
+    }
     case 'todos.set':
       return todosSet(frame.params.id, frame.params.done);
     case 'config.fields': {
