@@ -90,6 +90,8 @@ function mergeFailed(box: Unsent, failed: Unsent, place: number): Unsent {
 export interface LiveBox {
   add(late: Late): void;
   error(message: string): void;
+  /** Whether an Enter there waits for pictures. */
+  waits?(): boolean;
 }
 
 /** Where a composer keeps what is unsent; no conversation is home. */
@@ -97,6 +99,10 @@ export interface UnsentStore {
   get(sessionId?: string): Unsent | undefined;
   /** Keeps `unsent`, or drops what was kept when it holds nothing. Only the box on the page may: it replaces. */
   keep(sessionId: string | undefined, unsent: Unsent): void;
+  /** The pictures still being read for this conversation's box, in this composer or one before it. */
+  arriving(sessionId?: string): Set<Promise<boolean>>;
+  /** Whether this conversation's box is on the page with an Enter that waits for its pictures. */
+  waits(sessionId?: string): boolean;
   /** The box for this conversation is on the page, until the returned function is called. */
   live(sessionId: string | undefined, box: LiveBox): () => void;
   /** Something late for a box whose composer has gone: joins the box now on the page, or what is kept for the next. */
@@ -116,6 +122,7 @@ const HOME = '';
 /** Least recently changed first. */
 const kept = new Map<string, Unsent>();
 const live = new Map<string, LiveBox>();
+const coming = new Map<string, Set<Promise<boolean>>>();
 const failures = new Map<string, string>();
 /** Conversations deleted here: what is still on its way back to one has no box to return to. */
 const deleted = new Set<string>();
@@ -159,6 +166,12 @@ export const unsentStore: UnsentStore = {
     kept.set(sessionId, unsent);
     trim();
   },
+  arriving: (sessionId = HOME) => {
+    const there = coming.get(sessionId) ?? new Set();
+    coming.set(sessionId, there);
+    return there;
+  },
+  waits: (sessionId = HOME) => live.get(sessionId)?.waits?.() ?? false,
   live: (sessionId = HOME, box) => {
     closed = false;
     live.set(sessionId, box);
@@ -197,6 +210,7 @@ export function forgetHomeUnsent(text: string): void {
 /** Drops a conversation's unsent message: the conversation was deleted. One that only closed can be opened again. */
 export function forgetUnsentIn(sessionId: string): void {
   kept.delete(sessionId);
+  coming.delete(sessionId);
   failures.delete(sessionId);
   deleted.add(sessionId);
 }
@@ -204,6 +218,7 @@ export function forgetUnsentIn(sessionId: string): void {
 /** Drops every unsent message: the sign-in ended. */
 export function forgetUnsent(): void {
   kept.clear();
+  coming.clear();
   failures.clear();
   deleted.clear();
   closed = true;

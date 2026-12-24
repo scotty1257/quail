@@ -355,6 +355,48 @@ describe('a composer the owner has left', () => {
     ]);
   });
 
+  it('waits for the pictures picked before the owner left and came back', async () => {
+    const errors: string[] = [];
+    const sent: unknown[] = [];
+    let read: (data: string) => void = () => {};
+    const request = async (method: string, params: { text?: string; images?: string[] }) => {
+      if (method === 'turn.submit') sent.push([params.text, params.images]);
+      return {};
+    };
+    const a = composer('a', { readFile: () => new Promise((resolve) => (read = resolve)) });
+    a.c.type('look at this');
+    const attaching = a.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+    const left = a.c.submit();
+    a.leave();
+    const back = composer('a', { request, onError: (m) => errors.push(m) });
+    const sending = back.c.submit();
+    expect(back.c.getSnapshot().waiting).toBe(true);
+    read('iVBORw0KGgoPNG');
+    await Promise.all([attaching, left, sending]);
+    expect(sent).toEqual([['look at this', ['iVBORw0KGgoPNG']]]);
+    expect(errors).toEqual([]);
+  });
+
+  it.each([
+    ['says so to an owner who came back and left it as it was', undefined, 1],
+    ['says nothing once the owner who came back has typed on', 'look at this one', 0],
+  ])('that left with an Enter waiting %s', async (_what, typed, said) => {
+    const errors: string[] = [];
+    let read: (data: string) => void = () => {};
+    const a = composer('a', { readFile: () => new Promise((resolve) => (read = resolve)) });
+    a.c.type('look at this');
+    const attaching = a.c.attach([new File(['x'], 'shot.png', { type: 'image/png' })]);
+    const left = a.c.submit();
+    a.leave();
+    const back = composer('a', { onError: (m) => errors.push(m) });
+    if (typed) back.c.type(typed);
+    read('iVBORw0KGgoPNG');
+    await Promise.all([attaching, left]);
+    expect(errors).toHaveLength(said);
+    expect(back.text()).toBe(typed ?? 'look at this');
+    expect(back.images()).toEqual(['iVBORw0KGgoPNG']);
+  });
+
   it('keeps a queued message that was taken back as the owner left', async () => {
     let answer: (reply: unknown) => void = () => {};
     const a = composer('a', { request: () => new Promise((resolve) => (answer = resolve)) });

@@ -278,8 +278,18 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   let connected = false;
   /** A queued message's Send is unanswered: pressed again, it would name a message already on its way. */
   let sendingQueued = false;
-  /** The pictures on their way into the box; each resolves with whether all of them were attached. */
-  const arriving = new Set<Promise<boolean>>();
+  /**
+   * The pictures on their way into the box; each resolves with whether all of them were attached. They are the
+   * conversation's, not this composer's: one that takes over from another waits for what was picked there.
+   */
+  const own = new Set<Promise<boolean>>();
+  const arriving = () => deps.unsent?.arriving(ctx.sessionId) ?? own;
+  /** Counts `coming` among the pictures on their way until it is done. */
+  const awaited = (coming: Promise<boolean>) => {
+    const there = arriving();
+    there.add(coming);
+    return coming.finally(() => there.delete(coming));
+  };
   /** Counts the Enters that waited for pictures and what stopped one, so each knows whether it still holds. */
   let enters = 0;
   /** What onDraftChange last heard, so it hears each change once. */
@@ -489,9 +499,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
   /** Gives the room of a picture that was removed to the ones made smaller beside it. An Enter waits for it. */
   function shareAgain() {
     if (!snap.attached.some((a) => a.whole)) return;
-    const sharing = makeRoom([], messageRoom()).then(() => true);
-    arriving.add(sharing);
-    void sharing.finally(() => arriving.delete(sharing));
+    void awaited(makeRoom([], messageRoom()).then(() => true));
   }
 
   /**
@@ -507,14 +515,16 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     const ready = await readyToSend(stopped);
     if (enter === enters) set({ waiting: false });
     if (stopped() || !ready) return false;
-    if (disposed) deps.unsent?.fail(sessionId, LEFT_WAITING.here, sessionId ? LEFT_WAITING.message : LEFT_WAITING.home);
+    // The owner may have come back meanwhile and changed it or pressed Enter again, in the box drawn since.
+    if (disposed && deps.unsent?.get(sessionId)?.text === snap.text && !deps.unsent.waits(sessionId))
+      deps.unsent.fail(sessionId, LEFT_WAITING.here, sessionId ? LEFT_WAITING.message : LEFT_WAITING.home);
     return !disposed;
   }
 
   /** waitToSend's wait: whether what the box holds fits one message now. It says nothing once it is `stopped`. */
   async function readyToSend(stopped: () => boolean): Promise<boolean> {
-    while (arriving.size) {
-      const all = await Promise.all(arriving);
+    while (arriving().size) {
+      const all = await Promise.all(arriving());
       if (stopped() || all.includes(false)) return false;
     }
     if (fitsMessage()) return true;
@@ -575,7 +585,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
     async submit() {
       // A blank box has nothing to wait with: words typed later would go without an Enter of their own.
       if (snap.waiting || ctx.held || !snap.text.trim()) return;
-      const waits = (arriving.size > 0 && !keepsImages()) || !fitsMessage();
+      const waits = (arriving().size > 0 && !keepsImages()) || !fitsMessage();
       if (waits && !(await waitToSend())) return;
       await sendBox();
     },
@@ -624,9 +634,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
       if (!all.length || ctx.held) return;
       stopSending();
       const others = all.filter((f) => !isPicture(f)).map(({ name }) => ({ name, why: 'other' as const }));
-      const coming = bringIn(all.filter(isPicture), others);
-      arriving.add(coming);
-      await coming.finally(() => arriving.delete(coming));
+      await awaited(bringIn(all.filter(isPicture), others));
     },
 
     detach(id) {
@@ -705,7 +713,7 @@ export function createComposer(deps: ComposerDeps): ComposerController {
         failure = `${message} `;
         onError(message);
       };
-      const gone = deps.unsent?.live(ctx.sessionId, { add: join, error });
+      const gone = deps.unsent?.live(ctx.sessionId, { add: join, error, waits: () => snap.waiting });
       const dropped = droppedLine(kept);
       if (dropped) {
         onError(`${failure}${dropped}`);
